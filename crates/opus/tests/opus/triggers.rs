@@ -7,11 +7,14 @@
 use std::time::Duration;
 
 use arca::{Head, Lane};
-use opus::ops::schedule::{Kind, Started as Starts, Trigger, TriggerState};
+use opus::ops::feed::{Feed, FeedState};
+use opus::ops::schedule::{Schedule, ScheduleState, Started};
+use opus::ops::webhook::{Webhook, WebhookState};
 use opus::ops::{
-    FeedHandlers, FeedSet, FeedSetAnswer, FeedValues, ScheduleDelete, ScheduleHandlers,
-    ScheduleList, ScheduleListAnswer, ScheduleSet, ScheduleSetAnswer, WebhookCreate,
-    WebhookCreateAnswer, WebhookHandlers,
+    FeedDelete, FeedHandlers, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer, FeedValues,
+    ScheduleDelete, ScheduleHandlers, ScheduleList, ScheduleListAnswer, ScheduleSet,
+    ScheduleSetAnswer, WebhookCreate, WebhookCreateAnswer, WebhookDelete, WebhookHandlers,
+    WebhookList, WebhookListAnswer,
 };
 use opus::testkit::Hosts;
 use opus::{Origin, Received, RunEnd, RunState, SCHEDULE_FIRED};
@@ -19,13 +22,15 @@ use prima::locus::host_api::Callback;
 use prima::task::Exit;
 use prima::{Class, Refusal, StandingId, ThreadId};
 use sanctum::testing::{FakeCustody, person, resident};
-use sanctum::{GateRejection, RawCall, RawSubject};
+use sanctum::{Caller, GateRejection, RawCall, RawSubject};
 use serde_json::{Value, json, value::to_raw_value};
 
 use super::support::{Home, Reply, Runner, Worker, listed, value};
 
 #[path = "triggers/hook.rs"]
 mod hook;
+#[path = "triggers/limits.rs"]
+mod limits;
 #[path = "triggers/webhooks.rs"]
 mod webhooks;
 
@@ -43,18 +48,23 @@ fn thread() -> ThreadId {
     ThreadId::mint(1, [4; 10])
 }
 
-/// One operation of Opus's by the home's first person, as the roster has it
-/// answered, under a key or none.
+/// The home's first person, signed in.
+fn me(home: &Home) -> Caller {
+    person(home.me)
+}
+
+/// One operation of Opus's by whoever asks, as the roster has it answered,
+/// under a key or none.
 macro_rules! asks {
-    ($home:expr, $op:ty, $key:expr, $args:expr, $first:path, $again:path) => {{
+    ($home:expr, $who:expr, $op:ty, $key:expr, $args:expr, $first:path, $again:path) => {{
         let call = RawCall {
             idem: Option::<&str>::map($key, str::to_owned),
             ..RawCall::new(to_raw_value(&$args).unwrap().into())
         };
         let (first, again) = ($home.opus.clone(), $home.opus.clone());
-        let caller = person($home.me);
+        let who: &Caller = $who;
         let answered = $home.sanctum.gate().answer::<$op>(
-            &caller,
+            who,
             call,
             |call| Box::pin(async move { $first(&*first, call).await }),
             |call| Box::pin(async move { $again(&*again, call).await }),
@@ -62,12 +72,12 @@ macro_rules! asks {
         let answered: Result<_, GateRejection> = answered.await;
         answered.map(|answer| serde_json::from_str(answer.get()).unwrap())
     }};
-    ($home:expr, $op:ty, $args:expr, $first:path) => {{
+    ($home:expr, $who:expr, $op:ty, $args:expr, $first:path) => {{
         let call = RawCall::new(to_raw_value(&$args).unwrap().into());
         let first = $home.opus.clone();
-        let caller = person($home.me);
+        let who: &Caller = $who;
         let answered = $home.sanctum.gate().answer::<$op>(
-            &caller,
+            who,
             call,
             |call| Box::pin(async move { $first(&*first, call).await }),
             |call| Box::pin(async move { sanctum::unrepeatable(call).await }),
@@ -82,8 +92,18 @@ async fn sets(
     key: Option<&str>,
     args: Value,
 ) -> Result<(StandingId, Option<u64>), GateRejection> {
+    sets_by(home, &me(home), key, args).await
+}
+
+async fn sets_by(
+    home: &Home,
+    who: &Caller,
+    key: Option<&str>,
+    args: Value,
+) -> Result<(StandingId, Option<u64>), GateRejection> {
     let answer = asks!(
         home,
+        who,
         ScheduleSet,
         key,
         args,
@@ -100,6 +120,7 @@ async fn creates(
 ) -> Result<(StandingId, String), GateRejection> {
     let answer = asks!(
         home,
+        &me(home),
         WebhookCreate,
         key,
         args,
@@ -110,20 +131,54 @@ async fn creates(
 }
 
 async fn feeds(home: &Home, args: Value) -> Result<StandingId, GateRejection> {
-    let answer = asks!(home, FeedSet, args, FeedHandlers::set);
+    feeds_by(home, &me(home), args).await
+}
+
+async fn feeds_by(home: &Home, who: &Caller, args: Value) -> Result<StandingId, GateRejection> {
+    let answer = asks!(home, who, FeedSet, args, FeedHandlers::set);
     answer.map(|FeedSetAnswer::Set { feed, .. }| feed)
 }
 
-async fn lists(home: &Home, args: Value) -> (Vec<Trigger>, Option<StandingId>) {
-    let answer = asks!(home, ScheduleList, args, ScheduleHandlers::list);
-    let ScheduleListAnswer::Triggers { triggers, next } = answer.unwrap();
-    (triggers, next)
+async fn schedules_of(home: &Home, args: Value) -> (Vec<Schedule>, Option<StandingId>) {
+    let answer = asks!(home, &me(home), ScheduleList, args, ScheduleHandlers::list);
+    let ScheduleListAnswer::Schedules { schedules, next } = answer.unwrap();
+    (schedules, next)
 }
 
-async fn deletes(home: &Home, id: StandingId) -> Result<(), GateRejection> {
-    let args = json!({ "trigger": id });
-    let answer: Result<Value, _> = asks!(home, ScheduleDelete, args, ScheduleHandlers::delete);
-    answer.map(|answer| assert_eq!(answer, json!({ "deleted": { "trigger": id } })))
+async fn webhooks_of(home: &Home, args: Value) -> (Vec<Webhook>, Option<StandingId>) {
+    let answer = asks!(home, &me(home), WebhookList, args, WebhookHandlers::list);
+    let WebhookListAnswer::Webhooks { webhooks, next } = answer.unwrap();
+    (webhooks, next)
+}
+
+async fn feeds_of(home: &Home, args: Value) -> (Vec<Feed>, Option<String>) {
+    let answer = asks!(home, &me(home), FeedList, args, FeedHandlers::list);
+    let FeedListAnswer::Feeds { feeds, next } = answer.unwrap();
+    (feeds, next)
+}
+
+/// Ends one of a kind, and says it was that one.
+macro_rules! deletes {
+    ($home:expr, $op:ty, $handler:path, $args:expr) => {{
+        let args: Value = $args;
+        let answer: Result<Value, _> = asks!($home, &me($home), $op, args, $handler);
+        answer.map(|answer| assert_eq!(answer, json!({ "deleted": args })))
+    }};
+}
+
+async fn ends_schedule(home: &Home, id: StandingId) -> Result<(), GateRejection> {
+    let args = json!({ "schedule": id });
+    deletes!(home, ScheduleDelete, ScheduleHandlers::delete, args)
+}
+
+async fn ends_webhook(home: &Home, id: StandingId) -> Result<(), GateRejection> {
+    let args = json!({ "webhook": id });
+    deletes!(home, WebhookDelete, WebhookHandlers::delete, args)
+}
+
+async fn ends_feed(home: &Home, name: &str) -> Result<(), GateRejection> {
+    let args = json!({ "name": name });
+    deletes!(home, FeedDelete, FeedHandlers::delete, args)
 }
 
 /// Suspends the standing `id`, or gives it back, as its person does.
@@ -207,19 +262,19 @@ async fn what_is_due_is_fired_when_the_stores_clock_says_so() {
 
     home.clock.advance_ms(MINUTE - 1);
     fires(&mut fired).await;
-    let states = async || -> Vec<TriggerState> {
-        let (listed, _) = lists(&home, json!({})).await;
+    let states = async || -> Vec<ScheduleState> {
+        let (listed, _) = schedules_of(&home, json!({})).await;
         assert_eq!(
-            listed.iter().map(|it| it.trigger).collect::<Vec<_>>(),
+            listed.iter().map(|it| it.schedule).collect::<Vec<_>>(),
             [late, early]
         );
         listed.into_iter().map(|it| it.state).collect()
     };
-    assert_eq!(states().await, [TriggerState::Active, TriggerState::Over]);
+    assert_eq!(states().await, [ScheduleState::Active, ScheduleState::Over]);
     assert!(tokio::time::timeout(quiet, fired.changed()).await.is_err());
     home.clock.advance_ms(49 * MINUTE);
     fires(&mut fired).await;
-    assert_eq!(states().await, [TriggerState::Over; 2]);
+    assert_eq!(states().await, [ScheduleState::Over; 2]);
 }
 
 /// One that was put off by a clock that was ahead is due in time once the
@@ -241,16 +296,18 @@ async fn a_clock_that_is_set_right_leaves_nothing_waiting_for_the_wrong_one() {
     fires(&mut fired).await;
     assert!(next().await.unwrap() > first.unwrap() + year - 60 * MINUTE);
     home.clock.set_back_ms(year);
-    // It looks at the clock every so often, and changes what it finds.
+    // It looks at the clock every so often, and changes what it finds. The
+    // first time of all was fired as the clock went ahead.
     let quiet = Duration::from_secs(60);
     assert!(tokio::time::timeout(quiet, fired.changed()).await.is_err());
-    assert_eq!(next().await, first);
+    assert_eq!(next().await, first.map(|first| first + 60 * MINUTE));
 }
 
 #[tokio::test]
 async fn a_schedule_starts_its_reagent_for_its_person_each_time() {
     let mut worker = Worker::serve().await;
     let home = home(&worker.url, FakeCustody::default()).await;
+    resident(&home.sanctum, home.me).await;
     // Twenty past nine in the evening where it is eight hours later than in
     // UTC.
     let (id, next) = sets(&home, None, fetches(cron("20 21 * * *", 480)))
@@ -271,7 +328,7 @@ async fn a_schedule_starts_its_reagent_for_its_person_each_time() {
     };
     let input = r#"{"args":{"url":"https://example.com/"},"function":"api#fetch"}"#;
     assert_eq!(started.input, input);
-    let (listed, _) = lists(&home, json!({})).await;
+    let (listed, _) = schedules_of(&home, json!({})).await;
     let [schedule] = &listed[..] else {
         panic!("there is one");
     };
@@ -280,7 +337,7 @@ async fn a_schedule_starts_its_reagent_for_its_person_each_time() {
         (last.at, schedule.next),
         (due, Some(due + 24 * 60 * MINUTE))
     );
-    assert_eq!(schedule.starts, Starts::Reagent(HTTP.parse_entry()));
+    assert_eq!(schedule.starts, Started::Reagent(HTTP.parse_entry()));
     let run = home.run(last.run.unwrap()).await.unwrap();
     assert_eq!((run.origin, run.standing), (Origin::Schedule, Some(id)));
     assert!(
@@ -291,15 +348,22 @@ async fn a_schedule_starts_its_reagent_for_its_person_each_time() {
             .ends_with(&run.id.to_string())
     );
 
-    // Ended, it starts nothing more, and what it started is stopped.
-    deletes(&home, id).await.unwrap();
+    // Ended, it starts nothing more. What it started is stopped as soon as
+    // that is heard of, and its worker service is told.
+    let (_canceller, ending) = home.tasks.take("opus.standing").unwrap();
+    let ending = tokio::spawn(ending);
+    let mut ended = home.sanctum.store().signal(opus::RUN_ENDED);
+    ended.mark_unchanged();
+    ends_schedule(&home, id).await.unwrap();
+    ended.changed().await.unwrap();
     assert_eq!(
         home.run(run.id).await.unwrap().state,
         RunState::Ended(RunEnd::Stopped)
     );
+    ending.abort();
     assert_eq!(home.opus.schedules().next_due().await, Ok(None));
-    assert_eq!(lists(&home, json!({})).await.0, []);
-    let gone = deletes(&home, id).await.unwrap_err();
+    assert_eq!(schedules_of(&home, json!({})).await.0, []);
+    let gone = ends_schedule(&home, id).await.unwrap_err();
     assert_eq!(gone.class(), Class::NotFound);
     driver.abort();
 }
@@ -332,14 +396,14 @@ async fn a_schedule_is_changed_whole_and_goes_on_or_waits_as_it_is_told() {
     let (same, _) = sets(&home, None, change(None)).await.unwrap();
     assert_eq!(same, id);
     let shown = async || {
-        let (listed, _) = lists(&home, json!({ "kind": "schedule" })).await;
+        let (listed, _) = schedules_of(&home, json!({})).await;
         let [it] = &listed[..] else {
             panic!("there is one");
         };
         (it.title.clone(), it.state, it.next)
     };
     let (title, state, next) = shown().await;
-    assert_eq!((title.as_str(), state), ("Fetch", TriggerState::Active));
+    assert_eq!((title.as_str(), state), ("Fetch", ScheduleState::Active));
     assert_eq!(next.unwrap() % (24 * 60 * MINUTE), (9 * 60 + 30) * MINUTE);
 
     // Paused, it keeps its place and is due nothing. Set again without that,
@@ -354,7 +418,7 @@ async fn a_schedule_is_changed_whole_and_goes_on_or_waits_as_it_is_told() {
     );
     assert_eq!(
         shown().await,
-        ("Fetch".to_owned(), TriggerState::Paused, None)
+        ("Fetch".to_owned(), ScheduleState::Paused, None)
     );
     assert_eq!(home.opus.schedules().next_due().await, Ok(None));
     assert_eq!(
@@ -385,7 +449,7 @@ async fn what_would_never_start_is_refused_as_it_is_set() {
         ),
         (note(cron("0 0 30 2 *", 0)), "schedule_never"),
         (note(at(now)), "schedule_never"),
-        (elsewhere, "trigger_not_found"),
+        (elsewhere, "schedule_not_found"),
         (
             starting("r:local.gone", "api#fetch", json!({})),
             "entry_not_found",
@@ -395,7 +459,7 @@ async fn what_would_never_start_is_refused_as_it_is_set() {
         let refused = sets(&home, None, args).await.unwrap_err();
         assert_eq!(refused.refusal().reason.as_str(), reason);
     }
-    assert_eq!(lists(&home, json!({})).await.0, []);
+    assert_eq!(schedules_of(&home, json!({})).await.0, []);
 }
 
 /// A feed that counts, which any function could be asked to be.
@@ -515,65 +579,91 @@ async fn a_page_is_sent_each_result_a_feed_keeps() {
     let mut had = opens(json!({}), Some(prima::Seq(2))).await;
     assert!(tokio::time::timeout(quiet, had.next()).await.is_err());
     assert!(tokio::time::timeout(quiet, another.next()).await.is_err());
-    let (listed, _) = lists(&home, json!({})).await;
-    assert_eq!(
-        (listed[0].kind, listed[0].every_minutes),
-        (Kind::Feed, Some(15))
-    );
-    assert_eq!(
-        listed[0].starts,
-        Starts::Reagent("r:local.http:2.0.4".parse_entry())
-    );
+    let (listed, _) = feeds_of(&home, json!({})).await;
+    let [it] = &listed[..] else {
+        panic!("there is one");
+    };
+    assert_eq!((it.feed, it.state), (feed, FeedState::Active));
+    assert_eq!((it.name.as_str(), it.label.as_str()), ("many", "How many"));
+    assert_eq!(it.entry, "r:local.http:2.0.4".parse_entry());
+    assert_eq!((it.function.as_str(), it.every_minutes), ("api#fetch", 15));
+    assert!(it.last.as_ref().is_some_and(|last| last.run.is_some()));
     driver.abort();
     keeping.abort();
 }
 
-/// Schedules, webhooks and feeds are one list, in the order they were made,
-/// a page at a time.
+/// Each kind is listed and ended by its own operations and by no other's, a
+/// page at a time, for its own person alone.
 #[tokio::test]
-async fn everything_that_starts_by_itself_is_listed_once() {
+async fn each_kind_is_listed_and_ended_by_its_own_operations() {
     let home = home(NOWHERE, FakeCustody::default()).await;
+    let daily = || note(cron("0 8 * * *", 0));
     let mut made = Vec::new();
     for n in 0..53 {
         home.clock.advance_ms(1);
-        made.push(match n % 3 {
-            0 => {
-                sets(&home, None, note(cron("0 8 * * *", 0)))
-                    .await
-                    .unwrap()
-                    .0
-            }
-            1 => feeds(&home, counts(&format!("many-{n}"))).await.unwrap(),
-            _ => creates(&home, None, webhooks::noting()).await.unwrap().0,
-        });
+        if n < 3 {
+            creates(&home, None, webhooks::noting()).await.unwrap();
+            feeds(&home, counts(&format!("many-{n}"))).await.unwrap();
+        }
+        made.push(sets(&home, None, daily()).await.unwrap().0);
     }
-    let (first, next) = lists(&home, json!({})).await;
+    let (first, next) = schedules_of(&home, json!({})).await;
     assert_eq!((first.len(), next), (50, Some(made[49])));
-    let (rest, end) = lists(&home, json!({ "after": made[49] })).await;
+    let (rest, end) = schedules_of(&home, json!({ "after": made[49] })).await;
     assert_eq!(end, None);
-    let listed: Vec<_> = first.iter().chain(&rest).map(|it| it.trigger).collect();
+    let listed: Vec<_> = first.iter().chain(&rest).map(|it| it.schedule).collect();
     assert_eq!(listed, made);
-    for (kind, of) in [("schedule", 0), ("feed", 1), ("webhook", 2)] {
-        let (some, _) = lists(&home, json!({ "kind": kind })).await;
-        let expected: Vec<_> = made.iter().skip(of).step_by(3).copied().collect();
+    assert!(first.iter().all(|it| it.state == ScheduleState::Active));
+    assert!(first.iter().all(|it| it.last.is_none()));
+
+    let (hooks, _) = webhooks_of(&home, json!({})).await;
+    assert_eq!(hooks.len(), 3);
+    let (after, _) = webhooks_of(&home, json!({ "after": hooks[0].webhook })).await;
+    assert_eq!(after, hooks[1..]);
+    assert!(hooks.iter().all(|it| it.state == WebhookState::Active));
+    let writes = opus::ops::webhook::Started::Thread(thread());
+    assert!(hooks.iter().all(|it| it.starts == writes));
+    let (kept, _) = feeds_of(&home, json!({})).await;
+    let names: Vec<_> = kept.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(names, ["many-0", "many-1", "many-2"]);
+    let (after, _) = feeds_of(&home, json!({ "after": "many-1" })).await;
+    assert_eq!(after, kept[2..]);
+
+    // What is of another kind is not there.
+    let is_none = |ended: Result<(), GateRejection>, reason: &str| {
+        let why = ended.unwrap_err();
         assert_eq!(
-            some.iter().map(|it| it.trigger).collect::<Vec<_>>(),
-            expected
+            (why.class(), why.refusal().reason.as_str()),
+            (Class::NotFound, reason)
         );
-        assert!(some.iter().all(|it| it.state == TriggerState::Active));
-        assert!(some.iter().all(|it| it.last.is_none()));
-        // Nobody else has any.
-        let other = sanctum::testing::people().seated[1];
-        let call = RawCall::new(to_raw_value(&json!({ "kind": kind })).unwrap().into());
-        let gate = home.sanctum.gate();
-        let theirs = gate.admit::<ScheduleList>(&person(other), call).await;
-        let theirs = ScheduleHandlers::list(&*home.opus, theirs.unwrap()).await;
-        assert_eq!(
-            theirs,
-            Ok::<_, Refusal>(ScheduleListAnswer::Triggers {
-                triggers: Vec::new(),
-                next: None
-            })
-        );
-    }
+    };
+    is_none(
+        ends_schedule(&home, hooks[0].webhook).await,
+        "schedule_not_found",
+    );
+    is_none(
+        ends_schedule(&home, kept[0].feed).await,
+        "schedule_not_found",
+    );
+    is_none(ends_webhook(&home, made[0]).await, "webhook_not_found");
+    is_none(ends_webhook(&home, kept[0].feed).await, "webhook_not_found");
+    is_none(ends_feed(&home, "many").await, "feed_not_found");
+    ends_schedule(&home, made[0]).await.unwrap();
+    ends_webhook(&home, hooks[0].webhook).await.unwrap();
+    ends_feed(&home, "many-0").await.unwrap();
+    assert_eq!(schedules_of(&home, json!({})).await.0[0].schedule, made[1]);
+    assert_eq!(webhooks_of(&home, json!({})).await.0, hooks[1..]);
+    assert_eq!(feeds_of(&home, json!({})).await.0, kept[1..]);
+
+    // Nobody else has any.
+    let other = sanctum::testing::people().seated[1];
+    let none = || RawCall::new(to_raw_value(&json!({})).unwrap().into());
+    let gate = home.sanctum.gate();
+    let theirs = gate.admit::<ScheduleList>(&person(other), none()).await;
+    let theirs = ScheduleHandlers::list(&*home.opus, theirs.unwrap()).await;
+    let expected = ScheduleListAnswer::Schedules {
+        schedules: Vec::new(),
+        next: None,
+    };
+    assert_eq!(theirs, Ok::<_, Refusal>(expected));
 }

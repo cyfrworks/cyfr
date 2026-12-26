@@ -13,6 +13,7 @@ use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
+use prima::locus::envelope::MAX_BODY_BYTES;
 use prima::locus::worker::{
     self, Assignment, AttemptKeys, Dispatched, Reagent, Start, Token, seal_attempt_keys,
 };
@@ -85,6 +86,14 @@ pub(crate) const RUNNER_EXITED: Refusal = Refusal::new(
     Reason::new("runner_exited"),
     "What ran this stopped before it was done.",
 );
+pub(crate) const INPUT_TOO_LARGE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("input_too_large"),
+    "This is more than a run can be given.",
+);
+/// The most bytes a run's input spans as its worker service is sent it. The
+/// signed assignment and the keys beside it fit in what is left.
+pub(crate) const MAX_INPUT_BYTES: usize = MAX_BODY_BYTES - 64 * 1024;
 pub(crate) const UNDELIVERABLE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_too_large"),
@@ -677,6 +686,10 @@ impl Opus {
         if !bytes.is_ok_and(crate::host::deliverable) {
             return Err(UNDELIVERABLE);
         }
+        let input = call_document(new.function, new.input);
+        if json::write(&Value::from(input.as_str())).len() > MAX_INPUT_BYTES {
+            return Err(INPUT_TOO_LARGE);
+        }
         let id = RunId::mint(now_ms(), random()?);
         rows::admit(
             rows,
@@ -702,7 +715,7 @@ impl Opus {
             id,
             scope: rows.scope(),
             person: new.person,
-            input: call_document(new.function, new.input),
+            input,
             runnable,
         })
     }

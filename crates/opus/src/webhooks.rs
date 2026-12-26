@@ -5,9 +5,9 @@
 //!
 //! Whoever sends to one is nobody here. What they sent is their webhook's
 //! once its own secret is found to have signed it, and is taken once however
-//! often it is sent.
+//! often it is sent, for as long as the webhook is there.
 
-use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value};
+use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
 use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId, b64};
@@ -20,15 +20,18 @@ use crate::Opus;
 use crate::core::fire;
 use crate::locus::random;
 use crate::ops::schedule::{Note, Reagent, Starts};
-use crate::ops::webhook::{self, Sent};
-use crate::ops::{WebhookCreate, WebhookCreateAnswer};
+use crate::ops::webhook::{self, Sent, Started, WebhookState};
+use crate::ops::{
+    WebhookCreate, WebhookCreateAnswer, WebhookDelete, WebhookDeleteAnswer, WebhookList,
+    WebhookListAnswer,
+};
 use crate::places::{SESSION_WAITS, Use};
 use crate::runs::{Begun, Origin, undecided};
 use crate::tables::{
-    ADD_DELIVERY, ADD_WEBHOOK, DELIVERED, FORGET_DELIVERIES, OpusTables, SLUG, WEBHOOK,
-    WEBHOOK_CALLED, WEBHOOKS,
+    ADD_DELIVERY, ADD_WEBHOOK, DELIVERED, LAST_DELIVERY, OpusTables, SLUG, WEBHOOK, WEBHOOK_CALLED,
+    WEBHOOKS,
 };
-use crate::triggers::{self, Acts, Count, Named, keyed, stored, text};
+use crate::triggers::{self, Acts, Count, Last, Named, keyed, stored, text};
 
 /// Owed when a delivery to a webhook that starts a note was taken, in its
 /// athanor's scope. One that starts a reagent has its run in the commit that
@@ -75,6 +78,11 @@ const NOT_HEADERS: Refusal = Refusal::new(
     Reason::new("delivery_headers_invalid"),
     "The signature and the delivery's own id are in two headers, each by its name.",
 );
+const NOT_FOUND: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("webhook_not_found"),
+    "There is no such webhook here.",
+);
 const TAKES_NONE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("function_takes_no_delivery"),
@@ -103,8 +111,6 @@ const SLUG_BYTES: usize = 18;
 const MAC_BYTES: usize = 32;
 /// The longest a delivery's own id is.
 const MOST_ID_BYTES: usize = 256;
-/// How long a delivery is known again. Nobody sends one later than that.
-const DELIVERIES_KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
 /// A webhook as its athanor's rows have it.
 pub(crate) struct Webhook {
@@ -138,12 +144,13 @@ pub(crate) fn find(
     rows.one(WEBHOOK, [("standing_id", Value::Text(&id))])
 }
 
-/// The webhooks after one, in the order they were made.
-pub(crate) fn many(
-    rows: &impl ScopedRead,
-    which: [(&'static str, Value<'_>); 2],
-) -> Result<Vec<Webhook>, arca::StoreError> {
-    rows.many(WEBHOOKS, which)
+/// The last delivery a webhook took.
+struct Took(Last);
+
+impl Record for Took {
+    fn read(row: &Row<'_>) -> Result<Self, arca::StoreError> {
+        triggers::last(row)?.ok_or(triggers::CORRUPT).map(Self)
+    }
 }
 
 /// Where a webhook's deliveries are sent, under any address of the home.
@@ -225,14 +232,61 @@ fn starts(said: &webhook::Starts) -> Starts {
     }
 }
 
-/// A delivery that is signed as its webhook has it.
-struct Delivery {
-    /// Its sender's own id for it.
-    id: String,
+/// What came in one request, beside its body.
+struct Request {
     headers: Vec<(String, String)>,
     body: String,
-    /// The home's own id for the request it came in.
-    request: String,
+    /// The home's own id for it, and when it came.
+    id: String,
+    received_at: u64,
+}
+
+impl Request {
+    /// The delivery as `wit/host.wit` types it: the headers a function is
+    /// given, and never the one that signs it.
+    fn document(&self, webhook: &Webhook) -> json::Value {
+        let passed = |(name, value): &(String, String)| {
+            let name = name.to_ascii_lowercase();
+            let passes = PASSED.contains(&name.as_str()) && name != webhook.sent.header;
+            let pair = [name.as_str().into(), value.as_str().into()];
+            passes.then(|| json::Value::List(pair.into()))
+        };
+        let headers = self.headers.iter().filter_map(passed).collect();
+        let body = json::Value::from(self.body.as_str());
+        let as_json = match json::read(self.body.as_bytes()) {
+            Ok(_) => body.clone(),
+            Err(_) => json::Value::Null,
+        };
+        object([
+            ("headers", json::Value::List(headers)),
+            ("body-json", as_json),
+            ("body", body),
+            ("webhook-slug", webhook.slug.as_str().into()),
+            ("webhook-name", webhook.title.as_str().into()),
+            ("received-at", fire::utc(self.received_at).as_str().into()),
+            ("request-id", self.id.as_str().into()),
+        ])
+    }
+}
+
+/// A delivery that is signed as its webhook has it.
+struct Delivery {
+    webhook: Webhook,
+    /// Its sender's own id for it.
+    id: String,
+    /// Of its body.
+    digest: Digest,
+    /// The arguments of the function it starts, itself among them. A note is
+    /// given none.
+    input: json::Value,
+}
+
+/// What a webhook starts, and nothing of what that is given.
+fn started(starts: &Starts) -> Started {
+    match starts {
+        Starts::Reagent(reagent) => Started::Reagent(reagent.entry.clone()),
+        Starts::Thread(note) => Started::Thread(note.thread),
+    }
 }
 
 /// What became of a delivery, in the transaction it was claimed in.
@@ -245,57 +299,44 @@ enum Claimed {
 }
 
 impl Delivery {
-    /// The delivery as `wit/host.wit` types it: the headers a function is
-    /// given, and never the one that signs it.
-    fn document(&self, webhook: &Webhook, received_at: u64) -> json::Value {
-        let passed = |(name, value): &(String, String)| {
-            let name = name.to_ascii_lowercase();
-            let passes = PASSED.contains(&name.as_str()) && name != webhook.sent.header;
-            let pair = [name.as_str().into(), value.as_str().into()];
-            passes.then(|| json::Value::List(pair.into()))
+    fn of(webhook: Webhook, id: &str, request: &Request) -> Self {
+        let input = match &webhook.starts {
+            Starts::Reagent(reagent) => {
+                let mut input = reagent.input.value().clone();
+                if let json::Value::Object(arguments) = &mut input {
+                    arguments.insert(PARAMETER.to_owned(), request.document(&webhook));
+                }
+                input
+            }
+            Starts::Thread(_) => json::Value::Null,
         };
-        let headers = self.headers.iter().filter_map(passed).collect();
-        let is_json = json::read(self.body.as_bytes()).is_ok();
-        let body = json::Value::from(self.body.as_str());
-        object([
-            ("headers", json::Value::List(headers)),
-            (
-                "body-json",
-                if is_json {
-                    body.clone()
-                } else {
-                    json::Value::Null
-                },
-            ),
-            ("body", body),
-            ("webhook-slug", webhook.slug.as_str().into()),
-            ("webhook-name", webhook.title.as_str().into()),
-            ("received-at", fire::utc(received_at).as_str().into()),
-            ("request-id", self.request.as_str().into()),
-        ])
+        Self {
+            webhook,
+            id: id.to_owned(),
+            digest: Digest::of(request.body.as_bytes()),
+            input,
+        }
     }
 
     /// Takes the delivery `verified` is of, once: its row, and the run or the
-    /// record it starts, are one commit.
+    /// record it starts, are one commit. One that no run could be given is
+    /// refused, and nothing is written of it.
     fn claim(
         &self,
         opus: &Opus,
-        tx: &arca::WriteTx<'_>,
+        tx: &WriteTx<'_>,
         verified: &Verified,
     ) -> Result<Claimed, Refusal> {
-        let id = verified.standing();
+        let id = self.webhook.id;
+        if (verified.standing(), verified.digest()) != (id, self.digest) {
+            return Ok(Claimed::Gone);
+        }
         let Some(live) = triggers::acting(opus, tx, id)? else {
             triggers::silence(&tx.home::<OpusTables>(), id)?;
             return Ok(Claimed::Gone);
         };
         let acts = Acts::new(opus, tx, id, &live);
-        let (rows, now) = (&acts.rows, tx.now().0);
-        let digest = Digest::of(self.body.as_bytes());
-        let webhook = find(rows, id)?.filter(|_| verified.digest() == digest);
-        let Some(webhook) = webhook else {
-            return Ok(Claimed::Gone);
-        };
-        let named = id.to_string();
+        let (rows, named) = (&acts.rows, id.to_string());
         let which = [
             ("standing_id", Value::Text(&named)),
             ("delivery_id", Value::Text(&self.id)),
@@ -304,19 +345,14 @@ impl Delivery {
         if before.is_some_and(|before| before.0 > 0) {
             return Ok(Claimed::Already);
         }
-        let begun = match &webhook.starts {
+        let begun = match &self.webhook.starts {
             Starts::Reagent(reagent) => {
-                let mut input = reagent.input.value().clone();
-                if let json::Value::Object(arguments) = &mut input {
-                    arguments.insert(PARAMETER.to_owned(), self.document(&webhook, now));
-                }
                 let (entry, function) = (&reagent.entry, &reagent.function);
-                let begun = acts.begins(Origin::Webhook, entry, function, &input)?;
-                // What it starts is gone, and it is paused with that.
-                if begun.is_none() && triggers::acting(opus, tx, id)?.is_none() {
-                    return Ok(Claimed::Gone);
+                match acts.begins(Origin::Webhook, entry, function, &self.input)? {
+                    // What it starts is gone, and it is paused with that.
+                    None => return Ok(Claimed::Gone),
+                    begun => begun,
                 }
-                begun
             }
             Starts::Thread(note) => {
                 let received = WebhookReceived {
@@ -334,14 +370,8 @@ impl Delivery {
                 None
             }
         };
-        let old = now.saturating_sub(DELIVERIES_KEPT_MS);
-        let old = [
-            ("standing_id", Value::Text(&named)),
-            ("before", stored(old)),
-        ];
-        ScopedTx::run(rows, FORGET_DELIVERIES, old)?;
         let (digest, run) = (
-            digest.to_string(),
+            self.digest.to_string(),
             begun.as_ref().map(|begun| begun.id.to_string()),
         );
         let [standing, delivery] = which;
@@ -349,7 +379,7 @@ impl Delivery {
             standing,
             delivery,
             ("digest", Value::Text(&digest)),
-            ("received_at", stored(now)),
+            ("received_at", stored(tx.now().0)),
             ("run_id", text(&run)),
         ];
         ScopedTx::run(rows, ADD_DELIVERY, taken)?;
@@ -370,8 +400,9 @@ impl Webhooks<'_> {
     /// The webhook's secret is asked about the body before any transaction
     /// takes it. A delivery that was taken before changes nothing. Whoever
     /// sends to no webhook, to one that was ended or paused, or without its
-    /// signature is told the same, as `unauthenticated`. `unavailable` is
-    /// the home's own trouble: the sender tries again.
+    /// signature is told the same, as `unauthenticated`. One that is larger
+    /// than a run can be given is `invalid_argument`, however often it comes.
+    /// `unavailable` is the home's own trouble: the sender tries again.
     pub async fn receive(
         &self,
         slug: &str,
@@ -393,24 +424,27 @@ impl Webhooks<'_> {
                     return Ok(None);
                 };
                 let webhook = find(&tx.athanor(live.grant()), id)?;
-                Ok::<_, Refusal>(webhook.map(|webhook| (id, live.person(), webhook.sent)))
+                Ok::<_, Refusal>(webhook.map(|webhook| (live.person(), webhook)))
             }
         });
-        let (standing, whose, sent) = found.await?.ok_or(NOT_TAKEN)?;
-        let given = presented(&sent, &headers).ok_or(NOT_TAKEN)?;
+        // It is never changed, so what it says now is so until it is ended.
+        let (whose, webhook) = found.await?.ok_or(NOT_TAKEN)?;
+        let given = presented(&webhook.sent, &headers).ok_or(NOT_TAKEN)?;
         let place = self.opus.place(whose, Use::Ask, SESSION_WAITS).await?;
-        let verified = place.verifies(standing, body.as_bytes(), &given);
+        let verified = place.verifies(webhook.id, body.as_bytes(), &given);
         let alike = |why| if undecided(&why) { why } else { NOT_TAKEN };
         let verified = verified.await.map_err(alike)?;
         // Whoever signed it is told what it lacks.
-        let named = only(&headers, &sent.delivery);
+        let named = only(&headers, &webhook.sent.delivery);
         let named = named.filter(|id| (1..=MOST_ID_BYTES).contains(&id.len()));
-        let delivery = Delivery {
-            id: named.ok_or(UNNAMED)?.to_owned(),
+        let named = named.ok_or(UNNAMED)?.to_owned();
+        let request = Request {
             headers,
             body,
-            request: format!("req_{}", b64::encode_url(&random::<16>()?)),
+            id: format!("req_{}", b64::encode_url(&random::<16>()?)),
+            received_at: store.now().0,
         };
+        let delivery = Delivery::of(webhook, &named, &request);
         let opus = self.opus.clone();
         let claimed = store.write(Lane::Normal, move |tx| delivery.claim(&opus, tx, &verified));
         match claimed.await? {
@@ -457,6 +491,7 @@ impl Webhooks<'_> {
                 }
             }
             let entry = reagent.map(|(reagent, _)| reagent.entry.unversioned().to_string());
+            triggers::has_room(&rows)?;
             let standings = opus.sanctum.standings();
             let ceiling = crate::schedules::ceiling(StandingKind::Webhook);
             let id = standings.mint(tx, &grant, ceiling)?;
@@ -501,6 +536,53 @@ impl Webhooks<'_> {
         });
         found.await
     }
+
+    pub(crate) async fn list(
+        &self,
+        op: Admitted<WebhookList>,
+    ) -> Result<WebhookListAnswer, Refusal> {
+        let listed = self.opus.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let after = op.args().after.map(|id| id.to_string());
+            let found = triggers::after(&rows, WEBHOOKS, &after.unwrap_or_default())?;
+            let (found, more) = triggers::page(found);
+            let shown = |it: Webhook| {
+                let id = it.id.to_string();
+                let last = rows.one(LAST_DELIVERY, [("standing_id", Value::Text(&id))])?;
+                Ok(webhook::Webhook {
+                    webhook: it.id,
+                    state: match it.is_reached {
+                        true => WebhookState::Active,
+                        false => WebhookState::Paused,
+                    },
+                    path: path(&it.slug),
+                    title: it.title,
+                    starts: started(&it.starts),
+                    last: last.map(|Took(Last { at, run })| webhook::Last { at, run }),
+                })
+            };
+            let webhooks = found.into_iter().map(shown);
+            let webhooks: Vec<_> = webhooks.collect::<Result<_, Refusal>>()?;
+            let next = webhooks.last().filter(|_| more).map(|it| it.webhook);
+            Ok(WebhookListAnswer::Webhooks { webhooks, next })
+        });
+        listed.await
+    }
+
+    /// Ends a webhook for good, and stops what it started that still runs.
+    pub(crate) async fn delete(
+        &self,
+        op: Admitted<WebhookDelete>,
+    ) -> Result<WebhookDeleteAnswer, Refusal> {
+        let opus = self.opus.clone();
+        let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let (grant, webhook) = (op.enter(tx)?, op.args().webhook);
+            find(&tx.athanor(&grant), webhook)?.ok_or(NOT_FOUND)?;
+            triggers::end(&opus, tx, &grant, webhook)?;
+            Ok(WebhookDeleteAnswer::Deleted { webhook })
+        });
+        ended.await
+    }
 }
 
 #[cfg(test)]
@@ -524,12 +606,14 @@ mod tests {
             verified.await.unwrap()
         };
         let claims = async |body: &str, verified: Verified| {
-            let delivery = Delivery {
-                id: "one".to_owned(),
+            let request = Request {
                 headers: Vec::new(),
                 body: body.to_owned(),
-                request: "req_1".to_owned(),
+                id: "req_1".to_owned(),
+                received_at: 1,
             };
+            let webhook = home.among(move |rows| Ok(find(rows, id)?)).await;
+            let delivery = Delivery::of(webhook.unwrap(), "one", &request);
             let opus = home.opus.clone();
             let claimed = home
                 .store()

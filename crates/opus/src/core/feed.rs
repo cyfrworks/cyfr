@@ -9,7 +9,6 @@ use prima::EntryRef;
 use prima::entry::EntryKind;
 use prima::json::{self, Members, Value, object};
 
-use crate::core::fire::{Cron, Due};
 use crate::core::shape::{Reads, Shape, Why, Wrong, member, only, wrong};
 
 /// How often a feed runs, in minutes: every whole part of an hour.
@@ -300,9 +299,10 @@ impl Binding {
         ])
     }
 
-    /// When it runs: at every whole multiple of its interval in an hour.
-    pub(crate) fn due(&self) -> Option<Due> {
-        Cron::read(&expression(self.minutes), 0).map(Due::Cron)
+    /// The five fields it runs by, in UTC: at every whole multiple of its
+    /// interval in an hour.
+    pub(crate) fn expression(&self) -> String {
+        expression(self.minutes)
     }
 
     /// Whether the feed keeps `result`: it is no larger than one may be, and
@@ -328,7 +328,7 @@ mod tests {
     use prima::testkit::{cases, integer, text, vectors};
 
     use super::*;
-    use crate::core::fire::next;
+    use crate::core::fire::{Cron, Due, next};
 
     fn value(of: &serde_json::Value) -> Value {
         json::read(of.to_string().as_bytes()).unwrap()
@@ -431,7 +431,8 @@ mod tests {
                 ..bindings[0].clone()
             };
             // Of an hour that begins, it is the first of the next part of it.
-            let next = next(&binding.due().unwrap(), 3_600_000);
+            let due = Cron::read(&binding.expression(), 0).map(Due::Cron);
+            let next = next(&due.unwrap(), 3_600_000);
             assert_eq!(next, Some(3_600_000 + minutes * 60_000));
         }
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Schedules: what starts something at its time.
+//! Schedules: what starts something at its time, every time, though what it
+//! started before still goes on.
 
 use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WallTime};
 use prima::op::Effect;
@@ -12,19 +13,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::Opus;
-use crate::core::fire::{self, Cron, Due};
-use crate::ops::schedule::{self, Note, Started, Starts, Trigger, TriggerState, When};
+use crate::core::fire::{self, Due};
+use crate::ops::schedule::{self, Note, ScheduleState, Started, Starts, When};
 use crate::ops::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleList, ScheduleListAnswer, ScheduleSet,
     ScheduleSetAnswer,
 };
 use crate::runs::{Begun, Origin};
 use crate::tables::{
-    ADD_SCHEDULE, FIRST_DUE, LAST_DELIVERY, LAST_FIRE, OpusTables, SCHEDULE, SCHEDULE_CALLED,
-    SCHEDULES, SET_SCHEDULE,
+    ADD_SCHEDULE, FIRST_DUE, OpusTables, SCHEDULE, SCHEDULE_CALLED, SCHEDULE_STARTED, SCHEDULES,
+    SET_SCHEDULE,
 };
-use crate::triggers::{self, Acts, First, Kind, Last, NOT_FOUND, Named, keyed, stored, text};
-use crate::{feeds, webhooks};
+use crate::triggers::{self, Acts, First, Kind, Last, Named, keyed, text};
 
 /// Owed when a schedule that starts a note is due, in its athanor's scope.
 /// One that starts a reagent has its run in the commit that fires it.
@@ -52,32 +52,22 @@ const NEVER: Refusal = Refusal::new(
     "There is no such time ahead.",
 );
 
-/// The most triggers one answer lists.
-const AT_ONCE: usize = 50;
-
-fn due(when: &When) -> Option<Due> {
-    match when {
-        When::Cron(cron) => Cron::read(&cron.expression, cron.zone).map(Due::Cron),
-        When::At(at) => Some(Due::At(*at)),
-    }
-}
+const NOT_FOUND: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("schedule_not_found"),
+    "There is no such schedule here.",
+);
 
 /// A schedule as its athanor's rows have it.
 pub(crate) struct Schedule {
     id: StandingId,
     title: String,
     when: When,
-    due: Due,
+    pub(crate) due: Due,
     pub(crate) starts: Starts,
     /// When it is next due. None for one that is paused or over.
     next: Option<u64>,
-}
-
-impl Schedule {
-    /// The first time it names after `now`.
-    pub(crate) fn after(&self, now: u64) -> Option<u64> {
-        fire::next(&self.due, now)
-    }
+    last: Option<Last>,
 }
 
 impl Record for Schedule {
@@ -86,10 +76,11 @@ impl Record for Schedule {
         Ok(Self {
             id: triggers::standing(row)?,
             title: row.text("title")?.to_owned(),
-            due: due(&when).ok_or(triggers::CORRUPT)?,
+            due: triggers::due(&when).ok_or(triggers::CORRUPT)?,
             when,
             starts: triggers::parsed(row, "starts")?,
             next: triggers::number(row, "due_at")?,
+            last: triggers::last(row)?,
         })
     }
 }
@@ -102,21 +93,21 @@ pub(crate) fn find(
     rows.one(SCHEDULE, [("standing_id", Value::Text(&id))])
 }
 
-/// Fires the schedule of `acts` at `due_at`, and has it be due next at the
-/// first time after now: what it missed meanwhile is this one fire.
+/// Fires the schedule of `acts` for `due_at`, once. It fires each time it is
+/// due, whether or not the run it started last still goes on: nothing is
+/// passed over because two would run at once.
 pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Refusal> {
     let (rows, id) = (&acts.rows, acts.id);
-    let schedule = find(rows, id)?;
-    let next = schedule.as_ref().and_then(|it| it.after(rows.now().0));
-    triggers::due_at(rows, id, Kind::Schedule, next)?;
-    if acts.fired(due_at)? {
-        return Ok(None);
-    }
-    let Some(schedule) = schedule else {
+    let Some(schedule) = find(rows, id)? else {
+        triggers::silence(rows, id)?;
         return Ok(None);
     };
+    if acts.passes(Kind::Schedule, &schedule.due, due_at)? {
+        return Ok(None);
+    }
+    acts.moves_on(Kind::Schedule, &schedule.due)?;
     let begun = match &schedule.starts {
-        Starts::Reagent(reagent) => acts.begins(
+        Starts::Reagent(reagent) => acts.begins_in_time(
             Origin::Schedule,
             &reagent.entry,
             &reagent.function,
@@ -137,112 +128,17 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
             None
         }
     };
-    acts.fires(due_at, begun.as_ref().map(|begun| begun.id))?;
+    acts.fires(&schedule.when, &schedule.due, due_at)?;
+    acts.started(SCHEDULE_STARTED, begun.as_ref().map(|begun| begun.id))?;
     Ok(begun)
 }
 
-/// The last time `id` started something: a fire, or a delivery of a webhook.
-fn last(
-    rows: &impl ScopedRead,
-    id: StandingId,
-    kind: schedule::Kind,
-) -> Result<Option<schedule::Last>, Refusal> {
-    let id = id.to_string();
-    let query = match kind {
-        schedule::Kind::Webhook => LAST_DELIVERY,
-        schedule::Kind::Schedule | schedule::Kind::Feed => LAST_FIRE,
-    };
-    let last: Option<Last> = rows.one(query, [("standing_id", Value::Text(&id))])?;
-    Ok(last.map(|last| schedule::Last {
-        at: last.at,
-        run: last.run,
-    }))
-}
-
-/// What a trigger starts, and nothing of what that is given.
+/// What a schedule starts, and nothing of what that is given.
 fn started(starts: &Starts) -> Started {
     match starts {
         Starts::Reagent(reagent) => Started::Reagent(reagent.entry.clone()),
         Starts::Thread(note) => Started::Thread(note.thread),
     }
-}
-
-/// Where a trigger stands: it starts something, or is paused, or never will
-/// again.
-fn state(starts_something: bool, is_over: bool) -> TriggerState {
-    match (starts_something, is_over) {
-        (true, _) => TriggerState::Active,
-        (false, false) => TriggerState::Paused,
-        (false, true) => TriggerState::Over,
-    }
-}
-
-/// The triggers of `kind` after `after`, at most `most` of them.
-fn listed(
-    rows: &impl ScopedRead,
-    kind: schedule::Kind,
-    after: &str,
-    most: usize,
-) -> Result<Vec<Trigger>, Refusal> {
-    let which = || [("after", Value::Text(after)), ("most", stored(most as u64))];
-    let bare = |trigger, title, starts, state| Trigger {
-        trigger,
-        kind,
-        title,
-        state,
-        starts,
-        when: None,
-        every_minutes: None,
-        path: None,
-        next: None,
-        last: None,
-    };
-    let mut found: Vec<Trigger> = match kind {
-        schedule::Kind::Schedule => {
-            let schedules: Vec<Schedule> = rows.many(SCHEDULES, which())?;
-            let now = rows.now().0;
-            let shown = |it: Schedule| {
-                let state = state(it.next.is_some(), it.after(now).is_none());
-                Trigger {
-                    next: it.next,
-                    when: Some(it.when),
-                    ..bare(it.id, it.title, started(&it.starts), state)
-                }
-            };
-            schedules.into_iter().map(shown).collect()
-        }
-        schedule::Kind::Webhook => {
-            let webhooks = webhooks::many(rows, which())?.into_iter();
-            let shown = |it: webhooks::Webhook| Trigger {
-                path: Some(webhooks::path(&it.slug)),
-                ..bare(
-                    it.id,
-                    it.title,
-                    started(&it.starts),
-                    state(it.is_reached, false),
-                )
-            };
-            webhooks.map(shown).collect()
-        }
-        schedule::Kind::Feed => {
-            let feeds = feeds::many(rows, which())?.into_iter();
-            let shown = |it: feeds::Feed| Trigger {
-                every_minutes: Some(it.binding.minutes),
-                next: it.next,
-                ..bare(
-                    it.id,
-                    it.binding.label,
-                    Started::Reagent(it.version),
-                    state(it.next.is_some(), false),
-                )
-            };
-            feeds.map(shown).collect()
-        }
-    };
-    for trigger in &mut found {
-        trigger.last = last(rows, trigger.trigger, kind)?;
-    }
-    Ok(found)
 }
 
 pub struct Schedules<'o> {
@@ -276,7 +172,7 @@ impl Schedules<'_> {
         &self,
         op: Admitted<ScheduleSet>,
     ) -> Result<ScheduleSetAnswer, Refusal> {
-        let due = due(&op.args().when).ok_or(NO_TIME)?;
+        let due = triggers::due(&op.args().when).ok_or(NO_TIME)?;
         let opus = self.opus.clone();
         let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let (grant, args) = (op.enter(tx)?, op.args());
@@ -296,7 +192,11 @@ impl Schedules<'_> {
                 ("starts", Value::Text(&starts)),
                 ("entry", text(&entry)),
             ];
-            let next = fire::next(&due, rows.now().0);
+            let now = rows.now().0;
+            let next = match args.schedule {
+                Some(id) => triggers::later(&rows, id, &due, now)?,
+                None => fire::next(&due, now),
+            };
             let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
             let before = before.transpose()?;
             // One that is over may be called something else, and one is not
@@ -313,6 +213,7 @@ impl Schedules<'_> {
                     before.id
                 }
                 None => {
+                    triggers::has_room(&rows)?;
                     let id = opus.sanctum.standings().mint(
                         tx,
                         &grant,
@@ -327,6 +228,8 @@ impl Schedules<'_> {
                         entry,
                         ("standing_id", Value::Text(&named)),
                         ("call_key", text(&key)),
+                        ("last_at", Value::Null),
+                        ("last_run", Value::Null),
                     ];
                     ScopedTx::run(&rows, ADD_SCHEDULE, first)?;
                     id
@@ -339,7 +242,9 @@ impl Schedules<'_> {
                     next: None,
                 });
             }
-            triggers::resume(&opus, tx, &grant, id)?;
+            // One that acts goes on. One that a restore suspended is refused:
+            // that is signed for elsewhere.
+            opus.sanctum.standings().reenable(tx, &grant, id, None)?;
             triggers::due_at(&rows, id, Kind::Schedule, next)?;
             Ok(ScheduleSetAnswer::Set { schedule: id, next })
         });
@@ -377,44 +282,46 @@ impl Schedules<'_> {
         op: Admitted<ScheduleList>,
     ) -> Result<ScheduleListAnswer, Refusal> {
         let listed = self.opus.sanctum.store().read(move |tx| {
-            let (rows, args) = (tx.athanor(&op.enter(tx)?), op.args());
-            let after = args.after.map(|id| id.to_string()).unwrap_or_default();
-            let all = [
-                schedule::Kind::Schedule,
-                schedule::Kind::Webhook,
-                schedule::Kind::Feed,
-            ];
-            let mut triggers = Vec::new();
-            for kind in all {
-                if args.kind.is_none_or(|only| only == kind) {
-                    triggers.extend(listed(&rows, kind, &after, AT_ONCE + 1)?);
-                }
-            }
-            triggers.sort_by_key(|it| it.trigger);
-            let more = triggers.len() > AT_ONCE;
-            triggers.truncate(AT_ONCE);
-            let next = triggers.last().filter(|_| more).map(|it| it.trigger);
-            Ok(ScheduleListAnswer::Triggers { triggers, next })
+            let rows = tx.athanor(&op.enter(tx)?);
+            let after = op.args().after.map(|id| id.to_string());
+            let found = triggers::after(&rows, SCHEDULES, &after.unwrap_or_default())?;
+            let (found, more) = triggers::page(found);
+            let now = rows.now().0;
+            let shown = |it: Schedule| {
+                let is_over = || triggers::later(&rows, it.id, &it.due, now);
+                Ok(schedule::Schedule {
+                    schedule: it.id,
+                    state: match it.next {
+                        Some(_) => ScheduleState::Active,
+                        None if is_over()?.is_none() => ScheduleState::Over,
+                        None => ScheduleState::Paused,
+                    },
+                    title: it.title,
+                    starts: started(&it.starts),
+                    when: it.when,
+                    next: it.next,
+                    last: it.last.map(|Last { at, run }| schedule::Last { at, run }),
+                })
+            };
+            let schedules = found.into_iter().map(shown);
+            let schedules: Vec<_> = schedules.collect::<Result<_, Refusal>>()?;
+            let next = schedules.last().filter(|_| more).map(|it| it.schedule);
+            Ok(ScheduleListAnswer::Schedules { schedules, next })
         });
         listed.await
     }
 
-    /// Ends a trigger for good, whatever starts it, and stops what it
-    /// started that still runs.
+    /// Ends a schedule for good, and stops what it started that still runs.
     pub(crate) async fn delete(
         &self,
         op: Admitted<ScheduleDelete>,
     ) -> Result<ScheduleDeleteAnswer, Refusal> {
         let opus = self.opus.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
-            let grant = op.enter(tx)?;
-            let (rows, trigger) = (tx.athanor(&grant), op.args().trigger);
-            if !triggers::forget(&rows, trigger)? {
-                return Err(NOT_FOUND);
-            }
-            opus.sanctum.standings().revoke(tx, &grant, trigger)?;
-            triggers::stop(&rows, Some(trigger))?;
-            Ok(ScheduleDeleteAnswer::Deleted { trigger })
+            let (grant, schedule) = (op.enter(tx)?, op.args().schedule);
+            find(&tx.athanor(&grant), schedule)?.ok_or(NOT_FOUND)?;
+            triggers::end(&opus, tx, &grant, schedule)?;
+            Ok(ScheduleDeleteAnswer::Deleted { schedule })
         });
         ended.await
     }

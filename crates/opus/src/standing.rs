@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What Opus does about a right to act that changed: what a standing that is
-//! gone had started ends, and one that is given back starts things again.
+//! gone had started ends, one that is given back starts things again, and of
+//! one that was ended for good nothing is kept.
 
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, Value, WriteTx};
 use prima::{Refusal, ScopeId};
@@ -10,16 +11,18 @@ use sanctum::{Entered, STANDING_CHANGED, StandingChange, StandingChanged};
 
 use crate::Opus;
 use crate::programs;
-use crate::runs::{Ending, RunEnd, settle_anywhere, written_down};
-use crate::tables::{CURSORS, DROP_DUE_OF, DROP_SLUGS_OF, GIVEN_UP, OPEN_OF, OpusTables};
-use crate::triggers::{self, NamedRun};
+use crate::runs::written_down;
+use crate::tables::{CURSORS, DROP_DUE_OF, DROP_SLUGS_OF, GIVEN_UP, OpusTables};
+use crate::triggers;
 
 /// Hears of each standing that is suspended, given back or revoked, and of
 /// each person's own place in the home, which all of theirs follow.
 ///
-/// It gives back too, so it goes in no lane of what only takes away. Until
-/// it has heard, a right that is gone does nothing all the same: every claim
-/// and every host call asks Sanctum in its own transaction.
+/// It is done though the disk is nearly full: a right that is gone stops
+/// what it started. One that is given back is only put where it is looked
+/// for, and is asked for again in the transaction that starts anything by
+/// it, which waits for room. Until it has heard, a right that is gone does
+/// nothing all the same: every claim and every host call asks Sanctum.
 pub(crate) struct Changes(pub(crate) Opus);
 
 impl Consumer for Changes {
@@ -30,6 +33,7 @@ impl Consumer for Changes {
         cursors: CURSORS,
         parked: GIVEN_UP,
     };
+    const REDUCES_AUTHORITY: bool = true;
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         let Self(opus) = self;
@@ -41,19 +45,19 @@ impl Consumer for Changes {
         } = record.read()?;
         // Nobody's rows are entered of a person the home lets in no more.
         let entered = opus.sanctum.reactions().enter(tx, record)?;
-        let rows = match &entered {
-            Entered::Athanor(grant) => Some(tx.athanor(grant)),
+        let grant = match &entered {
+            Entered::Athanor(grant) => Some(grant),
             Entered::Seats(_) | Entered::Nothing => None,
         };
         if change == StandingChange::Reenabled {
-            if let Some(rows) = rows {
-                match standing {
-                    Some(id) => triggers::wake(&rows, id)?,
-                    None => {
-                        written_down(&rows)?;
-                        programs::written_down(&rows)?;
-                    }
+            match (grant, standing) {
+                (Some(grant), Some(id)) => triggers::wake(opus, tx, grant, id)?,
+                (Some(grant), None) => {
+                    let rows = tx.athanor(grant);
+                    written_down(&rows)?;
+                    programs::written_down(&rows)?;
                 }
+                (None, _) => {}
             }
             return Ok(Reaction::Done);
         }
@@ -67,22 +71,49 @@ impl Consumer for Changes {
                 }
             }
         }
-        match (&rows, standing) {
-            (Some(rows), _) => triggers::stop(rows, standing)?,
-            (None, None) => {
-                let whose = athanor.to_string();
-                let open = home.many::<NamedRun>(OPEN_OF, [("athanor_id", Value::Text(&whose))])?;
-                for NamedRun(run) in open {
-                    settle_anywhere(&opus.sanctum, tx, run, &RunEnd::Stopped, Ending::HERE)?;
-                }
-            }
+        let more = match (grant, standing) {
+            (Some(grant), _) => triggers::stop(&tx.athanor(grant), standing)?,
+            (None, None) => triggers::stop_all(opus, tx, athanor)?,
             // Their person's own place is gone too, and that stops them all.
-            (None, Some(_)) => {}
+            (None, Some(_)) => false,
+        };
+        if more {
+            return Ok(Reaction::More);
         }
         programs::ends_under(opus, tx, athanor, standing)?;
-        if let (Some(rows), Some(id), StandingChange::Revoked) = (&rows, standing, change) {
-            triggers::forget(rows, id)?;
-        }
         Ok(Reaction::Done)
+    }
+}
+
+/// Deletes what is kept of a schedule, a webhook or a feed whose standing
+/// was ended for good: so much in one commit, however much there is, and
+/// wherever the home stopped in between. Its person was answered before.
+pub(crate) struct Endings(pub(crate) Opus);
+
+impl Consumer for Endings {
+    type Domain = OpusTables;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "opus.trigger",
+        subscribes: &[STANDING_CHANGED],
+        cursors: CURSORS,
+        parked: GIVEN_UP,
+    };
+    const REDUCES_AUTHORITY: bool = true;
+
+    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        let Self(opus) = self;
+        let changed: StandingChanged = record.read()?;
+        let (StandingChange::Revoked, Some(id)) = (changed.change, changed.standing) else {
+            return Ok(Reaction::Done);
+        };
+        // What is left of someone who is let in no more goes with their
+        // athanor.
+        let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? else {
+            return Ok(Reaction::Done);
+        };
+        Ok(match triggers::forget(&tx.athanor(&grant), id)? {
+            true => Reaction::More,
+            false => Reaction::Done,
+        })
     }
 }

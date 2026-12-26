@@ -9,24 +9,28 @@
 //! `opus_slugs` by its address. What is found there is claimed in one
 //! transaction, in which Sanctum says that its standing acts
 //! (`Standings::hold`), and one whose standing does not is taken off the list
-//! until it is given back.
+//! until it is given back. Of a person who waits for their account nothing is
+//! claimed until it was read, and nobody else waits for that.
 
 use std::time::Duration;
 
 use arca::{
-    AthanorGrant, AthanorTx, Head, Lane, Record, Row, ScopedRead, ScopedTx, Value, WriteTx,
+    AthanorGrant, AthanorTx, Change, Head, Lane, Query, Record, Row, ScopedRead, ScopedTx, Value,
+    WriteTx,
 };
 use prima::json;
 use prima::task::{Exit, Work};
-use prima::{Class, EntryRef, Reason, Refusal, RunId, StandingId};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, StandingId};
 use sanctum::{CallKey, StandingLive};
 
-use crate::ops::schedule::{Note, Reagent, Starts};
+use crate::core::fire::{self, Cron, Due, Fired};
+use crate::ops::schedule::{Note, Reagent, Starts, When};
 use crate::rows::{self, HomeRows};
-use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, undecided};
+use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::tables::{
-    ADD_DUE, ADD_FIRE, ADD_SLUG, AHEAD, DROP_DUE, DROP_FEED, DROP_SCHEDULE, DROP_SLUG,
-    DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRED, FORGET_DELIVERIES, FORGET_FIRES, OpusTables,
+    ADD_DUE, ADD_FIRES, ADD_SLUG, AHEAD, DELIVERY_PAST, DROP_DELIVERIES, DROP_DUE, DROP_FEED,
+    DROP_FIRES, DROP_SCHEDULE, DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT,
+    FIRES_BEFORE, FIRES_GO_ON, FIRES_PAST, OPEN_OF, OpusTables, TRIGGERS,
 };
 use crate::{Opus, feeds, schedules, webhooks};
 
@@ -40,14 +44,21 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 const SET_BACK_MS: u64 = 1_000;
 /// How soon what could not be started is tried again.
 const AGAIN_MS: u64 = 30_000;
-/// How long it is known that a time was fired. A clock that is set back
-/// farther than this may bring it again.
-const FIRES_KEPT_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+/// How many of the times one that was fired is followed by are looked at in
+/// one transaction for the first that was not.
+const LOOKS: usize = 64;
+/// How many runs one transaction stops, and how much of what one that was
+/// ended left it deletes.
+const STOPS: usize = 32;
+const FORGETS: u64 = 1_000;
+/// How much of one person's starts by itself, whatever starts it: what is
+/// taken from them at once when they leave is no more than that.
+const MOST: u64 = 128;
 
-pub(crate) const NOT_FOUND: Refusal = Refusal::new(
-    Class::NotFound,
-    Reason::new("trigger_not_found"),
-    "There is nothing like that here that starts by itself.",
+const TOO_MANY: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("trigger_limit"),
+    "You have as many schedules, webhooks and feeds as you may. End one first.",
 );
 const NO_FUNCTION: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -177,16 +188,69 @@ pub(crate) struct Last {
     pub(crate) run: Option<RunId>,
 }
 
-impl Record for Last {
+/// What a row says of it, if it ever did.
+pub(crate) fn last(row: &Row<'_>) -> Read<Option<Last>> {
+    let run = match row.get("last_run")? {
+        Value::Null => None,
+        Value::Text(run) => Some(RunId::parse(run).map_err(|_| CORRUPT)?),
+        _ => return Err(CORRUPT),
+    };
+    Ok(number(row, "last_at")?.map(|at| Last { at, run }))
+}
+
+impl Record for Fired {
     fn read(row: &Row<'_>) -> Read<Self> {
-        let run = match row.get("run_id")? {
-            Value::Null => None,
-            Value::Text(run) => Some(RunId::parse(run).map_err(|_| CORRUPT)?),
-            _ => return Err(CORRUPT),
-        };
-        let at = number(row, "at")?.ok_or(CORRUPT)?;
-        Ok(Self { at, run })
+        let at = |name| number(row, name)?.ok_or(CORRUPT);
+        Ok(Self {
+            first: at("first_at")?,
+            last: at("last_at")?,
+            due: due(&parsed(row, "due")?).ok_or(CORRUPT)?,
+        })
     }
+}
+
+/// When what `when` says is due. None for what is no such thing.
+pub(crate) fn due(when: &When) -> Option<Due> {
+    match when {
+        When::Cron(cron) => Cron::read(&cron.expression, cron.zone).map(Due::Cron),
+        When::At(at) => Some(Due::At(*at)),
+    }
+}
+
+/// Whether `at` is a time `id` was fired for.
+fn fired(rows: &impl ScopedRead, id: StandingId, at: u64) -> Read<bool> {
+    let id = id.to_string();
+    let about = [("standing_id", Value::Text(&id)), ("at", stored(at))];
+    let about: Vec<Fired> = rows.many(FIRES_ABOUT, about)?;
+    Ok(about.iter().any(|fired| fired.has(at)))
+}
+
+/// The first time after `after`, as `due` names them, that `id` was not
+/// fired for: a clock that was ahead fired some that are still to come.
+/// Where a great many were it is one of those, and is looked past in its
+/// turn.
+pub(crate) fn later(
+    rows: &impl ScopedRead,
+    id: StandingId,
+    due: &Due,
+    after: u64,
+) -> Read<Option<u64>> {
+    let named = id.to_string();
+    let mut next = fire::next(due, after);
+    for _ in 0..LOOKS {
+        let Some(at) = next else {
+            return Ok(None);
+        };
+        let about = [("standing_id", Value::Text(&named)), ("at", stored(at))];
+        let about: Vec<Fired> = rows.many(FIRES_ABOUT, about)?;
+        let Some(over) = about.iter().find(|fired| fired.has(at)) else {
+            return Ok(next);
+        };
+        // Of the same rule, all of them were.
+        let past = if over.due == *due { over.last } else { at };
+        next = fire::next(due, past);
+    }
+    Ok(next)
 }
 
 /// Has `id` be due at `due_at` and at no other time.
@@ -248,69 +312,178 @@ pub(crate) fn acting<'x>(
 }
 
 /// Pauses `id`, as its person does. One that does not act stays as it is,
-/// for the reason it has.
+/// for the reason it has. Whether its person waits for their account is not
+/// asked: this only takes away.
 pub(crate) fn pause<'x>(
     opus: &Opus,
     tx: &WriteTx<'x>,
     owner: &AthanorGrant<'x>,
     id: StandingId,
 ) -> Result<(), Refusal> {
-    if acting(opus, tx, id)?.is_some() {
-        opus.sanctum.standings().suspend(tx, owner, id)?;
+    match opus.sanctum.standings().suspend(tx, owner, id) {
+        Err(why) if why.class != Class::Conflict => Err(why),
+        Ok(()) | Err(_) => Ok(silence(&tx.home::<OpusTables>(), id)?),
     }
-    Ok(silence(&tx.home::<OpusTables>(), id)?)
 }
 
-/// Has `id` act, as its person gives it back. One that a restore suspended
-/// is refused: that is signed for elsewhere.
-pub(crate) fn resume<'x>(
+/// Refuses one more to a person who has as much that starts by itself as
+/// they may, what is paused and what is over among it.
+pub(crate) fn has_room(rows: &impl ScopedRead) -> Result<(), Refusal> {
+    let count: Option<Count> = rows.one(TRIGGERS, ())?;
+    if count.is_some_and(|count| count.0 >= MOST) {
+        return Err(TOO_MANY);
+    }
+    Ok(())
+}
+
+/// Whether the athanor of `rows` holds `entry`, at the version it names or
+/// at any.
+pub(crate) fn is_held(
+    opus: &Opus,
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+) -> Result<bool, Refusal> {
+    match opus.compendium.entries().version(rows, entry) {
+        Ok(_) => Ok(true),
+        Err(why) if why.class == Class::NotFound => Ok(false),
+        Err(why) => Err(why),
+    }
+}
+
+/// Puts `id` back where it is found, now that its standing acts again: due
+/// at the next time it names, and not at one that passed meanwhile. One
+/// whose reagent is gone by now is paused, as the entry's removal pauses it.
+pub(crate) fn wake<'x>(
     opus: &Opus,
     tx: &WriteTx<'x>,
     owner: &AthanorGrant<'x>,
     id: StandingId,
 ) -> Result<(), Refusal> {
-    if acting(opus, tx, id)?.is_none() {
-        opus.sanctum.standings().reenable(tx, owner, id, None)?;
-    }
-    Ok(())
-}
-
-/// Puts `id` back where it is found, now that its standing acts again: due
-/// at the next time it names, and not at one that passed meanwhile.
-pub(crate) fn wake(rows: &AthanorTx<'_, '_>, id: StandingId) -> Result<(), Refusal> {
+    let rows = &tx.athanor(owner);
+    let now = rows.now().0;
+    let starts = |starts: &Starts| match starts {
+        Starts::Reagent(reagent) => is_held(opus, rows, &reagent.entry),
+        Starts::Thread(_) => Ok(true),
+    };
     if let Some(schedule) = schedules::find(rows, id)? {
-        due_at(rows, id, Kind::Schedule, schedule.after(rows.now().0))?;
+        if starts(&schedule.starts)? {
+            let next = later(rows, id, &schedule.due, now)?;
+            return Ok(due_at(rows, id, Kind::Schedule, next)?);
+        }
     } else if let Some(webhook) = webhooks::find(rows, id)? {
-        reached_at(rows, id, &webhook.slug)?;
-    } else if feeds::find(rows, id)?.is_some() {
-        due_at(rows, id, Kind::Feed, Some(rows.now().0))?;
+        if starts(&webhook.starts)? {
+            return Ok(reached_at(rows, id, &webhook.slug)?);
+        }
+    } else if let Some(feed) = feeds::find(rows, id)? {
+        if is_held(opus, rows, &feed.version)? {
+            return Ok(due_at(rows, id, Kind::Feed, Some(now))?);
+        }
+    } else {
+        return Ok(());
     }
-    Ok(())
+    pause(opus, tx, owner, id)
 }
 
-/// Stops the runs of this athanor that are open: those `standing` started,
-/// or every one.
-pub(crate) fn stop(rows: &AthanorTx<'_, '_>, standing: Option<StandingId>) -> Result<(), Refusal> {
-    for run in rows::open(rows, standing)? {
-        settle(rows, run, &RunEnd::Stopped, Ending::HERE)?;
+/// Stops some of the runs of this athanor that are open: those `standing`
+/// started, or any. Whether there are more.
+pub(crate) fn stop(
+    rows: &AthanorTx<'_, '_>,
+    standing: Option<StandingId>,
+) -> Result<bool, Refusal> {
+    let open = rows::open(rows, standing)?;
+    for run in open.iter().take(STOPS) {
+        settle(rows, *run, &RunEnd::Stopped, Ending::HERE)?;
     }
-    Ok(())
+    Ok(open.len() > STOPS)
 }
 
-/// Deletes a trigger and all that is kept of it. False when it is none of
-/// this athanor's.
-pub(crate) fn forget(rows: &AthanorTx<'_, '_>, id: StandingId) -> Result<bool, Refusal> {
+/// The same with nobody's rows entered, of a person the home lets in no
+/// more.
+pub(crate) fn stop_all(opus: &Opus, tx: &WriteTx<'_>, athanor: AthanorId) -> Result<bool, Refusal> {
+    let whose = athanor.to_string();
+    let open = [("athanor_id", Value::Text(&whose))];
+    let open: Vec<NamedRun> = tx.home::<OpusTables>().many(OPEN_OF, open)?;
+    for NamedRun(run) in open.iter().take(STOPS) {
+        settle_anywhere(&opus.sanctum, tx, *run, &RunEnd::Stopped, Ending::HERE)?;
+    }
+    Ok(open.len() > STOPS)
+}
+
+/// Ends `id` for good: nobody finds it from this commit on, and it takes no
+/// more time however much it was used. What it started is stopped, and what
+/// is kept of it deleted, as its standing's end is heard of.
+pub(crate) fn end<'x>(
+    opus: &Opus,
+    tx: &WriteTx<'x>,
+    owner: &AthanorGrant<'x>,
+    id: StandingId,
+) -> Result<(), Refusal> {
+    drops(&tx.athanor(owner), id)?;
+    opus.sanctum.standings().revoke(tx, owner, id)
+}
+
+/// Deletes the trigger itself, and where it is found.
+fn drops(rows: &AthanorTx<'_, '_>, id: StandingId) -> Read<()> {
     silence(rows, id)?;
-    let named = id.to_string();
-    let named = || ("standing_id", Value::Text(&named));
-    let mut any = false;
+    let id = id.to_string();
     for table in [DROP_SCHEDULE, DROP_WEBHOOK, DROP_FEED] {
-        any |= ScopedTx::run(rows, table, [named()])?.0 > 0;
+        ScopedTx::run(rows, table, [("standing_id", Value::Text(&id))])?;
     }
-    for table in [FORGET_FIRES, FORGET_DELIVERIES] {
-        ScopedTx::run(rows, table, [named(), ("before", stored(u64::MAX))])?;
+    Ok(())
+}
+
+/// The first delivery, and the first fires, past a batch.
+struct PastDelivery(String);
+
+impl Record for PastDelivery {
+    fn read(row: &Row<'_>) -> Read<Self> {
+        Ok(Self(row.text("delivery_id")?.to_owned()))
     }
-    Ok(any)
+}
+
+struct PastFire(u64);
+
+impl Record for PastFire {
+    fn read(row: &Row<'_>) -> Read<Self> {
+        number(row, "first_at")?.ok_or(CORRUPT).map(Self)
+    }
+}
+
+/// Deletes a trigger that was ended and some of what is kept of it. Whether
+/// there is more.
+pub(crate) fn forget(rows: &AthanorTx<'_, '_>, id: StandingId) -> Result<bool, Refusal> {
+    drops(rows, id)?;
+    let id = id.to_string();
+    let id = || ("standing_id", Value::Text(&id));
+    let batch = || [id(), ("most", stored(FORGETS))];
+    let delivery: Option<PastDelivery> = ScopedRead::one(rows, DELIVERY_PAST, batch())?;
+    let past = delivery.as_ref().map(|past| past.0.as_str());
+    let past = past.map_or(Value::Null, Value::Text);
+    ScopedTx::run(rows, DROP_DELIVERIES, [id(), ("past", past)])?;
+    let fire: Option<PastFire> = ScopedRead::one(rows, FIRES_PAST, batch())?;
+    let past = fire.as_ref().map_or(Value::Null, |past| stored(past.0));
+    ScopedTx::run(rows, DROP_FIRES, [id(), ("past", past)])?;
+    Ok(delivery.is_some() || fire.is_some())
+}
+
+/// The most of one kind that one answer lists.
+const AT_ONCE: usize = 50;
+
+/// Those `query` finds after `after`, one more than an answer lists.
+pub(crate) fn after<T: Record>(
+    rows: &impl ScopedRead,
+    query: &'static Query<OpusTables>,
+    after: &str,
+) -> Read<Vec<T>> {
+    let most = stored(AT_ONCE as u64 + 1);
+    rows.many(query, [("after", Value::Text(after)), ("most", most)])
+}
+
+/// What one answer lists of those `after` found, and whether there are more.
+pub(crate) fn page<T>(mut found: Vec<T>) -> (Vec<T>, bool) {
+    let more = found.len() > AT_ONCE;
+    found.truncate(AT_ONCE);
+    (found, more)
 }
 
 /// The function `name` of the reagent, as its version's functions document
@@ -377,9 +550,7 @@ impl<'t, 'x> Acts<'t, 'x> {
     }
 
     /// Writes down a run of its own, which is given out once the transaction
-    /// has committed. None for what cannot be run, however often it is
-    /// tried: an entry that is gone pauses what starts it. What the home
-    /// could not do just now is a refusal, and leaves the claim undone.
+    /// has committed. None where its reagent is gone, which pauses it.
     pub(crate) fn begins(
         &self,
         origin: Origin,
@@ -401,47 +572,88 @@ impl<'t, 'x> Acts<'t, 'x> {
         );
         match begun {
             Ok(begun) => Ok(Some(begun)),
-            Err(why) if undecided(&why) => Err(why),
             Err(why) if why.class == Class::NotFound => {
                 pause(self.opus, self.tx, self.live.grant(), self.id)?;
                 Ok(None)
             }
-            Err(_) => Ok(None),
+            Err(why) => Err(why),
         }
     }
 
-    /// Whether `due_at` was fired already, or passed over by a fire that
-    /// stands for it: a clock that was set back brings a time again.
-    pub(crate) fn fired(&self, due_at: u64) -> Read<bool> {
-        let id = self.id.to_string();
-        let at = [
-            ("standing_id", Value::Text(&id)),
-            ("due_at", stored(due_at)),
-        ];
-        let fired: Option<Count> = ScopedRead::one(&self.rows, FIRED, at)?;
-        Ok(fired.is_some_and(|fired| fired.0 > 0))
+    /// The same for a time that is due. One that cannot be run however often
+    /// it is tried is none, and its time is over. What the home could not do
+    /// just now leaves it due.
+    pub(crate) fn begins_in_time(
+        &self,
+        origin: Origin,
+        entry: &EntryRef,
+        function: &str,
+        input: &json::Value,
+    ) -> Result<Option<Begun>, Refusal> {
+        match self.begins(origin, entry, function, input) {
+            Err(why) if !undecided(&why) => Ok(None),
+            begun => begun,
+        }
     }
 
-    /// Writes down that `due_at` was fired, and forgets those of long ago.
-    pub(crate) fn fires(&self, due_at: u64, run: Option<RunId>) -> Read<()> {
-        let (id, run, now) = (
-            self.id.to_string(),
-            run.map(|run| run.to_string()),
-            self.rows.now().0,
-        );
-        let before = now.saturating_sub(FIRES_KEPT_MS);
-        let old = [
+    /// Whether `at` was fired before: a clock that was set back brings a
+    /// time again. It is due then at the first time after it that was not,
+    /// which may have passed too.
+    pub(crate) fn passes(&self, kind: Kind, due: &Due, at: u64) -> Read<bool> {
+        let was = fired(&self.rows, self.id, at)?;
+        if was {
+            let next = later(&self.rows, self.id, due, at)?;
+            due_at(&self.rows, self.id, kind, next)?;
+        }
+        Ok(was)
+    }
+
+    /// Has it be due next at the first time after now that was not fired:
+    /// what it missed meanwhile is the one fire that is claimed.
+    pub(crate) fn moves_on(&self, kind: Kind, due: &Due) -> Read<()> {
+        let next = later(&self.rows, self.id, due, self.rows.now().0)?;
+        due_at(&self.rows, self.id, kind, next)
+    }
+
+    /// Writes down that `at` was fired, as `when` has it due, for good.
+    pub(crate) fn fires(&self, when: &When, due: &Due, at: u64) -> Read<()> {
+        let (id, when) = (self.id.to_string(), written(when)?);
+        let id = ("standing_id", Value::Text(&id));
+        let before = [id, ("at", stored(at))];
+        let before: Option<Fired> = ScopedRead::one(&self.rows, FIRES_BEFORE, before)?;
+        let last = ("last_at", stored(at));
+        match before.filter(|before| before.goes_on(due, at)) {
+            Some(before) => {
+                let go_on = [last, id, ("first_at", stored(before.first))];
+                ScopedTx::run(&self.rows, FIRES_GO_ON, go_on)?;
+            }
+            None => {
+                let first = [
+                    id,
+                    ("first_at", stored(at)),
+                    last,
+                    ("due", Value::Text(&when)),
+                ];
+                ScopedTx::run(&self.rows, ADD_FIRES, first)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes down in its own row, by `started`, that it started something
+    /// now, and the run it did.
+    pub(crate) fn started(
+        &self,
+        started: &'static Change<OpusTables>,
+        run: Option<RunId>,
+    ) -> Read<()> {
+        let (id, run) = (self.id.to_string(), run.map(|run| run.to_string()));
+        let now = [
+            ("last_at", stored(self.rows.now().0)),
+            ("last_run", text(&run)),
             ("standing_id", Value::Text(&id)),
-            ("before", stored(before)),
         ];
-        ScopedTx::run(&self.rows, FORGET_FIRES, old)?;
-        let fired = [
-            ("standing_id", Value::Text(&id)),
-            ("due_at", stored(due_at)),
-            ("fired_at", stored(now)),
-            ("run_id", text(&run)),
-        ];
-        ScopedTx::run(&self.rows, ADD_FIRE, fired).map(drop)
+        ScopedTx::run(&self.rows, started, now).map(drop)
     }
 }
 
@@ -469,32 +681,41 @@ fn claim(opus: &Opus, tx: &WriteTx<'_>, waits: &Waits) -> Result<Option<Begun>, 
 
 /// Has each thing that is due after now be due at the first time it names
 /// after now, where it was put later than that: by a clock that was ahead,
-/// and is set right. Says the last one it looked at, or none past the last.
+/// and is set right. Says the last one it looked at, or none past the last,
+/// and whether any was left for a person who waits for their account.
 fn bring_forward(
     opus: &Opus,
     tx: &WriteTx<'_>,
     after: Option<StandingId>,
-) -> Result<Option<StandingId>, Refusal> {
+) -> Result<(Option<StandingId>, bool), Refusal> {
     let (home, now) = (tx.home::<OpusTables>(), tx.now().0);
     let after = after.map(|id| id.to_string()).unwrap_or_default();
     let ahead = [("now", stored(now)), ("standing_id", Value::Text(&after))];
     let ahead: Vec<Waits> = home.many(AHEAD, ahead)?;
+    let mut left = false;
     for waits in &ahead {
         let id = waits.standing;
-        let Some(live) = acting(opus, tx, id)? else {
+        // One that cannot be entered just now keeps no other waiting.
+        let Ok(live) = acting(opus, tx, id) else {
+            left = true;
+            continue;
+        };
+        let Some(live) = live else {
             silence(&home, id)?;
             continue;
         };
         let rows = tx.athanor(live.grant());
-        let first = match waits.kind {
-            Kind::Schedule => schedules::find(&rows, id)?.and_then(|it| it.after(now)),
-            Kind::Feed => feeds::find(&rows, id)?.and_then(|it| it.after(now)),
+        let due = match waits.kind {
+            Kind::Schedule => schedules::find(&rows, id)?.map(|it| it.due),
+            Kind::Feed => feeds::find(&rows, id)?.map(|it| it.due),
         };
+        let first = due.map(|due| later(&rows, id, &due, now)).transpose()?;
+        let first = first.flatten();
         if first.is_none_or(|first| first < waits.due_at) {
             due_at(&rows, id, waits.kind, first)?;
         }
     }
-    Ok(ahead.last().map(|waits| waits.standing))
+    Ok((ahead.last().map(|waits| waits.standing), left))
 }
 
 /// What a note says to whom, for whoever consumes the record of its fire or
@@ -536,18 +757,20 @@ impl Opus {
         Ok(())
     }
 
-    /// Brings forward what an earlier clock put too late.
-    async fn set_right(&self) -> Result<(), Refusal> {
-        let mut after = None;
+    /// Brings forward what an earlier clock put too late. Whether that is all
+    /// of it: of a person who waits for their account it is tried again.
+    async fn set_right(&self) -> Result<bool, Refusal> {
+        let (mut after, mut is_all) = (None, true);
         loop {
             let opus = self.clone();
             let next = self
                 .sanctum
                 .store()
                 .write(Lane::Normal, move |tx| bring_forward(&opus, tx, after));
-            after = next.await?;
+            let (last, left) = next.await?;
+            (after, is_all) = (last, is_all && !left);
             if after.is_none() {
-                return Ok(());
+                return Ok(is_all);
             }
         }
     }
@@ -608,7 +831,7 @@ impl Opus {
                     if now >= next {
                         changed.mark_unchanged();
                         if !is_right {
-                            is_right = opus.set_right().await.is_ok();
+                            is_right = opus.set_right().await.unwrap_or_default();
                         }
                         let again = now + AGAIN_MS;
                         next = opus.starts_due().await.unwrap_or(again);

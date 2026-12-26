@@ -9,18 +9,18 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "End a schedule, a webhook or a feed for good.",
+      "description": "End a schedule for good.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
-          "trigger": {
+          "schedule": {
             "maxLength": 40,
             "minLength": 40,
             "type": "string"
           }
         },
         "required": [
-          "trigger"
+          "schedule"
         ],
         "type": "object"
       },
@@ -33,14 +33,14 @@
               "deleted": {
                 "additionalProperties": false,
                 "properties": {
-                  "trigger": {
+                  "schedule": {
                     "maxLength": 40,
                     "minLength": 40,
                     "type": "string"
                   }
                 },
                 "required": [
-                  "trigger"
+                  "schedule"
                 ],
                 "type": "object"
               }
@@ -53,7 +53,7 @@
         ],
         "type": "object"
       },
-      "title": "End this"
+      "title": "End this schedule"
     },
     {
       "annotations": {
@@ -62,21 +62,13 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "What starts by itself for you, by a time, a delivery or an interval.",
+      "description": "What starts at a time for you.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "after": {
             "maxLength": 40,
             "minLength": 40,
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "schedule",
-              "webhook",
-              "feed"
-            ],
             "type": "string"
           }
         },
@@ -89,7 +81,7 @@
           {
             "additionalProperties": false,
             "properties": {
-              "triggers": {
+              "schedules": {
                 "additionalProperties": false,
                 "properties": {
                   "next": {
@@ -97,23 +89,10 @@
                     "minLength": 40,
                     "type": "string"
                   },
-                  "triggers": {
+                  "schedules": {
                     "items": {
                       "additionalProperties": false,
                       "properties": {
-                        "every_minutes": {
-                          "maximum": 60,
-                          "minimum": 1,
-                          "type": "integer"
-                        },
-                        "kind": {
-                          "enum": [
-                            "schedule",
-                            "webhook",
-                            "feed"
-                          ],
-                          "type": "string"
-                        },
                         "last": {
                           "additionalProperties": false,
                           "properties": {
@@ -138,9 +117,9 @@
                           "minimum": 0,
                           "type": "integer"
                         },
-                        "path": {
-                          "maxLength": 200,
-                          "minLength": 1,
+                        "schedule": {
+                          "maxLength": 40,
+                          "minLength": 40,
                           "type": "string"
                         },
                         "starts": {
@@ -186,11 +165,6 @@
                         "title": {
                           "maxLength": 120,
                           "minLength": 1,
-                          "type": "string"
-                        },
-                        "trigger": {
-                          "maxLength": 40,
-                          "minLength": 40,
                           "type": "string"
                         },
                         "when": {
@@ -242,11 +216,11 @@
                         }
                       },
                       "required": [
-                        "kind",
+                        "schedule",
                         "starts",
                         "state",
                         "title",
-                        "trigger"
+                        "when"
                       ],
                       "type": "object"
                     },
@@ -256,20 +230,20 @@
                   }
                 },
                 "required": [
-                  "triggers"
+                  "schedules"
                 ],
                 "type": "object"
               }
             },
             "required": [
-              "triggers"
+              "schedules"
             ],
             "type": "object"
           }
         ],
         "type": "object"
       },
-      "title": "What starts by itself"
+      "title": "Schedules"
     },
     {
       "annotations": {

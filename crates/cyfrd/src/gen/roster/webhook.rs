@@ -28,9 +28,31 @@ pub(super) mod webhook {
                     }
                 },
             );
+        table
+            .operation::<
+                ::opus::ops::WebhookDelete,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.delete(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::WebhookList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
+                }
+            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::opus::ops::WebhookCreate>().await;
+        held.operation::<::opus::ops::WebhookDelete>().await;
+        held.operation::<::opus::ops::WebhookList>().await;
     }
 }

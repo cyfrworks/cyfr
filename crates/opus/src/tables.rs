@@ -223,15 +223,17 @@ arca::statements! { OpusTables;
     OPEN_OF = query "SELECT l.run_id FROM opus_live l
         WHERE l.athanor_id = :athanor_id AND l.ended IS NULL ORDER BY l.run_id";
 
-    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, d.due_at
+    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id = :standing_id";
-    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, d.due_at
+    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
     SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
-    ADD_SCHEDULE = insert opus_schedules (standing_id, title, due, starts, entry, call_key);
+    ADD_SCHEDULE = insert opus_schedules (standing_id, title, due, starts, entry, call_key, last_at, last_run);
     SET_SCHEDULE = update opus_schedules set "title = :title, due = :due, starts = :starts, entry = :entry"
+        where "standing_id = :standing_id";
+    SCHEDULE_STARTED = update opus_schedules set "last_at = :last_at, last_run = :last_run"
         where "standing_id = :standing_id";
     DROP_SCHEDULE = delete opus_schedules where "standing_id = :standing_id";
 
@@ -245,23 +247,25 @@ arca::statements! { OpusTables;
     ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
     DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
 
-    FEED = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+    FEED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.standing_id = :standing_id";
-    FEEDS = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
-        WHERE f.standing_id > :after ORDER BY f.standing_id LIMIT :most";
-    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+        WHERE f.name > :after ORDER BY f.name LIMIT :most";
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name = :name";
     // The last result of each, or of the one named, in the order they came.
     RESULTS = query "SELECT f.standing_id, f.binding, f.result, f.revision, f.result_at
         FROM own_opus_feeds f WHERE f.revision > :after AND (:name IS NULL OR f.name = :name)
         ORDER BY f.revision LIMIT :most";
-    ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at);
-    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, result = NULL, revision = NULL, result_at = NULL"
+    ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at, last_at, last_run);
+    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, result = NULL, revision = NULL, result_at = NULL, last_at = NULL, last_run = NULL"
         where "standing_id = :standing_id";
     KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
+        where "standing_id = :standing_id";
+    FEED_STARTED = update opus_feeds set "last_at = :last_at, last_run = :last_run"
         where "standing_id = :standing_id";
     DROP_FEED = delete opus_feeds where "standing_id = :standing_id";
     LAST_RESULT = query "SELECT coalesce(max(r.revision), 0) AS n FROM own_opus_feed_results r";
@@ -274,22 +278,36 @@ arca::statements! { OpusTables;
         UNION ALL SELECT f.standing_id FROM own_opus_feeds f WHERE f.entry = :entry
         ORDER BY 1";
 
-    // Whether a time was fired, or passed over by one that was.
-    FIRED = query "SELECT count(*) AS n FROM own_opus_fires f
-        WHERE f.standing_id = :standing_id AND f.due_at <= :due_at AND f.fired_at >= :due_at";
-    FIRED_AS = query "SELECT count(*) AS n FROM own_opus_fires f
-        WHERE f.standing_id = :standing_id AND f.run_id = :run_id";
-    LAST_FIRE = query "SELECT f.fired_at AS at, f.run_id FROM own_opus_fires f
-        WHERE f.standing_id = :standing_id ORDER BY f.fired_at DESC, f.due_at DESC LIMIT 1";
-    ADD_FIRE = insert opus_fires (standing_id, due_at, fired_at, run_id);
-    FORGET_FIRES = delete opus_fires where "standing_id = :standing_id AND fired_at < :before";
+    // How much of a person's starts by itself, whatever starts it.
+    TRIGGERS = query "SELECT (SELECT count(*) FROM own_opus_schedules) + (SELECT count(*) FROM own_opus_webhooks)
+        + (SELECT count(*) FROM own_opus_feeds) AS n";
+
+    // The fires a time falls among, few of which end after it, and the last
+    // that ended before it.
+    FIRES_ABOUT = query "SELECT f.first_at, f.last_at, f.due FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id AND f.last_at >= :at AND +f.first_at <= :at";
+    FIRES_BEFORE = query "SELECT f.first_at, f.last_at, f.due FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id AND f.last_at < :at ORDER BY f.last_at DESC, f.first_at DESC LIMIT 1";
+    ADD_FIRES = insert opus_fires (standing_id, first_at, last_at, due);
+    FIRES_GO_ON = update opus_fires set "last_at = :last_at"
+        where "standing_id = :standing_id AND first_at = :first_at";
 
     DELIVERED = query "SELECT count(*) AS n FROM own_opus_deliveries d
         WHERE d.standing_id = :standing_id AND d.delivery_id = :delivery_id";
-    LAST_DELIVERY = query "SELECT d.received_at AS at, d.run_id FROM own_opus_deliveries d
+    LAST_DELIVERY = query "SELECT d.received_at AS last_at, d.run_id AS last_run FROM own_opus_deliveries d
         WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
     ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
-    FORGET_DELIVERIES = delete opus_deliveries where "standing_id = :standing_id AND received_at < :before";
+
+    // The first of what is left of one that was ended which a batch does not
+    // reach, and the batch up to it.
+    DELIVERY_PAST = query "SELECT d.delivery_id FROM own_opus_deliveries d
+        WHERE d.standing_id = :standing_id ORDER BY d.delivery_id LIMIT 1 OFFSET :most";
+    DROP_DELIVERIES = delete opus_deliveries
+        where "standing_id = :standing_id AND (:past IS NULL OR delivery_id < :past)";
+    FIRES_PAST = query "SELECT f.first_at FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id ORDER BY f.first_at LIMIT 1 OFFSET :most";
+    DROP_FIRES = delete opus_fires
+        where "standing_id = :standing_id AND (:past IS NULL OR first_at < :past)";
 
     // --- Usage ---
 
