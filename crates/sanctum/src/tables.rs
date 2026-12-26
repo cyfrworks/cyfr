@@ -54,6 +54,7 @@ arca::domain! {
         sanctum_share_uses: Security,
         sanctum_cards: Security,
         sanctum_card_events: Security,
+        sanctum_card_places: Security,
         sanctum_answers: Security,
         sanctum_disclosures: Security,
         sanctum_frames: Security,
@@ -198,7 +199,9 @@ arca::statements! { SanctumTables;
     CARD_CAME_TO = query "SELECT came_to FROM sanctum_cards WHERE card_id = :card_id AND came_to IS NOT NULL";
     SET_CARD_CAME_TO = update sanctum_cards set "came_to = :came_to" where "card_id = :card_id";
     CARD_EVENTS_AFTER = query "SELECT seq, athanor_id, card_id, revision, state, verdict, deadline FROM sanctum_card_events WHERE athanor_id = :athanor_id AND seq > :seq ORDER BY seq LIMIT 500";
-    LAST_CARD_SEQ = query "SELECT coalesce(max(seq), 0) AS seq FROM sanctum_card_events";
+    LAST_CARD_SEQ = query "SELECT coalesce(max(last), 0) AS seq FROM sanctum_card_places";
+    ADD_CARD_SEQ = insert sanctum_card_places (id, last);
+    SET_CARD_SEQ = update sanctum_card_places set "last = :last" where "id = 1";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
     ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, stored_call, frame, thread, audience_rev, revision, state, verdict, deadline, seq);
     SET_CARD = update sanctum_cards set "entry = :entry, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq" where "card_id = :card_id";
@@ -1782,6 +1785,8 @@ impl Rows<'_, '_> {
         Ok(came.map(|came| came.0))
     }
 
+    /// The last place a change to any card was given, by which whoever reads
+    /// on from here has read them all.
     pub(crate) fn last_card_seq(&self) -> Kept<u64> {
         self.counted::<SEQ>(LAST_CARD_SEQ)
     }
@@ -2247,6 +2252,20 @@ impl RowsMut<'_, '_> {
     pub(crate) fn set_card_came_to(&self, card: CardId, came_to: &str) -> Kept<()> {
         let binds = Binds(vec![("card_id", text(card)), ("came_to", text(came_to))]);
         self.run(SET_CARD_CAME_TO, binds)
+    }
+
+    /// The place of the next change to a card, which nothing else is given.
+    pub(crate) fn next_card_seq(&self) -> Kept<u64> {
+        let next = self.last_card_seq()? + 1;
+        let mut place = vec![("last", number(next))];
+        let change = if next == 1 {
+            place.push(("id", number(1)));
+            ADD_CARD_SEQ
+        } else {
+            SET_CARD_SEQ
+        };
+        self.run(change, Binds(place))?;
+        Ok(next)
     }
 
     pub(crate) fn add_card_event(&self, event: &CardEvent) -> Kept<()> {

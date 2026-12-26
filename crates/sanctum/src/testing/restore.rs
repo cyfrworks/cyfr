@@ -122,6 +122,12 @@ fn new_entry(at: u8, athanor: AthanorId, name: &str, state: EntryState) -> Entry
     }
 }
 
+/// A card of `athanor`'s that waits, each `at` another. Nothing has it yet.
+#[cfg(test)]
+pub(crate) fn a_card(at: u8, athanor: AthanorId) -> CardRow {
+    new_card(at, athanor, CardState::Open)
+}
+
 fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
     let answered = matches!(state, CardState::Settled | CardState::Spent);
     CardRow {
@@ -521,7 +527,7 @@ fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> 
     approved.stored_call = Some(call.to_owned());
     always.verdict = Some(Verdict::AllowAlways);
     for mut card in cards {
-        card.seq = rows.last_card_seq()? + 1;
+        card.seq = rows.next_card_seq()?;
         rows.add_card(&card)?;
         rows.add_card_event(&CardEvent::of(&card))?;
     }

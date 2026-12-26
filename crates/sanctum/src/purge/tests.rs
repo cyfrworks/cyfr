@@ -14,7 +14,7 @@ use prima::{AthanorId, PersonId};
 
 use super::*;
 use crate::testing::{self, Parts, athanor_of, people};
-use crate::{Foundation, Sanctum};
+use crate::{Foundation, Sanctum, deck};
 
 /// A home's folder, which goes with the test however it ends.
 struct Folder(PathBuf);
@@ -252,6 +252,41 @@ async fn an_erased_athanor_goes_so_many_rows_at_a_time_and_whole() {
     // The door knows them still.
     let known = format!("sanctum_people WHERE person_id = '{gone}'");
     assert_eq!(count(folder, &known), 1);
+}
+
+/// Whoever is asked something while another's athanor is being erased is asked
+/// it at a place no card had before, however much of that is gone by then:
+/// whoever reads on from the last there was is told of it.
+#[tokio::test]
+async fn a_card_that_is_raised_while_an_athanor_is_erased_has_a_place_of_its_own() {
+    let [gone, stays, _] = people().seated;
+    // While its changes to cards go, as soon as they are gone and its cards
+    // are not, and once all of it is.
+    for commits in [1, 2, 3, usize::MAX] {
+        let folder = Folder::new();
+        let folder = folder.0.as_path();
+        let (sanctum, _lease) = sanctum(folder);
+        // The last changes to any card are to those that go.
+        has(folder, stays, 3);
+        has(folder, gone, 700);
+        by_hand(folder, "INSERT INTO sanctum_card_places VALUES (1, 703)");
+        testing::purging(&sanctum, gone).await;
+        for _ in 0..commits {
+            let delivered = testing::erase(&sanctum).await.unwrap();
+            if matches!(delivered, Delivery::Passed(_)) {
+                assert_eq!(commits, usize::MAX);
+                break;
+            }
+        }
+        let core = sanctum.core.clone();
+        let raised = sanctum.core.store.write(Lane::Normal, move |tx| {
+            let rows = core.rows_mut(tx);
+            let mut card = testing::a_card(0, athanor_of(stays));
+            deck::raise(&rows, &mut card)?;
+            Ok::<_, Refusal>(card.seq)
+        });
+        assert_eq!(raised.await, Ok(704), "after {commits} commits");
+    }
 }
 
 /// However much the home has of others, a batch looks at the rows it deletes

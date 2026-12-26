@@ -273,6 +273,13 @@ CREATE TABLE sanctum_card_events (
     deadline INTEGER
 ) STRICT;
 
+-- The last place a change to any card was given. No other is ever given it,
+-- also once what it was given to is erased.
+CREATE TABLE sanctum_card_places (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    last INTEGER NOT NULL
+) STRICT;
+
 CREATE INDEX sanctum_card_events_by_athanor ON sanctum_card_events (athanor_id, seq);
 CREATE INDEX sanctum_card_events_by_card ON sanctum_card_events (card_id);
 

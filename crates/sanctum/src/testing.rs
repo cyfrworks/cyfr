@@ -75,6 +75,8 @@ mod threads;
 mod vault;
 
 pub use account::{Account, Directory, alice, bob, carol, request};
+#[cfg(test)]
+pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
