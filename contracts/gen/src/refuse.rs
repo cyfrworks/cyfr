@@ -71,6 +71,16 @@ const THREAD_TYPES: [&str; 3] = [
     "prima::SharedThreadId",
 ];
 
+/// The one that names a shared thread alone.
+const SHARED_THREAD_TYPE: &str = "prima::SharedThreadId";
+
+/// Those whose arguments say whom something is shared with. A shared thread
+/// that one of their arguments holds is an audience, those seated in it at
+/// each use, and nowhere the call acts: it is its owner's to judge, under
+/// the caller's own scope. Adding a name is a decision the pull request
+/// states.
+const SHARED_WITH: [&str; 2] = ["share.audience", "share.create"];
+
 /// The one that names an athanor. Which one a call reaches is its caller's
 /// own, and nothing a call says chooses it.
 const ATHANOR_TYPE: &str = "prima::AthanorId";
@@ -101,6 +111,10 @@ const TAKEN_TYPES: [&str; 14] = [
 
 /// Why a declaration is refused, and what it is refused for.
 type Rule<T> = (&'static str, fn(&Family, &T) -> bool);
+
+/// Why a shared thread is refused under a scope that seats nobody.
+const UNSEATED: &str =
+    "an argument names a shared thread or holds one: it needs scope: shared or thread";
 
 const OF_OPERATIONS: [Rule<Operation>; 32] = [
     (
@@ -198,11 +212,12 @@ const OF_OPERATIONS: [Rule<Operation>; 32] = [
         |family, op| names_two_threads(family, &op.args),
     ),
     // Whoever acts on a shared thread sits in it. Under any other scope
-    // nobody would have looked.
-    (
-        "an argument it requires names a shared thread: it needs scope: shared or thread",
-        |family, op| !matches!(op.scope.as_str(), "shared" | "thread") && sits(family, &op.args),
-    ),
+    // nobody would have looked: not at one that may be left out, and not at
+    // one inside what an argument holds.
+    (UNSEATED, |family, op| {
+        let is_audience = SHARED_WITH.contains(&&*op.name) && !sits(family, &op.args);
+        !seats(&op.scope) && holds_seat(family, &op.args) && !is_audience
+    }),
     (
         "an argument names an athanor: a call reaches its caller's own and no other",
         |family, op| names_athanor(family, &op.args),
@@ -260,7 +275,7 @@ const OF_OPERATIONS: [Rule<Operation>; 32] = [
     ),
 ];
 
-const OF_STREAMS: [Rule<Stream>; 9] = [
+const OF_STREAMS: [Rule<Stream>; 10] = [
     ("kernel_only needs the external plane", |_, stream| {
         stream.kernel_only && !is_external(&stream.planes)
     }),
@@ -280,6 +295,10 @@ const OF_STREAMS: [Rule<Stream>; 9] = [
         "a call reaches one thread, and two arguments name one",
         |family, stream| names_two_threads(family, &stream.subject),
     ),
+    // Whoever reads a shared thread sits in it, as whoever acts on one does.
+    (UNSEATED, |family, stream| {
+        !seats(&stream.scope) && holds_seat(family, &stream.subject)
+    }),
     (
         "an argument names an athanor: a call reaches its caller's own and no other",
         |family, stream| names_athanor(family, &stream.subject),
@@ -612,9 +631,24 @@ fn is_unplaced(family: &Family, scope: &str, object: &Object) -> bool {
     }
 }
 
-/// Whether a call cannot be made without naming a shared thread.
+/// Whether whoever calls under `scope` is looked for among those seated in
+/// the thread the call names.
+fn seats(scope: &str) -> bool {
+    matches!(scope, "shared" | "thread")
+}
+
+/// Whether an argument names a shared thread, one that may be left out too:
+/// the thread a call that gives it is of.
 fn sits(family: &Family, object: &Object) -> bool {
-    threads(family, object).any(|(field, kind)| field.required && kind == "prima::SharedThreadId")
+    threads(family, object).any(|(_, kind)| kind == SHARED_THREAD_TYPE)
+}
+
+/// Whether an argument names a shared thread or anything it holds does,
+/// however deep, required or not.
+fn holds_seat(family: &Family, object: &Object) -> bool {
+    holds(family, "", &Type::Object(object.clone()), &|_, kind| {
+        thread_type(family, kind) == Some(SHARED_THREAD_TYPE)
+    })
 }
 
 fn names_two_threads(family: &Family, object: &Object) -> bool {
