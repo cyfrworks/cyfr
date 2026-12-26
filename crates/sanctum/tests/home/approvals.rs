@@ -418,6 +418,14 @@ async fn what_asks_nobody_raises_no_card() {
     let looked = home.done_by::<Look>(&aqua, about("r:local.http", "2.0.4"));
     let nobody = Came::Refused("operation_asks_nobody".to_owned());
     assert_eq!(looked.await, nobody);
+    // Nor is what is asked each time asked about as what could be allowed for
+    // good.
+    for what in [
+        storing("data/a", StorageAction::Write, "data/a"),
+        moving("data/a", "data/b", ["data/a", "data/b"]),
+    ] {
+        assert_eq!(home.done_by::<Discard>(&aqua, what).await, nobody);
+    }
     let line = |operation: &str, on: &str| Line {
         by: Actor::Turn {
             id: TurnId::mint(1, [1; 10]),

@@ -182,18 +182,14 @@ impl Cards {
         let Some(Execution::Turn { fence, .. }) = call.execution() else {
             return Ok(Leave::Given);
         };
-        // Its declaration has its person asked, and this is how.
-        if !matches!(
-            O::DECL.turn_approval,
-            Some(TurnApproval::Scoped | TurnApproval::OnceOnly)
-        ) {
-            return Err(NOT_ASKED_ABOUT);
-        }
         let About {
             digest,
             what,
             facts,
         } = about;
+        if !is_asked_so(O::DECL.turn_approval, &what) {
+            return Err(NOT_ASKED_ABOUT);
+        }
         let digest = question(&O::NAME, &what, digest);
         let (kind, credential) = asked(O::NAME, what);
         let by = call.actor();
@@ -215,6 +211,20 @@ impl Cards {
             Checked::Asked(card) => Ok(Leave::Asked(card)),
             Checked::Refused(why) => Err(why),
         }
+    }
+}
+
+/// Whether an operation of this declaration has its person asked, and `what`
+/// is a way to ask that: what is asked each time is not asked about as
+/// something that could be allowed for good.
+fn is_asked_so(approval: Option<TurnApproval>, what: &Doing) -> bool {
+    match (approval, what) {
+        (None | Some(TurnApproval::None), _) => false,
+        (Some(TurnApproval::Scoped), _) | (_, Doing::Operation { .. }) => true,
+        (Some(TurnApproval::OnceOnly), Doing::Storage { action, .. }) => {
+            *action == StorageAction::Delete
+        }
+        (Some(TurnApproval::OnceOnly), Doing::Move { .. }) => false,
     }
 }
 
