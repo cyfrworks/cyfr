@@ -65,7 +65,7 @@ const SUPERSEDED: Refusal = Refusal::new(
     Reason::new("session_superseded"),
     "Another goes on with this session since.",
 );
-const SESSION_OVER: Refusal = Refusal::new(
+pub(super) const SESSION_OVER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("session_ended"),
     "The session has ended.",

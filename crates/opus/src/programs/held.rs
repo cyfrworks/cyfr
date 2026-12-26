@@ -448,11 +448,6 @@ impl Held {
         self.talks.of(server)
     }
 
-    /// Gives up the starts of servers of tools that nobody carried on.
-    pub(super) fn gives_up_starts(&self) {
-        self.talks.tends();
-    }
-
     /// A program keeps a folder no more.
     pub(super) fn left_a_folder(&self) {
         self.sweeps_again();

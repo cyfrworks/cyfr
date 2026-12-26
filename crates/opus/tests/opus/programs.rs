@@ -46,6 +46,7 @@ use opus::ops::{
 use opus::testkit::NoPacks;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
+use prima::task::{BoxFuture, Tasks, Work};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId, Seq,
     StandingId, TurnId, b64,
@@ -97,6 +98,25 @@ impl ExecutionFences for Open {
             Execution::Turn { turn, fence } => {
                 Ok(self.0.0.lock().unwrap().get(&turn) == Some(&fence))
             }
+        }
+    }
+}
+
+/// What a home starts beside its test. Whatever a server of tools is spoken
+/// with by goes on by itself, as in any home, and a test goes on with the rest
+/// where it says so.
+struct Started(Arc<Inline>);
+
+impl Tasks for Started {
+    fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
+        self.0.effect(name, work);
+    }
+
+    fn run(&self, name: &'static str, work: Work) {
+        self.0.run(name, work);
+        if name == "opus.tools_program" {
+            let (_, work) = self.0.take(name).expect("it was started now");
+            tokio::spawn(work);
         }
     }
 }
@@ -197,7 +217,7 @@ impl Home {
         let clock = arca::testkit::clock();
         let parts = Parts {
             clock: clock.clone(),
-            tasks: tasks.clone(),
+            tasks: Arc::new(Started(tasks.clone())),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
             custody,
             fences: Arc::new(Open(turns.clone())),
