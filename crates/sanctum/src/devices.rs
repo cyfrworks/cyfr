@@ -30,7 +30,7 @@ use crate::device::Id;
 use crate::device::cert::{Certificate, Held, Terms};
 use crate::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
 use crate::device::unlock::{SESSION_LIFETIME_MS, TICKET_BYTES, Ticket, Unredeemed};
-use crate::device::wire::{Admission, Hello, Standing};
+use crate::device::wire::{Admission, Hello, Standing, is_name};
 use crate::gate::{Going, PersonCaller};
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
@@ -62,6 +62,13 @@ const NOT_LET_IN: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("device_not_let_in"),
     "This CYFR does not let this device in.",
+);
+/// Said to a device that calls itself what its person could not be shown,
+/// wherever it stands with the home. What the home calls it stays.
+const NOT_A_NAME: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("device_name_not_shown"),
+    "This device's name is empty, too long or holds characters that cannot be shown. Rename it and try again.",
 );
 /// Said to a device that proved its key and is let in: it asks for another
 /// certificate (`Devices::renew`), and nothing else of it is wrong.
@@ -528,8 +535,10 @@ pub(crate) fn is(
 }
 
 /// What a confirmation shows of the device it is for: what the device calls
-/// itself, beside the id of its key. Nothing for any other operation, and
-/// nobody is asked to sign for a device there is none of.
+/// itself, beside the id of its key. The key says which device it is, so a
+/// name that cannot be shown is left out and keeps nobody from signing.
+/// Nothing for any other operation, and nobody is asked to sign for a device
+/// there is none of.
 pub(crate) fn confirming(
     rows: &Rows<'_, '_>,
     person: PersonId,
@@ -546,11 +555,13 @@ pub(crate) fn confirming(
         return Ok(Vec::new());
     };
     let found = found.map_err(|why| why.at(Stage::Fresh))?;
-    Ok(vec![Also {
+    let name = Some(found.name).filter(|name| is_name(name));
+    let named = name.map(|value| Also {
         name: "name",
         label: "Name",
-        value: found.name,
-    }])
+        value,
+    });
+    Ok(named.into_iter().collect())
 }
 
 /// The challenge that begins an unlock by the device that makes `call`. It
@@ -755,8 +766,12 @@ impl Devices {
     /// Takes the hello of a device the home has no certificate of, and asks
     /// it to sign in at `origin`, where it reached the home. The home keeps
     /// no setup token: the first account it meets is let in, whatever it
-    /// brings, by a device as by a browser.
+    /// brings, by a device as by a browser. One that calls itself what its
+    /// person could not be shown is refused, whether or not it is known.
     pub fn hello(&self, origin: &str, ingress: Ingress, hello: Hello) -> Result<Asking, Refusal> {
+        if !is_name(&hello.display_name) {
+            return Err(NOT_A_NAME);
+        }
         let request = sign_in_at(&self.core, origin)?;
         let invitation = match &hello.admission {
             Some(Admission::Invitation(code)) => Some(known_by(code)),

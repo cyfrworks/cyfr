@@ -8,7 +8,7 @@ use std::fmt;
 use prima::b64;
 use prima::digest::Digest;
 use prima::identity::Identifier;
-use prima::identity::grammar::{Home, Invalid};
+use prima::identity::grammar::{Home, Invalid, is_shown};
 use prima::jcs;
 use prima::json::{MAX_SAFE_INTEGER, Members, Value};
 
@@ -137,11 +137,15 @@ pub(super) fn time(value: &Value) -> Option<u64> {
     value.as_integer()
 }
 
-/// Text of 1 to `max` bytes with no control character.
+/// Whether `text` is of 1 to `max` bytes and one a person may be shown: what
+/// a card has them sign for is held to the same (`prima::confirm`).
+pub(super) fn is_line(text: &str, max: usize) -> bool {
+    text.len() <= max && is_shown(text)
+}
+
 pub(super) fn line(value: &Value, max: usize) -> Option<String> {
     let text = value.as_text()?;
-    let shown = !text.chars().any(|c| c.is_ascii_control());
-    ((1..=max).contains(&text.len()) && shown).then(|| text.to_owned())
+    is_line(text, max).then(|| text.to_owned())
 }
 
 /// `N` bytes in unpadded base64url.

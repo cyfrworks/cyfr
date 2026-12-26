@@ -10,7 +10,7 @@ use sanctum::device::Id;
 use sanctum::device::cert::Certificate;
 use sanctum::device::proof::{Binding, Challenge, Proof};
 use sanctum::device::unlock::{SESSION_LIFETIME_MS, TICKET_LIFETIME_MS};
-use sanctum::device::wire::Admission;
+use sanctum::device::wire::{Admission, FromDevice, Hello};
 use sanctum::ops::{
     AthanorGet, AthanorHandlers, DoorAllow, DoorDeny, DoorHandlers, InvitationCreate,
     InvitationHandlers, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle,
@@ -113,8 +113,23 @@ impl Home {
         origin: &str,
         admission: Option<Admission>,
     ) -> Result<Greeted, Refusal> {
-        let devices = self.sanctum.devices();
         let hello = account.device_hello(LAPTOP, admission);
+        self.greets(account, origin, hello).await
+    }
+
+    /// The same, by the name `name`.
+    async fn says_hello_as(&self, account: &Account, name: &str) -> Result<Greeted, Refusal> {
+        let hello = account.device_hello(name, None);
+        self.greets(account, ORIGIN, hello).await
+    }
+
+    async fn greets(
+        &self,
+        account: &Account,
+        origin: &str,
+        hello: Hello,
+    ) -> Result<Greeted, Refusal> {
+        let devices = self.sanctum.devices();
         let asking = devices.hello(origin, Ingress::Loopback, hello)?;
         let answer = account.device_answers(asking.request());
         devices.answer(asking, &answer).await
@@ -584,6 +599,132 @@ async fn a_device_that_is_refused_asks_no_more_until_it_is_let_back_in() {
         panic!("its person let it in")
     };
     assert!(home.acts(&device_of(&let_in)).await);
+}
+
+/// Names a card could not show its person, by which nothing would be signed
+/// for: one that is read in another order than it is written, one with a
+/// control character, one of nothing and one too long.
+fn unshowable() -> [String; 4] {
+    let hidden = |c| format!("lap{c}top");
+    [
+        hidden('\u{202e}'),
+        hidden('\u{85}'),
+        String::new(),
+        "a".repeat(65),
+    ]
+}
+
+/// A device is held to a name its person can be shown wherever it says one:
+/// as it begins here with them, as it asks to be let in and while it waits,
+/// once it is let in, once it was removed and once it is let back in. It is
+/// told one and the same thing, and nothing of it changes.
+#[tokio::test]
+async fn a_device_calls_itself_nothing_that_cannot_be_shown() {
+    let home = home();
+    let alice = alice();
+    let refuses = async |when: &str| {
+        for name in unshowable() {
+            let why = why_not(home.says_hello_as(&alice, &name).await);
+            let said = (why.class, why.reason.as_str(), why.stage);
+            let named = (
+                Class::InvalidArgument,
+                "device_name_not_shown",
+                Stage::Handler,
+            );
+            assert_eq!(said, named, "{when}: {name:?}");
+        }
+    };
+    refuses("nobody is here").await;
+    // So nobody began here: whoever comes next is the first.
+    let me = home.alice().await;
+    refuses("nobody knows it").await;
+    assert_eq!(home.asking_devices(&me).await, json!([]));
+
+    let waits = home.waits(&alice).await;
+    let waiting = home.asking_devices(&me).await;
+    assert_eq!(waiting[0]["name"], LAPTOP);
+    refuses("it waits").await;
+    assert_eq!(home.asking_devices(&me).await, waiting);
+
+    answer(home.settles(&me, &alice, "admit").await);
+    let let_in = home.sanctum.devices().settled(&waits).await;
+    let device = device_of(&let_in.unwrap().unwrap());
+    let listed = home.listed(&me).await;
+    refuses("it is let in").await;
+    assert_eq!(home.listed(&me).await, listed);
+    assert!(home.acts(&device).await);
+
+    home.removes_device(&me, &alice).await;
+    refuses("it was removed").await;
+    home.readmits_device(&me, &alice).await;
+    let listed = home.listed(&me).await;
+    refuses("it is let back in").await;
+    assert_eq!(home.listed(&me).await, listed);
+
+    // Nor does its first message read, before anyone looks at whose it is.
+    for name in unshowable() {
+        let hello = FromDevice::Hello(Box::new(alice.device_hello(&name, None)));
+        let sent = hello.to_json(&|_| panic!("it brings nothing"));
+        let why = FromDevice::read(&sent).map(drop).unwrap_err();
+        let named = prima::identity::grammar::Invalid::InvalidField("display_name".into());
+        assert_eq!(why, named.into(), "{name:?}");
+    }
+    // One in another script is a name as any is.
+    let greeted = home.says_hello_as(&alice, "المحمول").await;
+    assert!(matches!(greeted, Ok(Greeted::LetIn(_))));
+    let listed = home.listed(&me).await;
+    assert_eq!(listed["devices"][0]["name"], "المحمول");
+}
+
+/// Whoever has a person's device cannot keep them from removing it, by the
+/// name it says to a home that let it in.
+#[tokio::test]
+async fn no_name_a_device_says_keeps_it_from_being_removed() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    let device = device_of(&home.lets_device_in(&me, &alice).await);
+    let listed = home.listed(&me).await;
+    for name in unshowable().iter().rev() {
+        drop(home.says_hello_as(&alice, name).await);
+    }
+    // Nor by a new name while its person is about to sign.
+    let named = json!({ "device": alice.device_kid() });
+    let card = asked(home.asks_removal(&me, raw(named.clone())).await);
+    drop(home.says_hello_as(&alice, &unshowable()[0]).await);
+    assert_eq!(home.listed(&me).await, listed);
+    let shown = home.card(&me, card).await;
+    let facts: Vec<_> = shown.facts.iter().map(|fact| fact.value.as_str()).collect();
+    assert!(facts.contains(&LAPTOP), "{facts:?}");
+    drop(home.says_hello_as(&alice, "another").await.unwrap());
+    answer(home.signs(&me, &alice, card).await);
+    let removed = answer(home.asks_removal(&me, with(card, named.clone())).await);
+    assert_eq!(removed, json!({ "removed": named }));
+    assert!(!home.acts(&device).await);
+    not_let_in(&why_not(home.says_hello(&alice, ORIGIN, None).await));
+}
+
+/// A device's own name is no part of what decides whether it goes: where the
+/// row has one that cannot be shown, its person signs by its key.
+#[tokio::test]
+async fn a_device_of_a_name_that_cannot_be_shown_is_removed_by_its_key() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let alice = alice();
+    let device = device_of(&home.lets_device_in(&me, &alice).await);
+    let (folder, _) = home.file.as_ref().unwrap();
+    let sql = "UPDATE sanctum_devices SET name = 'lap' || char(8238) || 'top'";
+    arca::testkit::by_hand(&folder.0, sql);
+    let kid = alice.device_kid();
+    let card = asked(
+        home.asks_removal(&me, raw(json!({ "device": kid })))
+            .await,
+    );
+    let shown = home.card(&me, card).await;
+    let facts: Vec<_> = shown.facts.iter().map(|fact| &fact.value).collect();
+    assert!(facts.iter().all(|it| **it == kid.to_string()) && !facts.is_empty());
+    home.removes_device(&me, &alice).await;
+    assert!(!home.acts(&device).await);
 }
 
 fn at_signing() -> (Class, String, Stage) {
