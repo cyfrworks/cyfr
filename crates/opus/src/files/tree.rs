@@ -177,6 +177,14 @@ pub(crate) fn is_free(rows: &impl ScopedRead, path: &FilePath) -> Result<bool, R
     Ok(!taken && may_hold(rows, path)?)
 }
 
+/// Whether an athanor may have so many files `more`, beside those it has and
+/// those its person accepted that are not in their places yet: whatever was
+/// accepted finds its room there, however many files came meanwhile.
+pub(super) fn has_room_for(rows: &impl ScopedRead, more: usize) -> Result<bool, StoreError> {
+    let held: Option<Count> = rows.one(FILES_HELD, ())?;
+    Ok(held.map_or(0, |held| held.0) + more as u64 <= MAX_FILES)
+}
+
 /// Something directly in a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Entry {
@@ -391,8 +399,7 @@ pub(crate) fn add(
     if !is_free(rows, path)? {
         return Err(TAKEN);
     }
-    let held: Option<Count> = rows.one(FILES_HELD, ())?;
-    if held.map_or(0, |held| held.0) >= MAX_FILES {
+    if !has_room_for(rows, 1)? {
         return Err(TOO_MANY);
     }
     let (revision, blob) = (revised(rows)?, staged.blob.blob());

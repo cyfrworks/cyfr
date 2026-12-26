@@ -339,7 +339,9 @@ arca::statements! { OpusTables;
         WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
     FILES_UNDER = query "SELECT f.path, f.holder, f.read_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
-    FILES_HELD = query "SELECT count(*) AS n FROM own_opus_files f";
+    // A file that was accepted has its room before it is in its place.
+    FILES_HELD = query "SELECT count(*) + (SELECT count(*) FROM own_opus_file_receipts r WHERE r.state = 'received') AS n
+        FROM own_opus_files f";
     ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at, read_scopes);
     SET_FILE = update opus_files
         set "digest = :digest, size = :size, revision = :revision, written_at = :written_at, read_scopes = :read_scopes"
@@ -376,18 +378,20 @@ arca::statements! { OpusTables;
     END_OFFER = update opus_file_offers set "state = :state, snapshot = NULL, holder = NULL"
         where "offer_id = :offer_id AND state = 'offered' AND :seat IN (sender, recipient)";
 
-    RECEIPTS = query "SELECT r.n, r.name, r.folder, r.size, r.digest, r.state, r.place, r.completer, r.completer_until
+    RECEIPTS = query "SELECT r.n, r.name, r.folder, r.size, r.digest, r.state, r.place
         FROM own_opus_file_receipts r WHERE r.offer_id = :offer_id ORDER BY r.n";
     ADD_RECEIPT = insert opus_file_receipts (offer_id, n, name, folder, size, digest, custody, holder,
         state, place, completer, completer_until);
-    CLAIM_RECEIPT = update opus_file_receipts set "place = :place, completer = :completer, completer_until = :completer_until"
-        where "offer_id = :offer_id AND n = :n";
+    // One claim holds at a time, and each until its time has run out: from
+    // then on it changes nothing, whether or not another has begun.
+    CLAIM_RECEIPT = update opus_file_receipts set "completer = :completer, completer_until = :completer_until"
+        where "offer_id = :offer_id AND n = :n AND state <> 'completed' AND (completer IS NULL OR completer_until <= :now)";
     PUBLISHED = update opus_file_receipts set "state = 'published', place = :place"
-        where "offer_id = :offer_id AND n = :n AND completer = :completer AND state = 'received'";
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND completer_until > :now AND state = 'received'";
     COMPLETED = update opus_file_receipts set "state = 'completed', custody = NULL, holder = NULL, completer = NULL, completer_until = NULL"
-        where "offer_id = :offer_id AND n = :n AND completer = :completer AND state = 'published'";
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND completer_until > :now AND state = 'published'";
     UNCLAIM = update opus_file_receipts set "completer = NULL, completer_until = NULL"
-        where "offer_id = :offer_id AND n = :n AND completer = :completer";
+        where "offer_id = :offer_id AND n = :n AND completer = :completer AND completer_until > :now";
 
     // Whether an athanor's transfers are what this execution goes on for, and
     // there is anything left of them to do.

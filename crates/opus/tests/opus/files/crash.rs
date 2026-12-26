@@ -225,3 +225,52 @@ async fn a_home_that_is_another_process_s_by_now_accepts_nothing() {
     drop(old);
     new.closes().await;
 }
+
+/// One person has so many files and no more. What they accepted counts from
+/// then on: files that come before it lands take its room from it never, and
+/// whoever has no room for an offer is told so while it is open.
+#[test]
+fn whoever_has_as_many_files_as_there_may_be_is_told_before_they_take_more() {
+    let (case, offer) = left_at(Came::Received);
+    let them = PersonId::mint(1, numbered(2));
+    has_many(&case.0, them, 99_997);
+    runtime().block_on(async {
+        let home = Home::within(&case.0, testkit::clock()).await;
+        let files = async |named: &str, args: Value| home.asks(them, named, None, args).await;
+        let put = |path: &str| json!({ "path": path, "content": { "text": "" } });
+        // Two are on their way, so there is room for one.
+        assert_eq!(home.stands(them).await, ["accepted"]);
+        answer(files("write", put("data/one")).await);
+        let more = why(files("write", put("data/two")).await);
+        assert_eq!(more, "files_at_cap");
+        home.clock.advance_ms(60_000);
+        home.sweeps().await;
+        for (name, text) in FILES {
+            let at = format!("data/inbox/{offer}/{name}");
+            assert_eq!(home.text(them, &at).await.as_deref(), Some(text));
+        }
+
+        // Two files are more than there is room for with one of them gone.
+        let paid = home.used(them).await;
+        let second = home.offers(&["data/a.txt", "data/b.txt"]).await;
+        let third = home.offers(&["data/a.txt"]).await;
+        let deleted = json!({ "path": "data/one" });
+        for (offer, room) in [(&third, false), (&second, true)] {
+            if room {
+                answer(files("delete", deleted.clone()).await);
+            }
+            // Nobody is asked first whether their bytes have room.
+            home.rooms.at(them, 0);
+            let taken = home.takes(offer, "data/inbox/");
+            assert_eq!(why(files("accept", taken).await), "files_at_cap");
+            assert_eq!(home.stands(them).await[..2], ["offered", "offered"]);
+            assert_eq!(home.used(them).await, paid);
+        }
+        home.rooms.at(them, 1_000);
+        let taken = home.takes(&third, "data/inbox/");
+        let taken = answer(files("accept", taken).await);
+        let at = format!("data/inbox/{third}/a.txt");
+        assert_eq!(taken["accepted"]["files"][0]["path"], at);
+        assert_eq!(home.text(them, &at).await.as_deref(), Some("alpha"));
+    });
+}
