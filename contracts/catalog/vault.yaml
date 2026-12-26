@@ -144,8 +144,9 @@ operations:
 
   # A destination is only ever narrowed. Sending a secret anywhere else is
   # entering it again.
-  # A call that narrows where it may be sent, and says nothing else, takes
-  # authority away; a new name and being offered first give.
+  # A call that names only where it may be sent, narrower than it is, takes
+  # authority away; a new name and being offered first give, and a call that
+  # narrows nothing takes nothing away.
   vault.update:
     summary: Rename a credential, make it the one used first, or narrow where it may be sent.
     effect: write

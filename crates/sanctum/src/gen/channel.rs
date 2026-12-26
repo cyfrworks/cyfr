@@ -8,7 +8,14 @@ pub mod channel {
     pub struct ChannelList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct ChannelListArgs {}
+    pub struct ChannelListArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<::prima::StandingId>,
+    }
     ::prima::object_only!(ChannelListArgs);
     impl ::std::fmt::Debug for ChannelListArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -17,6 +24,9 @@ pub mod channel {
     }
     impl ::prima::op::Bounded for ChannelListArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_written("after", value, 40, 40)?;
+            }
             Ok(())
         }
     }
@@ -24,7 +34,7 @@ pub mod channel {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ChannelListAnswer {
         #[serde(rename = "channels")]
-        Channels { channels: Vec<Channel> },
+        Channels { channels: Vec<Channel>, more: bool },
     }
     ::prima::object_only!(ChannelListAnswer);
     impl ::std::fmt::Debug for ChannelListAnswer {

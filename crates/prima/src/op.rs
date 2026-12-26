@@ -172,8 +172,8 @@ pub enum Reduces {
     /// `system.settle` alone: the card and its verdict decide.
     ByCard,
     /// Its arguments decide: one call of it only takes authority away, and
-    /// another gives some. Its owner takes the first on a home whose storage
-    /// is depleted, and refuses the second there.
+    /// another gives some. A home whose storage is depleted takes the first
+    /// and refuses the second, before either is written down.
     ByArguments,
 }
 

@@ -267,12 +267,7 @@ impl VaultHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<VaultUpdateAnswer, Refusal>> {
         Box::pin(async move {
             let (core, call) = (self.core.clone(), Arc::new(call));
-            let args = call.args();
-            // Narrowing where it may be sent, and nothing else, only takes
-            // away. A new name and being offered first give.
-            let narrows = args.destination.is_some();
-            let only_takes_away = narrows && args.name.is_none() && args.default.is_none();
-            let lane = crate::room::lane(&core, only_takes_away)?;
+            let (args, lane) = (call.args(), call.lane());
             // An account is not renewed while its secret is sealed again.
             let turn = core.renewals.of(args.entry);
             let _turn = match &args.destination {

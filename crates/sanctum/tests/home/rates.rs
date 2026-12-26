@@ -200,7 +200,8 @@ enum Made {
 }
 
 /// Every operation of Sanctum's, asked for by the home's administrator with
-/// arguments that read, of `thread`.
+/// arguments that read, of `thread`. One whose arguments decide whether it
+/// gives is asked for with ones that only take away.
 async fn every_operation(
     home: &Home,
     me: &Caller,
@@ -225,13 +226,15 @@ async fn every_operation(
     let (share, card) = (ShareId::mint(1, [1; 10]), CardId::mint(1, [1; 10]));
     let person = person_of(me);
     let destination = a_key("a", "api_key", KEY, 1)["destination"].clone();
+    let mut narrower = destination.clone();
+    narrower["paths"] = json!(["/v1/chat"]);
     asks! {
         AthanorErase: json!({ "account": "a" }),
         AthanorGet: json!({}),
         ChannelPair: a_pairing(),
         ChannelList: json!({}),
         ChannelRevoke: json!({ "channel": standing }),
-        ChannelUpdate: json!({ "channel": standing }),
+        ChannelUpdate: json!({ "channel": standing, "paused": true }),
         DecisionList: json!({}),
         DoorAllow: json!({ "account": "a" }),
         DoorDemote: json!({ "account": "a" }),
@@ -276,7 +279,7 @@ async fn every_operation(
         VaultList: json!({}),
         VaultPut: a_key("a", "api_key", KEY, 1),
         VaultRevoke: json!({ "entry": entry }),
-        VaultUpdate: json!({ "entry": entry }),
+        VaultUpdate: json!({ "entry": entry, "destination": narrower }),
     }
     made
 }
@@ -298,6 +301,10 @@ async fn a_depleted_home_takes_of_the_catalog_what_takes_nothing_on() {
     );
     let thread = answer(made)["created"]["thread"].clone();
     let thread = serde_json::from_value(thread).unwrap();
+    // A credential of hers, which is narrowed.
+    let kind = prima::teller::CredentialKind::ApiKey;
+    let key = shares::lendable("OpenAI", KEY, 1);
+    testing::store(&home.sanctum, person_of(&me), kind, key).await;
     let with_room = every_operation(&home, &me, thread).await;
     home.depletes();
     let without = every_operation(&home, &me, thread).await;
@@ -700,4 +707,41 @@ async fn a_device_that_calls_too_often_keeps_nobody_from_removing_it() {
     home.removes_device(&me, &alice).await;
     let gone = home.probe(&device, raw(json!({}))).await;
     assert_eq!(refusal(gone).class, Class::Unauthenticated);
+}
+
+/// What a home with no room left refuses is counted against nobody,
+/// whatever the call's arguments say, and a call that only takes authority
+/// away by what it says never is: a person who was refused more often than
+/// they may call still pauses their chat at once.
+#[tokio::test]
+async fn a_call_refused_for_want_of_room_is_not_counted_and_a_pause_never_is() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (channel, code) = home.pairs(&me).await;
+    home.redeems(&code).await.unwrap();
+    home.at_a_minute();
+    let before = home.rates();
+    let update =
+        async |args: Value| call!(home, &me, ChannelUpdate, ChannelHandlers::update, raw(args));
+    home.has_room(false);
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    let gives = [
+        json!({ "channel": channel, "paused": false }),
+        json!({ "channel": channel, "allow_once": true }),
+        json!({ "channel": channel }),
+    ];
+    for number in 0..CALLS + 10 {
+        let refused = update(gives[number % gives.len()].clone()).await;
+        assert_eq!(why(refused), no_room, "the call numbered {number}");
+    }
+    assert_eq!(home.rates(), before);
+    let pauses = json!({ "channel": channel, "paused": true });
+    let paused = json!({ "updated": { "channel": channel, "allow_once": false, "paused": true } });
+    assert_eq!(answer(update(pauses.clone()).await), paused);
+    for _ in 0..CALLS + 10 {
+        answer(update(json!({ "channel": channel, "allow_once": false })).await);
+    }
+    assert_eq!(home.rates(), before);
 }

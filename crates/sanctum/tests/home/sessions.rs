@@ -1361,6 +1361,45 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     assert!(!home.acts(&me).await);
 }
 
+/// A call that a home with no room left refuses holds no key of its
+/// caller's. Made again as it was once there is room, under the same key, it
+/// is done: the device that was not let in then is let in now.
+#[tokio::test]
+async fn a_device_refused_for_want_of_room_is_let_in_by_the_same_call_once_there_is_room() {
+    let home = home_of_both();
+    let me = home.alice().await;
+    let bob = bob_and_device();
+    let bob_here = home.bob_comes(&me).await;
+    let waits = home.waits(&bob).await;
+    let since = testing::decided(&home.sanctum).await.len();
+    let admits = async || {
+        let args = json!({ "device": bob.device_kid(), "verdict": "admit" });
+        call!(
+            home,
+            &bob_here,
+            PairingSettle,
+            PairingHandlers::settle / settle_repeat,
+            keyed("k1", args)
+        )
+    };
+    home.has_room(false);
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    assert_eq!(why(admits().await), no_room);
+    let devices = home.sanctum.devices();
+    assert!(matches!(devices.settled(&waits).await, Ok(None)));
+    // It was never let through, and nothing of its key is kept.
+    let written = testing::decided(&home.sanctum).await.split_off(since);
+    let written: Vec<_> = written.into_iter().map(|it| (it.idem, it.ended)).collect();
+    assert_eq!(written, [(None, Some(Err(Class::Unavailable)))]);
+
+    home.has_room(true);
+    let admitted = json!({ "admitted": { "device": bob.device_kid() } });
+    assert_eq!(answer(admits().await), admitted);
+    assert!(devices.settled(&waits).await.unwrap().is_some());
+    // Now the key is that call's, and it is answered as it was.
+    assert_eq!(answer(admits().await), admitted);
+}
+
 #[tokio::test]
 async fn nothing_a_home_keeps_of_a_device_opens_a_session() {
     let home = home_in_a_file();

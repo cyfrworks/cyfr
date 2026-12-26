@@ -613,13 +613,22 @@ impl Home {
         .await
     }
 
-    /// The chats `caller` is told of.
+    /// The chats `caller` is told of: the first page of them.
     async fn chats(&self, caller: &Caller) -> Outcome {
+        self.chats_after(caller, None).await
+    }
+
+    /// The page of `caller`'s chats that comes after `after`.
+    async fn chats_after(&self, caller: &Caller, after: Option<&Value>) -> Outcome {
         let first = self.sanctum.clone();
         let gate = self.sanctum.gate();
+        let args = match after {
+            Some(after) => json!({ "after": after }),
+            None => json!({}),
+        };
         gate.answer::<ChannelList>(
             caller,
-            raw(json!({})),
+            raw(args),
             move |call| Box::pin(async move { ChannelHandlers::list(&*first, call).await }),
             sanctum::unrepeatable,
         )

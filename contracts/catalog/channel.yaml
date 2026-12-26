@@ -57,24 +57,32 @@ operations:
     recorded: false
     cli: true
     mcp: true
-    args: { type: object, additionalProperties: false, properties: {} }
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last chat of the page before.
+        after: { $ref: "#/$defs/StandingId" }
     answers:
+      # In the order they were asked for, none left out.
       channels:
         type: object
         additionalProperties: false
-        required: [channels]
+        required: [channels, more]
         properties:
           channels:
             type: array
-            maxItems: 256
+            maxItems: 100
             items: { $ref: "#/$defs/Channel" }
+          more: { type: boolean }
     words:
       title: Chats
 
   # What a chat may allow is widened by its person alone, in the kernel's own
   # page: SECURITY.md §10 has them enable it for each chat. A call that only
   # pauses it, or only takes back that it may allow once, takes authority
-  # away; any other gives some.
+  # away; one that has it go on or lets it allow once gives some, and one
+  # that says neither takes nothing away.
   channel.update:
     summary: Set whether a chat may allow something once, and pause it or have it go on.
     effect: write
@@ -167,8 +175,10 @@ $defs:
       platform: { $ref: "#/$defs/Platform" }
       # The vault entry that holds the bot's token.
       bot: { $ref: "#/$defs/EntryId" }
-      # The chat app's own name for the chat, once the code was sent there.
-      # An outsider's text.
+      # The chat app's identifier for the chat that was paired, once the code
+      # was sent there. Where a chat is between one person and the bot, as on
+      # Telegram, it identifies that person's account at the chat app. An
+      # outsider's text.
       chat: { type: string, minLength: 1, maxLength: 64 }
       state: { type: string, enum: [active, suspended, revoked] }
       # Why it is suspended: it waits for its code, its person paused it, or

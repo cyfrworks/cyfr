@@ -9,11 +9,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{
-    Access, AthanorGrant, EitherRead, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime, WriteTx,
+    Access, AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime,
+    WriteTx,
 };
 use prima::digest::Digest;
 use prima::json;
-use prima::op::{Bounded, IdempotencyKey, Misread, Reduces, Replay, ScopeClass};
+use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
@@ -29,7 +30,7 @@ use crate::cards::{Arguments, Confirmed};
 use crate::devices::Connection;
 use crate::ports::{Dispatch, Handlers, Subscribe};
 use crate::rates::{Counting, Tried};
-use crate::room::room;
+use crate::room;
 use crate::source::{Event, Source, as_json};
 use crate::tables::Rows;
 
@@ -668,10 +669,12 @@ pub(crate) struct Ended {
 }
 
 impl Ended {
-    /// Whether the call's key is free again. A call that was refused and
-    /// never entered a transaction did nothing, and whoever makes it again
-    /// with a right that stands is not answered with that ending. One that
-    /// entered any is its owner's to answer for, whatever it ended with.
+    /// Whether the call's key is free again. A call that every transaction
+    /// it tried refused, because the right it stood on had ended, did
+    /// nothing, and whoever makes it again with a right that stands is not
+    /// answered with that ending. One that entered any is its owner's to
+    /// answer for, whatever it ended with, and so is one its owner refused
+    /// without trying any: made again, it is refused so again.
     pub(crate) fn frees_key(&self) -> bool {
         self.refused.is_some() && self.shut_out
     }
@@ -725,9 +728,10 @@ pub(crate) struct Basis {
     pub(crate) session: Option<Session>,
     pub(crate) device: Option<Connection>,
     pub(crate) execution: Option<Execution>,
-    /// Whether it is a right to something that only takes authority away.
-    /// Whoever is paused while their account cannot be read still has that:
-    /// nothing keeps a person from ending what is theirs.
+    /// Whether it is a right to something that only takes authority away
+    /// (`room::only_takes_away`). Whoever is paused while their account
+    /// cannot be read still has that: nothing keeps a person from ending
+    /// what is theirs.
     pub(crate) reduces: bool,
 }
 
@@ -939,14 +943,14 @@ impl Core {
         tx: &ReadTx<'_>,
         caller: &Caller,
         found: Found,
-        reduces: Reduces,
+        reduces: bool,
     ) -> Result<Basis, Refusal> {
         let basis = Basis {
             found,
             session: caller.session().cloned(),
             device: caller.device().cloned(),
             execution: caller.execution(),
-            reduces: reduces == Reduces::Yes,
+            reduces,
         };
         self.enter(tx, &basis).map(drop)?;
         Ok(basis)
@@ -1152,15 +1156,20 @@ impl Gate {
         met.reach = Some(reach);
         met.resource = resource(O::DECL, &raw.args);
         // Every step that reads the home's rows reads one snapshot of them.
-        let (core, asked) = (self.core.clone(), met.clone());
+        let (core, asked, said) = (self.core.clone(), met.clone(), raw.args.clone());
         let found = self.core.store.read(move |tx| {
             let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
-            let reduces = O::DECL.reduces_authority;
+            let rows = core.rows(tx);
+            let reduces = room::only_takes_away(&rows, O::DECL, found.athanor, &said)?;
             let basis = core.stands(tx, &asked.caller, found, reduces)?;
-            room(&core, tx, O::DECL, &asked)?;
+            room::room(&core, tx, O::DECL, &asked, reduces)?;
             Ok::<_, Refusal>(basis)
         });
         let basis = found.await?;
+        // What only takes authority away is not counted.
+        if basis.reduces {
+            met.tried = None;
+        }
         let actor = met.caller.actor().ok_or(NOBODY)?;
         let judge = &self.core.judge;
         if O::DECL.fresh.is_some() {
@@ -1305,7 +1314,7 @@ impl Gate {
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
             let found = core.judge.open(&core, tx, S::DECL, &asked)?;
-            core.stands(tx, &asked.caller, found, Reduces::No)
+            core.stands(tx, &asked.caller, found, false)
         });
         let basis = found.await?;
         Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))
@@ -1440,6 +1449,19 @@ impl<O: Operation> Admitted<O> {
         let entered = self.core.enter(tx, &self.admission.basis);
         self.footing.note(&entered);
         entered
+    }
+
+    /// The lane the call's change is written in. The Gate decided of its
+    /// declaration and its arguments, before it was admitted, whether it
+    /// only takes authority away (`room::only_takes_away`): one that does
+    /// is written in the lane of such changes, which a home whose storage
+    /// is depleted still takes.
+    pub fn lane(&self) -> Lane {
+        if self.admission.basis.reduces {
+            Lane::Control
+        } else {
+            Lane::Normal
+        }
     }
 
     /// Whether the caller administers the home, as `tx` has it, if the right

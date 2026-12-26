@@ -12,7 +12,13 @@
       "description": "The chats that reach your Aqua.",
       "inputSchema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "after": {
+            "maxLength": 40,
+            "minLength": 40,
+            "type": "string"
+          }
+        },
         "required": [],
         "type": "object"
       },
@@ -87,13 +93,17 @@
                       ],
                       "type": "object"
                     },
-                    "maxItems": 256,
+                    "maxItems": 100,
                     "minItems": 0,
                     "type": "array"
+                  },
+                  "more": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
-                  "channels"
+                  "channels",
+                  "more"
                 ],
                 "type": "object"
               }

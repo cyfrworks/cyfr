@@ -15,15 +15,18 @@ use crate::ops::{
 };
 use crate::rows::{ChannelRow, StandingRow, StandingState};
 use crate::standings::{ATHANOR_ARCHIVED, PAUSED, PERSON_DENIED, RESTORE, UNPAIRED};
-use crate::{Admitted, Sanctum, channels, deck, ops, room};
+use crate::{Admitted, Sanctum, channels, deck, ops};
 
-/// The most chats one listing holds.
-const MAX_LISTED: usize = 256;
-/// The most of a chat app's name for a chat that a listing says.
+/// The most chats one page of a listing holds.
+const PAGE: usize = 100;
+/// The most of a chat app's identifier for a chat that a listing says.
 const MAX_CHAT_CHARS: usize = 64;
 
-/// A chat as its person is told of it: where it stands, and nothing of the
-/// code it waits for or of who writes there.
+/// A chat as its person is told of it: where it stands, and the chat app's
+/// identifier for the chat that was paired. Where a chat is between one
+/// person and the bot, that identifies the person's account at the chat
+/// app. Nothing of the code it waits for is told, of that code's hash or of
+/// any secret.
 fn listed(channel: ChannelRow, standing: &StandingRow) -> Result<Channel, Refusal> {
     let unread = StoreError::Corrupt {
         statement: "STANDING",
@@ -43,7 +46,7 @@ fn listed(channel: ChannelRow, standing: &StandingRow) -> Result<Channel, Refusa
             (ChannelState::Suspended, Some(reason))
         }
     };
-    // The chat app chose its name for the chat.
+    // The chat app chose its identifier for the chat.
     let chat = channel.chat.map(|chat| deck::inert(&chat));
     let chat = chat.filter(|chat| !chat.is_empty());
     Ok(Channel {
@@ -61,9 +64,9 @@ fn listed(channel: ChannelRow, standing: &StandingRow) -> Result<Channel, Refusa
 }
 
 impl ChannelHandlers for Sanctum {
-    /// Every chat of the caller's own that has not ended, and of those that
-    /// have the ones asked for last, as far as one listing goes: in the
-    /// order they were asked for.
+    /// The caller's own chats after the one they name, a page of them in
+    /// the order they were asked for, and whether there are more. None is
+    /// left out, however it stands.
     fn list(
         &self,
         call: Admitted<ChannelList>,
@@ -72,24 +75,19 @@ impl ChannelHandlers for Sanctum {
         Box::pin(self.core.store.read(move |tx| {
             let athanor = call.enter(tx)?.athanor();
             let rows = core.rows(tx);
-            let mut channels = Vec::new();
-            for channel in rows.channels_of(athanor)? {
+            let after = call.args().after.map(|after| after.to_string());
+            let mut page = rows.channels_after(athanor, after.as_deref().unwrap_or_default())?;
+            let more = page.len() > PAGE;
+            page.truncate(PAGE);
+            let mut channels = Vec::with_capacity(page.len());
+            for channel in page {
                 let standing = rows.standing(channel.standing)?;
                 let standing = standing.ok_or(StoreError::Corrupt {
-                    statement: "CHANNELS_OF",
+                    statement: "CHANNELS_AFTER",
                 })?;
                 channels.push(listed(channel, &standing)?);
             }
-            let mut over = channels.len().saturating_sub(MAX_LISTED);
-            channels.retain(|channel| {
-                let left_out = over > 0 && channel.state == ChannelState::Revoked;
-                over -= usize::from(left_out);
-                !left_out
-            });
-            let over = channels.len().saturating_sub(MAX_LISTED);
-            Ok(ChannelListAnswer::Channels {
-                channels: channels.split_off(over),
-            })
+            Ok(ChannelListAnswer::Channels { channels, more })
         }))
     }
 
@@ -134,22 +132,15 @@ impl ChannelHandlers for Sanctum {
             (args.channel, args.allow_once, args.paused)
         };
         let core = self.core.clone();
-        // Pausing a chat, and taking back that it may allow once, only take
-        // away. Having it go on and letting it allow once give.
-        let only_takes_away = paused != Some(false) && allow_once != Some(true);
-        Box::pin(async move {
-            let lane = room::lane(&core, only_takes_away)?;
-            let updated = self.core.store.write(lane, move |tx| {
-                let athanor = call.enter(tx)?.athanor();
-                let kept = channels::update(&core, tx, athanor, id, allow_once, paused)?;
-                Ok(ChannelUpdateAnswer::Updated {
-                    allow_once: kept.allow_once,
-                    channel: id,
-                    paused: kept.paused,
-                })
-            });
-            updated.await
-        })
+        Box::pin(self.core.store.write(call.lane(), move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let kept = channels::update(&core, tx, athanor, id, allow_once, paused)?;
+            Ok(ChannelUpdateAnswer::Updated {
+                allow_once: kept.allow_once,
+                channel: id,
+                paused: kept.paused,
+            })
+        }))
     }
 
     fn revoke(

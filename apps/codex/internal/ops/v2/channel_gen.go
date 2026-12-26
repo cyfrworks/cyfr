@@ -16,6 +16,7 @@ const ChannelRevoke = "channel.revoke"
 func init() {
 	add(
 		ChannelList, "Chats", "The chats that reach your Aqua.", "safe", "",
+		argument("after", "text", false, "after"),
 	)
 	add(
 		ChannelRevoke, "End this chat", "End a chat for good.", "safe", "channel",
