@@ -17,6 +17,15 @@ impl Rights {
     }
 }
 
+/// Forgets how often anyone did anything, as the turn of a minute does.
+pub async fn unhurried(sanctum: &Sanctum) {
+    let core = sanctum.core.clone();
+    let forgotten = sanctum.core.store.write(Lane::Control, move |tx| {
+        core.rows_mut(tx).drop_rates_but(u64::MAX)
+    });
+    forgotten.await.expect("the counts are forgotten");
+}
+
 impl Counting for Allow {
     fn may(&self, _rows: &Rows<'_, '_>, tried: &Tried, now: WallTime) -> Result<(), Refusal> {
         match tried.by {

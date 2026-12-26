@@ -59,6 +59,7 @@ use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription,
 
 mod account;
 mod cards;
+mod conformance;
 mod consumers;
 mod flow;
 mod frames;
@@ -81,8 +82,10 @@ pub use cards::{
     Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
     lets_in, makes, renews, revokes,
 };
+pub use conformance::{CODE, Decision, Made, awaited, card_state, decisions, lodger, stands};
 pub use consumers::{HEARING, entry_changed, sealed, shown_to, work_ended};
 pub use frames::{FrameEnd, closes, frames_end, known, shares_tincture, sits};
+pub use rates::unhurried;
 pub use shares::{lend, let_in, resident, seat, unseat};
 pub use vault::store;
 
@@ -1023,6 +1026,21 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
         core: sanctum.core.clone(),
     });
     sanctum.core.store.deliver(&consumer).await
+}
+
+/// `person`'s athanor has been archived since `at`: as long as a home keeps
+/// one before it may be erased, where a test says so.
+pub async fn archived_since(sanctum: &Sanctum, person: PersonId, at: u64) {
+    let core = sanctum.core.clone();
+    let written = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.athanor_of(person)? {
+            row.archived_at = Some(at);
+            rows.set_athanor(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    written.await.expect("the athanor's row is written");
 }
 
 /// A reading of `person`'s whole account `log` reaches the home now, however
