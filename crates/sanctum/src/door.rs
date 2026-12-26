@@ -14,7 +14,7 @@ use std::sync::Arc;
 use arca::{Tx, WriteTx};
 use prima::digest::Digest;
 use prima::identity::Identifier;
-use prima::{Class, Operation, PersonId, Reason, Refusal};
+use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal};
 
 use crate::events::{StandingChange, StandingChanged, standing_changed};
 use crate::gate::NOWHERE;
@@ -114,6 +114,22 @@ fn rule(
     Ok(rows.put_door(&row)?)
 }
 
+/// Owes the record of what became of `person`'s own place in the home, by
+/// their athanor. Someone who has none keeps nothing here that stands on it.
+pub(crate) fn place_changed(
+    rows: &RowsMut<'_, '_>,
+    person: &PersonRow,
+    athanor: AthanorId,
+    change: StandingChange,
+) -> Result<(), Refusal> {
+    let changed = StandingChanged {
+        person: person.id,
+        standing: None,
+        change,
+    };
+    Ok(standing_changed(rows, athanor, changed, person.rev)?)
+}
+
 /// Lets `named` in: it comes in when it next signs in. Someone the home had
 /// removed is let in again, and their athanor opens as it was. Nothing that
 /// ended when they left comes back.
@@ -126,19 +142,23 @@ pub(crate) fn allow(
     let (rows, now, named) = (core.rows_mut(tx), tx.now().0, account(named)?);
     let known = rows.person_of(&named)?;
     if let Some(mut person) = known.clone().filter(|row| !row.admitted) {
-        if let Some(mut athanor) = rows.athanor_of(person.id)? {
+        let mut athanor = rows.athanor_of(person.id)?;
+        if let Some(athanor) = &mut athanor {
             match athanor.state {
                 AthanorState::Purging => return Err(ERASING),
                 AthanorState::Archived | AthanorState::Live => {
                     (athanor.state, athanor.archived_at) = (AthanorState::Live, None);
                     athanor.rev += 1;
-                    rows.set_athanor(&athanor)?;
+                    rows.set_athanor(athanor)?;
                 }
             }
         }
         person.admitted = true;
         person.rev += 1;
         rows.set_person(&person)?;
+        if let Some(athanor) = athanor {
+            place_changed(&rows, &person, athanor.id, StandingChange::Reenabled)?;
+        }
     }
     rule(&rows, &named, Door::Allow, by, now)?;
     Ok((named, known.map(|row| row.id)))
@@ -176,8 +196,9 @@ pub(crate) fn deny(
 
 /// Ends, in the caller's transaction, everything `person` had in the home:
 /// their sessions with the frames opened in them, their devices, their
-/// seats, their open cards and their shares, and suspends every standing of
-/// theirs. A pair they were of closes, and so does a group left empty.
+/// seats, their open cards, their shares and the credentials their tool
+/// servers and programs were given, and suspends every standing of theirs. A
+/// pair they were of closes, and so does a group left empty.
 /// Their athanor is archived and stays as it is, unread. What they said in
 /// shared threads stays there.
 pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result<(), Refusal> {
@@ -201,19 +222,15 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
         }
         shares::revoke_all(core, tx, athanor.id)?;
         standings::suspend_all(core, tx, athanor.id, standings::PERSON_DENIED)?;
+        rows.drop_answers_signed(athanor.id)?;
         if athanor.state == AthanorState::Live {
             athanor.state = AthanorState::Archived;
             athanor.archived_at = Some(now);
         }
         athanor.rev += 1;
         rows.set_athanor(&athanor)?;
+        place_changed(&rows, &person, athanor.id, StandingChange::Suspended)?;
     }
-    let changed = StandingChanged {
-        person: id,
-        standing: None,
-        change: StandingChange::Suspended,
-    };
-    standing_changed(&rows, changed);
     // Whatever they opened or started is told once this has committed.
     core.rights.end_person(tx, id);
     Ok(())

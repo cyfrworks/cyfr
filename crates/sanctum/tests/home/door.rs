@@ -331,7 +331,12 @@ async fn pairs_with(home: &Home, caller: &Caller, other: PersonId) -> SharedThre
 }
 
 /// Has `caller` sign for `item` to be in use again, and asks for it.
-async fn gives_back(home: &Home, caller: &Caller, account: &Account, item: String) -> Outcome {
+pub(super) async fn gives_back(
+    home: &Home,
+    caller: &Caller,
+    account: &Account,
+    item: String,
+) -> Outcome {
     let args = || json!({ "item": item });
     let asked_for = call!(
         home,

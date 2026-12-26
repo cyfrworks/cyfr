@@ -173,7 +173,7 @@ impl Seats for Allow {
             rev: REV.0.0,
         };
         lock(&self.rights.0).threads.0.insert(id, room);
-        seat_changed(&core.rows_mut(tx), id, maker, true);
+        seat_changed(&core.rows_mut(tx), (id, REV.0.0), maker, true)?;
         Ok(id)
     }
 
@@ -205,7 +205,7 @@ impl Seats for Allow {
         for person in [one, other] {
             if !room.seats.contains(&person) {
                 room.seat(person);
-                seat_changed(&rows, id, person, true);
+                seat_changed(&rows, (id, room.rev), person, true)?;
             }
         }
         Ok(id)
@@ -246,10 +246,10 @@ impl Seats for Allow {
         let rose = self.group(thread, |room| {
             let before = room.rev;
             room.seat(person);
-            room.rev > before
+            (room.rev > before).then_some(room.rev)
         })?;
-        if rose {
-            seat_changed(&core.rows_mut(tx), thread, person, true);
+        if let Some(rev) = rose {
+            seat_changed(&core.rows_mut(tx), (thread, rev), person, true)?;
         }
         Ok(())
     }
@@ -264,11 +264,12 @@ impl Seats for Allow {
         let (rose, open) = self.group(thread, |room| {
             let before = room.rev;
             room.unseat(person);
-            (room.rev > before, !room.seats.is_empty())
+            let rose = (room.rev > before).then_some(room.rev);
+            (rose, !room.seats.is_empty())
         })?;
-        if rose {
+        if let Some(rev) = rose {
             core.rights.end_seat(tx, person, thread);
-            seat_changed(&core.rows_mut(tx), thread, person, false);
+            seat_changed(&core.rows_mut(tx), (thread, rev), person, false)?;
         }
         Ok(Unseated { open })
     }

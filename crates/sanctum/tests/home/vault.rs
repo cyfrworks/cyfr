@@ -14,7 +14,7 @@ use super::*;
 mod grants;
 
 impl Home {
-    async fn update(&self, caller: &Caller, args: Value) -> Outcome {
+    pub(super) async fn update(&self, caller: &Caller, args: Value) -> Outcome {
         let first = self.sanctum.clone();
         let gate = self.sanctum.gate();
         gate.answer::<VaultUpdate>(
@@ -32,7 +32,7 @@ impl Home {
         answer(listed)["entry"]["entry"].take()
     }
 
-    async fn revoke(&self, caller: &Caller, entry: &str) -> Outcome {
+    pub(super) async fn revoke(&self, caller: &Caller, entry: &str) -> Outcome {
         let first = self.sanctum.clone();
         let gate = self.sanctum.gate();
         gate.answer::<VaultRevoke>(

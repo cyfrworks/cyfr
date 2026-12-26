@@ -529,8 +529,8 @@ pub(crate) struct AnswerRow {
     /// What its person names it by to take it back.
     pub(crate) id: String,
     pub(crate) athanor: AthanorId,
-    /// The manifest of the code that asks. None for an answer to any
-    /// caller.
+    /// The manifest of the code that asks, or what a tool server or a program
+    /// is told by (`Defined::caller`). None for an answer to any caller.
     pub(crate) caller: Option<Digest>,
     /// Exactly what it answers: the line as its card kept it.
     pub(crate) line: String,
@@ -548,6 +548,9 @@ pub(crate) struct AnswerRow {
     pub(crate) named: String,
     pub(crate) about: String,
     pub(crate) until: Option<u64>,
+    /// The tool server or the program it was signed for with
+    /// (`Defined::word`). None for an answer to a card.
+    pub(crate) definition: Option<String>,
 }
 
 /// One open frame.

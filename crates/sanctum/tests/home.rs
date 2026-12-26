@@ -67,6 +67,8 @@ mod door;
 mod flow;
 #[path = "home/frames.rs"]
 mod frames;
+#[path = "home/grants_of.rs"]
+mod grants_of;
 #[path = "home/heard.rs"]
 mod heard;
 #[path = "home/rates.rs"]
@@ -408,7 +410,10 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
             .with::<Start>()
             .with::<Remove>()
             .with_stream::<threads::Said>()
-            .with::<standings::Administer>(),
+            .with::<standings::Administer>()
+            .with::<grants_of::Connect>()
+            .with::<grants_of::Add>()
+            .with::<grants_of::Issue>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         // What the teller is asked of is what the home's own rows keep.

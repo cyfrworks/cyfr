@@ -146,21 +146,43 @@ impl Renewals {
     }
 }
 
-/// Where a token endpoint is: its scheme, its host, its port and its path.
-fn endpoint(url: &str) -> Option<(Scheme, &str, u16, &str)> {
+/// Where `url` goes: its scheme, its host, its port and its path, which is
+/// `/` where it names none.
+fn place(url: &str) -> Option<(Scheme, &str, u16, &str)> {
     let (scheme, rest) = url.split_once("://")?;
     let (scheme, default) = match scheme {
         "https" => (Scheme::Https, 443),
         "http" => (Scheme::Http, 80),
         _ => return None,
     };
-    let (authority, path) = rest.split_at(rest.find('/')?);
+    let (authority, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, "/"),
+    };
     let (host, port) = match authority.split_once(':') {
         Some((host, port)) => (host, port.parse().ok()?),
         None => (authority, default),
     };
     matches!(HostPattern::parse(host), Ok(HostPattern::Exact(_)))
         .then_some((scheme, host, port, path))
+}
+
+/// Where a request with `method` to `url` goes, whatever its query.
+pub(crate) fn target(url: &str, method: Method) -> Option<Target<'_>> {
+    let page = url.split_once('?').map_or(url, |(page, _)| page);
+    let (scheme, host, port, path) = place(page)?;
+    Some(Target {
+        scheme,
+        host,
+        port,
+        method,
+        path,
+    })
+}
+
+/// Where a token endpoint is. One names its path.
+fn endpoint(url: &str) -> Option<(Scheme, &str, u16, &str)> {
+    place(url).filter(|_| url.matches('/').count() >= 3)
 }
 
 /// Whether a secret bound to `destination` may be sent to the token
@@ -196,12 +218,7 @@ const OWN_PARAMETERS: [&str; 10] = [
 /// query, if it has one, says nothing the home does.
 pub(crate) fn is_a_page(url: &str) -> Result<(), Refusal> {
     let (page, query) = url.split_once('?').unwrap_or((url, ""));
-    let whole = if page.matches('/').count() < 3 {
-        format!("{page}/")
-    } else {
-        page.to_owned()
-    };
-    let secure = endpoint(&whole).is_some_and(|(scheme, ..)| scheme == Scheme::Https);
+    let secure = place(page).is_some_and(|(scheme, ..)| scheme == Scheme::Https);
     let plain = |b: u8| b.is_ascii_graphic() && !b"\"<>\\^`{|}#".contains(&b);
     // A name that is spelled another way is read as itself by a provider.
     let own = |pair: &str| {

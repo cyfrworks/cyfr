@@ -1,0 +1,891 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a person signs for with a tool server and with a program: which
+//! credentials each is given by that, to whom and where, and everything that
+//! ends it.
+
+use arca::{Access, AthanorGrant, WriteTx};
+use prima::op::Fresh;
+use prima::teller::{CredentialKind, SessionOwner};
+use prima::{Reason, ShareId};
+use sanctum::cards::{Allowed, Cards, Defined, Definition, EntryField, Program, ToolServer};
+use sanctum::ops::{DoorAllow, DoorHandlers};
+use sanctum::testing::{Shown, departs, disclosed, lets, lets_in, makes, neighbour, renews};
+use sanctum::{Reader, VaultEntry};
+
+use super::door::gives_back;
+use super::*;
+
+const OTHER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8797";
+/// Where the test's tool server is, within what its credential is bound to.
+const URL: &str = "https://api.example.com/mcp?room=1";
+
+/// Connecting a tool server, by the name and in the shape Opus declares it.
+pub(super) struct Connect;
+/// Adding a program, the same.
+pub(super) struct Add;
+/// Something else that is signed for, and shows all that connecting does.
+pub(super) struct Issue;
+
+/// Arguments as their owner reads them, which the Gate only shows.
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+pub(super) struct Any(#[allow(dead_code, reason = "a card shows them")] Value);
+
+impl Bounded for Any {
+    fn check(&self) -> Result<(), OutOfBounds> {
+        Ok(())
+    }
+}
+
+const fn defining(name: OpName, labels: &'static [(&'static str, &'static str)]) -> OpDecl {
+    let mut decl = declared(name, Effect::Write, &[Plane::External], None);
+    decl.fresh = Some(Fresh::ProgramDefinition);
+    decl.labels = labels;
+    decl
+}
+
+impl Operation for Connect {
+    const NAME: OpName = OpName::declared("toolserver.create");
+    const DECL: &'static OpDecl = &defining(Self::NAME, &[("server", "Called"), ("at", "At")]);
+    type Args = Any;
+    type Answer = ();
+
+    fn thread(_args: &Any) -> Option<ThreadRef> {
+        None
+    }
+}
+
+impl Operation for Add {
+    const NAME: OpName = OpName::declared("program.create");
+    const DECL: &'static OpDecl = &defining(
+        Self::NAME,
+        &[("program", "Called"), ("environment", "Environment")],
+    );
+    type Args = Any;
+    type Answer = ();
+
+    fn thread(_args: &Any) -> Option<ThreadRef> {
+        None
+    }
+}
+
+impl Operation for Issue {
+    const NAME: OpName = OpName::declared("test.issue");
+    const DECL: &'static OpDecl = &{
+        let mut decl = defining(Self::NAME, Connect::DECL.labels);
+        decl.fresh = Some(Fresh::CredentialIssuance);
+        decl
+    };
+    type Args = Any;
+    type Answer = ();
+
+    fn thread(_args: &Any) -> Option<ThreadRef> {
+        None
+    }
+}
+
+fn id(entry: &str) -> EntryId {
+    EntryId::parse(entry).unwrap()
+}
+
+fn digest(said: &str) -> Digest {
+    Digest::of(said.as_bytes())
+}
+
+/// Every one whose definition does not have the credentials it asks for,
+/// whatever it lacks.
+fn not_confirmed() -> Refusal {
+    Refusal::new(
+        Class::Forbidden,
+        Reason::new("definition_not_confirmed"),
+        "Confirm this again before it uses your credential.",
+    )
+}
+
+fn not_signed() -> Refusal {
+    Refusal::new(
+        Class::Conflict,
+        Reason::new("confirmation_not_signed"),
+        "This was not confirmed.",
+    )
+}
+
+fn no_credential() -> Refusal {
+    Refusal::new(
+        Class::NotFound,
+        Reason::new("no_credential_fits"),
+        "No credential here fits this request.",
+    )
+}
+
+fn ended() -> Refusal {
+    Refusal::new(
+        Class::Unauthenticated,
+        Reason::new("right_ended"),
+        "You can no longer do this here.",
+    )
+    .at(Stage::Whose)
+}
+
+fn docs() -> ToolServer {
+    ToolServer {
+        name: "docs".to_owned(),
+        definition: digest("docs, as it was signed for"),
+        url: URL.to_owned(),
+        entry: id(KEY),
+    }
+}
+
+/// A program two variables of which are the one field of a credential, and
+/// one another's.
+fn coder() -> Program {
+    let field = |entry, field: &str| EntryField {
+        entry: id(entry),
+        field: field.to_owned(),
+    };
+    Program {
+        name: "coder".to_owned(),
+        server: "srv_1".to_owned(),
+        definition: digest("coder, as it was signed for"),
+        environment: vec![
+            field(OTHER, "token"),
+            field(KEY, "api_key"),
+            field(OTHER, "token"),
+        ],
+    }
+}
+
+/// What a person sends to connect `server`, or to add `program`.
+fn connects(server: &ToolServer) -> Value {
+    let attached = json!({ "entry": server.entry, "header": "authorization" });
+    let at = json!({ "url": { "url": server.url, "attached": attached } });
+    json!({ "server": server.name, "at": at })
+}
+
+fn adds(program: &Program) -> Value {
+    let variables = program.environment.iter().enumerate();
+    let variables: Vec<_> = variables
+        .map(|(nth, it)| {
+            let shown = json!({ "entry": it.entry, "field": it.field });
+            json!({ "name": format!("V{nth}"), "is": { "credential": shown } })
+        })
+        .collect();
+    json!({ "program": program.name, "environment": variables })
+}
+
+/// A home with Alice, who administers it, and Bob, who has two credentials
+/// that code may see.
+struct Two {
+    home: Home,
+    alice: Caller,
+    bob: Caller,
+}
+
+impl Two {
+    async fn new() -> Self {
+        let home = home();
+        let alice = home.alice().await;
+        lets_in(&home.sanctum, &bob()).await;
+        let bob = home.signs_in(&testing::bob()).await.unwrap().0;
+        let two = Self { home, alice, bob };
+        two.keeps(KEY, "OpenAI", true).await;
+        two.keeps(OTHER, "Tokens", true).await;
+        two
+    }
+
+    fn him(&self) -> PersonId {
+        person_of(&self.bob)
+    }
+
+    /// Bob's vault keeps `entry`, bound to where the tool server is.
+    async fn keeps(&self, entry: &str, name: &str, disclosable: bool) {
+        let mut said = a_key(name, "api_key", entry, 1);
+        let entry = VaultEntry {
+            entry: id(entry),
+            revision: 1,
+            name: name.to_owned(),
+            destination: serde_json::from_value(said["destination"].take()).unwrap(),
+            disclosable,
+            live: true,
+        };
+        testing::store(
+            &self.home.sanctum,
+            self.him(),
+            CredentialKind::ApiKey,
+            entry,
+        )
+        .await;
+    }
+
+    /// One call of `O` with `args`, which Bob signed for.
+    async fn signed<O: Operation<Args = Any, Answer = ()>>(&self, args: &Value) -> Admitted<O> {
+        let gate = self.home.sanctum.gate();
+        let card = asked(done::<O>(gate, &self.bob, raw(args.clone())).await);
+        answer(self.home.signs(&self.bob, &bob(), card).await);
+        let call = gate.admit::<O>(&self.bob, with(card, args.clone())).await;
+        call.unwrap()
+    }
+
+    /// Has `definition` be given what it names, by a call with `args` that
+    /// Bob signed for.
+    async fn defines_by(&self, args: Value, definition: &Definition) -> Result<(), Refusal> {
+        let (cards, definition) = (self.home.sanctum.cards(), definition.clone());
+        let store = self.home.sanctum.store();
+        match &definition {
+            Definition::ToolServer(_) => {
+                let call = self.signed::<Connect>(&args).await;
+                let defined = store.write(Lane::Normal, move |tx| {
+                    let signed = call.consume_confirmation(tx)?;
+                    cards.define(tx, &call, signed, &definition)
+                });
+                defined.await
+            }
+            Definition::Program(_) => {
+                let call = self.signed::<Add>(&args).await;
+                let defined = store.write(Lane::Normal, move |tx| {
+                    let signed = call.consume_confirmation(tx)?;
+                    cards.define(tx, &call, signed, &definition)
+                });
+                defined.await
+            }
+        }
+    }
+
+    async fn defines(&self, definition: &Definition) -> Result<(), Refusal> {
+        let args = match definition {
+            Definition::ToolServer(server) => connects(server),
+            Definition::Program(program) => adds(program),
+        };
+        self.defines_by(args, definition).await
+    }
+
+    /// Both, given what they were signed for with.
+    async fn with_both() -> Self {
+        let two = Self::new().await;
+        for definition in both() {
+            assert_eq!(two.defines(&definition).await, Ok(()));
+        }
+        two
+    }
+
+    /// What `ask` comes to for a run of `person`'s, in their own athanor.
+    async fn within<T: Send + 'static>(
+        &self,
+        person: PersonId,
+        ask: impl for<'x> FnOnce(&WriteTx<'x>, &Cards, &AthanorGrant<'x>) -> Result<T, Refusal>
+        + Send
+        + 'static,
+    ) -> Result<T, Refusal> {
+        let run = RunId::mint(1, [0xee; 10]);
+        self.home.open.runs.lock().unwrap().insert((run, 1));
+        let claim = Execution::Run {
+            run,
+            attempt: Generation::FIRST,
+        };
+        let sanctum = self.home.sanctum.clone();
+        let asked = self.home.sanctum.store().write(Lane::Normal, move |tx| {
+            let grant = sanctum.enter_execution(tx, person, claim, None)?;
+            ask(tx, &sanctum.cards(), &grant)
+        });
+        asked.await
+    }
+
+    /// The credential a request of `person`'s run to `server` has attached.
+    async fn attaches(
+        &self,
+        person: PersonId,
+        server: &ToolServer,
+        method: Method,
+    ) -> Result<Option<EntryId>, Refusal> {
+        let server = server.clone();
+        let leave = self.within(person, move |tx, cards, me| {
+            cards.tool_server(tx, me, &server, method, digest("a request"))
+        });
+        let (attached, shown) = lets(leave.await?, Reader::Session(self.session()));
+        assert_eq!(shown, None);
+        Ok(attached)
+    }
+
+    /// Bob's session of `coder`.
+    fn session(&self) -> SessionOwner {
+        SessionOwner {
+            athanor: self.athanor(),
+            server: coder().server,
+            generation: 1,
+            epoch: 1,
+            boot: "boot".to_owned(),
+        }
+    }
+
+    fn athanor(&self) -> prima::AthanorId {
+        let (him, sanctum) = (self.him(), &self.home.sanctum);
+        ready(testing::athanor_kept(sanctum, him)).expect("the rows are in memory")
+    }
+
+    /// What `program` is shown in the session `to`, asked by `person`'s run.
+    async fn shows(
+        &self,
+        person: PersonId,
+        program: &Program,
+        to: &SessionOwner,
+    ) -> Result<Vec<Option<Shown>>, Refusal> {
+        let (program, session) = (program.clone(), to.clone());
+        let leaves = self.within(person, move |tx, cards, me| {
+            cards.program_session(tx, me, &program, &session)
+        });
+        let shown = |leave: Allowed| {
+            let (attached, shown) = lets(leave, Reader::Session(to.clone()));
+            assert_eq!(attached, None);
+            shown
+        };
+        Ok(leaves.await?.into_iter().map(shown).collect())
+    }
+
+    /// Whether each of the two is still given what it was: every leave there
+    /// is, or the one refusal.
+    async fn stands(&self, definition: &Definition) -> Result<(), Refusal> {
+        match definition {
+            Definition::ToolServer(server) => {
+                let attached = self.attaches(self.him(), server, Method::Post).await?;
+                assert_eq!(attached, Some(server.entry));
+            }
+            Definition::Program(program) => {
+                let shown = self.shows(self.him(), program, &self.session()).await?;
+                assert!(shown.iter().all(Option::is_some));
+                assert_eq!(shown.len(), program.environment.len());
+            }
+        }
+        Ok(())
+    }
+
+    /// Bob's standing answers, without their ids.
+    async fn answers(&self) -> Vec<Value> {
+        let mut stands = self.home.stands(&self.bob).await;
+        for answer in &mut stands {
+            answer.as_object_mut().unwrap().remove("answer");
+        }
+        stands
+    }
+
+    /// The home lets Bob in no more, and then again.
+    async fn removes_and_lets_back(&self) {
+        let (sanctum, him) = (self.home.sanctum.clone(), self.him());
+        let store = self.home.sanctum.store();
+        let gone = store.write(Lane::Control, move |tx| departs(&sanctum, tx, him));
+        gone.await.unwrap();
+        for definition in both() {
+            assert_eq!(self.stands(&definition).await, Err(ended()));
+        }
+        let first = self.home.sanctum.clone();
+        let args = json!({ "account": bob().identifier });
+        let gate = self.home.sanctum.gate();
+        let let_in = gate.answer::<DoorAllow>(
+            &self.alice,
+            raw(args),
+            move |call| Box::pin(async move { DoorHandlers::allow(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        answer(let_in.await);
+    }
+}
+
+fn both() -> [Definition; 2] {
+    [Definition::ToolServer(docs()), Definition::Program(coder())]
+}
+
+/// Each is given the credentials that were signed for with it: a server one
+/// attached to its requests, a program its own disclosed to its session,
+/// written down there. Its person reads both among their standing answers.
+#[tokio::test]
+async fn what_is_signed_for_is_given_its_credentials() {
+    let two = Two::with_both().await;
+    let him = two.him();
+    let mut expected = vec![
+        json!({
+            "caller": "Tool server docs", "line": "credential", "verdict": "allow",
+            "about": "Use OpenAI at api.example.com",
+        }),
+        json!({
+            "caller": "Program coder", "line": "secret", "verdict": "allow",
+            "about": "Show api_key of OpenAI",
+        }),
+        json!({
+            "caller": "Program coder", "line": "secret", "verdict": "allow",
+            "about": "Show token of Tokens",
+        }),
+    ];
+    let mut answers = two.answers().await;
+    let by_about = |it: &Value| it["about"].as_str().unwrap().to_owned();
+    expected.sort_by_key(by_about);
+    answers.sort_by_key(by_about);
+    assert_eq!(answers, expected);
+
+    // The teller is handed the entry's own envelope, for that one request.
+    let server = docs();
+    let leave = two.within(him, move |tx, cards, me| {
+        cards.tool_server(tx, me, &server, Method::Post, digest("a request"))
+    });
+    let leave = leave.await.unwrap();
+    assert_eq!(leave.line(), digest("a request"));
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let _ = two.home.teller.clone().answers(Ok(head));
+    let custody = two.home.sanctum.custody();
+    let sent = testing::custody::sends(custody, leave, to_example()).await;
+    assert_eq!(sent.map(|it| it.status).map_err(|why| why.class), Ok(200));
+    let asked = two.home.teller.asked();
+    let Some((Job::Send { binding, .. }, _)) = asked.last() else {
+        panic!("{asked:?}")
+    };
+    assert_eq!((binding.entry, binding.athanor), (id(KEY), two.athanor()));
+
+    // Each variable has a leave of its own, in the environment's order, and
+    // one row says each thing that was shown.
+    let session = two.session();
+    let row = |entry, field: &str| (id(entry), 1, field.to_owned());
+    let (token, key) = (row(OTHER, "token"), row(KEY, "api_key"));
+    let reader = || Reader::Session(two.session());
+    assert_eq!(disclosed(&two.home.sanctum, reader()).await, []);
+    let shown = two.shows(him, &coder(), &session).await.unwrap();
+    assert_eq!(
+        shown,
+        [Some(token.clone()), Some(key.clone()), Some(token.clone())]
+    );
+    let mut kept = disclosed(&two.home.sanctum, reader()).await;
+    kept.sort();
+    let mut expected = vec![token, key];
+    expected.sort();
+    assert_eq!(kept, expected);
+    // Another lifetime of the service is another reader.
+    let later = SessionOwner {
+        boot: "another".to_owned(),
+        ..session
+    };
+    let to_later = Reader::Session(later);
+    assert_eq!(disclosed(&two.home.sanctum, to_later).await, []);
+}
+
+/// Nothing is given that its person was not shown as they signed, by another
+/// signature than the call's own, or that could not be used so. A definition
+/// that is refused gives nothing, and its signature is not used up.
+#[tokio::test]
+async fn a_definition_is_given_only_what_was_signed_for_with_it() {
+    let two = Two::new().await;
+    two.keeps("ent_01a09fee-045b-770b-b745-a62792bb8790", "Hidden", false)
+        .await;
+    let hidden = id("ent_01a09fee-045b-770b-b745-a62792bb8790");
+    let chats = id("ent_01a09fee-045b-770b-b745-a62792bb8791");
+    two.keeps(&chats.to_string(), "Bot", true).await;
+    makes(&two.home.sanctum, chats, CredentialKind::Chat, None, false).await;
+    // Alice's own, under the same terms.
+    let hers = id(BOT);
+    let mut visible = a_key("Hers", "api_key", BOT, 1);
+    visible["disclosable"] = json!(true);
+    two.home.stores(&two.alice, visible).await;
+    let nobodys = EntryId::mint(1, [9; 10]);
+
+    let server = |change: fn(&mut ToolServer)| {
+        let mut server = docs();
+        change(&mut server);
+        server
+    };
+    let holds = |entry| Program {
+        environment: vec![EntryField {
+            entry,
+            field: "api_key".to_owned(),
+        }],
+        ..coder()
+    };
+    // Shown as they signed, and none that may be given.
+    let mut cases = Vec::new();
+    for entry in [hers, nobodys, chats] {
+        cases.push(Definition::ToolServer(ToolServer { entry, ..docs() }));
+        cases.push(Definition::Program(holds(entry)));
+    }
+    cases.push(Definition::Program(holds(hidden)));
+    for url in [
+        "https://else.example.com/mcp",
+        "https://api.example.com:8443/mcp",
+        "http://api.example.com/mcp",
+        "https://me@api.example.com/mcp",
+        "https://api.example.com/a/../mcp",
+        "nowhere",
+    ] {
+        let url = url.to_owned();
+        cases.push(Definition::ToolServer(ToolServer { url, ..docs() }));
+    }
+    for definition in &cases {
+        let refused = two.defines(definition).await;
+        assert_eq!(refused, Err(no_credential()), "{definition:?}");
+    }
+
+    // Not what was shown.
+    for (args, definition) in [
+        (
+            connects(&docs()),
+            Definition::ToolServer(server(|it| it.entry = id(OTHER))),
+        ),
+        (
+            connects(&docs()),
+            Definition::ToolServer(server(|it| it.url = URL.replace("room=1", "room=2"))),
+        ),
+        (
+            connects(&docs()),
+            Definition::ToolServer(server(|it| it.name = "other".to_owned())),
+        ),
+        (adds(&holds(id(KEY))), Definition::Program(coder())),
+    ] {
+        let refused = two.defines_by(args, &definition).await;
+        assert_eq!(refused, Err(not_signed()), "{definition:?}");
+    }
+    // A name longer than an answer says.
+    let long = Definition::ToolServer(ToolServer {
+        name: "d".repeat(81),
+        ..docs()
+    });
+    let refused = two.defines(&long).await;
+    assert_eq!(
+        refused.map_err(|why| why.reason.as_str().to_owned()),
+        Err("line_not_shown".to_owned())
+    );
+
+    // The signature of another call, and of another kind of change.
+    let mut second = connects(&docs());
+    second["server"] = json!("other");
+    let (one, other) = (
+        two.signed::<Connect>(&connects(&docs())).await,
+        two.signed::<Connect>(&second).await,
+    );
+    let issued = two.signed::<Issue>(&connects(&docs())).await;
+    let cards = two.home.sanctum.cards();
+    let one = Arc::new(one);
+    let call = one.clone();
+    let refused = two.home.sanctum.store().write(Lane::Normal, move |tx| {
+        let definition = Definition::ToolServer(docs());
+        let others = other.consume_confirmation(tx)?;
+        let by_others = cards.define(tx, &call, others, &definition);
+        let own = issued.consume_confirmation(tx)?;
+        let by_another_kind = cards.define(tx, &issued, own, &definition);
+        Ok::<_, Refusal>([by_others, by_another_kind])
+    });
+    assert_eq!(refused.await.unwrap(), [(); 2].map(|()| Err(not_signed())));
+    assert_eq!(two.answers().await, Vec::<Value>::new());
+    for definition in both() {
+        assert_eq!(two.stands(&definition).await, Err(not_confirmed()));
+    }
+
+    // One that came to nothing left the signature for the change it is of.
+    let cards = two.home.sanctum.cards();
+    let call = one.clone();
+    let undone = two.home.sanctum.store().write(Lane::Normal, move |tx| {
+        let signed = call.consume_confirmation(tx)?;
+        cards.define(tx, &call, signed, &Definition::ToolServer(docs()))?;
+        Err::<(), _>(no_credential())
+    });
+    assert_eq!(undone.await, Err(no_credential()));
+    assert_eq!(two.answers().await, Vec::<Value>::new());
+    let cards = two.home.sanctum.cards();
+    let defined = two.home.sanctum.store().write(Lane::Normal, move |tx| {
+        let signed = one.consume_confirmation(tx)?;
+        cards.define(tx, &one, signed, &Definition::ToolServer(docs()))
+    });
+    assert_eq!(defined.await, Ok(()));
+    let server = Definition::ToolServer(docs());
+    assert_eq!(two.stands(&server).await, Ok(()));
+}
+
+/// Whatever differs from what was signed for is refused as one that was never
+/// confirmed is, and so is whatever another person asks of it. None of it is
+/// written down as shown.
+#[tokio::test]
+async fn what_was_given_is_held_to_its_definition_its_place_and_its_person() {
+    let two = Two::with_both().await;
+    let him = two.him();
+    let no = || Err(not_confirmed());
+    let never = ToolServer {
+        name: "never".to_owned(),
+        ..docs()
+    };
+    let refused = two.attaches(him, &never, Method::Post).await;
+    assert_eq!(refused, no());
+    let changes: [fn(&mut ToolServer); 5] = [
+        |it| it.definition = digest("docs, changed"),
+        |it| it.url = "https://api.example.com/mcp".to_owned(),
+        |it| it.url = "https://api.example.com/other".to_owned(),
+        |it| it.url = "https://else.example.com/mcp".to_owned(),
+        |it| it.entry = id(OTHER),
+    ];
+    for change in changes {
+        let mut server = docs();
+        change(&mut server);
+        let refused = two.attaches(him, &server, Method::Post).await;
+        assert_eq!(refused, no(), "{}", server.url);
+    }
+    // A method its credential is not bound to.
+    assert_eq!(two.attaches(him, &docs(), Method::Get).await, no());
+
+    let changes: [fn(&mut Program, &mut SessionOwner); 6] = [
+        |it, _| it.definition = digest("coder, changed"),
+        |it, _| it.environment[0].field = "secret".to_owned(),
+        |it, _| it.environment[0].entry = id(KEY),
+        |_, to| to.server = "srv_2".to_owned(),
+        // The two agree, and it is no program of his.
+        |it, to| (it.server, to.server) = ("srv_2".to_owned(), "srv_2".to_owned()),
+        |_, to| to.athanor = prima::AthanorId::mint(1, [9; 10]),
+    ];
+    for (nth, change) in changes.into_iter().enumerate() {
+        let (mut program, mut to) = (coder(), two.session());
+        change(&mut program, &mut to);
+        assert_eq!(
+            two.shows(him, &program, &to).await,
+            Err(not_confirmed()),
+            "{nth}"
+        );
+        assert_eq!(disclosed(&two.home.sanctum, Reader::Session(to)).await, []);
+    }
+
+    // Someone else of the home, who names his very own.
+    let other = neighbour(&two.home.sanctum, 1).await;
+    for person in [other, person_of(&two.alice)] {
+        assert_eq!(two.attaches(person, &docs(), Method::Post).await, no());
+        let shown = two.shows(person, &coder(), &two.session()).await;
+        assert_eq!(shown, Err(not_confirmed()));
+    }
+    let session = Reader::Session(two.session());
+    assert_eq!(disclosed(&two.home.sanctum, session).await, []);
+
+    // Whoever visits him by a share is not him.
+    let everyone = json!({ "everyone": {} });
+    let share: ShareId = two.home.lends(him, TINCTURE, everyone).await;
+    let sanctum = two.home.sanctum.clone();
+    let session = two.session();
+    let visited = two.home.sanctum.store().write(Lane::Normal, move |tx| {
+        let (used, cards) = (sanctum.shares().enter(tx, other, share)?, sanctum.cards());
+        assert_eq!(used.grant().access(), Access::Share);
+        let (visits, line) = (used.grant(), digest("a request"));
+        Ok::<_, Refusal>([
+            cards
+                .tool_server(tx, visits, &docs(), Method::Post, line)
+                .map(drop),
+            cards
+                .program_session(tx, visits, &coder(), &session)
+                .map(drop),
+            cards.undefine(tx, visits, Defined::ToolServer("docs")),
+        ])
+    });
+    let not_theirs = Refusal::new(
+        Class::Forbidden,
+        Reason::new("definition_not_its_person"),
+        "Only its person can do this.",
+    );
+    let refused = visited.await.unwrap();
+    assert_eq!(refused, [(); 3].map(|()| Err(not_theirs.clone())));
+    for definition in both() {
+        assert_eq!(two.stands(&definition).await, Ok(()));
+    }
+}
+
+/// How what a definition was given comes to an end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// Nothing does, by which each is told from what is refused anyway.
+    None,
+    /// Its account's tokens were renewed, with nobody asked.
+    Renewed,
+    Renamed,
+    Forgotten,
+    Revoked,
+    Replaced,
+    Narrowed,
+    Redefined,
+    Undefined,
+    Removed,
+    Restored,
+}
+
+/// Every way what was given ends ends it for a tool server and for a program,
+/// and what changes nothing of what was signed for ends neither.
+#[tokio::test]
+async fn whatever_a_definition_stood_on_ends_what_it_was_given() {
+    use End::*;
+    for end in [
+        None, Renewed, Renamed, Forgotten, Revoked, Replaced, Narrowed, Redefined, Undefined,
+        Removed, Restored,
+    ] {
+        let mut two = Two::new().await;
+        let sanctum = two.home.sanctum.clone();
+        if end == Renewed {
+            makes(
+                &sanctum,
+                id(KEY),
+                CredentialKind::Oauth,
+                Option::None,
+                false,
+            )
+            .await;
+        }
+        for definition in both() {
+            assert_eq!(two.defines(&definition).await, Ok(()));
+            assert_eq!(two.stands(&definition).await, Ok(()), "{end:?}");
+        }
+        let him = two.him();
+        match end {
+            None => {}
+            Renewed => renews(&sanctum, id(KEY)).await,
+            Renamed => {
+                let args = json!({ "entry": KEY, "name": "Another name" });
+                answer(two.home.update(&two.bob, args).await);
+            }
+            Forgotten => {
+                for stands in two.home.stands(&two.bob).await {
+                    let id = stands["answer"].as_str().unwrap();
+                    // It is his alone to take back.
+                    let hers = two.home.forget(&two.alice, id).await;
+                    assert_eq!(why(hers).1, "answer_not_found");
+                    answer(two.home.forget(&two.bob, id).await);
+                }
+            }
+            Revoked => drop(answer(two.home.revoke(&two.bob, KEY).await)),
+            Replaced => {
+                let mut args = a_key("OpenAI", "api_key", KEY, 2);
+                args["disclosable"] = json!(true);
+                let card = asked(two.home.put(&two.bob, raw(args.clone())).await);
+                answer(two.home.signs(&two.bob, &bob(), card).await);
+                two.home.seals();
+                answer(two.home.put(&two.bob, with(card, args)).await);
+            }
+            Narrowed => {
+                let mut to = a_key("OpenAI", "api_key", KEY, 1)["destination"].take();
+                to["paths"] = json!(["/mcp"]);
+                two.home.seals();
+                let args = json!({ "entry": KEY, "destination": to });
+                answer(two.home.update(&two.bob, args).await);
+            }
+            Redefined => {
+                let definition = digest("as it was signed for later");
+                let later = [
+                    Definition::ToolServer(ToolServer {
+                        definition,
+                        ..docs()
+                    }),
+                    Definition::Program(Program {
+                        definition,
+                        ..coder()
+                    }),
+                ];
+                for definition in later {
+                    assert_eq!(two.defines(&definition).await, Ok(()));
+                    assert_eq!(two.stands(&definition).await, Ok(()));
+                }
+            }
+            Undefined => {
+                // Others of theirs, and the same of another person's, stay.
+                let undefined = two.within(him, |tx, cards, me| {
+                    for not_these in [
+                        Defined::ToolServer("srv_1"),
+                        Defined::Program("docs"),
+                        Defined::Program("coder"),
+                    ] {
+                        cards.undefine(tx, me, not_these)?;
+                    }
+                    let (server, line) = (docs(), digest("a request"));
+                    drop(cards.tool_server(tx, me, &server, Method::Post, line)?);
+                    cards.undefine(tx, me, Defined::ToolServer("docs"))?;
+                    let refused = cards.tool_server(tx, me, &server, Method::Post, line);
+                    assert_eq!(refused.map(drop), Err(not_confirmed()));
+                    cards.undefine(tx, me, Defined::Program("srv_1"))
+                });
+                assert_eq!(undefined.await, Ok(()));
+            }
+            Removed => {
+                two.removes_and_lets_back().await;
+                two.bob = two.home.signs_in(&bob()).await.unwrap().0;
+                assert_eq!(two.answers().await, Vec::<Value>::new());
+            }
+            Restored => {
+                let restore = prima::RestoreId::mint(3, [7; 10]);
+                arca::testkit::declare_restore(sanctum.store(), restore);
+                let restored = testing::beneath(&sanctum).restore(restore).await;
+                restored.unwrap();
+                two.bob = two.home.signs_in(&bob()).await.unwrap().0;
+                for entry in [KEY, OTHER] {
+                    let item = entry.to_owned();
+                    answer(gives_back(&two.home, &two.bob, &bob(), item).await);
+                }
+            }
+        }
+        let stays = matches!(end, None | Renewed | Renamed);
+        for definition in both() {
+            let expected = if stays { Ok(()) } else { Err(not_confirmed()) };
+            assert_eq!(two.stands(&definition).await, expected, "{end:?}");
+        }
+        // Signed for again, it is given them again: but where there is
+        // nothing to give any more.
+        if !stays && end != Revoked {
+            let again = Definition::ToolServer(docs());
+            assert_eq!(two.defines(&again).await, Ok(()), "{end:?}");
+            assert_eq!(two.stands(&again).await, Ok(()), "{end:?}");
+        }
+    }
+}
+
+/// Whoever is removed in the very transaction that entered their athanor is
+/// given nothing in what is left of it.
+#[tokio::test]
+async fn whoever_was_just_removed_is_given_nothing() {
+    let two = Two::with_both().await;
+    let (sanctum, him, session) = (two.home.sanctum.clone(), two.him(), two.session());
+    let refused = two.within(him, move |tx, cards, me| {
+        departs(&sanctum, tx, him)?;
+        let line = digest("a request");
+        Ok([
+            cards
+                .tool_server(tx, me, &docs(), Method::Post, line)
+                .map(drop),
+            cards.program_session(tx, me, &coder(), &session).map(drop),
+        ])
+    });
+    assert_eq!(refused.await, Ok([(); 2].map(|()| Err(ended()))));
+}
+
+/// What was given to a program or a server answers no line of a run's, and
+/// what a run was allowed gives nothing to either.
+#[tokio::test]
+async fn what_was_given_answers_no_line_and_no_line_gives_it() {
+    let two = Two::with_both().await;
+    let him = two.him();
+    // Code whose manifest has the digest the person signed for.
+    let destination = Destination {
+        hosts: vec![HostPattern::parse("api.example.com").unwrap()],
+        scheme: Scheme::Https,
+        port: 443,
+        methods: vec![Method::Post],
+        paths: Vec::new(),
+    };
+    let line = |number, manifest| Line {
+        manifest,
+        kind: LineKind::Credential {
+            need: "openai".to_owned(),
+            destination: destination.clone(),
+            to: To {
+                method: Method::Post,
+                host: "api.example.com".to_owned(),
+                path: "/mcp".to_owned(),
+            },
+        },
+        ..http(RunId::mint(1, [1; 10]), him, number, "code")
+    };
+    asked_card(two.home.checks(line(1, docs().definition)).await);
+    let allowed = asked_card(two.home.checks(line(2, digest("other"))).await);
+    answer(two.home.says(&two.bob, allowed, "allow_always").await);
+    let other = ToolServer {
+        definition: digest("other"),
+        ..docs()
+    };
+    let refused = two.attaches(him, &other, Method::Post).await;
+    assert_eq!(refused, Err(not_confirmed()));
+}

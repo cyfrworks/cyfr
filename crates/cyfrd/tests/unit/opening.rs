@@ -13,10 +13,14 @@ use serde_json::json;
 
 use super::*;
 
-/// All but these, each named until the domain that owes its other half does.
+/// All but these, each named until the domain that hears it does.
 #[test]
 fn every_record_has_a_consumer_and_every_consumer_a_record() {
-    let apart = ["compendium.build.ended has no consumer"];
+    let apart = [
+        "sanctum.standing.changed has no consumer",
+        "sanctum.seat.changed has no consumer",
+        "compendium.build.ended has no consumer",
+    ];
     assert_eq!(arca::unheard(DOMAINS), apart);
 }
 

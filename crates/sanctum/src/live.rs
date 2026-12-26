@@ -11,7 +11,7 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
+    Actor, Class, EntryRef, FrameId, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision,
     SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
@@ -29,7 +29,7 @@ use crate::gate::{
 use crate::rates::{Counting, Tried};
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
 use crate::shared_threads::Seats;
-use crate::standings::{self, Ceiling};
+use crate::standings::{self, Acting, Ceiling};
 use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
@@ -178,6 +178,12 @@ pub(crate) fn whose(
     })
 }
 
+/// Whether `person` administers the home, as the rows have them now.
+fn administrator(rows: &Rows<'_, '_>, person: PersonId) -> Result<bool, Refusal> {
+    let row = rows.person(person)?;
+    Ok(row.is_some_and(|row| row.admitted && row.administrator))
+}
+
 /// Whether what `person` calls by goes on, as the rows have it: the session
 /// was not ended, and the device is let in. Whoever holds either is told
 /// only after its row has committed, and others read meanwhile.
@@ -286,10 +292,9 @@ impl Asked {
                 Live.seated(&rows, person, thread)?;
             }
             Some(Reach::Unscoped) if self.scope == ScopeClass::Home => {
-                let administrator = rows.person(person)?.is_some_and(|row| row.administrator);
                 // Whoever does not administer the home is told what anyone
                 // is of what is not there.
-                if !administrator {
+                if !administrator(&rows, person)? {
                     return Err(NOWHERE);
                 }
             }
@@ -616,6 +621,23 @@ impl Judge for Live {
         via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
         whose(rows, person, via).map_err(|_| ENDED)
+    }
+
+    fn administers(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        actor: Actor,
+    ) -> Result<bool, Refusal> {
+        // What a standing asks for itself is under its kind's ceiling. An
+        // attempt and a step are under none, as in `Asked::found`.
+        if let Actor::Standing { id, .. } = actor {
+            let (_, ceiling) = self.hold(rows, id)?;
+            if !authority::tables().reaches_home(ceiling.kind) {
+                return Ok(false);
+            }
+        }
+        administrator(rows, person)
     }
 
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {

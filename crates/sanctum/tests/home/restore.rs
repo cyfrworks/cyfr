@@ -257,10 +257,43 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
             assert_eq!(value, &card[column], "{column}");
         }
     }
-    let mut owed: Vec<_> = new("outbox")
+    // Every standing it leaves suspended is told of once, whoever's it is.
+    let (owed, mut told): (Vec<_>, Vec<_>) = new("outbox")
+        .into_iter()
+        .partition(|record| record["kind"] == sanctum::CARD_SETTLED.name());
+    let people: BTreeMap<_, _> = now["sanctum_athanors"]
+        .iter()
+        .map(|row| (&row["athanor_id"], &row["person_id"]))
+        .collect();
+    let standings = now["sanctum_standings"].iter();
+    let suspended = standings.filter(|row| row["state"] == "suspended");
+    let mut expected: Vec<_> = suspended
+        .map(|row| {
+            let (athanor, standing) = (&row["athanor_id"], &row["standing_id"]);
+            let said = json!({
+                "person": people[athanor], "standing": standing, "change": "suspended",
+            });
+            let kind = sanctum::STANDING_CHANGED.name();
+            let named = [athanor, kind, standing, &row["security_rev"]].map(str::to_owned);
+            (named, said)
+        })
+        .collect();
+    assert!(expected.len() > 1);
+    let mut told: Vec<_> = told
+        .drain(..)
+        .map(|record| {
+            let named = ["scope_id", "kind", "source_id", "source_revision"];
+            let said: Value = serde_json::from_str(&record["payload"]).unwrap();
+            (named.map(|name| record[name].clone()), said)
+        })
+        .collect();
+    told.sort_by(|one, other| one.0.cmp(&other.0));
+    expected.sort_by(|one, other| one.0.cmp(&other.0));
+    assert_eq!(told, expected);
+
+    let mut owed: Vec<_> = owed
         .iter()
         .map(|record| {
-            assert_eq!(record["kind"], sanctum::CARD_SETTLED.name());
             let said: Value = serde_json::from_str(&record["payload"]).unwrap();
             let card = record["source_id"].clone();
             assert_eq!(said, json!({ "card": card, "allowed": false }));

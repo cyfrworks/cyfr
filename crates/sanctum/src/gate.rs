@@ -875,6 +875,15 @@ pub(crate) trait Judge:
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
 
+    /// Whether `person`, who acts as `actor`, is let ask for what is the
+    /// home's own (`Admitted::administers`).
+    fn administers(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        actor: Actor,
+    ) -> Result<bool, Refusal>;
+
     /// Whether what `basis` stood on still stands, as `rows` have it: the
     /// rows it was found by, and its session's own. That its owner holds an
     /// attempt or a step open is the Gate's to ask.
@@ -1375,6 +1384,11 @@ impl<O: Operation> Admitted<O> {
         self.admission.basis.found
     }
 
+    /// What the call was admitted as.
+    pub(crate) fn admission(&self) -> &Admission {
+        &self.admission
+    }
+
     /// Who to write down as having acted.
     pub fn actor(&self) -> Actor {
         self.admission.actor
@@ -1419,6 +1433,17 @@ impl<O: Operation> Admitted<O> {
         entered
     }
 
+    /// Whether the caller administers the home, as `tx` has it, if the right
+    /// still stands there: whether what is the home's own is theirs to ask
+    /// for. A key and a chat of an administrator's do not, whatever their
+    /// person may. It says nothing of anyone else, and it is asked again in
+    /// each transaction that goes by it.
+    pub fn administers<'x>(&self, tx: &impl Tx<'x>) -> Result<bool, Refusal> {
+        drop(self.enter(tx)?);
+        let judge = &self.core.judge;
+        judge.administers(&self.core.rows(tx), self.person(), self.actor())
+    }
+
     /// The caller's seat in an open shared thread, if they have one in `tx`
     /// and the right still stands in it.
     pub fn seat<'x>(
@@ -1444,7 +1469,7 @@ impl<O: Operation> Admitted<O> {
     /// Uses up the signature the call was repeated with, in the transaction
     /// that makes the change it was given for, if the right still stands in
     /// it.
-    pub fn consume_confirmation(&self, tx: &WriteTx<'_>) -> Result<Confirmed, Refusal> {
+    pub fn consume_confirmation<'x>(&self, tx: &WriteTx<'x>) -> Result<Confirmed<'x>, Refusal> {
         drop(self.enter(tx)?);
         let judge = &self.core.judge;
         judge.confirmed(&self.core, tx, &self.admission)
