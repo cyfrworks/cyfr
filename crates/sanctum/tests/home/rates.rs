@@ -7,17 +7,19 @@
 use std::net::IpAddr;
 
 use arca::testkit::read_by_hand;
-use prima::{Reason, ShareId, SharedThreadId};
+use prima::teller::CredentialKind;
+use prima::{EntryId, Reason, ShareId, SharedThreadId};
 use sanctum::Client;
 use sanctum::ops::{
     AthanorErase, AthanorGet, ChannelList, ChannelRevoke, ChannelUpdate, DecisionList, DoorAllow,
     DoorDemote, DoorDeny, DoorList, DoorPromote, InvitationCreate, InvitationHandlers,
-    InvitationRevoke, KeyCreate, KeyHandlers, KeyList, KeyRevoke, PairingReadmit, PairingRemove,
-    PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionUnlock,
-    SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareList,
-    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
-    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList, VaultRevoke, VaultUpdate,
+    InvitationRevoke, KeyCreate, KeyHandlers, KeyList, KeyRevoke, PairingHandlers, PairingReadmit,
+    PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock,
+    SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate,
+    ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers,
+    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
+    SystemBroaden, SystemForget, SystemReenable, VaultAuthorize, VaultIntake, VaultList,
+    VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -201,7 +203,7 @@ enum Made {
 
 /// Every operation of Sanctum's, asked for by the home's administrator with
 /// arguments that read, of `thread`. One whose arguments decide whether it
-/// gives is asked for with ones that only take away.
+/// gives is asked for with ones that take away, of what is nobody's.
 async fn every_operation(
     home: &Home,
     me: &Caller,
@@ -287,7 +289,8 @@ async fn every_operation(
 /// Every operation the catalog declares for Sanctum, asked of a home with
 /// room and of one without. A depleted home takes a read and what is
 /// declared to take authority away, tells a card's answers apart where the
-/// card is settled, and refuses every other in one way.
+/// card is settled, and refuses every other in one way: also one whose
+/// arguments decide, where it names nothing of its caller's to take from.
 #[tokio::test]
 async fn a_depleted_home_takes_of_the_catalog_what_takes_nothing_on() {
     let home = home();
@@ -301,10 +304,6 @@ async fn a_depleted_home_takes_of_the_catalog_what_takes_nothing_on() {
     );
     let thread = answer(made)["created"]["thread"].clone();
     let thread = serde_json::from_value(thread).unwrap();
-    // A credential of hers, which is narrowed.
-    let kind = prima::teller::CredentialKind::ApiKey;
-    let key = shares::lendable("OpenAI", KEY, 1);
-    testing::store(&home.sanctum, person_of(&me), kind, key).await;
     let with_room = every_operation(&home, &me, thread).await;
     home.depletes();
     let without = every_operation(&home, &me, thread).await;
@@ -318,7 +317,8 @@ async fn a_depleted_home_takes_of_the_catalog_what_takes_nothing_on() {
             let taken = with_room.get(&name).cloned();
             let taken = taken.unwrap_or_else(|| panic!("{name} is not asked for"));
             assert!(!matches!(taken, Made::Refused(_)), "{name}: {taken:?}");
-            let takes_on = decl.effect != Effect::Read && decl.reduces_authority == Reduces::No;
+            let gives = matches!(decl.reduces_authority, Reduces::No | Reduces::ByArguments);
+            let takes_on = decl.effect != Effect::Read && gives;
             let is = match taken {
                 Made::Taken if takes_on => Made::Refused(no_room.clone()),
                 taken => taken,
@@ -711,8 +711,8 @@ async fn a_device_that_calls_too_often_keeps_nobody_from_removing_it() {
 
 /// What a home with no room left refuses is counted against nobody,
 /// whatever the call's arguments say, and a call that only takes authority
-/// away by what it says never is: a person who was refused more often than
-/// they may call still pauses their chat at once.
+/// away never is: a person who was refused more often than they may call
+/// still pauses their chat at once.
 #[tokio::test]
 async fn a_call_refused_for_want_of_room_is_not_counted_and_a_pause_never_is() {
     let home = home_in_a_file();
@@ -739,9 +739,198 @@ async fn a_call_refused_for_want_of_room_is_not_counted_and_a_pause_never_is() {
     assert_eq!(home.rates(), before);
     let pauses = json!({ "channel": channel, "paused": true });
     let paused = json!({ "updated": { "channel": channel, "allow_once": false, "paused": true } });
-    assert_eq!(answer(update(pauses.clone()).await), paused);
-    for _ in 0..CALLS + 10 {
-        answer(update(json!({ "channel": channel, "allow_once": false })).await);
-    }
+    assert_eq!(answer(update(pauses).await), paused);
     assert_eq!(home.rates(), before);
+}
+
+/// Alice and Bob in one home, each with a chat that may allow once, a device
+/// that waits and a credential: Alice's chat is paired.
+struct Both {
+    home: Home,
+    me: Caller,
+    chats: [StandingId; 2],
+    devices: [String; 2],
+}
+
+const HIS_KEY: &str = "ent_01a09fee-045b-770b-b745-a62792bb8797";
+
+async fn both() -> Both {
+    let home = sessions::home_of_both();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (mine, code) = home.pairs(&me).await;
+    home.redeems(&code).await.unwrap();
+    let him = home.bob_comes(&me).await;
+    let (bot, kind) = (EntryId::parse(KEY).unwrap(), CredentialKind::Chat);
+    testing::stores(&home.sanctum, person_of(&him), bot, kind, true).await;
+    let pairing = json!({ "platform": "telegram", "bot": KEY });
+    let card = asked(home.pair(&him, raw(pairing.clone())).await);
+    answer(home.signs(&him, &bob(), card).await);
+    let his = answer(home.pair(&him, with(card, pairing)).await)["unpaired"]["channel"].take();
+    let his: StandingId = serde_json::from_value(his).unwrap();
+    for (caller, channel) in [(&me, mine), (&him, his)] {
+        let allows = raw(json!({ "channel": channel, "allow_once": true }));
+        answer(call!(
+            home,
+            caller,
+            ChannelUpdate,
+            ChannelHandlers::update,
+            allows
+        ));
+    }
+    let key = shares::lendable("His", HIS_KEY, 1);
+    testing::store(&home.sanctum, person_of(&him), CredentialKind::ApiKey, key).await;
+    let (alice, bob) = (alice(), sessions::bob_and_device());
+    drop(home.waits(&alice).await);
+    drop(home.waits(&bob).await);
+    Both {
+        home,
+        me,
+        chats: [mine, his],
+        devices: [alice.device_kid(), bob.device_kid()].map(|kid| kid.to_string()),
+    }
+}
+
+impl Both {
+    async fn updates(&self, args: Value) -> Outcome {
+        let home = &self.home;
+        call!(
+            home,
+            &self.me,
+            ChannelUpdate,
+            ChannelHandlers::update,
+            raw(args)
+        )
+    }
+
+    async fn refuses(&self, device: &str) -> Outcome {
+        let (first, again) = (self.home.sanctum.clone(), self.home.sanctum.clone());
+        let args = json!({ "device": device, "verdict": "refuse" });
+        let gate = self.home.sanctum.gate();
+        gate.answer::<PairingSettle>(
+            &self.me,
+            raw(args),
+            move |call| Box::pin(async move { PairingHandlers::settle(&*first, call).await }),
+            move |call| {
+                Box::pin(async move { PairingHandlers::settle_repeat(&*again, call).await })
+            },
+        )
+        .await
+    }
+
+    /// What Alice is refused with as she asks to take away from what
+    /// `chat`, `device` and `entry` name: each of the calls whose arguments
+    /// decide.
+    async fn taking_from(&self, chat: StandingId, device: &str, entry: &str) -> Vec<Refusal> {
+        let mut narrower = a_key("a", "api_key", KEY, 1)["destination"].take();
+        narrower["paths"] = json!(["/v1/chat"]);
+        vec![
+            refusal(
+                self.updates(json!({ "channel": chat, "paused": true }))
+                    .await,
+            ),
+            refusal(
+                self.updates(json!({ "channel": chat, "allow_once": false }))
+                    .await,
+            ),
+            refusal(self.refuses(device).await),
+            refusal(
+                self.home
+                    .update(&self.me, json!({ "entry": entry, "destination": narrower }))
+                    .await,
+            ),
+        ]
+    }
+}
+
+/// A call that takes nothing away is counted, whatever it says: one that
+/// names another's chat or device or none there is, and one that would
+/// leave its caller's own as it is. Whoever called as often as they may is
+/// refused each of those, and still pauses a chat of theirs that acts,
+/// takes back that it may allow once, and refuses a device of theirs that
+/// waits.
+#[tokio::test]
+async fn a_call_that_takes_nothing_away_is_counted_whatever_it_says() {
+    let both = both().await;
+    let (home, me) = (&both.home, &both.me);
+    let ([mine, his], [my_device, his_device]) = (both.chats, both.devices.clone());
+    let nobodys = StandingId::mint(1, [9; 10]);
+    let no_device = prima::digest::Digest::of(b"no device").to_string();
+    let left = home.at_a_minute();
+    for _ in 0..CALLS {
+        answer(home.probe(me, raw(json!({}))).await);
+    }
+    let late = too_often(left);
+    for chat in [nobodys, his] {
+        for takes in [
+            json!({ "channel": chat, "paused": true }),
+            json!({ "channel": chat, "allow_once": false }),
+            json!({ "channel": chat, "allow_once": false, "paused": true }),
+        ] {
+            assert_eq!(refusal(both.updates(takes.clone()).await), late, "{takes}");
+        }
+    }
+    for device in [&no_device, &his_device] {
+        assert_eq!(refusal(both.refuses(device).await), late, "{device}");
+    }
+
+    // What is hers to take from is taken from at once.
+    let updated = |allow_once: bool, paused: bool| json!({ "updated": { "channel": mine, "allow_once": allow_once, "paused": paused } });
+    let takes_back = json!({ "channel": mine, "allow_once": false });
+    let pauses = json!({ "channel": mine, "paused": true });
+    assert_eq!(
+        answer(both.updates(takes_back.clone()).await),
+        updated(false, false)
+    );
+    assert_eq!(
+        answer(both.updates(pauses.clone()).await),
+        updated(false, true)
+    );
+    let refused = json!({ "refused": { "device": my_device } });
+    assert_eq!(answer(both.refuses(&my_device).await), refused);
+
+    // Asked again, each would leave it as it is, and is one call too many.
+    let neither = json!({ "channel": mine, "allow_once": false, "paused": true });
+    for again in [takes_back, pauses, neither] {
+        assert_eq!(refusal(both.updates(again.clone()).await), late, "{again}");
+    }
+    assert_eq!(refusal(both.refuses(&my_device).await), late);
+}
+
+/// What is another's is refused as what never was, however the home stands:
+/// with room, with none, and while the caller's account cannot be read.
+/// Nobody learns from a call that takes away whether there is such a chat,
+/// device or credential of someone else's.
+#[tokio::test]
+async fn what_is_anothers_to_take_from_is_refused_as_what_never_was_however_the_home_stands() {
+    let both = both().await;
+    let home = &both.home;
+    let ([_, his], [_, his_device]) = (both.chats, both.devices.clone());
+    let nobodys = StandingId::mint(1, [9; 10]);
+    let no_device = prima::digest::Digest::of(b"no device").to_string();
+    let no_entry = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let asked = async || {
+        let never_was = both.taking_from(nobodys, &no_device, no_entry).await;
+        let anothers = both.taking_from(his, &his_device, HIS_KEY).await;
+        assert_eq!(never_was, anothers);
+        never_was
+    };
+
+    let with_room = asked().await;
+    let said = |why: &Refusal| (why.class, why.stage);
+    let not_found = vec![(Class::NotFound, Stage::Handler); 4];
+    assert_eq!(with_room.iter().map(said).collect::<Vec<_>>(), not_found);
+
+    home.has_room(false);
+    let no_room = Refusal::from(arca::StoreError::Depleted).at(Stage::Room);
+    assert_eq!(asked().await, vec![no_room; 4]);
+    home.has_room(true);
+
+    home.directory.reachable(false);
+    home.clock.advance_ms(24 * 60 * MINUTE_MS);
+    testing::follow_all(&home.sanctum).await;
+    let unread = asked().await;
+    let reasons: Vec<_> = unread.iter().map(|why| why.reason.as_str()).collect();
+    assert_eq!(reasons, ["directory_unread"; 4]);
 }

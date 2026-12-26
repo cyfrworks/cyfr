@@ -1160,7 +1160,7 @@ impl Gate {
         let found = self.core.store.read(move |tx| {
             let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
             let rows = core.rows(tx);
-            let reduces = room::only_takes_away(&rows, O::DECL, found.athanor, &said)?;
+            let reduces = room::only_takes_away(&rows, O::DECL, &found, &said)?;
             let basis = core.stands(tx, &asked.caller, found, reduces)?;
             room::room(&core, tx, O::DECL, &asked, reduces)?;
             Ok::<_, Refusal>(basis)

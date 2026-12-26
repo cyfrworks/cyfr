@@ -508,6 +508,49 @@ async fn a_depleted_home_narrows_a_credential_and_ends_one_and_changes_nothing_e
     answer(home.revoke(&me, KEY).await);
 }
 
+/// A credential that a restore suspended is narrowed on a depleted home as
+/// one that is live is, and waits for its person all the same. One that
+/// ended is not, and nothing else is changed of either.
+#[tokio::test]
+async fn a_depleted_home_narrows_a_suspended_credential_and_none_that_ended() {
+    let home = home();
+    let me = home.alice().await;
+    let suspended = VaultEntry {
+        live: false,
+        ..lendable("Work", BOT, 3)
+    };
+    home.keeps_key(&me, suspended).await;
+    home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
+    answer(home.revoke(&me, KEY).await);
+    let asked = home.teller.asked().len();
+    home.depletes();
+    let to = || to_paths(&["/v1/chat"]);
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    for change in [
+        json!({ "entry": BOT, "destination": to_paths(&["/v1"]) }),
+        json!({ "entry": BOT, "destination": to_paths(&["/v1", "/v2"]) }),
+        json!({ "entry": BOT, "name": "Mine", "destination": to() }),
+        json!({ "entry": BOT, "default": true, "destination": to() }),
+        json!({ "entry": KEY, "destination": to() }),
+    ] {
+        assert_eq!(why(home.update(&me, change).await), no_room);
+    }
+    assert_eq!(home.teller.asked().len(), asked);
+    home.seals();
+    let narrowed = json!({ "entry": BOT, "destination": to() });
+    let updated = json!({ "updated": { "entry": BOT, "revision": 4 } });
+    assert_eq!(answer(home.update(&me, narrowed).await), updated);
+    let now = home.whole(&me, BOT).await;
+    let said = [
+        &now["state"],
+        &now["revision"],
+        &now["name"],
+        &now["destination"],
+    ];
+    let expected = [json!("suspended"), json!(4), json!("Work"), to()];
+    assert_eq!(said.map(Value::clone), expected);
+}
+
 /// A credential that ended gives its name back, to a new one and to one that
 /// is renamed. One that is there keeps its own.
 #[tokio::test]

@@ -6,30 +6,33 @@
 
 use arca::{ReadTx, ReserveState, StoreError};
 use prima::op::{Effect, Reduces};
-use prima::{AthanorId, OpDecl, Refusal, Stage};
+use prima::{OpDecl, Refusal, Stage};
 use serde_json::value::RawValue;
 
-use crate::Core;
-use crate::gate::Met;
+use crate::gate::{Found, Met};
 use crate::ops::channel::ChannelUpdateArgs;
 use crate::ops::pairing::{PairingSettleArgs, PairingSettleArgsVerdict as Verdict};
 use crate::ops::vault::VaultUpdateArgs;
-use crate::rows::EntryRow;
+use crate::rows::DeviceState;
 use crate::tables::Rows;
+use crate::{Core, channels, devices, handlers};
 
-/// Whether a call of `decl` with the arguments `said`, by whoever enters
-/// `athanor`, only takes authority away. Most operations do or do not by
-/// their declaration. Of those whose arguments decide, a call that says
-/// anything that gives, or says nothing to take, does not. Pausing a chat
-/// does, and taking back that it may allow once; so does refusing a device,
-/// and so does naming nothing but where a credential of theirs may be sent,
-/// narrower than it is. It is asked once for each call, before the call is
-/// written down or counted, and whoever answers the call writes in the lane
-/// that answer gives it (`Admitted::lane`).
+/// Whether a call of `decl` with the arguments `said`, by the caller that
+/// was `found`, only takes authority away. Most operations do or do not by
+/// their declaration. Of those whose arguments decide, a call does where it
+/// says nothing that gives and takes something from what is the caller's
+/// own as it stands: it pauses a chat of theirs that acts or takes back
+/// that one may allow once, refuses a device of theirs that waits, or names
+/// nothing but where a credential of theirs may be sent, narrower than it
+/// is. A call that names what is anyone else's, what never was or what it
+/// would leave as it is takes nothing away, whatever it says: it is counted
+/// and held to the home's room as any other. It is asked once for each
+/// call, before the call is written down or counted, and whoever answers
+/// the call writes in the lane that answer gives it (`Admitted::lane`).
 pub(crate) fn only_takes_away(
     rows: &Rows<'_, '_>,
     decl: &OpDecl,
-    athanor: AthanorId,
+    found: &Found,
     said: &RawValue,
 ) -> Result<bool, Refusal> {
     let by_arguments = match decl.reduces_authority {
@@ -38,31 +41,28 @@ pub(crate) fn only_takes_away(
         Reduces::ByArguments => decl.name.as_str(),
     };
     let said = said.get();
-    Ok(match by_arguments {
-        "channel.update" => serde_json::from_str::<ChannelUpdateArgs>(said).is_ok_and(|args| {
-            let gives = args.paused == Some(false) || args.allow_once == Some(true);
-            let takes = args.paused == Some(true) || args.allow_once == Some(false);
-            takes && !gives
-        }),
-        "pairing.settle" => serde_json::from_str::<PairingSettleArgs>(said)
-            .is_ok_and(|args| args.verdict == Verdict::Refuse),
+    match by_arguments {
+        "channel.update" => match serde_json::from_str::<ChannelUpdateArgs>(said) {
+            Ok(args) => channels::only_takes_away(rows, found.athanor, &args),
+            Err(_) => Ok(false),
+        },
+        "pairing.settle" => match serde_json::from_str::<PairingSettleArgs>(said) {
+            Ok(args) if args.verdict == Verdict::Refuse => {
+                devices::is(rows, found.person, &args.device, DeviceState::Waiting)
+            }
+            Ok(_) | Err(_) => Ok(false),
+        },
         "vault.update" => match serde_json::from_str::<VaultUpdateArgs>(said) {
             Ok(VaultUpdateArgs {
                 entry,
                 name: None,
                 default: None,
                 destination: Some(to),
-            }) => {
-                let theirs = |row: &EntryRow| row.live() && row.athanor == athanor;
-                let narrower = |row: EntryRow| {
-                    to.is_within(&row.destination) && !row.destination.is_within(&to)
-                };
-                rows.entry(entry)?.filter(theirs).is_some_and(narrower)
-            }
-            Ok(_) | Err(_) => false,
+            }) => handlers::narrows(rows, found.athanor, entry, &to),
+            Ok(_) | Err(_) => Ok(false),
         },
-        _ => false,
-    })
+        _ => Ok(false),
+    }
 }
 
 /// Whether a home whose storage is as `reserve` says takes a call of `decl`,

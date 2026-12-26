@@ -86,7 +86,7 @@ pub(super) fn bob_and_device() -> Account {
 }
 
 /// A home whose directory has Alice, and Bob with his device.
-fn home_of_both() -> Home {
+pub(super) fn home_of_both() -> Home {
     let directory = Directory::holding(&[&alice(), &bob_and_device()]);
     home_with(None, directory, &[])
 }
@@ -315,7 +315,7 @@ impl Home {
     }
 
     /// Bob, whom `admin` invited, signed in.
-    async fn bob_comes(&self, admin: &Caller) -> Caller {
+    pub(super) async fn bob_comes(&self, admin: &Caller) -> Caller {
         let code = self.invites_bob(admin).await;
         let people = self.sanctum.people();
         let asked = people.challenge(ORIGIN).await.unwrap();

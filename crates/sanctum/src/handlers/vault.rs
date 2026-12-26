@@ -160,6 +160,22 @@ fn own(rows: &Rows<'_, '_>, athanor: AthanorId, entry: EntryId) -> Result<EntryR
     rows.entry(entry)?.filter(there).ok_or(NO_ENTRY)
 }
 
+/// Whether `to` is narrower than where `entry` may be sent now, a credential
+/// `athanor` has. Anyone else's is narrowed no more than one that never was
+/// or has ended.
+pub(crate) fn narrows(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    to: &Destination,
+) -> Result<bool, Refusal> {
+    match own(rows, athanor, entry) {
+        Ok(row) => Ok(to.is_within(&row.destination) && !row.destination.is_within(to)),
+        Err(why) if why == NO_ENTRY => Ok(false),
+        Err(why) => Err(why),
+    }
+}
+
 /// The secret of `call`'s entry sealed again for `to` alone, as its next
 /// revision, or none where that is what it is bound to already. Anywhere it
 /// may not be sent now is refused: that is entering it again.

@@ -82,7 +82,7 @@ operations:
   # page: SECURITY.md §10 has them enable it for each chat. A call that only
   # pauses it, or only takes back that it may allow once, takes authority
   # away; one that has it go on or lets it allow once gives some, and one
-  # that says neither takes nothing away.
+  # that says neither, or would leave the chat as it is, takes nothing away.
   channel.update:
     summary: Set whether a chat may allow something once, and pause it or have it go on.
     effect: write
