@@ -21,7 +21,7 @@ use std::time::Duration;
 use arca::Lane;
 use prima::task::{Exit, Work};
 use prima::teller::SessionOwner;
-use prima::{AthanorId, Refusal, RunId};
+use prima::{AthanorId, Class, Refusal, RunId};
 
 use super::environment::LEASE_MS;
 use super::held::{Live, Owner};
@@ -108,35 +108,51 @@ impl Opus {
         let backends = self.locus.backends()?;
         let by = self.controller("");
         let greeting = backends.hello(by.generation, &by.opening).await;
-        let greeting = greeting.map_err(|undone| self.unsaid(&undone))?;
+        let greeting = match greeting {
+            Ok(greeting) => greeting,
+            Err(undone) => return Err(self.unsaid(&undone).await),
+        };
         // Nothing is run for this opening until it has greeted the service.
         let by = self.controller(&greeting.boot);
         let left = backends.reconcile(&by, Vec::new()).await;
-        left.map_err(|undone| self.unsaid(&undone))?;
-        Ok(greeting.boot)
+        match left {
+            Ok(_) => Ok(greeting.boot),
+            Err(undone) => Err(self.unsaid(&undone).await),
+        }
     }
 
-    /// Why the service did not do what this opening told it. One that hears
-    /// a later opening hears this one no more, and it says nothing after.
-    fn unsaid(&self, undone: &Undone) -> Refusal {
+    /// Why the service did not do what this opening told it.
+    async fn unsaid(&self, undone: &Undone) -> Refusal {
         match undone {
             Undone::Refused(refused) if refused.code == Code::StaleControl => {
-                self.held.is_taken_over();
-                UNANSWERED
+                self.is_overtaken().await
             }
             Undone::Refused(refused) if refused.code == Code::Version => BROKEN,
             Undone::Refused(_) | Undone::Lost => UNANSWERED,
         }
     }
 
+    /// The service heard something later than what it was told now. That may
+    /// be this opening's own: what is said at once arrives in any order. Only
+    /// where the home's file is another opening's by now is this one done,
+    /// and says nothing after.
+    pub(super) async fn is_overtaken(&self) -> Refusal {
+        let store = self.sanctum.store();
+        let is_ours = store.write(Lane::Control, |_| Ok::<_, Refusal>(()));
+        if is_ours.await.is_err_and(|why| why.class == Class::NotOwner) {
+            self.held.is_taken_over();
+        }
+        UNANSWERED
+    }
+
     /// What the controller hears instead of an answer, and what follows from
     /// it for all it knows.
-    fn heard(&self, boot: &str, undone: &Undone) {
+    async fn heard(&self, boot: &str, undone: &Undone) {
         match undone {
             Undone::Refused(refused) if refused.code == Code::StaleBoot => {
                 self.held.restarted(boot);
             }
-            undone => drop(self.unsaid(undone)),
+            undone => drop(self.unsaid(undone).await),
         }
     }
 
@@ -194,7 +210,7 @@ impl Opus {
             let renewal = match backends.renew(&by, LEASE_MS, named).await {
                 Ok(renewal) => renewal,
                 Err(undone) => {
-                    self.heard(&boot, &undone);
+                    self.heard(&boot, &undone).await;
                     continue;
                 }
             };
@@ -292,7 +308,7 @@ impl Opus {
                     *unreached = Some(of.id);
                     return;
                 }
-                Err(undone) => self.heard(&boot, &undone),
+                Err(undone) => self.heard(&boot, &undone).await,
             }
         }
         let unused = self.held.owners().into_iter();
@@ -300,7 +316,7 @@ impl Opus {
             let by = self.controller(&owner.of.boot);
             match backends.release(&by, vec![epoch_of(&owner.of)]).await {
                 Ok(_) => self.held.drops(&owner),
-                Err(undone) => self.heard(&owner.of.boot, &undone),
+                Err(undone) => self.heard(&owner.of.boot, &undone).await,
             }
         }
     }
@@ -334,7 +350,7 @@ impl Opus {
                 Ok(DiskState::Removed) => self.held.is_removed(athanor),
                 Ok(DiskState::Removing) => is_clear = false,
                 Err(undone) => {
-                    self.heard(&boot, &undone);
+                    self.heard(&boot, &undone).await;
                     is_clear = false;
                 }
             }
@@ -345,7 +361,7 @@ impl Opus {
         let there = match backends.homes(&by).await {
             Ok(there) => there,
             Err(undone) => {
-                self.heard(&boot, &undone);
+                self.heard(&boot, &undone).await;
                 return false;
             }
         };
@@ -371,7 +387,7 @@ impl Opus {
             match gone {
                 Ok(gone) => is_clear &= gone,
                 Err(undone) => {
-                    self.heard(&boot, &undone);
+                    self.heard(&boot, &undone).await;
                     is_clear = false;
                 }
             }

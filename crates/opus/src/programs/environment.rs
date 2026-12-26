@@ -120,10 +120,7 @@ impl Opus {
             Err(Undone::Lost) => Err(Unsynced::Unsaid(UNANSWERED)),
             Err(Undone::Refused(refused)) => Err(match refused.code {
                 Code::StaleBoot => Unsynced::Stale,
-                Code::StaleControl => {
-                    self.held.is_taken_over();
-                    Unsynced::Unsaid(UNANSWERED)
-                }
+                Code::StaleControl => Unsynced::Unsaid(self.is_overtaken().await),
                 Code::StaleEpoch => changed(),
                 Code::Unavailable => Unsynced::Unsaid(UNANSWERED),
                 code => Unsynced::Refused(not_done(code), Over::refused(code.name())),

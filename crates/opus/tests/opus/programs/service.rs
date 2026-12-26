@@ -10,7 +10,7 @@ use arca::Lane;
 use arca::testkit::read_by_hand;
 use opus::ops::{ScheduleHandlers, ScheduleSet};
 use opus::testkit::locus::backends::client::{Controller, Undone};
-use opus::testkit::locus::backends::{Code, client_of};
+use opus::testkit::locus::backends::{Code, Operation, client_of};
 use opus::testkit::programs::brain::FakeBrain;
 use opus::{BrainBlock, BrainPost, BrainSaid, BrainSession, BrainStart, SESSION_ENDED};
 use prima::{Generation, StandingId, ThreadId, TurnId};
@@ -18,6 +18,10 @@ use sanctum::TurnClaim;
 
 use super::*;
 use crate::ending::Folder;
+
+/// How often a test asks the service what it has. Each asking is a message
+/// that can overtake one of the home's own.
+const LOOKS_EVERY: Duration = Duration::from_millis(2);
 
 impl Home {
     /// This opening of the home, as the service hears it.
@@ -38,7 +42,7 @@ impl Home {
             match client.homes(&self.controller()).await {
                 Ok(homes) => return homes.into_iter().map(|it| it.home_id).collect(),
                 Err(Undone::Refused(refused)) if refused.code == Code::StaleControl => {
-                    tokio::task::yield_now().await;
+                    tokio::time::sleep(LOOKS_EVERY).await;
                 }
                 Err(undone) => panic!("{undone:?}"),
             }
@@ -48,7 +52,7 @@ impl Home {
     /// Waits until the service has these folders and no other.
     pub(super) async fn until_folders(&self, expected: &[&str]) {
         while self.folders().await != expected {
-            tokio::task::yield_now().await;
+            tokio::time::sleep(LOOKS_EVERY).await;
         }
     }
 }
@@ -146,6 +150,36 @@ async fn a_program_runs_for_as_long_as_the_home_says_that_it_is_wanted() {
     assert_eq!(state, "ended");
     assert_eq!(reason.unwrap(), "It was ended to make room for other work.");
     assert!(home.opens("shell").await.is_ok());
+}
+
+/// Messages the home says at once arrive in any order, and one that others
+/// overtook is not the word of a later opening.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_others_overtook_does_not_end_the_home_s_say() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    // As often as one message is said again.
+    let overtaken = |operation: Operation| {
+        for _ in 0..4 {
+            home.backends.refuses(operation, Code::StaleControl);
+        }
+    };
+    overtaken(Operation::Hello);
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Unavailable, "programs_unavailable"));
+    overtaken(Operation::Sync);
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Unavailable, "programs_unavailable"));
+    for operation in [Operation::Renew, Operation::Homes, Operation::Release] {
+        overtaken(operation);
+    }
+    let session = home.opens("shell").await.unwrap();
+    let _speaks = home.speaks();
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(home.stands().await.0, "open");
+    home.closes("shell", session).await.unwrap();
+    home.backends.until_running(0).await;
 }
 
 /// A brain another turn goes on with is that one's: what its last holder
