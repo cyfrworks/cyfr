@@ -27,6 +27,7 @@ pub mod cards;
 mod channels;
 mod custody;
 mod deck;
+pub mod device;
 mod entropy;
 mod events;
 mod flow;
