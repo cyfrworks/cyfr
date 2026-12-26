@@ -24,11 +24,13 @@ use prima::locus::host_api::{CallFields, Callback, Frame, Frames, Half};
 use prima::locus::worker::{
     Assignment, Attempt, AttemptKeys, Dispatch, DispatchKind, Root, Token, open_attempt_keys,
 };
-use prima::{CardId, Catalog, PersonId, Refusal, RunId, Secret};
+use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, Secret, Seq};
+use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{
-    Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_of, person,
+    Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept, athanor_of,
+    person,
 };
-use sanctum::{RawCall, Sanctum};
+use sanctum::{Caller, RawCall, RawSubject, Sanctum, SignInAnswer};
 use serde_json::json;
 use serde_json::value::to_raw_value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -215,49 +217,22 @@ impl sanctum::ExecutionFences for RunFences {
 /// Where a test's browser is.
 const ORIGIN: &str = "https://home.example";
 
-/// The test's account, signed in to a home whose Gate decides by its own
-/// rows: the caller its browser is, who it is there, and their athanor.
-async fn signed_in(sanctum: &Arc<Sanctum>) -> (sanctum::Caller, PersonId, prima::AthanorId) {
+/// The first account that ever was, signed in to a home whose Gate decides by
+/// its own rows: the caller its browser is, who it is there, and their
+/// athanor. They administer it.
+pub async fn signed_in(sanctum: &Sanctum) -> (Caller, PersonId, prima::AthanorId) {
     let people = sanctum.people();
     let asked = people.challenge(ORIGIN).await.unwrap();
-    let answer = sanctum::SignInAnswer {
+    let answer = SignInAnswer {
         signed: alice().passkey_signs(&asked.request),
         origin: ORIGIN.to_owned(),
-        ingress: prima::Ingress::Loopback,
+        ingress: Ingress::Loopback,
     };
     let session = people.sign_in(answer).await.unwrap();
-    let browser = people.session(&session.token, ORIGIN, prima::Ingress::Loopback);
+    let browser = people.session(&session.token, ORIGIN, Ingress::Loopback);
     let browser = browser.await.unwrap();
     let me = browser.person();
-    let browser = sanctum::Caller::from(browser);
-    // Their athanor is the one a call of theirs enters. The call that
-    // finds it is refused by its handler, and does nothing.
-    let nothing = Refusal::new(
-        prima::Class::Conflict,
-        prima::Reason::new("only_looking"),
-        "Nothing was asked for.",
-    );
-    let args = json!({ "entry": "r:local.http", "function": "api#fetch", "input": {} });
-    let call = RawCall::new(to_raw_value(&args).unwrap().into());
-    let found = Arc::new(std::sync::Mutex::new(None));
-    let (store, kept, refused) = (sanctum.store().clone(), found.clone(), nothing.clone());
-    let answered = sanctum.gate().answer::<RunStart>(
-        &browser,
-        call,
-        |call| {
-            Box::pin(async move {
-                let entered = store.write(Lane::Normal, move |tx| {
-                    Ok::<_, Refusal>(call.enter(tx)?.athanor())
-                });
-                *kept.lock().unwrap() = Some(entered.await?);
-                Err(refused)
-            })
-        },
-        |_| Box::pin(async move { Err(nothing) }),
-    );
-    assert!(answered.await.is_err());
-    let athanor = found.lock().unwrap().expect("the call was let in");
-    (browser, me, athanor)
+    (browser.into(), me, athanor_kept(sanctum, me).await)
 }
 
 /// A home whose first person holds the shipped entries.
@@ -770,4 +745,31 @@ pub fn listed(private: &[&str]) -> EgressPolicy {
 /// An address the one rule calls public, which nothing here dials.
 pub fn public() -> IpAddr {
     "93.184.215.14".parse().unwrap()
+}
+
+/// `who`, who is Alice, signs `card`.
+pub async fn signs(sanctum: &Arc<Sanctum>, who: &Caller, card: CardId) {
+    let subject = RawSubject(to_raw_value(&json!({})).unwrap().into());
+    let gate = sanctum.gate();
+    let grant = gate.open::<SystemCards>(who, subject).await.unwrap();
+    let cards = SystemHandlers::cards(&**sanctum, grant, None::<Seq>).await;
+    let mut cards = cards.unwrap();
+    let shown = loop {
+        let shown = cards.next().await.unwrap().data;
+        if shown.card == card {
+            break shown;
+        }
+    };
+    let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+    let args = json!({
+        "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
+    });
+    let first = sanctum.clone();
+    let settled = gate.answer::<SystemSettle>(
+        who,
+        RawCall::new(to_raw_value(&args).unwrap().into()),
+        move |call| Box::pin(async move { SystemHandlers::settle(&*first, call).await }),
+        sanctum::unrepeatable,
+    );
+    settled.await.map(|it| it.answer).unwrap();
 }

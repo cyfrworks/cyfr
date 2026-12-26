@@ -14,6 +14,7 @@ pub(crate) mod program;
 pub(crate) mod run;
 pub(crate) mod session;
 pub(crate) mod shape;
+pub(crate) mod tools;
 mod url;
 pub(crate) mod usage;
 

@@ -80,20 +80,51 @@ CREATE TABLE opus_folders (
 
 CREATE INDEX opus_folders_of_an_athanor ON opus_folders (athanor_id);
 
--- `reached` is how it is reached and `tools` what it last said it offers, both
--- as JSON. `tools_digest` is of the second.
+-- `reached` is how it is reached and `patterns` which of its tools it may
+-- offer, both as JSON. `tools_digest` is of all it last said it offers.
+-- `ask_id` is what it is asked by with nobody there, held at its `revision`.
 CREATE TABLE opus_tool_servers (
     athanor_id   TEXT    NOT NULL,
     name         TEXT    NOT NULL,
+    ask_id       TEXT    NOT NULL,
     reached      TEXT    NOT NULL,
     patterns     TEXT,
     revision     INTEGER NOT NULL,
     state        TEXT    NOT NULL CHECK (state IN ('unasked', 'connected', 'failing')),
     reason       TEXT,
-    tools        TEXT,
     tools_digest TEXT,
     call_key     TEXT,
-    PRIMARY KEY (athanor_id, name)
+    PRIMARY KEY (athanor_id, name),
+    UNIQUE (athanor_id, ask_id)
 ) STRICT;
 
 CREATE UNIQUE INDEX opus_tool_servers_called ON opus_tool_servers (athanor_id, call_key);
+
+-- What each of them offers, as it last declared it. All but `digest` is an
+-- outsider's text.
+CREATE TABLE opus_tools (
+    athanor_id   TEXT NOT NULL,
+    server       TEXT NOT NULL,
+    tool         TEXT NOT NULL,
+    description  TEXT,
+    input_schema TEXT NOT NULL,
+    digest       TEXT NOT NULL,
+    PRIMARY KEY (athanor_id, server, tool)
+) STRICT;
+
+-- When each server is asked again what it offers, for whoever asks with
+-- nobody's rows entered. One that nobody uses is due at no time. It goes
+-- with its athanor (`opus.purge`).
+CREATE TABLE opus_tool_asks (
+    ask_id     TEXT    NOT NULL PRIMARY KEY,
+    athanor_id TEXT    NOT NULL,
+    person_id  TEXT    NOT NULL,
+    revision   INTEGER NOT NULL,
+    used_at    INTEGER NOT NULL,
+    asked_at   INTEGER,
+    due_at     INTEGER,
+    failed     INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX opus_tool_asks_due ON opus_tool_asks (due_at);
+CREATE INDEX opus_tool_asks_of_an_athanor ON opus_tool_asks (athanor_id);

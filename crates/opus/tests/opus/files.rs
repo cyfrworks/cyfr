@@ -31,15 +31,15 @@ use opus::testkit::NoPacks;
 use opus::{LocusClient, Opus};
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Exit};
-use prima::{AthanorId, Catalog, Ingress, PersonId, Refusal, SharedThreadId};
+use prima::{AthanorId, Catalog, PersonId, Refusal, SharedThreadId};
 use sanctum::testing::{
     Directory, Inline, Parts, alice, athanor_of, by_device, neighbour, numbered, sits, unhurried,
 };
-use sanctum::{
-    Caller, Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum, SignInAnswer,
-};
+use sanctum::{Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
+
+use crate::support::signed_in;
 
 /// What Opus says of an execution, as a home asks it. No turn is open.
 struct Fences;
@@ -101,21 +101,6 @@ impl Drop for Folder {
 
 const DOMAINS: &[DomainSpec] = &[sanctum::DOMAIN, compendium::DOMAIN, opus::DOMAIN];
 
-/// The home's administrator, signed in: the first account that ever was.
-async fn administrator(sanctum: &Sanctum) -> Caller {
-    const ORIGIN: &str = "https://home.example";
-    let people = sanctum.people();
-    let asked = people.challenge(ORIGIN).await.unwrap();
-    let answer = SignInAnswer {
-        signed: alice().passkey_signs(&asked.request),
-        origin: ORIGIN.to_owned(),
-        ingress: Ingress::Loopback,
-    };
-    let session = people.sign_in(answer).await.unwrap();
-    let caller = people.session(&session.token, ORIGIN, Ingress::Loopback);
-    caller.await.unwrap().into()
-}
-
 /// Four people the home lets in, beside whoever administers it where there
 /// is a folder of it. The first three sit in one thread.
 struct Home {
@@ -148,7 +133,7 @@ impl Home {
         let fresh = opening.standing == FileStanding::Fresh;
         let home = Self::over(opening, clock);
         if fresh {
-            administrator(&home.sanctum).await;
+            signed_in(&home.sanctum).await;
             home.settles().await;
         }
         home

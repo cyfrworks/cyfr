@@ -51,8 +51,9 @@ pub trait PackSource: Send + Sync {
     ) -> Result<Vec<PackMount>, Refusal>;
 }
 
-/// Which attempt of each run is open, and what a person's own transfers go
-/// on as, as the rows it is asked in say.
+/// Which attempt of each run is open, and what else goes on for a person by
+/// itself, as the rows it is asked in say: a transfer of theirs, and asking a
+/// tool server of theirs what it offers while that server is as it was.
 pub struct Fences;
 
 impl Fences {
@@ -67,7 +68,9 @@ impl Fences {
         run: RunId,
         attempt: Generation,
     ) -> Result<bool, Refusal> {
-        Ok(crate::rows::holds(rows, run, attempt)? || crate::files::holds(rows, run, attempt)?)
+        Ok(crate::rows::holds(rows, run, attempt)?
+            || crate::files::holds(rows, run, attempt)?
+            || crate::toolservers::holds(rows, run, attempt)?)
     }
 }
 
@@ -81,9 +84,6 @@ impl ToolProxy for ToolTable {
         server: &str,
         tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
-        // No outside server is connected in this release, so none offers
-        // `tool`.
-        let _ = (rows, server, tool);
-        Ok(None)
+        crate::toolservers::declared(rows, server, tool)
     }
 }

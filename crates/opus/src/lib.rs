@@ -20,6 +20,7 @@ mod files;
 mod handlers;
 mod host;
 mod locus;
+mod mcp;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
@@ -96,6 +97,8 @@ pub struct Opus {
     names: Arc<dyn ports::Names>,
     /// What each caller of the host API presented of late.
     nonces: Arc<locus::host::Nonces>,
+    /// How the tool servers outside are spoken to.
+    links: Arc<toolservers::Links>,
 }
 
 impl Opus {
@@ -116,6 +119,7 @@ impl Opus {
             engine: runs::Engine::Locus,
             names: Arc::new(ports::SystemNames),
             nonces: Arc::default(),
+            links: Arc::default(),
         }
     }
 
@@ -174,12 +178,14 @@ impl Opus {
     /// here, once that end has committed, telling the runs that wait at a card
     /// what its person answered, starting each schedule and each feed at its
     /// time for as long as its standing acts, ending the offers whose time
-    /// came or whose people parted, and reading what the home's Locus counted.
+    /// came or whose people parted, asking the tool servers in use what they
+    /// offer, and reading what the home's Locus counted.
     pub fn start(self: &Arc<Self>) {
         let tasks = self.sanctum.tasks();
         tasks.run("opus.upkeep", self.upkeep());
         tasks.run("opus.triggers", self.triggers());
         tasks.run("opus.files", self.sweeps());
+        tasks.run("opus.tool_servers", self.tool_servers().rounds());
         tasks.run("opus.usage_reports", self.reads_usage());
         self.sanctum.consumes(runs::Settled(self.as_ref().clone()));
         self.sanctum
