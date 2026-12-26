@@ -17,6 +17,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -164,6 +165,49 @@ func TestTheRealProgramsEndWithTheirDaemon(t *testing.T) {
 		t.Error("it does not open again")
 	}
 	d.ends(d.terminate)
+}
+
+// A real home and a real Locus of its own, of the image that CYFR_LOCUS_IMAGE
+// names, by this machine's own engine and on its own network: each answers
+// where the other calls it, and the home does not wait for that.
+func TestARealHomeHasARealLocus(t *testing.T) {
+	image := os.Getenv("CYFR_LOCUS_IMAGE")
+	if image == "" {
+		t.Skip("CYFR_LOCUS_IMAGE names none: test/boot.sh --locus does")
+	}
+	root := daemons(t)
+	d := real(t, root, "--locus", image, "--locus-profiles", locustest.Profiles(t), "--locus-memory", "2048", "--locus-processors", "1")
+	id := makes(t, root, "home.example")
+	defer func() { does(t, root, "home", "remove", id) }()
+	began := time.Now()
+	if !d.reaches("home.example") {
+		t.Fatalf("it does not open; the daemon wrote down\n%s", d.ends(d.terminate))
+	}
+	t.Logf("the home answers %s after it was asked for", time.Since(began).Round(time.Millisecond))
+	// The first home's users are the first there are, and so is its island.
+	asks := http.Client{Timeout: time.Second}
+	answers := func(at string) func() bool {
+		return func() bool {
+			got, err := asks.Get("http://" + at + "/")
+			if err != nil {
+				return false
+			}
+			got.Body.Close()
+			return true
+		}
+	}
+	const home, locus = "10.212.13.65:4300", "10.212.13.66:4200"
+	eventually(t, "the home answers its Locus", answers(home))
+	eventually(t, "its Locus answers", answers(locus))
+	t.Logf("its Locus answers %s after it was asked for", time.Since(began).Round(time.Millisecond))
+	does(t, root, "home", "close", id)
+	eventually(t, "its Locus is gone", func() bool { return !answers(locus)() })
+	if said := d.ends(d.terminate); strings.Contains(said, "ERROR") {
+		t.Errorf("it wrote down\n%s", said)
+	}
+	if parts := does(t, root, "node", "parts"); !strings.Contains(parts, "cyfr-"+id+"-homes") {
+		t.Errorf("a snapshot is of\n%s", parts)
+	}
 }
 
 // What the real programs refuse is their operator's to see to, who is told

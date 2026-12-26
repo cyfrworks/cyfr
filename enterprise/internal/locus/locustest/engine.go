@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +41,27 @@ type Container struct {
 	Name, State string
 	As          map[string]any
 	asked       int
+}
+
+// Profiles is a folder of what this checkout holds a real Locus by, as an
+// image's release has it.
+func Profiles(t testing.TB) string {
+	t.Helper()
+	_, here, _, _ := runtime.Caller(0)
+	folder := t.TempDir()
+	for name, from := range map[string]string{
+		"guard.json": "apps/locus/keeper/seccomp/container.json", "keeper.json": "apps/locus/keeper/seccomp/keeper.json",
+		"apparmor-profile": "apps/codex/internal/apparmor/name",
+	} {
+		text, err := os.ReadFile(filepath.Join(filepath.Dir(here), "../../../..", from))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, name), text, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return folder
 }
 
 // New is an engine that is there as long as the test.

@@ -4,7 +4,7 @@
 #
 # Has cyfr-hostd run homes of the real cyfrd and cyfr-teller, as root and
 # each home as its own users, in a container:
-#   enterprise/test/boot.sh PROGRAMS [--bench]
+#   enterprise/test/boot.sh PROGRAMS [--bench] [--locus IMAGE]
 #
 # PROGRAMS is a folder with the two in it, for this machine's processor:
 #   cargo build --release -p cyfrd -p teller, and target/release
@@ -16,17 +16,32 @@
 # part. With --bench it says what twenty homes take to wake and have of
 # memory, on a volume of the container engine's disk.
 #
-# It takes about a minute, and half of one more to measure. A home's process
+# With --locus a home has a Locus of that image beside it, by the machine's own
+# engine. That container is on the machine's own network and has the engine's
+# socket, as cyfr-hostd has where it is installed, and needs the AppArmor
+# profile that scripts/ci/apparmor-profile.sh loads.
+#
+# It takes about a quarter of a minute, and as long to measure. A home's process
 # asks for what the engine's own seccomp profile denies (pidfd_getfd), and
 # this one starts it in a cgroup (clone3), so that the container has none.
 # Exit 0 when all held, 1 when not, 64 on usage.
 set -euo pipefail
 
-usage="usage: $0 PROGRAMS [--bench]"
-[ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ "${2:---bench}" = --bench ] || { echo "$usage" >&2; exit 64; }
+usage="usage: $0 PROGRAMS [--bench] [--locus IMAGE]"
+refuse() { echo "$1" >&2; exit 64; }
+[ "$#" -ge 1 ] && [ -d "$1" ] || refuse "$usage"
 programs=$(cd "$1" && pwd -P)
+shift
+bench=false locus=''
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --bench) bench=true; shift ;;
+    --locus) [ "$#" -ge 2 ] && [ -n "$2" ] || refuse "$usage"; locus=$2; shift 2 ;;
+    *) refuse "$usage" ;;
+  esac
+done
 for program in cyfrd cyfr-teller; do
-  [ -f "$programs/$program" ] || { echo "$usage: there is no $programs/$program" >&2; exit 64; }
+  [ -f "$programs/$program" ] || refuse "there is no $programs/$program"
 done
 
 repository=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -39,15 +54,20 @@ cd "$repository/enterprise"
 go test -c -o "$built/boot.test" ./cmd/cyfr-hostd
 go test -c -o "$built/bench.test" ./bench
 
+more=(--network none)
 # The homes are on a volume, which goes with the container.
 within() { # FOLDER PROGRAM FLAG...
-  docker run --rm --init --network none --cgroupns private --memory 6g --pids-limit 4096 \
+  docker run --rm --init "${more[@]}" --cgroupns private --memory 6g --pids-limit 4096 \
     --security-opt writable-cgroups=true --security-opt seccomp=unconfined --cap-add SYS_PTRACE \
     --volume "$repository:$repository:ro" --volume "$built:/programs:ro" --volume /srv \
     --env CYFR_PROGRAMS=/programs --env CYFR_BENCH_DIR=/srv --env TMPDIR=/srv \
     --workdir "$repository/enterprise/$1" "$image" "/programs/$2" "${@:3}"
 }
 within cmd/cyfr-hostd boot.test -test.v -test.timeout 4m -test.run '^Test.*TheRealPrograms'
-if [ "${2:-}" = --bench ]; then
+if "$bench"; then
   within bench bench.test -test.v -test.timeout 4m
+fi
+if [ -n "$locus" ]; then
+  more=(--network host --volume /var/run/docker.sock:/var/run/docker.sock --env "CYFR_LOCUS_IMAGE=$locus")
+  within cmd/cyfr-hostd boot.test -test.v -test.timeout 4m -test.run '^TestARealHomeHasARealLocus$'
 fi

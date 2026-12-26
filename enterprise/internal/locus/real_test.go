@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/locus/locustest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -24,24 +24,11 @@ func TestALocusOfTheRealImageAnswersItsHome(t *testing.T) {
 	if image == "" {
 		t.Skip("CYFR_LOCUS_IMAGE names none")
 	}
-	profiles := t.TempDir()
-	for name, from := range map[string]string{
-		"guard.json": "apps/locus/keeper/seccomp/container.json", "keeper.json": "apps/locus/keeper/seccomp/keeper.json",
-		"apparmor-profile": "apps/codex/internal/apparmor/name",
-	} {
-		text, err := os.ReadFile(filepath.Join("../../..", from))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(profiles, name), text, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	config := Config{
 		Engine: Engine{"/var/run/docker.sock"}, Image: image, Net: netip.MustParsePrefix("10.212.0.0/16"),
 		Memory: 2 << 30, Processors: 1, Log: slog.New(slog.NewTextHandler(t.Output(), nil)),
 	}
-	if err := config.Read(profiles); err != nil {
+	if err := config.Read(locustest.Profiles(t)); err != nil {
 		t.Fatal(err)
 	}
 	l, err := New(config)
