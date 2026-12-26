@@ -59,15 +59,8 @@ impl ChannelHandlers for Sanctum {
             let args = call.args();
             (args.channel, args.allow_once, args.paused)
         };
-        // Pausing a chat and having it allow nothing only take away what it
-        // does, and a home whose storage is depleted still takes them.
-        let lane = if allow_once == Some(true) || paused == Some(false) {
-            Lane::Normal
-        } else {
-            Lane::Control
-        };
         let core = self.core.clone();
-        Box::pin(self.core.store.write(lane, move |tx| {
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             let athanor = call.enter(tx)?.athanor();
             let kept = channels::update(&core, tx, athanor, id, allow_once, paused)?;
             Ok(ChannelUpdateAnswer::Updated {

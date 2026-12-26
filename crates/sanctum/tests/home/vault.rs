@@ -45,7 +45,7 @@ impl Home {
     async fn known(&self, caller: &Caller, entry: &str) -> (Vec<VaultEntry>, Option<VaultEntry>) {
         let entry = EntryId::parse(entry).unwrap();
         let gate = self.sanctum.gate();
-        let call = gate.admit::<Probe>(caller, raw(json!({}))).await;
+        let call = gate.admit::<VaultList>(caller, raw(json!({}))).await;
         let (call, vault) = (call.unwrap(), self.sanctum.vault());
         let known = self.sanctum.store().read(move |tx| {
             let grant = call.enter(tx)?;

@@ -10,6 +10,8 @@
 
 #[path = "sanctum/authority.rs"]
 mod authority;
+#[path = "sanctum/rates.rs"]
+mod rates;
 #[path = "sanctum/rights.rs"]
 mod rights;
 #[path = "sanctum/shares.rs"]

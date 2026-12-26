@@ -17,6 +17,7 @@ use crate::authority::StandingKind;
 use crate::entropy;
 use crate::gate::{Caller, StandingCaller};
 use crate::live::whose;
+use crate::rates::Tried;
 use crate::rows::{ChannelRow, PendingCode, StandingRow, StandingState};
 use crate::standings::{self, By, PAUSED, Turn, UNPAIRED};
 use crate::tables::Rows;
@@ -373,6 +374,17 @@ impl Channels {
         // A try that pairs nothing is counted, and the count is kept.
         let redeemed = self.core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
+            let tried = Tried::code(&written);
+            if let Err(why) = core.judge.may(&rows, &tried, tx.now()) {
+                return Ok(Err(why));
+            }
+            // Whether or not a code waits, whoever guesses is counted.
+            let pairs_nothing = |known: bool| {
+                if !known {
+                    core.judge.counts(&rows, &tried, tx.now())?;
+                }
+                Ok(Err(NOT_PAIRED))
+            };
             let (mut waiting, mut theirs, mut known) = (None, Vec::new(), false);
             for row in rows
                 .channels()?
@@ -389,11 +401,11 @@ impl Channels {
             // One code of a bot is live at most.
             let waiting = waiting.and_then(|row| row.code.clone().map(|code| (row, code)));
             let Some((mut row, mut code)) = waiting else {
-                return Ok(Err(NOT_PAIRED));
+                return pairs_nothing(known);
             };
             if now >= code.expires_at {
                 end(&core, tx, row)?;
-                return Ok(Err(NOT_PAIRED));
+                return pairs_nothing(known);
             }
             if !eq_ct(given.as_bytes(), code.hash.as_bytes()) {
                 if !known {
@@ -405,10 +417,10 @@ impl Channels {
                         rows.set_channel(&row)?;
                     }
                 }
-                return Ok(Err(NOT_PAIRED));
+                return pairs_nothing(known);
             }
             let Some(standing) = rows.standing(row.standing)? else {
-                return Ok(Err(NOT_PAIRED));
+                return pairs_nothing(known);
             };
             let Written {
                 chat,

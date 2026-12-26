@@ -135,8 +135,8 @@ impl Emissary {
             return;
         }
         let _one = home.opened();
-        let ingress = accepted.ingress();
-        let answers = service_fn(|request| serve::request::<C>(home, ingress, request));
+        let (ingress, peer) = (accepted.ingress(), *accepted.peer());
+        let answers = service_fn(|request| serve::request::<C>(home, (ingress, peer), request));
         let connection = http1::Builder::new()
             .timer(io::Clock)
             .header_read_timeout(HEAD_WITHIN)

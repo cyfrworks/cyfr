@@ -67,6 +67,8 @@ mod flow;
 mod frames;
 #[path = "home/heard.rs"]
 mod heard;
+#[path = "home/rates.rs"]
+mod rates;
 #[path = "home/restore.rs"]
 mod restore;
 #[path = "home/sessions.rs"]
@@ -3304,7 +3306,7 @@ async fn a_depleted_home_asks_for_signs_and_makes_a_change_that_takes_authority_
         let made = done::<Remove>(gate, &me, with(card, json!({}))).await;
         assert!(made.is_ok(), "{reachable}");
 
-        let no_room = at(Class::Unavailable, "storage_depleted", Stage::Handler);
+        let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
         let put = home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1)));
         assert_eq!(why(put.await), no_room, "{reachable}");
     }

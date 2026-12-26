@@ -330,6 +330,25 @@ async fn a_chat_is_paired_by_its_code_and_nobody_is_told_whether_there_is_one() 
     assert_eq!(chats.sent(), ["Hi"]);
 }
 
+/// Whoever guesses more often than the home counts is answered as before:
+/// the bot takes what they wrote, and goes on to what others did.
+#[tokio::test]
+async fn whoever_guesses_too_often_holds_up_nobody_else() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    for _ in 0..25 {
+        assert_eq!(chats.writes("2", "ABCDEFGHJK").await, Ok(()));
+    }
+    let answer = ("2".to_owned(), NOT_PAIRED.to_owned());
+    assert_eq!(chats.hears().await, answer);
+    chats.hears_nothing().await;
+    let code = chats.pairs_beside().await;
+    // The home takes no code of theirs for now, though this one is right.
+    assert_eq!(chats.writes("2", &code).await, Ok(()));
+    assert_eq!(chats.writes("78", &code).await, Ok(()));
+    assert_eq!(chats.hears().await, ("78".to_owned(), PAIRED.to_owned()));
+}
+
 #[tokio::test]
 async fn one_reader_carries_every_chat_of_a_bot() {
     let mut chats = Chats::new().await;

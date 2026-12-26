@@ -45,8 +45,10 @@ pub mod ops;
 mod people;
 mod ports;
 mod purge;
+mod rates;
 mod reactions;
 mod restore;
+mod room;
 mod rows;
 mod settings;
 mod shared_threads;
@@ -93,6 +95,7 @@ pub use ports::{
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
+pub use rates::Client;
 pub use reactions::{Entered, Reactions};
 pub use shared_threads::{SHARED_THREADS, SharedThreads, Unseated};
 pub use shares::{SharedUse, Shares};
@@ -183,6 +186,7 @@ impl Foundation {
     pub fn quota(&self) -> Arc<dyn arca::Quota> {
         Arc::new(people::StorageQuota {
             store: self.store.clone(),
+            cap: self.cap.clone(),
         })
     }
 

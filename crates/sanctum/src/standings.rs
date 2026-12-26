@@ -21,6 +21,7 @@ use crate::events::{self, StandingChange, StandingChanged};
 use crate::gate::{Caller, Found, NOBODY, StandingCaller};
 use crate::live::{Live, whose};
 use crate::people::known_by;
+use crate::rates::{Client, Kind, Tried};
 use crate::rows::{StandingRow, StandingState};
 use crate::tables::Rows;
 
@@ -113,11 +114,19 @@ impl<'x> StandingLive<'x> {
 
 pub struct Standings {
     core: Arc<Core>,
+    client: Client,
 }
 
 impl Standings {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        Self { core }
+        let client = Client::default();
+        Self { core, client }
+    }
+
+    /// The same for whoever reaches the home from `client`: the keys they
+    /// present that are none are counted by it.
+    pub fn at(self, client: Client) -> Self {
+        Self { client, ..self }
     }
 
     /// Makes a standing of `owner`'s, under `ceiling`, which acts from this
@@ -198,15 +207,23 @@ impl Standings {
     /// Whoever calls with the API key `token`, presented at `ingress`: its
     /// person, by that key's standing, while it acts and the home lets them
     /// in. A text that is no key, a key nobody has, and one that is
-    /// suspended or revoked are refused alike.
+    /// suspended or revoked are refused alike. Whoever presented too many of
+    /// those is refused before the next is looked at, whichever it is.
     pub async fn key(&self, token: &Secret<String>, ingress: Ingress) -> Result<Caller, Refusal> {
         let given = known_by(token);
-        let core = self.core.clone();
-        let found = self
-            .core
-            .store
-            .read(move |tx| core.judge.key(&core.rows(tx), &given));
-        let (standing, person) = found.await.map_err(alike)?;
+        let (core, tried) = (self.core.clone(), Tried::from(self.client, Kind::Key));
+        let found = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            core.judge.may(&rows, &tried, tx.now())?;
+            core.judge.key(&rows, &given).map_err(alike)
+        });
+        let (standing, person) = match found.await {
+            Err(why) if why.class == Class::Unauthenticated => {
+                self.core.count(vec![tried]).await?;
+                return Err(why);
+            }
+            found => found?,
+        };
         Ok(Caller::Standing(StandingCaller {
             standing,
             person,

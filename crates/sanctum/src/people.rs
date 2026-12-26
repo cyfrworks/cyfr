@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, btree_map};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, OutboxRecord, Quota, RecordKind, Store, WallTime, WriteTx};
+use arca::{Lane, OutboxRecord, Quota, RecordKind, SecurityCap, Store, Tx, WallTime, WriteTx};
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
 use prima::digest::Digest;
@@ -28,8 +28,10 @@ use crate::frames::end_of_session;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::live::whose;
 use crate::ports::DirectoryTransport;
+use crate::rates::{Client, Kind, Tried};
 use crate::rows::{AthanorRow, AthanorState, Door, PersonRow, SessionRow};
-use crate::tables::RowsMut;
+use crate::settings::Settings;
+use crate::tables::{Rows, RowsMut};
 
 /// How long a session lasts.
 const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
@@ -493,6 +495,7 @@ pub(crate) fn draw() -> Result<Drawn, Refusal> {
 
 pub struct People {
     core: Arc<Core>,
+    client: Client,
 }
 
 /// What a sign-in that was believed makes.
@@ -616,7 +619,14 @@ impl Admission {
 
 impl People {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        Self { core }
+        let client = Client::default();
+        Self { core, client }
+    }
+
+    /// The same for whoever reaches the home from `client`: their tries at
+    /// signing in are counted by it.
+    pub fn at(self, client: Client) -> Self {
+        Self { client, ..self }
     }
 
     /// Asks whoever is at `origin` to sign in. The request is kept here
@@ -624,6 +634,8 @@ impl People {
     pub async fn challenge(&self, origin: &str) -> Result<Challenge, Refusal> {
         let home = Home::parse(origin).ok_or(NOT_AN_ADDRESS)?;
         let return_to = Address::parse(&format!("{origin}{RETURN_PATH}"));
+        let asks = Tried::from(self.client, Kind::Challenge);
+        self.core.count(vec![asks]).await?;
         let now = self.core.store.now().0;
         let request = Request {
             audience: home,
@@ -664,6 +676,11 @@ impl People {
         invitation: Option<Digest>,
     ) -> Result<NewSession, Refusal> {
         let core = &self.core;
+        let mut tries = vec![Tried::from(self.client, Kind::SignIn)];
+        if invitation.is_some() {
+            tries.push(Tried::from(self.client, Kind::Invitation));
+        }
+        core.count(tries).await?;
         let home = Home::parse(&answer.origin).ok_or(REFUSED)?;
         let signed = parse_fragment(&answer.signed).map_err(|_| REFUSED)?;
         let given = match PageAnswer::read(&signed).map_err(|_| REFUSED)? {
@@ -696,6 +713,8 @@ impl People {
             .verify(&request, &state, &home, now, &Curves)
             .map_err(|_| REFUSED)?
             .kid();
+        // Whether the home lets it in is looked at after.
+        core.count(vec![Tried::account(&identifier)]).await?;
         let mut drawn = entropy::bytes::<32>()?;
         let token = Secret::new(b64::encode_url(&drawn));
         drawn.fill(0);
@@ -781,15 +800,22 @@ impl People {
     }
 }
 
-/// How much each person may store, from the home's settings.
+/// How much each person may store, from the home's settings: the same for
+/// everyone, and no ceiling where the home sets none. What the home holds of
+/// everyone's is held to its disk by the store itself, as it charges.
 pub(crate) struct StorageQuota {
     pub(crate) store: Store,
+    pub(crate) cap: Arc<SecurityCap>,
 }
 
 impl Quota for StorageQuota {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        let _ = &self.store;
-        todo!()
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        let cap = self.cap.clone();
+        Box::pin(self.store.read(move |tx| {
+            let caps = Settings::of(&Rows::of(tx.read_security(&cap)))?.caps;
+            let most = caps.athanor_bytes;
+            Ok(most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
+        }))
     }
 }
 

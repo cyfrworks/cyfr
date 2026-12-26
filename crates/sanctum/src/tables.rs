@@ -233,6 +233,7 @@ arca::statements! { SanctumTables;
     RATE = query "SELECT caller, bucket, began_at, count FROM sanctum_rates WHERE caller = :caller AND bucket = :bucket";
     ADD_RATE = insert sanctum_rates (caller, bucket, began_at, count);
     SET_RATE = update sanctum_rates set "began_at = :began_at, count = :count" where "caller = :caller AND bucket = :bucket";
+    DROP_RATES_BUT = delete sanctum_rates where "began_at <> :began_at";
 
     SETTINGS = query "SELECT settings, revision FROM sanctum_settings WHERE id = 1";
     ADD_SETTINGS = insert sanctum_settings (id, settings, revision);
@@ -2062,6 +2063,13 @@ impl RowsMut<'_, '_> {
             None => ADD_RATE,
         };
         self.run(change, rate(row))
+    }
+
+    /// Drops what was counted in every window but the one that began at
+    /// `began_at`.
+    pub(crate) fn drop_rates_but(&self, began_at: u64) -> Kept<()> {
+        let binds = Binds(vec![("began_at", number(began_at))]);
+        self.run(DROP_RATES_BUT, binds)
     }
 
     /// Keeps `row` as how the home is set up.
