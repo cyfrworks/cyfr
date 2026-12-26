@@ -30,7 +30,7 @@ const OF_EVERY_CRATE: [&str; 8] = [
 const READ_BY: [(&str, &[&str]); 4] = [
     ("contracts/", &["contracts-gen"]),
     ("contracts/authority.json", &["sanctum"]),
-    ("contracts/generated/conformance/", &["cyfrd"]),
+    ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
     ("seed/", &["aqua", "compendium", "opus"]),
 ];
 
@@ -247,6 +247,14 @@ mod tests {
         assert_eq!(said[1], "aqua contracts-gen cyfrd sanctum");
         let beside = of(&["contracts/catalog/thread.yaml"]);
         assert_eq!(beside[..2], ["contracts-gen", "contracts-gen"]);
+    }
+
+    /// The catalog's examples are what each surface is held to: the program
+    /// and what it is reached by.
+    #[test]
+    fn the_examples_change_whoever_is_held_to_them() {
+        let said = of(&["contracts/generated/conformance/thread.json"]);
+        assert_eq!(said[0], "contracts-gen cyfrd emissary");
     }
 
     #[test]

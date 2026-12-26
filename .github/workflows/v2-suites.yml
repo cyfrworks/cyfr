@@ -12,7 +12,7 @@ name: V2 suites
 #   enterprise  the hosting daemon, with the race detector and then as root
 #   keeper      the carried keeper
 #   runner      the carried runner
-#   codex       the carried command line
+#   codex       the carried command line, as V2 builds it
 #   hostd       the stand-in for the hosting daemon, with the race detector
 #   stack       a home's image, and its two programs as two users, and that
 #               the one never has what the other keeps for it
@@ -208,11 +208,11 @@ jobs:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
 
-      - name: Lint the command line
-        run: go vet ./...
+      - name: Lint the command line as V2 builds it
+        run: go vet -tags cyfr_v2 ./...
 
-      - name: Test the command line
-        run: go test -count=1 ./...
+      - name: Test the command line as V2 builds it
+        run: go test -tags cyfr_v2 -count=1 ./...
 
   hostd:
     name: The hosting daemon's stand-in
