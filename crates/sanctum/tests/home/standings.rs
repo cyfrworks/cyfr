@@ -950,15 +950,17 @@ async fn a_paused_chat_does_nothing_until_its_person_has_it_go_on() {
     carried.borrow_and_update();
     let started = home.sanctum.watch_execution(person, Some(channel));
 
-    // A home with no room left takes a pause, and nothing that gives.
+    // An update may give as well as take, and a home with no room left takes
+    // none.
     home.has_room(false);
-    assert_eq!(answer(home.updates(&me, paused(true)).await), updated(true));
-    assert_eq!(answer(home.updates(&me, paused(true)).await), updated(true));
-    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Handler);
-    assert_eq!(why(home.updates(&me, paused(false)).await), no_room);
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
     let widens = json!({ "channel": channel, "allow_once": true });
-    assert_eq!(why(home.updates(&me, widens).await), no_room);
+    for args in [paused(true), paused(false), widens] {
+        assert_eq!(why(home.updates(&me, args).await), no_room);
+    }
     home.has_room(true);
+    assert_eq!(answer(home.updates(&me, paused(true)).await), updated(true));
+    assert_eq!(answer(home.updates(&me, paused(true)).await), updated(true));
 
     assert!(started.is_cancelled());
     assert!(carried.has_changed().unwrap());

@@ -62,6 +62,7 @@ mod cards;
 mod consumers;
 mod flow;
 mod frames;
+mod rates;
 mod reactions;
 mod restore;
 mod shares;
@@ -194,6 +195,8 @@ pub struct Rights(Arc<Mutex<Taken>>);
 #[derive(Default)]
 struct Taken {
     denied: BTreeSet<PersonId>,
+    /// Who has called as often as they may.
+    too_often: BTreeSet<PersonId>,
     /// Who sits where.
     threads: threads::Threads,
     /// What is cancelled, and whose standing or seat it stands on.

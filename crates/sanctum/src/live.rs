@@ -26,6 +26,7 @@ use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
     Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
+use crate::rates::{Counting, Tried};
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
 use crate::shared_threads::Seats;
 use crate::standings::{self, Ceiling};
@@ -380,17 +381,29 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
     }
 }
 
-/// Once and recorded, in the one write.
+/// Whether a call that is `refused` or not came as far as to be counted:
+/// one that raised its card did.
+fn is_counted(refused: Option<&Refusal>) -> bool {
+    refused.is_none_or(|why| why.stage == Stage::Fresh)
+}
+
+/// Once and recorded, in the one write, which counts the call as `tried`.
 fn record(
     core: &Core,
     tx: &WriteTx<'_>,
     mut row: DecisionRow,
     refused: Option<Refusal>,
+    tried: Option<Tried>,
     (once, recorded): (bool, bool),
 ) -> Result<Result<Recorded, Refusal>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     row.id = rows.last_decision()? + 1;
     row.at = now;
+    let counted = match tried.filter(|_| is_counted(refused.as_ref())) {
+        Some(tried) => Live.counts(&rows, &tried, tx.now()),
+        None => Ok(()),
+    };
+    let refused = refused.or(counted.err());
     let held = match (&refused, row.person, &row.idem) {
         (None, Some(person), Some(idem)) if once => rows.decision_of(person, idem)?,
         _ => None,
@@ -516,7 +529,8 @@ impl Judge for Live {
             Decided::Admitted(_) => None,
             Decided::Refused(why) => Some(why.refusal().clone()),
         };
-        let (held, row, flags) = (core.clone(), row(met), (met.once, met.recorded));
+        let (held, row, tried) = (core.clone(), row(met), met.tried);
+        let flags = (met.once, met.recorded);
         // A read that is not recorded and holds no key writes nothing, and
         // waits for no writer.
         let unwritten = refused.is_none() && !met.recorded && !met.once;
@@ -528,7 +542,7 @@ impl Judge for Live {
             let written = core
                 .store
                 .write(Lane::Audit, move |tx| {
-                    record(&held, tx, row, refused, flags)
+                    record(&held, tx, row, refused, tried, flags)
                 })
                 .await?;
             match (written, asked_again) {

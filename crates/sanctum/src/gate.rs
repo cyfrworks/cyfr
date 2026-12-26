@@ -27,6 +27,8 @@ use serde_json::value::RawValue;
 use crate::Core;
 use crate::cards::{Arguments, Confirmed};
 use crate::ports::{Dispatch, Handlers, Subscribe};
+use crate::rates::{Counting, Tried};
+use crate::room::room;
 use crate::source::{Event, Source, as_json};
 use crate::tables::Rows;
 
@@ -432,6 +434,9 @@ pub(crate) struct Met {
     /// What the call acts on, as its arguments name it: the argument its
     /// declaration says is its resource. None before the arguments read.
     pub(crate) resource: Option<String>,
+    /// What the call is counted as. None for one that is not counted: a
+    /// subscription, and a read that is not written down.
+    pub(crate) tried: Option<Tried>,
 }
 
 /// The digest of a call's arguments. A text with no canonical form is
@@ -472,6 +477,7 @@ impl Met {
             confirmation: None,
             frame: None,
             resource: None,
+            tried: None,
         }
     }
 }
@@ -690,16 +696,16 @@ use crate::standings::Acting;
 use crate::vault::Keeping;
 
 pub(crate) trait Judge:
-    Seats + Acting + Sharing + Keeping + Asking + Speaking + Reacting + Send + Sync
+    Seats + Acting + Sharing + Keeping + Asking + Speaking + Reacting + Counting + Send + Sync
 {
     /// Known: whether the home answers the operation of this name, which
     /// its catalog has. One it keeps no rows for is not offered, and nobody
     /// is asked to sign for it.
     fn answers(&self, name: &OpName) -> bool;
 
-    /// Who, whose, where, may and room, as `tx` has them. The Gate holds
-    /// what is found to the caller's session and to the fence of its
-    /// attempt or step on that same snapshot.
+    /// Who, whose, where and may, as `tx` has them. The Gate holds what is
+    /// found to the caller's session and to the fence of its attempt or step
+    /// on that same snapshot, and asks there whether the home has room.
     fn admit(
         &self,
         core: &Core,
@@ -758,6 +764,10 @@ pub(crate) trait Judge:
     /// refused by its owner is refused so again, and one whose first was
     /// answered is `Recorded::Again`. A decision that cannot be written is
     /// not made.
+    ///
+    /// A call the home had room for is counted in the same write
+    /// (`Counting`), also where it waits for a card. One whose caller made
+    /// the last they may of this minute meanwhile is refused.
     fn record<'a>(
         &'a self,
         core: &'a Arc<Core>,
@@ -982,6 +992,9 @@ impl Gate {
         let mut met = Met::call(caller, O::NAME, &raw);
         met.once = met.idem.is_some() && O::DECL.replay != Replay::Safe;
         met.recorded = O::DECL.recorded;
+        if met.recorded || met.once {
+            met.tried = Tried::call(caller, met.frame, O::DECL);
+        }
         let decided = self.decide::<O>(&mut met, &raw).await;
         let (args, reach, basis, actor) = self.refuse_recorded(&met, decided).await?;
         let judge = &self.core.judge;
@@ -1043,7 +1056,9 @@ impl Gate {
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
             let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
-            core.stands(tx, &asked.caller, found)
+            let basis = core.stands(tx, &asked.caller, found)?;
+            room(&core, tx, O::DECL, &asked)?;
+            Ok::<_, Refusal>(basis)
         });
         let basis = found.await?;
         let actor = met.caller.actor().ok_or(NOBODY)?;

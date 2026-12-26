@@ -420,7 +420,11 @@ impl Bot {
                     self.greets(&paired);
                     return Ok(());
                 }
-                Err(why) if may_pass(why.class) => return Err(BridgeError::Unavailable),
+                // Whoever guesses too often holds up nobody else's messages:
+                // what they wrote pairs nothing, and does not come again.
+                Err(why) if why.class != Class::RateLimited && may_pass(why.class) => {
+                    return Err(BridgeError::Unavailable);
+                }
                 Err(_) => {}
             }
         }
