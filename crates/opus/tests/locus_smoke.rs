@@ -11,7 +11,7 @@
 //!
 //! ```sh
 //! scripts/locus-bins.sh build
-//! cargo test -p opus --test locus -- --ignored
+//! cargo test -p opus --test locus_smoke -- --ignored
 //! ```
 
 #![expect(
@@ -19,6 +19,7 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "opus/support.rs"]
 mod support;
 
 use std::net::{IpAddr, SocketAddr, UdpSocket};

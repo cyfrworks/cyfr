@@ -4,13 +4,6 @@
 //! A run of each shipped reagent as its two ends of a Locus see it: the
 //! worker service the home starts it on, and the runner that calls back.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "a test starts work of its own, under no home's scope"
-)]
-
-mod support;
-
 use std::net::IpAddr;
 
 use opus::testkit::Hosts;
@@ -21,7 +14,8 @@ use prima::teller::{Answer, Job, Placement};
 use prima::{CardId, Class};
 use sanctum::testing::{FakeCustody, LineAnswer};
 use serde_json::json;
-use support::{
+
+use crate::support::{
     BOOT, Home, Reply, Runner, SERVICE, Started, Worker, connection, listed, public, report, value,
 };
 
@@ -241,7 +235,8 @@ async fn the_web_reagent_s_request_waits_at_its_address_card_and_is_pinned_once_
         .await
         .ok();
     let bytes = prima::b64::decode(bytes.as_text().unwrap()).unwrap();
-    let shipped = std::fs::read(support::seed().join("entries/local/r/http/2.0.4/reagent.wasm"));
+    let shipped =
+        std::fs::read(crate::support::seed().join("entries/local/r/http/2.0.4/reagent.wasm"));
     assert_eq!(bytes, shipped.unwrap());
     let rate = r#"{"bucket":"http:r:local.http:2.0.4"}"#;
     assert_eq!(
@@ -669,7 +664,7 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
         boot: runner.boot.clone(),
         runner: runner.runner.clone(),
         member: runner.member.clone(),
-        ts: support::now_ms(),
+        ts: crate::support::now_ms(),
         nonce: nonce.to_owned(),
     };
     let plain = |error: &str| Reply::Plain(401, format!(r#"{{"v":4,"error":"{error}"}}"#));
