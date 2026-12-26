@@ -7,11 +7,12 @@
 
 use std::time::Duration;
 
+use arca::Lane;
 use prima::{Class, Generation, Reason, Refusal};
 use tokio::time::{Instant, sleep_until};
 
 use super::{BROKEN, BrainAnswer, BrainModels, BrainStatus, BrainUpdated, UNFIT, words};
-use crate::core::session::Over;
+use crate::core::session::{Faults, Over};
 use crate::locus::backends::client::Undone;
 use crate::locus::brain::command::{Command, Forget};
 use crate::locus::brain::event::Event;
@@ -20,7 +21,7 @@ use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 use crate::programs::held::Holds;
 use crate::programs::output::{Line, Written};
-use crate::programs::rows::Session as Row;
+use crate::programs::rows::{self, Session as Row};
 use crate::programs::sessions::{Enter, Wants, over};
 use crate::programs::{NOT_KNOWN, ProgramUser, Programs};
 
@@ -84,27 +85,52 @@ impl Programs<'_> {
     ) -> Result<BrainAnswer<BrainUpdated>, Refusal> {
         let server = self.opus.thinks(name, &by.enter).await?.server;
         let event = self.asks(by, name, Command::Update).await;
-        self.opus.held.rests.clears(self.opus, &server).await;
-        answer(event?, |event| match event {
-            Event::Updated { did, .. } => Some(did.into()),
+        self.opus.held.rests.clears(self.opus, &server, None).await;
+        let updated = answer(event?, |event| match event {
+            Event::Updated { did, .. } => Some(BrainUpdated::from(did)),
             _ => None,
-        })
+        })?;
+        if let BrainAnswer::Answered(did) = &updated
+            && matches!(
+                did,
+                BrainUpdated::Installed { .. } | BrainUpdated::Changed { .. }
+            )
+        {
+            self.is_repaired(by, server).await?;
+        }
+        Ok(updated)
     }
 
     /// Has the program remove `session`, one of its own, by its own
-    /// documented way. One of class `uncertain` may have been done.
+    /// documented way. A brain that rests on it is ended first. One of class
+    /// `uncertain` may have been done.
     pub async fn forgets(
         &self,
         by: &ProgramUser,
         name: &str,
         session: &str,
     ) -> Result<BrainAnswer<()>, Refusal> {
+        let server = self.opus.thinks(name, &by.enter).await?.server;
+        let rests = &self.opus.held.rests;
+        rests.clears(self.opus, &server, Some(session)).await;
         let session = words::id(session).ok_or(UNFIT)?;
         let forget = |id| Command::Forget(Forget { id, session });
         let event = self.asks(by, name, forget).await?;
         answer(event, |event| {
             matches!(event, Event::Forgot(_)).then_some(())
         })
+    }
+
+    /// The program `server` is another one now: how the last one ended is not
+    /// held against it.
+    async fn is_repaired(&self, by: &ProgramUser, server: String) -> Result<(), Refusal> {
+        let enter = by.enter.clone();
+        let store = self.opus.sanctum.store();
+        let repaired = store.write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&enter(tx)?);
+            Ok(rows::has_faults(&rows, &server, Faults::default())?)
+        });
+        repaired.await
     }
 
     /// Asks the program `name` one thing in a process of its own, and
@@ -116,7 +142,8 @@ impl Programs<'_> {
         command: impl FnOnce(Id) -> Command,
     ) -> Result<Event, Refusal> {
         let command = command(words::id("c").ok_or(BROKEN)?);
-        let changes = matches!(command, Command::Update(_) | Command::Forget(_));
+        let repairs = matches!(command, Command::Update(_));
+        let changes = repairs || matches!(command, Command::Forget(_));
         let within = command.answered_within_ms().unwrap_or(0) + BEYOND_MS;
         let until = Instant::now() + Duration::from_millis(within);
         let mut exchange = Exchange::of(command).map_err(|_| UNFIT)?;
@@ -130,9 +157,9 @@ impl Programs<'_> {
             call_key: None,
             person: by.person,
             standing: by.standing,
+            repairs,
         };
         let live = self.opus.opens(wants, by.enter.clone()).await?;
-        let live = Holds::new(live, &self.opus.held);
         let mut written = Written::of(self.opus, &live);
         let mut was_told = false;
         let (ended, why) = loop {

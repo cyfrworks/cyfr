@@ -6,18 +6,19 @@
 //! something by itself, or end, and one that nobody goes on with is ended in
 //! its time.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use prima::task::{BoxFuture, Canceller, Token};
-use prima::{PersonId, ThreadId};
+use prima::{PersonId, RunId, ThreadId};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::mind::{Came, Mind};
 use crate::Opus;
+use crate::core::session::Over;
 use crate::locus::brain::event::Event;
 use crate::programs::held::lock;
 
@@ -32,6 +33,9 @@ pub struct BrainWoke {
 
 /// One brain that rests.
 struct Rest {
+    /// Its session, and what the program calls the one it has there.
+    id: RunId,
+    named: Option<String>,
     /// None once somebody has it.
     mind: tokio::sync::Mutex<Option<Mind>>,
     since: Instant,
@@ -62,6 +66,8 @@ impl Rests {
         }
         let (takes, taken) = Token::new();
         let rest = Arc::new(Rest {
+            id: mind.live.id,
+            named: mind.start.goes_on.as_ref().map(|it| it.name.clone()),
             mind: tokio::sync::Mutex::new(Some(mind)),
             since: Instant::now(),
             takes,
@@ -99,10 +105,27 @@ impl Rests {
         self.takes(server, thread).await
     }
 
-    /// Ends every one of the program `server` that rests.
-    pub(super) async fn clears(&self, opus: &Opus, server: &str) {
-        while let Some(mind) = self.longest(server).await {
-            mind.ends(opus, crate::core::session::Over::CLOSED).await;
+    /// The sessions of the program `server` that rest.
+    pub(in crate::programs) fn of(&self, server: &str) -> BTreeSet<RunId> {
+        let all = lock(&self.all);
+        let its = all.iter().filter(|((of, _), _)| of == server);
+        its.map(|(_, rest)| rest.id).collect()
+    }
+
+    /// Ends those of the program `server` that rest: every one, or that on
+    /// its session `named`.
+    pub(super) async fn clears(&self, opus: &Opus, server: &str, named: Option<&str>) {
+        let threads: Vec<_> = {
+            let all = lock(&self.all);
+            let its = all.iter().filter(|((of, _), rest)| {
+                of == server && (named.is_none() || rest.named.as_deref() == named)
+            });
+            its.map(|((_, thread), _)| *thread).collect()
+        };
+        for thread in threads {
+            if let Some(mind) = self.takes(server, thread).await {
+                mind.ends(opus, Over::CLOSED).await;
+            }
         }
     }
 

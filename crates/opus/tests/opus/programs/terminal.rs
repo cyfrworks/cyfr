@@ -322,7 +322,8 @@ async fn a_home_without_the_service_opens_nothing_and_keeps_nothing_open() {
     home.backends.is_down(true);
     let no = home.opens("shell").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Unavailable, "programs_unavailable"));
-    assert_eq!(home.stands().await.0, "ended");
+    // Nothing was begun of it.
+    assert_eq!(home.lists().await[0]["sessions"], json!([]));
     home.backends.is_down(false);
     home.opens("shell").await.unwrap();
 }

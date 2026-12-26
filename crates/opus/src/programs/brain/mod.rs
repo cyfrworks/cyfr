@@ -19,6 +19,8 @@ mod mind;
 mod rests;
 mod words;
 
+use std::sync::atomic::Ordering;
+
 use prima::{Class, Reason, Refusal, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
@@ -27,7 +29,6 @@ pub(super) use rests::Rests;
 pub use words::*;
 
 use self::mind::{Came, Mind, invalid};
-use super::held::Holds;
 use super::rows::{self, Program};
 use super::sessions::{Enter, TOO_MANY, Wants, over};
 use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
@@ -97,7 +98,9 @@ impl std::fmt::Debug for Brain {
 impl Programs<'_> {
     /// Opens the brain `start` says for `turn`, or goes on with it where it
     /// rests as it was started: with the same settings and tools, on the
-    /// session `start` goes on with. Any other of the thread's is ended.
+    /// session `start` goes on with, with its person's packs and credentials
+    /// as they are now, and with nobody at the program's terminal since. Any
+    /// other of the thread's is ended.
     ///
     /// The program is given nothing to answer yet. Where its driver ended,
     /// the refusal says why, and nothing is known that was not before.
@@ -123,10 +126,12 @@ impl Programs<'_> {
                 && mind.live.epoch == program.epoch
                 && mind.standing == standing
                 && mind.is_at_rest()
-                && mind.start.serves(&start);
+                && mind.start.serves(&start)
+                && mind.touches == opus.held.touches(&program.server)
+                && opus.has_the_same_packs(&mind.live).await;
             if !goes_on {
                 mind.ends(opus, Over::CLOSED).await;
-            } else if let Some(brain) = opus.goes_on(mind, turn, &enter).await? {
+            } else if let Some(brain) = opus.goes_on(mind, turn, &enter).await {
                 return Ok(brain);
             }
         }
@@ -135,6 +140,9 @@ impl Programs<'_> {
         if let Some(live) = opus.held.of_key(&program.server, &key) {
             opus.ends(&live, Over::CLOSED).await;
         }
+        // Whoever comes to the program's terminal from here on may change what
+        // the program begins with.
+        let touches = opus.held.touches(&program.server);
         let live = loop {
             let wants = Wants {
                 program: start.program.clone(),
@@ -145,6 +153,7 @@ impl Programs<'_> {
                 call_key: None,
                 person,
                 standing,
+                repairs: false,
             };
             match opus.opens(wants, enter.clone()).await {
                 Ok(live) => break live,
@@ -156,8 +165,7 @@ impl Programs<'_> {
                 Err(why) => return Err(why),
             }
         };
-        let live = Holds::new(live, &opus.held);
-        let mut mind = Mind::new(live, standing, start, tools);
+        let mut mind = Mind::new(live, standing, start, tools, touches);
         let began = opus.begins(&mut mind, &enter).await;
         let began = match began {
             Ok(began) => began,
@@ -193,31 +201,23 @@ impl Opus {
             .ok_or(NO_BRAIN)
     }
 
-    /// Has `turn` go on with a brain that rests. None where it turns out to
-    /// have ended: nothing was said to it that another is not told.
-    async fn goes_on(
-        &self,
-        mut mind: Mind,
-        turn: TurnId,
-        enter: &Enter,
-    ) -> Result<Option<Brain>, Refusal> {
-        let began = mind.began.clone().ok_or(BROKEN)?;
+    /// Has `turn` go on with a brain that rests. None where nobody may, or it
+    /// turns out to have ended: it is over then, and nothing was said to it
+    /// that another is not told.
+    async fn goes_on(&self, mut mind: Mind, turn: TurnId, enter: &Enter) -> Option<Brain> {
+        let began = mind.began.clone()?;
         let taken = self.takes_over(&mind.live, mind.generation, enter.clone());
-        match taken.await {
-            Ok(generation) => mind.generation = generation,
-            Err(why) => {
-                let is_over = mind.live.over().is_some();
-                mind.ends(self, Over::CLOSED).await;
-                return if is_over { Ok(None) } else { Err(why) };
-            }
-        }
-        let live = mind.live.clone();
-        let went = self.works(mind, turn, enter, began.again()).await;
-        match went {
-            Ok(brain) => Ok(Some(brain)),
-            Err(_) if live.over().is_some_and(|over| *over != Over::CLOSED) => Ok(None),
-            Err(why) => Err(why),
-        }
+        let Ok(generation) = taken.await else {
+            let ended = if mind.live.is_outdated.load(Ordering::Relaxed) {
+                Over::RENEWED
+            } else {
+                Over::CLOSED
+            };
+            mind.ends(self, ended).await;
+            return None;
+        };
+        mind.generation = generation;
+        self.works(mind, turn, enter, began.again()).await.ok()
     }
 
     /// Starts the program, once its driver said hello: on the session it had,

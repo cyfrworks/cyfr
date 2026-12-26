@@ -1,27 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a program was shown of its person's vault: masked in all it writes
-//! for as long as a session of its version goes on, and forgotten after.
-
-use std::time::Duration;
+//! What a program was shown of its person's vault: given anew to each session
+//! that opens, masked in all it writes for as long as a session of its version
+//! goes on, and forgotten after.
 
 use arca::Delivery;
-use prima::teller::{CredentialKind, Frame, Recipient, SessionOwner};
-use sanctum::testing::{disclosed, renews, sealed, work_ended};
+use opus::BrainPosted;
+use opus::testkit::programs::brain::FakeBrain;
+use prima::teller::{CredentialKind, SessionOwner};
+use sanctum::testing::{disclosed, renews, revokes, sealed, work_ended};
 use sanctum::{Reader, VaultEntry};
 
+use super::brain::{going_on, hears, saying, starting, thinker};
+use super::teller::secret;
 use super::*;
-
-const SECRET: &str = "sk-canary-0123456789";
 
 fn key() -> EntryId {
     EntryId::mint(1, [1; 10])
 }
 
+/// A program as its person says of it, which is shown the credential.
+fn shown(mut program: Value) -> Value {
+    program["environment"] = json!([{ "name": "TOKEN",
+        "is": { "credential": { "entry": key(), "field": "access_token" } } }]);
+    program
+}
+
 impl Home {
-    /// One whose program writes what it is told, and is shown a credential.
-    async fn showing() -> Self {
+    /// One whose person keeps a credential of `kind`, and signed for
+    /// `program` to be shown it.
+    async fn showing(kind: CredentialKind, program: Value) -> Self {
         let home = Self::live().await;
         home.backends.plays("the-shell", || {
             |heard: Heard<'_>| match heard {
@@ -32,6 +41,7 @@ impl Home {
                 _ => Vec::new(),
             }
         });
+        FakeBrain::plays(&home.backends, brain::COMMAND);
         let entry = VaultEntry {
             entry: key(),
             revision: 1,
@@ -40,58 +50,32 @@ impl Home {
             disclosable: true,
             live: true,
         };
-        // An account's: its tokens are renewed with nobody asked.
-        sanctum::testing::store(&home.sanctum, home.me, CredentialKind::Oauth, entry).await;
-        let mut program = shell();
-        program["environment"] = json!([{ "name": "TOKEN",
-            "is": { "credential": { "entry": key(), "field": "access_token" } } }]);
-        home.signs_for(&program, false).await;
-        home.shows_next("shell", SECRET).await;
+        sanctum::testing::store(&home.sanctum, home.me, kind, entry).await;
+        home.signs_for(&shown(program), false).await;
         home
     }
 
-    /// Whoever the teller sealed the program's environment for last.
-    fn shown_last(&self) -> Recipient {
-        let asked = self.custody.asked().into_iter().rev();
-        let mut to = asked.filter_map(|(job, _)| match job {
-            Job::Disclose { to, .. } => Some(to),
-            _ => None,
-        });
-        to.next().expect("the teller was asked")
+    fn teller(&self) -> &Teller {
+        self.teller.as_ref().expect("it has a teller")
     }
 
-    /// The teller seals the credential for the version of the program after
-    /// the last one it did.
-    fn shows_the_next_version(&self) {
-        let mut to = self.shown_last();
-        let Recipient::Session { owner, .. } = &mut to else {
-            panic!("it is shown to a session");
-        };
-        owner.epoch += 1;
-        let environment = json!({ "program": { "TOKEN": SECRET } }).to_string();
-        let sealed = to.seal(environment.as_bytes(), &[6; 12]).unwrap();
-        let custody = self.custody.clone();
-        drop(custody.answers(Ok(Answer::Disclosed { sealed })));
+    /// Each process that runs: the epoch it is of and what it was shown.
+    fn were_shown(&self) -> Vec<(u64, String)> {
+        let running = self.backends.running().into_iter();
+        let shown = running.map(|(_, it)| (it.of.epoch, it.environment["TOKEN"].clone()));
+        shown.collect()
     }
 
-    /// The teller answers the next mask with these pieces.
-    fn masks_so(&self, pieces: &[&str]) {
-        let pieces = pieces.iter().map(|it| it.as_bytes().to_vec()).collect();
-        drop(
-            self.custody
-                .clone()
-                .answers_with(Ok(Answer::Masking), pieces),
-        );
-    }
-
-    /// The version of the session that was opened last.
-    fn version(&self) -> SessionOwner {
-        let of = &self.backends.running().pop().expect("it runs").1.of;
-        let Recipient::Session { owner, .. } = self.shown_last() else {
-            panic!("it is shown to a session");
-        };
-        assert_eq!(of.epoch, owner.epoch);
-        owner
+    /// The version of the program whose process was started last.
+    async fn version(&self) -> SessionOwner {
+        let of = self.backends.running().pop().expect("it runs").1.of;
+        SessionOwner {
+            athanor: athanor_kept(&self.sanctum, self.me).await,
+            server: of.owner.server,
+            generation: of.generation,
+            epoch: of.epoch,
+            boot: self.backends.boot(),
+        }
     }
 
     async fn is_shown(&self, version: &SessionOwner) -> usize {
@@ -103,110 +87,88 @@ impl Home {
     async fn hears_of_every_end(&self) {
         while work_ended(&self.sanctum).await.unwrap() != Delivery::Idle {}
     }
-
-    fn masks(&self) -> Vec<usize> {
-        let asked = self.custody.asked().into_iter();
-        let masks = asked.filter_map(|(job, _)| match job {
-            Job::Mask { disclosed, .. } => Some(disclosed.len()),
-            _ => None,
-        });
-        masks.collect()
-    }
 }
 
 /// All a program writes goes to the teller in one unbroken run, however it
-/// is cut, and what comes back is all anybody sees. The service masks what
-/// it was handed before that: here the program writes a token it was never
-/// told of, too.
+/// is cut, and what comes back is all anybody sees.
 #[tokio::test]
 async fn a_credential_cut_in_two_by_what_a_program_writes_is_shown_to_nobody() {
-    let home = Home::showing().await;
+    let home = Home::showing(CredentialKind::ApiKey, shell()).await;
     let session = home.opens("shell").await.unwrap();
-    home.masks_so(&["it is [REDACTED]", " there"]);
-    let token = "sk-renewed-9876543210";
     let mut screen = home.watches("shell", session, None).await.unwrap();
+    // The service masks the credential as it was handed it. Written another
+    // way it is the teller that knows it.
+    let (known, encoded) = (secret(1), teller::encoded(1));
     let cut = |text: &str| format!("{}|{}", &text[..9], &text[9..]);
-    let typed = format!("it is {} and {} there", cut(token), cut(SECRET));
+    let typed = format!("it is {} and {} there", cut(&encoded), cut(&known));
     home.types("shell", session, &typed).await.unwrap();
-    assert_eq!(shows(&mut screen).await, "it is [REDACTED]");
-    assert_eq!(shows(&mut screen).await, " there");
+    let whole = "it is [REDACTED] and [REDACTED] there";
+    let mut seen = String::new();
+    while seen.len() < whole.len() {
+        seen.push_str(&shows(&mut screen).await);
+    }
+    assert_eq!(seen, whole);
+    let passed_on = format!("it is {encoded} and [REDACTED] there");
+    assert_eq!(home.teller().raw(), passed_on);
     // Whoever reads it from the start is shown the same again, and the
     // teller is asked for nothing more.
     let mut again = home.watches("shell", session, None).await.unwrap();
-    assert_eq!(shows(&mut again).await, "it is [REDACTED]");
-    assert_eq!(home.masks(), [1]);
-    // It is passed on as somebody reads.
-    let to_the_teller = || {
-        let heard = home.custody.heard().into_iter();
-        let heard = heard.flat_map(|it| match it {
-            Frame::Data(bytes) => bytes,
-            Frame::Control(_) => Vec::new(),
-        });
-        String::from_utf8(heard.collect()).unwrap()
-    };
-    while !to_the_teller().ends_with(" there") {
-        let more = tokio::time::timeout(Duration::from_millis(100), screen.next());
-        assert!(more.await.is_err(), "nothing else is shown");
-    }
-    let passed_on = format!("it is {token} and [REDACTED] there");
-    assert_eq!(to_the_teller(), passed_on);
+    assert!(whole.starts_with(&shows(&mut again).await));
+    assert_eq!(home.teller().masks(), [1]);
 }
 
 /// What cannot be masked is shown to nobody, and is said to be.
 #[tokio::test(start_paused = true)]
 async fn what_cannot_be_masked_ends_the_session() {
-    let home = Home::showing().await;
+    let home = Home::showing(CredentialKind::ApiKey, shell()).await;
     let session = home.opens("shell").await.unwrap();
+    home.teller().is_down(true);
     let mut screen = home.watches("shell", session, None).await.unwrap();
-    home.types("shell", session, SECRET).await.unwrap();
+    home.types("shell", session, "ls").await.unwrap();
     let ended = "ended: What it writes cannot be shown safely just now.";
     assert_eq!(shows(&mut screen).await, ended);
 }
 
-/// Two sessions of one version were shown a credential that is replaced
-/// since. What they were shown is forgotten with the last of them, and never
-/// what a session opened after them was, however late that is heard of.
+/// Two sessions of one version were shown an account that is renewed since.
+/// What they were shown is forgotten with the last of them, and never what a
+/// session opened after them was, however late that is heard of.
 #[tokio::test]
 async fn what_a_version_of_a_program_was_shown_is_forgotten_with_its_last_session() {
-    let home = Home::showing().await;
+    let home = Home::showing(CredentialKind::Oauth, shell()).await;
     let first = home.opens("shell").await.unwrap();
-    let version = home.version();
+    let version = home.version().await;
     let second = home.opens("shell").await.unwrap();
-    assert_eq!(home.version(), version);
+    assert_eq!(home.version().await, version);
     renews(&home.sanctum, key()).await;
     home.hears_of_every_end().await;
     let kept = async || sealed(&home.sanctum, home.me).await;
     let both = vec![(key(), 1), (key(), 2)];
-    assert_eq!(
-        (kept().await.0, home.is_shown(&version).await),
-        (both.clone(), 1)
-    );
+    assert_eq!(kept().await.0, both);
+    assert_eq!(home.is_shown(&version).await, 1);
 
     home.closes("shell", first).await.unwrap();
     home.hears_of_every_end().await;
-    assert_eq!((kept().await.0, home.is_shown(&version).await), (both, 1));
+    assert_eq!(kept().await.0, both);
+    assert_eq!(home.is_shown(&version).await, 1);
     // The other is masked of it still.
-    home.masks_so(&["[REDACTED]"]);
     let mut screen = home.watches("shell", second, None).await.unwrap();
-    home.types("shell", second, SECRET).await.unwrap();
+    let encoded = teller::encoded(1);
+    home.types("shell", second, &encoded).await.unwrap();
     assert_eq!(shows(&mut screen).await, "[REDACTED]");
-    assert_eq!(home.masks(), [1]);
 
     home.closes("shell", second).await.unwrap();
     // Another is opened before anybody hears of that.
-    home.shows_the_next_version();
     let third = home.opens("shell").await.unwrap();
-    let next = home.version();
+    let next = home.version().await;
     assert_eq!(next.epoch, version.epoch + 1);
     home.hears_of_every_end().await;
     assert_eq!(home.is_shown(&version).await, 0);
     assert_eq!(home.is_shown(&next).await, 1);
     assert_eq!(kept().await.0, [(key(), 2)]);
-    home.masks_so(&["[REDACTED]"]);
     let mut screen = home.watches("shell", third, None).await.unwrap();
-    home.types("shell", third, SECRET).await.unwrap();
+    let encoded = teller::encoded(2);
+    home.types("shell", third, &encoded).await.unwrap();
     assert_eq!(shows(&mut screen).await, "[REDACTED]");
-    assert_eq!(home.masks(), [1, 1]);
     // Its person never saw that anything of the program changed.
     assert_eq!(home.lists().await[0]["revision"], 1);
 
@@ -215,4 +177,136 @@ async fn what_a_version_of_a_program_was_shown_is_forgotten_with_its_last_sessio
     home.hears_of_every_end().await;
     assert_eq!((home.is_shown(&next).await, kept().await.1.len()), (0, 0));
     assert_eq!(home.sanctum.store().parked().await.unwrap(), []);
+}
+
+// --- Each session that opens is given leave anew ---
+
+/// Whatever a version runs already, a session that opens is of what its
+/// person lets the program have now. A credential that ended is given to
+/// nobody, and one they entered anew is not until they confirm the program
+/// with it: the program is another version from there on.
+#[tokio::test]
+async fn a_session_is_opened_only_with_what_its_person_lets_it_have_now() {
+    for is_entered_anew in [false, true] {
+        let home = Home::showing(CredentialKind::ApiKey, shell()).await;
+        let first = home.opens("shell").await.unwrap();
+        assert_eq!(home.were_shown(), [(1, secret(1))]);
+        if is_entered_anew {
+            renews(&home.sanctum, key()).await;
+        } else {
+            revokes(&home.sanctum, key()).await;
+        }
+        let no = home.opens("shell").await.unwrap_err();
+        assert_eq!(refused(&no), (Class::Forbidden, "definition_not_confirmed"));
+        // Nothing was started, and nothing written down. The one that goes on
+        // has what it was given, and is its person's to end.
+        assert_eq!(home.were_shown(), [(1, secret(1))]);
+        assert_eq!(
+            home.lists().await[0]["sessions"].as_array().unwrap().len(),
+            1
+        );
+        assert!(home.types("shell", first, "ls").await.is_ok());
+        if is_entered_anew {
+            let mut changed = shown(shell());
+            changed.as_object_mut().unwrap().remove("way");
+            changed["seen"] = 1.into();
+            home.signs_for(&changed, true).await;
+            home.opens("shell").await.unwrap();
+            home.backends.until_running(1).await;
+            assert_eq!(home.were_shown(), [(2, secret(2))]);
+        }
+    }
+}
+
+/// The home renews an account by itself. Whoever is at work goes on with what
+/// they have, and nobody new is given that: the program goes to its next
+/// version as soon as nothing of it is at work.
+#[tokio::test]
+async fn an_account_that_was_renewed_ends_nothing_that_is_at_work() {
+    let home = Home::showing(CredentialKind::Oauth, shell()).await;
+    let first = home.opens("shell").await.unwrap();
+    renews(&home.sanctum, key()).await;
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(
+        refused(&no),
+        (Class::Conflict, "program_credential_renewed")
+    );
+    assert!(home.types("shell", first, "ls").await.is_ok());
+    assert_eq!(home.were_shown(), [(1, secret(1))]);
+    home.closes("shell", first).await.unwrap();
+    home.opens("shell").await.unwrap();
+    home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(2, secret(2))]);
+}
+
+/// A brain at its work is not ended by a renewal, and one that rests makes
+/// room for the next version. The turn that comes back to one that rests is
+/// new work as any other: it is given leave anew.
+#[tokio::test]
+async fn a_brain_at_rest_is_gone_on_with_only_with_what_it_was_shown() {
+    let home = Home::showing(CredentialKind::Oauth, thinker()).await;
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    renews(&home.sanctum, key()).await;
+    let elsewhere = |n: u8| opus::BrainStart {
+        thread: brain::thread(n),
+        ..starting()
+    };
+    let no = home
+        .thinks(&home.turn(2, 1), elsewhere(2))
+        .await
+        .unwrap_err();
+    assert_eq!(no.reason.as_str(), "program_credential_renewed");
+    assert_eq!(brain.post(saying("p", "Hi.")).await, Ok(BrainPosted::Taken));
+    hears(&mut brain).await;
+    hears(&mut brain).await;
+    assert_eq!(brain.rest().await, None);
+    let mut other = home.thinks(&home.turn(2, 1), elsewhere(2)).await.unwrap();
+    home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(2, secret(2))]);
+    // The same of the thread's own.
+    other.post(saying("q", "Hi.")).await.unwrap();
+    hears(&mut other).await;
+    hears(&mut other).await;
+    assert_eq!(other.rest().await, None);
+    let again = |n| opus::BrainStart {
+        thread: brain::thread(n),
+        ..going_on("session-1", &[])
+    };
+    let other = home.thinks(&home.turn(3, 1), again(2)).await.unwrap();
+    assert_eq!(home.were_shown(), [(2, secret(2))]);
+    drop(other);
+    home.backends.until_running(0).await;
+    let mut last = home.thinks(&home.turn(4, 1), again(2)).await.unwrap();
+    last.post(saying("r", "Hi.")).await.unwrap();
+    hears(&mut last).await;
+    hears(&mut last).await;
+    assert_eq!(last.rest().await, None);
+    revokes(&home.sanctum, key()).await;
+    let no = home.thinks(&home.turn(5, 1), again(2)).await.unwrap_err();
+    assert_eq!(no.reason.as_str(), "definition_not_confirmed");
+    home.backends.until_running(0).await;
+}
+
+/// A server of tools is one process for whoever uses it. None of them has it
+/// use what their person took back, and one whose account was renewed is
+/// started again as soon as nobody waits for it.
+#[tokio::test]
+async fn a_server_of_tools_is_used_only_with_what_its_person_lets_it_have_now() {
+    let home = Home::showing(CredentialKind::Oauth, server::server()).await;
+    let told = server::Told::default();
+    told.plays(&home);
+    let _speaks = home.speaks();
+    home.connects().await.unwrap();
+    home.uses(json!({ "a": 1 })).await.unwrap();
+    assert_eq!(home.were_shown(), [(1, secret(1))]);
+    renews(&home.sanctum, key()).await;
+    home.uses(json!({ "a": 2 })).await.unwrap();
+    home.backends.until_running(1).await;
+    assert_eq!(home.were_shown(), [(2, secret(2))]);
+    revokes(&home.sanctum, key()).await;
+    let before = told.methods().len();
+    let no = home.uses(json!({ "a": 3 })).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Forbidden, "definition_not_confirmed"));
+    assert_eq!(told.methods().len(), before);
 }

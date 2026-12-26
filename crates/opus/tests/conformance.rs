@@ -407,11 +407,12 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
         let family = name.split_once('.').unwrap().0;
         assert!(FAMILIES.contains(&family), "{name}");
         // Every one is offered in a shell and to an agent too, but what is
-        // signed for: that is its person's own call, and no key's.
-        let signed = decl.fresh.is_some();
-        assert_eq!((decl.cli, decl.mcp), (!signed, !signed), "{name}");
+        // signed for, and whatever is about programs: those are their
+        // person's own calls, and no key's.
+        let is_own = decl.fresh.is_some() || family == "program";
+        assert_eq!((decl.cli, decl.mcp), (!is_own, !is_own), "{name}");
         assert!(!decl.kernel_only && !decl.requestable, "{name}");
-        let class = if signed {
+        let class = if is_own {
             CallerClass::Person
         } else {
             CallerClass::Any
@@ -423,7 +424,7 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
         let may = |standing, effects: &[Effect]| tables().may_call(standing, effects, decl);
         let chats = tables().effects(StandingKind::Channel);
         assert!(!may(StandingKind::Channel, &chats), "{name}");
-        if !signed {
+        if !is_own {
             assert!(may(StandingKind::Key, &[decl.effect]), "{name}");
         }
         assert!(!may(StandingKind::Key, &[]), "{name}");

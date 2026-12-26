@@ -246,6 +246,7 @@ impl Opus {
     /// Writes down the end of each session that was found to be over: by
     /// whoever used it, because its right ended, or because nobody uses it.
     async fn tends(&self) {
+        self.held.gives_up_starts();
         // Those that go on are looked up before the rows are read: each was
         // written down before it was one of them, and one that begins
         // meanwhile is none of these.

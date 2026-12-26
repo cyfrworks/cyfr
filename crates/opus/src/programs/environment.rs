@@ -5,18 +5,29 @@
 //! The home is shown no credential of it. Sanctum gives leave for each, in
 //! the transaction that writes down whom it is shown to, and the teller
 //! seals them all for the one start of the service that opens them.
+//!
+//! The service has one environment for a version of a program, which every
+//! session of it shares, and no process is given another once it runs. So a
+//! version is of one revision of each credential, and each session that opens
+//! is given leave anew, whatever runs already. What its person took back, or
+//! entered anew without confirming the program with it, no session is opened
+//! with. An account whose tokens are renewed is allowed as before, and its
+//! older token is given to nobody new: the program goes to its next version
+//! as soon as nothing of the last one is at work. Whatever is open goes on
+//! with what it was given.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use arca::Lane;
-use prima::Refusal;
+use arca::{AthanorGrant, Lane, WriteTx};
 use prima::teller::SessionOwner;
+use prima::{Class, Reason, Refusal};
 use sanctum::cards::Allowed;
 
 use super::held::{Live, Owner};
 use super::rows::{self, CORRUPT, Program};
-use super::sessions::over;
-use super::{BROKEN, UNANSWERED, not_done};
+use super::sessions::{over, settle};
+use super::{BROKEN, NO_PROGRAM, UNANSWERED, not_done};
 use crate::Opus;
 use crate::core::session::Over;
 use crate::locus::backends::client::{Sealing, Undone};
@@ -26,6 +37,21 @@ use crate::runs::undecided;
 
 /// How long the service runs a program that nobody says is still wanted.
 pub(super) const LEASE_MS: u64 = 30_000;
+
+const RENEWED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_credential_renewed"),
+    "What the program uses of your vault was renewed since it was started. End what runs of it, \
+     or try again once that is done.",
+);
+
+/// What a program may be shown now.
+struct Leave {
+    leaves: Vec<Allowed>,
+    /// The revision of each credential it is for, as a version of a program
+    /// keeps what it was shown.
+    shown: String,
+}
 
 /// Why a program is not run at a version.
 enum Unsynced {
@@ -53,6 +79,93 @@ fn changed() -> Unsynced {
 }
 
 impl Opus {
+    /// Leave to show the version `to` of `program` what its environment holds
+    /// of `owner`'s vault, or none where it holds nothing of it.
+    fn leave<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        program: &Program,
+        to: &SessionOwner,
+    ) -> Result<Option<Leave>, Refusal> {
+        let Some(signed) = program.as_signed()? else {
+            return Ok(None);
+        };
+        let cards = self.sanctum.cards();
+        let leaves = cards.program_session(tx, owner, &signed, to)?;
+        let mut shown = Vec::with_capacity(signed.environment.len());
+        for of in &signed.environment {
+            let entry = self.sanctum.vault().entry(tx, owner, of.entry)?;
+            shown.push((of.entry, entry.map(|entry| entry.revision)));
+        }
+        let shown = serde_json::to_string(&shown).map_err(|_| BROKEN)?;
+        Ok(Some(Leave { leaves, shown }))
+    }
+
+    /// The program one more session of it is opened of now, at the version
+    /// that has what its person lets it have. Where that is another than its
+    /// version was shown, it goes to the next, and what only rests ends for
+    /// it. While something is at work it is refused.
+    pub(super) fn lets_have<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        program: Program,
+        boot: &str,
+    ) -> Result<Program, Refusal> {
+        let version = |program: &Program| SessionOwner {
+            athanor: owner.athanor(),
+            server: program.server.clone(),
+            generation: self.sanctum.store().generation().get(),
+            epoch: program.epoch,
+            boot: boot.to_owned(),
+        };
+        let Some(Leave { shown, .. }) = self.leave(tx, owner, &program, &version(&program))? else {
+            return Ok(program);
+        };
+        if program.shown.as_ref() == Some(&shown) {
+            return Ok(program);
+        }
+        let rows = tx.athanor(owner);
+        let open = rows::open_of_version(&rows, &program.server, program.epoch)?;
+        let resting = self.held.rests.of(&program.server);
+        if !open.iter().all(|id| resting.contains(id)) {
+            return Err(RENEWED);
+        }
+        for id in &open {
+            settle(&self.held, tx, &rows, *id, &Over::RENEWED)?;
+        }
+        let next = rows::program_of(&rows, &program.server)?.ok_or(NO_PROGRAM)?;
+        if next.epoch != program.epoch {
+            self.leave(tx, owner, &next, &version(&next))?;
+        }
+        rows::is_shown(&rows, &next.server, &shown)?;
+        Ok(Program {
+            shown: Some(shown),
+            ..next
+        })
+    }
+
+    /// Whether what the process of `live` was shown is what its person lets it
+    /// have now. Refused where they do not let it have that any more, and
+    /// false where their vault has something newer.
+    pub(super) fn may_still_have<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        program: &Program,
+        live: &Live,
+    ) -> Result<bool, Refusal> {
+        // One that was asked for nowhere yet was shown nothing.
+        let Some(asked) = live.asked() else {
+            return Ok(true);
+        };
+        let leave = self.leave(tx, owner, program, &asked.owner.of)?;
+        let is_same = leave.is_none_or(|it| program.shown.as_ref() == Some(&it.shown));
+        live.is_outdated.store(!is_same, Ordering::Relaxed);
+        Ok(is_same)
+    }
+
     /// The program of `live` as the service at `boot` runs it, at the version
     /// the session is of. None where that start of it is over. One the
     /// service refuses ends the session.
@@ -136,21 +249,30 @@ impl Opus {
         live: &Live,
         to: &SessionOwner,
     ) -> Result<(Program, Vec<Allowed>), Unsynced> {
-        let (enter, to) = (self.as_session(live), to.clone());
-        let cards = self.sanctum.cards();
+        let (opus, enter, to) = (self.clone(), self.as_session(live), to.clone());
         let given = self.sanctum.store().write(Lane::Normal, move |tx| {
             let owner = enter(tx)?;
             let program = rows::program_of(&tx.athanor(&owner), &to.server)?;
             let Some(program) = program.filter(|it| it.epoch == to.epoch) else {
-                return Ok(None);
+                return Ok(Err(Over::CHANGED));
             };
-            let leaves = match program.as_signed()? {
-                Some(signed) => cards.program_session(tx, &owner, &signed, &to)?,
+            let leaves = match opus.leave(tx, &owner, &program, &to)? {
+                Some(leave) if program.shown.as_ref() != Some(&leave.shown) => {
+                    return Ok(Err(Over::RENEWED));
+                }
+                Some(leave) => leave.leaves,
                 None => Vec::new(),
             };
-            Ok::<_, Refusal>(Some((program, leaves)))
+            Ok::<_, Refusal>(Ok((program, leaves)))
         });
-        given.await?.ok_or_else(changed)
+        given.await?.map_err(|ended| {
+            let why = if ended == Over::RENEWED {
+                RENEWED
+            } else {
+                over(Some(&ended))
+            };
+            Unsynced::Refused(why, ended)
+        })
     }
 
     /// The environment of `program`, sealed for the version `of` at the one

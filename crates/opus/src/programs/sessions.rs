@@ -18,12 +18,12 @@ use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, R
 use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
 use serde_json::json;
 
-use super::held::{Asked, Held, Live, New, lock};
+use super::held::{Asked, Held, Holds, Live, New, Wanted, lock};
 use super::rows::{self, Opens, Program, Session};
 use super::{NO_PROGRAM, NO_SESSION, NOT_KNOWN, UNANSWERED, not_done};
 use crate::Opus;
 use crate::core::program::PROGRAM;
-use crate::core::session::{No, Over, State};
+use crate::core::session::{Faults, No, Over, State, in_words};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::{Open, Process, Size};
 use crate::locus::backends::{Code, Lifetime};
@@ -50,6 +50,11 @@ pub(super) const TOO_MANY: Refusal = Refusal::new(
     Reason::new("program_sessions_limit"),
     "The program has as many sessions open as it may. Close one first.",
 );
+const HELD_BACK: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("program_held_back"),
+    "The program ended badly too often.",
+);
 const ALREADY_OPEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_already_open"),
@@ -65,6 +70,21 @@ const SESSION_OVER: Refusal = Refusal::new(
     Reason::new("session_ended"),
     "The session has ended.",
 );
+
+/// The refusal of whatever would start a program again that is held back for
+/// so long yet.
+fn held_back(faults: Faults, wait_ms: u64) -> Refusal {
+    let message = format!(
+        "The program ended badly {} times in a row. It can be started again in {}. Its terminal \
+         opens at any time.",
+        faults.count,
+        in_words(wait_ms),
+    );
+    Refusal {
+        message: message.into(),
+        ..HELD_BACK
+    }
+}
 
 /// The most sessions of one program that go on at once, as the service has
 /// it, and how many that are over are kept beside them.
@@ -102,6 +122,10 @@ pub(super) struct Wants {
     /// Who answers for it, and what of theirs it is started by.
     pub(super) person: PersonId,
     pub(super) standing: Option<StandingId>,
+    /// Whether it is for looking after the program: its terminal, where its
+    /// person finds out what is wrong with it, and its own updater. However
+    /// often the program ended badly, these are not held back.
+    pub(super) repairs: bool,
 }
 
 /// The refusal of whatever is asked of a session that ended so.
@@ -157,9 +181,18 @@ pub(super) fn settle(
 
 /// Owes the end of `id` to whoever waits for it. The last session of its
 /// program's version ends that, too: what the version was shown is forgotten
-/// with it.
+/// with it. An end that was the program's own fault is held against it,
+/// whichever version ran. At its terminal its person sees how it ended, and
+/// opens it again themselves or does not.
 fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
     let of = rows::session(rows, id)?.ok_or(rows::CORRUPT)?;
+    if let (Some(over), Some(program)) = (&of.reason, rows::program_of(rows, &of.server)?)
+        && of.way != Way::Terminal
+        && of.epoch == program.epoch
+    {
+        let faults = program.faults.after(over, of.opened_at, rows.now().0);
+        rows::has_faults(rows, &of.server, faults)?;
+    }
     let is_over = rows::version_over(rows, &of.server, of.epoch)?;
     let over = is_over.then_some(ProgramVersion {
         server: of.server,
@@ -266,23 +299,40 @@ impl Opus {
     /// service was asked for it and did not say: it is `opening` then, and
     /// whoever uses it asks again. One that could not be asked for, or that
     /// the service refused, has ended.
-    pub(super) async fn opens(&self, wants: Wants, enter: Enter) -> Result<Arc<Live>, Refusal> {
-        self.locus.backends()?;
-        if self.held.is_over() {
-            return Err(UNANSWERED);
-        }
+    ///
+    /// It is whoever's asks, from before anything of it is written down:
+    /// wherever they stop waiting for this, it is over.
+    pub(super) async fn opens(&self, wants: Wants, enter: Enter) -> Result<Holds, Refusal> {
         // Taken before anything is entered, so that no end of the right is
         // missed.
         let right = self.sanctum.watch_execution(wants.person, wants.standing);
+        let boot = self.greeted().await?;
         let store = self.sanctum.store();
         let id = RunId::mint(store.now().0, random()?);
-        let (held, opening) = (self.held.clone(), store.generation().get());
+        let (wanted, is_wanted) = Wanted::new(&self.held, id);
+        let (opus, opening) = (self.clone(), store.generation().get());
         let live = store.write(Lane::Normal, move |tx| {
             let owner = enter(tx)?;
             let rows = tx.athanor(&owner);
             written_down(&rows)?;
             let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
+            // What was let go of, and whose end nobody wrote down yet, does
+            // not count.
+            for live in opus.held.all() {
+                if live.server == program.server
+                    && let Some(ended) = live.over()
+                {
+                    settle(&opus.held, tx, &rows, live.id, ended)?;
+                }
+            }
+            let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
             has_room(&rows, &program, wants.way)?;
+            if let Some(wait) = program.faults.held_back_ms(tx.now().0)
+                && !wants.repairs
+            {
+                return Err(held_back(program.faults, wait));
+            }
+            let program = opus.lets_have(tx, &owner, program, &boot)?;
             let key = wants.key.unwrap_or_else(|| id.to_string());
             let new = Opens {
                 id,
@@ -313,10 +363,10 @@ impl Opus {
                 right,
             }));
             let begun = live.clone();
-            tx.after_commit(move || held.begins(begun));
+            tx.after_commit(move || opus.held.begins(begun, &is_wanted));
             Ok::<_, Refusal>(live)
         });
-        let live = live.await?;
+        let live = Holds::new(live.await?, wanted);
         match self.process(&live).await {
             Ok(_) => Ok(live),
             Err(why) if live.over().is_some() => Err(why),
@@ -348,6 +398,7 @@ impl Opus {
             };
             let opened = match self.holds_packs(live, &asked).await? {
                 Ok(packs) => {
+                    *lock(&live.packs) = packs;
                     // From here on it may run, whatever is heard of it.
                     *lock(&live.asked) = Some(asked.clone());
                     let open = Open {
@@ -438,8 +489,7 @@ impl Opus {
     /// goes on and they are let in.
     pub(super) fn as_session(&self, live: &Live) -> Enter {
         let (sanctum, person, run) = (self.sanctum.clone(), live.person, live.id);
-        let attempt = Generation::new(live.generation.load(std::sync::atomic::Ordering::Relaxed));
-        let attempt = attempt.unwrap_or(Generation::FIRST);
+        let attempt = live.generation();
         entering(move |tx| {
             sanctum.enter_execution(tx, person, Execution::Run { run, attempt }, None)
         })
@@ -480,7 +530,8 @@ impl Opus {
     }
 
     /// The session `id`, if whoever `enter`s its athanor's rows may do
-    /// something with it there now. `by` is the generation it is held at, for one who
+    /// something with it there now, and one that several use may still have
+    /// what it was shown. `by` is the generation it is held at, for one who
     /// holds it. `of` says which it has to be.
     pub(super) async fn admits(
         &self,
@@ -489,8 +540,13 @@ impl Opus {
         enter: Enter,
         of: impl Fn(&Program, &Session) -> bool + Send + 'static,
     ) -> Result<Arc<Live>, Refusal> {
+        let (opus, held) = (self.clone(), self.held.live(id));
         let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
-            stands(&tx.athanor(&enter(tx)?), id, by, of)?;
+            let owner = enter(tx)?;
+            let program = stands(&tx.athanor(&owner), id, by, of)?;
+            if let Some(live) = held.filter(|live| live.is_shared()) {
+                opus.may_still_have(tx, &owner, &program, &live)?;
+            }
             Ok::<_, Refusal>(tx.now().0)
         });
         let now = admitted.await?;
@@ -500,18 +556,24 @@ impl Opus {
     }
 
     /// Has whoever `enter`s its athanor's rows go on with `live`, which was
-    /// held at `by`. From then on nothing is done for whoever had it.
+    /// held at `by`. From then on nothing is done for whoever had it. It is
+    /// new work: a session that may not have what it was shown any more, or
+    /// whose person's vault has something newer, is gone on with by nobody.
     pub(super) async fn takes_over(
         &self,
         live: &Arc<Live>,
         by: Generation,
         enter: Enter,
     ) -> Result<Generation, Refusal> {
-        let taken = live.clone();
+        let (opus, taken) = (self.clone(), live.clone());
         let next = by.next().ok_or(SESSION_OVER)?;
         let taking = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&enter(tx)?);
-            stands(&rows, taken.id, Some(by), |_, _| true)?;
+            let owner = enter(tx)?;
+            let rows = tx.athanor(&owner);
+            let program = stands(&rows, taken.id, Some(by), |_, _| true)?;
+            if !opus.may_still_have(tx, &owner, &program, &taken)? {
+                return Err(over(Some(&Over::RENEWED)));
+            }
             rows::takes(&rows, taken.id, next)?;
             tx.after_commit(move || taken.is_held_by(next));
             Ok::<_, Refusal>(next)
@@ -520,14 +582,15 @@ impl Opus {
     }
 }
 
-/// Refuses the session `id` of `rows` to whoever holds it at `by`, where
-/// they may do nothing with it now. None is any of its person's.
+/// The program of the session `id` of `rows`. It is refused to whoever holds
+/// the session at `by`, where they may do nothing with it now. None is any of
+/// its person's.
 fn stands(
     rows: &AthanorTx<'_, '_>,
     id: RunId,
     by: Option<Generation>,
     of: impl Fn(&Program, &Session) -> bool,
-) -> Result<(), Refusal> {
+) -> Result<Program, Refusal> {
     let session = rows::session(rows, id)?.ok_or(NO_SESSION)?;
     let program = rows::program_of(rows, &session.server)?.ok_or(NO_SESSION)?;
     if !of(&program, &session) {
@@ -535,7 +598,7 @@ fn stands(
     }
     let by = by.unwrap_or(session.generation);
     match session.stands(&program).admits(by) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(program),
         Err(No::Older) => Err(SUPERSEDED),
         Err(No::Ended) => Err(over(session.reason.as_ref())),
     }

@@ -19,7 +19,7 @@ use super::rows::{self, Program, Session};
 use super::sessions::{PROGRAMS_CHANGED, settle, written_down};
 use super::{NO_PROGRAM, Programs};
 use crate::core::program::{Definition, check_name};
-use crate::core::session::{Over, State};
+use crate::core::session::{Faults, Over, State};
 use crate::locus::random;
 use crate::ops::program::{self, Made, SessionState};
 use crate::ops::{
@@ -102,6 +102,8 @@ impl Programs<'_> {
             revision: 1,
             epoch: 1,
             folder,
+            shown: None,
+            faults: Faults::default(),
         };
         let opus = self.opus.clone();
         let added = self.opus.sanctum.store().write(Lane::Normal, move |tx| {

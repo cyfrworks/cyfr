@@ -15,6 +15,11 @@ CREATE TABLE opus_programs (
     revision   INTEGER NOT NULL,
     epoch      INTEGER NOT NULL,
     folder_id  TEXT,
+    -- The revision of each credential that its version was shown, as JSON.
+    shown      TEXT,
+    -- How often in a row it ended by its own fault, and when it did last.
+    faults     INTEGER NOT NULL,
+    faulted_at INTEGER NOT NULL,
     call_key   TEXT,
     PRIMARY KEY (athanor_id, name),
     UNIQUE (athanor_id, server_id)

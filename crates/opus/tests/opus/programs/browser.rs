@@ -11,15 +11,14 @@ use opus::{
     Browser, BrowserAct, BrowserAsk, BrowserFailed, BrowserFile, BrowserHears, BrowserLeft,
     BrowserPage, BrowserPerson, BrowserSaid, BrowserTabBy, ProgramUser,
 };
+use prima::ThreadId;
 use prima::json::Members;
-use prima::{Generation, ThreadId, TurnId};
-use sanctum::TurnClaim;
 
 use super::*;
 
-const COMMAND: &str = "cyfr-browser";
+pub(super) const COMMAND: &str = "cyfr-browser";
 
-fn web() -> Value {
+pub(super) fn web() -> Value {
     json!({
         "program": "web", "way": "browser", "command": COMMAND,
         "folder": { "kept": { "megabytes": 64 } },
@@ -58,19 +57,37 @@ impl Home {
     }
 
     /// The step `fence` of the turn `n`.
-    fn step(&self, n: u8, fence: u64) -> ProgramUser {
-        let (turn, fence) = (TurnId::mint(1, [n; 10]), Generation::new(fence).unwrap());
-        self.turns.open(self.me, Execution::Turn { turn, fence });
-        let claim = TurnClaim::new(turn, fence, self.me, None);
+    pub(super) fn step(&self, n: u8, fence: u64) -> ProgramUser {
+        let claim = self.turns.begins((n, fence), self.me, None);
         self.opus.programs().of_turn(&claim).unwrap()
     }
 
-    async fn browses(&self, by: &ProgramUser) -> Result<(Browser, BrowserHears), Refusal> {
+    pub(super) async fn browses(
+        &self,
+        by: &ProgramUser,
+    ) -> Result<(Browser, BrowserHears), Refusal> {
         let person = BrowserPerson {
             language: Some("nl-BE".to_owned()),
             time_zone: Some("Europe/Brussels".to_owned()),
         };
         self.opus.programs().browser(by, "web", &person).await
+    }
+}
+
+impl Home {
+    /// Listens until the browser has said all that it had to by now, and
+    /// answers that.
+    async fn windows(&self, hears: &mut BrowserHears, process: &str) -> Vec<BrowserSaid> {
+        let mark = vec!["mark".to_owned()];
+        let windows = json!({ "t": "windows", "names": mark });
+        FakeBrowser::says(&self.backends, process, &[windows]);
+        let mut said = Vec::new();
+        loop {
+            match hears.next().await.expect("it is not over") {
+                BrowserSaid::Windows(names) if names == mark => return said,
+                other => said.push(other),
+            }
+        }
     }
 }
 
@@ -204,19 +221,72 @@ async fn its_person_sees_the_screen_and_types_there() {
             bytes
         })
     );
-    browser.seen(screen, 1).await.unwrap();
+    browser.seen(screen, 1).unwrap();
     for _ in 0..4 {
         browser.send(&by, screen, b"a".to_vec()).await.unwrap();
     }
     let no = browser.send(&by, screen, b"a".to_vec()).await.unwrap_err();
     assert_eq!(no.reason.as_str(), "browser_screen_busy");
     browser.resize(screen, 800, 600).await.unwrap();
+    browser.close_screen(screen).await.unwrap();
+    // What it is told is written as it is listened to.
+    home.windows(&mut hears, &process).await;
     assert_eq!(web.heard("screen").len(), 4);
     assert_eq!(web.heard("screensize")[0]["width"], 800);
-    browser.close_screen(screen).await.unwrap();
     let no = browser.send(&by, screen, b"a".to_vec()).await.unwrap_err();
     assert_eq!(no.reason.as_str(), "browser_not_waiting");
     assert_eq!(web.heard("screenend").len(), 1);
+}
+
+/// A turn that is stopped lets go of what it asks wherever that is. Its
+/// answer is told to nobody then, and the browser goes on. A person's typing
+/// that was let go of may be missing a piece, so the screen is over.
+#[tokio::test]
+async fn whoever_stops_asking_leaves_nothing_behind() {
+    let (home, web) = Home::browsing(|_| None).await;
+    let by = home.step(1, 1);
+    let (browser, mut hears) = home.browses(&by).await.unwrap();
+    let (process, _) = home.backends.running().remove(0);
+    for waits in 0.. {
+        let asks = browser.ask(&by, thread(1), page(10));
+        let asked = dropped::stops(asks, waits).await;
+        let said = home.windows(&mut hears, &process).await;
+        if let Some(asked) = asked {
+            // Its own answer, and none to whoever stopped before.
+            let [BrowserSaid::Answered { request, .. }] = &said[..] else {
+                panic!("{said:?}");
+            };
+            assert_eq!(Ok(*request), asked);
+            break;
+        }
+        assert!(said.is_empty(), "{waits}: {said:?}");
+    }
+    for waits in 0.. {
+        let size = BrowserAsk::Screen {
+            width: 900,
+            height: 700,
+        };
+        let screen = browser.ask(&by, thread(1), size).await.unwrap();
+        home.windows(&mut hears, &process).await;
+        let sends = browser.send(&by, screen, b"a".to_vec());
+        let is_sent = dropped::stops(sends, waits).await.is_some();
+        home.windows(&mut hears, &process).await;
+        // It is whole, or it is over.
+        let goes_on = browser.send(&by, screen, b"b".to_vec()).await.is_ok();
+        if is_sent {
+            assert!(goes_on);
+            break;
+        }
+    }
+    let mut next = BTreeMap::new();
+    for piece in web.heard("screen") {
+        let at = next.entry(piece["id"].to_string()).or_insert(0);
+        assert_eq!(
+            piece["seq"], *at,
+            "none is missed, or comes after one that is"
+        );
+        *at += 1;
+    }
 }
 
 /// It writes what it holds before it ends, and says its tabs a last time.
@@ -340,13 +410,13 @@ async fn an_answer_that_was_missed_is_asked_for_by_its_chunks() {
         _ => None,
     })
     .await;
+    home.backends.keeps(200_000);
     let by = home.step(1, 1);
     let (browser, mut hears) = home.browses(&by).await.unwrap();
     let request = browser.ask(&by, thread(1), reads()).await.unwrap();
     let (process, _) = home.backends.running().remove(0);
-    // The service keeps 8 MB of what is written.
-    let noise = vec![Does::Writes(vec![b'.'; 65_536]); 140];
-    home.backends.has(&process, noise);
+    home.backends
+        .has(&process, vec![Does::Writes(vec![b'.'; 300_000])]);
     assert_eq!(answer(&mut hears).await, (request, Ok(Members::default())));
     assert_eq!((web.heard("req").len(), web.heard("again").len()), (1, 1));
     assert_eq!(web.heard("which").len(), 1);

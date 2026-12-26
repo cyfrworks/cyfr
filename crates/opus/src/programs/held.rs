@@ -7,9 +7,10 @@
 //! outlives the opening, and nothing waits while it is locked.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
+use prima::digest::Digest;
 use prima::task::{Canceller, Token};
 use prima::teller::SessionOwner;
 use prima::{AthanorId, Generation, RunId};
@@ -17,7 +18,7 @@ use tokio::sync::{Notify, OnceCell};
 
 use super::brain::Rests;
 use super::output::{Tail, Written};
-use super::server::{Talk, Talks};
+use super::server::{Slot, Talks};
 use crate::core::session::Over;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::Way;
@@ -63,6 +64,11 @@ pub(crate) struct Live {
     pub(super) argv: Vec<String>,
     pub(super) size: Option<Size>,
     pub(super) asked: Mutex<Option<Asked>>,
+    /// The packs its process has, by the name of their set.
+    pub(super) packs: Mutex<Option<Digest>>,
+    /// Whether its person's vault has something newer than what its version
+    /// was shown.
+    pub(super) is_outdated: AtomicBool,
     /// What the service calls its process, once it said that it runs.
     pub(super) named: OnceCell<String>,
     /// Who holds it now.
@@ -117,6 +123,8 @@ impl Live {
             argv: new.argv,
             size: new.size,
             asked: Mutex::new(None),
+            packs: Mutex::new(None),
+            is_outdated: AtomicBool::new(false),
             named: OnceCell::new(),
             generation: AtomicU64::new(Generation::FIRST.get()),
             used_at: AtomicU64::new(new.now),
@@ -131,6 +139,12 @@ impl Live {
 
     pub(super) fn asked(&self) -> Option<Asked> {
         lock(&self.asked).clone()
+    }
+
+    /// Whether its one process is used by whoever comes, and not by one who
+    /// opened it for themselves.
+    pub(super) fn is_shared(&self) -> bool {
+        matches!(self.way, Way::Mcp | Way::Browser)
     }
 
     /// It is over, as `over` says. The first end that is found stands.
@@ -149,8 +163,52 @@ impl Live {
         self.used_at.fetch_max(now, Ordering::Relaxed);
     }
 
+    /// Who holds it now.
+    pub(super) fn generation(&self) -> Generation {
+        let generation = self.generation.load(Ordering::Relaxed);
+        Generation::new(generation).unwrap_or(Generation::FIRST)
+    }
+
     pub(super) fn is_held_by(&self, generation: Generation) {
         self.generation.store(generation.get(), Ordering::Relaxed);
+    }
+}
+
+/// Somebody who wants the session `id`. It is over once they let go of this,
+/// wherever that is: also while the session is still being written down, or
+/// its process started.
+pub(super) struct Wanted {
+    id: RunId,
+    held: Arc<Held>,
+    /// Gone as soon as nobody wants it.
+    by: Option<Arc<()>>,
+}
+
+/// What tells whoever begins the session whether anybody still wants it.
+pub(super) struct IsWanted(Weak<()>);
+
+impl Wanted {
+    pub(super) fn new(held: &Arc<Held>, id: RunId) -> (Self, IsWanted) {
+        let by = Arc::new(());
+        let is_wanted = IsWanted(Arc::downgrade(&by));
+        let wanted = Self {
+            id,
+            held: held.clone(),
+            by: Some(by),
+        };
+        (wanted, is_wanted)
+    }
+}
+
+impl Drop for Wanted {
+    fn drop(&mut self) {
+        // It is said before the session is looked for: one that begins
+        // meanwhile is found here, or finds that nobody wants it.
+        if self.by.take().is_some()
+            && let Some(live) = self.held.live(self.id)
+        {
+            self.held.lets_go_of(&live);
+        }
     }
 }
 
@@ -158,13 +216,18 @@ impl Live {
 /// do.
 pub(super) struct Holds {
     live: Arc<Live>,
-    held: Arc<Held>,
+    wanted: Wanted,
 }
 
 impl Holds {
-    pub(super) fn new(live: Arc<Live>, held: &Arc<Held>) -> Self {
-        let held = held.clone();
-        Self { live, held }
+    pub(super) fn new(live: Arc<Live>, wanted: Wanted) -> Self {
+        Self { live, wanted }
+    }
+
+    /// The session, which goes on by itself from here.
+    pub(super) fn goes_on(mut self) -> Arc<Live> {
+        self.wanted.by = None;
+        self.live.clone()
     }
 }
 
@@ -173,15 +236,6 @@ impl std::ops::Deref for Holds {
 
     fn deref(&self) -> &Arc<Live> {
         &self.live
-    }
-}
-
-impl Drop for Holds {
-    fn drop(&mut self) {
-        if self.live.over().is_none() {
-            self.live.finds(Over::CLOSED);
-            self.held.owes.notify_one();
-        }
     }
 }
 
@@ -194,6 +248,8 @@ struct Known {
     is_over: bool,
     owners: BTreeMap<String, Arc<Owner>>,
     live: BTreeMap<RunId, Arc<Live>>,
+    /// How often somebody came to the terminal of each program, or left it.
+    touched: BTreeMap<String, u64>,
     /// The athanors that were erased here and whose disks the service was
     /// not heard to have removed.
     erased: BTreeSet<AthanorId>,
@@ -220,6 +276,7 @@ impl Default for Held {
             is_over: false,
             owners: BTreeMap::new(),
             live: BTreeMap::new(),
+            touched: BTreeMap::new(),
             erased: BTreeSet::new(),
             // What an earlier opening left is looked over once.
             sweeps: true,
@@ -319,8 +376,42 @@ impl Held {
         owners.map(|it| (it.clone(), goes_on(it))).collect()
     }
 
-    pub(super) fn begins(&self, live: Arc<Live>) {
-        self.known().live.insert(live.id, live);
+    /// The session `live` was written down. One that nobody wants any more is
+    /// over.
+    pub(super) fn begins(&self, live: Arc<Live>, is_wanted: &IsWanted) {
+        if live.way == Way::Terminal {
+            self.is_touched(&live.server);
+        }
+        self.known().live.insert(live.id, live.clone());
+        if is_wanted.0.strong_count() == 0 {
+            self.lets_go_of(&live);
+        }
+    }
+
+    /// Nobody wants `live` any more: it is over, unless it was before, and
+    /// its end is owed to its rows and to the service.
+    fn lets_go_of(&self, live: &Live) {
+        if live.over().is_none() {
+            live.finds(Over::CLOSED);
+            self.owes.notify_one();
+        }
+    }
+
+    /// Somebody was, or is, at the terminal of the program `server`: whatever
+    /// it keeps may be another since, whom it is signed in as among it.
+    fn is_touched(&self, server: &str) {
+        *self.known().touched.entry(server.to_owned()).or_default() += 1;
+    }
+
+    /// How often somebody came to the terminal of the program `server` or left
+    /// it. None while somebody is there.
+    pub(super) fn touches(&self, server: &str) -> Option<u64> {
+        let known = self.known();
+        let is_there = |live: &Arc<Live>| {
+            live.server == server && live.way == Way::Terminal && live.over().is_none()
+        };
+        let touched = known.touched.get(server).copied().unwrap_or_default();
+        (!known.live.values().any(is_there)).then_some(touched)
     }
 
     pub(crate) fn live(&self, id: RunId) -> Option<Arc<Live>> {
@@ -344,15 +435,22 @@ impl Held {
     pub(super) fn ended(&self, id: RunId, over: Over) {
         let live = self.known().live.remove(&id);
         if let Some(live) = live {
+            if live.way == Way::Terminal {
+                self.is_touched(&live.server);
+            }
             live.finds(over);
         }
-        self.talks.ends(id);
         self.owes.notify_one();
     }
 
-    /// The process of the program `server` as a server of tools.
-    pub(super) fn talk(&self, server: &str) -> Arc<OnceCell<Arc<Talk>>> {
+    /// The place of the program `server`'s process as a server of tools.
+    pub(super) fn talk(&self, server: &str) -> Arc<Slot> {
         self.talks.of(server)
+    }
+
+    /// Gives up the starts of servers of tools that nobody carried on.
+    pub(super) fn gives_up_starts(&self) {
+        self.talks.tends();
     }
 
     /// A program keeps a folder no more.
@@ -383,5 +481,60 @@ impl Held {
 
     pub(super) fn is_removed(&self, athanor: AthanorId) {
         self.known().erased.remove(&athanor);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::PersonId;
+
+    use super::*;
+
+    fn live(id: RunId) -> Arc<Live> {
+        Arc::new(Live::new(New {
+            id,
+            athanor: AthanorId::mint(1, [1; 10]),
+            person: PersonId::mint(1, [1; 10]),
+            server: "prg_1".to_owned(),
+            epoch: 1,
+            way: Way::Brain,
+            is_shown: false,
+            loads_packs: false,
+            folder: None,
+            process_key: "one".to_owned(),
+            argv: Vec::new(),
+            size: None,
+            now: 1,
+            right: Token::default(),
+        }))
+    }
+
+    /// The writer may be done with a session before or after whoever asked
+    /// for it lets go. Either way it is over, and whose end stands is owed.
+    #[tokio::test]
+    async fn a_session_that_is_let_go_of_is_over_however_it_crosses_its_beginning() {
+        let held = Arc::new(Held::default());
+        for (nth, is_late) in [(1, false), (2, true)] {
+            let id = RunId::mint(1, [nth; 10]);
+            let (wanted, is_wanted) = Wanted::new(&held, id);
+            let live = live(id);
+            if is_late {
+                drop(wanted);
+                held.begins(live.clone(), &is_wanted);
+            } else {
+                held.begins(live.clone(), &is_wanted);
+                assert_eq!(live.over(), None);
+                drop(wanted);
+            }
+            assert_eq!(live.over(), Some(&Over::CLOSED), "late: {is_late}");
+            held.owes.notified().await;
+        }
+        // One that goes on by itself is let go of by nobody.
+        let id = RunId::mint(1, [3; 10]);
+        let (wanted, is_wanted) = Wanted::new(&held, id);
+        let live = live(id);
+        held.begins(live.clone(), &is_wanted);
+        drop(Holds::new(live.clone(), wanted).goes_on());
+        assert_eq!(live.over(), None);
     }
 }

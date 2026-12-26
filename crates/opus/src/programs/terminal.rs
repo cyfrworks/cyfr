@@ -87,9 +87,10 @@ impl Programs<'_> {
                     call_key: op.key().map(|key| key.key().to_owned()),
                     person: op.person(),
                     standing: op.standing(),
+                    repairs: true,
                 };
                 let live = self.opus.opens(wants, enter).await?;
-                Ok(Acted::Opened(live.id))
+                Ok(Acted::Opened(live.goes_on().id))
             }
             program::Act::Write(write) => {
                 let bytes = b64::decode(&write.base64).ok_or(NOT_TYPED)?;

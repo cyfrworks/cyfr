@@ -17,7 +17,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::answers::Told;
-use super::buffer::{Output, TooLong};
+use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::{Does, Heard, Plays, Start};
 use crate::locus::backends::answer::{
     Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer, HomeState,
@@ -336,6 +336,8 @@ pub(super) struct State {
     /// What was heard whole and is not answered yet.
     pub(super) under_way: Vec<Operation>,
     pub(super) is_down: bool,
+    /// The most bytes it keeps of what a process wrote.
+    pub(super) keeps: usize,
     pub(super) asked: Asked,
 }
 
@@ -391,6 +393,7 @@ impl State {
             loses: Vec::new(),
             under_way: Vec::new(),
             is_down: false,
+            keeps: MAX_BUFFER_BYTES,
             asked: Asked::default(),
         }
     }
@@ -836,7 +839,7 @@ impl State {
         let backoff = self.backoff(of, &gate);
         let start = self.start_of(of, open, &program);
         self.minted += 1;
-        let output = Output::new(process.mode, self.secrets_of(&of.owner));
+        let output = Output::new(process.mode, self.secrets_of(&of.owner), self.keeps);
         self.running.push(Running {
             session: format!("ss_{:032x}", self.minted),
             stage: if backoff > now {

@@ -13,8 +13,7 @@ use opus::testkit::locus::backends::client::{Controller, Undone};
 use opus::testkit::locus::backends::{Code, Operation, client_of};
 use opus::testkit::programs::brain::FakeBrain;
 use opus::{BrainBlock, BrainPost, BrainSaid, BrainSession, BrainStart, SESSION_ENDED};
-use prima::{Generation, StandingId, ThreadId, TurnId};
-use sanctum::TurnClaim;
+use prima::ThreadId;
 
 use super::*;
 use crate::ending::Folder;
@@ -86,12 +85,8 @@ impl Home {
         );
         let set = read(set.await.unwrap().get());
         let standing = StandingId::parse(set["set"]["schedule"].as_str().unwrap()).unwrap();
-        let (turn, fence) = (TurnId::mint(1, [9; 10]), Generation::FIRST);
-        self.turns.open(self.me, Execution::Turn { turn, fence });
-        (
-            standing,
-            TurnClaim::new(turn, fence, self.me, Some(standing)),
-        )
+        let turn = self.turns.begins((9, 1), self.me, Some(standing));
+        (standing, turn)
     }
 
     /// Suspends `standing`, as its person does.
@@ -204,11 +199,7 @@ async fn an_older_generation_of_a_session_writes_nothing() {
         instructions: None,
         tools: Vec::new(),
     };
-    let turn = |n: u8| {
-        let (turn, fence) = (TurnId::mint(1, [n; 10]), Generation::FIRST);
-        home.turns.open(home.me, Execution::Turn { turn, fence });
-        TurnClaim::new(turn, fence, home.me, None)
-    };
+    let turn = |n: u8| home.turns.begins((n, 1), home.me, None);
     let programs = home.opus.programs();
     let mut brain = programs.brain(&turn(1), start(false)).await.unwrap();
     let id = home.lists().await[0]["sessions"][0]["session"].clone();

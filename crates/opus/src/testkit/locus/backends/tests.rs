@@ -17,7 +17,7 @@ use prima::testkit::{cases, integer, text, vectors};
 use serde_json::Value as Json;
 use tokio::task::JoinHandle;
 
-use super::buffer::{Output, TooLong};
+use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::service::{Admitted, Exit, control_header, environment, invoke_header, secrets};
 use super::*;
 use crate::locus::backends::Route;
@@ -151,7 +151,11 @@ fn bytes(written: &Json) -> Vec<u8> {
 
 fn output(case: &Json, mode: Mode) -> Output {
     let secrets = case["secrets"].as_array().unwrap().iter();
-    Output::new(mode, secrets.map(|it| text(it).to_owned()).collect())
+    Output::new(
+        mode,
+        secrets.map(|it| text(it).to_owned()).collect(),
+        MAX_BUFFER_BYTES,
+    )
 }
 
 fn entries(taken: &[answer::Entry<Vec<u8>>], said: &Json, of: &str) {
