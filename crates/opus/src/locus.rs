@@ -5,6 +5,7 @@
 //! asks of its worker service, and how its runners' calls are read and
 //! answered.
 
+pub(crate) mod authority;
 #[cfg_attr(
     not(feature = "testkit"),
     expect(dead_code, reason = "no program's process is run in this release")
@@ -18,6 +19,7 @@ pub(crate) mod brain;
 )]
 pub(crate) mod browser;
 pub(crate) mod builds;
+pub(crate) mod calls;
 pub(crate) mod host;
 pub(crate) mod http;
 #[cfg_attr(

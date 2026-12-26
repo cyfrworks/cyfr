@@ -36,12 +36,14 @@ pub(crate) struct Line {
 /// What a call under a number is answered before anything is decided anew.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Standing {
-    /// Nothing was decided of it, or its card was settled: ask.
+    /// Nothing was decided of it, or its person allowed it: ask.
     Decide,
     /// Its card still waits.
     Waiting,
     /// It was allowed, and holds this pin if it is a pinned request's.
     Allowed(Option<Pin>),
+    /// Its person said no, or the Gate did. What they allow later is not
+    /// this number's.
     Denied,
     Spent,
     /// The number is another call's.
@@ -58,10 +60,10 @@ pub(crate) fn standing(line: Option<&Line>, digest: Digest) -> Standing {
     }
     match &line.state {
         Asked::Open(_) => Standing::Waiting,
-        Asked::Answered { .. } => Standing::Decide,
+        Asked::Answered { allowed: true } => Standing::Decide,
         Asked::Allowed(pin) => Standing::Allowed(pin.clone()),
         Asked::Spent => Standing::Spent,
-        Asked::Denied => Standing::Denied,
+        Asked::Answered { allowed: false } | Asked::Denied => Standing::Denied,
     }
 }
 
@@ -78,9 +80,9 @@ mod tests {
         let open = line(Asked::Open(card));
         assert_eq!(standing(Some(&open), digest), Standing::Waiting);
         assert_eq!(standing(Some(&open), other), Standing::Mismatch);
-        for allowed in [true, false] {
+        for (allowed, stands) in [(true, Standing::Decide), (false, Standing::Denied)] {
             let answered = line(Asked::Answered { allowed });
-            assert_eq!(standing(Some(&answered), digest), Standing::Decide);
+            assert_eq!(standing(Some(&answered), digest), stands);
         }
         let allowed = line(Asked::Allowed(None));
         assert_eq!(standing(Some(&allowed), digest), Standing::Allowed(None));

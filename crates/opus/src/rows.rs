@@ -25,16 +25,17 @@ use prima::{
 };
 
 use crate::core::budget::{self, Kind, Taken};
+use crate::core::question::{self, Window};
 use crate::core::run::{Attempt, Node};
 use crate::core::{Asked, Line, Url};
 use crate::runs::{EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
-    ATTEMPT, BY_KEY, CLAIM, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, HELD, HOLDS, HOLDS_CREDENTIAL,
-    LAPSED, LAST_EVENT, LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED,
-    OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD,
-    SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN,
-    WAITING_AT, WRITTEN,
+    ATTEMPT, BY_KEY, CALLED, CLAIM, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, GIVE_OUT, HELD, HOLDS,
+    HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_LINE, LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER,
+    ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS,
+    SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF,
+    TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -167,10 +168,39 @@ pub(crate) struct Live {
     /// time, in Unix milliseconds.
     claim_until: u64,
     lease_until: u64,
+    /// When its runner stops it, by the machine's clock. None until it is
+    /// given out.
+    pub(crate) deadline: Option<u64>,
     pub(crate) ended: bool,
-    /// The outcome its runner closed it with, and whether that close was
-    /// answered as one too large.
-    pub(crate) closed: Option<(Digest, bool)>,
+    /// The outcome its runner closed it with, and what that close was
+    /// answered.
+    pub(crate) closed: Option<(Digest, CloseAnswer)>,
+}
+
+/// What a close was answered, for the same close asked again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseAnswer {
+    /// What its runner posted.
+    Posted,
+    /// That it was more than it may return.
+    TooLarge,
+    /// That what it returned could not be masked.
+    Unmasked,
+    /// What its runner posted, masked. Nothing here has that any more.
+    Masked,
+}
+
+impl CloseAnswer {
+    const ALL: [Self; 4] = [Self::Posted, Self::TooLarge, Self::Unmasked, Self::Masked];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Posted => "posted",
+            Self::TooLarge => "too_large",
+            Self::Unmasked => "unmasked",
+            Self::Masked => "masked",
+        }
+    }
 }
 
 impl Live {
@@ -192,7 +222,10 @@ impl Record for Live {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let digest = optional(row, "closed_digest")?;
         let digest = digest.map(|digest| Digest::parse(&digest).map_err(|_| CORRUPT));
-        let too_large = optional(row, "closed_answer")?.as_deref() == Some("too_large");
+        let answer = optional(row, "closed_answer")?;
+        let answer = CloseAnswer::ALL
+            .into_iter()
+            .find(|it| Some(it.name()) == answer.as_deref());
         Ok(Self {
             athanor: id(row.text("athanor_id")?, |text| AthanorId::parse(text).ok())?,
             person: id(row.text("person_id")?, |text| PersonId::parse(text).ok())?,
@@ -202,8 +235,9 @@ impl Record for Live {
             runner: optional(row, "runner")?,
             claim_until: natural(row, "claim_until")?,
             lease_until: natural(row, "lease_until")?,
+            deadline: number(row, "deadline")?,
             ended: optional(row, "ended")?.is_some(),
-            closed: digest.transpose()?.map(|digest| (digest, too_large)),
+            closed: digest.transpose()?.zip(answer),
         })
     }
 }
@@ -242,6 +276,16 @@ impl Record for UncertainPost {
 pub(crate) fn live(home: &impl HomeRows, run: RunId) -> Result<Option<Live>, StoreError> {
     let run = run.to_string();
     home.one(LIVE, [("run_id", Value::Text(&run))])
+}
+
+/// The attempt is given out, to be stopped at `deadline`.
+pub(crate) fn give_out(home: &impl HomeRows, run: RunId, deadline: u64) -> Result<(), StoreError> {
+    let run = run.to_string();
+    let given = [
+        ("deadline", stored(deadline)),
+        ("run_id", Value::Text(&run)),
+    ];
+    home.run(GIVE_OUT, given).map(drop)
 }
 
 /// The attempt is `runner`'s from now, for as long as it renews.
@@ -351,13 +395,12 @@ pub(crate) fn close(
     home: &impl HomeRows,
     run: RunId,
     outcome: Digest,
-    too_large: bool,
+    answer: CloseAnswer,
 ) -> Result<(), StoreError> {
     let (run, outcome) = (run.to_string(), outcome.to_string());
-    let answer = if too_large { "too_large" } else { "posted" };
     let closed = [
         ("closed_digest", Value::Text(&outcome)),
-        ("closed_answer", Value::Text(answer)),
+        ("closed_answer", Value::Text(answer.name())),
         ("run_id", Value::Text(&run)),
     ];
     home.run(CLOSE_LIVE, closed).map(drop)
@@ -458,6 +501,9 @@ pub(crate) struct Run {
     /// The run its whole tree is counted against.
     pub(crate) root: RunId,
     pub(crate) depth: u32,
+    /// The credential its requests were said to use, by its person's name
+    /// for it.
+    pub(crate) connection: Option<String>,
     /// Every scope whose rows it was shown.
     pub(crate) read_scopes: ScopeSet,
     pub(crate) started_at: u64,
@@ -509,6 +555,7 @@ impl Record for Run {
             parent: parent.as_deref().map(run).transpose()?,
             root: run(row.text("root_id")?)?,
             depth: u32::try_from(natural(row, "depth")?).map_err(|_| CORRUPT)?,
+            connection: optional(row, "connection")?,
             read_scopes: read_scopes(row.text("read_scopes")?)?,
             started_at: natural(row, "started_at")?,
             ended_at: number(row, "ended_at")?,
@@ -614,6 +661,9 @@ pub(crate) struct Admits<'a> {
     /// The run that asks for it, its root and how deep this one is.
     pub(crate) under: Option<(RunId, RunId, u32)>,
     pub(crate) key: Option<String>,
+    /// All that a run asked for under `key`, and the credential it named,
+    /// for one a run asks for.
+    pub(crate) called: Option<(Digest, Option<&'a str>)>,
     pub(crate) read_scopes: &'a ScopeSet,
     /// The opening that gives its attempt out, and until when a runner may
     /// claim it.
@@ -635,6 +685,9 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         None => (None, run.clone(), 0),
     };
     let scopes = write_scopes(new.read_scopes)?;
+    let (digest, connection) = new.called.unzip();
+    let digest = digest.map(|digest| digest.to_string());
+    let connection = connection.flatten().map_or(Value::Null, Value::Text);
     let first = stored(Generation::FIRST.get());
     let row = [
         ("run_id", Value::Text(&run)),
@@ -647,6 +700,8 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("root_id", Value::Text(&root)),
         ("depth", stored(u64::from(depth))),
         ("call_key", text(&new.key)),
+        ("call_digest", text(&digest)),
+        ("connection", connection),
         ("read_scopes", Value::Text(&scopes)),
         ("started_at", stored(rows.now().0)),
         ("ended", Value::Null),
@@ -673,6 +728,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("runner", Value::Null),
         ("claim_until", stored(new.claim_until)),
         ("lease_until", Value::Integer(0)),
+        ("deadline", Value::Null),
         ("settling", Value::Integer(0)),
         ("ended", Value::Null),
         ("refusal", Value::Null),
@@ -783,6 +839,33 @@ pub(crate) fn reads(
 pub(crate) fn by_key(rows: &impl ScopedRead, key: &str) -> Result<Option<RunId>, StoreError> {
     let found: Option<Named> = rows.one(BY_KEY, [("call_key", Value::Text(key))])?;
     Ok(found.map(|run| run.0))
+}
+
+/// What was asked for under a key by a run: what became of it, and what it
+/// was.
+pub(crate) struct Called {
+    pub(crate) run: RunId,
+    pub(crate) digest: Digest,
+    pub(crate) connection: Option<String>,
+    pub(crate) ended: bool,
+}
+
+impl Record for Called {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let Named(run) = Named::read(row)?;
+        let digest = optional(row, "call_digest")?.ok_or(CORRUPT)?;
+        Ok(Self {
+            run,
+            digest: Digest::parse(&digest).map_err(|_| CORRUPT)?,
+            connection: optional(row, "connection")?,
+            ended: optional(row, "ended")?.is_some(),
+        })
+    }
+}
+
+/// The run that a run of this athanor asked for under `key`.
+pub(crate) fn called(rows: &impl ScopedRead, key: &str) -> Result<Option<Called>, StoreError> {
+    rows.one(CALLED, [("call_key", Value::Text(key))])
 }
 
 /// Whether `run` is one of this athanor's and its attempt of `generation`
@@ -944,6 +1027,34 @@ pub(crate) fn spend(
     Ok(room)
 }
 
+/// `holder` holds one of `kind` fewer of the tree under `root`. What it
+/// spent stays spent.
+pub(crate) fn give_back(
+    rows: &impl ScopedTx,
+    root: RunId,
+    kind: Kind,
+    holder: &str,
+) -> Result<(), StoreError> {
+    let root = root.to_string();
+    let of = [
+        ("root_id", Value::Text(&root)),
+        ("kind", Value::Text(kind.name())),
+        ("held_by", Value::Text(holder)),
+    ];
+    let Some(had) = rows.one::<_, Taken>(HELD, of)? else {
+        return Ok(());
+    };
+    let [root, kind, holder] = of;
+    let now = [
+        ("held", stored(had.held.saturating_sub(1))),
+        ("spent", stored(had.spent)),
+        root,
+        kind,
+        holder,
+    ];
+    rows.run(SET_HOLD, now).map(drop)
+}
+
 /// `holder` holds nothing more of the tree under `root`. What it spent stays
 /// spent.
 pub(crate) fn let_go(rows: &impl ScopedTx, root: RunId, holder: &str) -> Result<(), StoreError> {
@@ -975,7 +1086,7 @@ impl Record for LineRow {
 
 struct PinRow {
     ask_no: u64,
-    url: String,
+    origin: String,
     address: String,
     expires_at: u64,
 }
@@ -984,21 +1095,21 @@ impl Record for PinRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             ask_no: natural(row, "ask_no")?,
-            url: row.text("url")?.to_owned(),
+            origin: row.text("origin")?.to_owned(),
             address: row.text("address")?.to_owned(),
             expires_at: natural(row, "expires_at")?,
         })
     }
 }
 
-/// The pin `id` of `run`, and where it goes.
+/// The pin `id` of `run`, and the origin it goes to.
 fn pin(rows: &impl ScopedRead, run: RunId, id: &str) -> Result<Option<(Pin, Url)>, StoreError> {
     let run = run.to_string();
     let named = [("run_id", Value::Text(&run)), ("pin_id", Value::Text(id))];
     let Some(row) = rows.one::<_, PinRow>(PIN, named)? else {
         return Ok(None);
     };
-    let url = Url::parse(&row.url).ok_or(CORRUPT)?;
+    let url = Url::parse(&row.origin).ok_or(CORRUPT)?;
     let pin = Pin {
         id: id.to_owned(),
         ask_no: row.ask_no,
@@ -1010,7 +1121,7 @@ fn pin(rows: &impl ScopedRead, run: RunId, id: &str) -> Result<Option<(Pin, Url)
     Ok(Some((pin, url)))
 }
 
-/// Where the pin `id` of `run` goes.
+/// The origin the pin `id` of `run` goes to.
 pub(crate) fn pinned(
     rows: &impl ScopedRead,
     run: RunId,
@@ -1093,27 +1204,39 @@ pub(crate) fn decide(
     rows.run(SET_LINE, now).map(drop)
 }
 
-/// Writes down a pin `run` is given, and where it goes.
+/// Writes down a pin `run` is given, and the origin of `url`, where it goes.
 pub(crate) fn pin_to(
     rows: &impl ScopedTx,
     run: RunId,
     pin: &Pin,
     url: &Url,
 ) -> Result<(), StoreError> {
-    let (run, url, address) = (run.to_string(), url.form(), pin.address.to_string());
+    let (run, origin, address) = (run.to_string(), url.origin(), pin.address.to_string());
     let given = [
         ("run_id", Value::Text(&run)),
         ("pin_id", Value::Text(&pin.id)),
         ("ask_no", stored(pin.ask_no)),
-        ("url", Value::Text(&url)),
+        ("origin", Value::Text(&origin)),
         ("address", Value::Text(&address)),
         ("expires_at", stored(pin.expires_at)),
     ];
     rows.run(ADD_PIN, given).map(drop)
 }
 
+/// The least number of the calls the home itself numbers: past every one a
+/// runner can name.
+const OWN_LINES: u64 = json::MAX_SAFE_INTEGER + 1;
+
+/// A number for a call of `run` that no runner made.
+pub(crate) fn own_line(rows: &impl ScopedRead, run: RunId) -> Result<u64, StoreError> {
+    let run = run.to_string();
+    let last = [("run_id", Value::Text(&run)), ("first", stored(OWN_LINES))];
+    let last: Option<Count> = rows.one(LAST_LINE, last)?;
+    Ok(last.map_or(0, |last| last.0).max(OWN_LINES - 1) + 1)
+}
+
 /// Every call of this athanor that waits at `card` is answered so. Says whose
-/// they were.
+/// they were, of those that go on.
 pub(crate) fn settle(
     rows: &impl ScopedTx,
     card: CardId,
@@ -1231,11 +1354,6 @@ pub(crate) fn events(
     rows.many(EVENTS, next)
 }
 
-struct Window {
-    began: u64,
-    taken: u64,
-}
-
 impl Record for Window {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
@@ -1243,6 +1361,32 @@ impl Record for Window {
             taken: natural(row, "taken")?,
         })
     }
+}
+
+/// The window `bucket` of `run` is counted in, if one was opened.
+fn window(rows: &impl ScopedRead, run: &str, bucket: &str) -> Result<Option<Window>, StoreError> {
+    let named = [
+        ("run_id", Value::Text(run)),
+        ("bucket", Value::Text(bucket)),
+    ];
+    rows.one(RATE, named)
+}
+
+/// Writes `next` where `bucket` of `run` is counted, in the place of `was`.
+fn counts(
+    rows: &impl ScopedTx,
+    (run, bucket): (&str, &str),
+    was: Option<Window>,
+    next: Window,
+) -> Result<(), StoreError> {
+    let counted = [
+        ("run_id", Value::Text(run)),
+        ("bucket", Value::Text(bucket)),
+        ("began", stored(next.began)),
+        ("taken", stored(next.taken)),
+    ];
+    let change = if was.is_some() { SET_RATE } else { ADD_RATE };
+    rows.run(change, counted).map(drop)
 }
 
 /// One use of `bucket` of the run's rate, in the window `limits` names.
@@ -1254,36 +1398,35 @@ pub(crate) fn take(
     limits: &Limits,
     now: u64,
 ) -> Result<bool, StoreError> {
-    let window = parse_duration(&limits.rate_window);
-    let window = window
+    let length = parse_duration(&limits.rate_window);
+    let length = length
         .and_then(|ms| u64::try_from(ms).ok())
         .unwrap_or(60_000);
     let run = run.to_string();
-    let named = [
-        ("run_id", Value::Text(&run)),
-        ("bucket", Value::Text(bucket)),
-    ];
-    let Some(open) = rows.one::<_, Window>(RATE, named)? else {
-        let first = [
-            ("run_id", Value::Text(&run)),
-            ("bucket", Value::Text(bucket)),
-            ("began", stored(now)),
-            ("taken", Value::Integer(1)),
-        ];
-        rows.run(ADD_RATE, first)?;
-        return Ok(limits.rate_requests >= 1);
+    let was = window(rows, &run, bucket)?;
+    let open = was.filter(|open| now.saturating_sub(open.began) < length);
+    let next = Window {
+        began: open.map_or(now, |open| open.began),
+        taken: open.map_or(0, |open| open.taken).saturating_add(1),
     };
-    let (began, taken) = if now.saturating_sub(open.began) >= window {
-        (now, 1)
-    } else {
-        (open.began, open.taken.saturating_add(1))
-    };
-    let counted = [
-        ("began", stored(began)),
-        ("taken", stored(taken)),
-        ("run_id", Value::Text(&run)),
-        ("bucket", Value::Text(bucket)),
-    ];
-    rows.run(SET_RATE, counted)?;
-    Ok(taken <= limits.rate_requests)
+    counts(rows, (&run, bucket), was, next)?;
+    Ok(next.taken <= limits.rate_requests)
+}
+
+/// Where the asks of a tree are counted, beside the rates of its root.
+const ASKS: &str = "asks";
+
+/// One more ask of the tree under `root`, or for how many milliseconds it may
+/// make none.
+pub(crate) fn paced(
+    rows: &impl ScopedTx,
+    root: RunId,
+    now: u64,
+) -> Result<Result<(), u64>, StoreError> {
+    let root = root.to_string();
+    let was = window(rows, &root, ASKS)?;
+    Ok(match question::paced(was, now) {
+        Ok(next) => Ok(counts(rows, (&root, ASKS), was, next)?),
+        Err(wait) => Err(wait),
+    })
 }

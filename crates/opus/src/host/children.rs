@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The runs a run starts. Each is a run of its own under the one that asked:
+//! its person's and its standing's as that one is, held to its own manifest
+//! and answered for by its own lines, and counted against the root of the
+//! tree it is of.
+//!
+//! It runs beside the one that asked, on the same runner, which never claims
+//! it: it is that runner's from the transaction that admits it. The key the
+//! runner gave the call names it, so that a call whose answer was lost is
+//! answered the same child.
+
+use arca::{AthanorTx, ScopedRead, ScopedTx, StoreError, WriteTx};
+use compendium::Runnable;
+use prima::digest::Digest;
+use prima::json::{self, Members, Value, object};
+use prima::locus::worker::seal_attempt_keys;
+use prima::{Class, EntryRef, Generation, Reason, Refusal, RunId};
+
+use super::{Halt, LOST, Live, Of, Step, answered, deliverable, denied, unread};
+use crate::core::budget::{DEPTH, Kind};
+use crate::core::run::{Attempt, Closed};
+use crate::locus::calls::{Child, read_admit_child, read_release_child};
+use crate::locus::host::Answer;
+use crate::locus::{now_ms, random};
+use crate::runs::{
+    CLAIM_MS, Ending, Given, LEASE_MS, RUN_EVENTS, RUN_STARTED, RunEnd, UNASSIGNABLE,
+    UNDELIVERABLE, call_document, settle, timeout_ms, undecided,
+};
+use crate::{Opus, rows};
+
+/// The most bytes of a function's canonical name.
+const MAX_FUNCTION_BYTES: usize = 512;
+
+const GIVEN_BACK: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("child_given_back"),
+    "What was to run this could not start it.",
+);
+
+/// What a guest that holds a credential is told of a child or a tool.
+pub(super) fn holds_one() -> Answer {
+    let message = "A run that was shown a credential starts no other run and calls no tool.";
+    Answer::guest("credential_holder", message)
+}
+
+fn invalid<T>(message: &str) -> Step<T> {
+    answered(Answer::guest("invalid_request", message))
+}
+
+/// All that `child` asks for beside its key and its connection.
+fn digest(child: &Child) -> Digest {
+    let all = object([
+        ("args", child.args.clone()),
+        ("function", child.function.as_str().into()),
+        (
+            "need",
+            child.need.as_deref().map_or(Value::Null, Value::from),
+        ),
+        ("reference", child.reference.as_str().into()),
+    ]);
+    Digest::of(json::write(&all).as_bytes())
+}
+
+/// The key a run's own attempt gave a child, as the child's row holds it: no
+/// other run's, and no person's, is the same.
+fn keyed(of: &Of, key: &str) -> String {
+    format!("{}.{}/{key}", of.run, of.fence.get())
+}
+
+/// The entries from the root of `run`'s tree down to its own.
+fn chain(rows: &AthanorTx<'_, '_>, run: &rows::Run) -> Result<Vec<String>, StoreError> {
+    let mut chain = vec![run.entry.unversioned().to_string()];
+    let mut above = run.parent;
+    while let Some(parent) = above {
+        // A tree is no deeper than a run may be under its root.
+        let Some(run) = rows::run(rows, parent)? else {
+            break;
+        };
+        chain.push(run.entry.unversioned().to_string());
+        above = run.parent;
+    }
+    chain.reverse();
+    Ok(chain)
+}
+
+impl Opus {
+    /// Admits a reagent the calling run's manifest names, and hands it to
+    /// the calling runner.
+    pub(super) async fn admit_child(&self, of: Of, args: &Members) -> Answer {
+        let Some(child) = read_admit_child(args) else {
+            return unread();
+        };
+        let opus = self.clone();
+        self.answered(move |tx| {
+            let live = of.live(tx, false)?;
+            let key = keyed(&of, &child.key);
+            match rows::called(&live.rows, &key)? {
+                Some(known) => opus.known(&of, &live, &child, known),
+                None => opus.new_child(tx, &of, &live, &child, key),
+            }
+        })
+        .await
+    }
+
+    /// The child that was admitted under the key `child` has, handed over
+    /// again: this very one, whatever became of what it was admitted by.
+    fn known(
+        &self,
+        of: &Of,
+        live: &Live<'_, '_>,
+        child: &Child,
+        known: rows::Called,
+    ) -> Step<Answer> {
+        if known.connection != child.connection {
+            return invalid("Invalid child_key: its child was admitted with another connection");
+        }
+        if known.digest != digest(child) {
+            return invalid("Invalid child_key: its child was admitted with another call");
+        }
+        if known.ended {
+            return answered(Answer::refused(LOST));
+        }
+        let run = rows::run(&live.rows, known.run)?.ok_or(rows::CORRUPT)?;
+        let entries = of.compendium.entries();
+        let runnable = entries.runnable(&live.rows, &run.entry)?;
+        let deadline = rows::live(&live.home, known.run)?.and_then(|it| it.deadline);
+        let deadline = deadline.ok_or(rows::CORRUPT)?;
+        self.handed_over(of, live, &run, &runnable, child, deadline)
+    }
+
+    fn new_child<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        of: &Of,
+        live: &Live<'_, 'x>,
+        child: &Child,
+        key: String,
+    ) -> Step<Answer> {
+        if live.holder {
+            return answered(holds_one());
+        }
+        let named = EntryRef::parse(&child.reference);
+        let Some(entry) = named.ok().filter(|entry| entry.version().is_some()) else {
+            return invalid("The child is named as its dependency is: r:publisher.name:version.");
+        };
+        let function = &child.function;
+        let called = (1..=MAX_FUNCTION_BYTES).contains(&function.len())
+            && function.contains('#')
+            && !function.contains(char::is_control);
+        if !called {
+            return invalid("The function is named with its interface, as api#fetch is.");
+        }
+        if child.args.as_object().is_none() {
+            return invalid("A function is called with its arguments by name.");
+        }
+        if child.need.is_some() {
+            return invalid("The manifest names no dependency under a need.");
+        }
+        if !live.runnable(of)?.invokes.contains(&entry) {
+            denied(live, "child_undeclared")?;
+            let message = format!("The manifest names no dependency on {entry}.");
+            return answered(Answer::guest("tool_denied", &message));
+        }
+        if !DEPTH.permits_child(live.run.depth) {
+            let message = "A run is only so deep under another.";
+            return answered(Answer::guest("resource_limit", message));
+        }
+        if let Some(name) = &child.connection {
+            let kept = of.sanctum.vault().entries(tx, &live.grant)?;
+            if !kept.iter().any(|entry| entry.live && entry.name == *name) {
+                let message = "This connection is none of your own vault entries the reagent can \
+                               use; name one of them, or none.";
+                return answered(Answer::guest("connection_not_granted", message));
+            }
+        }
+        let runnable = match of.compendium.entries().runnable(&live.rows, &entry) {
+            Ok(runnable) => runnable,
+            Err(why) if undecided(&why) => return Err(why.into()),
+            Err(why) => return answered(Answer::guest("dispatch_error", &why.message)),
+        };
+        let bytes = usize::try_from(runnable.artifact.size);
+        if !bytes.is_ok_and(deliverable) {
+            let message = &UNDELIVERABLE.message;
+            return answered(Answer::guest("dispatch_error", message));
+        }
+        let id = RunId::mint(now_ms(), random()?);
+        let (run, root) = (&live.run, live.run.root);
+        if !rows::hold(&live.rows, root, Kind::Children, &id.to_string())? {
+            let message = "The run has as many others as it may, or has started all it may.";
+            return answered(Answer::guest("resource_limit", message));
+        }
+        // It may be told whatever the one that asked was, in what it is
+        // called with.
+        let mut read_scopes = run.read_scopes.clone();
+        read_scopes.insert(live.rows.scope());
+        rows::admit(
+            &live.rows,
+            &rows::Admits {
+                id,
+                entry: &runnable.entry,
+                manifest: runnable.manifest,
+                function,
+                origin: run.origin,
+                person: live.attempt.person,
+                standing: live.attempt.standing,
+                under: Some((run.id, root, run.depth + 1)),
+                key: Some(key),
+                called: Some((digest(child), child.connection.as_deref())),
+                read_scopes: &read_scopes,
+                opening: &of.call.member,
+                claim_until: tx.now().0 + CLAIM_MS,
+            },
+        )?;
+        // It is its runner's as it is admitted, and asks for no claim.
+        let runner = &of.call.runner;
+        rows::claim(&live.home, id, runner, tx.now().0 + LEASE_MS)?;
+        rows::set_attempt(&live.rows, id, Generation::FIRST, Attempt::Attached)?;
+        rows::tell(&live.rows, id, &rows::Told::State("running", None))?;
+        // It is stopped no later than the one that waits for it.
+        let own = now_ms() + timeout_ms(&runnable)?;
+        let deadline = live.attempt.deadline.map_or(own, |above| own.min(above));
+        rows::give_out(&live.home, id, deadline)?;
+        live.rows.signal(RUN_STARTED);
+        live.rows.signal(RUN_EVENTS);
+        let run = rows::run(&live.rows, id)?.ok_or(rows::CORRUPT)?;
+        self.handed_over(of, live, &run, &runnable, child, deadline)
+    }
+
+    /// The child `run`, as its runner is handed it: its assignment, its keys
+    /// sealed for the attempt that asked, and what its function is called
+    /// with. All of it is made before the child is so: where any of it cannot
+    /// be, none was admitted.
+    fn handed_over(
+        &self,
+        of: &Of,
+        live: &Live<'_, '_>,
+        run: &rows::Run,
+        runnable: &Runnable,
+        child: &Child,
+        deadline: u64,
+    ) -> Step<Answer> {
+        let input = call_document(&child.function, &child.args);
+        let assigned = self.assign(&Given {
+            id: run.id,
+            scope: of.scope,
+            person: live.attempt.person,
+            runnable,
+            input: &input,
+            boot: &of.call.boot,
+            parent: Some(of.run),
+            root: run.root,
+            chain: &chain(&live.rows, run)?,
+            deadline,
+        })?;
+        let unsealed = |_| Halt::Failed(UNASSIGNABLE);
+        let root = &self.locus.endpoint()?.root;
+        let own = root.attempt_keys(&of.call.attempt).map_err(unsealed)?;
+        let iv = random()?;
+        let sealed = seal_attempt_keys(&own.seal, &assigned.attempt, &assigned.keys, &iv);
+        Ok(Answer::Ok(object([
+            ("assignment", assigned.token.as_str().into()),
+            ("attempt_keys", sealed.map_err(unsealed)?.as_str().into()),
+            ("input", input.as_str().into()),
+        ])))
+    }
+
+    /// Takes back a child its runner was handed and did not start. One that
+    /// ended already was taken back before, or closed.
+    pub(super) async fn release_child(&self, of: Of, args: &Members) -> Answer {
+        let Some(key) = read_release_child(args) else {
+            return unread();
+        };
+        self.answered(move |tx| {
+            let live = of.live(tx, false)?;
+            let Some(child) = rows::called(&live.rows, &keyed(&of, &key))? else {
+                return Ok(Answer::refused(LOST));
+            };
+            if !child.ended {
+                let how = Ending {
+                    closed: Closed::Exited,
+                    kill: false,
+                };
+                settle(&live.rows, child.run, &RunEnd::Failed(GIVEN_BACK), how)?;
+            }
+            Ok(Answer::Ok(Value::Bool(true)))
+        })
+        .await
+    }
+}

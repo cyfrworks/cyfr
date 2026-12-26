@@ -10,19 +10,22 @@ use arca::{
     ScopedRead, ScopedTx, WriteTx,
 };
 use compendium::Runnable;
+use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
-use prima::locus::worker::{self, Assignment, Dispatched, Reagent, Start, seal_attempt_keys};
+use prima::locus::worker::{
+    self, Assignment, AttemptKeys, Dispatched, Reagent, Start, Token, seal_attempt_keys,
+};
 use prima::{
     CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
-    ScopeSet, Seq, StandingId, b64,
+    ScopeSet, Seq, StandingId,
 };
 use sanctum::{Admitted, CARD_SETTLED, CardSettled, Entered, Execution, Repeat, Sanctum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::core::run::{Attempt, Closed};
-use crate::locus::{Killed, attempt_id, execution_id, now_ms, random};
+use crate::core::run::{Closed, Event};
+use crate::locus::{Killed, attempt_id, authority, execution_id, now_ms, random};
 use crate::ops::{RunStart, RunStop};
 use crate::tables::{CURSORS, GIVEN_UP, OpusTables};
 use crate::{Opus, core, rows};
@@ -43,7 +46,7 @@ pub struct RunEnded {
 }
 
 /// How long a worker service has to claim an attempt it was given.
-const CLAIM_MS: u64 = 30_000;
+pub(crate) const CLAIM_MS: u64 = 30_000;
 /// How long an attempt is its runner's between two renewals.
 pub(crate) const LEASE_MS: u64 = 180_000;
 /// How often Opus looks for attempts nobody holds any more.
@@ -72,7 +75,7 @@ const NOT_ARGUMENTS: Refusal = Refusal::new(
     Reason::new("input_not_object"),
     "A function is called with its arguments by name.",
 );
-const UNASSIGNABLE: Refusal = Refusal::new(
+pub(crate) const UNASSIGNABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("run_unassignable"),
     "This could not be started.",
@@ -82,7 +85,7 @@ pub(crate) const RUNNER_EXITED: Refusal = Refusal::new(
     Reason::new("runner_exited"),
     "What ran this stopped before it was done.",
 );
-const UNDELIVERABLE: Refusal = Refusal::new(
+pub(crate) const UNDELIVERABLE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("reagent_too_large"),
     "This reagent is too large to be run.",
@@ -132,6 +135,16 @@ impl Origin {
             Self::Schedule => "schedule",
             Self::Webhook => "webhook",
             Self::Feed => "feed",
+        }
+    }
+
+    /// Whether anyone is there to answer what a run of it asks. Of a person
+    /// who began one themselves, or whose key or chat did, nothing here can
+    /// say that they went away: what it asks waits for as long as it may run.
+    pub(crate) const fn is_watched(self) -> bool {
+        match self {
+            Self::Interactive | Self::Programmatic => true,
+            Self::Schedule | Self::Webhook | Self::Feed => false,
         }
     }
 
@@ -407,7 +420,7 @@ fn keyed(person: PersonId, key: &str) -> String {
 }
 
 /// The document a runner calls a reagent's function with.
-fn call_document(function: &str, arguments: &Value) -> String {
+pub(crate) fn call_document(function: &str, arguments: &Value) -> String {
     json::write(&object([
         ("function", function.into()),
         ("args", arguments.clone()),
@@ -437,6 +450,40 @@ pub(crate) struct Begun {
     person: PersonId,
     runnable: Runnable,
     input: String,
+}
+
+/// An attempt as it is given out: to the worker service, or to the runner of
+/// the run that asked for it.
+pub(crate) struct Given<'a> {
+    pub(crate) id: RunId,
+    pub(crate) scope: ScopeId,
+    pub(crate) person: PersonId,
+    pub(crate) runnable: &'a Runnable,
+    /// The document its runner calls its function with.
+    pub(crate) input: &'a str,
+    /// The start of the worker service that runs it.
+    pub(crate) boot: &'a str,
+    /// The run that asked for it, and the one its whole tree is counted
+    /// against.
+    pub(crate) parent: Option<RunId>,
+    pub(crate) root: RunId,
+    /// Each entry from the root's to its own, without its version.
+    pub(crate) chain: &'a [String],
+    pub(crate) deadline: u64,
+}
+
+/// What is handed over with an attempt.
+pub(crate) struct Assigned {
+    pub(crate) token: Token,
+    pub(crate) attempt: worker::Attempt,
+    pub(crate) keys: AttemptKeys,
+}
+
+/// How long a runner has for a run of `runnable`.
+pub(crate) fn timeout_ms(runnable: &Runnable) -> Result<u64, Refusal> {
+    let timeout = parse_duration(&runnable.limits.timeout);
+    let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
+    timeout.ok_or(UNASSIGNABLE)
 }
 
 /// What ended a run, as whoever ends it knows it.
@@ -501,7 +548,11 @@ fn writes(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Closed) -> Re
     if rows::end(rows, run, end)? {
         let (state, _) = rows::spelled(end)?;
         rows::tell(rows, run, &rows::Told::State(state, None))?;
-        rows::set_attempt(rows, run, Generation::FIRST, Attempt::Closed(how))?;
+        let attempt = rows::attempt(rows, run, Generation::FIRST)?;
+        // One that closed stays as it did.
+        if let Some(closed) = attempt.state.step(Event::Close(how)) {
+            rows::set_attempt(rows, run, Generation::FIRST, closed)?;
+        }
     }
     Ok(())
 }
@@ -613,6 +664,9 @@ impl Opus {
         new: NewRun<'_>,
     ) -> Result<Begun, Refusal> {
         self.locus.endpoint()?;
+        // Of someone who was let in no more for a while, what ended meanwhile
+        // is written down before anything new is.
+        written_down(rows)?;
         if new.input.as_object().is_none() {
             return Err(NOT_ARGUMENTS);
         }
@@ -634,6 +688,7 @@ impl Opus {
                 standing: new.standing,
                 under: None,
                 key: new.key,
+                called: None,
                 // Whatever its person has of their own is theirs to give it.
                 read_scopes: &ScopeSet::from_iter([rows.scope()]),
                 opening: &self.sanctum.store().activation().to_string(),
@@ -665,6 +720,70 @@ impl Opus {
         ended.await
     }
 
+    /// The first attempt of a run, signed, with the keys its runner calls
+    /// back with. Nothing is sent and nothing written.
+    pub(crate) fn assign(&self, given: &Given<'_>) -> Result<Assigned, Refusal> {
+        let endpoint = self.locus.endpoint()?;
+        let store = self.sanctum.store();
+        let (home, runnable) = (store.home(), given.runnable);
+        let fence = Generation::FIRST.get();
+        let attempt = worker::Attempt {
+            athanor_id: format!("{home}/{}", given.scope),
+            execution_id: execution_id(home, given.id),
+            attempt: attempt_id(home, given.id, fence),
+            fence,
+            generation: store.generation().get(),
+            service: endpoint.service.clone(),
+        };
+        let authority = Authority {
+            node: Some(runnable.entry.unversioned().to_string()),
+            limits: runnable.limits.clone(),
+            egress: runnable.egress.clone(),
+        };
+        let line = authority::Line {
+            chain: given.chain,
+            manifest: &runnable.manifest.to_string(),
+            // What a tree takes is counted against its root.
+            budget: &format!("bgt_{}", given.root),
+        };
+        let now = now_ms();
+        let needs = runnable.needs.iter().map(|need| need.name.clone());
+        let assignment = Assignment {
+            attempt: attempt.clone(),
+            boot: given.boot.to_owned(),
+            member: store.activation().to_string(),
+            host_url: Some(endpoint.host_api.clone()),
+            issued_at: now,
+            claim_by: now + CLAIM_MS,
+            parent_execution_id: given.parent.map(|parent| execution_id(home, parent)),
+            root_execution_id: execution_id(home, given.root),
+            step: None,
+            actor: object([
+                ("authenticated", Value::Bool(true)),
+                ("user_id", given.person.to_string().as_str().into()),
+            ]),
+            authority: authority::write(&authority, &line).map_err(|_| UNASSIGNABLE)?,
+            reagent: Reagent {
+                reference: runnable.entry.to_string(),
+                digest: runnable.artifact.digest,
+                declared_needs: needs.collect(),
+                activation_digest: None,
+                libraries: 0,
+            },
+            input_digest: Digest::of(given.input.as_bytes()),
+            timeout_ms: timeout_ms(runnable)?,
+            deadline: given.deadline,
+            lease_until: now + LEASE_MS,
+        };
+        let root = &endpoint.root;
+        let token = assignment.sign(&root.assign_key());
+        Ok(Assigned {
+            token: token.map_err(|_| UNASSIGNABLE)?,
+            keys: root.attempt_keys(&attempt).map_err(|_| UNASSIGNABLE)?,
+            attempt,
+        })
+    }
+
     /// Gives the run's attempt to the worker service.
     async fn dispatch(&self, begun: Begun) -> Result<(), RunEnd> {
         let Begun {
@@ -677,79 +796,42 @@ impl Opus {
         let failed = |why: Refusal| RunEnd::Failed(why);
         let endpoint = self.locus.endpoint().map_err(failed)?;
         let boot = self.locus.boot().await.map_err(failed)?;
-        let store = self.sanctum.store();
+        let deadline = now_ms() + timeout_ms(&runnable).map_err(failed)?;
         // Whatever it was for may have ended meanwhile, and it with that.
-        let given_out = store.write(Lane::Normal, move |tx| {
-            let live = rows::live(&tx.home::<OpusTables>(), id)?;
-            Ok::<_, Refusal>(live.is_some_and(|live| !live.ended))
+        let given_out = self.sanctum.store().write(Lane::Normal, move |tx| {
+            let home = tx.home::<OpusTables>();
+            let live = rows::live(&home, id)?;
+            let goes = live.is_some_and(|live| !live.ended);
+            if goes {
+                rows::give_out(&home, id, deadline)?;
+            }
+            Ok::<_, Refusal>(goes)
         });
         if !given_out.await.map_err(failed)? {
             return Ok(());
         }
-        let home = store.home();
-        let fence = Generation::FIRST.get();
-        let attempt = worker::Attempt {
-            athanor_id: format!("{home}/{scope}"),
-            execution_id: execution_id(home, id),
-            attempt: attempt_id(home, id, fence),
-            fence,
-            generation: store.generation().get(),
-            service: endpoint.service.clone(),
+        let given = Given {
+            id,
+            scope,
+            person,
+            runnable: &runnable,
+            input: &input,
+            boot: &boot,
+            parent: None,
+            root: id,
+            chain: &[runnable.entry.unversioned().to_string()],
+            deadline,
         };
-        let unassignable = || failed(UNASSIGNABLE);
-        let node = runnable.entry.unversioned().to_string();
-        let authority = Authority {
-            node: Some(node),
-            limits: runnable.limits.clone(),
-            egress: runnable.egress.clone(),
-        };
-        let budget = format!("bgt_{}", b64::encode_url(&random::<12>().map_err(failed)?));
-        let authority = authority.write_root(&runnable.manifest.to_string(), &budget);
-        let timeout_ms = parse_duration(&runnable.limits.timeout);
-        let timeout_ms = timeout_ms.and_then(|ms| u64::try_from(ms).ok());
-        let now = now_ms();
-        let assignment = Assignment {
-            attempt: attempt.clone(),
-            boot: boot.clone(),
-            member: store.activation().to_string(),
-            host_url: Some(endpoint.host_api.clone()),
-            issued_at: now,
-            claim_by: now + CLAIM_MS,
-            parent_execution_id: None,
-            root_execution_id: attempt.execution_id.clone(),
-            step: None,
-            actor: object([
-                ("authenticated", Value::Bool(true)),
-                ("user_id", person.to_string().as_str().into()),
-            ]),
-            authority: authority.map_err(|_| unassignable())?,
-            reagent: Reagent {
-                reference: runnable.entry.to_string(),
-                digest: runnable.artifact.digest,
-                declared_needs: runnable
-                    .needs
-                    .iter()
-                    .map(|need| need.name.clone())
-                    .collect(),
-                activation_digest: None,
-                libraries: 0,
-            },
-            input_digest: prima::digest::Digest::of(input.as_bytes()),
-            timeout_ms: timeout_ms.ok_or_else(unassignable)?,
-            deadline: now + timeout_ms.ok_or_else(unassignable)?,
-            lease_until: now + LEASE_MS,
-        };
-        let root = &endpoint.root;
-        let token = assignment.sign(&root.assign_key());
-        let keys = root.attempt_keys(&attempt).map_err(|_| unassignable())?;
-        let worker = root.worker_key(&endpoint.service);
-        let seal = worker.map_err(|_| unassignable())?.dispatch_seal();
+        let assigned = self.assign(&given).map_err(failed)?;
+        let unassignable = |_| failed(UNASSIGNABLE);
+        let worker = endpoint.root.worker_key(&endpoint.service);
+        let seal = worker.map_err(unassignable)?.dispatch_seal();
         let iv = random().map_err(failed)?;
-        let sealed_keys = seal_attempt_keys(&seal, &attempt, &keys, &iv);
+        let sealed_keys = seal_attempt_keys(&seal, &assigned.attempt, &assigned.keys, &iv);
         let start = Start {
-            assignment: token.map_err(|_| unassignable())?,
+            assignment: assigned.token,
+            sealed_keys: sealed_keys.map_err(unassignable)?,
             input,
-            sealed_keys: sealed_keys.map_err(|_| unassignable())?,
         };
         match self.locus.start(&boot, &start).await {
             Dispatched::Done => Ok(()),
@@ -819,20 +901,30 @@ impl Opus {
 /// answered keeps no other waiting.
 async fn tend(opus: &Opus, unreached: &mut Option<RunId>) {
     let (store, locus) = (opus.sanctum.store(), &opus.locus);
-    let sanctum = opus.sanctum.clone();
-    let owed = store.write(Lane::Control, move |tx| {
+    let (sanctum, waiting) = (opus.sanctum.clone(), opus.unsaid.runs());
+    let looked = store.write(Lane::Control, move |tx| {
         let home = tx.home::<OpusTables>();
         for run in rows::lapsing(&home, tx.now().0)? {
             let end = RunEnd::Failed(EXPIRED);
             settle_anywhere(&sanctum, tx, run, &end, Ending::HERE)?;
         }
         rows::forget(&home, tx.now().0)?;
-        Ok::<_, Refusal>(rows::owed(&home)?)
+        let mut over = Vec::new();
+        for run in waiting {
+            if rows::live(&home, run)?.is_none_or(|live| live.ended) {
+                over.push(run);
+            }
+        }
+        Ok::<_, Refusal>((rows::owed(&home)?, over))
     });
     // A process that no longer holds the home tells nobody anything.
-    let Ok(mut owed) = owed.await else {
+    let Ok((mut owed, over)) = looked.await else {
         return;
     };
+    // What a run was about to say is nobody's once it has ended.
+    for run in over {
+        opus.unsaid.forget(run);
+    }
     if owed.is_empty() {
         return;
     }
@@ -878,7 +970,6 @@ mod tests {
     use arca::Store;
     use compendium::testkit::FakeBuilds;
     use compendium::{Compendium, Shipped};
-    use prima::digest::Digest;
     use prima::locus::worker::Root;
     use prima::{Catalog, Secret, StandingId, TurnId};
     use sanctum::testing::{
@@ -1134,6 +1225,7 @@ mod tests {
                 standing: None,
                 under: None,
                 key: None,
+                called: None,
                 read_scopes: &ScopeSet::from_iter([rows.scope()]),
                 opening: "an earlier opening",
                 claim_until: tx.now().0 + CLAIM_MS,

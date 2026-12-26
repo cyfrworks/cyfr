@@ -50,6 +50,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use feeds::Feeds;
 pub use files::{Files, OFFER_CHANGED};
+pub use host::{Aloud, Spoken};
 pub use locus::{
     BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusClient, LocusEndpoint,
 };
@@ -97,6 +98,12 @@ pub struct Opus {
     names: Arc<dyn ports::Names>,
     /// What each caller of the host API presented of late.
     nonces: Arc<locus::host::Nonces>,
+    /// Where the files are that a run reaches.
+    tree: Arc<dyn host::storage::Tree>,
+    /// What a manifest says of the operations its reagent calls.
+    declares: Arc<dyn host::tools::Declares>,
+    /// What those said that hold a credential, and nobody may read yet.
+    unsaid: Arc<host::Unsaid>,
     /// How the tool servers outside are spoken to.
     links: Arc<toolservers::Links>,
 }
@@ -119,6 +126,9 @@ impl Opus {
             engine: runs::Engine::Locus,
             names: Arc::new(ports::SystemNames),
             nonces: Arc::default(),
+            tree: Arc::new(host::storage::NoTree),
+            declares: Arc::new(host::tools::Manifests),
+            unsaid: Arc::default(),
             links: Arc::default(),
         }
     }
