@@ -15,9 +15,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{Holder, ReserveState, Store, WallTime, schema_fingerprint};
+use arca::{Holder, ReserveState, Store, schema_fingerprint};
 use prima::Ingress;
 use rustix::process::geteuid;
+use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -43,7 +44,8 @@ const ROSTER: &str = "roster";
 const DUMP: &str = "dump";
 
 /// Where a home that has its file is at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum State {
     Opening,
     Open,
@@ -69,11 +71,7 @@ impl View {
 
     fn roster(&self) -> Value {
         json!({
-            "state": match *self.state.borrow() {
-                State::Opening => "opening",
-                State::Open => "open",
-                State::Closing => "closing",
-            },
+            "state": *self.state.borrow(),
             "activation": self.store.activation().to_string(),
             "generation": self.store.generation().get(),
         })
@@ -91,7 +89,7 @@ impl View {
             (name, json!({ "jobs": waits.jobs, "longest_ms": longest }))
         });
         let mut told = self.roster();
-        told["at"] = utc(self.store.now()).into();
+        told["at"] = opus::utc(self.store.now().0).into();
         told["scopes"] = json!(scopes);
         told["queues"] = json!(waits.collect::<BTreeMap<_, _>>());
         told["depleted"] = (self.store.reserve() == ReserveState::Depleted).into();
@@ -176,7 +174,7 @@ fn slots(d: &Description) -> Result<Value, Stop> {
             "owner": holder.activation.to_string(),
             "generation": holder.generation.get(),
             "release": holder.release,
-            "lease_until": utc(holder.until),
+            "lease_until": opus::utc(holder.until.0),
         })
     };
     let holder = Store::holder(&d.folder, d.home_id)?;
@@ -261,22 +259,6 @@ fn link_text(d: &Description) -> Result<(), Stop> {
         Some(_) => "this release is told no link by its link service",
     };
     Err(Stop::Refused(format!("{why}. {USAGE}")))
-}
-
-/// `at` as an ISO 8601 time in UTC, to the second (H. Hinnant's
-/// `civil_from_days`).
-fn utc(at: WallTime) -> String {
-    let seconds = at.0 / 1_000;
-    let (days, of_day) = (seconds / 86_400 + 719_468, seconds % 86_400);
-    let (era, of_era) = (days / 146_097, days % 146_097);
-    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    let from_march = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * from_march + 2) / 5 + 1;
-    let month = (from_march + 2) % 12 + 1;
-    let year = year + era * 400 + u64::from(month <= 2);
-    let (hour, minute, second) = (of_day / 3_600, of_day / 60 % 60, of_day % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 #[cfg(test)]

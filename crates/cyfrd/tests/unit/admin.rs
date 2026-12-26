@@ -82,27 +82,12 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
         (&told["state"], &told["depleted"]),
         (&json!("closing"), &json!(false))
     );
-    assert_eq!(told["at"], "2026-09-13T13:14:09Z");
+    assert_eq!(told["at"], "2026-09-13T13:14:09.602Z");
     // Nothing else is anything it is asked, and it goes on.
     for unknown in [&b"\n"[..], b"erase\n", b"roster of others\n", &[0xff; 64]] {
         assert_eq!(asked(&at, unknown).await, "");
     }
     assert_eq!(asked(&at, b"roster\n").await, as_said("closing"));
-}
-
-#[test]
-fn a_time_is_written_as_the_calendar_has_it() {
-    for (at, text) in [
-        (0, "1970-01-01T00:00:00Z"),
-        (951_782_399_999, "2000-02-28T23:59:59Z"),
-        (951_782_400_000, "2000-02-29T00:00:00Z"),
-        (951_868_800_000, "2000-03-01T00:00:00Z"),
-        (1_735_689_599_000, "2024-12-31T23:59:59Z"),
-        (1_789_305_249_602, "2026-09-13T13:14:09Z"),
-        (4_107_542_400_000, "2100-03-01T00:00:00Z"),
-    ] {
-        assert_eq!(utc(WallTime(at)), text);
-    }
 }
 
 #[test]

@@ -458,16 +458,14 @@ impl Description {
         let is_proxy = |it: &Listener| it.ingress == Ingress::Proxy;
         let trusted = "is not a list of addresses of a network of its own, each once";
         let trusted = fields.may("trusted_proxies", trusted, proxies)?;
-        match (listeners.iter().any(is_proxy), &trusted) {
-            (true, None) => {
-                let why = "is missing: a proxy is listened for, and none is trusted";
-                return Err(fields.wrong("trusted_proxies", why));
-            }
-            (false, Some(_)) => {
-                let why = "is for a proxy, and none is listened for";
-                return Err(fields.wrong("trusted_proxies", why));
-            }
-            _ => {}
+        let is_proxied = listeners.iter().any(is_proxy);
+        if is_proxied != trusted.is_some() {
+            let why = if is_proxied {
+                "is missing: a proxy is listened for, and none is trusted"
+            } else {
+                "is for a proxy, and none is listened for"
+            };
+            return Err(fields.wrong("trusted_proxies", why));
         }
 
         let private_hosts = |value| {
@@ -543,16 +541,17 @@ impl Description {
     }
 }
 
-impl Listener {
-    fn name(&self) -> &'static str {
-        match self.ingress {
-            Ingress::Loopback => "loopback",
-            Ingress::Proxy => "proxy",
-            Ingress::Tunnel => "tunnel",
-            Ingress::HomeSocket => "home",
-        }
+/// What the listener that lets people in by `ingress` is called.
+pub(crate) fn name_of(ingress: Ingress) -> &'static str {
+    match ingress {
+        Ingress::Loopback => "loopback",
+        Ingress::Proxy => "proxy",
+        Ingress::Tunnel => "tunnel",
+        Ingress::HomeSocket => "home",
     }
+}
 
+impl Listener {
     /// The member that says where it is.
     pub(crate) fn member(&self) -> String {
         let at = match self.at {
@@ -560,7 +559,7 @@ impl Listener {
             At::Socket(_) => "socket",
             At::Given(_) => "fd",
         };
-        format!("listeners.{}.{at}", self.name())
+        format!("listeners.{}.{at}", name_of(self.ingress))
     }
 }
 
@@ -569,13 +568,13 @@ fn listeners(value: Value) -> Result<(Vec<Listener>, Option<Secret<String>>), St
     let mut fields = Fields::of("listeners.", value)?;
     let mut all: Vec<Listener> = Vec::new();
     let mut link_secret = None;
-    for (name, of, ingress) in [
-        ("loopback", "listeners.loopback.", Ingress::Loopback),
-        ("proxy", "listeners.proxy.", Ingress::Proxy),
-        ("tunnel", "listeners.tunnel.", Ingress::Tunnel),
-        ("home", "listeners.home.", Ingress::HomeSocket),
+    for (of, ingress) in [
+        ("listeners.loopback.", Ingress::Loopback),
+        ("listeners.proxy.", Ingress::Proxy),
+        ("listeners.tunnel.", Ingress::Tunnel),
+        ("listeners.home.", Ingress::HomeSocket),
     ] {
-        let Some(value) = fields.may(name, "", Some)? else {
+        let Some(value) = fields.may(name_of(ingress), "", Some)? else {
             continue;
         };
         let mut fields = Fields::of(of, value)?;
@@ -615,14 +614,13 @@ fn listeners(value: Value) -> Result<(Vec<Listener>, Option<Secret<String>>), St
                 }
             }
         };
-        let hosts = match ingress {
-            // Whoever is at the other end has one name for each home.
-            Ingress::HomeSocket => {
-                let one = |value| hosts(value).filter(|hosts| hosts.len() == 1);
-                fields.need("hosts", HOST, one)?
-            }
-            _ => fields.need("hosts", HOSTS, hosts)?,
+        // Whoever is at the home's socket has one name for each home.
+        let (most, why) = match ingress {
+            Ingress::HomeSocket => (1, HOST),
+            _ => (usize::MAX, HOSTS),
         };
+        let hosts = |value| hosts(value).filter(|hosts| hosts.len() <= most);
+        let hosts = fields.need("hosts", why, hosts)?;
         fields.end()?;
         let served = all.iter().flat_map(|other| &other.hosts);
         if let Some(host) = served.into_iter().find(|host| hosts.contains(host)) {

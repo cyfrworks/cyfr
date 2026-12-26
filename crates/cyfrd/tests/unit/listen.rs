@@ -219,21 +219,27 @@ async fn nobody_but_a_trusted_proxy_comes_by_the_proxys_listener() {
 fn who_may_come_by_each_listener_is_the_kernels_to_say() {
     let at = |text: &str| Peer::Address(format!("{text}:9").parse().unwrap());
     let user = |uid| Peer::Process { uid };
+    let way = |ingress, may| Way {
+        ingress: Some(ingress),
+        may,
+    };
     let vectors = own_vectors("host_control");
     for case in vectors.cases("home_socket") {
         let [home, uid] = ["home", "uid"].map(|name| integer(&case[name]).try_into().unwrap());
-        let let_in = Way::Home(home).lets_in(&user(uid));
+        let let_in = way(Ingress::HomeSocket, May::Users(home)).lets_in(&user(uid));
         assert_eq!(let_in, case["let_in"] == true, "{}", case["why"]);
     }
     let own = 10_001;
-    let proxy = Way::Proxy(vec![
-        "10.0.0.3".parse().unwrap(),
-        "fd00::3".parse().unwrap(),
-    ]);
+    let trusted = ["10.0.0.3", "fd00::3"].map(|it| it.parse().unwrap());
+    let proxy = way(Ingress::Proxy, May::Proxies(trusted.into()));
     for (way, peer, may) in [
-        (&Way::Home(own), at("127.0.0.1"), false),
-        (&Way::Tunnel, user(own + 1), true),
-        (&Way::Loopback, at("127.0.0.1"), true),
+        (
+            &way(Ingress::HomeSocket, May::Users(own)),
+            at("127.0.0.1"),
+            false,
+        ),
+        (&way(Ingress::Tunnel, May::Anybody), user(own + 1), true),
+        (&way(Ingress::Loopback, May::Anybody), at("127.0.0.1"), true),
         (&proxy, at("10.0.0.3"), true),
         (&proxy, at("[::ffff:10.0.0.3]"), true),
         (&proxy, at("[fd00::3]"), true),

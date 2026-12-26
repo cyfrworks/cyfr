@@ -16,7 +16,7 @@ use emissary::{Emissary, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
 use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::chat::ChatBridge;
-use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token};
+use prima::task::{Canceller, Exit, Tasks, Token};
 use prima::{Reason, Refusal};
 use sanctum::{Custody, Foundation, Ports, Sanctum};
 use tokio::time::{Instant, sleep};
@@ -30,7 +30,7 @@ use crate::listen::{self, Answers, LetIn, Listeners, Open};
 use crate::opening::Stop;
 use crate::outward::{Outward, trusts};
 use crate::roster::{Roster, mailbox};
-use crate::scope::{Policy, Scope};
+use crate::scope::{Policy, Scope, work};
 
 /// What a home is made with beside its rows, read before its file is
 /// touched: a description that names what is not there opens nothing.
@@ -148,19 +148,10 @@ impl Scopes {
 }
 
 pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root: &Scope) -> Home {
-    let Prepared {
-        directory,
-        shipped,
-        locus,
-        egress,
-        outward,
-        bridges,
-        site,
-    } = prepared;
     let scopes = Scopes::new(root);
     let tasks: Arc<dyn Tasks> = Arc::new(scopes.domains.clone());
     let quota = base.quota();
-    let locus = Arc::new(LocusClient::new(locus));
+    let locus = Arc::new(LocusClient::new(prepared.locus));
     let (sending, receiving) = mailbox();
 
     let sanctum = Arc::new(base.open(Ports {
@@ -169,12 +160,12 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         entries: Arc::new(compendium::ports::Facts),
         tools: Arc::new(ToolTable),
         handlers: Arc::new(sending),
-        directory: Arc::new(directory),
+        directory: Arc::new(prepared.directory),
         custody,
         tasks: tasks.clone(),
     }));
     let builds = Arc::new(BuildClient::new(locus.clone(), sanctum.store().home()));
-    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), shipped);
+    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), prepared.shipped);
     let compendium = Arc::new(compendium);
     let packs = Arc::new(aqua::ports::Packs);
     let opus = Arc::new(Opus::new(
@@ -182,8 +173,8 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         compendium.clone(),
         locus,
         packs,
-        egress,
-        Arc::new(outward),
+        prepared.egress,
+        Arc::new(prepared.outward),
         quota.clone(),
     ));
     let aqua = Arc::new(Aqua::new(
@@ -212,9 +203,9 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         sanctum.clone(),
         compendium.clone(),
         opus.clone(),
-        bridges,
+        prepared.bridges,
         tasks,
-        site,
+        prepared.site,
     ));
     Home {
         sanctum,
@@ -243,7 +234,7 @@ const CORRUPT: Reason = Reason::new("file_corrupt");
 /// opening left, and what is let go of since every now and then. A disk that
 /// is in its way may not be the next time. A file that no release wrote is a
 /// fault, and no home goes on with one.
-async fn collects(store: &Store, token: &Token) -> Exit {
+async fn collects(store: Store, token: Token) -> Exit {
     loop {
         let collected = tokio::select! {
             () = token.cancelled() => return Exit::Done,
@@ -260,6 +251,17 @@ async fn collects(store: &Store, token: &Token) -> Exit {
             () = sleep(COLLECT_EVERY) => {}
         }
     }
+}
+
+/// Carries what the chats say, and what is said to them.
+async fn carries(emissary: Arc<Emissary>, token: Token) -> Exit {
+    tokio::select! {
+        () = emissary.run_chat() => {}
+        // The home closes without having drained it: what it carries ends
+        // here.
+        () = token.cancelled() => emissary.drain(std::time::Instant::now()).await,
+    }
+    Exit::Done
 }
 
 impl Home {
@@ -282,34 +284,13 @@ impl Home {
         self.aqua_memory.start();
         self.began.get_or_init(|| self.scopes.domains.begun());
         let store = self.sanctum.store().clone();
-        let collects = move |token: Token| -> BoxFuture<'static, Exit> {
-            let store = store.clone();
-            Box::pin(async move { collects(&store, &token).await })
-        };
-        self.scopes.files.run("blobs", Box::new(collects));
+        self.scopes.files.run("blobs", work(store, collects));
         let emissary = self.emissary.clone();
-        let carries = move |token: Token| -> BoxFuture<'static, Exit> {
-            let emissary = emissary.clone();
-            Box::pin(async move {
-                tokio::select! {
-                    () = emissary.run_chat() => {}
-                    // The home closes without having drained it: what it
-                    // carries ends here.
-                    () = token.cancelled() => emissary.drain(std::time::Instant::now()).await,
-                }
-                Exit::Done
-            })
-        };
-        self.scopes.chat.run("gateway", Box::new(carries));
+        self.scopes.chat.run("gateway", work(emissary, carries));
     }
 
     /// Lets people in by `listeners`.
     pub(crate) fn lets_in(&self, listeners: Listeners) {
-        let Scopes {
-            listeners: accepts,
-            connections,
-            ..
-        } = &self.scopes;
         let (emissary, opus) = (self.emissary.clone(), self.opus.clone());
         let answers: Answers = Arc::new(move |asked| {
             let (emissary, opus) = (emissary.clone(), opus.clone());
@@ -320,8 +301,8 @@ impl Home {
                 }
             })
         });
-        let counted = (&self.open, &self.leaves.1);
-        listeners.serve((accepts, connections), &answers, counted);
+        let scopes = (&self.scopes.listeners, &self.scopes.connections);
+        listeners.serve(scopes, &answers, (&self.open, &self.leaves.1));
     }
 
     /// Takes nothing new, and lets what was asked be answered by `deadline`.

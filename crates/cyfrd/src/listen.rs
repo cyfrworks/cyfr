@@ -11,7 +11,7 @@ use std::io::{self, ErrorKind, IoSlice};
 use std::net::IpAddr;
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixListener as StdListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
@@ -27,9 +27,9 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::sleep;
 
-use crate::description::{At, Description, Limits};
+use crate::description::{At, Description, Limits, name_of};
 use crate::opening::Stop;
-use crate::scope::Scope;
+use crate::scope::{Scope, work};
 
 /// How long to wait after a connection could not be accepted.
 pub(crate) const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
@@ -147,15 +147,20 @@ enum On {
     Unix(UnixListener),
 }
 
-enum Way {
-    Loopback,
+struct Way {
+    /// None where the runners of the home's Locus call it back.
+    ingress: Option<Ingress>,
+    may: May,
+}
+
+/// Whoever may come by a listener, whatever they say.
+enum May {
+    Anybody,
     /// These alone may forward to the home.
-    Proxy(Vec<IpAddr>),
-    Tunnel,
+    Proxies(Vec<IpAddr>),
     /// The machine's own user, as which the daemon that starts homes runs,
     /// and the home's, which this is.
-    Home(u32),
-    Runners,
+    Users(u32),
 }
 
 pub(crate) fn unbound(what: String) -> impl FnOnce(io::Error) -> Stop {
@@ -226,14 +231,17 @@ fn is_one_place(one: &Path, other: &Path) -> bool {
 /// its own takes the place of what is there, which would be the teller's, or
 /// the one it was handed.
 pub(crate) fn apart(description: &Description) -> Result<(), Stop> {
-    let mut places = vec![
-        ("teller".to_owned(), description.teller.clone()),
-        ("admin.sock".to_owned(), description.admin()),
-    ];
-    if is_one_place(&places[0].1, &places[1].1) {
-        let why = "the description: teller is where admin.sock is";
-        return Err(Stop::Refused(why.to_owned()));
-    }
+    let mut places: Vec<(String, PathBuf)> = Vec::new();
+    let mut takes = |member: String, path: PathBuf| {
+        if let Some((other, _)) = places.iter().find(|(_, it)| is_one_place(it, &path)) {
+            let why = format!("the description: {member} is where {other} is");
+            return Err(Stop::Refused(why));
+        }
+        places.push((member, path));
+        Ok(())
+    };
+    takes("admin.sock".to_owned(), description.admin())?;
+    takes("teller".to_owned(), description.teller.clone())?;
     for listener in &description.listeners {
         let member = listener.member();
         let path = match &listener.at {
@@ -250,11 +258,7 @@ pub(crate) fn apart(description: &Description) -> Result<(), Stop> {
                 bound.to_owned()
             }
         };
-        if let Some((other, _)) = places.iter().find(|(_, it)| is_one_place(it, &path)) {
-            let why = format!("the description: {member} is where {other} is");
-            return Err(Stop::Refused(why));
-        }
-        places.push((member, path));
+        takes(member, path)?;
     }
     Ok(())
 }
@@ -303,17 +307,18 @@ impl Listeners {
     pub(crate) async fn bind(description: &Description) -> Result<Self, Stop> {
         let mut doors = Vec::new();
         for listener in &description.listeners {
-            let way = match listener.ingress {
-                Ingress::Loopback => Way::Loopback,
-                Ingress::Proxy => Way::Proxy(description.trusted_proxies.clone()),
-                Ingress::Tunnel => Way::Tunnel,
-                Ingress::HomeSocket => Way::Home(geteuid().as_raw()),
+            let may = match listener.ingress {
+                Ingress::Loopback | Ingress::Tunnel => May::Anybody,
+                Ingress::Proxy => May::Proxies(description.trusted_proxies.clone()),
+                Ingress::HomeSocket => May::Users(geteuid().as_raw()),
             };
-            let on = On::bind(&listener.at).await?;
+            let (on, ingress) = (On::bind(&listener.at).await?, Some(listener.ingress));
+            let way = Way { ingress, may };
             doors.push(Door { on, way });
         }
         if let Some(bind) = description.host_bind {
-            let (on, way) = (On::bind(&At::Address(bind)).await?, Way::Runners);
+            let (on, may) = (On::bind(&At::Address(bind)).await?, May::Anybody);
+            let way = Way { ingress: None, may };
             doors.push(Door { on, way });
         }
         let limits = description.limits;
@@ -345,54 +350,40 @@ impl Listeners {
                 open: open.clone(),
                 leaves: leaves.clone(),
             });
-            let work = move |token: Token| -> BoxFuture<'static, Exit> {
-                let accepts = accepts.clone();
-                Box::pin(async move {
-                    tokio::select! {
-                        () = token.cancelled() => Exit::Done,
-                        never = accepts.each() => match never {},
-                    }
-                })
+            let each = |accepts: Arc<Accepts>, token: Token| async move {
+                tokio::select! {
+                    () = token.cancelled() => Exit::Done,
+                    never = accepts.each() => match never {},
+                }
             };
-            scope.run(name, Box::new(work));
+            scope.run(name, work(accepts, each));
         }
     }
 }
 
 impl Way {
     fn name(&self) -> &'static str {
-        match self {
-            Self::Loopback => "loopback",
-            Self::Proxy(_) => "proxy",
-            Self::Tunnel => "tunnel",
-            Self::Home(_) => "home",
-            Self::Runners => "host",
-        }
+        self.ingress.map_or("host", name_of)
     }
 
-    /// Whether `peer` may come this way, whatever it says.
     fn lets_in(&self, peer: &Peer) -> bool {
-        match (self, peer) {
-            (Self::Proxy(trusted), Peer::Address(peer)) => {
+        match (&self.may, peer) {
+            (May::Anybody, _) => true,
+            (May::Proxies(trusted), Peer::Address(peer)) => {
                 let peer = peer.ip().to_canonical();
                 trusted.iter().any(|it| it.to_canonical() == peer)
             }
-            (Self::Home(own), Peer::Process { uid }) => *uid == 0 || uid == own,
-            (Self::Proxy(_), Peer::Process { .. }) | (Self::Home(_), Peer::Address(_)) => false,
-            (Self::Loopback | Self::Tunnel | Self::Runners, _) => true,
+            (May::Users(own), Peer::Process { uid }) => *uid == 0 || uid == own,
+            (May::Proxies(_), Peer::Process { .. }) | (May::Users(_), Peer::Address(_)) => false,
         }
     }
 
     /// `connection` as what this listener let in.
     fn seals(&self, peer: Peer, connection: Connection) -> LetIn {
-        let ingress = match self {
-            Self::Loopback => Ingress::Loopback,
-            Self::Proxy(_) => Ingress::Proxy,
-            Self::Tunnel => Ingress::Tunnel,
-            Self::Home(_) => Ingress::HomeSocket,
-            Self::Runners => return LetIn::Runner(connection),
-        };
-        LetIn::Asker(AcceptedIngress::seal(ingress, peer, connection))
+        match self.ingress {
+            None => LetIn::Runner(connection),
+            Some(ingress) => LetIn::Asker(AcceptedIngress::seal(ingress, peer, connection)),
+        }
     }
 }
 
@@ -489,7 +480,7 @@ impl Accepts {
             };
             let held = Box::new(Held {
                 connection,
-                leaves: matches!(way, Way::Runners).then(|| {
+                leaves: way.ingress.is_none().then(|| {
                     let leaves = self.leaves.clone();
                     Box::pin(async move { leaves.cancelled().await }) as BoxFuture<'static, ()>
                 }),

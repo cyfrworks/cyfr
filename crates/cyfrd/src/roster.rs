@@ -62,27 +62,35 @@ pub(crate) fn mailbox() -> (Sending, Receiving) {
     (Sending(sending), Receiving(receiving))
 }
 
+impl Sending {
+    /// Sends the letter that `writes` makes of whom to answer, and waits for
+    /// the answer: none if whoever had it is gone.
+    async fn posts<T>(
+        &self,
+        writes: impl FnOnce(oneshot::Sender<T>) -> Letter,
+    ) -> Result<Option<T>, Refusal> {
+        let (answer, answered) = oneshot::channel();
+        let sent = self.0.send(writes(answer)).await;
+        sent.map_err(|_| CLOSED)?;
+        Ok(answered.await.ok())
+    }
+}
+
 impl Handlers for Sending {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
         Box::pin(async move {
-            let (answer, answered) = oneshot::channel();
-            self.0
-                .send(Letter::Call(call, answer))
-                .await
-                .map_err(|_| CLOSED)?;
-            answered.await.unwrap_or_else(|_| Err(LOST.into()))
+            let answered = self.posts(|answer| Letter::Call(call, answer)).await?;
+            answered.unwrap_or_else(|| Err(LOST.into()))
         })
     }
 
-    fn subscribe(&self, subscribe: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
+    fn subscribe(&self, asked: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
         Box::pin(async move {
-            let (answer, answered) = oneshot::channel();
-            self.0
-                .send(Letter::Subscribe(subscribe, answer))
-                .await
-                .map_err(|_| CLOSED)?;
+            let opened = self
+                .posts(|answer| Letter::Subscribe(asked, answer))
+                .await?;
             // Opening a stream changes nothing, so asking again is safe.
-            answered.await.unwrap_or(Err(CLOSED))
+            opened.unwrap_or(Err(CLOSED))
         })
     }
 }
@@ -219,24 +227,6 @@ impl Roster {
         let mut table = Table::new(sanctum.gate().clone());
         install(&mut table, &owners);
         Self { receiving, table }
-    }
-
-    /// The names of the operations it answers and of the streams it opens.
-    #[cfg(test)]
-    pub(crate) fn names(&self) -> (Vec<String>, Vec<String>) {
-        let operations = self
-            .table
-            .operations
-            .keys()
-            .map(OpName::to_string)
-            .collect();
-        let streams = self
-            .table
-            .streams
-            .keys()
-            .map(StreamName::to_string)
-            .collect();
-        (operations, streams)
     }
 
     /// Takes each call as it comes and starts it as a task of its own, until

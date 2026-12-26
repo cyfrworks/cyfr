@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use prima::ScopeId;
+use prima::task::BoxFuture;
 use sanctum::testing::{NoQuota, athanor_of, people};
 use tokio::runtime::Handle;
 

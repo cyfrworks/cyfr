@@ -23,7 +23,7 @@ use crate::description::{Description, End, is_alone};
 use crate::opening::{self, Stop};
 use crate::process::{self, Told};
 use crate::scope::Scope;
-use crate::status::Status;
+use crate::status::{Line, Status};
 use crate::wiring::{Home, Prepared};
 
 /// The most threads the home works on.
@@ -156,12 +156,12 @@ async fn watches(home: &Home, status: &Status) -> Infallible {
         if !rests {
             quiet = None;
             if said.take().is_some() {
-                status.busy();
+                status.say(&Line::Busy {});
             }
         } else if said.is_none() {
             let since: Instant = *quiet.get_or_insert_with(Instant::now);
             if since.elapsed() >= QUIET_FOR {
-                status.idle(wakes);
+                status.say(&Line::Idle { next_wake: wakes });
                 said = Some(wakes);
             }
         }
@@ -170,7 +170,7 @@ async fn watches(home: &Home, status: &Status) -> Infallible {
             _ = open.changed(), if said.is_some() => {
                 // Whoever came may be gone by now, and has been here.
                 (quiet, said) = (None, None);
-                status.busy();
+                status.say(&Line::Busy {});
             }
         }
     }
@@ -199,7 +199,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         () = told.stopped() => return Ok(()),
         () = status.reader_gone() => return Ok(()),
     };
-    let store = opened.store().clone();
+    let store = opened.store.clone();
     let (activation, generation) = (store.activation(), store.generation());
     let view = Arc::new(View::new(store, root.clone()));
     let admin_at = description.admin();
@@ -240,7 +240,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         }
     };
     view.comes_to(State::Open);
-    status.ready(activation);
+    status.say(&Line::Ready { activation });
 
     let ended = tokio::select! {
         lost = renews(&mut lease) => return Err(lost),
@@ -264,7 +264,10 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         .await
         .map_err(|LeaseLost| Stop::Faulted("the lease was lost as the home closed".to_owned()))?;
     if ended.is_ok() {
-        status.exit(next_wake, generation);
+        status.say(&Line::Exit {
+            next_wake,
+            generation,
+        });
     }
     ended
 }

@@ -33,12 +33,19 @@ async fn a_supervisor_is_told_in_lines_and_missed_once_it_is_gone() {
         kinds.insert(text(&case["t"]));
         let next_wake = case["next_wake"].as_u64().map(WallTime);
         match text(&case["t"]) {
-            "ready" => status.ready(Activation::parse(text(&case["activation"])).unwrap()),
-            "busy" => status.busy(),
-            "idle" => status.idle(next_wake),
+            "ready" => {
+                let activation = Activation::parse(text(&case["activation"])).unwrap();
+                status.say(&Line::Ready { activation });
+            }
+            "busy" => status.say(&Line::Busy {}),
+            "idle" => status.say(&Line::Idle { next_wake }),
             "exit" => {
                 let generation = Generation::new(integer(&case["generation"]));
-                status.exit(next_wake, generation.unwrap());
+                let generation = generation.unwrap();
+                status.say(&Line::Exit {
+                    next_wake,
+                    generation,
+                });
             }
             other => panic!("nothing says {other}"),
         }
@@ -59,7 +66,7 @@ async fn a_supervisor_is_told_in_lines_and_missed_once_it_is_gone() {
     let gone = timeout(Duration::from_secs(10), status.reader_gone());
     assert!(gone.await.is_ok());
     // What is said then is said to nobody, and stops nothing.
-    status.busy();
+    status.say(&Line::Busy {});
 }
 
 #[test]
@@ -83,7 +90,8 @@ fn a_line_is_read_as_what_it_says_and_nothing_else_is_one() {
 #[tokio::test]
 async fn a_home_nobody_supervises_misses_nobody() {
     let status = Status::open(None).ok().unwrap();
-    status.ready(Activation::mint(1, [1; 10]));
+    let activation = Activation::mint(1, [1; 10]);
+    status.say(&Line::Ready { activation });
     let soon = Duration::from_millis(20);
     assert!(timeout(soon, status.reader_gone()).await.is_err());
     let file = File::open("/proc/self/exe").unwrap();

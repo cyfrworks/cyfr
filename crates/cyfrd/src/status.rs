@@ -66,7 +66,7 @@ impl Status {
 
     /// Writes one line whole, or none of it: a pipe takes so little in one
     /// piece. A reader that is gone is found so by `reader_gone`.
-    fn say(&self, line: &Line) {
+    pub(crate) fn say(&self, line: &Line) {
         if let (Some((pipe, _)), Ok(mut line)) = (&self.0, serde_json::to_vec(line)) {
             line.push(b'\n');
             let mut pipe = pipe;
@@ -77,30 +77,6 @@ impl Status {
     /// Whether anybody hears what is said.
     pub(crate) fn is_heard(&self) -> bool {
         self.0.is_some()
-    }
-
-    /// The home is open, and lets people in. Whoever hears it takes it to be
-    /// at work until it says that it rests.
-    pub(crate) fn ready(&self, activation: Activation) {
-        self.say(&Line::Ready { activation });
-    }
-
-    /// The home is at work again, having said that it rests.
-    pub(crate) fn busy(&self) {
-        self.say(&Line::Busy {});
-    }
-
-    /// The home rests, until `next_wake` if anything of its own is due.
-    pub(crate) fn idle(&self, next_wake: Option<WallTime>) {
-        self.say(&Line::Idle { next_wake });
-    }
-
-    /// The home has closed cleanly, having let go of its folder.
-    pub(crate) fn exit(&self, next_wake: Option<WallTime>, generation: Generation) {
-        self.say(&Line::Exit {
-            next_wake,
-            generation,
-        });
     }
 
     /// Ready once nobody reads what is said here. Never for a home nobody

@@ -217,6 +217,8 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         // It says what is wrong, and repeats no secret.
         for secret in [
             &told["locus"]["secret"],
+            &told["locus"]["builds"]["secret"],
+            &told["locus"]["backends"]["secret"],
             &told["listeners"]["tunnel"]["secret"],
             &told["blobs"]["s3"]["secret_access_key"],
         ] {
@@ -258,91 +260,26 @@ fn what_locus_and_the_home_answer_each_other_on_is_no_runs_to_reach() {
     assert_eq!(own(&whole)[2..], last[..1]);
 }
 
-/// The members that `cyfr-hostd`'s fake home has no name for, and which the
-/// contract has no accepted description with, therefore.
+/// A tunnel's secret is spelled as the link service has it.
 #[test]
-fn a_locus_has_its_other_roles_and_a_tunnel_its_secret_where_they_are_said() {
+fn a_tunnel_has_the_secret_that_the_link_service_proves_itself_with() {
     let mut whole = least();
-    whole["listeners"]["tunnel"] = json!({
-        "socket": "/run/cyfr-link/cyfrd.sock", "hosts": ["home.link.example"],
-    });
-    whole["locus"] = json!({
-        "worker": "http://172.31.0.3:4200", "service": "wrk_locus",
-        "host_api": "http://172.31.0.2:4300", "host_bind": "172.31.0.2:4300",
-        "secret": "07".repeat(32),
-    });
-    let none = described(&whole).ok().unwrap();
-    let locus = none.locus.as_ref().unwrap();
-    assert!(none.link_secret.is_none() && locus.builds.is_none() && locus.backends.is_none());
-    assert_eq!(written(&none, &whole), whole);
-
-    let role = |url: &str, digits: &str| json!({ "url": url, "secret": digits.repeat(32) });
     let vectors = prima::testkit::vectors("link");
+    let tunnel = |secret: &Value| {
+        json!({
+            "socket": "/run/cyfr-link/cyfrd.sock", "hosts": ["home.link.example"],
+            "secret": secret,
+        })
+    };
     for secret in vectors.cases("secrets") {
-        whole["listeners"]["tunnel"]["secret"] = secret["text"].clone();
-        whole["locus"]["builds"] = role("http://172.31.0.3:4100", "08");
-        whole["locus"]["backends"] = role("http://172.31.0.3:4400", "09");
-        let all = described(&whole).unwrap_or_else(|why| panic!("{why}"));
-        assert_eq!(written(&all, &whole), whole);
+        whole["listeners"]["tunnel"] = tunnel(&secret["text"]);
+        let told = described(&whole).unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(written(&told, &whole), whole);
     }
     for secret in vectors.cases("secret_refusals") {
-        let mut whole = whole.clone();
-        whole["listeners"]["tunnel"]["secret"] = secret["text"].clone();
+        whole["listeners"]["tunnel"] = tunnel(&secret["text"]);
         let named = "the description: listeners.tunnel.secret ";
         assert!(why(&whole, None).starts_with(named), "{}", secret["why"]);
-    }
-    for (role, member, value, names) in [
-        ("builds", "url", json!(null), "locus.builds.url"),
-        (
-            "builds",
-            "url",
-            json!("https://172.31.0.3"),
-            "locus.builds.url",
-        ),
-        (
-            "builds",
-            "secret",
-            json!("08".repeat(31)),
-            "locus.builds.secret",
-        ),
-        (
-            "backends",
-            "url",
-            json!("http://172.31.0.3/v1"),
-            "locus.backends.url",
-        ),
-        (
-            "backends",
-            "secret",
-            json!("ZZ".repeat(32)),
-            "locus.backends.secret",
-        ),
-        (
-            "backends",
-            "service",
-            json!("wrk"),
-            "locus.backends.service",
-        ),
-    ] {
-        let mut whole = whole.clone();
-        whole["locus"][role][member] = value;
-        let why = why(&whole, None);
-        let named = format!("the description: {names} ");
-        assert!(why.starts_with(&named), "{why}");
-        assert!(!why.contains("ZZZ") && !why.contains("0808"), "{why}");
-    }
-    let missing = |role: &str, member: &str| {
-        let mut whole = whole.clone();
-        whole["locus"][role].as_object_mut().unwrap().remove(member);
-        why(&whole, None)
-    };
-    for (role, member) in [
-        ("builds", "url"),
-        ("builds", "secret"),
-        ("backends", "secret"),
-    ] {
-        let named = format!("the description: locus.{role}.{member} is missing");
-        assert_eq!(missing(role, member), named);
     }
 }
 

@@ -92,39 +92,41 @@ pub(crate) fn unbarred(bar: Option<&OsStr>) -> Result<(), Stop> {
 
 impl From<OpenError> for Stop {
     fn from(why: OpenError) -> Self {
-        match why {
-            OpenError::Held => Self::Unavailable("another process holds this home".to_owned()),
-            OpenError::AnotherHome => {
-                Self::Refused("the description: folder is another home's than home_id".to_owned())
+        Self::Refused(match why {
+            OpenError::Held => {
+                return Self::Unavailable("another process holds this home".to_owned());
             }
-            OpenError::RolledBack { row, floor } => Self::Refused(format!(
+            OpenError::Failed(why) => return Self::Faulted(why.to_string()),
+            OpenError::AnotherHome => {
+                "the description: folder is another home's than home_id".to_owned()
+            }
+            OpenError::RolledBack { row, floor } => format!(
                 "the home's file is of opening {}, and {} was already served: it was put back \
                  without saying so",
                 row.get(),
                 floor.get()
-            )),
-            OpenError::Absent => Self::Refused("there is no home in the folder".to_owned()),
-            OpenError::Exposed => Self::Refused(
+            ),
+            OpenError::Absent => "there is no home in the folder".to_owned(),
+            OpenError::Exposed => {
                 "the description: folder is another user's, or is not shut to every other"
-                    .to_owned(),
-            ),
-            OpenError::Denied => Self::Refused(
-                "the machine does not let this user write the home's files".to_owned(),
-            ),
-            OpenError::UnknownMigration { domain, name } => Self::Refused(format!(
-                "this release does not know {domain}'s migration {name}"
-            )),
-            OpenError::ChangedMigration { domain, name } => Self::Refused(format!(
-                "the home had another {domain} migration {name} than this release has"
-            )),
-            OpenError::Full { needs_bytes } => Self::Refused(format!(
-                "the disk has no room to open this home: {needs_bytes} bytes have to be free"
-            )),
-            OpenError::Refused { statement, why } => {
-                Self::Refused(format!("{statement} is not what a home may have: {why}"))
+                    .to_owned()
             }
-            OpenError::Failed(why) => Self::Faulted(why.to_string()),
-        }
+            OpenError::Denied => {
+                "the machine does not let this user write the home's files".to_owned()
+            }
+            OpenError::UnknownMigration { domain, name } => {
+                format!("this release does not know {domain}'s migration {name}")
+            }
+            OpenError::ChangedMigration { domain, name } => {
+                format!("the home had another {domain} migration {name} than this release has")
+            }
+            OpenError::Full { needs_bytes } => format!(
+                "the disk has no room to open this home: {needs_bytes} bytes have to be free"
+            ),
+            OpenError::Refused { statement, why } => {
+                format!("{statement} is not what a home may have: {why}")
+            }
+        })
     }
 }
 
@@ -148,13 +150,6 @@ fn teller(why: Refusal) -> Stop {
     match why.class {
         Class::Unavailable | Class::Timeout => Stop::Unavailable(SILENT.to_owned()),
         _ => Stop::Refused(format!("the teller refused this home: {why}")),
-    }
-}
-
-impl Opened {
-    /// The home's file, by which it says which opening this is.
-    pub(crate) fn store(&self) -> &Store {
-        &self.store
     }
 }
 
@@ -196,7 +191,7 @@ impl Patience {
 /// The home's file, held by this process, and the one that opens its
 /// credentials.
 pub(crate) struct Opened {
-    store: Store,
+    pub(crate) store: Store,
     cap: SecurityCap,
     standing: FileStanding,
     custody: Custody,
@@ -234,23 +229,19 @@ pub(crate) async fn home(
     prepared: Prepared,
     root: Scope,
 ) -> Result<Home, Stop> {
-    let Opened {
-        store,
-        cap,
-        standing,
-        custody,
-        patience,
-    } = opened;
+    let (store, custody) = (opened.store, opened.custody);
     let opening = Opening {
         activation: store.activation(),
         generation: store.generation(),
     };
     // From here on the teller serves no opening before this one.
-    let greeting = patience.greets(&custody, store.home(), Some(opening));
+    let greeting = opened
+        .patience
+        .greets(&custody, store.home(), Some(opening));
     greeting.await?;
 
-    let base = Foundation::new(store, cap);
-    if let FileStanding::RestoreDeclared(id) = standing {
+    let base = Foundation::new(store, opened.cap);
+    if let FileStanding::RestoreDeclared(id) = opened.standing {
         base.restore(id).await?;
     }
     let home = wiring::home(base, custody, prepared, &root);

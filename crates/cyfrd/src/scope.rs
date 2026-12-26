@@ -44,9 +44,10 @@ pub(crate) struct Fault {
 }
 
 /// One thing a scope began.
+#[derive(Clone)]
 enum Child {
     /// It lives until its token is cancelled.
-    Lives(&'static str, Canceller, Going),
+    Lives(&'static str, Arc<Canceller>, Going),
     /// It ends by itself.
     Effect(&'static str, Going),
     Scope(Scope),
@@ -196,7 +197,7 @@ impl Scope {
                     scope.faults(name, why);
                 }
             };
-            Child::Lives(name, over, self.task(number, one))
+            Child::Lives(name, over.into(), self.task(number, one))
         });
     }
 
@@ -285,15 +286,15 @@ impl Scope {
             let mut dropped = Vec::new();
             while let Some((number, last)) = self.last(deadline) {
                 match last {
-                    Last::Lives(going) => {
+                    Child::Lives(_, _, going) => {
                         going.ends_by(deadline).await;
                     }
-                    Last::Effect(name, going) => {
+                    Child::Effect(name, going) => {
                         if !going.ends_by(deadline).await {
                             dropped.push(format!("{}.{name}", self.0.name));
                         }
                     }
-                    Last::Scope(scope) => dropped.extend(scope.close(deadline).await),
+                    Child::Scope(scope) => dropped.extend(scope.close(deadline).await),
                 }
                 self.children().all.remove(&number);
             }
@@ -304,26 +305,13 @@ impl Scope {
     /// What began last of all that is there, or none once the scope has
     /// closed. Past `deadline` nothing is begun any more, by what is cut off
     /// either.
-    fn last(&self, deadline: Instant) -> Option<(u64, Last)> {
+    fn last(&self, deadline: Instant) -> Option<(u64, Child)> {
         let mut children = self.children();
-        let last = children.all.last_key_value().map(|(number, last)| {
-            let last = match last {
-                Child::Lives(_, _, going) => Last::Lives(going.clone()),
-                Child::Effect(name, going) => Last::Effect(name, going.clone()),
-                Child::Scope(scope) => Last::Scope(scope.clone()),
-            };
-            (*number, last)
-        });
+        let last = children.all.last_key_value();
+        let last = last.map(|(number, last)| (*number, last.clone()));
         children.closed |= last.is_none() || Instant::now() >= deadline;
         last
     }
-}
-
-/// What a scope that closes waits for next.
-enum Last {
-    Lives(Going),
-    Effect(&'static str, Going),
-    Scope(Scope),
 }
 
 /// One start of `work`, and why it faulted if it did. A panic is a fault of
@@ -378,6 +366,15 @@ async fn keeps(
     }
 }
 
+/// Work that `does` of what it is `of`, each time it is begun.
+pub(crate) fn work<S, F>(of: S, does: impl Fn(S, Token) -> F + Send + Sync + 'static) -> Work
+where
+    S: Clone + Send + Sync + 'static,
+    F: Future<Output = Exit> + Send + 'static,
+{
+    Box::new(move |token| Box::pin(does(of.clone(), token)))
+}
+
 impl Tasks for Scope {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
         self.begin(false, |number| Child::Effect(name, self.task(number, work)));
@@ -393,7 +390,7 @@ impl Tasks for Scope {
                     scope.faults(name, why);
                 }
             };
-            Child::Lives(name, over, self.task(number, lives))
+            Child::Lives(name, over.into(), self.task(number, lives))
         });
     }
 }

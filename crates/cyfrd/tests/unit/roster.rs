@@ -14,6 +14,22 @@ use serde_json::value::to_raw_value;
 
 use super::*;
 
+impl Roster {
+    /// The names of the operations it answers and of the streams it opens.
+    pub(crate) fn names(&self) -> (Vec<String>, Vec<String>) {
+        let Table {
+            operations,
+            streams,
+            ..
+        } = &self.table;
+        let operations = operations.keys().map(OpName::to_string).collect();
+        (
+            operations,
+            streams.keys().map(StreamName::to_string).collect(),
+        )
+    }
+}
+
 /// Starts each piece of work on the test's own runtime.
 struct Spawned;
 
