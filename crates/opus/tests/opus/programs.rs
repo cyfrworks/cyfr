@@ -8,8 +8,12 @@
 mod brain;
 #[path = "programs/browser.rs"]
 mod browser;
+#[path = "programs/crash.rs"]
+mod crash;
 #[path = "programs/definitions.rs"]
 mod definitions;
+#[path = "programs/packs.rs"]
+mod packs;
 #[path = "programs/server.rs"]
 mod server;
 #[path = "programs/service.rs"]

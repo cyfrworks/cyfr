@@ -230,11 +230,15 @@ impl Opus {
     /// Writes down the end of each session that was found to be over: by
     /// whoever used it, because its right ended, or because nobody uses it.
     async fn tends(&self) {
-        let now = self.sanctum.store().now().0;
+        // Those that go on are looked up before the rows are read: each was
+        // written down before it was one of them, and one that begins
+        // meanwhile is none of these.
+        let all = self.held.all();
         let store = self.sanctum.store();
+        let now = store.now().0;
         let open = store.read(|tx| rows::attached_now(&tx.home::<OpusTables>()));
         let open = open.await;
-        for live in self.held.all() {
+        for live in all {
             let unused = now.saturating_sub(live.used_at.load(Ordering::Relaxed));
             if live.right.is_cancelled() {
                 live.finds(Over::RIGHT_ENDED);

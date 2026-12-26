@@ -9,8 +9,8 @@ use std::time::Duration;
 use arca::Lane;
 use arca::testkit::read_by_hand;
 use opus::ops::{ScheduleHandlers, ScheduleSet};
-use opus::testkit::locus::backends::client::Controller;
-use opus::testkit::locus::backends::client_of;
+use opus::testkit::locus::backends::client::{Controller, Undone};
+use opus::testkit::locus::backends::{Code, client_of};
 use opus::testkit::programs::brain::FakeBrain;
 use opus::{BrainBlock, BrainPost, BrainSaid, BrainSession, BrainStart, SESSION_ENDED};
 use prima::{Generation, StandingId, ThreadId, TurnId};
@@ -30,11 +30,19 @@ impl Home {
         }
     }
 
-    /// Every folder the service has, asked for as the home asks.
+    /// Every folder the service has, asked for as the home asks, once it has
+    /// greeted the service.
     pub(super) async fn folders(&self) -> Vec<String> {
         let client = client_of(&self.locus).unwrap();
-        let homes = client.homes(&self.controller()).await.unwrap();
-        homes.into_iter().map(|it| it.home_id).collect()
+        loop {
+            match client.homes(&self.controller()).await {
+                Ok(homes) => return homes.into_iter().map(|it| it.home_id).collect(),
+                Err(Undone::Refused(refused)) if refused.code == Code::StaleControl => {
+                    tokio::task::yield_now().await;
+                }
+                Err(undone) => panic!("{undone:?}"),
+            }
+        }
     }
 
     /// Waits until the service has these folders and no other.
