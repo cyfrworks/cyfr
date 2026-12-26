@@ -2136,7 +2136,7 @@
             },
             "disclosable": true,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
-            "kind": "chat",
+            "kind": "registry",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "revision": 9007199254740991,
             "sealed": {
@@ -2213,7 +2213,7 @@
             },
             true,
             "ent_01a09fee-045b-770b-b745-a62792bb8798",
-            "chat",
+            "registry",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             9007199254740991,
             {

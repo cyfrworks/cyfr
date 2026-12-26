@@ -11,15 +11,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arca::{Lane, WriteTx};
+use arca::{AthanorGrant, Lane, ReserveState, Tx, WriteTx};
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
 use prima::digest::Digest;
+use prima::flow::Widening;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::teller::{Binding, Envelope};
 use prima::{
-    Actor, CardId, Class, Generation, OpDecl, OpName, PersonId, Reason, Refusal, Stage, StandingId,
+    Actor, CardId, Class, EntryId, Generation, OpDecl, OpName, PersonId, Reason, Refusal, Stage,
+    StandingId,
 };
 
 use crate::deck::{self, Settlement};
@@ -42,7 +44,7 @@ const NO_SESSION: Refusal = Refusal::new(
     "Sign in to this home to confirm this.",
 );
 
-/// What a guarded call is about to do.
+/// What a guarded call is about to do: one for each kind of line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineKind {
     /// A request that carries no credential.
@@ -56,6 +58,38 @@ pub enum LineKind {
         /// Where this request goes, which the credential has to cover.
         to: To,
     },
+    /// A file or a folder of the athanor's storage, and what is done to it.
+    Storage { path: String, action: StorageAction },
+    /// A field of the credential of the manifest's `need`, shown to the
+    /// code that asks.
+    Secret { need: String, field: String },
+    /// What a reagent asks leave for itself: an action its manifest
+    /// declares, in the reagent's own line, with exactly what it would do.
+    /// An outsider wrote the last two.
+    Ask {
+        action: String,
+        summary: String,
+        payload: String,
+    },
+    /// A tool a turn is about to use: one of an outside server's, or of the
+    /// home's own where it names none.
+    Tool {
+        server: Option<String>,
+        tool: String,
+    },
+    /// What a run or a turn is about to say where others read, which drew
+    /// on what some of them could not have read.
+    Aloud { widening: Widening },
+}
+
+/// What is done to a path of storage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageAction {
+    Read,
+    /// Replacing a file, or adding to one.
+    Write,
+    List,
+    Delete,
 }
 
 /// Where one request goes, over its destination's scheme and port.
@@ -167,15 +201,24 @@ impl<'a> Arguments<'a> {
     }
 }
 
+/// Something a card shows of a change that no argument of the call spells:
+/// what its owner makes of them.
+pub(crate) struct Also {
+    pub(crate) name: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) value: String,
+}
+
 /// What its person is shown of a call of `decl` before they sign for it: the
-/// resource it is on and every argument the catalog gives a label, with
-/// nothing left out and nothing said of the others. An argument that holds
-/// others is shown as each of them.
+/// resource it is on, every argument the catalog gives a label, and what its
+/// owner shows `also`, with nothing left out and nothing said of the others.
+/// An argument that holds others is shown as each of them.
 pub(crate) fn preview(
     home: Home,
     athanor: String,
     decl: &OpDecl,
     asked: Arguments<'_>,
+    also: Vec<Also>,
 ) -> Result<Preview, Unconfirmable> {
     let mut details = BTreeMap::new();
     let mut labels = Vec::new();
@@ -183,6 +226,10 @@ pub(crate) fn preview(
         if let Some(value) = asked.get(name) {
             show(name, label, value, &mut details, &mut labels);
         }
+    }
+    for Also { name, label, value } in also {
+        details.insert(name.to_owned(), Detail::Text(value));
+        labels.push((name.to_owned(), label.to_owned()));
     }
     let resource = decl.resource.as_ref();
     let preview = Preview {
@@ -222,8 +269,16 @@ fn show(
         Value::Null => return,
         Value::Object(members) => {
             for (member, value) in members.iter() {
-                let (name, label) = (format!("{name}_{member}"), format!("{label}: {member}"));
-                show(&name, &label, value, details, labels);
+                let held = format!("{name}_{member}");
+                match value {
+                    // A case that holds nothing says all it has to by its
+                    // name: `everyone`.
+                    Value::Object(nothing) if nothing.iter().next().is_none() => {
+                        details.insert(held.clone(), Detail::Text(member.to_owned()));
+                        labels.push((held, label.to_owned()));
+                    }
+                    _ => show(&held, &format!("{label}: {member}"), value, details, labels),
+                }
             }
             return;
         }
@@ -335,8 +390,9 @@ impl Cards {
                 // Nothing is verified for a card that waits no more. One
                 // whose time is up ends here, and the answer is refused.
                 (Err(why), _) => {
+                    // A card that ends takes nothing on.
                     let core = core.clone();
-                    let swept = self.core.store.write(Lane::Normal, move |tx| {
+                    let swept = self.core.store.write(Lane::Control, move |tx| {
                         deck::sweep(&core, tx, found.athanor)
                     });
                     swept.await?;
@@ -352,7 +408,14 @@ impl Cards {
             signed_by(&core, found.person, &home, &request, &signed).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
-        let settled = self.core.store.write(Lane::Normal, move |tx| {
+        // While the home's storage is depleted an answer is taken in the
+        // lane of what only takes authority away, and only one that does is
+        // taken there (`deck::settle`).
+        let lane = match self.core.store.reserve() {
+            ReserveState::Ok => Lane::Normal,
+            ReserveState::Depleted => Lane::Control,
+        };
+        let settled = self.core.store.write(lane, move |tx| {
             drop(call.enter(tx)?);
             deck::settle(&core, tx, &found, &settlement)
         });
@@ -361,6 +424,29 @@ impl Cards {
             revision: settled.await??,
             verdict,
         })
+    }
+
+    /// Leaves a card that nobody watches for its person: it waits for them
+    /// with no deadline, and whoever asked goes on without it. It joins the
+    /// transaction that ends what asked, so that neither is so without the
+    /// other.
+    pub fn leave(&self, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
+        self.core.judge.leave(&self.core, tx, card)
+    }
+
+    /// What a person's own pull or push of a release allows: one request to
+    /// a registry with the credential they keep for it, in the transaction
+    /// that holds their athanor open. Nobody is asked, since they are the
+    /// one who acts.
+    pub fn registry<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        owner: &AthanorGrant<'x>,
+        entry: EntryId,
+    ) -> Result<Allowed, Refusal> {
+        let rows = self.core.rows(tx);
+        let judge = &self.core.judge;
+        judge.registry(&self.core, &rows, owner.athanor(), entry)
     }
 
     /// Ends every open card `asker` raised.

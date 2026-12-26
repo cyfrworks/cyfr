@@ -6,3 +6,9 @@ declare module "*.css" {
   const text: string;
   export default text;
 }
+
+// Every module of a folder, in the order of their names, as the build gathers them.
+declare module "gathered:*" {
+  const modules: readonly import("./allow.ts").Lists[];
+  export default modules;
+}

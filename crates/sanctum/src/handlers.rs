@@ -8,22 +8,25 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::chat::Platform;
+use prima::confirm::Unconfirmable;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Sealed};
-use prima::{AthanorId, Class, Reason, Refusal, Seq};
+use prima::{AthanorId, Class, HomeId, OpDecl, Operation, Reason, Refusal, Seq, json};
 use tokio::sync::watch;
 use tokio::time::{Duration, timeout};
 
 use crate::awaited::unanswered;
+use crate::cards::{Also, Arguments};
 use crate::channels;
 use crate::deck::{self, Surface};
+use crate::gate::Found;
 use crate::ops::system::Card;
 use crate::ops::{
     ChannelHandlers, ChannelPair, ChannelPairAnswer, SystemAnswers, SystemAnswersAnswer,
     SystemCards, SystemForget, SystemForgetAnswer, SystemHandlers, SystemSettle,
     SystemSettleAnswer, VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake,
-    VaultIntakeAnswer, VaultList, VaultListAnswer, VaultPut, VaultPutAnswer, VaultRevoke,
-    VaultRevokeAnswer, VaultUpdate, VaultUpdateAnswer,
+    VaultIntakeAnswer, VaultList, VaultListAnswer, VaultPut, VaultPutAnswer, VaultPutArgs,
+    VaultRevoke, VaultRevokeAnswer, VaultUpdate, VaultUpdateAnswer,
 };
 use crate::rows::{CardEvent, CardState, EntryRow};
 use crate::source::Items;
@@ -44,7 +47,48 @@ const fn kind_of(kind: ops::vault::CredentialKind) -> CredentialKind {
     match kind {
         ops::vault::CredentialKind::ApiKey => CredentialKind::ApiKey,
         ops::vault::CredentialKind::Chat => CredentialKind::Chat,
+        ops::vault::CredentialKind::Registry => CredentialKind::Registry,
     }
+}
+
+/// What a secret of these arguments is bound to. The binding is what the
+/// call itself says: the teller opens the secret only if it was sealed for
+/// exactly that, and its person signs for its digest.
+fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Binding {
+    Binding {
+        home,
+        athanor,
+        entry: args.entry,
+        revision: args.revision,
+        kind: kind_of(args.kind),
+        destination: args.destination.clone(),
+        disclosable: args.disclosable,
+        oauth: None,
+    }
+}
+
+/// What a confirmation of `decl` shows beside the arguments it labels: for
+/// a credential, the digest of what its secret is bound to, so that what
+/// its person signs, what they saw and what is kept are one.
+pub(crate) fn shown_too(
+    core: &Core,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    if decl.name != VaultPut::NAME {
+        return Ok(Vec::new());
+    }
+    let unread = || crate::cards::unshowable(&Unconfirmable::PreviewMismatch);
+    let written = json::write(&json::Value::Object(asked.0.clone()));
+    let args: VaultPutArgs = serde_json::from_str(&written).map_err(|_| unread())?;
+    let bound = binding(core.store.home(), found.athanor, &args);
+    let digest = bound.digest().map_err(|_| unread())?;
+    Ok(vec![Also {
+        name: "binding",
+        label: "Bound as",
+        value: digest.to_string(),
+    }])
 }
 
 impl VaultHandlers for Sanctum {
@@ -110,16 +154,7 @@ impl VaultHandlers for Sanctum {
             let args = call.args();
             // The binding is what the call itself says. The teller opens
             // the secret only if it was sealed for exactly that.
-            let binding = Binding {
-                home: store.home(),
-                athanor: athanor.await?,
-                entry: args.entry,
-                revision: args.revision,
-                kind: kind_of(args.kind),
-                destination: args.destination.clone(),
-                disclosable: args.disclosable,
-                oauth: None,
-            };
+            let binding = binding(store.home(), athanor.await?, args);
             let sealed = Sealed {
                 kid: args.sealed.kid.clone(),
                 enc: args.sealed.enc.clone(),
@@ -260,7 +295,7 @@ enum Look {
         next_expiry: Option<u64>,
     },
     /// One change, as its card is now. None for a card that is gone.
-    Shown(Option<Event<Card>>),
+    Shown(Option<Box<Event<Card>>>),
 }
 
 /// The most changes one listing takes: as far back as the stream is read.
@@ -288,10 +323,10 @@ impl Deck {
                 let Some(card) = rows.card(change.card)? else {
                     return Ok(Look::Shown(None));
                 };
-                return Ok(Look::Shown(Some(Event {
+                return Ok(Look::Shown(Some(Box::new(Event {
                     seq: Seq(change.seq),
-                    data: deck::item(&core.catalog, &card, &change, surface)?,
-                })));
+                    data: deck::item(&core, &card, &change, surface)?,
+                }))));
             }
             let last = rows.last_card_seq()?;
             let changes: Vec<_> = match after {
@@ -370,7 +405,7 @@ impl Items<Event<Card>> for Deck {
                     };
                     self.listed.pop_front();
                     match shown {
-                        Some(event) => return Some(event),
+                        Some(event) => return Some(*event),
                         None => continue,
                     }
                 }

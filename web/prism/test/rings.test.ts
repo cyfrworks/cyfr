@@ -8,6 +8,7 @@
 //   node build.mjs && node --test "test/*.test.ts"
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -20,6 +21,7 @@ import { Forms } from "../kernel/src/forms.ts";
 import { Frames } from "../kernel/src/frames.ts";
 import { Sync } from "../kernel/src/sync.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, until } from "../kernel/test/fakes.ts";
+import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
 import { CyfrError, connect } from "../sdk/src/cyfr.ts";
 
@@ -75,7 +77,7 @@ function rings(store = new FakeStore()) {
     state: (open, waiting) => void sys.push([open, waiting]),
     now: () => performance.now(),
   });
-  const bridge = new Bridge(sync, frames, forms, (message) => kernelEnd.postMessage(message), () => layer.open);
+  const bridge = new Bridge(sync, confirmations, frames, forms, (message) => kernelEnd.postMessage(message), () => layer.open);
   kernelEnd.onmessage = (event) => bridge.heard(event.data);
   sync.sub("system.cards", {}, { ev: (_seq, card) => layer.take(card), end() {} });
   sync.start();
@@ -105,6 +107,14 @@ function signedBy(url: string): string {
   const request = JSON.parse(Buffer.from(new URL(url).hash.slice(1), "base64url").toString());
   return Buffer.from(JSON.stringify({ challenge: request.challenge })).toString("base64url");
 }
+
+test("the kernel a home serves has every family's list in it, as these tests' kernel has", () => {
+  const { kernel } = JSON.parse(readFileSync(at("../dist/manifest.json"), "utf8"));
+  const script = readFileSync(at(`../dist/${kernel.script}`), "utf8");
+  const names = families.flatMap((family) => [...family.operations, ...family.streams]);
+  assert.ok(names.length > 0);
+  for (const name of names) assert.ok(script.includes(`"${name}"`), name);
+});
 
 test("the application may not reach what is the kernel's alone, over a real port", async () => {
   const { app, appEnd, end } = rings();

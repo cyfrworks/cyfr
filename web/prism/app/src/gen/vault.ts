@@ -47,7 +47,7 @@ export interface Entry {
 
 export type EntryId = string;
 
-export type EntryKind = "api_key" | "chat" | "oauth";
+export type EntryKind = "api_key" | "chat" | "registry" | "oauth";
 
 export type EntryState = "live" | "suspended" | "revoked";
 

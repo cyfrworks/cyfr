@@ -11,7 +11,7 @@ operations:
     planes: [external]
     caller: person
     scope: home
-    kernel_only: false
+    kernel_only: true
     requestable: false
     replay: never
     reduces_authority: false

@@ -6,6 +6,7 @@
 // keeps to the kernel is refused here, before the home hears of it.
 
 import { mayCall, mayRead } from "./allow.ts";
+import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
 import type { Filled, Forms } from "./forms.ts";
 import type { Frames } from "./frames.ts";
@@ -19,15 +20,19 @@ export class Bridge {
   /** The application's numbers for its streams, and the socket's. */
   readonly #streams = new Map<number, number>();
   readonly #sync: Sync;
+  readonly #calls: Confirmations;
   readonly #frames: Frames;
   readonly #forms: Forms;
   readonly #tell: (message: ToApp) => void;
   readonly #asked: () => boolean;
   #ended = false;
 
-  /** `asked` says whether a card waits for its person: no form is opened over one. */
-  constructor(sync: Sync, frames: Frames, forms: Forms, tell: (message: ToApp) => void, asked: () => boolean) {
-    [this.#sync, this.#frames, this.#forms, this.#asked] = [sync, frames, forms, asked];
+  /**
+   * `calls` makes the application's calls as it makes the kernel's own: one the home answers once is sent once, and one
+   * answered with a card is kept until the card is settled. `asked` says whether a card waits for its person: no form is opened over one.
+   */
+  constructor(sync: Sync, calls: Confirmations, frames: Frames, forms: Forms, tell: (message: ToApp) => void, asked: () => boolean) {
+    [this.#sync, this.#calls, this.#frames, this.#forms, this.#asked] = [sync, calls, frames, forms, asked];
     // What an application asked is answered to it alone, and never to the one loaded after it.
     this.#tell = (message) => void (this.#ended || tell(message));
   }
@@ -43,7 +48,7 @@ export class Bridge {
     }
     switch (message.t) {
       case "op":
-        return this.#answer(message.id, mayCall(message.op) ? this.#sync.call(message.op, message.args, message.idem) : { refusal: kept() });
+        return this.#answer(message.id, mayCall(message.op) ? this.#calls.call(message.op, { ...message.args }, message.idem) : { refusal: kept() });
       case "sub":
         return this.#sub(message);
       case "unsub": {

@@ -20,6 +20,8 @@ pub struct Authority {
     pub comment: String,
     pub callers: Vec<Caller>,
     pub scopes: Vec<Scope>,
+    /// The families that are the home's own to administer.
+    pub administered: Vec<String>,
     pub ceilings: Vec<Ceiling>,
     /// The class a call is refused with, by the step that refuses it.
     pub refusals: BTreeMap<String, String>,
@@ -241,6 +243,13 @@ impl Authority {
                 .signed()
                 .any(|(_, signed)| signed.name == op.name && signed.kernel_only)
             || held(&admitting.families, family) && held(&admitting.verbs, verb)
+    }
+
+    /// Whether the operation or the stream of this name is of a family that
+    /// is the home's own to administer.
+    pub fn administers(&self, name: &str) -> bool {
+        let family = halves(name).0;
+        self.administered.iter().any(|held| held == family)
     }
 
     /// Whether the kernel alone reads the stream of this name.

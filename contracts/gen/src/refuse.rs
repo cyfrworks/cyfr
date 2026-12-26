@@ -102,7 +102,7 @@ const TAKEN_TYPES: [&str; 14] = [
 /// Why a declaration is refused, and what it is refused for.
 type Rule<T> = (&'static str, fn(&Family, &T) -> bool);
 
-const OF_OPERATIONS: [Rule<Operation>; 29] = [
+const OF_OPERATIONS: [Rule<Operation>; 31] = [
     (
         "cli needs mcp: the command line speaks nothing else",
         |_, op| op.cli && !op.mcp,
@@ -152,6 +152,12 @@ const OF_OPERATIONS: [Rule<Operation>; 29] = [
         "reduces_authority: by_card is system.settle's alone",
         |_, op| op.reduces_authority == "by_card" && op.name != "system.settle",
     ),
+    // Whether an answer takes authority away is its card's and its verdict's
+    // to say, and never the same for every one.
+    (
+        "system.settle is judged by its card: it needs reduces_authority: by_card",
+        |_, op| op.name == "system.settle" && op.reduces_authority != "by_card",
+    ),
     ("a read needs no confirmation", |_, op| {
         op.fresh.is_some() && is_read(op)
     }),
@@ -183,6 +189,12 @@ const OF_OPERATIONS: [Rule<Operation>; 29] = [
     (
         "a call reaches one thread, and two arguments name one",
         |family, op| names_two_threads(family, &op.args),
+    ),
+    // Whoever acts on a shared thread sits in it. Under any other scope
+    // nobody would have looked.
+    (
+        "an argument it requires names a shared thread: it needs scope: shared or thread",
+        |family, op| !matches!(op.scope.as_str(), "shared" | "thread") && sits(family, &op.args),
     ),
     (
         "an argument names an athanor: a call reaches its caller's own and no other",
@@ -286,7 +298,7 @@ type Held<T> = (&'static str, fn(&Authority, &T) -> bool);
 /// contracts.md §3.2, as the tables have them. Without its row a change
 /// would go through on a session alone, and under a row the tables do not
 /// sign it for its card would say what it is not.
-const OF_NAMED_OPERATIONS: [Held<Operation>; 3] = [
+const OF_NAMED_OPERATIONS: [Held<Operation>; 4] = [
     (
         "the kernel alone sends this: it needs kernel_only: true",
         |authority, op| authority.is_kernels(op) && !op.kernel_only,
@@ -302,12 +314,22 @@ const OF_NAMED_OPERATIONS: [Held<Operation>; 3] = [
         "fresh names a row, and contracts/authority.json signs this for under none",
         |authority, op| op.fresh.is_some() && authority.row_of(&op.name).is_none(),
     ),
+    (
+        "its family is the home's own to administer: it needs scope: home",
+        |authority, op| authority.administers(&op.name) && op.scope != "home",
+    ),
 ];
 
-const OF_NAMED_STREAMS: [Held<Stream>; 1] = [(
-    "the kernel alone reads this: it needs kernel_only: true",
-    |authority, stream| authority.reads_alone(&stream.name) && !stream.kernel_only,
-)];
+const OF_NAMED_STREAMS: [Held<Stream>; 2] = [
+    (
+        "the kernel alone reads this: it needs kernel_only: true",
+        |authority, stream| authority.reads_alone(&stream.name) && !stream.kernel_only,
+    ),
+    (
+        "its family is the home's own to administer: it needs scope: home",
+        |authority, stream| authority.administers(&stream.name) && stream.scope != "home",
+    ),
+];
 
 fn is_external(planes: &[String]) -> bool {
     planes.iter().any(|plane| plane == "external")
@@ -581,6 +603,11 @@ fn is_unplaced(family: &Family, scope: &str, object: &Object) -> bool {
         "shared" => !threads.any(|(field, kind)| field.required && kind != "prima::ThreadId"),
         _ => false,
     }
+}
+
+/// Whether a call cannot be made without naming a shared thread.
+fn sits(family: &Family, object: &Object) -> bool {
+    threads(family, object).any(|(field, kind)| field.required && kind == "prima::SharedThreadId")
 }
 
 fn names_two_threads(family: &Family, object: &Object) -> bool {

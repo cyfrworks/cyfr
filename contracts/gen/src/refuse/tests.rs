@@ -174,12 +174,24 @@ fn case(held: &Value) -> Value {
     ] })
 }
 
-/// The one operation under another name, for a rule that is of a name.
+/// The one operation under another name, for a rule that is of a name: of
+/// the home's scope where its family is the home's own, and of its caller's
+/// own otherwise.
 fn named(family: &str, owner: &str, name: &str, changes: Vec<Change>) -> String {
+    let scope = if authority().administers(name) {
+        "home"
+    } else {
+        "athanor"
+    };
+    scoped(scope, (family, owner, name), changes)
+}
+
+/// The same under `scope`.
+fn scoped(scope: &str, (family, owner, name): (&str, &str, &str), changes: Vec<Change>) -> String {
     let mut value = planted(changes);
     let mut operation = value["operations"]["thread.rename"].take();
     // Nobody but the thread's own family has a thread to name.
-    operation["scope"] = json!("athanor");
+    operation["scope"] = json!(scope);
     let file = json!({
         "family": family, "owner": owner, "operations": { name: operation },
         "$defs": { "ThreadRef": value["$defs"]["ThreadRef"] }
@@ -250,6 +262,20 @@ fn of_operations() -> Vec<Planted> {
             "requestable by a key",
             vec![op("caller", json!("key")), op("requestable", json!(true))],
             "requestable needs a caller that may be a person, who approves it",
+        ),
+        (
+            "a shared thread under the caller's own scope",
+            vec![
+                op("scope", json!("athanor")),
+                op(
+                    "args/properties/thread",
+                    json!({
+                        "type": "string", "maxLength": 40, "x-rust": "prima::SharedThreadId",
+                        "examples": ["sth_01a09fee-045b-770b-b745-a62792bb8798"]
+                    }),
+                ),
+            ],
+            "an argument it requires names a shared thread: it needs scope: shared or thread",
         ),
         (
             "requestable by nobody",
@@ -645,8 +671,11 @@ fn what_the_kernel_alone_sends_is_declared_so() {
         ("pairing", "pairing.create"),
         ("pairing", "pairing.pair"),
         ("pairing", "pairing.readmit"),
+        ("invitation", "invitation.create"),
+        ("pairing", "pairing.settle"),
         ("session", "session.end"),
         ("session", "session.lock"),
+        ("session", "session.unlock"),
         ("share", "share.audience"),
         ("share", "share.create"),
         ("system", "system.answers"),
@@ -658,6 +687,9 @@ fn what_the_kernel_alone_sends_is_declared_so() {
     ] {
         let mut declared = vec![op("replay", json!("never"))];
         declared.extend(authority().row_of(name).map(|row| op("fresh", json!(row))));
+        if name == "system.settle" {
+            declared.push(op("reduces_authority", json!("by_card")));
+        }
         let refused = named(family, "sanctum", name, declared.clone());
         assert_eq!(said_of(&refused, name), [kernels], "{name}");
         declared.push(op("kernel_only", json!(true)));
@@ -1085,6 +1117,7 @@ fn every_rule_has_a_violation_planted() {
     // A rule of a name has a test of its own, on the operation that has it.
     let mut operations = said(of_operations());
     operations.insert("its answer holds a secret that is said once: it needs replay: never");
+    operations.insert("system.settle is judged by its card: it needs reduces_authority: by_card");
     assert_eq!(
         operations,
         OF_OPERATIONS.iter().map(|(why, _)| *why).collect()
@@ -1100,12 +1133,45 @@ fn every_rule_has_a_violation_planted() {
             "the kernel alone sends this: it needs kernel_only: true",
             "this is signed for: fresh needs its row of the confirmation table",
             "fresh names a row, and contracts/authority.json signs this for under none",
+            "its family is the home's own to administer: it needs scope: home",
         ]
     );
     assert_eq!(
         OF_NAMED_STREAMS.map(|(why, _)| why),
-        ["the kernel alone reads this: it needs kernel_only: true"]
+        [
+            "the kernel alone reads this: it needs kernel_only: true",
+            "its family is the home's own to administer: it needs scope: home",
+        ]
     );
+}
+
+/// What administers the home is the home's, and what answers a card is
+/// judged by the card: neither is its owner's to declare otherwise.
+#[test]
+fn what_is_the_homes_own_and_what_settles_a_card_are_declared_so() {
+    let homes = "its family is the home's own to administer: it needs scope: home";
+    for (family, name) in [
+        ("door", "door.deny"),
+        ("door", "door.list"),
+        ("invitation", "invitation.revoke"),
+        ("settings", "settings.update"),
+    ] {
+        for scope in ["athanor", "none"] {
+            let refused = scoped(scope, (family, "sanctum", name), vec![]);
+            assert_eq!(said_of(&refused, name), [homes], "{name} {scope}");
+        }
+        assert_eq!(named(family, "sanctum", name, vec![]), "", "{name}");
+    }
+    assert_eq!(named("decision", "sanctum", "decision.list", vec![]), "");
+    let by_card = "system.settle is judged by its card: it needs reduces_authority: by_card";
+    for reduces in [json!(true), json!(false)] {
+        let settles = vec![
+            op("kernel_only", json!(true)),
+            op("reduces_authority", reduces),
+        ];
+        let refused = named("system", "sanctum", "system.settle", settles);
+        assert_eq!(said_of(&refused, "system.settle"), [by_card]);
+    }
 }
 
 /// Whatever the schema requires is missed by its name and at its place, and

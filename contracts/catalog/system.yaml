@@ -138,7 +138,8 @@ $defs:
     type: string
     enum: [deny, allow_once, allow_always, approve, cancel, sign, dismiss]
   # No card is longer than a frame of `/sync` carries, whatever it shows:
-  # every text of it at four bytes a character is under 262,144 bytes.
+  # with every character of every text written in six bytes, the most JSON
+  # writes one in, a card is under 262,144 bytes.
   Card:
     type: object
     additionalProperties: false
@@ -150,8 +151,8 @@ $defs:
         type: string
         enum: [line, ask, frame_request, fresh_confirmation, restore_checklist]
       state: { type: string, enum: [open, left, settled, expired, withdrawn] }
-      title: { type: string, minLength: 1, maxLength: 200 }
-      sentence: { type: string, maxLength: 1000 }
+      title: { type: string, minLength: 1, maxLength: 300 }
+      sentence: { type: string, maxLength: 400 }
       facts:
         type: array
         maxItems: 32
@@ -165,16 +166,26 @@ $defs:
       # What a settled card was answered.
       verdict: { $ref: "#/$defs/Verdict" }
       # With `sign` among the verdicts: the record the account's key signs.
-      signing: { type: string, maxLength: 16384 }
+      signing: { type: string, minLength: 1, maxLength: 16384 }
       # Where its person answers it, for a surface that may not.
       link: { type: string, minLength: 1, maxLength: 512 }
+      # Which of the lines a line is: one of `secret` asks to disclose one.
+      line: { type: string, enum: [http, credential, storage, secret, ask, tool, aloud] }
+      # The tincture whose app asks: on every frame request, and on a
+      # confirmation one raised.
+      app: { type: string, minLength: 1, maxLength: 200 }
+      # The operation a frame request asks for.
+      operation: { type: string, minLength: 3, maxLength: 64 }
+      # What exactly would be done, as it would be sent: on an ask and on a
+      # frame request, for as long as either waits. An outsider's text.
+      payload: { type: string, minLength: 1, maxLength: 4096 }
   Fact:
     type: object
     additionalProperties: false
     required: [label, value, untrusted]
     properties:
       label: { type: string, minLength: 1, maxLength: 80 }
-      value: { type: string, maxLength: 1024 }
+      value: { type: string, maxLength: 512 }
       # Written by a reagent, a model or an outsider: shown as text that may
       # say anything.
       untrusted: { type: boolean }

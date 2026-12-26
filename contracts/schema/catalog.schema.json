@@ -425,7 +425,7 @@
       "description": "contracts/authority.json: who may do what, as tables. What a table does not list is refused.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["$comment", "callers", "scopes", "ceilings", "refusals", "lines", "cards", "surfaces", "verdicts", "settlements", "frame_requests", "fresh", "kernel_only", "machines"],
+      "required": ["$comment", "callers", "scopes", "administered", "ceilings", "refusals", "lines", "cards", "surfaces", "verdicts", "settlements", "frame_requests", "fresh", "kernel_only", "machines"],
       "properties": {
         "$comment": { "type": "string" },
         "callers": {
@@ -459,6 +459,7 @@
             }
           }
         },
+        "administered": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Word" } },
         "ceilings": {
           "type": "array",
           "minItems": 1,
@@ -482,8 +483,17 @@
         "refusals": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["known", "shaped", "who_nobody", "who", "whose", "may", "fresh", "fresh_unsigned", "verdict"],
-          "patternProperties": { "^[a-z_]+$": { "type": "string", "pattern": "^[a-z_]+$" } }
+          "required": ["known", "shaped", "who_nobody", "who", "whose", "may", "fresh", "verdict"],
+          "properties": {
+            "known": { "$ref": "#/$defs/Word" },
+            "shaped": { "$ref": "#/$defs/Word" },
+            "who_nobody": { "$ref": "#/$defs/Word" },
+            "who": { "$ref": "#/$defs/Word" },
+            "whose": { "$ref": "#/$defs/Word" },
+            "may": { "$ref": "#/$defs/Word" },
+            "fresh": { "$ref": "#/$defs/Word" },
+            "verdict": { "$ref": "#/$defs/Word" }
+          }
         },
         "lines": {
           "type": "array",

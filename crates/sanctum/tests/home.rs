@@ -2991,3 +2991,233 @@ async fn an_operation_this_home_does_not_answer_is_not_here_and_asks_nobody() {
     asked(home.pair(&me, raw(a_pairing())).await);
     assert_eq!(home.waiting(&me).await.len(), 1);
 }
+
+/// While storage is depleted a card is denied or cancelled, and nothing
+/// that would take more on settles: what waits offers no more, and an
+/// approval that is sent all the same is refused as anything is that needs
+/// room.
+#[tokio::test]
+async fn a_depleted_home_takes_a_denial_and_a_cancellation_and_no_approval() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let line = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let other = asked_card(home.checks(http(run, person, 2, "the reagent")).await);
+    let change = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let shown = home.card(&me, change).await;
+    let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+    assert_eq!(shown.verdicts, [Verdict::Cancel, Verdict::Sign]);
+
+    let store = home.sanctum.store();
+    home.clock.leave_free(0);
+    arca::testkit::look_at_disk(store);
+    assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+
+    assert_eq!(home.card(&me, line).await.verdicts, [Verdict::Deny]);
+    let waits = home.card(&me, change).await;
+    assert_eq!(
+        (waits.verdicts, waits.signing),
+        (vec![Verdict::Cancel], None)
+    );
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Handler);
+    for verdict in ["allow_once", "allow_always"] {
+        assert_eq!(why(home.says(&me, line, verdict).await), no_room);
+    }
+    // Storing a credential takes authority on, so its signature waits too.
+    let sign = json!({
+        "card": change, "revision": shown.revision, "verdict": "sign", "signed": signed,
+    });
+    assert_eq!(why(home.settle(&me, raw(sign.clone())).await), no_room);
+    // No surface gives a verdict of another card's, depleted or not.
+    let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
+    assert_eq!(why(home.says(&me, line, "cancel").await), not_here);
+    assert_eq!(home.owed(), 0);
+
+    answer(home.says(&me, line, "deny").await);
+    answer(home.says(&me, change, "cancel").await);
+    assert_eq!(home.owed(), 2);
+
+    // With room again an approval is taken as it was before.
+    home.clock.leave_free(4 * arca::testkit::MARK);
+    arca::testkit::look_at_disk(store);
+    assert_eq!(store.reserve(), arca::ReserveState::Ok);
+    let offered = home.card(&me, other).await.verdicts;
+    assert_eq!(
+        offered,
+        [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways]
+    );
+    answer(home.says(&me, other, "allow_once").await);
+}
+
+/// What a secret is bound to is on the card its person signs: the digest
+/// the teller is handed with it, and another for another revision.
+#[tokio::test]
+async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
+    let home = home();
+    let me = home.alice().await;
+    let bound = |card: &Card| {
+        let facts = card.facts.iter();
+        let fact = facts.filter(|fact| fact.label == "Bound as");
+        let said: Vec<_> = fact.map(|fact| fact.value.clone()).collect();
+        assert_eq!(said.len(), 1, "{:?}", card.facts);
+        said[0].clone()
+    };
+    let args = a_key("OpenAI", "api_key", KEY, 1);
+    let first = asked(home.put(&me, raw(args.clone())).await);
+    let shown = bound(&home.card(&me, first).await);
+    answer(home.signs(&me, &alice(), first).await);
+    home.seals();
+    answer(home.put(&me, with(first, args)).await);
+    let sealed = home
+        .teller
+        .asked()
+        .into_iter()
+        .find_map(|(job, _)| match job {
+            Job::Seal { binding, .. } => Some(binding.digest().unwrap().to_string()),
+            Job::Hello { .. } | Job::Send { .. } => None,
+        });
+    assert_eq!(sealed, Some(shown.clone()));
+
+    let again = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 2))).await);
+    assert_ne!(bound(&home.card(&me, again).await), shown);
+    // And another where it may be sent to more.
+    answer(home.says(&me, again, "cancel").await);
+    let mut wider = a_key("OpenAI", "api_key", KEY, 2);
+    wider["destination"]["methods"] = json!(["POST", "GET"]);
+    let wider = asked(home.put(&me, raw(wider)).await);
+    assert_ne!(bound(&home.card(&me, wider).await), shown);
+}
+
+/// Whoever claims work for a standing holds it in that transaction: live
+/// there, with its person and the most it does, or refused.
+#[tokio::test]
+async fn a_standing_is_held_only_while_it_acts() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (channel, code) = home.pairs(&me).await;
+    let held = |home: &Home| {
+        let standings = home.sanctum.standings();
+        let store = home.sanctum.store().clone();
+        async move {
+            let held = store.write(Lane::Normal, move |tx| {
+                let live = standings.hold(tx, channel)?;
+                // What it is handed opens its person's own rows.
+                let own = ScopedRead::scope(&arca::Tx::read_athanor(tx, live.grant()));
+                Ok::<_, Refusal>((live.person(), live.ceiling().clone(), own))
+            });
+            held.await.map_err(|why| why.class)
+        }
+    };
+    // One whose chat has not sent its code acts for nobody yet.
+    assert_eq!(held(&home).await, Err(Class::Unauthenticated));
+    home.redeems(&code).await.unwrap();
+    let (person, ceiling, own) = held(&home).await.unwrap();
+    assert_eq!(person, person_of(&me));
+    assert!(matches!(own, prima::ScopeId::Athanor(_)), "{own:?}");
+    assert_eq!(ceiling.kind, sanctum::authority::StandingKind::Channel);
+    assert_eq!(ceiling.effects, [Effect::Read, Effect::Write]);
+
+    testing::stop(&home.sanctum, channel, false).await;
+    assert_eq!(held(&home).await, Err(Class::Unauthenticated));
+    let nobodys = StandingId::mint(1, [9; 10]);
+    let standings = home.sanctum.standings();
+    let none = home.sanctum.store().write(Lane::Normal, move |tx| {
+        standings.hold(tx, nobodys).map(|live| live.person())
+    });
+    assert_eq!(
+        none.await.map_err(|why| why.class),
+        Err(Class::Unauthenticated)
+    );
+}
+
+/// A card nobody watches is left for its person in the transaction that
+/// ends what asked: it waits for them with no time to wait out, and is
+/// answered as any other.
+#[tokio::test]
+async fn a_card_that_is_left_waits_for_its_person() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let card = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let before = home.card(&me, card).await;
+    assert_eq!(before.state, CardState::Open);
+
+    let leaves = |home: &Home, card| {
+        let cards = home.sanctum.cards();
+        let store = home.sanctum.store().clone();
+        async move {
+            let left = store.write(Lane::Normal, move |tx| cards.leave(tx, card));
+            left.await
+        }
+    };
+    leaves(&home, card).await.unwrap();
+    let left = home.card(&me, card).await;
+    assert_eq!((left.state, left.deadline), (CardState::Left, None));
+    assert_eq!(left.revision, before.revision + 1);
+    assert_eq!(left.verdicts, before.verdicts);
+    // Nobody is owed anything yet, and leaving it again changes nothing.
+    leaves(&home, card).await.unwrap();
+    leaves(&home, CardId::mint(1, [9; 10])).await.unwrap();
+    assert_eq!(home.card(&me, card).await.revision, left.revision);
+    assert_eq!(home.owed(), 0);
+    // For as long as its person may answer anything, it waits.
+    home.clock.advance_ms(50 * MINUTE_MS);
+    assert_eq!(home.card(&me, card).await.state, CardState::Left);
+    answer(home.says(&me, card, "allow_once").await);
+    assert_eq!(home.owed(), 1);
+    // One that was answered is not left: it waits no more.
+    leaves(&home, card).await.unwrap();
+    assert!(home.waiting(&me).await.is_empty());
+    assert_eq!(home.owed(), 1);
+}
+
+/// A person's own pull is allowed the credential they keep for a registry,
+/// and no other of theirs, and nobody else's.
+#[tokio::test]
+async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("ghcr", "registry", KEY, 1)).await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let allowed = |home: &Home, entry: &str| {
+        let (cards, me) = (home.sanctum.cards(), me.clone());
+        let entry = EntryId::parse(entry).unwrap();
+        let gate = home.sanctum.gate().clone();
+        let store = home.sanctum.store().clone();
+        async move {
+            let call = gate.admit::<Probe>(&me, raw(json!({}))).await;
+            let call = call.unwrap_or_else(|why| panic!("{why}"));
+            let allowed = store.read(move |tx| cards.registry(tx, &call.enter(tx)?, entry));
+            allowed
+                .await
+                .map_err(|why| (why.class, why.reason.as_str().to_owned()))
+        }
+    };
+    let pulled = allowed(&home, KEY).await.unwrap();
+    // It is what the teller attaches: the entry's own envelope and binding.
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let _ = home.teller.clone().answers(Ok(head));
+    let sent = home.sanctum.custody().send(pulled, to_example()).await;
+    assert_eq!(sent.map(|it| it.status).map_err(|why| why.class), Ok(200));
+    let attached = home
+        .teller
+        .asked()
+        .into_iter()
+        .find_map(|(job, _)| match job {
+            Job::Send { binding, .. } => Some((binding.entry.to_string(), binding.kind)),
+            Job::Hello { .. } | Job::Seal { .. } => None,
+        });
+    let registry = prima::teller::CredentialKind::Registry;
+    assert_eq!(attached, Some((KEY.to_owned(), registry)));
+
+    let none = Err((Class::NotFound, "no_credential_fits".to_owned()));
+    assert_eq!(allowed(&home, BOT).await.map(drop), none);
+    let nobodys = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    assert_eq!(allowed(&home, nobodys).await.map(drop), none);
+}

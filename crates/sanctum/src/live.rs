@@ -11,14 +11,14 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Effect, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, EntryRef, FrameId, GateRejection, OpDecl, OpName, PersonId, Reason, Refusal, Revision,
-    SharedThreadId, Stage, StandingId, StreamDecl,
+    AthanorId, CardId, Class, EntryId, EntryRef, FrameId, GateRejection, OpDecl, OpName, PersonId,
+    Reason, Refusal, Revision, ShareId, SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
 use crate::Core;
-use crate::authority::{self, CallerKind};
+use crate::authority::{self, CallerKind, StandingKind};
 use crate::awaited::awaits;
-use crate::cards::{Arguments, Checked, Confirmed, Line};
+use crate::cards::{Allowed, Arguments, Checked, Confirmed, Line};
 use crate::channels::CHANNELS;
 use crate::deck;
 use crate::gate::{
@@ -26,6 +26,7 @@ use crate::gate::{
     NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK,
 };
 use crate::rows::{DecisionRow, StandingState};
+use crate::standings::Ceiling;
 use crate::tables::{Rows, SanctumTables};
 
 pub(crate) struct Live;
@@ -36,12 +37,6 @@ const NOT_THIS_CALLER: Refusal = Refusal::new(
     "This cannot be asked for this way.",
 )
 .at(Stage::Who);
-const NOT_AN_ADMINISTRATOR: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("not_an_administrator"),
-    "Only an administrator of this home does this.",
-)
-.at(Stage::Where);
 const CEILING: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("above_ceiling"),
@@ -231,8 +226,10 @@ impl Asked {
             Some(Reach::Shared(_)) => return Err(NOWHERE),
             Some(Reach::Unscoped) if self.scope == ScopeClass::Home => {
                 let administrator = rows.person(person)?.is_some_and(|row| row.administrator);
+                // Whoever does not administer the home is told what anyone
+                // is of what is not there.
                 if !administrator {
-                    return Err(NOT_AN_ADMINISTRATOR);
+                    return Err(NOWHERE);
                 }
             }
             Some(Reach::Own | Reach::Unscoped) | None => {}
@@ -579,6 +576,41 @@ impl Judge for Live {
 
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         deck::line(core, tx, line)
+    }
+
+    fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
+        deck::leave(core, tx, card)
+    }
+
+    fn registry(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+    ) -> Result<Allowed, Refusal> {
+        deck::registry(core, rows, athanor, entry)
+    }
+
+    /// Every standing this home makes is a paired chat, and does what a
+    /// chat's ceiling lets it.
+    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal> {
+        const NOT_LIVE: Refusal = NOBODY.at(Stage::Whose);
+        let row = rows.standing(id)?.ok_or(NOT_LIVE)?;
+        let athanor = rows.athanor(row.athanor)?.ok_or(NOT_LIVE)?;
+        let found = whose(rows, athanor.person, Some(id))?;
+        let kind = StandingKind::Channel;
+        let effects = authority::tables().effects(kind);
+        Ok((found, Ceiling { kind, effects }))
+    }
+
+    fn shared(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        share: ShareId,
+    ) -> Result<Found, Refusal> {
+        todo!()
     }
 }
 

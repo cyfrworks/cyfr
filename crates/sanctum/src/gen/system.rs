@@ -361,6 +361,33 @@ pub mod system {
         ::serde::Serialize
     )]
     #[serde(remote = "Self")]
+    pub enum CardLine {
+        #[serde(rename = "http")]
+        Http,
+        #[serde(rename = "credential")]
+        Credential,
+        #[serde(rename = "storage")]
+        Storage,
+        #[serde(rename = "secret")]
+        Secret,
+        #[serde(rename = "ask")]
+        Ask,
+        #[serde(rename = "tool")]
+        Tool,
+        #[serde(rename = "aloud")]
+        Aloud,
+    }
+    ::prima::name_only!(CardLine);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
     pub enum CardState {
         #[serde(rename = "open")]
         Open,
@@ -377,6 +404,12 @@ pub mod system {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Card {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub app: Option<String>,
         pub card: ::prima::CardId,
         #[serde(
             default,
@@ -391,7 +424,25 @@ pub mod system {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub line: Option<CardLine>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub link: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub operation: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub payload: Option<String>,
         pub revision: u64,
         #[serde(
             default,
@@ -423,6 +474,9 @@ pub mod system {
     }
     impl ::prima::op::Bounded for Card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.app {
+                ::prima::op::check_text("app", value, 1, 200)?;
+            }
             ::prima::op::check_written("card", &self.card, 41, 41)?;
             if let Some(value) = &self.deadline {
                 ::prima::op::check_integer(
@@ -439,6 +493,12 @@ pub mod system {
             if let Some(value) = &self.link {
                 ::prima::op::check_text("link", value, 1, 512)?;
             }
+            if let Some(value) = &self.operation {
+                ::prima::op::check_text("operation", value, 3, 64)?;
+            }
+            if let Some(value) = &self.payload {
+                ::prima::op::check_text("payload", value, 1, 4096)?;
+            }
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),
@@ -446,12 +506,12 @@ pub mod system {
                 9007199254740991,
             )?;
             if let Some(value) = &self.sentence {
-                ::prima::op::check_text("sentence", value, 0, 1000)?;
+                ::prima::op::check_text("sentence", value, 0, 400)?;
             }
             if let Some(value) = &self.signing {
-                ::prima::op::check_text("signing", value, 0, 16384)?;
+                ::prima::op::check_text("signing", value, 1, 16384)?;
             }
-            ::prima::op::check_text("title", &self.title, 1, 200)?;
+            ::prima::op::check_text("title", &self.title, 1, 300)?;
             ::prima::op::check_len("verdicts", self.verdicts.len(), 0, 7)?;
             Ok(())
         }
@@ -472,7 +532,7 @@ pub mod system {
     impl ::prima::op::Bounded for Fact {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("label", &self.label, 1, 80)?;
-            ::prima::op::check_text("value", &self.value, 0, 1024)?;
+            ::prima::op::check_text("value", &self.value, 0, 512)?;
             Ok(())
         }
     }

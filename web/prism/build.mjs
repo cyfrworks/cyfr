@@ -17,6 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
@@ -44,6 +45,19 @@ const styleText = {
     build.onLoad({ filter: /\.css$/ }, async ({ path }) => {
       const { code } = await transform(await readFile(path, "utf8"), { loader: "css", minify: true });
       return { contents: code, loader: "text" };
+    });
+  },
+};
+
+/** The modules of a folder, in the order of their names: `gathered:<folder>`, from beside whatever imports it. */
+const gathered = {
+  name: "gathered",
+  setup(build) {
+    build.onResolve({ filter: /^gathered:/ }, ({ path, resolveDir }) => ({ path: join(resolveDir, path.slice("gathered:".length)), namespace: "gathered" }));
+    build.onLoad({ filter: /.*/, namespace: "gathered" }, async ({ path }) => {
+      const names = (await readdir(path)).filter((name) => name.endsWith(".ts")).sort();
+      const imports = names.map((name, nth) => `import * as m${nth} from ${JSON.stringify(`./${name}`)};`);
+      return { resolveDir: path, loader: "js", contents: `${imports.join("\n")}\nexport default [${names.map((_, nth) => `m${nth}`)}];` };
     });
   },
 };
@@ -76,7 +90,7 @@ async function lines(directory) {
 /** Builds everything into `out`, and resolves to the manifest it wrote. */
 export async function build(out = at("dist/")) {
   const [kernel, sdk, app, appStyle, appPage, kernelPage, kernelLines] = await Promise.all([
-    script("kernel/src/main.ts", "iife", [styleText]),
+    script("kernel/src/main.ts", "iife", [styleText, gathered]),
     script("sdk/src/main.ts", "iife"),
     script("app/src/main.ts", "esm"),
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),

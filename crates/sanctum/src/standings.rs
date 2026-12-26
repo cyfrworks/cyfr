@@ -6,12 +6,13 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, WriteTx};
+use arca::{Access, AthanorGrant, WriteTx};
 use prima::op::Effect;
 use prima::{PersonId, Refusal, StandingId};
 
 use crate::Core;
 use crate::authority::StandingKind;
+use crate::cards::Confirmed;
 
 /// The most a standing does, whatever its person may: its kind's own
 /// ceiling, and of that what this one was made with.
@@ -78,12 +79,14 @@ impl Standings {
     }
 
     /// Its person gives it back. One that a restore suspended is given back
-    /// under a signature, which the call that asks for it used up.
+    /// only with `signed`: the signature the call that asks for it used up
+    /// in this transaction.
     pub fn reenable<'x>(
         &self,
         tx: &WriteTx<'x>,
         owner: &AthanorGrant<'x>,
         id: StandingId,
+        signed: Option<Confirmed>,
     ) -> Result<(), Refusal> {
         todo!()
     }
@@ -101,8 +104,16 @@ impl Standings {
     /// Joins the caller's transaction: live now, or refused. Whoever claims
     /// a schedule's fire, a delivery or a feed's item does so in the
     /// transaction this is asked in, and so starts nothing for a standing
-    /// that has ended.
+    /// that has ended. The standing, its person and their athanor are all
+    /// read here.
     pub fn hold<'x>(&self, tx: &WriteTx<'x>, id: StandingId) -> Result<StandingLive<'x>, Refusal> {
-        todo!()
+        let core = &self.core;
+        let (found, ceiling) = core.judge.hold(&core.rows(tx), id)?;
+        let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, Access::Own, found.standing);
+        Ok(StandingLive {
+            person: found.person,
+            ceiling,
+            grant,
+        })
     }
 }

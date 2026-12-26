@@ -135,7 +135,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function load(): void {
     if (!live || !wanted || wanted === shown?.hash || layer.open) return;
     unload();
-    const bridge = new Bridge(sync, frames, forms, (message) => shown?.tell(message), () => layer.open);
+    const bridge = new Bridge(sync, confirmations, frames, forms, (message) => shown?.tell(message), () => layer.open);
     shown = { hash: wanted, bridge, ...mount(stage, wanted, (data) => bridge.heard(data)) };
   }
 

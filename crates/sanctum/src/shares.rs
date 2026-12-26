@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Tx, WriteTx};
+use arca::{Access, AthanorGrant, Tx, WriteTx};
 use prima::{PersonId, Refusal, ShareId};
 
 use crate::Core;
@@ -61,7 +61,15 @@ impl Shares {
         person: PersonId,
         share: ShareId,
     ) -> Result<SharedUse<'x>, Refusal> {
-        todo!()
+        let core = &self.core;
+        let owner = core.judge.shared(&core.rows(tx), person, share)?;
+        let grant = AthanorGrant::mint(&core.cap, tx, owner.athanor, Access::Share, owner.standing);
+        Ok(SharedUse {
+            share,
+            owner: owner.person,
+            user: person,
+            grant,
+        })
     }
 
     /// Counts one use against the share's caps for the day, in the

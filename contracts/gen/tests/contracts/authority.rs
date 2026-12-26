@@ -17,7 +17,7 @@ use contracts_gen::stub_home::{Caller, Made, spelled};
 use serde_json::Value;
 
 use crate::suite::Suite;
-use crate::support::read;
+use crate::support::{read, text};
 
 fn tables() -> Value {
     read(load::AUTHORITY)
@@ -58,13 +58,12 @@ fn every_operation_admits_whom_the_tables_say() {
             let of = row(&tables, "callers", "kind", kind);
             let on_plane = op.planes.iter().any(|plane| of["plane"] == **plane);
             let admitted = words(&of["classes"]).contains(&op.caller.as_str());
-            // Only a person who is there signs, and a session is one.
-            let signs = of["surface"] == "kernel";
+            // Whoever is let in to what is signed for is told to have it
+            // signed, whoever they are.
             let expected = match () {
                 () if !on_plane => Some(refusal("known")),
                 () if !admitted && kind == "anonymous" => Some(refusal("who_nobody")),
                 () if !admitted => Some(refusal("who")),
-                () if op.fresh.is_some() && !signs => Some(refusal("fresh_unsigned")),
                 () if op.fresh.is_some() => Some(refusal("fresh")),
                 () => None,
             };
@@ -80,6 +79,22 @@ fn every_operation_admits_whom_the_tables_say() {
         }
     }
     assert_eq!(asked, suite.operations().len() * CALLERS.len());
+    // The two kinds no stub calls as are let in as the kind beside them is:
+    // a device as a session, and a chat as a key, under its own ceiling.
+    let classes = |kind: &str| row(&tables, "callers", "kind", kind)["classes"].clone();
+    assert_eq!(classes("device"), classes("session"));
+    assert_eq!(classes("channel"), classes("key"));
+    assert_eq!(
+        tables["callers"].as_array().unwrap().len(),
+        CALLERS.len() + 2
+    );
+    // Nothing that is signed for is let in to anyone who could not see its
+    // card: a key and a chat answer one, and a run and a turn have none.
+    for (_, op, _) in suite.operations() {
+        if op.fresh.is_some() {
+            assert_eq!(op.planes, ["external"], "{}", op.name);
+        }
+    }
 }
 
 /// What is signed for is signed for under its own row, and nothing else is
@@ -173,9 +188,190 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog() {
             held.insert(stream.name.clone());
         }
     }
-    // Everything the tables name outright is in the catalog today.
-    for name in named.iter().chain(&words(&kernels["streams"])) {
-        assert!(held.contains(*name), "{name} is in no family");
+    // What the tables name outright is in the catalog, but for the two a
+    // device's own calls are to have: no other name is one of no family.
+    let streams = words(&kernels["streams"]);
+    let named = named.iter().chain(&streams);
+    let awaited: Vec<&str> = named
+        .filter(|name| !held.contains(**name))
+        .copied()
+        .collect();
+    assert_eq!(awaited, ["pairing.settle", "session.unlock"]);
+    // Whatever lets someone in, or says a secret once, is of a family the
+    // tables keep to the kernel by its verb.
+    let families = &kernels["admitting"]["families"];
+    assert_eq!(words(families), ["channel", "invitation", "key", "pairing"]);
+    assert_eq!(
+        words(&kernels["admitting"]["verbs"]),
+        ["create", "pair", "readmit"]
+    );
+    for (_, op, _) in suite.operations() {
+        if op.replay == "never" {
+            assert!(op.kernel_only, "{} says a secret once", op.name);
+        }
+    }
+}
+
+/// SECURITY.md §2.1 and §10, written out: what each kind of standing does
+/// at most. A chat reaches its person's Aqua, stops it, answers a card and
+/// reads what either says; a key does what its effects allow; what starts
+/// work by itself calls nothing by name; and none of them administers the
+/// home.
+#[test]
+fn each_standing_is_held_to_the_ceiling_the_rules_give_it() {
+    let tables = tables();
+    let ceiling = |standing: &str| row(&tables, "ceilings", "standing", standing).clone();
+    let chat = ceiling("channel");
+    assert_eq!(
+        words(&chat["operations"]),
+        ["message.send", "system.settle", "thread.stop"]
+    );
+    assert_eq!(words(&chat["streams"]), ["system.cards", "thread.events"]);
+    assert_eq!(words(&chat["effects"]), ["read", "write"]);
+    let key = ceiling("key");
+    assert_eq!(
+        (&key["operations"], &key["streams"]),
+        (&"any".into(), &"any".into())
+    );
+    let every = ["destructive", "execute", "external", "read", "write"];
+    assert_eq!(words(&key["effects"]), every);
+    for standing in ["schedule", "webhook", "feed"] {
+        let none = ceiling(standing);
+        let held = [&none["operations"], &none["streams"], &none["effects"]];
+        assert!(
+            held.iter().all(|it| words(it).is_empty() && it.is_array()),
+            "{standing}"
+        );
+    }
+    let ceilings = tables["ceilings"].as_array().unwrap();
+    assert_eq!(ceilings.len(), 5);
+    assert!(ceilings.iter().all(|it| it["home"] == false));
+}
+
+/// Whose rows an operation reaches is its scope's to say, and the rules
+/// say which scope: what administers the home is the home's, what acts on
+/// a shared thread is held to a seat in it, and an answer to a card is
+/// judged by the card. Each is read here from the files as their owners
+/// wrote them.
+#[test]
+fn every_operation_reaches_what_the_rules_say_it_reaches() {
+    let (suite, tables) = (Suite::catalog(), tables());
+    let administered = words(&tables["administered"]);
+    assert_eq!(administered, ["door", "invitation", "settings"]);
+    let scope = |scope: &str| row(&tables, "scopes", "scope", scope).clone();
+    // Whoever lacks what a scope needs is told what anyone is of what is
+    // not there.
+    for (needing, needs) in [
+        ("shared", "seat"),
+        ("thread", "seat_where_shared"),
+        ("home", "administrator"),
+    ] {
+        let of = scope(needing);
+        assert_eq!(
+            (&of["needs"], &of["without"]),
+            (&needs.into(), &"not_found".into())
+        );
+    }
+    let (mut homes, mut seated) = (0, 0);
+    for (family, op, _) in suite.operations() {
+        let written = &suite.written[&family.name]["operations"][&op.name];
+        let scope = written["scope"].as_str().unwrap();
+        let of_the_home = administered.contains(&family.name.as_str());
+        assert_eq!(scope == "home", of_the_home, "{}", op.name);
+        homes += usize::from(of_the_home);
+        // An argument that has to name a shared thread.
+        let required = words(&written["args"]["required"]);
+        let names_shared = required.iter().any(|name| {
+            let kind = &written["args"]["properties"][*name];
+            let kind = match kind["$ref"].as_str() {
+                Some(named) => {
+                    &suite.written[&family.name]["$defs"][named.rsplit('/').next().unwrap()]
+                }
+                None => kind,
+            };
+            kind["x-rust"] == "prima::SharedThreadId"
+        });
+        if names_shared {
+            assert!(matches!(scope, "shared" | "thread"), "{}", op.name);
+            seated += 1;
+        }
+        let by_card = written["reduces_authority"] == "by_card";
+        assert_eq!(by_card, op.name == "system.settle", "{}", op.name);
+    }
+    // There are some of each to hold: a rule nothing is held to holds
+    // nothing.
+    assert!(homes >= 4 && seated >= 3, "{homes} {seated}");
+}
+
+/// What a frame may do, and what it may ask its person for: the kernel's
+/// own list of what it forwards is the catalog's operations and streams
+/// that are not the kernel's alone, name for name, and whatever a frame may
+/// ask for is something a person may do from outside and the kernel does
+/// not keep, asked on the one card the tables give it.
+#[test]
+fn a_frame_calls_and_asks_for_what_the_catalog_lets_it() {
+    let tables = tables();
+    let cards = &tables["frame_requests"];
+    assert_eq!(cards["with_fresh"], "fresh_confirmation");
+    assert_eq!(cards["without_fresh"], "frame_request");
+    assert_eq!(
+        words(&cards["needs"]),
+        ["frame_live", "requestable", "declared", "shaped"]
+    );
+    let mut requestable = 0;
+    for suite in Suite::both() {
+        for (_, op, _) in suite.operations() {
+            if !op.requestable {
+                continue;
+            }
+            requestable += 1;
+            let external = op.planes.iter().any(|plane| plane == "external");
+            let by_a_person = matches!(op.caller.as_str(), "person" | "any");
+            assert!(external && by_a_person && !op.kernel_only, "{}", op.name);
+        }
+    }
+    // The golden family has one, so the rule is held to something.
+    assert!(requestable >= 1);
+
+    let suite = Suite::catalog();
+    let listed = |family: &str, list: &str| -> Vec<String> {
+        let fragment = text(&format!("web/prism/kernel/src/gen/allow/{family}.ts"));
+        let line = fragment.lines().find_map(|line| {
+            line.strip_prefix(&format!("export const {list}: readonly string[] = "))
+        });
+        let line = line.unwrap_or_else(|| panic!("{family} lists no {list}"));
+        serde_json::from_str(line.trim_end_matches(';')).unwrap()
+    };
+    let forwarded = |kernel_only: bool, planes: &[String]| {
+        !kernel_only && planes.iter().any(|plane| plane == "external")
+    };
+    for family in suite.home.families() {
+        let operations = family.operations.iter();
+        let operations = operations.filter(|op| forwarded(op.kernel_only, &op.planes));
+        let operations: Vec<_> = operations.map(|op| op.name.clone()).collect();
+        assert_eq!(
+            listed(&family.name, "operations"),
+            operations,
+            "{}",
+            family.name
+        );
+        let streams = family.streams.iter();
+        let streams = streams.filter(|it| forwarded(it.kernel_only, &it.planes));
+        let streams: Vec<_> = streams.map(|it| it.name.clone()).collect();
+        assert_eq!(listed(&family.name, "streams"), streams, "{}", family.name);
+        // Nothing a frame calls is signed for by the kernel alone, settles
+        // a card or says a secret once.
+        for name in &operations {
+            let (_, op) = (
+                family,
+                family
+                    .operations
+                    .iter()
+                    .find(|op| op.name == *name)
+                    .unwrap(),
+            );
+            assert!(op.replay != "never", "{name}");
+        }
     }
 }
 
@@ -246,8 +442,8 @@ fn the_cards_stream_speaks_of_the_cards_the_tables_answer() {
 }
 
 /// The most bytes a value of `kind` is written in, with every character of
-/// a text at `wide` bytes: a text the home writes holds no control
-/// character, and so none that is written longer than four.
+/// a text at `wide` bytes. JSON writes a control character in six, and no
+/// character in more.
 fn most(family: &Family, kind: &Type, wide: u64) -> u64 {
     match family.resolved(kind) {
         Type::Object(object) => {
@@ -272,9 +468,10 @@ fn most(family: &Family, kind: &Type, wide: u64) -> u64 {
 }
 
 /// A card reaches every surface whatever it shows: one that holds as much
-/// as its schema lets it, in the widest characters there are, is carried
-/// in one frame of `/sync`. A frame carries an item as the text of its
-/// JSON, so each mark of that is counted twice.
+/// as its schema lets it, every character of it one that JSON writes in
+/// six bytes, is carried in one frame of `/sync` with room for what a frame
+/// says around its item. crates/sanctum writes such a card out and counts
+/// it (`a_card_of_nothing_but_control_characters_fits_a_frame`).
 #[test]
 fn no_card_outgrows_a_frame_of_sync() {
     let suite = Suite::catalog();
@@ -292,8 +489,16 @@ fn no_card_outgrows_a_frame_of_sync() {
         .find(|stream| stream.name == "system.cards")
         .unwrap();
     let item = Type::Ref(cards.item.clone());
-    let (narrow, wide) = (most(system, &item, 1), most(system, &item, 4));
+    let (narrow, wide) = (most(system, &item, 1), most(system, &item, 6));
     // What is around an item in its frame: its kind, its stream and its place.
     let around = 256;
     assert!(narrow < wide && wide + around < frame, "{wide} of {frame}");
+    // And the same of every stream there is.
+    for family in families {
+        for stream in &family.streams {
+            let item = Type::Ref(stream.item.clone());
+            let wide = most(family, &item, 6);
+            assert!(wide + around < frame, "{}: {wide} of {frame}", stream.name);
+        }
+    }
 }

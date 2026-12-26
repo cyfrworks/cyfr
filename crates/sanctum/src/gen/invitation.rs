@@ -44,7 +44,7 @@ pub mod invitation {
             planes: &[::prima::Plane::External],
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Home,
-            kernel_only: false,
+            kernel_only: true,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Never,

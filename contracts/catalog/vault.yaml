@@ -267,9 +267,11 @@ $defs:
     x-rust: prima::EntryId
     examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
   KeyId: { type: string, minLength: 1, maxLength: 64 }
-  CredentialKind: { type: string, enum: [api_key, chat] }
+  # What a credential is for: a request a run sends, a chat's bot, or a
+  # registry that releases are pulled from.
+  CredentialKind: { type: string, enum: [api_key, chat, registry] }
   Provider: { type: string, minLength: 1, maxLength: 80 }
-  EntryKind: { type: string, enum: [api_key, chat, oauth] }
+  EntryKind: { type: string, enum: [api_key, chat, registry, oauth] }
   # A restore suspends every entry until its person gives it back.
   EntryState: { type: string, enum: [live, suspended, revoked] }
   # An entry in a list: where it goes by its hosts alone.

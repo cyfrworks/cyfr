@@ -79,6 +79,7 @@ const VERDICTS: [Verdict; 7] = [
 fn every_table_of_the_file_has_a_rule_that_is_held_to_it() {
     let held: BTreeSet<&str> = [
         "$comment",
+        "administered",
         "callers",
         "cards",
         "ceilings",
@@ -307,7 +308,9 @@ fn a_scope_is_reached_by_what_its_row_needs() {
             ScopeClass::Athanor | ScopeClass::None => (None, None),
             ScopeClass::Shared => (Some(Needs::Seat), Some(Class::NotFound)),
             ScopeClass::Thread => (Some(Needs::SeatWhereShared), Some(Class::NotFound)),
-            ScopeClass::Home => (Some(Needs::Administrator), Some(Class::Forbidden)),
+            // SECURITY.md §4, step five: what its caller may not reach is
+            // not there for them, whatever it is.
+            ScopeClass::Home => (Some(Needs::Administrator), Some(Class::NotFound)),
         };
         assert_eq!(tables().needs(scope), needs, "{scope:?}");
         assert_eq!(tables().unplaced(scope), without, "{scope:?}");
@@ -324,14 +327,32 @@ fn a_scope_is_reached_by_what_its_row_needs() {
         ("whose", Class::Unauthenticated),
         ("may", Class::Forbidden),
         ("fresh", Class::ConfirmationRequired),
-        ("fresh_unsigned", Class::Forbidden),
         ("verdict", Class::Forbidden),
     ] {
         assert_eq!(tables().refusal(step), Some(class), "{step}");
     }
     let refusals = written()["refusals"].as_object().unwrap().len();
-    assert_eq!(refusals, 9);
+    assert_eq!(refusals, 8);
+    // Whoever calls what is signed for is told to have it signed: there is
+    // no second answer for a caller who cannot sign.
+    assert_eq!(tables().refusal("fresh_unsigned"), None);
     assert_eq!(tables().refusal("anything"), None);
+
+    // SECURITY.md §2.2: the door, invitations and the home's settings are
+    // its administrators', and every operation of them is of its scope.
+    assert_eq!(
+        words(&written()["administered"]),
+        ["door", "invitation", "settings"]
+    );
+    for decl in own_operations() {
+        let name = decl.name.as_str();
+        let homes = ["door.", "invitation.", "settings."];
+        let administered = homes.iter().any(|family| name.starts_with(family));
+        assert_eq!(tables().administers(name), administered, "{name}");
+        if administered {
+            assert_eq!(decl.scope, ScopeClass::Home, "{name}");
+        }
+    }
 }
 
 /// sanctum.md §4.10, the table of who may settle what, written out. What
@@ -554,6 +575,9 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "share.create",
         "share.audience",
         "key.create",
+        "invitation.create",
+        "pairing.settle",
+        "session.unlock",
         "channel.pair",
         "channel.create",
         "pairing.pair",
@@ -625,6 +649,8 @@ fn a_state_moves_only_as_its_machine_says() {
         &["spent", "expired", "withdrawn"],
         &["settle", "leave", "deadline", "withdraw", "use"],
     );
+    // A card that was left waits for its person: no deadline ends it.
+    assert_eq!(tables().moved(Machine::Card, "left", "deadline"), None);
     // A card is settled once, and what it allowed is done once.
     assert_eq!(tables().moved(Machine::Card, "settled", "settle"), None);
     assert_eq!(tables().moved(Machine::Card, "open", "use"), None);
@@ -632,12 +658,16 @@ fn a_state_moves_only_as_its_machine_says() {
         Machine::Standing,
         &[
             ("active", "suspend", "suspended"),
+            // A restore suspends whatever acts, and what its person had
+            // paused already is suspended by it all the same.
+            ("active", "restore", "suspended"),
+            ("suspended", "restore", "suspended"),
             ("suspended", "reenable", "active"),
             ("active", "revoke", "revoked"),
             ("suspended", "revoke", "revoked"),
         ],
         &["revoked"],
-        &["suspend", "reenable", "revoke"],
+        &["suspend", "restore", "reenable", "revoke"],
     );
     // Revoking never adds a right.
     moves(
@@ -661,4 +691,205 @@ fn a_state_moves_only_as_its_machine_says() {
     assert_eq!(tables().reenabled_by("anything"), None);
     let reasons = written["machines"]["standing"]["suspended_by"].as_array();
     assert_eq!(reasons.map(Vec::len), Some(5));
+}
+
+/// Each of Sanctum's operations by what decides who may call it, as its
+/// catalog file declares it: its caller's class, its scope, its effect, its
+/// planes, and whether it is the kernel's alone, signed for, and one that
+/// only takes authority away. A change of any is a change of authority, and
+/// is made here as well.
+#[test]
+fn every_operation_of_sanctums_declares_who_may_call_it() {
+    let roster: [(&str, &str); 32] = [
+        ("athanor.get", "any athanor read external"),
+        ("channel.pair", "person athanor write external kernel fresh"),
+        ("decision.list", "any athanor read external"),
+        ("door.deny", "person home write external reduces"),
+        ("door.list", "person home read external"),
+        ("invitation.create", "person home write external kernel"),
+        ("key.create", "person athanor write external kernel fresh"),
+        ("key.list", "any athanor read external"),
+        ("key.revoke", "any athanor write external reduces"),
+        (
+            "pairing.readmit",
+            "person athanor write external kernel fresh",
+        ),
+        (
+            "pairing.remove",
+            "person athanor write external fresh reduces",
+        ),
+        (
+            "session.end",
+            "person athanor write external kernel reduces",
+        ),
+        (
+            "session.lock",
+            "person athanor write external kernel reduces",
+        ),
+        ("settings.get", "person home read external"),
+        (
+            "share.audience",
+            "person athanor write external kernel fresh",
+        ),
+        ("share.create", "person athanor write external kernel fresh"),
+        ("share.list", "any athanor read external"),
+        ("share.revoke", "any athanor write external reduces"),
+        ("shared_thread.add", "any shared write external"),
+        ("shared_thread.create", "any athanor write external"),
+        ("shared_thread.pair", "any athanor write external"),
+        ("shared_thread.remove", "any shared write external reduces"),
+        ("shared_thread.update", "any shared write external"),
+        ("system.answers", "person athanor read external kernel"),
+        (
+            "system.forget",
+            "person athanor write external kernel reduces",
+        ),
+        ("system.settle", "any athanor write external kernel by_card"),
+        (
+            "vault.authorize",
+            "person athanor write external kernel fresh",
+        ),
+        ("vault.intake", "person athanor read external kernel"),
+        ("vault.list", "any athanor read external"),
+        ("vault.put", "person athanor write external kernel fresh"),
+        ("vault.revoke", "any athanor write external reduces"),
+        ("vault.update", "person athanor write external"),
+    ];
+    let declared = own_operations();
+    let declared: Vec<(&str, String)> = declared
+        .iter()
+        .map(|decl| {
+            let mut said = vec![
+                word_of(decl.caller),
+                word_of(decl.scope),
+                word_of(decl.effect),
+            ];
+            said.extend(decl.planes.iter().map(|plane| word_of(*plane)));
+            said.extend(decl.kernel_only.then(|| "kernel".to_owned()));
+            said.extend(decl.requestable.then(|| "requestable".to_owned()));
+            said.extend(decl.fresh.map(|_| "fresh".to_owned()));
+            said.extend(match decl.reduces_authority {
+                Reduces::No => None,
+                Reduces::Yes => Some("reduces".to_owned()),
+                Reduces::ByCard => Some("by_card".to_owned()),
+            });
+            (decl.name.as_str(), said.join(" "))
+        })
+        .collect();
+    let roster: Vec<(&str, String)> = roster.map(|(name, said)| (name, said.to_owned())).into();
+    assert_eq!(declared, roster);
+    let streams: Vec<_> = own_streams()
+        .iter()
+        .map(|decl| {
+            (
+                decl.name.as_str(),
+                decl.caller,
+                decl.scope,
+                decl.kernel_only,
+            )
+        })
+        .collect();
+    let cards = ("system.cards", CallerClass::Any, ScopeClass::Athanor, true);
+    assert_eq!(streams, [cards]);
+}
+
+/// A card at its longest is carried in one frame of `/sync`, whatever its
+/// texts hold: JSON writes a control character in six bytes, and a card
+/// whose every character is one, at every bound its schema has, is under
+/// the 262,144 bytes a frame holds, with room for what is around it there.
+#[test]
+fn a_card_of_nothing_but_control_characters_fits_a_frame() {
+    use sanctum::ops::system::{Card as Item, CardLine, CardState, Fact};
+    let text = |chars: usize| "\u{0}".repeat(chars);
+    let fact = || Fact {
+        label: text(80),
+        untrusted: true,
+        value: text(512),
+    };
+    let widest = Item {
+        app: Some(text(200)),
+        card: prima::CardId::mint(u64::MAX >> 16, [0xff; 10]),
+        deadline: Some(9_007_199_254_740_991),
+        facts: (0..32).map(|_| fact()).collect(),
+        kind: CardKind::FreshConfirmation,
+        line: Some(CardLine::Credential),
+        link: Some(text(512)),
+        operation: Some(text(64)),
+        payload: Some(text(4_096)),
+        revision: 9_007_199_254_740_991,
+        sentence: Some(text(400)),
+        signing: Some(text(16_384)),
+        state: CardState::Withdrawn,
+        title: text(300),
+        verdict: Some(Verdict::AllowAlways),
+        verdicts: vec![Verdict::AllowAlways; 7],
+    };
+    prima::op::Bounded::check(&widest).unwrap();
+    let written = serde_json::to_string(&widest).unwrap();
+    assert!(written.contains("\\u0000") && !written.contains('\u{0}'));
+    // An item's frame says its kind, its stream and its place around it.
+    let around = r#"{"t":"ev","id":9007199254740991,"seq":9007199254740991,"data":}"#.len();
+    assert!(written.len() + around < 262_144, "{}", written.len());
+    // And it is the bounds that hold it there: one character more of
+    // anything is refused before it is written.
+    let longer = Item {
+        payload: Some(text(4_097)),
+        ..widest.clone()
+    };
+    assert!(prima::op::Bounded::check(&longer).is_err());
+    let more = Item {
+        facts: (0..33).map(|_| fact()).collect(),
+        ..widest
+    };
+    assert!(prima::op::Bounded::check(&more).is_err());
+}
+
+/// `contracts/vectors/system_cards.json`: each card a surface shows is one
+/// of the catalog's own type, within its bounds, and is written back as it
+/// was; what is no card is read as none.
+#[test]
+fn the_cards_a_surface_shows_are_the_catalogs() {
+    use sanctum::ops::system::Card as Item;
+    let vector = include_str!("../../../../contracts/vectors/system_cards.json");
+    let vector: Value = serde_json::from_str(vector).unwrap();
+    let sections: BTreeSet<&str> = vector
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(sections, ["comment", "refused", "shown"].into());
+    let mut kinds = BTreeSet::new();
+    for case in vector["shown"].as_array().unwrap() {
+        let why = &case["why"];
+        let card: Item = serde_json::from_value(case["card"].clone())
+            .unwrap_or_else(|unread| panic!("{why}: {unread}"));
+        prima::op::Bounded::check(&card).unwrap_or_else(|out| panic!("{why}: {out:?}"));
+        assert_eq!(serde_json::to_value(&card).unwrap(), case["card"], "{why}");
+        // No surface is offered more than the tables let any surface give.
+        let answered: Vec<Card> = Card::ALL
+            .into_iter()
+            .filter(|of| tables().shown_as(*of) == Some(card.kind))
+            .collect();
+        for verdict in &card.verdicts {
+            let anywhere = answered.iter().any(|of| {
+                let now = Circumstances {
+                    channel_allows_once: true,
+                    ..Circumstances::default()
+                };
+                let mut surfaces = Surface::ALL.into_iter();
+                surfaces.any(|surface| tables().settles(*of, surface, *verdict, now))
+            });
+            assert!(anywhere, "{why}: {verdict:?}");
+        }
+        kinds.insert(word(card.kind));
+    }
+    assert_eq!(kinds.len(), 5, "a card of every kind is shown");
+    for case in vector["refused"].as_array().unwrap() {
+        let read = serde_json::from_value::<Item>(case["card"].clone());
+        let within = read
+            .map_err(drop)
+            .and_then(|card| prima::op::Bounded::check(&card).map_err(drop));
+        assert!(within.is_err(), "{}", case["why"]);
+    }
 }

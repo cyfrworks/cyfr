@@ -35,6 +35,16 @@ use crate::source::{Items, Source};
 pub(crate) trait Courier: Send + Sync {
     /// The job's answer, and the body that follows a head.
     fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>>;
+
+    /// Whether `given` is the signature of `body` under the secret the
+    /// standing `of` shares with its sender.
+    fn verify<'a>(
+        &'a self,
+        of: StandingId,
+        scheme: MacScheme,
+        body: &'a [u8],
+        given: &'a PresentedMac,
+    ) -> BoxFuture<'a, Result<bool, Refusal>>;
 }
 
 pub(crate) struct Reply {
@@ -67,6 +77,16 @@ fn quiet_for(job: &Job) -> Duration {
 }
 
 impl Courier for Socket {
+    fn verify<'a>(
+        &'a self,
+        of: StandingId,
+        scheme: MacScheme,
+        body: &'a [u8],
+        given: &'a PresentedMac,
+    ) -> BoxFuture<'a, Result<bool, Refusal>> {
+        todo!()
+    }
+
     fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>> {
         Box::pin(async move {
             let until = Instant::now() + RETRY_FOR;
@@ -627,7 +647,14 @@ impl Custody {
         body: &[u8],
         given: &PresentedMac,
     ) -> Result<Verified, Refusal> {
-        todo!()
+        if self.courier.verify(of, scheme, body, given).await? {
+            Ok(Verified {
+                standing: of,
+                digest: Digest::of(body),
+            })
+        } else {
+            Err(NOT_SIGNED)
+        }
     }
 
     /// Takes one step of an account's grant at its provider: begins it,
@@ -678,6 +705,12 @@ impl Custody {
     }
 }
 
+/// The body is not signed with the standing's secret.
+const NOT_SIGNED: Refusal = Refusal::new(
+    Class::Unauthenticated,
+    Reason::new("signature_refused"),
+    "This was not signed by whoever it says it is from.",
+);
 pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("teller_answer_unknown"),

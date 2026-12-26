@@ -17,6 +17,7 @@ use arca::{
     WriteTx,
 };
 use prima::confirm::Preview;
+use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
@@ -27,14 +28,14 @@ use prima::teller::{
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress,
-    OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId,
+    OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, SessionId, ShareId,
     SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
     Allowed, Arguments, Attachable, Checked, Confirmed, Line, LineKind, preview, unshowable,
 };
-use crate::custody::{Courier, NOT_ITS_ANSWER, Reply};
+use crate::custody::{Courier, MacScheme, NOT_ITS_ANSWER, PresentedMac, Reply};
 use crate::gate::{
     Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, Judge, KEY_TAKEN, Met,
     NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
@@ -47,6 +48,7 @@ use crate::ports::{
 };
 use crate::rows::StandingState;
 use crate::source::{Items, Source};
+use crate::standings::Ceiling;
 use crate::tables::Rows;
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription};
@@ -166,6 +168,11 @@ struct Taken {
     unseated: BTreeSet<(PersonId, SharedThreadId)>,
     /// What is cancelled, and whose standing or seat it stands on.
     open: Vec<(PersonId, Option<SharedThreadId>, Canceller)>,
+    /// The standings a test has act, each for its person under its ceiling.
+    standings: BTreeMap<StandingId, (PersonId, Ceiling)>,
+    /// The shares a test made, each with its owner and whom it is shared
+    /// with.
+    shares: BTreeMap<ShareId, (PersonId, BTreeSet<PersonId>)>,
 }
 
 impl Rights {
@@ -188,6 +195,33 @@ impl Rights {
     /// ended.
     pub fn seat_again(&self, person: PersonId, thread: SharedThreadId) {
         lock(&self.0).unseated.remove(&(person, thread));
+    }
+
+    /// Has `standing` act for `person` under `ceiling`: `Standings::hold`
+    /// finds it live for as long as the home lets them in, and until a
+    /// test ends it.
+    pub fn stand(&self, standing: StandingId, person: PersonId, ceiling: Ceiling) {
+        let mut taken = lock(&self.0);
+        taken.standings.insert(standing, (person, ceiling));
+    }
+
+    /// `standing` acts no more.
+    pub fn end_standing(&self, standing: StandingId) {
+        lock(&self.0).standings.remove(&standing);
+    }
+
+    /// Has `owner` share `share` with each of `with`: `Shares::enter` lets
+    /// them into the owner's athanor by it, and nobody else.
+    pub fn share(&self, share: ShareId, owner: PersonId, with: impl IntoIterator<Item = PersonId>) {
+        let mut taken = lock(&self.0);
+        taken
+            .shares
+            .insert(share, (owner, with.into_iter().collect()));
+    }
+
+    /// `share` is revoked.
+    pub fn end_share(&self, share: ShareId) {
+        lock(&self.0).shares.remove(&share);
     }
 
     fn opened(&self, person: PersonId, thread: Option<SharedThreadId>) -> Token {
@@ -330,8 +364,8 @@ impl Signatures {
             return Err(GateRejection::confirm(open.card));
         }
         let home = Home::parse(HOME).expect("a test's home is one");
-        let preview =
-            preview(home, ATHANOR.to_owned(), decl, asked).map_err(|why| unshowable(&why))?;
+        let preview = preview(home, ATHANOR.to_owned(), decl, asked, Vec::new())
+            .map_err(|why| unshowable(&why))?;
         let card = CardId::mint(1, numbered(cards.len() as u64));
         cards.push(Raised {
             card,
@@ -648,6 +682,60 @@ impl Judge for Allow {
         Ok(Confirmed { person, digest })
     }
 
+    fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn registry(
+        &self,
+        core: &Core,
+        _rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+    ) -> Result<Allowed, Refusal> {
+        let kind = CredentialKind::Registry;
+        let credential = attachable(core, athanor, entry, kind, None);
+        Ok(Allowed {
+            line: Digest::of(entry.to_string().as_bytes()),
+            credential: Some(Box::new(credential)),
+        })
+    }
+
+    fn hold(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal> {
+        let taken = lock(&self.rights.0);
+        let held = taken.standings.get(&id);
+        let held = held.filter(|(person, _)| !taken.denied.contains(person));
+        let (person, ceiling) = held.ok_or(NOBODY.at(Stage::Whose))?;
+        let found = Found {
+            person: *person,
+            athanor: athanor_of(*person),
+            via: Some(id),
+            standing: REV,
+        };
+        Ok((found, ceiling.clone()))
+    }
+
+    fn shared(
+        &self,
+        _rows: &Rows<'_, '_>,
+        person: PersonId,
+        share: ShareId,
+    ) -> Result<Found, Refusal> {
+        let taken = lock(&self.rights.0);
+        let held = taken.shares.get(&share).filter(|(owner, with)| {
+            with.contains(&person)
+                && !taken.denied.contains(owner)
+                && !taken.denied.contains(&person)
+        });
+        let (owner, _) = held.ok_or(NOT_SEATED)?;
+        Ok(Found {
+            person: *owner,
+            athanor: athanor_of(*owner),
+            via: None,
+            standing: REV,
+        })
+    }
+
     fn line(&self, core: &Core, _tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         let answer = match &self.lines {
             None => LineAnswer::Allow,
@@ -663,25 +751,55 @@ impl Judge for Allow {
     }
 }
 
+/// A credential no teller sealed, as one is handed to the teller: of
+/// `athanor`, bound to `destination`, or to one address where a test names
+/// none.
+fn attachable(
+    core: &Core,
+    athanor: AthanorId,
+    entry: EntryId,
+    kind: CredentialKind,
+    destination: Option<Destination>,
+) -> Attachable {
+    let anywhere = || Destination {
+        hosts: vec![HostPattern::parse("registry.example").expect("a host's name")],
+        scheme: Scheme::Https,
+        port: 443,
+        methods: vec![Method::Get],
+        paths: Vec::new(),
+    };
+    Attachable {
+        generation: core.store.generation(),
+        binding: Binding {
+            home: core.store.home(),
+            athanor,
+            entry,
+            revision: 1,
+            kind,
+            destination: destination.unwrap_or_else(anywhere),
+            disclosable: false,
+            oauth: None,
+        },
+        envelope: Envelope("test".to_owned()),
+    }
+}
+
 /// Permission for `line`. A credential it names is one no teller sealed.
 fn allow(core: &Core, line: Line) -> Allowed {
     let person = line.by.person().unwrap_or_else(|| people().administrator);
     let credential = match line.kind {
-        LineKind::Http { .. } => None,
-        LineKind::Credential { destination, .. } => Some(Box::new(Attachable {
-            generation: core.store.generation(),
-            binding: Binding {
-                home: core.store.home(),
-                athanor: athanor_of(person),
-                entry: EntryId::mint(1, [1; 10]),
-                revision: 1,
-                kind: CredentialKind::ApiKey,
-                destination,
-                disclosable: false,
-                oauth: None,
-            },
-            envelope: Envelope("test".to_owned()),
-        })),
+        LineKind::Credential { destination, .. } => {
+            let (athanor, entry) = (athanor_of(person), EntryId::mint(1, [1; 10]));
+            let kind = CredentialKind::ApiKey;
+            let held = attachable(core, athanor, entry, kind, Some(destination));
+            Some(Box::new(held))
+        }
+        LineKind::Http { .. }
+        | LineKind::Storage { .. }
+        | LineKind::Secret { .. }
+        | LineKind::Ask { .. }
+        | LineKind::Tool { .. }
+        | LineKind::Aloud { .. } => None,
     };
     Allowed {
         line: line.digest,
@@ -795,6 +913,33 @@ impl Judge for Refuse {
 
     fn line(&self, _core: &Core, _tx: &WriteTx<'_>, _line: Line) -> Result<Checked, Refusal> {
         Ok(Checked::Refused(self.why.clone()))
+    }
+
+    fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn registry(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+    ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn hold(&self, _rows: &Rows<'_, '_>, _id: StandingId) -> Result<(Found, Ceiling), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn shared(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+        _share: ShareId,
+    ) -> Result<Found, Refusal> {
+        Err(self.why.clone())
     }
 }
 
@@ -1191,6 +1336,9 @@ impl Tasks for Inline {
 pub struct FakeCustody {
     script: Arc<Mutex<VecDeque<Scripted>>>,
     asked: Arc<Mutex<Vec<Asked>>>,
+    /// What each body that is next asked about is said to be, in order.
+    /// One past them is signed.
+    signed: Arc<Mutex<VecDeque<Result<bool, Refusal>>>>,
 }
 
 /// A job, and the body that came behind it.
@@ -1237,6 +1385,14 @@ const UNSCRIPTED: Refusal = Refusal::new(
 );
 
 impl FakeCustody {
+    /// Says of the next body `Custody::verify` asks about whether its
+    /// standing's secret signed it, or that the teller could not be asked.
+    /// A body nothing was said of is signed.
+    pub fn verifies(self, signed: Result<bool, Refusal>) -> Self {
+        lock(&self.signed).push_back(signed);
+        self
+    }
+
     /// Answers the next job without an answer so.
     pub fn answers(self, answer: Result<Answer, Refusal>) -> Self {
         self.answers_with(answer, Vec::new())
@@ -1288,6 +1444,17 @@ impl FakeCustody {
 }
 
 impl Courier for FakeCustody {
+    fn verify<'a>(
+        &'a self,
+        _of: StandingId,
+        _scheme: MacScheme,
+        _body: &'a [u8],
+        _given: &'a PresentedMac,
+    ) -> BoxFuture<'a, Result<bool, Refusal>> {
+        let said = lock(&self.signed).pop_front().unwrap_or(Ok(true));
+        Box::pin(async { said })
+    }
+
     fn job(&self, job: Job, body: Vec<u8>) -> BoxFuture<'_, Result<Reply, Refusal>> {
         let reply = self.answer(job, &body);
         Box::pin(async {

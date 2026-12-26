@@ -339,6 +339,7 @@ pub struct Tables {
     _comment: String,
     callers: Vec<CallerRow>,
     scopes: Vec<ScopeRow>,
+    administered: Vec<String>,
     ceilings: Vec<CeilingRow>,
     refusals: BTreeMap<String, Class>,
     lines: Vec<LineRow>,
@@ -467,6 +468,13 @@ impl Tables {
         let mut rows = self.scopes.iter();
         let row = rows.find(|row| row.scope == scope_word(scope))?;
         row.without
+    }
+
+    /// Whether the operation or the stream of this name is of a family that
+    /// is the home's own to administer: each of them is of the home's scope.
+    pub fn administers(&self, name: &str) -> bool {
+        let family = name.split_once('.').map_or(name, |(family, _)| family);
+        self.administered.iter().any(|held| held == family)
     }
 
     /// May: whether a standing of `kind` that holds `effects` may call the

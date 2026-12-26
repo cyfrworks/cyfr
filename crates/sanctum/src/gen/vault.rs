@@ -489,6 +489,8 @@ pub mod vault {
         ApiKey,
         #[serde(rename = "chat")]
         Chat,
+        #[serde(rename = "registry")]
+        Registry,
     }
     ::prima::name_only!(CredentialKind);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -547,6 +549,8 @@ pub mod vault {
         ApiKey,
         #[serde(rename = "chat")]
         Chat,
+        #[serde(rename = "registry")]
+        Registry,
         #[serde(rename = "oauth")]
         Oauth,
     }
