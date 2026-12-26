@@ -19,7 +19,7 @@ use super::receipts::{CLAIM_MS, NOT_YOURS};
 use super::{CORRUPT, Files, Transfers, id, natural, stored};
 use crate::Opus;
 use crate::core::files::OfferState;
-use crate::tables::{ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, OpusTables, PUT_OFF};
+use crate::tables::{ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, OPEN_OFFERS_OF, OpusTables, PUT_OFF};
 
 /// How often the list is looked at.
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -116,6 +116,31 @@ pub(super) fn settled(
         ("offer_id", Value::Text(&offer)),
     ];
     home.run(DROP_SWEEP, which).map(drop)
+}
+
+struct Named(OfferId);
+
+impl Record for Named {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        id(row, "offer_id", OfferId::parse).map(Self)
+    }
+}
+
+/// Up to `most` of the offers of `sender`'s that are open in `scope`.
+pub(super) fn open_offers(
+    home: &HomeTx<'_, '_, OpusTables>,
+    scope: ScopeId,
+    sender: PersonId,
+    most: usize,
+) -> Result<Vec<OfferId>, StoreError> {
+    let (scope, sender) = (scope.to_string(), sender.to_string());
+    let which = [
+        ("scope_id", Value::Text(&scope)),
+        ("person_id", Value::Text(&sender)),
+        ("most", stored(most as u64)),
+    ];
+    let found: Vec<Named> = home.many(OPEN_OFFERS_OF, which)?;
+    Ok(found.into_iter().map(|offer| offer.0).collect())
 }
 
 impl Opus {

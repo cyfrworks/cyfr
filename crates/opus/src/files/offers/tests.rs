@@ -231,6 +231,64 @@ async fn whoever_leaves_many_offers_behind_has_them_ended_a_part_at_a_time() {
     assert_eq!(open().await, 0);
 }
 
+/// Once nobody sits in a thread, whoever left it ends what they had offered
+/// there, and no one else does. Its copies are gone and its sender is paid
+/// back then, and whoever sits there again finds it ended.
+#[tokio::test]
+async fn what_was_offered_in_a_thread_nobody_sits_in_ends_as_its_senders() {
+    use OfferState::{Ended, Offered};
+    let home = home();
+    let offer = home.offers(&[("a.txt", TEN), ("b.txt", b"b")]).await;
+    let all = [home.sender, home.recipient, home.other];
+    for who in all {
+        home.rights.unseat(who, home.thread);
+    }
+    for (person, seated) in [
+        (home.other, false),
+        (home.recipient, false),
+        (home.sender, true),
+    ] {
+        assert_eq!(home.hears(person, seated).await, Ok(Reaction::Done));
+        assert_eq!(home.kept(home.sender).await, [(offer, Offered)]);
+    }
+    assert_eq!(home.used(home.sender).await, 22);
+    assert_eq!(home.hears(home.sender, false).await, Ok(Reaction::Done));
+    assert_eq!(home.kept(home.sender).await, [(offer, Ended)]);
+    assert_eq!(home.used(home.sender).await, 11);
+    let thread = ScopeId::Shared(home.thread);
+    assert!(!home.copied(thread, TEN).await && !home.copied(thread, b"b").await);
+    // It is done with, and is not seen to again.
+    home.files().sweep().await.unwrap();
+    assert_eq!(home.hears(home.sender, false).await, Ok(Reaction::Done));
+    for who in all {
+        home.rights.seat_again(who, home.thread);
+    }
+    assert_eq!(home.told(home.recipient).await, Ended);
+    assert_eq!(home.used(home.sender).await, 11);
+}
+
+#[tokio::test]
+async fn what_was_offered_where_nobody_sits_is_ended_a_part_at_a_time() {
+    let home = home();
+    home.puts(home.sender, "data/a.txt", b"").await;
+    for _ in 0..=ENDED_AT_ONCE {
+        let call = home.offering(&by_device(home.sender), &["a.txt"]).await;
+        home.files().offer(call).await.unwrap();
+    }
+    for who in [home.sender, home.recipient, home.other] {
+        home.rights.unseat(who, home.thread);
+    }
+    let open = async || {
+        let kept = home.kept(home.sender).await.into_iter();
+        kept.filter(|(_, state)| *state == OfferState::Offered)
+            .count()
+    };
+    assert_eq!(home.hears(home.sender, false).await, Ok(Reaction::More));
+    assert_eq!(open().await, 1);
+    assert_eq!(home.hears(home.sender, false).await, Ok(Reaction::Done));
+    assert_eq!(open().await, 0);
+}
+
 /// Nobody but its person reads in an athanor, so what a turn takes from it to
 /// a thread is always wider than who sits there. It offers what its person
 /// was shown and allowed, once, and nothing else.

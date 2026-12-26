@@ -15,7 +15,7 @@ use sanctum::ops::{
 use sanctum::testing::{
     KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
 };
-use sanctum::{Entered, Grant, SEAT_CHANGED, SHARED_THREADS, Unseated};
+use sanctum::{Entered, Grant, SEAT_CHANGED, SHARED_THREADS, SeatChanged, Unseated};
 
 use super::heard::Owed;
 use super::*;
@@ -1029,4 +1029,50 @@ async fn an_open_thread_always_has_somebody_in_it() {
         }
         before = after;
     }
+}
+
+/// What someone who left had begun in a thread is theirs to have ended, by the
+/// record that says they left and by no other, and only once nobody sits
+/// there. It is no way into one that is being erased.
+#[tokio::test]
+async fn whoever_left_a_thread_ends_what_was_theirs_once_nobody_sits_there() {
+    let home = home();
+    let me = home.alice().await;
+    let a = person_of(&me);
+    let [(_, b), _] = two(&home).await;
+    let thread = home.group(&me, &[b]).await;
+    let other = home.group(&me, &[]).await;
+    let left_by = |kind: RecordKind, scope: SharedThreadId, person, seated| {
+        let sanctum = home.sanctum.clone();
+        let left = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let said = SeatChanged {
+                thread,
+                person,
+                seated,
+            };
+            let record = OutboxRecord {
+                kind,
+                source_id: thread.to_string(),
+                source_revision: Revision(1),
+                payload: serde_json::to_value(said).unwrap(),
+            };
+            let record = delivered(tx, Some(ScopeId::Shared(scope)), record);
+            let left = sanctum.reactions().left(tx, &record)?;
+            Ok::<_, Refusal>(left.map(|left| left.person()))
+        });
+        async { left.await.unwrap() }
+    };
+    let left = |person| left_by(SEAT_CHANGED, thread, person, false);
+    answer(home.removes(&me, thread, b).await);
+    assert_eq!(left(b).await, None, "somebody sits there");
+    unseated(&home.sanctum, a).await;
+    for person in [a, b] {
+        assert_eq!(left(person).await, Some(person));
+    }
+    let another = RecordKind::new("a.test.record");
+    assert_eq!(left_by(another, thread, a, false).await, None);
+    assert_eq!(left_by(SEAT_CHANGED, thread, a, true).await, None);
+    assert_eq!(left_by(SEAT_CHANGED, other, a, false).await, None);
+    erasing(&home.sanctum, thread).await;
+    assert_eq!(left(a).await, None);
 }
