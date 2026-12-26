@@ -16,17 +16,17 @@ use prima::{AthanorId, Generation, PersonId, RunId, StandingId};
 use sanctum::cards;
 
 use crate::core::program::Definition;
-use crate::core::session::{Over, Stands, State};
+use crate::core::session::{Faults, Over, Stands, State};
 use crate::locus::backends::message::Mode;
 use crate::ops::program::Way;
 use crate::rows::HomeRows;
 use crate::tables::{
     ADD_ATTACHED, ADD_FOLDER, ADD_PROGRAM, ADD_SESSION, ASK_ATTACHED, ATTACHED, ATTACHED_BEFORE,
     ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER, DROP_PROGRAM,
-    DROP_SESSION, END_ATTACHED, END_SESSION, FOLDERS, HAS_ATHANOR, HOLDS_SESSION, NEXT_VERSION,
-    OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF, PROGRAMS, RUNS_SESSION,
-    SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_PROGRAM, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS,
-    WRITTEN_END,
+    DROP_SESSION, END_ATTACHED, END_SESSION, FAULTS_OF, FOLDERS, HAS_ATHANOR, HOLDS_SESSION,
+    NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY, PROGRAM_OF, PROGRAMS,
+    RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_PROGRAM, SHOWN_VERSION, TAKE_ATTACHED,
+    TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -101,6 +101,10 @@ pub(crate) struct Program {
     pub(crate) epoch: u64,
     /// The folder it keeps, by the name the service knows it by.
     pub(crate) folder: Option<String>,
+    /// The revision of each credential that this version of it was shown, as
+    /// `Opus::live_shown` has it. None until one of its sessions was opened.
+    pub(crate) shown: Option<String>,
+    pub(crate) faults: Faults,
 }
 
 impl Record for Program {
@@ -114,6 +118,11 @@ impl Record for Program {
             revision: natural(row, "revision")?,
             epoch: natural(row, "epoch")?,
             folder: optional(row, "folder_id")?,
+            shown: optional(row, "shown")?,
+            faults: Faults {
+                count: natural(row, "faults")?,
+                last_at: natural(row, "faulted_at")?,
+            },
         })
     }
 }
@@ -182,6 +191,9 @@ pub(crate) fn add_program(
         ("revision", stored(program.revision)),
         ("epoch", stored(program.epoch)),
         ("folder_id", text(&program.folder)),
+        ("shown", text(&program.shown)),
+        ("faults", stored(program.faults.count)),
+        ("faulted_at", stored(program.faults.last_at)),
         ("call_key", text(key)),
     ];
     rows.run(ADD_PROGRAM, row).map(drop)
@@ -399,6 +411,17 @@ pub(crate) fn end(rows: &impl ScopedTx, session: RunId, over: &Over) -> Result<b
     Ok(rows.run(END_SESSION, ended)?.0 > 0)
 }
 
+/// The sessions of the program `server` that go on and are of its version
+/// `epoch`.
+pub(crate) fn open_of_version(
+    rows: &impl ScopedRead,
+    server: &str,
+    epoch: u64,
+) -> Result<Vec<RunId>, StoreError> {
+    let version = [("server_id", Value::Text(server)), ("epoch", stored(epoch))];
+    rows.many(OPEN_OF_VERSION, version).map(named)
+}
+
 /// Whether no session of the program `server` goes on that is of its version
 /// `epoch`. That version is over then, and the next session of the program
 /// is of another: nothing that is still to be done about the last ones can
@@ -408,14 +431,37 @@ pub(crate) fn version_over(
     server: &str,
     epoch: u64,
 ) -> Result<bool, StoreError> {
-    let version = || [("server_id", Value::Text(server)), ("epoch", stored(epoch))];
-    let open: Option<Count> = rows.one(OPEN_OF_VERSION, version())?;
-    let is_over = open.is_none_or(|open| open.0 == 0);
+    let is_over = open_of_version(rows, server, epoch)?.is_empty();
     if is_over {
         // One that was changed since, or is gone, has no more of it.
-        rows.run(NEXT_VERSION, version())?;
+        let version = [("server_id", Value::Text(server)), ("epoch", stored(epoch))];
+        rows.run(NEXT_VERSION, version)?;
     }
     Ok(is_over)
+}
+
+/// The version of the program `server` that there is now was shown `shown`.
+pub(crate) fn is_shown(rows: &impl ScopedTx, server: &str, shown: &str) -> Result<(), StoreError> {
+    let now = [
+        ("shown", Value::Text(shown)),
+        ("server_id", Value::Text(server)),
+    ];
+    rows.run(SHOWN_VERSION, now).map(drop)
+}
+
+/// The program `server` has these faults from here on. One that is gone has
+/// none.
+pub(crate) fn has_faults(
+    rows: &impl ScopedTx,
+    server: &str,
+    faults: Faults,
+) -> Result<(), StoreError> {
+    let now = [
+        ("faults", stored(faults.count)),
+        ("faulted_at", stored(faults.last_at)),
+        ("server_id", Value::Text(server)),
+    ];
+    rows.run(FAULTS_OF, now).map(drop)
 }
 
 /// Ends a session in the home's own list, unless it has ended. `written` is

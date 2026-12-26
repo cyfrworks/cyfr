@@ -134,6 +134,9 @@ pub(super) struct Mind {
     pub(super) tools: Vec<Tool>,
     /// and how it began.
     pub(super) began: Option<BrainBegan>,
+    /// How often somebody had been at the program's terminal by then. None
+    /// where somebody was.
+    pub(super) touches: Option<u64>,
     /// Whose it is.
     pub(super) generation: Generation,
     since: Instant,
@@ -161,6 +164,7 @@ impl Mind {
         standing: Option<StandingId>,
         start: BrainStart,
         tools: Vec<Tool>,
+        touches: Option<u64>,
     ) -> Self {
         Self {
             live,
@@ -169,6 +173,7 @@ impl Mind {
             start,
             tools,
             began: None,
+            touches,
             generation: Generation::FIRST,
             since: Instant::now(),
             session: Session::opened(0),

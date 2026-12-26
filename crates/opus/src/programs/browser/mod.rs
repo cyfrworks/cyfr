@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use prima::json::Members;
 use prima::{Class, Generation, Reason, Refusal, ThreadId};
+use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
 
 pub use words::*;
@@ -95,9 +96,43 @@ struct Process {
     live: Arc<Live>,
     /// None once it is over.
     flight: Mutex<Option<Flight>>,
-    /// Held while a frame is written: they arrive in the order they were
-    /// made, and none within another.
+    /// Held while a frame is written: none arrives within another.
     writes: tokio::sync::Mutex<()>,
+    /// What is to be written of the home's own, in its order, by the one who
+    /// hears the browser. None of it does anything twice.
+    owed: Mutex<VecDeque<Vec<u8>>>,
+    owes: Notify,
+}
+
+/// A request on its way to the browser. Whoever stops waiting before all of
+/// it is there never learns its number: nothing is waited for then.
+struct Asking<'p> {
+    process: &'p Process,
+    request: Option<u64>,
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        if let Some(request) = self.request.take() {
+            self.process.forgets(request);
+        }
+    }
+}
+
+/// A piece on its way to the browser's screen, whose connection cannot miss
+/// one: it is over where this is let go of first.
+struct Sending<'p> {
+    process: &'p Process,
+    screen: Option<u64>,
+}
+
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        if let Some(screen) = self.screen.take() {
+            // Of one that is over nothing is told.
+            drop(self.process.owes(|flight| flight.close_screen(screen)));
+        }
+    }
 }
 
 impl Process {
@@ -107,6 +142,21 @@ impl Process {
         let mut flight = lock(&self.flight);
         let flight = flight.as_mut().ok_or_else(|| over(self.live.over()))?;
         Ok(does(flight))
+    }
+
+    /// Waits no longer for the answer of `request`.
+    fn forgets(&self, request: u64) {
+        // Of a browser that is over nothing is waited for.
+        drop(self.flies(|flight| flight.forget(request)));
+    }
+
+    /// Has the frame that `made` answers, if any, be written after whatever
+    /// is owed already.
+    fn owes(&self, made: impl FnOnce(&mut Flight) -> Option<Vec<u8>>) -> Result<(), Refusal> {
+        let frame = self.flies(made)?;
+        lock(&self.owed).extend(frame);
+        self.owes.notify_one();
+        Ok(())
     }
 
     /// Whether whoever `enter`s their rows may use the browser now.
@@ -162,6 +212,10 @@ impl Browser {
             NotAsked::NotReady => over(process.live.over()),
             NotAsked::TooLarge => TOO_LARGE,
         })?;
+        let mut asking = Asking {
+            process,
+            request: Some(sent.id),
+        };
         // Others may write between the parts of a page.
         let mut first = Some(writes);
         for frame in sent.frames {
@@ -169,26 +223,22 @@ impl Browser {
                 Some(writes) => writes,
                 None => process.writes.lock().await,
             };
-            let written = process.writes(&frame).await;
+            process.writes(&frame).await?;
             drop(writes);
-            if let Err(why) = written {
-                self.forget(sent.id);
-                return Err(why);
-            }
         }
+        asking.request = None;
         Ok(sent.id)
     }
 
     /// Waits no longer for the answer of `request`. It may have been done.
     pub fn forget(&self, request: u64) {
-        // Of one that is over nothing is waited for.
-        drop(self.0.flies(|flight| flight.forget(request)));
+        self.0.forgets(request);
     }
 
     /// Answers a page's call `call`, once.
     pub async fn respond(&self, call: u64, status: u16, body: String) -> Result<(), Refusal> {
-        let made = |flight: &mut Flight| flight.respond(call, status, body);
-        self.tells(made).await
+        self.tells(|flight| flight.respond(call, status, body))
+            .await
     }
 
     /// Hands the page that made `call` one event of the run it started, under
@@ -200,29 +250,25 @@ impl Browser {
 
     /// Whoever sees the screen `screen` took its first `messages`, so that it
     /// may send more.
-    pub async fn seen(&self, screen: u64, messages: u64) -> Result<(), Refusal> {
-        let process = &*self.0;
-        let _writes = process.writes.lock().await;
-        match process.flies(|flight| flight.seen(screen, messages))? {
-            Some(frame) => process.writes(&frame).await,
-            None => Ok(()),
-        }
+    pub fn seen(&self, screen: u64, messages: u64) -> Result<(), Refusal> {
+        self.0.owes(|flight| flight.seen(screen, messages))
     }
 
     /// Sends the screen what its person types and points at there. One that
     /// did not arrive ends the connection, which cannot miss a piece.
     pub async fn send(&self, by: &ProgramUser, screen: u64, bytes: Vec<u8>) -> Result<(), Refusal> {
         let process = &*self.0;
-        let writes = process.writes.lock().await;
+        let _writes = process.writes.lock().await;
         process.admits(&by.enter).await?;
         let frame = process.flies(|flight| flight.send(screen, bytes))?;
-        let written = process.writes(&frame.map_err(not_sent)?).await;
-        drop(writes);
-        if written.is_err() {
-            // Where that is not heard either, the browser is over.
-            drop(self.close_screen(screen).await);
-        }
-        written
+        let frame = frame.map_err(not_sent)?;
+        let mut sending = Sending {
+            process,
+            screen: Some(screen),
+        };
+        process.writes(&frame).await?;
+        sending.screen = None;
+        Ok(())
     }
 
     /// The person sees the screen `screen` at this size from now on.
@@ -239,32 +285,28 @@ impl Browser {
             .await
     }
 
-    /// Writes the frame that `made` answers. The browser is its person's,
-    /// for as long as they are let in.
+    /// Has the frame that `made` answers be written by the one who hears the
+    /// browser. It is its person's, for as long as they are let in.
     async fn tells(
         &self,
         made: impl FnOnce(&mut Flight) -> Result<Vec<u8>, NotSent>,
     ) -> Result<(), Refusal> {
         let process = &*self.0;
-        let _writes = process.writes.lock().await;
-        process
-            .admits(&process.opus.as_session(&process.live))
-            .await?;
-        let frame = process.flies(made)?.map_err(not_sent)?;
-        process.writes(&frame).await
+        let own = process.opus.as_session(&process.live);
+        process.admits(&own).await?;
+        let mut why = None;
+        process.owes(|flight| made(flight).map_err(|it| why = Some(it)).ok())?;
+        why.map_or(Ok(()), |why| Err(not_sent(why)))
     }
 }
 
 /// All that a browser says, for the one who keeps it open: it ends with
-/// this.
+/// this. Whatever the browser is told is written as this is asked for more.
 pub struct BrowserHears {
     process: Arc<Process>,
     live: Holds,
     written: Written,
     said: VecDeque<Heard>,
-    /// What is still to be written of the home's own: none of it does
-    /// anything twice.
-    owed: VecDeque<Vec<u8>>,
     unheard: u32,
     over: Option<BrowserOver>,
     is_told: bool,
@@ -292,19 +334,24 @@ impl BrowserHears {
     /// Writes what is owed, and takes the next of what the browser writes.
     /// Whoever stops waiting has lost nothing.
     async fn hears(&mut self) {
-        while let Some(frame) = self.owed.front() {
-            let process = &*self.process;
+        let process = self.process.clone();
+        loop {
+            let frame = lock(&process.owed).front().cloned();
+            let Some(frame) = frame else {
+                break;
+            };
             let writes = process.writes.lock().await;
-            let written = process.writes(frame).await;
+            let written = process.writes(&frame).await;
             drop(writes);
             match written {
                 Ok(()) => {
-                    self.owed.pop_front();
+                    // Nobody else takes any.
+                    lock(&process.owed).pop_front();
                     self.unheard = 0;
                 }
                 // How it ended is with what it wrote last.
-                Err(_) if process.live.over().is_some() => self.owed.clear(),
-                Err(why) if why.reason == over(None).reason => self.owed.clear(),
+                Err(_) if process.live.over().is_some() => lock(&process.owed).clear(),
+                Err(why) if why.reason == over(None).reason => lock(&process.owed).clear(),
                 Err(_) if self.unheard < RETRIES => {
                     self.unheard += 1;
                     tokio::time::sleep(RETRY_EVERY).await;
@@ -312,23 +359,27 @@ impl BrowserHears {
                 Err(_) => return self.breaks(Over::UNREACHED).await,
             }
         }
-        let taken = match self.written.next().await {
-            Next::Wrote(bytes) => self.process.flies(|flight| flight.take(&bytes)),
-            Next::Missed(_) => self.process.flies(|flight| flight.take_tail(&[])),
+        let next = tokio::select! {
+            biased;
+            () = process.owes.notified() => return,
+            next = self.written.next() => next,
+        };
+        let taken = match next {
+            Next::Wrote(bytes) => process.flies(|flight| flight.take(&bytes)),
+            Next::Missed(_) => process.flies(|flight| flight.take_tail(&[])),
             Next::Over(ended) => return self.breaks(ended).await,
         };
         let Ok(taken) = taken else {
             return;
         };
-        self.owed.extend(taken.write);
+        lock(&process.owed).extend(taken.write);
         for heard in taken.heard {
             if let Heard::CalledAmiss { call, reads } = heard {
                 // It is of no page that was handed over, or none at all.
                 let (status, body) = if reads { (403, "{}") } else { (400, "{}") };
                 let refused = |flight: &mut Flight| flight.respond(call, status, body.to_owned());
-                if let Ok(Ok(frame)) = self.process.flies(refused) {
-                    self.owed.push_back(frame);
-                }
+                // It is written as this goes on.
+                drop(process.owes(|flight| refused(flight).ok()));
             } else {
                 self.said.push_back(heard);
             }
@@ -391,7 +442,7 @@ impl BrowserHears {
     /// heard: the tabs of its windows as they were last, and its end.
     pub async fn end(mut self) -> Vec<BrowserSaid> {
         let until = Instant::now() + Duration::from_millis(END_MS);
-        self.owed.extend(ToDriver::End.frame());
+        lock(&self.process.owed).extend(ToDriver::End.frame());
         let mut said = Vec::new();
         loop {
             while let Some(heard) = self.said.pop_front() {
@@ -428,16 +479,7 @@ impl Programs<'_> {
     ) -> Result<(Browser, BrowserHears), Refusal> {
         let opus = self.opus;
         let argv = person.argv().ok_or(PERSON)?;
-        let server = self.browses(name, &by.enter).await?;
-        // One that is found to be over makes room as that is written down.
-        for live in opus.held.all() {
-            if live.server == server
-                && live.way == Way::Browser
-                && let Some(ended) = live.over().cloned()
-            {
-                opus.ends(&live, ended).await;
-            }
-        }
+        self.browses(name, &by.enter).await?;
         let wants = Wants {
             program: name.to_owned(),
             way: Way::Browser,
@@ -447,21 +489,23 @@ impl Programs<'_> {
             call_key: None,
             person: by.person,
             standing: None,
+            repairs: false,
         };
-        let live = opus.opens(wants, by.enter.clone()).await?;
-        let holds = Holds::new(live.clone(), &opus.held);
+        let holds = opus.opens(wants, by.enter.clone()).await?;
+        let live = holds.clone();
         let process = Arc::new(Process {
             opus: opus.clone(),
             live: live.clone(),
             flight: Mutex::new(Some(Flight::begun())),
             writes: tokio::sync::Mutex::default(),
+            owed: Mutex::default(),
+            owes: Notify::new(),
         });
         let mut hears = BrowserHears {
             process: process.clone(),
             live: holds,
             written: Written::of(opus, &live),
             said: VecDeque::new(),
-            owed: VecDeque::new(),
             unheard: 0,
             over: None,
             is_told: false,
@@ -478,16 +522,16 @@ impl Programs<'_> {
         Ok((Browser(process), hears))
     }
 
-    /// What the service knows the browser `name` by, of whoever `enter`s
-    /// their rows.
-    async fn browses(&self, name: &str, enter: &Enter) -> Result<String, Refusal> {
+    /// Refuses a program `name` that is no browser of whoever `enter`s their
+    /// rows.
+    async fn browses(&self, name: &str, enter: &Enter) -> Result<(), Refusal> {
         let (enter, name) = (enter.clone(), name.to_owned());
         let store = self.opus.sanctum.store();
         let found = store.write(arca::Lane::Normal, move |tx| {
             let program = rows::program(&tx.athanor(&enter(tx)?), &name)?;
             let program = program.ok_or(NO_PROGRAM)?;
             (program.way == Way::Browser)
-                .then_some(program.server)
+                .then_some(())
                 .ok_or(NO_BROWSER)
         });
         found.await

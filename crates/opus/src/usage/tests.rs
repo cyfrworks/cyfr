@@ -373,8 +373,8 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
     }
     for (of, name, server) in [(me, "claude", "mcp_1"), (other, "theirs", "mcp_2")] {
         let row = format!(
-            "INSERT INTO opus_programs (athanor_id, name, server_id, way, definition, revision, epoch) \
-             VALUES ('{of}', '{name}', '{server}', 'mcp', '{{}}', 1, 1)"
+            "INSERT INTO opus_programs (athanor_id, name, server_id, way, definition, revision, epoch, \
+             faults, faulted_at) VALUES ('{of}', '{name}', '{server}', 'mcp', '{{}}', 1, 1, 0, 0)"
         );
         arca::testkit::by_hand(&folder, &row);
     }

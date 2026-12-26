@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use arca::BlobRef;
 use prima::digest::Digest;
-use prima::{Class, Generation, Reason, Refusal};
+use prima::{Class, Reason, Refusal};
 use sanctum::Execution;
 use tokio::time::Instant;
 
-use super::held::{Asked, Live};
+use super::held::{Asked, Live, lock};
 use crate::Opus;
 use crate::core::packs::{self, END, File};
 use crate::locus::backends::answer::{PacksHeld, PacksTaken};
@@ -89,16 +89,26 @@ impl Opus {
         }
     }
 
+    /// Whether the session's process has its person's packs as they are now.
+    /// Where nobody can say, it does not.
+    pub(super) async fn has_the_same_packs(&self, live: &Live) -> bool {
+        if !live.loads_packs {
+            return true;
+        }
+        let Ok(set) = self.packs_of(live).await else {
+            return false;
+        };
+        let files: Vec<_> = set.into_iter().map(|(file, _)| file).collect();
+        *lock(&live.packs) == Some(packs::name(&files))
+    }
+
     /// The packs of the session's person as their rows say now, read with
     /// the right the session goes on by.
     async fn packs_of(&self, live: &Live) -> Result<Vec<(File, BlobRef)>, Refusal> {
         let (sanctum, packs) = (self.sanctum.clone(), self.packs.clone());
-        let (person, run) = (live.person, live.id);
+        let (person, run, attempt) = (live.person, live.id, live.generation());
         let read = self.sanctum.store().read(move |tx| {
-            let claim = Execution::Run {
-                run,
-                attempt: Generation::FIRST,
-            };
+            let claim = Execution::Run { run, attempt };
             let grant = sanctum.enter_execution(tx, person, claim, None)?;
             packs.packs(tx, &grant)
         });

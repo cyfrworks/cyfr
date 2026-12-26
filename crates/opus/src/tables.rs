@@ -460,24 +460,28 @@ arca::statements! { OpusTables;
 
     // --- Programs ---
 
-    PROGRAM = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id
-        FROM own_opus_programs p WHERE p.name = :name";
-    PROGRAM_OF = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id
-        FROM own_opus_programs p WHERE p.server_id = :server_id";
-    PROGRAMS = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id
-        FROM own_opus_programs p ORDER BY p.name";
-    PROGRAM_BY_KEY = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id
-        FROM own_opus_programs p WHERE p.call_key = :call_key";
-    ADD_PROGRAM = insert opus_programs (name, server_id, way, definition, revision, epoch, folder_id, call_key);
-    // From the revision its person changed it from, and from no other.
-    SET_PROGRAM = update opus_programs set "definition = :definition, revision = revision + 1, epoch = epoch + 1, folder_id = :folder_id, call_key = :call_key"
+    PROGRAM = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
+        p.shown, p.faults, p.faulted_at FROM own_opus_programs p WHERE p.name = :name";
+    PROGRAM_OF = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
+        p.shown, p.faults, p.faulted_at FROM own_opus_programs p WHERE p.server_id = :server_id";
+    PROGRAMS = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
+        p.shown, p.faults, p.faulted_at FROM own_opus_programs p ORDER BY p.name";
+    PROGRAM_BY_KEY = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
+        p.shown, p.faults, p.faulted_at FROM own_opus_programs p WHERE p.call_key = :call_key";
+    ADD_PROGRAM = insert opus_programs (name, server_id, way, definition, revision, epoch, folder_id, shown, faults,
+        faulted_at, call_key);
+    // From the revision its person changed it from, and from no other. What
+    // it did as it was before is held against it no more.
+    SET_PROGRAM = update opus_programs set "definition = :definition, revision = revision + 1, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
         where "name = :name AND revision = :revision";
     DROP_PROGRAM = delete opus_programs where "name = :name";
     // Its next session is of another version than the last ones were.
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"
         where "server_id = :server_id AND epoch = :epoch";
-    OPEN_OF_VERSION = query "SELECT count(*) AS n FROM own_opus_sessions s
-        WHERE s.server_id = :server_id AND s.epoch = :epoch AND s.state <> 'ended'";
+    SHOWN_VERSION = update opus_programs set "shown = :shown" where "server_id = :server_id";
+    FAULTS_OF = update opus_programs set "faults = :faults, faulted_at = :faulted_at" where "server_id = :server_id";
+    OPEN_OF_VERSION = query "SELECT s.session_id FROM own_opus_sessions s
+        WHERE s.server_id = :server_id AND s.epoch = :epoch AND s.state <> 'ended' ORDER BY s.session_id";
 
     // A session as its athanor's rows have it, or as the home's own list
     // does where they do not say yet how it ended.
