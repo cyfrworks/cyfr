@@ -185,10 +185,12 @@ func address(pathToo bool) func(any) (string, bool) {
 	}
 }
 
+// inTheClear is the base address of a service of the island's: http, a host
+// and perhaps a port, and nothing after them but a slash.
 func inTheClear(value any) (string, bool) {
 	said, _ := text(value)
 	at, err := url.Parse(said)
-	return said, err == nil && at.Scheme == "http" && at.Host != ""
+	return said, err == nil && at.Host != "" && strings.TrimSuffix(said, "/") == "http://"+at.Host
 }
 
 func key(value any) (string, bool) {
@@ -196,10 +198,11 @@ func key(value any) (string, bool) {
 	return said, ok && !strings.ContainsFunc(said, func(r rune) bool { return r <= ' ' || r > '~' })
 }
 
+// secret is 32 bytes in hex, in lower case.
 func secret(value any) (string, bool) {
 	said, _ := text(value)
 	held, err := hex.DecodeString(said)
-	return said, err == nil && len(held) == 32
+	return said, err == nil && len(held) == 32 && said == strings.ToLower(said)
 }
 
 func certificates(value any) ([]string, bool) {
@@ -308,6 +311,7 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	each("loopback", func(m members) { bound(m, netip.Addr.IsLoopback) })
 	proxied := each("proxy", func(m members) { bound(m, internal) })
 	each("tunnel", func(m members) {
+		may(m, "secret", secret)
 		places = append(places, place{m.of + "socket", need(m, "socket", socket)})
 	})
 	each("home", func(m members) {
@@ -345,6 +349,14 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 			m.wrong("host_bind", "is not an address of a network of its own")
 		}
 		places = append(places, place{"locus.host_bind", at.String()})
+		for _, name := range []string{"builds", "backends"} {
+			if value, there := may(m, name, anything); there {
+				role := object(m.of+name+".", value)
+				need(role, "url", inTheClear)
+				need(role, "secret", secret)
+				role.end()
+			}
+		}
 		m.end()
 	}
 	d.Opens = true
