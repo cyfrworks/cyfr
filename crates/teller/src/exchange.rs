@@ -34,7 +34,7 @@ use crate::teller::Teller;
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 
 /// How many entries' last refreshes are remembered.
-const MAX_REFRESHES: usize = 1024;
+const MAX_REFRESHES: usize = 256;
 
 /// An account's tokens, sealed.
 #[derive(Clone)]
@@ -52,16 +52,18 @@ struct Granted {
 pub(crate) struct Refreshes(Mutex<HashMap<EntryId, Refresh>>);
 
 struct Refresh {
-    asked_with: Envelope,
+    /// The envelope's digest: it is told apart from others, and not kept.
+    asked_with: [u8; 32],
     came_to: Arc<OnceCell<Granted>>,
 }
 
 impl Refreshes {
     /// The one refresh of `account`'s envelope.
     fn of(&self, account: &Held) -> Arc<OnceCell<Granted>> {
+        let asked_with = Sha256::digest(&account.envelope.0).into();
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(last) = all.get(&account.binding.entry)
-            && last.asked_with == account.envelope
+            && last.asked_with == asked_with
         {
             return last.came_to.clone();
         }
@@ -71,7 +73,7 @@ impl Refreshes {
         }
         let came_to = Arc::new(OnceCell::new());
         let refresh = Refresh {
-            asked_with: account.envelope.clone(),
+            asked_with,
             came_to: came_to.clone(),
         };
         all.insert(account.binding.entry, refresh);

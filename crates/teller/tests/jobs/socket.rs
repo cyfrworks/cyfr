@@ -338,6 +338,33 @@ fn a_socket_passes_long_messages_both_ways() {
     });
 }
 
+/// Why a platform hung up is the last thing it says, and is heard whatever
+/// the home was still sending.
+#[test]
+fn a_platform_that_hangs_up_is_heard_out() {
+    run(async {
+        let authority = Authority::new();
+        let close = [&[0x88, 0x14, 0x0f, 0xa4], b"not authenticated.".as_slice()].concat();
+        let said = close.clone();
+        let server = platform(&authority, move |mut stream| {
+            let said = said.clone();
+            async move {
+                stream.write_all(&said).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let mut client = opened(&rig).await;
+        // The platform is gone before any of this could be written to it.
+        server.did.await.unwrap();
+        for _ in 0..8 {
+            client.say(Frame::Data(vec![0; 60_000])).await;
+        }
+        assert_eq!(client.hear_rest().await, close);
+    });
+}
+
 /// A home that leaves takes the platform's connection with it.
 #[test]
 fn a_home_that_leaves_closes_the_socket() {

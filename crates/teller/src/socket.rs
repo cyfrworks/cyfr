@@ -19,7 +19,7 @@ use tokio::time::{Instant, sleep_until};
 use zeroize::Zeroizing;
 
 use crate::document;
-use crate::http::{self, Failed, Head, Upgraded, Wire};
+use crate::http::{self, Head, Upgraded, Wire};
 use crate::log::Entry;
 use crate::request::{self, Carries, Ready};
 use crate::teller::{Ended, Teller, within};
@@ -47,16 +47,6 @@ struct Going {
     is_the_homes: bool,
 }
 
-impl Going {
-    fn new(bytes: Zeroizing<Vec<u8>>, is_the_homes: bool) -> Self {
-        Self {
-            bytes,
-            written: 0,
-            is_the_homes,
-        }
-    }
-}
-
 type Message = Zeroizing<Vec<u8>>;
 
 /// What the platform's side of the connection is still owed.
@@ -65,7 +55,7 @@ struct Side {
     going: VecDeque<Going>,
     /// Whether what was written may wait in the connection's own buffer.
     is_unflushed: bool,
-    /// Whether the home ended its side, and whether that was passed on.
+    /// Whether the home ended its side, and whether nothing more goes.
     is_ending: bool,
     is_ended: bool,
 }
@@ -74,26 +64,40 @@ struct Side {
 enum Went {
     Wrote(usize),
     Flushed,
+    /// Nothing more goes: the home ended its side, or the platform takes no
+    /// more. What the platform still says is heard out, why it hung up
+    /// above all.
     Ended,
 }
 
 impl Side {
-    async fn step(&self, to: &mut WriteHalf<Wire>) -> Result<Went, Ended> {
-        // A platform that takes no more is heard out no longer: it did not
-        // hear what it would answer.
-        let went = if let Some(next) = self.going.front() {
-            let wrote = to.write(&next.bytes[next.written..]).await;
-            let wrote = wrote.ok().filter(|wrote| *wrote > 0);
-            wrote.map(Went::Wrote)
+    async fn step(&self, to: &mut WriteHalf<Wire>) -> Went {
+        if self.is_ended {
+            std::future::pending().await
+        } else if let Some(next) = self.going.front() {
+            match to.write(&next.bytes[next.written..]).await {
+                Ok(wrote @ 1..) => Went::Wrote(wrote),
+                Ok(0) | Err(_) => Went::Ended,
+            }
         } else if self.is_unflushed {
-            to.flush().await.ok().map(|()| Went::Flushed)
-        } else if self.is_ending && !self.is_ended {
+            to.flush().await.map_or(Went::Ended, |()| Went::Flushed)
+        } else if self.is_ending {
             let _ = to.shutdown().await;
-            Some(Went::Ended)
+            Went::Ended
         } else {
             std::future::pending().await
-        };
-        went.ok_or(Failed::Cut.into())
+        }
+    }
+
+    /// Puts `bytes` behind what is going, if anything still goes.
+    fn push(&mut self, bytes: Zeroizing<Vec<u8>>, is_the_homes: bool) {
+        if !self.is_ended {
+            self.going.push_back(Going {
+                bytes,
+                written: 0,
+                is_the_homes,
+            });
+        }
     }
 
     /// Counts a step, and answers how many of the home's bytes went.
@@ -117,6 +121,7 @@ impl Side {
             }
             Went::Ended => {
                 self.is_ended = true;
+                self.going.clear();
                 0
             }
         }
@@ -205,13 +210,13 @@ impl Teller {
                 turn = home.turn() => match turn? {
                     Turn::Took(Frame::Data(bytes)) => {
                         entry.request_bytes += bytes.len() as u64;
-                        side.going.push_back(Going::new(Zeroizing::new(bytes), true));
+                        side.push(Zeroizing::new(bytes), true);
                     }
                     Turn::Took(Frame::Control(control)) => match *control {
                         Control::Flow(Flow::Inject) => {
                             let message = message.take().ok_or(TellerRefusal::Timeout)?;
                             self.admits(job.held.binding.home, job.generation)?;
-                            side.going.push_back(Going::new(message, false));
+                            side.push(message, false);
                         }
                         Control::Flow(Flow::End) => side.is_ending = true,
                         _ => {}
@@ -219,7 +224,7 @@ impl Teller {
                     Turn::Written => {}
                 },
                 step = side.step(&mut to) => {
-                    if let Some(ack) = owed.take(side.went(&step?)) {
+                    if let Some(ack) = owed.take(side.went(&step)) {
                         home.say(ack)?;
                     }
                 }
