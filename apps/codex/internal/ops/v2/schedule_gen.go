@@ -7,10 +7,10 @@
 
 package ops
 
-// ScheduleDelete: End a schedule, a webhook or a feed for good.
+// ScheduleDelete: End a schedule for good.
 const ScheduleDelete = "schedule.delete"
 
-// ScheduleList: What starts by itself for you, by a time, a delivery or an interval.
+// ScheduleList: What starts at a time for you.
 const ScheduleList = "schedule.list"
 
 // ScheduleSet: Start something at a time, or change when and what.
@@ -18,13 +18,12 @@ const ScheduleSet = "schedule.set"
 
 func init() {
 	add(
-		ScheduleDelete, "End this", "End a schedule, a webhook or a feed for good.", "safe", "trigger",
-		argument("trigger", "text", true, "What"),
+		ScheduleDelete, "End this schedule", "End a schedule for good.", "safe", "schedule",
+		argument("schedule", "text", true, "Schedule"),
 	)
 	add(
-		ScheduleList, "What starts by itself", "What starts by itself for you, by a time, a delivery or an interval.", "safe", "",
+		ScheduleList, "Schedules", "What starts at a time for you.", "safe", "",
 		argument("after", "text", false, "After"),
-		argument("kind", "choice", false, "Kind", "schedule", "webhook", "feed"),
 	)
 	add(
 		ScheduleSet, "Schedule this", "Start something at a time, or change when and what.", "keyed", "",

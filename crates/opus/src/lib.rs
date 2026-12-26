@@ -81,6 +81,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>(
     .consuming(&[
         <runs::Settled as arca::Consumer>::SPEC,
         <standing::Changes as arca::Consumer>::SPEC,
+        <standing::Endings as arca::Consumer>::SPEC,
         <entry::Removals as arca::Consumer>::SPEC,
         <feeds::Results as arca::Consumer>::SPEC,
         <files::LostSeats as arca::Consumer>::SPEC,
@@ -221,6 +222,8 @@ impl Opus {
         self.sanctum.consumes(runs::Settled(self.as_ref().clone()));
         self.sanctum
             .consumes(standing::Changes(self.as_ref().clone()));
+        self.sanctum
+            .consumes(standing::Endings(self.as_ref().clone()));
         self.sanctum
             .consumes(entry::Removals(self.as_ref().clone()));
         self.sanctum.consumes(feeds::Results(self.as_ref().clone()));

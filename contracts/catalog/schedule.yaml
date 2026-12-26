@@ -5,12 +5,11 @@ family: schedule
 owner: opus
 
 operations:
-  # What starts by itself is a standing of its person's, whatever starts it:
-  # a time, a delivery or an interval. Each has its own way of being made, and
-  # all of them are listed and ended here.
+  # It is a standing of its person's, and acts for them while they are away.
   schedule.set:
     summary: Start something at a time, or change when and what.
-    effect: write
+    # Whatever it starts runs: a reagent, or a turn of your Aqua.
+    effect: execute
     planes: [external, turn]
     caller: any
     scope: athanor
@@ -49,7 +48,7 @@ operations:
       labels: { schedule: Schedule, title: Called, when: When, starts: Starts, paused: Paused }
 
   schedule.list:
-    summary: What starts by itself for you, by a time, a delivery or an interval.
+    summary: What starts at a time for you.
     effect: read
     planes: [external, turn]
     caller: any
@@ -65,27 +64,26 @@ operations:
       type: object
       additionalProperties: false
       properties:
-        kind: { $ref: "#/$defs/Kind" }
         # Those after this one.
         after: { $ref: "#/$defs/StandingId" }
     answers:
-      triggers:
+      schedules:
         type: object
         additionalProperties: false
-        required: [triggers]
+        required: [schedules]
         properties:
-          triggers:
+          schedules:
             type: array
             maxItems: 50
-            items: { $ref: "#/$defs/Trigger" }
+            items: { $ref: "#/$defs/Schedule" }
           # There are more, after this one.
           next: { $ref: "#/$defs/StandingId" }
     words:
-      title: What starts by itself
-      labels: { kind: Kind, after: After }
+      title: Schedules
+      labels: { after: After }
 
   schedule.delete:
-    summary: End a schedule, a webhook or a feed for good.
+    summary: End a schedule for good.
     effect: destructive
     planes: [external, turn]
     caller: any
@@ -97,24 +95,24 @@ operations:
     recorded: true
     cli: true
     mcp: true
-    resource: { arg: trigger, kind: trigger }
+    resource: { arg: schedule, kind: schedule }
     args:
       type: object
       additionalProperties: false
-      required: [trigger]
+      required: [schedule]
       properties:
-        trigger: { $ref: "#/$defs/StandingId" }
+        schedule: { $ref: "#/$defs/StandingId" }
     answers:
       deleted:
         type: object
         additionalProperties: false
-        required: [trigger]
+        required: [schedule]
         properties:
-          trigger: { $ref: "#/$defs/StandingId" }
+          schedule: { $ref: "#/$defs/StandingId" }
     words:
-      title: End this
+      title: End this schedule
       sentence: It starts nothing more, and what it started that still runs is stopped.
-      labels: { trigger: What }
+      labels: { schedule: Schedule }
 
 $defs:
   StandingId:
@@ -143,7 +141,6 @@ $defs:
     examples: ["r:local.http"]
   Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Title: { type: string, minLength: 1, maxLength: 120 }
-  Kind: { type: string, enum: [schedule, webhook, feed] }
   When:
     oneOf:
       - type: object
@@ -191,23 +188,18 @@ $defs:
     properties:
       thread: { $ref: "#/$defs/ThreadId" }
       note: { type: string, minLength: 1, maxLength: 4096 }
-  Trigger:
+  Schedule:
     type: object
     additionalProperties: false
-    required: [trigger, kind, title, state, starts]
+    required: [schedule, title, state, starts, when]
     properties:
-      trigger: { $ref: "#/$defs/StandingId" }
-      kind: { $ref: "#/$defs/Kind" }
+      schedule: { $ref: "#/$defs/StandingId" }
       title: { $ref: "#/$defs/Title" }
       # One that is paused was paused by you, by a restore, or because what
-      # it starts was removed.
+      # it starts was removed. One that is over has no time ahead.
       state: { type: string, enum: [active, paused, over] }
       starts: { $ref: "#/$defs/Started" }
       when: { $ref: "#/$defs/When" }
-      # A feed's interval.
-      every_minutes: { type: integer, minimum: 1, maximum: 60 }
-      # Where a webhook's deliveries are sent.
-      path: { type: string, minLength: 1, maxLength: 200 }
       next: { $ref: "#/$defs/Time" }
       last: { $ref: "#/$defs/Last" }
   # What it starts, and none of what that is given.

@@ -549,6 +549,23 @@ impl Cards {
         self.core.judge.line(&self.core, tx, line)
     }
 
+    /// Whether its person allowed once what `by` asked about at `fence`
+    /// under `number`, and it can be used no more: it was, or its time is up.
+    ///
+    /// `check` refuses that number from then on, as it does one that was
+    /// refused, and this alone tells the two apart. The same thing again is
+    /// another question, for another number; what was refused stays so.
+    pub fn is_used_up<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        by: Actor,
+        fence: Generation,
+        number: u64,
+    ) -> Result<bool, Refusal> {
+        let rows = self.core.rows(tx);
+        deck::is_used_up(&rows, by, fence, (number, tx.now().0))
+    }
+
     /// Settles a card as `system.settle` was called: with a verdict the
     /// caller's surface may give it, once. The first answer wins, and a
     /// later one is told what that was. A signature is verified here,

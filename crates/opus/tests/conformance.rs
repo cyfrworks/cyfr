@@ -13,11 +13,12 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use compendium::ports::Facts;
 use opus::ops::{
-    FeedSet, FeedValues, FileAccept, FileDecline, FileDelete, FileList, FileMove, FileOffer,
-    FileOffers, FileRead, FileWithdraw, FileWrite, ProgramCreate, ProgramDelete, ProgramList,
-    ProgramOutput, ProgramSession, ProgramUpdate, RunEvents, RunGet, RunList, RunStart, RunStop,
-    ScheduleDelete, ScheduleList, ScheduleSet, ToolserverCall, ToolserverCreate, ToolserverDelete,
-    ToolserverList, ToolserverUpdate, UsageRead, WebhookCreate,
+    FeedDelete, FeedList, FeedSet, FeedValues, FileAccept, FileDecline, FileDelete, FileList,
+    FileMove, FileOffer, FileOffers, FileRead, FileWithdraw, FileWrite, ProgramCreate,
+    ProgramDelete, ProgramList, ProgramOutput, ProgramSession, ProgramUpdate, RunEvents, RunGet,
+    RunList, RunStart, RunStop, ScheduleDelete, ScheduleList, ScheduleSet, ToolserverCall,
+    ToolserverCreate, ToolserverDelete, ToolserverList, ToolserverUpdate, UsageRead, WebhookCreate,
+    WebhookDelete, WebhookList,
 };
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
 use prima::testkit::contracts_json;
@@ -265,6 +266,8 @@ impl Homes {
 #[tokio::test]
 async fn every_example_of_the_eight_families_is_met_as_it_says_by_every_caller() {
     let mut homes = Homes::new().await;
+    homes.operation::<FeedDelete>().await;
+    homes.operation::<FeedList>().await;
     homes.operation::<FeedSet>().await;
     homes.operation::<FileAccept>().await;
     homes.operation::<FileDecline>().await;
@@ -295,6 +298,8 @@ async fn every_example_of_the_eight_families_is_met_as_it_says_by_every_caller()
     homes.operation::<ToolserverUpdate>().await;
     homes.operation::<UsageRead>().await;
     homes.operation::<WebhookCreate>().await;
+    homes.operation::<WebhookDelete>().await;
+    homes.operation::<WebhookList>().await;
     homes.stream::<FeedValues>().await;
     homes.stream::<ProgramOutput>().await;
     homes.stream::<RunEvents>().await;
@@ -389,7 +394,7 @@ async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
 fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
     let catalog = opus::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 30);
+    assert_eq!(operations.len(), 34);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -437,12 +442,14 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
     assert_eq!(
         named(&|decl| decl.reduces_authority == Reduces::Yes),
         these(&[
+            "feed.delete",
             "file.decline",
             "file.withdraw",
             "program.delete",
             "run.stop",
             "schedule.delete",
             "toolserver.delete",
+            "webhook.delete",
         ])
     );
     // A run calls the tools its manifest names and nothing else of these.
@@ -480,6 +487,11 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
     assert_eq!(
         named(&|decl| decl.effect == Effect::External),
         these(&["toolserver.call"])
+    );
+    // A key that may start nothing has nothing start by itself either.
+    assert_eq!(
+        named(&|decl| decl.effect == Effect::Execute),
+        these(&["feed.set", "program.session", "run.start", "schedule.set"])
     );
     // What may not be done twice is held to its key.
     assert_eq!(

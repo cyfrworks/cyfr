@@ -5,8 +5,7 @@ family: webhook
 owner: opus
 
 operations:
-  # It is listed and ended with everything else that starts by itself:
-  # schedule.list and schedule.delete.
+  # It is a standing of its person's, and acts for them while they are away.
   webhook.create:
     summary: Let another service start something by sending to an address of its own.
     effect: write
@@ -44,6 +43,73 @@ operations:
       title: Make a webhook
       sentence: Whoever can sign with this credential can start this under your name, until you end it.
       labels: { title: Called, signed_with: Signed with, sent: Sent, starts: Starts }
+
+  webhook.list:
+    summary: What other services start for you by sending to an address.
+    effect: read
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: true
+    mcp: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Those after this one.
+        after: { $ref: "#/$defs/StandingId" }
+    answers:
+      webhooks:
+        type: object
+        additionalProperties: false
+        required: [webhooks]
+        properties:
+          webhooks:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Webhook" }
+          # There are more, after this one.
+          next: { $ref: "#/$defs/StandingId" }
+    words:
+      title: Webhooks
+      labels: { after: After }
+
+  webhook.delete:
+    summary: End a webhook for good.
+    effect: destructive
+    planes: [external, turn]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: webhook, kind: webhook }
+    args:
+      type: object
+      additionalProperties: false
+      required: [webhook]
+      properties:
+        webhook: { $ref: "#/$defs/StandingId" }
+    answers:
+      deleted:
+        type: object
+        additionalProperties: false
+        required: [webhook]
+        properties:
+          webhook: { $ref: "#/$defs/StandingId" }
+    words:
+      title: End this webhook
+      sentence: Its address takes nothing more, and what it started that still runs is stopped.
+      labels: { webhook: Webhook }
 
 $defs:
   EntryId:
@@ -114,3 +180,42 @@ $defs:
     properties:
       thread: { $ref: "#/$defs/ThreadId" }
       note: { type: string, minLength: 1, maxLength: 512 }
+  Webhook:
+    type: object
+    additionalProperties: false
+    required: [webhook, title, state, starts, path]
+    properties:
+      webhook: { $ref: "#/$defs/StandingId" }
+      title: { type: string, minLength: 1, maxLength: 120 }
+      # One that is paused was paused by you, by a restore, or because what
+      # it starts was removed.
+      state: { type: string, enum: [active, paused] }
+      starts: { $ref: "#/$defs/Started" }
+      # Under any address this CYFR is reached at.
+      path: { type: string, minLength: 1, maxLength: 200 }
+      last: { $ref: "#/$defs/Last" }
+  # What it starts, and none of what that is given.
+  Started:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [reagent]
+        properties: { reagent: { $ref: "#/$defs/Entry" } }
+      - type: object
+        additionalProperties: false
+        required: [thread]
+        properties: { thread: { $ref: "#/$defs/ThreadId" } }
+  Last:
+    type: object
+    additionalProperties: false
+    required: [at]
+    properties:
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      # The run it started, where it starts a reagent.
+      run: { $ref: "#/$defs/RunId" }
+  RunId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::RunId
+    examples: [exec_01a09fee-07cc-791f-a598-e7f90608c9e2]

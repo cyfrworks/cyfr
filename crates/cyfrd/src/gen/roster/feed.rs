@@ -11,6 +11,26 @@ pub(super) mod feed {
         let owner: Arc<dyn ::opus::ops::FeedHandlers> = owners.opus.clone();
         table
             .operation::<
+                ::opus::ops::FeedDelete,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.delete(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::FeedList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::opus::ops::FeedSet,
             >({
                 let owner = owner.clone();
@@ -32,6 +52,8 @@ pub(super) mod feed {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::opus::ops::FeedDelete>().await;
+        held.operation::<::opus::ops::FeedList>().await;
         held.operation::<::opus::ops::FeedSet>().await;
         held.stream::<::opus::ops::FeedValues>().await;
     }

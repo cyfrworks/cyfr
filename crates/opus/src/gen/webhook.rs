@@ -77,6 +77,170 @@ pub mod webhook {
         }
     }
     impl ::prima::op::Keyed for WebhookCreate {}
+    /// End a webhook for good.
+    pub struct WebhookDelete;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct WebhookDeleteArgs {
+        pub webhook: ::prima::StandingId,
+    }
+    ::prima::object_only!(WebhookDeleteArgs);
+    impl ::std::fmt::Debug for WebhookDeleteArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("WebhookDeleteArgs")
+        }
+    }
+    impl ::prima::op::Bounded for WebhookDeleteArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("webhook", &self.webhook, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum WebhookDeleteAnswer {
+        #[serde(rename = "deleted")]
+        Deleted { webhook: ::prima::StandingId },
+    }
+    ::prima::object_only!(WebhookDeleteAnswer);
+    impl ::std::fmt::Debug for WebhookDeleteAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("WebhookDeleteAnswer")
+        }
+    }
+    impl ::prima::Operation for WebhookDelete {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("webhook.delete");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Destructive,
+            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            caller: ::prima::op::CallerClass::Any,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::Yes,
+            recorded: true,
+            cli: true,
+            mcp: true,
+            resource: Some(::prima::op::Resource {
+                arg: "webhook",
+                kind: "webhook",
+            }),
+            labels: &[("webhook", "Webhook")],
+            title: "End this webhook",
+            sentence: Some(
+                "Its address takes nothing more, and what it started that still runs is stopped.",
+            ),
+        };
+        type Args = WebhookDeleteArgs;
+        type Answer = WebhookDeleteAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// What other services start for you by sending to an address.
+    pub struct WebhookList;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct WebhookListArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<::prima::StandingId>,
+    }
+    ::prima::object_only!(WebhookListArgs);
+    impl ::std::fmt::Debug for WebhookListArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("WebhookListArgs")
+        }
+    }
+    impl ::prima::op::Bounded for WebhookListArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_written("after", value, 40, 40)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum WebhookListAnswer {
+        #[serde(rename = "webhooks")]
+        Webhooks {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<::prima::StandingId>,
+            webhooks: Vec<Webhook>,
+        },
+    }
+    ::prima::object_only!(WebhookListAnswer);
+    impl ::std::fmt::Debug for WebhookListAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("WebhookListAnswer")
+        }
+    }
+    impl ::prima::Operation for WebhookList {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("webhook.list");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            caller: ::prima::op::CallerClass::Any,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            cli: true,
+            mcp: true,
+            resource: None,
+            labels: &[("after", "After")],
+            title: "Webhooks",
+            sentence: None,
+        };
+        type Args = WebhookListArgs;
+        type Answer = WebhookListAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Last {
+        pub at: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub run: Option<::prima::RunId>,
+    }
+    ::prima::object_only!(Last);
+    impl ::std::fmt::Debug for Last {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Last")
+        }
+    }
+    impl ::prima::op::Bounded for Last {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            if let Some(value) = &self.run {
+                ::prima::op::check_written("run", value, 41, 41)?;
+            }
+            Ok(())
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Note {
@@ -147,6 +311,33 @@ pub mod webhook {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum Started {
+        #[serde(rename = "reagent")]
+        Reagent(::prima::EntryRef),
+        #[serde(rename = "thread")]
+        Thread(::prima::ThreadId),
+    }
+    ::prima::object_only!(Started);
+    impl ::std::fmt::Debug for Started {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Started")
+        }
+    }
+    impl ::prima::op::Bounded for Started {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            match self {
+                Self::Reagent(held) => {
+                    ::prima::op::check_written("reagent", held, 5, 200)?;
+                }
+                Self::Thread(held) => {
+                    ::prima::op::check_written("thread", held, 40, 40)?;
+                }
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum Starts {
         #[serde(rename = "reagent")]
         Reagent(Reagent),
@@ -172,6 +363,56 @@ pub mod webhook {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum WebhookState {
+        #[serde(rename = "active")]
+        Active,
+        #[serde(rename = "paused")]
+        Paused,
+    }
+    ::prima::name_only!(WebhookState);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Webhook {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub last: Option<Last>,
+        pub path: String,
+        pub starts: Started,
+        pub state: WebhookState,
+        pub title: String,
+        pub webhook: ::prima::StandingId,
+    }
+    ::prima::object_only!(Webhook);
+    impl ::std::fmt::Debug for Webhook {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Webhook")
+        }
+    }
+    impl ::prima::op::Bounded for Webhook {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.last {
+                ::prima::op::Bounded::check(value)?;
+            }
+            ::prima::op::check_text("path", &self.path, 1, 200)?;
+            ::prima::op::Bounded::check(&self.starts)?;
+            ::prima::op::check_text("title", &self.title, 1, 120)?;
+            ::prima::op::check_written("webhook", &self.webhook, 40, 40)?;
+            Ok(())
+        }
+    }
     /// What answers for `webhook`. `cyfrd` binds each method to its name.
     pub trait WebhookHandlers: Send + Sync + 'static {
         /// Let another service start something by sending to an address of its own.
@@ -184,12 +425,24 @@ pub mod webhook {
             &self,
             call: ::sanctum::Repeat<WebhookCreate>,
         ) -> ::prima::task::BoxFuture<'_, Result<WebhookCreateAnswer, ::prima::Refusal>>;
+        /// End a webhook for good.
+        fn delete(
+            &self,
+            call: ::sanctum::Admitted<WebhookDelete>,
+        ) -> ::prima::task::BoxFuture<'_, Result<WebhookDeleteAnswer, ::prima::Refusal>>;
+        /// What other services start for you by sending to an address.
+        fn list(
+            &self,
+            call: ::sanctum::Admitted<WebhookList>,
+        ) -> ::prima::task::BoxFuture<'_, Result<WebhookListAnswer, ::prima::Refusal>>;
     }
     /// Adds every operation and stream of `webhook`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<WebhookCreate>()
+        catalog.with::<WebhookCreate>().with::<WebhookDelete>().with::<WebhookList>()
     }
 }
 pub use webhook::{
-    WebhookCreate, WebhookCreateAnswer, WebhookCreateArgs, WebhookHandlers,
+    WebhookCreate, WebhookCreateAnswer, WebhookCreateArgs, WebhookDelete,
+    WebhookDeleteAnswer, WebhookDeleteArgs, WebhookHandlers, WebhookList,
+    WebhookListAnswer, WebhookListArgs,
 };
