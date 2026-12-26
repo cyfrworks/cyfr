@@ -680,8 +680,11 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
                 "Mail, OpenAI, Put away, Telegram bot",
                 false
             ),
-            a_fact("Suspended API keys", "Key 1, Key 2", false),
-            a_fact("Suspended chats", "Telegram chat-7", true),
+            a_fact(
+                "Suspended chats",
+                "Chat app 1, Chat app 2, Telegram chat-7",
+                true
+            ),
             a_fact("Suspended schedules", &filled.schedule.to_string(), false),
             a_fact("Suspended webhooks", &filled.webhook.to_string(), false),
             a_fact("Suspended feeds", &filled.feed.to_string(), false),
@@ -746,24 +749,32 @@ async fn a_chat_that_a_restore_suspended_is_listed_for_its_person_alone() {
     let said = |chat: &Value| {
         let mut members: Vec<_> = chat.as_object().unwrap().keys().cloned().collect();
         members.sort();
+        let name = chat["chat"].as_str().or(chat["label"].as_str());
         (
-            chat["chat"].as_str().map(str::to_owned),
+            name.map(str::to_owned),
             [&chat["state"], &chat["reason"], &chat["platform"]].map(|it| it.clone()),
             members.join(" "),
         )
     };
-    let suspended = [json!("suspended"), json!("restore"), json!("telegram")];
+    let suspended = |platform: &str| [json!("suspended"), json!("restore"), json!(platform)];
+    let ended = [json!("revoked"), json!(null), json!("external")];
+    let with_a_token = "allow_once channel label made_at platform reason state";
     let named = "allow_once bot channel chat made_at platform reason state";
     let unnamed = "allow_once bot channel made_at platform reason state";
+    let app = |at: u8| Some(format!("Chat app {at}"));
     assert_eq!(
         listed.iter().map(said).collect::<Vec<_>>(),
         [
+            (app(1), suspended("external"), with_a_token.to_owned()),
+            (app(2), suspended("external"), with_a_token.to_owned()),
+            // One that had ended stays so.
+            (app(3), ended, with_a_token.replace(" reason", "")),
             (
                 Some("chat-7".to_owned()),
-                suspended.clone(),
+                suspended("telegram"),
                 named.to_owned()
             ),
-            (None, suspended, unnamed.to_owned()),
+            (None, suspended("telegram"), unnamed.to_owned()),
         ]
     );
     assert_eq!(
@@ -844,7 +855,6 @@ async fn a_checklist_waits_for_whoever_may_come_back_and_tells_them_only_what_is
     told.sort();
     let all = [
         "Suspended credentials",
-        "Suspended API keys",
         "Suspended chats",
         "Suspended schedules",
         "Suspended webhooks",

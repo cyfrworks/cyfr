@@ -59,8 +59,8 @@ pub fn number(
 /// What a turn is about to do, as its person is asked about it.
 #[derive(Clone)]
 pub struct About {
-    /// Of exactly what is about to be done, to what is there now: with
-    /// anything else in it, it is another question.
+    /// Of exactly what is about to be done beside what `what` says, and to
+    /// what is there now: with anything else in it, it is another question.
     pub digest: Digest,
     pub what: Doing,
     /// What is shown of it beside what `what` says itself.
@@ -194,7 +194,7 @@ impl Cards {
             what,
             facts,
         } = about;
-        let digest = Digest::of(format!("{}\n{digest}", O::NAME).as_bytes());
+        let digest = question(&O::NAME, &what, digest);
         let (kind, credential) = asked(O::NAME, what);
         let by = call.actor();
         let line = Line {
@@ -216,6 +216,32 @@ impl Cards {
             Checked::Refused(why) => Err(why),
         }
     }
+}
+
+/// Of all that a call of `operation` is about to do: `exactly` it, to `what`.
+fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
+    let what: Vec<String> = match what {
+        Doing::Storage {
+            path,
+            action,
+            folder: _,
+        } => vec![format!("{action:?}"), path.clone()],
+        Doing::Move {
+            path,
+            to,
+            folders: _,
+        } => vec![path.clone(), to.clone()],
+        Doing::Operation { on, registry } => {
+            let registry = registry.iter();
+            let of = registry.flat_map(|it| [it.address.clone(), it.credential.to_string()]);
+            std::iter::once(on.clone()).chain(of).collect()
+        }
+    };
+    // Written as a list of texts, no two of these are written alike.
+    let what: prima::json::Value =
+        prima::json::Value::List(what.iter().map(|it| it.as_str().into()).collect());
+    let what = prima::json::write(&what);
+    Digest::of(format!("{operation}\n{what}\n{exactly}").as_bytes())
 }
 
 /// The line `what` is asked about by, for a call of `operation`, and the

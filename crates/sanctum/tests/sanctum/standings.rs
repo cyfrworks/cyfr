@@ -4,11 +4,10 @@
 //! What a test's gates say of standings: whoever keeps a schedule, a webhook
 //! or a feed tests against them what a home does.
 
-use prima::op::Effect;
 use prima::secret::Secret;
 use prima::{EntryId, Ingress, PersonId, Reason};
+use sanctum::Standings;
 use sanctum::authority::StandingKind;
-use sanctum::{Ceiling, Standings};
 
 use super::*;
 
@@ -40,11 +39,11 @@ async fn own<T: Send + 'static>(
     asked.await.map_err(short)
 }
 
-async fn holds(sanctum: &Arc<Sanctum>, id: StandingId) -> Result<(PersonId, Ceiling), Why> {
+async fn holds(sanctum: &Arc<Sanctum>, id: StandingId) -> Result<(PersonId, StandingKind), Why> {
     let standings = sanctum.standings();
     let held = sanctum.store().write(Lane::Normal, move |tx| {
         let live = standings.hold(tx, id)?;
-        Ok::<_, Refusal>((live.person(), live.ceiling().clone()))
+        Ok::<_, Refusal>((live.person(), live.kind()))
     });
     held.await.map_err(short)
 }
@@ -54,24 +53,18 @@ async fn a_tests_gate_moves_a_standing_as_a_home_does() {
     let sanctum = Arc::new(AllowGate::default().sanctum(Parts::default()));
     let [me, other, _] = people().seated;
     let nobody = Err((Class::Unauthenticated, "not_signed_in".to_owned()));
-    let effects = || vec![Effect::Execute];
     for kind in StandingKind::ALL {
         let made = own(&sanctum, me, move |tx, standings, me| {
-            let effects = effects();
-            standings.mint(tx, me, Ceiling { kind, effects })
+            standings.mint(tx, me, kind)
         });
         let made = made.await;
-        if matches!(kind, StandingKind::Key | StandingKind::Channel) {
+        if kind == StandingKind::Channel {
             let refused = "standing_made_by_its_own_operation".to_owned();
             assert_eq!(made, Err((Class::InvalidArgument, refused)));
             continue;
         }
         let id = made.unwrap();
-        let held = Ceiling {
-            kind,
-            effects: Vec::new(),
-        };
-        assert_eq!(holds(&sanctum, id).await, Ok((me, held.clone())));
+        assert_eq!(holds(&sanctum, id).await, Ok((me, kind)));
 
         type Ask = for<'x> fn(
             &arca::WriteTx<'x>,
@@ -108,11 +101,7 @@ async fn a_tests_gate_moves_a_standing_as_a_home_does() {
             assert_eq!(theirs.await, Err(not_found));
             let asked = own(&sanctum, me, move |tx, it, me| ask(tx, it, me, id));
             assert_eq!(asked.await, answers, "{kind:?} {nth}");
-            let expected = if acts {
-                Ok((me, held.clone()))
-            } else {
-                nobody.clone()
-            };
+            let expected = if acts { Ok((me, kind)) } else { nobody.clone() };
             assert_eq!(holds(&sanctum, id).await, expected, "{kind:?} {nth}");
             assert_eq!(started.is_cancelled(), moves, "{kind:?} {nth}");
         }
@@ -120,40 +109,39 @@ async fn a_tests_gate_moves_a_standing_as_a_home_does() {
 }
 
 #[tokio::test]
-async fn a_tests_gate_knows_the_keys_a_test_tells_it_of() {
+async fn a_tests_gate_knows_the_tokens_a_test_tells_it_of() {
     let gate = AllowGate::default();
     let rights = gate.rights.clone();
     let sanctum = gate.sanctum(Parts::default());
     let person = people().seated[0];
     let by = async |token: &str| {
         let token = Secret::new(token.to_owned());
-        let caller = sanctum.standings().key(&token, Ingress::Tunnel).await;
+        let caller = sanctum.channels().token(&token, Ingress::Tunnel).await;
         let caller = caller.map(|it| (it.standing(), it.person()));
         caller.map_err(short)
     };
     let nobody = Err((Class::Unauthenticated, "not_signed_in".to_owned()));
-    let [key, chat] = [1, 2].map(|n| StandingId::mint(1, [n; 10]));
-    for (standing, kind) in [(key, StandingKind::Key), (chat, StandingKind::Channel)] {
-        let effects = vec![Effect::Read];
-        rights.stand(standing, person, Ceiling { kind, effects });
+    let [chat, feed] = [1, 2].map(|n| StandingId::mint(1, [n; 10]));
+    for (standing, kind) in [(chat, StandingKind::Channel), (feed, StandingKind::Feed)] {
+        rights.stand(standing, person, kind);
     }
-    assert_eq!(by("a key").await, nobody);
-    rights.key(key, "a key");
-    rights.key(chat, "a chat");
-    assert_eq!(by("a key").await, Ok((Some(key), Some(person))));
-    for none in ["a chat", "another", ""] {
+    assert_eq!(by("a chat").await, nobody);
+    rights.token(chat, "a chat");
+    rights.token(feed, "a feed");
+    assert_eq!(by("a chat").await, Ok((Some(chat), Some(person))));
+    for none in ["a feed", "another", ""] {
         assert_eq!(by(none).await, nobody);
     }
-    rights.end_standing(key);
-    assert_eq!(by("a key").await, nobody);
+    rights.end_standing(chat);
+    assert_eq!(by("a chat").await, nobody);
 }
 
-/// A gate that refuses everyone refuses whoever presents a key, as told.
+/// A gate that refuses everyone refuses whoever presents a token, as told.
 #[tokio::test]
-async fn a_gate_that_refuses_refuses_a_key_so() {
+async fn a_gate_that_refuses_refuses_a_token_so() {
     let why = Refusal::new(Class::Unavailable, Reason::new("closed"), "Closed.");
     let sanctum = RefuseGate(why.clone()).sanctum(Parts::default());
-    let token = Secret::new("a key".to_owned());
-    let refused = sanctum.standings().key(&token, Ingress::Loopback).await;
+    let token = Secret::new("a chat".to_owned());
+    let refused = sanctum.channels().token(&token, Ingress::Loopback).await;
     assert_eq!(refused.map(drop), Err(why));
 }

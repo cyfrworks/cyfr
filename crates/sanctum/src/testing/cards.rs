@@ -362,6 +362,25 @@ pub async fn answers_kept(sanctum: &Sanctum, person: PersonId) -> usize {
     held.await
 }
 
+/// Has each of `person`'s standing answers whose line begins as `from` be to
+/// the line that begins as `to` instead, as one that was given before what it
+/// is to was declared otherwise.
+pub async fn stood(sanctum: &Sanctum, person: PersonId, from: &'static str, to: &'static str) {
+    let changed = kept(sanctum, move |rows, _| {
+        let athanor = rows.athanor_of(person)?.expect("they have an athanor");
+        for answer in rows.answers_after(athanor.id, "", 0)? {
+            let Some(rest) = answer.line.strip_prefix(from) else {
+                continue;
+            };
+            let line = format!("{to}{rest}");
+            rows.drop_answer(&answer)?;
+            rows.put_answer(&crate::rows::AnswerRow { line, ..answer })?;
+        }
+        Ok(())
+    });
+    changed.await;
+}
+
 /// Has a paired chat allow once, or not.
 pub async fn allows_once(sanctum: &Sanctum, channel: StandingId, allows: bool) {
     let enabled = kept(sanctum, move |rows, _| {
@@ -372,32 +391,58 @@ pub async fn allows_once(sanctum: &Sanctum, channel: StandingId, allows: bool) {
     enabled.await;
 }
 
-/// A chat of `person`'s that acts for them, by a token nobody has.
+/// A chat of `person`'s that acts for them, whose token is its own id.
 pub async fn chat_of(sanctum: &Sanctum, person: PersonId) -> StandingId {
     let made = kept(sanctum, move |rows, now| {
         let athanor = rows.athanor_of(person)?.expect("they have an athanor");
         let id = StandingId::mint(now, numbered(2));
-        rows.add_standing(&StandingRow {
-            id,
-            athanor: athanor.id,
-            kind: StandingKind::Channel,
-            state: StandingState::Active,
-            signing: None,
-            rev: 1,
-            made_at: now,
-        })?;
-        rows.add_channel(&ChannelRow {
-            standing: id,
-            athanor: athanor.id,
-            allow_once: false,
-            by: Carried::Token {
-                label: "Another chat app".to_owned(),
-                hash: Digest::of(id.to_string().as_bytes()),
-            },
-        })?;
+        chat(rows, now, (id, athanor.id), "Another chat app")?;
         Ok(id)
     });
     made.await
+}
+
+/// Gives `person` as many chats that call with a token as `number` says,
+/// each by its own id.
+pub async fn chats_of(sanctum: &Sanctum, person: PersonId, number: u64) {
+    let made = kept(sanctum, move |rows, now| {
+        let athanor = rows.athanor_of(person)?.expect("they have an athanor").id;
+        for nth in 0..number {
+            let drawn = crate::entropy::bytes().expect("a machine draws bytes");
+            let id = StandingId::mint(now, drawn);
+            chat(rows, now, (id, athanor), &format!("Chat app {nth}"))?;
+        }
+        Ok(())
+    });
+    made.await;
+}
+
+/// Puts a chat that calls with a token in the rows, whose token is its own
+/// id.
+fn chat(
+    rows: &RowsMut<'_, '_>,
+    now: u64,
+    (id, athanor): (StandingId, AthanorId),
+    label: &str,
+) -> crate::rows::Kept<()> {
+    rows.add_standing(&StandingRow {
+        id,
+        athanor,
+        kind: StandingKind::Channel,
+        state: StandingState::Active,
+        signing: None,
+        rev: 1,
+        made_at: now,
+    })?;
+    rows.add_channel(&ChannelRow {
+        standing: id,
+        athanor,
+        allow_once: false,
+        by: Carried::Token {
+            label: label.to_owned(),
+            hash: Digest::of(id.to_string().as_bytes()),
+        },
+    })
 }
 
 /// One field of a credential, as it was disclosed: which, at which of its

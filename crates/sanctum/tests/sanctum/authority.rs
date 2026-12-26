@@ -8,11 +8,11 @@
 
 use std::collections::BTreeSet;
 
-use prima::op::{CallerClass, Effect, Fresh, Reduces, Replay, ScopeClass};
+use prima::op::{CallerClass, Effect, Fresh, Reduces, Replay, ScopeClass, TurnApproval};
 use prima::{Catalog, Class, OpDecl, OpName, Plane, StreamDecl};
 use sanctum::authority::{
-    self, CallerKind, Card, Circumstances, EFFECTS, LineName, Machine, Settlement, StandingKind,
-    Surface, tables,
+    self, CallerKind, Card, Circumstances, LineName, Machine, Settlement, StandingKind, Surface,
+    tables,
 };
 use sanctum::ops::system::{CardKind, Verdict};
 use serde_json::Value;
@@ -53,7 +53,7 @@ fn word_of<T: std::fmt::Debug>(of: T) -> String {
 const CLASSES: [CallerClass; 4] = [
     CallerClass::Anonymous,
     CallerClass::Person,
-    CallerClass::Key,
+    CallerClass::Channel,
     CallerClass::Any,
 ];
 const SCOPES: [ScopeClass; 5] = [
@@ -129,8 +129,8 @@ fn a_caller_is_admitted_by_the_classes_its_row_names() {
         (CallerKind::Session | CallerKind::Device, class) => {
             matches!(class, CallerClass::Person | CallerClass::Any)
         }
-        (CallerKind::Key | CallerKind::Channel, class) => {
-            matches!(class, CallerClass::Key | CallerClass::Any)
+        (CallerKind::Channel, class) => {
+            matches!(class, CallerClass::Channel | CallerClass::Any)
         }
     };
     let rows = rows("callers");
@@ -149,7 +149,6 @@ fn a_caller_is_admitted_by_the_classes_its_row_names() {
             CallerKind::Anonymous
             | CallerKind::Session
             | CallerKind::Device
-            | CallerKind::Key
             | CallerKind::Channel => Plane::External,
         };
         assert_eq!(tables().plane(kind), Some(plane), "{kind:?}");
@@ -158,7 +157,6 @@ fn a_caller_is_admitted_by_the_classes_its_row_names() {
         // what it is. Nothing else answers a card.
         let (standing, surface) = match kind {
             CallerKind::Session | CallerKind::Device => (None, Some(Surface::Kernel)),
-            CallerKind::Key => (Some(StandingKind::Key), Some(Surface::Key)),
             CallerKind::Channel => (Some(StandingKind::Channel), Some(Surface::Channel)),
             CallerKind::Anonymous | CallerKind::Run | CallerKind::Turn => (None, None),
         };
@@ -175,6 +173,7 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         owner: "test",
         effect,
         planes: &[Plane::External],
+        turn_approval: None,
         caller: CallerClass::Any,
         scope,
         kernel_only: false,
@@ -183,8 +182,6 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         replay: Replay::Safe,
         reduces_authority: Reduces::No,
         recorded: true,
-        cli: false,
-        mcp: false,
         resource: None,
         labels: &[],
         title: "Act",
@@ -208,101 +205,68 @@ fn own_streams() -> Vec<&'static StreamDecl> {
 fn a_standing_does_no_more_than_its_ceiling() {
     let rows = rows("ceilings");
     assert_eq!(rows.len(), StandingKind::ALL.len());
-    let named = |names: &Value, name: &str| names == "any" || words(names).contains(&name);
+    let named = |names: &Value, name: &str| words(names).contains(&name);
     let others = [
         declared("message.send", Effect::Write, ScopeClass::Thread),
         declared("thread.stop", Effect::Write, ScopeClass::Athanor),
         declared("run.start", Effect::Execute, ScopeClass::Athanor),
         declared("file.delete", Effect::Destructive, ScopeClass::Athanor),
+        declared("entry.pull", Effect::External, ScopeClass::Athanor),
         declared("door.promote", Effect::Write, ScopeClass::Home),
         declared("settings.read", Effect::Read, ScopeClass::Home),
     ];
     let operations: Vec<&OpDecl> = own_operations().into_iter().chain(&others).collect();
-    let held: Vec<Vec<Effect>> = EFFECTS
-        .iter()
-        .map(|effect| vec![*effect])
-        .chain([Vec::new(), EFFECTS.to_vec()])
-        .collect();
     for kind in StandingKind::ALL {
         let row = rows.iter().find(|row| row["standing"] == word_of(kind));
         let row = row.unwrap_or_else(|| panic!("{kind:?} has no ceiling"));
-        let home = row["home"].as_bool().unwrap();
-        for held in &held {
-            for decl in &operations {
-                let effect = word_of(decl.effect);
-                let expected = named(&row["operations"], decl.name.as_str())
-                    && words(&row["effects"]).contains(&effect.as_str())
-                    && held.contains(&decl.effect)
-                    && (home || decl.scope != ScopeClass::Home);
-                let may = tables().may_call(kind, held, decl);
-                assert_eq!(may, expected, "{kind:?} {held:?} {}", decl.name);
-            }
-            for decl in own_streams() {
-                let expected = named(&row["streams"], decl.name.as_str())
-                    && words(&row["effects"]).contains(&"read")
-                    && held.contains(&Effect::Read)
-                    && (home || decl.scope != ScopeClass::Home);
-                let may = tables().may_read(kind, held, decl);
-                assert_eq!(may, expected, "{kind:?} {held:?} {}", decl.name);
-            }
+        for decl in &operations {
+            let effect = word_of(decl.effect);
+            let expected = named(&row["operations"], decl.name.as_str())
+                && words(&row["effects"]).contains(&effect.as_str())
+                && decl.scope != ScopeClass::Home;
+            let may = tables().may_call(kind, decl);
+            assert_eq!(may, expected, "{kind:?} {}", decl.name);
+        }
+        for decl in own_streams() {
+            let expected = named(&row["streams"], decl.name.as_str())
+                && words(&row["effects"]).contains(&"read")
+                && decl.scope != ScopeClass::Home;
+            let may = tables().may_read(kind, decl);
+            assert_eq!(may, expected, "{kind:?} {}", decl.name);
         }
         // No standing administers the home, whatever its person is.
-        assert!(!home, "{kind:?}");
+        assert_eq!(row["home"], false, "{kind:?}");
     }
 
-    // What the tables come to, said outright. A paired chat reaches its
-    // person's Aqua and answers a card, and nothing else.
-    let all = EFFECTS.to_vec();
-    let called = |kind: StandingKind, held: &[Effect]| -> BTreeSet<&str> {
+    // What the tables come to, said outright. A chat reaches its person's
+    // Aqua and answers a card, and nothing else.
+    let called = |kind: StandingKind| -> BTreeSet<&str> {
         let may = operations
             .iter()
-            .filter(|decl| tables().may_call(kind, held, decl));
+            .filter(|decl| tables().may_call(kind, decl));
         may.map(|decl| decl.name.as_str()).collect()
     };
-    let chat = called(
-        StandingKind::Channel,
-        &tables().effects(StandingKind::Channel),
-    );
-    assert_eq!(
-        chat,
-        ["message.send", "system.settle", "thread.stop"].into()
-    );
     let read = |kind| -> BTreeSet<&str> {
-        let held = tables().effects(kind);
         let may = own_streams().into_iter();
-        let may = may.filter(|decl| tables().may_read(kind, &held, decl));
+        let may = may.filter(|decl| tables().may_read(kind, decl));
         may.map(|decl| decl.name.as_str()).collect()
     };
-    assert_eq!(read(StandingKind::Channel), ["system.cards"].into());
-    // What starts work by itself calls nothing by name.
-    for kind in [
-        StandingKind::Schedule,
-        StandingKind::Webhook,
-        StandingKind::Feed,
-    ] {
-        assert!(called(kind, &all).is_empty(), "{kind:?}");
-        assert!(read(kind).is_empty(), "{kind:?}");
-        assert!(tables().effects(kind).is_empty(), "{kind:?}");
+    for kind in StandingKind::ALL {
+        let (calls, reads): (&[&str], &[&str]) = match kind {
+            StandingKind::Channel => (
+                &["message.send", "system.settle", "thread.stop"],
+                &["system.cards"],
+            ),
+            // What starts work by itself calls nothing by name.
+            StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => (&[], &[]),
+        };
+        assert_eq!(called(kind), calls.iter().copied().collect(), "{kind:?}");
+        assert_eq!(read(kind), reads.iter().copied().collect(), "{kind:?}");
     }
-    // A key made to read only reads, and one made to do everything still
-    // leaves the home's own scope alone.
-    let reads = called(StandingKind::Key, &[Effect::Read]);
-    assert!(!reads.is_empty());
-    for decl in &operations {
-        let reading = decl.effect == Effect::Read && decl.scope != ScopeClass::Home;
-        assert_eq!(reads.contains(decl.name.as_str()), reading, "{}", decl.name);
-    }
-    let everything = called(StandingKind::Key, &all);
-    for decl in &operations {
-        let reached = decl.scope != ScopeClass::Home;
-        assert_eq!(
-            everything.contains(decl.name.as_str()),
-            reached,
-            "{}",
-            decl.name
-        );
-    }
-    assert_eq!(tables().effects(StandingKind::Key), all);
+    // One of these names is another crate's, and a thing it does otherwise
+    // than the ceiling has it is above the ceiling.
+    let stops = declared("thread.stop", Effect::Destructive, ScopeClass::Athanor);
+    assert!(!tables().may_call(StandingKind::Channel, &stops));
 }
 
 /// SECURITY.md §4, step five, and §2.2: a seat is the only way into a
@@ -386,15 +350,19 @@ fn legal(card: Card, surface: Surface, allows_once: bool) -> &'static [Verdict] 
         (Card::Line | Card::LineSecret | Card::Ask, Surface::Kernel) => {
             &[Deny, AllowOnce, AllowAlways]
         }
-        (Card::Line, Surface::Channel) if allows_once => &[Deny, AllowOnce],
-        (Card::Line | Card::LineSecret | Card::Ask | Card::FrameRequest, _) => match surface {
-            Surface::Kernel => &[Deny, Approve],
-            Surface::Channel | Surface::Key => &[Deny],
-        },
+        // What is asked about each time is never allowed for good, from
+        // anywhere.
+        (Card::LineOnce, Surface::Kernel) => &[Deny, AllowOnce],
+        (Card::Line | Card::LineOnce, Surface::Channel) if allows_once => &[Deny, AllowOnce],
+        (Card::FrameRequest, Surface::Kernel) => &[Deny, Approve],
+        (
+            Card::Line | Card::LineOnce | Card::LineSecret | Card::Ask | Card::FrameRequest,
+            Surface::Channel,
+        ) => &[Deny],
         (Card::FreshConfirmation, Surface::Kernel) => &[Cancel, Sign],
-        (Card::FreshConfirmation, Surface::Channel | Surface::Key) => &[Cancel],
+        (Card::FreshConfirmation, Surface::Channel) => &[Cancel],
         (Card::RestoreChecklist, Surface::Kernel) => &[Dismiss],
-        (Card::RestoreChecklist, Surface::Channel | Surface::Key) => &[],
+        (Card::RestoreChecklist, Surface::Channel) => &[],
     }
 }
 
@@ -485,6 +453,7 @@ fn a_line_is_asked_on_its_card() {
     assert_eq!(rows("lines").len(), LineName::ALL.len());
     for line in LineName::ALL {
         let (card, names): (Card, &[&str]) = match line {
+            LineName::Operation => (Card::Line, &["operation", "resource", "registry", "caller"]),
             LineName::Http => (Card::Line, &["host", "caller", "manifest"]),
             LineName::Credential => (Card::Line, &["entry_or_share", "destination", "caller"]),
             LineName::Storage => (Card::Line, &["path_prefix", "action", "caller"]),
@@ -496,7 +465,8 @@ fn a_line_is_asked_on_its_card() {
                 &["source", "shared_thread", "caller", "audience"],
             ),
         };
-        assert_eq!(tables().card_of(line), Some(card), "{line:?}");
+        let scoped = Some(TurnApproval::Scoped);
+        assert_eq!(tables().card_of(line, "", scoped), Some(card), "{line:?}");
         let rows = rows("lines");
         let row = rows.iter().find(|row| row["line"] == word_of(line));
         let row = row.unwrap_or_else(|| panic!("{line:?} has no row"));
@@ -506,10 +476,27 @@ fn a_line_is_asked_on_its_card() {
         let any = (line == LineName::Ask).then_some(Fresh::QuestionAlwaysAny);
         assert_eq!(tables().any_caller(line), any, "{line:?}");
     }
+    // What is allowed once at a time: a delete of storage, whoever asks, and
+    // each operation that says so of itself. One that says nothing is asked
+    // about no less.
+    let storage = |act| tables().card_of(LineName::Storage, act, None);
+    assert_eq!(storage("delete"), Some(Card::LineOnce));
+    for act in ["read", "write", "list"] {
+        assert_eq!(storage(act), Some(Card::Line), "{act}");
+    }
+    for (approval, card) in [
+        (Some(TurnApproval::Scoped), Card::Line),
+        (Some(TurnApproval::OnceOnly), Card::LineOnce),
+        (Some(TurnApproval::None), Card::LineOnce),
+        (None, Card::LineOnce),
+    ] {
+        let asked = tables().card_of(LineName::Operation, "entry.remove", approval);
+        assert_eq!(asked, Some(card), "{approval:?}");
+    }
     assert_eq!(rows("cards").len(), Card::ALL.len());
     for card in Card::ALL {
         let shown = match card {
-            Card::Line | Card::LineSecret => CardKind::Line,
+            Card::Line | Card::LineOnce | Card::LineSecret => CardKind::Line,
             Card::Ask => CardKind::Ask,
             Card::FrameRequest => CardKind::FrameRequest,
             Card::FreshConfirmation => CardKind::FreshConfirmation,
@@ -521,7 +508,8 @@ fn a_line_is_asked_on_its_card() {
         // by the door it comes through, and what is signed for and a
         // restore's checklist by Sanctum itself.
         let raises: &[&str] = match card {
-            Card::Line => &["aqua", "opus"],
+            Card::Line => &["aqua", "compendium", "opus"],
+            Card::LineOnce => &["compendium", "opus"],
             Card::LineSecret | Card::Ask => &["opus"],
             Card::FrameRequest => &["emissary"],
             Card::FreshConfirmation | Card::RestoreChecklist => &["sanctum"],
@@ -584,15 +572,15 @@ fn reads_alone(name: &str) -> bool {
 #[test]
 fn what_is_signed_for_is_signed_for_under_its_row() {
     let table: [(Fresh, &[(&str, bool)]); 11] = [
-        (Fresh::ChannelPairing, &[("channel.pair", true)]),
+        (
+            Fresh::ChannelPairing,
+            &[("channel.create", true), ("channel.pair", true)],
+        ),
         (
             Fresh::CredentialEntry,
             &[("vault.authorize", true), ("vault.put", true)],
         ),
-        (
-            Fresh::CredentialIssuance,
-            &[("key.create", true), ("webhook.create", false)],
-        ),
+        (Fresh::CredentialIssuance, &[("webhook.create", false)]),
         (
             Fresh::CredentialSharing,
             &[("share.audience", true), ("share.create", true)],
@@ -807,20 +795,27 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 48] = [
+    let roster: [(&str, &str); 46] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
         ),
-        ("athanor.get", "any athanor read external"),
-        ("channel.list", "any athanor read external"),
+        ("athanor.get", "person athanor read external"),
+        (
+            "channel.create",
+            "person athanor write external kernel fresh",
+        ),
+        ("channel.list", "person athanor read external"),
         ("channel.pair", "person athanor write external kernel fresh"),
-        ("channel.revoke", "any athanor destructive external reduces"),
+        (
+            "channel.revoke",
+            "person athanor destructive external reduces",
+        ),
         (
             "channel.update",
             "person athanor write external kernel by_arguments",
         ),
-        ("decision.list", "any athanor read external"),
+        ("decision.list", "person athanor read external"),
         ("door.allow", "person home write external"),
         ("door.demote", "person home write external reduces"),
         ("door.deny", "person home write external reduces"),
@@ -828,9 +823,6 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("door.promote", "person home write external fresh"),
         ("invitation.create", "person home write external kernel"),
         ("invitation.revoke", "person home write external reduces"),
-        ("key.create", "person athanor write external kernel fresh"),
-        ("key.list", "any athanor read external"),
-        ("key.revoke", "any athanor destructive external reduces"),
         (
             "pairing.readmit",
             "person athanor write external kernel fresh",
@@ -861,14 +853,17 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             "person athanor write external kernel fresh",
         ),
         ("share.create", "person athanor write external kernel fresh"),
-        ("share.list", "any athanor read external"),
-        ("share.revoke", "any athanor write external reduces"),
-        ("shared_thread.add", "any shared write external"),
-        ("shared_thread.create", "any athanor write external"),
-        ("shared_thread.pair", "any athanor write external"),
-        ("shared_thread.people", "any shared read external"),
-        ("shared_thread.remove", "any shared write external reduces"),
-        ("shared_thread.update", "any shared write external"),
+        ("share.list", "person athanor read external"),
+        ("share.revoke", "person athanor write external reduces"),
+        ("shared_thread.add", "person shared write external"),
+        ("shared_thread.create", "person athanor write external"),
+        ("shared_thread.pair", "person athanor write external"),
+        ("shared_thread.people", "person shared read external"),
+        (
+            "shared_thread.remove",
+            "person shared write external reduces",
+        ),
+        ("shared_thread.update", "person shared write external"),
         ("system.answers", "person athanor read external kernel"),
         (
             "system.broaden",
@@ -888,9 +883,12 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             "person athanor write external kernel fresh",
         ),
         ("vault.intake", "person athanor read external kernel"),
-        ("vault.list", "any athanor read external"),
+        ("vault.list", "person athanor read external"),
         ("vault.put", "person athanor write external kernel fresh"),
-        ("vault.revoke", "any athanor destructive external reduces"),
+        (
+            "vault.revoke",
+            "person athanor destructive external reduces",
+        ),
         ("vault.update", "person athanor write external by_arguments"),
     ];
     let declared = own_operations();

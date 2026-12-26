@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What acts for a person who is not there: keys, chats and what others keep
-//! an id of.
+//! What acts for a person who is not there: chats, and what others keep an id
+//! of.
 
 use arca::{AthanorGrant, WriteTx};
 use prima::teller::CredentialKind;
-use sanctum::authority::{EFFECTS, StandingKind, tables};
-use sanctum::ops::{ChannelRevoke, ChannelUpdate, KeyCreate, KeyHandlers, KeyList, KeyRevoke};
+use sanctum::authority::StandingKind;
+use sanctum::ops::{ChannelCreate, ChannelRevoke, ChannelUpdate};
 use sanctum::testing::StandingFacts;
-use sanctum::{Ceiling, STANDING_CHANGED, Standings};
+use sanctum::{STANDING_CHANGED, Standings};
 
 use super::heard::Owed;
 use super::*;
@@ -83,9 +83,8 @@ impl Home {
     }
 
     pub(super) async fn mints(&self, person: PersonId, kind: StandingKind) -> StandingId {
-        let effects = EFFECTS.to_vec();
         let made = self.own(person, move |tx, standings, me| {
-            standings.mint(tx, me, Ceiling { kind, effects })
+            standings.mint(tx, me, kind)
         });
         made.await.unwrap()
     }
@@ -132,69 +131,48 @@ impl Home {
         testing::standing(&self.sanctum, id).await.unwrap()
     }
 
-    /// Whether `id` acts, whose it is, and what it does at most, as whoever
-    /// claims work for it finds in its own transaction.
-    async fn held(&self, id: StandingId) -> Result<(PersonId, Ceiling, prima::ScopeId), Refusal> {
+    /// Whether `id` acts, whose it is, and what it is, as whoever claims work
+    /// for it finds in its own transaction.
+    async fn held(
+        &self,
+        id: StandingId,
+    ) -> Result<(PersonId, StandingKind, prima::ScopeId), Refusal> {
         let standings = self.sanctum.standings();
         let held = self.sanctum.store().write(Lane::Normal, move |tx| {
             let live = standings.hold(tx, id)?;
             let own = ScopedRead::scope(&arca::Tx::read_athanor(tx, live.grant()));
-            Ok::<_, Refusal>((live.person(), live.ceiling().clone(), own))
+            Ok::<_, Refusal>((live.person(), live.kind(), own))
         });
         held.await
     }
 
-    /// Makes a key under a confirmation of its own, and answers it with its
-    /// token.
-    async fn makes_key(&self, me: &Caller, label: &str, may: &[&str]) -> (StandingId, String) {
-        let args = json!({ "label": label, "may": may });
-        let card = asked(call!(
-            self,
-            me,
-            KeyCreate,
-            KeyHandlers::create,
-            raw(args.clone())
-        ));
+    /// Connects a chat app of `me`'s own choosing under a confirmation, and
+    /// answers the chat with its token.
+    pub(super) async fn connects_chat(&self, me: &Caller, label: &str) -> (StandingId, String) {
+        let args = json!({ "label": label });
+        let card = asked(self.creates(me, raw(args.clone())).await);
         answer(self.signs(me, &alice(), card).await);
-        let made = answer(call!(
-            self,
-            me,
-            KeyCreate,
-            KeyHandlers::create,
-            with(card, args)
-        ));
+        let made = answer(self.creates(me, with(card, args)).await);
         let made = &made["created"];
         (
-            serde_json::from_value(made["key"].clone()).unwrap(),
+            serde_json::from_value(made["channel"].clone()).unwrap(),
             made["token"].as_str().unwrap().to_owned(),
         )
     }
 
-    async fn by_key(&self, token: &str) -> Result<Caller, Refusal> {
+    async fn creates(&self, caller: &Caller, raw: RawCall) -> Outcome {
+        call!(self, caller, ChannelCreate, ChannelHandlers::create, raw)
+    }
+
+    pub(super) async fn by_token(&self, token: &str) -> Result<Caller, Refusal> {
         let token = Secret::new(token.to_owned());
-        let standings = self.sanctum.standings();
-        standings.key(&token, Ingress::Loopback).await
+        let channels = self.sanctum.channels();
+        channels.token(&token, Ingress::Loopback).await
     }
 
-    async fn revokes_key(&self, caller: &Caller, key: StandingId) -> Outcome {
-        call!(
-            self,
-            caller,
-            KeyRevoke,
-            KeyHandlers::revoke,
-            raw(json!({ "key": key }))
-        )
-    }
-
-    async fn keys(&self, caller: &Caller) -> Vec<Value> {
-        let listed = answer(call!(
-            self,
-            caller,
-            KeyList,
-            KeyHandlers::list,
-            raw(json!({}))
-        ));
-        listed["keys"]["keys"].as_array().unwrap().clone()
+    async fn lists(&self, caller: &Caller) -> Vec<Value> {
+        let listed = answer(self.chats(caller).await);
+        listed["channels"]["channels"].as_array().unwrap().clone()
     }
 
     async fn updates(&self, caller: &Caller, args: Value) -> Outcome {
@@ -257,10 +235,7 @@ async fn a_standing_is_made_paused_given_back_and_ended_by_its_person() {
     ] {
         let id = home.mints(person, kind).await;
         let mut expected = StandingFacts {
-            ceiling: Ceiling {
-                kind,
-                effects: tables().effects(kind),
-            },
+            kind,
             state: "active",
             reason: None,
             signing: None,
@@ -359,7 +334,7 @@ async fn a_standing_is_made_paused_given_back_and_ended_by_its_person() {
     }
 }
 
-/// A key and a chat are made by what their person signs for. Nobody else's
+/// A chat is made by what its person signs for. Nobody else's
 /// standing is there to be touched, and theirs is refused as one that never
 /// was.
 #[tokio::test]
@@ -367,17 +342,14 @@ async fn a_standing_is_its_own_persons_alone() {
     let home = home();
     let me = person_of(&home.alice().await);
     let other = testing::neighbour(&home.sanctum, 1).await;
-    for kind in [StandingKind::Key, StandingKind::Channel] {
-        let made = home.own(me, move |tx, standings, me| {
-            let effects = vec![Effect::Read];
-            standings.mint(tx, me, Ceiling { kind, effects })
-        });
-        let refused = (
-            Class::InvalidArgument,
-            "standing_made_by_its_own_operation".to_owned(),
-        );
-        assert_eq!(made.await, Err(refused));
-    }
+    let made = home.own(me, |tx, standings, me| {
+        standings.mint(tx, me, StandingKind::Channel)
+    });
+    let refused = (
+        Class::InvalidArgument,
+        "standing_made_by_its_own_operation".to_owned(),
+    );
+    assert_eq!(made.await, Err(refused));
     let id = home.mints(me, StandingKind::Webhook).await;
     let before = home.facts(id).await;
     let entry = EntryId::mint(1, [7; 10]);
@@ -397,8 +369,8 @@ async fn a_standing_is_its_own_persons_alone() {
     assert_eq!(home.held(id).await.unwrap().0, me);
 }
 
-/// Whoever claims work for a standing is handed its person, the most it
-/// does and its person's own rows, or one refusal that says nothing of why.
+/// Whoever claims work for a standing is handed its person, what it is and
+/// its person's own rows, or one refusal that says nothing of why.
 #[tokio::test]
 async fn a_standing_is_held_for_nobody_once_it_or_its_person_acts_no_more() {
     let one = home();
@@ -410,21 +382,12 @@ async fn a_standing_is_held_for_nobody_once_it_or_its_person_acts_no_more() {
         (nobody(), Stage::Whose)
     );
 
-    let (key, _) = one.makes_key(&me, "ci", &["write", "read"]).await;
+    let (chat, _) = one.connects_chat(&me, "WeChat").await;
     let schedule = one.mints(person, StandingKind::Schedule).await;
-    let (holder, ceiling, scope) = one.held(key).await.unwrap();
-    assert_eq!(holder, person);
-    let chosen = Ceiling {
-        kind: StandingKind::Key,
-        effects: vec![Effect::Read, Effect::Write],
-    };
-    assert_eq!(ceiling, chosen);
-    let (_, ceiling, own) = one.held(schedule).await.unwrap();
-    let nothing = Ceiling {
-        kind: StandingKind::Schedule,
-        effects: Vec::new(),
-    };
-    assert_eq!((ceiling, own), (nothing, scope));
+    let (holder, kind, scope) = one.held(chat).await.unwrap();
+    assert_eq!((holder, kind), (person, StandingKind::Channel));
+    let (_, kind, own) = one.held(schedule).await.unwrap();
+    assert_eq!((kind, own), (StandingKind::Schedule, scope));
 
     // Paused, ended, or its person's place gone: one refusal.
     one.suspends(person, schedule).await.unwrap();
@@ -434,7 +397,7 @@ async fn a_standing_is_held_for_nobody_once_it_or_its_person_acts_no_more() {
     one.ends(person, schedule).await.unwrap();
     assert_eq!(one.held(schedule).await, Err(never.clone()));
     testing::deny(&one.sanctum, person).await;
-    assert_eq!(one.held(key).await, Err(never.clone()));
+    assert_eq!(one.held(chat).await, Err(never.clone()));
 
     let another = home();
     let person = person_of(&another.alice().await);
@@ -455,13 +418,13 @@ async fn every_standing_of_a_person_is_suspended_with_their_place() {
         let person = person_of(&me);
         let other = testing::neighbour(&home.sanctum, 1).await;
         let theirs = home.mints(other, StandingKind::Feed).await;
-        let (key, token) = home.makes_key(&me, "ci", &["read"]).await;
+        let (wechat, token) = home.connects_chat(&me, "WeChat").await;
         let paused = home.mints(person, StandingKind::Schedule).await;
         home.suspends(person, paused).await.unwrap();
         let ended = home.mints(person, StandingKind::Webhook).await;
         home.ends(person, ended).await.unwrap();
         let (waiting, code) = home.pairs(&me).await;
-        let all = [key, paused, ended, waiting, theirs];
+        let all = [wechat, paused, ended, waiting, theirs];
         let watched = all.map(|id| home.sanctum.watch_execution(person, Some(id)));
 
         testing::suspend_all(&home.sanctum, person, reason).await;
@@ -485,7 +448,7 @@ async fn every_standing_of_a_person_is_suspended_with_their_place() {
             [true, restored, false, restored, false]
         );
         assert_eq!(
-            home.by_key(&token).await.map(drop).map_err(short),
+            home.by_token(&token).await.map(drop).map_err(short),
             Err(nobody())
         );
         // The code that was on its way to a chat pairs nothing any more.
@@ -498,431 +461,374 @@ async fn every_standing_of_a_person_is_suspended_with_their_place() {
         let not_so = Err((Class::Conflict, "standing_not_given_back".to_owned()));
         if restored {
             let signed_for = (Class::Forbidden, "standing_needs_confirmation".to_owned());
-            assert_eq!(home.gives_back(person, key).await, Err(signed_for));
-            assert_eq!(home.gives_back_signed(&me, key).await, Ok(()));
+            assert_eq!(home.gives_back(person, wechat).await, Err(signed_for));
+            assert_eq!(home.gives_back_signed(&me, wechat).await, Ok(()));
         } else {
-            assert_eq!(home.gives_back(person, key).await, Ok(()));
+            assert_eq!(home.gives_back(person, wechat).await, Ok(()));
         }
-        assert!(home.by_key(&token).await.is_ok());
+        // The same token opens it again.
+        assert!(home.by_token(&token).await.is_ok());
         // Nor does a chat that never sent its code act by being given back.
         assert!(home.gives_back(person, waiting).await.is_err());
         assert_eq!(home.gives_back_signed(&me, waiting).await, not_so);
     }
 }
 
-/// The key's own text is in the answer that makes it and nowhere else.
+/// A chat's token is in the answer that makes it and nowhere else.
 #[tokio::test]
-async fn a_keys_token_is_said_once_and_kept_as_a_hash() {
+async fn a_chats_token_is_said_once_and_kept_as_a_hash() {
     let home = home_in_a_file();
     let me = home.alice().await;
-    let args = json!({ "label": "ci", "may": ["write", "read", "write"] });
+    let args = json!({ "label": "WeChat" });
     let ask = async |card: Option<CardId>| {
         let raw = RawCall {
-            idem: Some("key-1".to_owned()),
+            idem: Some("chat-1".to_owned()),
             confirmation: card,
             ..raw(args.clone())
         };
-        call!(home, &me, KeyCreate, KeyHandlers::create, raw)
+        home.creates(&me, raw).await
     };
-    // It is made under a signature, whose card says what the key may do.
+    // It is made under a signature, whose card says who reads what is said
+    // there.
     let card = asked(ask(None).await);
     let shown = home.card(&me, card).await;
-    assert_eq!(shown.title, "Make a key");
+    assert_eq!(shown.title, "Connect another chat app");
+    let sentence = shown.sentence.unwrap();
+    assert!(sentence.contains("can read every message"), "{sentence}");
     let facts = shown.facts.iter();
     let facts: Vec<_> = facts.map(|it| (&*it.label, &*it.value)).collect();
-    assert_eq!(
-        facts,
-        [("Name", "ci"), ("What it may do", "write, read, write")]
-    );
+    assert_eq!(facts, [("Chat app", "WeChat")]);
     answer(home.signs(&me, &alice(), card).await);
     let made = answer(ask(Some(card)).await);
     let made = made["created"].as_object().unwrap();
-    let (key, token) = (made["key"].clone(), made["token"].as_str().unwrap());
+    let (chat, token) = (made["channel"].clone(), made["token"].as_str().unwrap());
     assert_eq!(made.len(), 2);
     assert_eq!(prima::b64::decode_url(token).unwrap().len(), 32);
 
-    // The same call again is refused, and is not told the key.
+    // The same call again is refused, and is not told the token.
     assert_eq!(
         why(ask(Some(card)).await),
         at(Class::Conflict, "already_answered", Stage::Once)
     );
     // Nor does its signature make a second.
-    let again = call!(
-        home,
-        &me,
-        KeyCreate,
-        KeyHandlers::create,
-        with(card, args.clone())
-    );
     assert_eq!(
-        why(again),
+        why(home.creates(&me, with(card, args.clone())).await),
         at(Class::Conflict, "confirmation_used", Stage::Handler)
     );
+    let hash = Digest::of(token.as_bytes()).to_string();
     assert!(!home.keeps(token));
-    assert!(home.keeps(&Digest::of(token.as_bytes()).to_string()));
+    assert!(home.keeps(&hash));
 
+    // What is listed of it says neither.
     let listed = json!({
-        "key": key, "label": "ci", "made_at": home.clock.now().0, "may": ["read", "write"],
-        "state": "active",
+        "channel": chat, "label": "WeChat", "made_at": home.clock.now().0,
+        "platform": "external", "state": "active", "allow_once": false,
     });
-    assert_eq!(home.keys(&me).await, [listed]);
+    assert_eq!(home.lists(&me).await, [listed]);
     // Another is another, whatever it is called.
-    let (other, another) = home.makes_key(&me, "ci", &["read"]).await;
-    assert_ne!(serde_json::to_value(other).unwrap(), key);
+    let (other, another) = home.connects_chat(&me, "WeChat").await;
+    assert_ne!(serde_json::to_value(other).unwrap(), chat);
     assert_ne!(another, token);
 }
 
-/// A key does what its person chose for it, and nothing above that.
+/// Whoever holds a chat's token reaches its person's Aqua and answers their
+/// cards, and does nothing else of theirs: what the chat of a bridge does.
 #[tokio::test]
-async fn a_key_admits_its_person_within_the_effects_they_chose() {
+async fn a_token_does_what_a_chat_may_and_no_more() {
     let home = home();
-    let me = home.alice().await;
+    let me = home.with_a_bot().await;
+    let (chat, token) = home.connects_chat(&me, "WeChat").await;
+    let by_token = home.by_token(&token).await.unwrap();
+    assert_eq!(by_token.person(), me.person());
+    assert_eq!(by_token.standing(), Some(chat));
+    let Caller::Standing(standing) = &by_token else {
+        panic!("a chat is a standing")
+    };
+    assert_eq!(standing.ingress(), Some(Ingress::Loopback));
+    let (_, code) = home.pairs(&me).await;
+    let by_bridge = home.redeems(&code).await.unwrap();
+
     let gate = home.sanctum.gate();
     let above = at(Class::Forbidden, "above_ceiling", Stage::May);
+    let not_this = at(Class::Forbidden, "caller_not_allowed", Stage::Who);
     let nothing = || raw(json!({}));
-    let words = ["read", "write", "execute", "destructive", "external"];
-    let mut wanted: Vec<Vec<&str>> = words.iter().map(|word| vec![*word]).collect();
-    wanted.push(words.to_vec());
-    for may in wanted {
-        let (key, token) = home.makes_key(&me, "ci", &may).await;
-        let caller = home.by_key(&token).await.unwrap();
-        assert_eq!(caller.person(), me.person());
-        assert_eq!(caller.standing(), Some(key));
-        let Caller::Standing(standing) = &caller else {
-            panic!("a key is a standing")
-        };
-        assert_eq!(standing.ingress(), Some(Ingress::Loopback));
-
-        let read = call!(home, &caller, KeyList, KeyHandlers::list, nothing());
-        let wrote = home.probe(&caller, nothing()).await;
-        let ran = done::<Start>(gate, &caller, nothing()).await;
-        let ended = home
-            .revokes_key(&caller, StandingId::mint(1, [9; 10]))
-            .await;
-        // What it ends is not there, which it is told only where it may end
-        // anything.
-        let ended = match why(ended) {
-            refused if refused == at(Class::NotFound, "key_not_found", Stage::Handler) => {
-                Ok(Vec::new())
-            }
-            refused => Err(refused),
-        };
-        let answered = [
-            (
-                "read",
-                read.map(|_| Vec::<u8>::new()).map_err(|it| why(Err(it))),
-            ),
-            (
-                "write",
-                wrote.map(|_| Vec::new()).map_err(|it| why(Err(it))),
-            ),
-            (
-                "execute",
-                ran.map(|_| Vec::new()).map_err(|it| why(Err(it))),
-            ),
-            ("destructive", ended),
-        ];
-        for (effect, answered) in answered {
-            let expected = if may.contains(&effect) {
-                Ok(Vec::new())
-            } else {
-                Err(above.clone())
-            };
-            assert_eq!(answered, expected, "{effect} of {may:?}");
-        }
-        // It reads its person's cards where it reads.
+    for caller in [&by_token, &by_bridge] {
+        // Its person's cards are there to be read, and one that is not is
+        // answered as anyone is told of it.
         let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
-        let opened = gate.open::<SystemCards>(&caller, subject).await;
-        let opened = opened.map(drop).map_err(short);
-        let refused = Err((Class::Forbidden, "above_ceiling".to_owned()));
-        let reads = may.contains(&"read");
-        assert_eq!(opened, if reads { Ok(()) } else { refused });
-
-        // Its person administers this home, and by a key they do not.
-        assert!(done::<Administer>(gate, &me, nothing()).await.is_ok());
+        assert!(gate.open::<SystemCards>(caller, subject).await.is_ok());
+        let settle = json!({ "card": CardId::mint(1, [3; 10]), "revision": 0, "verdict": "deny" });
         assert_eq!(
-            why(done::<Administer>(gate, &caller, nothing()).await),
+            why(home.settle(caller, raw(settle)).await),
+            at(Class::NotFound, "card_not_found", Stage::Handler)
+        );
+        // Whatever admits any class of caller and is no name of its ceiling's
+        // is above it, and the home's own though its person administers it.
+        assert_eq!(why(home.probe(caller, nothing()).await), above);
+        assert_eq!(why(done::<Start>(gate, caller, nothing()).await), above);
+        assert_eq!(
+            why(done::<Administer>(gate, caller, nothing()).await),
             above
         );
-        // What only a person asks for is not asked by one, whatever it may.
-        let args = json!({ "label": "ci", "may": ["read"] });
-        let refused = call!(home, &caller, KeyCreate, KeyHandlers::create, raw(args));
-        let not_so = at(Class::Forbidden, "caller_not_allowed", Stage::Who);
-        assert_eq!(why(refused), not_so);
+        // And what is its person's to ask is not asked by it.
+        assert_eq!(why(home.chats(caller).await), not_this);
+        let another = json!({ "label": "Another" });
+        assert_eq!(why(home.creates(caller, raw(another)).await), not_this);
+        assert_eq!(why(home.lets_go(caller, chat).await), not_this);
+        assert_eq!(why(home.pair(caller, raw(a_pairing())).await), not_this);
     }
-    let refused = home.revokes_key(&me, StandingId::mint(1, [9; 10])).await;
-    let not_found = at(Class::NotFound, "key_not_found", Stage::Handler);
-    assert_eq!(why(refused), not_found);
+    assert!(done::<Administer>(gate, &me, nothing()).await.is_ok());
 }
 
-/// Whoever presents no key that acts is nobody, and is told no more: one
-/// refusal, whole, for a text that is no key, a key nobody has, one that is
-/// suspended or ended, and one whose person is let in no more.
+/// Whoever presents no token that acts is nobody, and is told no more: one
+/// refusal, whole, for a text that is no token, a token nobody has, that of a
+/// chat that is suspended or has ended, and of one whose person is let in no
+/// more.
 #[tokio::test]
-async fn every_key_that_does_not_act_is_refused_alike() {
+async fn every_token_that_does_not_act_is_refused_alike() {
     let home = home();
     let me = home.alice().await;
     let person = person_of(&me);
-    let unknown = home.by_key(&"A".repeat(43)).await.map(drop).unwrap_err();
+    let unknown = home.by_token(&"A".repeat(43)).await.map(drop).unwrap_err();
     assert_eq!(short(unknown.clone()), nobody());
-    for text in ["", "not a key", &"x".repeat(4096), &person.to_string()] {
-        assert_eq!(home.by_key(text).await.map(drop), Err(unknown.clone()));
+    for text in ["", "not a token", &"x".repeat(4096), &person.to_string()] {
+        assert_eq!(home.by_token(text).await.map(drop), Err(unknown.clone()));
     }
 
     // Nor is anyone a standing that never was.
     let gone = at(Class::Unauthenticated, "not_signed_in", Stage::Whose);
+    let settle = || {
+        let nowhere = CardId::mint(1, [3; 10]);
+        raw(json!({ "card": nowhere, "revision": 0, "verdict": "deny" }))
+    };
     let never = testing::channel(StandingId::mint(1, [9; 10]), person);
-    assert_eq!(why(home.probe(&never, raw(json!({}))).await), gone);
+    assert_eq!(why(home.settle(&never, settle()).await), gone);
 
-    let (paused, token) = home.makes_key(&me, "paused", &["read"]).await;
-    let caller = home.by_key(&token).await.unwrap();
+    let (paused, token) = home.connects_chat(&me, "paused").await;
+    let caller = home.by_token(&token).await.unwrap();
     home.suspends(person, paused).await.unwrap();
-    assert_eq!(home.by_key(&token).await.map(drop), Err(unknown.clone()));
+    assert_eq!(home.by_token(&token).await.map(drop), Err(unknown.clone()));
     // Whoever was let in by it before is no more.
-    let listed = call!(home, &caller, KeyList, KeyHandlers::list, raw(json!({})));
-    assert_eq!(why(listed), gone);
+    assert_eq!(why(home.settle(&caller, settle()).await), gone);
     home.gives_back(person, paused).await.unwrap();
-    assert!(home.by_key(&token).await.is_ok());
+    assert!(home.by_token(&token).await.is_ok());
 
-    let (ended, token) = home.makes_key(&me, "ended", &["write"]).await;
-    let caller = home.by_key(&token).await.unwrap();
-    let admitted = home.sanctum.gate().admit::<Probe>(&caller, raw(json!({})));
+    let (ended, token) = home.connects_chat(&me, "ended").await;
+    let caller = home.by_token(&token).await.unwrap();
+    let admitted = home.sanctum.gate().admit::<SystemSettle>(&caller, settle());
     let admitted = Arc::new(admitted.await.unwrap());
-    assert_eq!(enters(&home, &admitted).await, Ok(()));
-    let revoked = answer(home.revokes_key(&me, ended).await);
-    assert_eq!(revoked, json!({ "revoked": { "key": ended } }));
-    assert_eq!(
-        enters(&home, &admitted).await,
-        Err("right_ended".to_owned())
-    );
-    assert_eq!(why(home.probe(&caller, raw(json!({}))).await), gone);
-    assert_eq!(home.by_key(&token).await.map(drop), Err(unknown.clone()));
+    let enters = async || {
+        let call = admitted.clone();
+        let entered = home
+            .sanctum
+            .store()
+            .read(move |tx| call.enter(tx).map(drop));
+        entered.await.map_err(short)
+    };
+    assert_eq!(enters().await, Ok(()));
+    let revoked = answer(home.lets_go(&me, ended).await);
+    assert_eq!(revoked, json!({ "revoked": { "channel": ended } }));
+    let over = (Class::Unauthenticated, "right_ended".to_owned());
+    assert_eq!(enters().await, Err(over));
+    assert_eq!(why(home.settle(&caller, settle()).await), gone);
+    assert_eq!(home.by_token(&token).await.map(drop), Err(unknown.clone()));
 
-    let (_, token) = home.makes_key(&me, "theirs", &["read"]).await;
-    assert!(home.by_key(&token).await.is_ok());
+    let (_, token) = home.connects_chat(&me, "theirs").await;
+    assert!(home.by_token(&token).await.is_ok());
     testing::deny(&home.sanctum, person).await;
-    assert_eq!(home.by_key(&token).await.map(drop), Err(unknown));
+    assert_eq!(home.by_token(&token).await.map(drop), Err(unknown));
 }
 
+/// A chat that calls with a token is paused, had go on, let allow once and
+/// ended as any other is, and what stands of it is said in the listing.
 #[tokio::test]
-async fn a_key_is_ended_for_good_by_whoever_may_and_listed_as_what_it_is() {
+async fn a_chat_with_a_token_is_looked_after_as_any_other() {
     let home = home();
     let me = home.with_a_bot().await;
     let person = person_of(&me);
-    let (chat, code) = home.pairs(&me).await;
-    home.redeems(&code).await.unwrap();
-    let (first, _) = home.makes_key(&me, "first", &["read"]).await;
-    let (second, token) = home
-        .makes_key(&me, "second", &["read", "destructive"])
-        .await;
-    let by_second = home.by_key(&token).await.unwrap();
-
-    // A chat is no key, nor is anyone else's or nobody's.
-    let other = testing::neighbour(&home.sanctum, 1).await;
-    testing::keys(&home.sanctum, other, 1, true).await;
-    let now = home.clock.now().0;
-    let theirs = StandingId::mint(now, testing::numbered(0));
-    assert_eq!(home.facts(theirs).await.ceiling.kind, StandingKind::Key);
-    let not_found = at(Class::NotFound, "key_not_found", Stage::Handler);
-    for id in [chat, theirs, StandingId::mint(1, [9; 10])] {
-        assert_eq!(why(home.revokes_key(&me, id).await), not_found);
-    }
-    assert_eq!(home.facts(chat).await.state, "active");
-    assert_eq!(home.facts(theirs).await.state, "active");
-
-    // A key ends another where it may, and what ended is ended again
-    // without a change. A home with no room left takes it all the same.
-    home.has_room(false);
-    answer(home.revokes_key(&by_second, first).await);
-    let ended = home.facts(first).await;
-    assert_eq!((ended.state, ended.rev), ("revoked", 2));
-    answer(home.revokes_key(&me, first).await);
-    assert_eq!(home.facts(first).await, ended);
-    home.has_room(true);
-    let listed = |state: [&str; 2]| {
-        [
-            json!({ "key": first, "label": "first", "made_at": now, "may": ["read"],
-                "state": state[0] }),
-            json!({ "key": second, "label": "second", "made_at": now,
-                "may": ["read", "destructive"], "state": state[1] }),
-        ]
+    let (chat, token) = home.connects_chat(&me, "WeChat").await;
+    let said = async |of: StandingId| {
+        let chats = home.lists(&me).await;
+        let of = json!(of);
+        chats.into_iter().find(|it| it["channel"] == of).unwrap()
     };
-    let by_id =
-        |keys: Vec<Value>| -> BTreeSet<String> { keys.iter().map(Value::to_string).collect() };
-    let expected = by_id(listed(["revoked", "active"]).into());
-    assert_eq!(by_id(home.keys(&by_second).await), expected);
+    let now = home.clock.now().0;
+    let listed = |of: StandingId, label: &str, state: &str| {
+        json!({
+            "channel": of, "label": label, "made_at": now, "platform": "external",
+            "state": state, "allow_once": false,
+        })
+    };
+    assert_eq!(said(chat).await, listed(chat, "WeChat", "active"));
 
-    // Each reason a key is suspended for is said.
+    let update = |args: Value| {
+        let mut args = args;
+        args["channel"] = json!(chat);
+        args
+    };
+    let takes = |allow_once: bool, paused: bool| json!({ "updated": { "channel": chat, "allow_once": allow_once, "paused": paused } });
+    let allows = home.updates(&me, update(json!({ "allow_once": true })));
+    assert_eq!(answer(allows.await), takes(true, false));
+    assert_eq!(said(chat).await["allow_once"], true);
+    // A home with no room left takes what only takes away, and nothing else.
+    home.has_room(false);
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    let on = json!({ "paused": false });
+    assert_eq!(why(home.updates(&me, update(on.clone())).await), no_room);
+    let less = json!({ "allow_once": false, "paused": true });
+    let started = home.sanctum.watch_execution(person, Some(chat));
+    let paused = home.updates(&me, update(less)).await;
+    assert_eq!(answer(paused), takes(false, true));
+    assert!(started.is_cancelled());
+    assert!(home.by_token(&token).await.is_err());
+    home.has_room(true);
+    assert_eq!(
+        answer(home.updates(&me, update(on)).await),
+        takes(false, false)
+    );
+    assert!(home.by_token(&token).await.is_ok());
+
+    // No bridge carries it, it has no bot whose token it could be handed, and
+    // nothing signed is sent to it.
+    assert_eq!(home.carried().await, []);
+    assert!(home.sanctum.cards().channel(chat).await.is_err());
+    let entry = EntryId::mint(1, [7; 10]);
+    testing::stores(&home.sanctum, person, entry, CredentialKind::Signing, true).await;
+    let bound = home.own(person, move |tx, standings, owner| {
+        standings.sign_with(tx, owner, chat, entry)
+    });
+    let nothing_signed = (Class::Conflict, "standing_takes_nothing_signed".to_owned());
+    assert_eq!(bound.await, Err(nothing_signed));
+
+    // It is ended with no room left, and once however often it is asked.
+    home.has_room(false);
+    answer(home.lets_go(&me, chat).await);
+    let ended = home.facts(chat).await;
+    assert_eq!(ended.state, "revoked");
+    answer(home.lets_go(&me, chat).await);
+    assert_eq!(home.facts(chat).await, ended);
+    home.has_room(true);
+    assert_eq!(said(chat).await, listed(chat, "WeChat", "revoked"));
+    assert!(home.by_token(&token).await.is_err());
+
+    // Each reason one is suspended for is said.
     for reason in ["paused", "person_denied", "athanor_archived", "restore"] {
-        let (key, _) = home.makes_key(&me, reason, &["read"]).await;
-        home.ends(person, second).await.unwrap();
+        let (chat, _) = home.connects_chat(&me, reason).await;
         if reason == "paused" {
-            home.suspends(person, key).await.unwrap();
+            home.suspends(person, chat).await.unwrap();
         } else {
             testing::suspend_all(&home.sanctum, person, reason).await;
         }
-        let keys = home.keys(&me).await;
-        let said = keys.iter().find(|it| it["label"] == reason).unwrap();
-        let expected = json!({
-            "key": key, "label": reason, "made_at": now, "may": ["read"],
-            "state": "suspended", "reason": reason,
-        });
-        assert_eq!(said, &expected);
+        let mut expected = listed(chat, reason, "suspended");
+        expected["reason"] = json!(reason);
+        assert_eq!(said(chat).await, expected);
+        home.ends(person, chat).await.unwrap();
     }
 }
 
 #[tokio::test]
-async fn a_person_has_as_many_keys_as_one_listing_says() {
-    let one = home();
-    let me = one.alice().await;
-    testing::keys(&one.sanctum, person_of(&me), 255, true).await;
-    one.clock.advance_ms(1);
-    let (last, _) = one.makes_key(&me, "the last", &["read"]).await;
-    let args = json!({ "label": "one more", "may": ["read"] });
-    let card = asked(call!(
-        one,
-        &me,
-        KeyCreate,
-        KeyHandlers::create,
-        raw(args.clone())
-    ));
-    answer(one.signs(&me, &alice(), card).await);
-    let full = call!(
-        one,
-        &me,
-        KeyCreate,
-        KeyHandlers::create,
-        with(card, args.clone())
-    );
-    let too_many = at(Class::Conflict, "too_many_keys", Stage::Handler);
+async fn a_person_connects_so_many_chat_apps_and_no_more() {
+    const MOST: usize = 64;
+    let home = home();
+    let me = home.with_a_bot().await;
+    let (first, _) = home.connects_chat(&me, "the first").await;
+    testing::chats_of(&home.sanctum, person_of(&me), MOST as u64 - 1).await;
+    let args = json!({ "label": "one more" });
+    let card = asked(home.creates(&me, raw(args.clone())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    let full = home.creates(&me, with(card, args.clone())).await;
+    let too_many = at(Class::Conflict, "too_many_channels", Stage::Handler);
     assert_eq!(why(full), too_many);
-    assert_eq!(one.keys(&me).await.len(), 256);
+    // A chat of a bridge's is none of them, and nobody else is full.
+    home.pairs(&me).await;
+    let other = testing::neighbour(&home.sanctum, 1).await;
+    testing::chats_of(&home.sanctum, other, 1).await;
     // Once one has ended there is room, and the signature is still good.
-    answer(one.revokes_key(&me, last).await);
-    answer(call!(
-        one,
-        &me,
-        KeyCreate,
-        KeyHandlers::create,
-        with(card, args)
-    ));
-    let keys = one.keys(&me).await;
-    assert_eq!(keys.len(), 256);
-    assert!(keys.iter().all(|key| key["state"] == "active"));
-
-    // Those that ended are left out first to last, and none that has not.
-    let another = home();
-    let me = another.alice().await;
-    let (first, _) = another.makes_key(&me, "still here", &["read"]).await;
-    another.clock.advance_ms(1);
-    testing::keys(&another.sanctum, person_of(&me), 257, false).await;
-    let keys = another.keys(&me).await;
-    assert_eq!(keys.len(), 256);
-    assert_eq!(keys[0]["key"], json!(first));
-    let labels: Vec<_> = keys[1..].iter().map(|key| key["label"].clone()).collect();
-    let last: Vec<_> = (2..257).map(|nth| json!(format!("Key {nth}"))).collect();
-    assert_eq!(labels, last);
+    answer(home.lets_go(&me, first).await);
+    answer(home.creates(&me, with(card, args)).await);
 }
 
-/// A pull is its person's own call, and so is one by a key of theirs. A chat
-/// of theirs makes none.
+/// A pull is its person's own call. A chat of theirs makes none, whoever
+/// carries it.
 #[tokio::test]
-async fn a_registry_credential_is_allowed_a_key_and_no_chat() {
+async fn a_registry_credential_is_allowed_no_chat() {
     let home = home();
     let me = home.with_a_bot().await;
     home.stores(&me, a_key("ghcr", "registry", KEY, 1)).await;
-    let (key, token) = home.makes_key(&me, "ci", &["write"]).await;
-    let by_key = home.by_key(&token).await.unwrap();
-    let allowed = async |call: Arc<Admitted<Probe>>, entry: &str| {
-        let (cards, entry) = (home.sanctum.cards(), EntryId::parse(entry).unwrap());
-        let store = home.sanctum.store();
-        let allowed = store.read(move |tx| cards.registry(tx, &call, entry));
-        allowed.await.map(drop).map_err(short)
-    };
-    let admitted = async || {
-        let call = home.sanctum.gate().admit::<Probe>(&by_key, raw(json!({})));
-        Arc::new(call.await.unwrap())
-    };
-    assert_eq!(allowed(admitted().await, KEY).await, Ok(()));
-    let none = Err((Class::NotFound, "no_credential_fits".to_owned()));
-    assert_eq!(allowed(admitted().await, BOT).await, none);
-
+    let (_, token) = home.connects_chat(&me, "WeChat").await;
+    let by_token = home.by_token(&token).await.unwrap();
     let (_, code) = home.pairs(&me).await;
-    let chat = home.redeems(&code).await.unwrap();
-    let settle = json!({ "card": CardId::mint(1, [3; 10]), "revision": 0, "verdict": "deny" });
-    let call = home
-        .sanctum
-        .gate()
-        .admit::<SystemSettle>(&chat, raw(settle.clone()));
-    let call = call.await.unwrap();
-    let (cards, entry) = (home.sanctum.cards(), EntryId::parse(KEY).unwrap());
-    let store = home.sanctum.store();
-    let chats = store.read(move |tx| cards.registry(tx, &call, entry));
-    let refused = (Class::Forbidden, "registry_not_its_person".to_owned());
-    assert_eq!(chats.await.map(drop).map_err(short), Err(refused));
-
-    // Once the key has ended, a call it was admitted for before is allowed
-    // nothing.
-    let late = admitted().await;
-    answer(home.revokes_key(&me, key).await);
-    let ended = Err((Class::Unauthenticated, "right_ended".to_owned()));
-    assert_eq!(allowed(late, KEY).await, ended);
+    let by_bridge = home.redeems(&code).await.unwrap();
+    let entry = EntryId::parse(KEY).unwrap();
+    for chat in [by_token, by_bridge] {
+        let settle = json!({ "card": CardId::mint(1, [3; 10]), "revision": 0, "verdict": "deny" });
+        let call = home
+            .sanctum
+            .gate()
+            .admit::<SystemSettle>(&chat, raw(settle));
+        let (call, cards) = (call.await.unwrap(), home.sanctum.cards());
+        let store = home.sanctum.store();
+        let asked = store.read(move |tx| cards.registry(tx, &call, entry));
+        let refused = (Class::Forbidden, "registry_not_its_person".to_owned());
+        assert_eq!(asked.await.map(drop).map_err(short), Err(refused));
+    }
 }
 
-/// A key answers cards from its own surface, which denies and cancels, and a
-/// chat allows once where its person had it.
+/// A chat denies and cancels, and allows once where its person had it,
+/// whoever carries it. Each has that for itself.
 #[tokio::test]
-async fn a_card_is_answered_from_a_key_and_a_chat_as_each_may() {
+async fn a_card_is_answered_from_a_chat_as_its_person_had_it() {
     let home = home();
     let me = home.with_a_bot().await;
-    let (channel, code) = home.pairs(&me).await;
-    let chat = home.redeems(&code).await.unwrap();
-    let (_, token) = home.makes_key(&me, "ci", &["read", "write"]).await;
-    let key = home.by_key(&token).await.unwrap();
+    let (paired, code) = home.pairs(&me).await;
+    let by_bridge = home.redeems(&code).await.unwrap();
+    let (connected, token) = home.connects_chat(&me, "WeChat").await;
+    let by_token = home.by_token(&token).await.unwrap();
     let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
-    let mut number = 0;
-    let mut line = async || {
-        number += 1;
-        let code = format!("code {number}");
-        asked_card(home.checks(http(run, person, number, &code)).await)
+    let number = std::cell::Cell::new(0);
+    let line = async || {
+        number.set(number.get() + 1);
+        let code = format!("code {}", number.get());
+        asked_card(home.checks(http(run, person, number.get(), &code)).await)
     };
     let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
     let offered = async |caller: &Caller, card| home.card(caller, card).await.verdicts;
 
-    let card = line().await;
-    assert_eq!(offered(&key, card).await, [Verdict::Deny]);
-    assert_eq!(offered(&chat, card).await, [Verdict::Deny]);
-    for verdict in ["allow_once", "allow_always"] {
-        assert_eq!(why(home.says(&key, card, verdict).await), not_here);
-        assert_eq!(why(home.says(&chat, card, verdict).await), not_here);
+    for (channel, chat, other) in [
+        (paired, &by_bridge, &by_token),
+        (connected, &by_token, &by_bridge),
+    ] {
+        let card = line().await;
+        assert_eq!(offered(chat, card).await, [Verdict::Deny]);
+        for verdict in ["allow_once", "allow_always"] {
+            assert_eq!(why(home.says(chat, card, verdict).await), not_here);
+        }
+        answer(home.says(chat, card, "deny").await);
+
+        // Its person has the chat allow once: a line, and still no more of
+        // it. Their other chat gains nothing by that.
+        let updated = |allow_once| json!({ "updated": { "channel": channel, "allow_once": allow_once, "paused": false } });
+        let args = json!({ "channel": channel, "allow_once": true });
+        assert_eq!(answer(home.updates(&me, args).await), updated(true));
+        let card = line().await;
+        assert_eq!(
+            offered(chat, card).await,
+            [Verdict::Deny, Verdict::AllowOnce]
+        );
+        assert_eq!(offered(other, card).await, [Verdict::Deny]);
+        assert_eq!(why(home.says(chat, card, "allow_always").await), not_here);
+        assert_eq!(why(home.says(other, card, "allow_once").await), not_here);
+        answer(home.says(chat, card, "allow_once").await);
+        let confirm = asked(home.pair(&me, raw(a_pairing())).await);
+        assert_eq!(offered(chat, confirm).await, [Verdict::Cancel]);
+        answer(home.says(chat, confirm, "cancel").await);
+
+        // And no more, from the moment they take it back.
+        let card = line().await;
+        let args = json!({ "channel": channel, "allow_once": false });
+        assert_eq!(answer(home.updates(&me, args).await), updated(false));
+        assert_eq!(why(home.says(chat, card, "allow_once").await), not_here);
     }
-    answer(home.says(&key, card, "deny").await);
-    let confirm = asked(home.pair(&me, raw(a_pairing())).await);
-    assert_eq!(offered(&key, confirm).await, [Verdict::Cancel]);
-    answer(home.says(&key, confirm, "cancel").await);
-
-    // Its person has the chat allow once: a line, and still no more of it.
-    // A key gains nothing by that.
-    let updated = |allow_once| json!({ "updated": { "channel": channel, "allow_once": allow_once, "paused": false } });
-    let args = json!({ "channel": channel, "allow_once": true });
-    assert_eq!(answer(home.updates(&me, args).await), updated(true));
-    let card = line().await;
-    assert_eq!(
-        offered(&chat, card).await,
-        [Verdict::Deny, Verdict::AllowOnce]
-    );
-    assert_eq!(offered(&key, card).await, [Verdict::Deny]);
-    assert_eq!(why(home.says(&chat, card, "allow_always").await), not_here);
-    assert_eq!(why(home.says(&key, card, "allow_once").await), not_here);
-    answer(home.says(&chat, card, "allow_once").await);
-    let confirm = asked(home.pair(&me, raw(a_pairing())).await);
-    assert_eq!(offered(&chat, confirm).await, [Verdict::Cancel]);
-
-    // And no more, from the moment they take it back.
-    let card = line().await;
-    let args = json!({ "channel": channel, "allow_once": false });
-    assert_eq!(answer(home.updates(&me, args).await), updated(false));
-    assert_eq!(why(home.says(&chat, card, "allow_once").await), not_here);
 }
 
 /// A chat its person paused is carried by nobody, is known to nobody and
@@ -1015,31 +921,32 @@ async fn a_chat_is_ended_for_good_and_changed_by_its_person_alone() {
     let (channel, code) = home.pairs(&me).await;
     let chat = home.redeems(&code).await.unwrap();
     assert!(home.sanctum.cards().channel(channel).await.is_ok());
-    let (ci, token) = home.makes_key(&me, "ci", &["write", "destructive"]).await;
-    let key = home.by_key(&token).await.unwrap();
+    let (other, token) = home.connects_chat(&me, "WeChat").await;
+    let by_token = home.by_token(&token).await.unwrap();
+    let feed = home.mints(person_of(&me), StandingKind::Feed).await;
 
-    // A chat has no say in what it may, nor a key in what a chat may.
+    // A chat has no say in what it may, nor in what another may.
     let widens = json!({ "channel": channel, "allow_once": true });
     let not_theirs = at(Class::Forbidden, "caller_not_allowed", Stage::Who);
-    for caller in [&chat, &key] {
+    for caller in [&chat, &by_token] {
         let refused = home.updates(caller, widens.clone()).await;
         assert_eq!(why(refused), not_theirs);
+        assert_eq!(why(home.lets_go(caller, channel).await), not_theirs);
+        assert_eq!(why(home.lets_go(caller, other).await), not_theirs);
     }
-    let above = at(Class::Forbidden, "above_ceiling", Stage::May);
-    assert_eq!(why(home.lets_go(&chat, channel).await), above);
     // What is no chat of theirs is not found.
     let not_found = at(Class::NotFound, "channel_not_found", Stage::Handler);
-    for id in [ci, StandingId::mint(1, [9; 10])] {
+    for id in [feed, StandingId::mint(1, [9; 10])] {
         let refused = home.updates(&me, json!({ "channel": id, "paused": true }));
         assert_eq!(why(refused.await), not_found);
         assert_eq!(why(home.lets_go(&me, id).await), not_found);
     }
-    assert_eq!(home.facts(ci).await.state, "active");
+    assert_eq!(home.facts(feed).await.state, "active");
 
     // Ending one takes no room, and is done once however often it is asked.
     home.has_room(false);
     let revoked = json!({ "revoked": { "channel": channel } });
-    assert_eq!(answer(home.lets_go(&key, channel).await), revoked);
+    assert_eq!(answer(home.lets_go(&me, channel).await), revoked);
     let facts = home.facts(channel).await;
     assert_eq!((facts.state, facts.rev), ("revoked", 3));
     assert_eq!(answer(home.lets_go(&me, channel).await), revoked);
@@ -1113,7 +1020,7 @@ async fn a_standing_is_signed_for_by_a_signing_credential_of_its_persons() {
     let person = person_of(&me);
     let other = testing::neighbour(&home.sanctum, 1).await;
     let (channel, _) = home.pairs(&me).await;
-    let (key, _) = home.makes_key(&me, "ci", &["read"]).await;
+    let (wechat, _) = home.connects_chat(&me, "WeChat").await;
     let webhook = home.mints(person, StandingKind::Webhook).await;
     let schedule = home.mints(person, StandingKind::Schedule).await;
     let feed = home.mints(person, StandingKind::Feed).await;
@@ -1141,7 +1048,8 @@ async fn a_standing_is_signed_for_by_a_signing_credential_of_its_persons() {
     }
     assert_eq!(home.facts(webhook).await, before);
     let unsigned = Err((Class::Conflict, "standing_takes_nothing_signed".to_owned()));
-    for standing in [key, schedule, feed] {
+    // Nor is what a chat sends that calls with a token of its own.
+    for standing in [wechat, schedule, feed] {
         assert_eq!(bind(standing, good).await, unsigned);
         assert_eq!(home.facts(standing).await.signing, None);
     }
@@ -1191,7 +1099,7 @@ async fn each_change_of_a_right_to_act_owes_one_record() {
     };
 
     let id = home.mints(person, StandingKind::Schedule).await;
-    let (key, _) = home.makes_key(&me, "ci", &["read"]).await;
+    let (chat, _) = home.connects_chat(&me, "WeChat").await;
     assert_eq!(owed(), []);
     home.suspends(person, id).await.unwrap();
     assert_eq!(owed(), [changed(id, 2, "suspended")]);
@@ -1200,15 +1108,15 @@ async fn each_change_of_a_right_to_act_owes_one_record() {
     home.gives_back(person, id).await.unwrap();
     assert_eq!(owed(), [changed(id, 3, "reenabled")]);
     testing::suspend_all(sanctum, person, "restore").await;
-    let mut both = [changed(id, 4, "suspended"), changed(key, 2, "suspended")];
+    let mut both = [changed(id, 4, "suspended"), changed(chat, 2, "suspended")];
     both.sort_by(|one, other| one.source.cmp(&other.source));
     assert_eq!(owed(), both);
     home.gives_back(person, id).await.unwrap_err();
     assert_eq!(owed(), []);
     home.gives_back_signed(&me, id).await.unwrap();
     assert_eq!(owed(), [changed(id, 5, "reenabled")]);
-    answer(home.revokes_key(&me, key).await);
-    assert_eq!(owed(), [changed(key, 3, "revoked")]);
+    answer(home.lets_go(&me, chat).await);
+    assert_eq!(owed(), [changed(chat, 3, "revoked")]);
 
     // It is owed by the commit that makes the change, and by no other.
     let undone = home.own(person, move |tx, standings, me| {
@@ -1291,7 +1199,7 @@ async fn whoever_leaves_is_told_of_with_every_standing_that_ends_with_them() {
 
 /// Whether whoever calls administers the home is what the rows say in the
 /// transaction that asks: true of an administrator and of what they started
-/// themselves, and of no key of theirs nor of anything a key started, which
+/// themselves, and of no chat of theirs nor of anything a chat started, which
 /// no table lets reach the home's own.
 #[tokio::test]
 async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
@@ -1317,15 +1225,19 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
     assert_eq!(administers(admits(&me).await).await, Ok(true));
     assert_eq!(administers(admits(&bob).await).await, Ok(false));
 
-    // A key of hers acts for her and does not administer, as the Gate has it.
-    let (key, token) = home.makes_key(&me, "all", &["read", "write"]).await;
-    let by_key = home.by_key(&token).await.unwrap();
-    assert_eq!(administers(admits(&by_key).await).await, Ok(false));
+    // A chat of hers acts for her and does not administer, as the Gate has it.
+    let (chat, token) = home.connects_chat(&me, "WeChat").await;
+    let by_chat = home.by_token(&token).await.unwrap();
+    let nowhere = CardId::mint(1, [3; 10]);
+    let settle = raw(json!({ "card": nowhere, "revision": 0, "verdict": "deny" }));
+    let call = gate.admit::<SystemSettle>(&by_chat, settle).await.unwrap();
+    let hers = home.sanctum.store().read(move |tx| call.administers(tx));
+    assert_eq!(hers.await, Ok(false));
     let asked = async |caller: &Caller| {
         let asked = done::<Administer>(gate, caller, raw(json!({}))).await;
         asked.is_ok()
     };
-    assert!(asked(&me).await && !asked(&by_key).await && !asked(&bob).await);
+    assert!(asked(&me).await && !asked(&by_chat).await && !asked(&bob).await);
     // A run and a turn of hers are held to no ceiling, as at the Gate.
     let (run, turn) = (RunId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
     home.open.runs.lock().unwrap().insert((run, 1));
@@ -1338,11 +1250,11 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
             assert_eq!(administers(admits(&acting).await).await, Ok(expected));
         }
     }
-    // One that her key started is held to the key's.
+    // One that her chat started is held to the chat's.
     let (hers, first) = (person_of(&me), Generation::FIRST);
     for started in [
-        Caller::Run(RunClaim::new(run, first, hers, Some(key))),
-        Caller::Turn(TurnClaim::new(turn, first, hers, Some(key))),
+        Caller::Run(RunClaim::new(run, first, hers, Some(chat))),
+        Caller::Turn(TurnClaim::new(turn, first, hers, Some(chat))),
     ] {
         assert_eq!(administers(admits(&started).await).await, Ok(false));
     }
@@ -1382,14 +1294,14 @@ fn unread() -> Refusal {
 }
 
 /// Whoever waits because their account cannot be read still ends what is
-/// theirs: a key, and the session they are in. Nothing else of theirs is
+/// theirs: a chat, and the session they are in. Nothing else of theirs is
 /// done meanwhile.
 #[tokio::test]
 async fn whoever_waits_for_their_account_still_takes_away_what_is_theirs() {
     use sanctum::ops::{SessionEnd, SessionHandlers};
     let home = home();
     let me = home.alice().await;
-    let (key, _) = home.makes_key(&me, "all", &["read", "write"]).await;
+    let (chat, _) = home.connects_chat(&me, "WeChat").await;
     home.directory.reachable(false);
     home.clock.advance_ms(24 * 60 * MINUTE_MS);
     testing::follow_all(&home.sanctum).await;
@@ -1398,10 +1310,10 @@ async fn whoever_waits_for_their_account_still_takes_away_what_is_theirs() {
         asked.unwrap_err().refusal().reason.as_str(),
         "directory_unread"
     );
-    let listing = why(call!(home, &me, KeyList, KeyHandlers::list, raw(json!({}))));
+    let listing = why(home.chats(&me).await);
     assert_eq!(listing.1, "directory_unread");
 
-    answer(home.revokes_key(&me, key).await);
+    answer(home.lets_go(&me, chat).await);
     answer(call!(
         home,
         &me,
@@ -1413,23 +1325,23 @@ async fn whoever_waits_for_their_account_still_takes_away_what_is_theirs() {
     home.directory.reachable(true);
     testing::follow_all(&home.sanctum).await;
     let again = home.alice().await;
-    let states: Vec<_> = home.keys(&again).await;
-    let states: Vec<_> = states.iter().map(|key| key["state"].clone()).collect();
+    let states: Vec<_> = home.lists(&again).await;
+    let states: Vec<_> = states.iter().map(|chat| chat["state"].clone()).collect();
     assert_eq!(states, [json!("revoked")]);
     let ended = home.probe(&me, raw(json!({}))).await.unwrap_err();
     assert_eq!(ended.refusal().class, Class::Unauthenticated);
 }
 
-/// A person for whom only a key acts is followed as one in a session is:
-/// their account is read each round, and the key waits with them once it
+/// A person for whom only a chat acts is followed as one in a session is:
+/// their account is read each round, and the chat waits with them once it
 /// could not be for too long.
 #[tokio::test]
-async fn whoever_is_here_by_a_key_alone_is_followed_and_waits_as_anyone() {
+async fn whoever_is_here_by_a_chat_alone_is_followed_and_waits_as_anyone() {
     use sanctum::ops::{SessionEnd, SessionHandlers};
     let home = home();
     let me = home.alice().await;
-    let (_, token) = home.makes_key(&me, "all", &["read", "write"]).await;
-    let by_key = home.by_key(&token).await.unwrap();
+    let (_, token) = home.connects_chat(&me, "WeChat").await;
+    let by_chat = home.by_token(&token).await.unwrap();
     answer(call!(
         home,
         &me,
@@ -1440,17 +1352,21 @@ async fn whoever_is_here_by_a_key_alone_is_followed_and_waits_as_anyone() {
     home.directory.asked();
     testing::follow_all(&home.sanctum).await;
     assert_eq!(home.directory.asked(), [alice().identifier]);
-    answer(home.probe(&by_key, raw(json!({}))).await);
+    assert_eq!(door::asks(&home, &by_chat).await, Ok(()));
 
     home.directory.reachable(false);
     home.clock.advance_ms(24 * 60 * MINUTE_MS);
     testing::follow_all(&home.sanctum).await;
-    let asked = home.probe(&by_key, raw(json!({}))).await;
-    assert_eq!(asked.unwrap_err().refusal().clone(), unread());
+    assert_eq!(door::asks(&home, &by_chat).await, Err(unread()));
+    // Whoever presents the token meanwhile is told so, and not that they are
+    // nobody.
+    let presented = home.by_token(&token).await.map(drop);
+    assert_eq!(presented, Err(unread()));
 
     home.directory.reachable(true);
     testing::follow_all(&home.sanctum).await;
-    answer(home.probe(&by_key, raw(json!({}))).await);
+    assert_eq!(door::asks(&home, &by_chat).await, Ok(()));
+    assert!(home.by_token(&token).await.is_ok());
 }
 
 /// Whether whoever claims work for `standing` holds it.
@@ -1494,8 +1410,8 @@ async fn a_chat_is_carried_nothing_while_its_persons_account_cannot_be_read() {
 }
 
 /// On a home its person reaches from its own machine alone, what they are
-/// reached by from outside waits while their account cannot be read: a key
-/// and a chat. They go on themselves, and so does what acts from the home.
+/// reached by from outside waits while their account cannot be read: each
+/// chat of theirs. They go on themselves, and so does what acts from the home.
 #[tokio::test]
 async fn on_a_home_nobody_else_reaches_only_what_is_reached_from_outside_waits() {
     const LOCAL: &str = "http://127.0.0.1:4000";
@@ -1504,40 +1420,36 @@ async fn on_a_home_nobody_else_reaches_only_what_is_reached_from_outside_waits()
     let person = person_of(&me);
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
-    let (key, token) = home.makes_key(&me, "all", &["read", "write"]).await;
-    let by_key = home.by_key(&token).await.unwrap();
+    let (wechat, token) = home.connects_chat(&me, "WeChat").await;
+    let by_token = home.by_token(&token).await.unwrap();
     let (channel, code) = home.pairs(&me).await;
     home.redeems(&code).await.unwrap();
     let schedule = home.mints(person, StandingKind::Schedule).await;
-    let asks = async |caller: &Caller| {
-        let asked = home.probe(caller, raw(json!({}))).await;
-        asked.map(drop).map_err(|why| why.refusal().clone())
-    };
+    let asks = async |caller: &Caller| door::asks(&home, caller).await;
 
     home.directory.reachable(false);
     home.clock.advance_ms(24 * 60 * MINUTE_MS);
     testing::follow_all(&home.sanctum).await;
     assert_eq!(asks(&me).await, Ok(()));
     assert_eq!(held(&home, schedule).await, Ok(person));
-    assert_eq!(asks(&by_key).await, Err(unread()));
-    for reached in [key, channel] {
+    assert_eq!(asks(&by_token).await, Err(unread()));
+    for reached in [wechat, channel] {
         assert_eq!(held(&home, reached).await, Err(unread()));
     }
     assert_eq!(carries(&home, channel).await, Err(unread()));
 
     home.directory.reachable(true);
     testing::follow_all(&home.sanctum).await;
-    assert_eq!(asks(&by_key).await, Ok(()));
-    for acts in [key, channel, schedule] {
+    assert_eq!(asks(&by_token).await, Ok(()));
+    for acts in [wechat, channel, schedule] {
         assert_eq!(held(&home, acts).await, Ok(person));
     }
     assert_eq!(carries(&home, channel).await, Ok(()));
 }
 
 /// A person finds each chat of theirs by its id, as it stands: one that
-/// waits for its code, one that is paired, paused, and ended. A key of
-/// theirs that reads is told the same, and nobody is told of another's. A
-/// paired one is said with the chat app's identifier for the chat. Nothing
+/// waits for its code, one that is paired, paused, and ended. Nobody is told
+/// of another's, and the chat itself is told of none. A paired one is said with the chat app's identifier for the chat. Nothing
 /// of the code is said, of its hash or of any secret.
 #[tokio::test]
 async fn a_person_finds_each_chat_of_theirs_as_it_stands_and_nobody_elses() {
@@ -1569,8 +1481,8 @@ async fn a_person_finds_each_chat_of_theirs_as_it_stands_and_nobody_elses() {
     let active = with_its_chat(a_chat("active", None, false));
     assert_eq!(listed(&me).await, json!([active]));
     // The chat itself is told nothing of it.
-    let above = at(Class::Forbidden, "above_ceiling", Stage::May);
-    assert_eq!(why(home.chats(&chat).await), above);
+    let not_theirs = at(Class::Forbidden, "caller_not_allowed", Stage::Who);
+    assert_eq!(why(home.chats(&chat).await), not_theirs);
     answer(
         home.updates(&me, json!({ "channel": channel, "allow_once": true }))
             .await,
@@ -1581,11 +1493,6 @@ async fn a_person_finds_each_chat_of_theirs_as_it_stands_and_nobody_elses() {
     );
     let paused = with_its_chat(a_chat("suspended", Some("paused"), true));
     assert_eq!(listed(&me).await, json!([paused]));
-
-    // A key of hers that reads is told the same.
-    let (_, token) = home.makes_key(&me, "ci", &["read"]).await;
-    let key = home.by_key(&token).await.unwrap();
-    assert_eq!(listed(&key).await, json!([paused]));
 
     // Somebody else has none of hers, and she none of theirs.
     testing::lets_in(&home.sanctum, &bob()).await;
