@@ -606,6 +606,7 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "pairing.settle",
         "session.unlock",
         "channel.pair",
+        "channel.update",
         "channel.create",
         "pairing.pair",
         "pairing.readmit",
