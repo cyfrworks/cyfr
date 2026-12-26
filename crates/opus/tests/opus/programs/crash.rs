@@ -17,9 +17,8 @@ use std::time::Duration;
 use arca::testkit::{Point, read_by_hand};
 
 use super::*;
-use crate::ending::{
-    Case, Folder, Place, each_of, ended_at, ends_there, runtime, said, says, started_for,
-};
+use crate::ending::{Case, Place, each_of, ended_at, ends_there, runtime, said, says, started_for};
+use crate::support::Folder;
 
 /// The process, by its name among the tests.
 const OPENS: &str = "programs::crash::the_process_that_opens_a_program";

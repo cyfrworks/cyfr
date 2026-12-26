@@ -292,7 +292,7 @@ impl From<Session> for program::Session {
             } else {
                 SessionState::Open
             },
-            opened_at: session.opened_at,
+            opened_at: session.opened.at,
         }
     }
 }
@@ -302,7 +302,7 @@ impl From<Session> for program::Ended {
         let over = session.reason.unwrap_or(Over::CLOSED);
         Self {
             session: session.id.to_string(),
-            opened_at: session.opened_at,
+            opened_at: session.opened.at,
             reason: over.says().into_owned(),
         }
     }

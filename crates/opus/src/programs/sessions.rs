@@ -196,7 +196,7 @@ fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
         && of.way != Way::Terminal
         && of.epoch == program.epoch
     {
-        let faults = program.faults.after(over, of.opened_at, rows.now().0);
+        let faults = program.faults.after(over, of.opened, rows.now().0);
         rows::has_faults(rows, &of.server, faults)?;
     }
     let is_over = rows::version_over(rows, &of.server, of.epoch)?;
@@ -610,8 +610,8 @@ fn stands(
     }
 }
 
-/// Whether one more session of `program` may be opened, used as `way`. The
-/// oldest of those that are over are forgotten for it.
+/// Whether one more session of `program` may be opened, used as `way`. Of
+/// those that are over the first that ended are forgotten for it.
 fn has_room(rows: &AthanorTx<'_, '_>, program: &Program, way: Way) -> Result<(), Refusal> {
     if way != Way::Terminal && way != program.way {
         return Err(OTHER_WAY);

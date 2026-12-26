@@ -305,8 +305,7 @@ impl Home {
     }
 
     /// How many bytes `who` is charged for now, which is as much as they lack
-    /// of what someone without anything may store. What was copied and never
-    /// kept is theirs to pay for until it is collected.
+    /// of what someone without anything may store.
     pub(super) async fn charged(&self, who: PersonId) -> u64 {
         const ALL: u64 = 1 << 16;
         let rooms = Rooms::default();

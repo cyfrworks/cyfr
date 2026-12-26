@@ -12,7 +12,7 @@ use prima::{Class, Generation, Reason, Refusal};
 use tokio::time::{Instant, sleep_until};
 
 use super::{BROKEN, BrainAnswer, BrainModels, BrainStatus, BrainUpdated, UNFIT, words};
-use crate::core::session::{Faults, Over};
+use crate::core::session::Over;
 use crate::locus::backends::client::Undone;
 use crate::locus::brain::command::{Command, Forget};
 use crate::locus::brain::event::Event;
@@ -128,7 +128,12 @@ impl Programs<'_> {
         let store = self.opus.sanctum.store();
         let repaired = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&enter(tx)?);
-            Ok(rows::has_faults(&rows, &server, Faults::default())?)
+            // One that is gone meanwhile has none.
+            let Some(program) = rows::program_of(&rows, &server)? else {
+                return Ok(());
+            };
+            let forgiven = program.faults.forgiven();
+            Ok(rows::has_faults(&rows, &server, forgiven)?)
         });
         repaired.await
     }

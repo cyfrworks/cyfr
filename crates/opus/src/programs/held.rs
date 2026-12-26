@@ -161,13 +161,16 @@ impl Live {
     /// What its process writes, for whoever reads it next. Each has it for as
     /// long as they keep this, and leaves off where the last one did.
     pub(super) async fn reads<'l>(self: &'l Arc<Self>, opus: &Opus) -> Reads<'l> {
+        // Whoever stops waiting for their turn may have been given it by then,
+        // and does the same as one who stops reading.
+        let after = AfterReading(self);
         let reader = self.reader.lock().await;
         let written = MutexGuard::map(reader, |reader| {
             reader.get_or_insert_with(|| Written::of(opus, self))
         });
         Reads {
             written,
-            _after: AfterReading(self),
+            _after: after,
         }
     }
 

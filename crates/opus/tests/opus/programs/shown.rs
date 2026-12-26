@@ -13,6 +13,7 @@ use sanctum::testing::{disclosed, renews, revokes, sealed, work_ended};
 use sanctum::{Reader, VaultEntry};
 
 use super::brain::{going_on, hears, saying, starting, thinker};
+use super::dropped::stops;
 use super::teller::secret;
 use super::*;
 
@@ -187,6 +188,30 @@ async fn a_session_that_ended_leaves_its_place_at_the_teller() {
     for nth in 1..=MANY {
         let args = json!({ "do": "leave", "nth": nth });
         assert_eq!(home.uses(args.clone()).await.unwrap(), json!([args]));
+    }
+}
+
+/// Two who watch one terminal leave in the moment it is closed: one was
+/// reading, and the other is given the turn as they go. Neither leaves the
+/// session its place at the teller.
+#[tokio::test]
+async fn a_session_leaves_its_place_whoever_of_its_watchers_goes_last() {
+    let home = Home::showing(CredentialKind::ApiKey, shell()).await;
+    for nth in 1..=10 {
+        let session = home.opens("shell").await.unwrap();
+        let watches = async || home.watches("shell", session, None).await.unwrap();
+        let (mut one, mut other) = (watches().await, watches().await);
+        home.types("shell", session, "hello").await.unwrap();
+        for screen in [&mut one, &mut other] {
+            assert_eq!(shows(screen).await, "hello", "the terminal {nth}");
+        }
+        let (mut reads, mut waits) = (Box::pin(one.next()), Box::pin(other.next()));
+        for watcher in [&mut reads, &mut waits] {
+            assert!(stops(watcher, 0).await.is_none(), "nothing more is said");
+        }
+        home.closes("shell", session).await.unwrap();
+        drop(reads);
+        drop(waits);
     }
 }
 

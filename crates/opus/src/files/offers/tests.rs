@@ -375,6 +375,8 @@ async fn an_offer_is_decided_again_as_it_is_made() {
         let home = live_home().await;
         let (caller, files) = (home.turn(home.sender), home.files());
         home.puts(home.sender, "data/a.txt", TEN).await;
+        // There is room for the file and one copy, beside any other offer's.
+        home.rooms.at(home.sender, if used_up { 30 } else { 20 });
         let offering = async || home.offering(&caller, &["a.txt"]).await;
         let card = files.offer(offering().await).await.unwrap().asked();
         home.settles(card, Verdict::AllowOnce).await;
@@ -396,10 +398,17 @@ async fn an_offer_is_decided_again_as_it_is_made() {
             sanctum::testing::sits(&home.opus.sanctum, home.thread, &all).await;
         }
         let made = files.makes(&call, looked, copied.unwrap()).await;
-        assert_ne!(made.unwrap().asked(), card);
+        let again = made.unwrap().asked();
+        assert_ne!(again, card);
         let kept = home.kept(home.recipient).await;
         assert_eq!(kept.len(), usize::from(used_up));
-        assert_eq!(home.used(home.sender).await, if used_up { 20 } else { 10 });
+        // The copies that came to nothing cost nothing from here on, and the
+        // next offer finds their room though nobody has collected them.
+        let charged = home.charged(home.sender).await;
+        assert_eq!(charged, if used_up { 20 } else { 10 });
+        home.settles(again, Verdict::AllowOnce).await;
+        files.offer(offering().await).await.unwrap().made();
+        assert_eq!(home.kept(home.recipient).await.len(), kept.len() + 1);
     }
 }
 

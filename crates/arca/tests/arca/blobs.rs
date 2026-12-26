@@ -475,6 +475,24 @@ async fn a_staging_nobody_waits_for_is_collected() {
     assert_eq!(placed.files(), [""; 0]);
 }
 
+/// What was staged for a payer is theirs to pay for while somebody has it, and
+/// no longer: whatever came to nothing leaves its room to the next, though it
+/// is on the disk until it is collected.
+#[tokio::test]
+async fn a_staging_nobody_has_is_charged_to_nobody() {
+    let placed = Placed::new().await;
+    let (store, payer) = (placed.store(), ids().0);
+    let limited = blobs(store, CapacityCeiling::At(10));
+    let left = stage(&limited, athanor_scope(), payer, b"it is left").await;
+    assert_eq!(reason(limited.charge(payer, 1).await), FULL);
+    drop(left);
+    assert_eq!(placed.files().len(), 1, "nobody has collected it");
+    let kept = stage(&limited, athanor_scope(), payer, b"what stays").await;
+    assert_eq!(reason(limited.charge(payer, 1).await), FULL);
+    assert_eq!(store.collect().await, Ok(1));
+    drop(kept);
+}
+
 #[tokio::test]
 async fn a_holder_that_holds_the_same_bytes_again_is_charged_once() {
     let store = home(&testkit::clock()).await.store;

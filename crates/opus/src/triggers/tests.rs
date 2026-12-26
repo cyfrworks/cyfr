@@ -50,11 +50,11 @@ impl ExecutionFences for RunFences {
     }
 }
 
-/// A folder of a home's own, gone with the test.
-struct Folder(PathBuf);
+/// A folder of a home's own, which goes with the test however it ends.
+pub(crate) struct Folder(pub(crate) PathBuf);
 
 impl Folder {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static MADE: AtomicU64 = AtomicU64::new(0);
         let nth = MADE.fetch_add(1, Ordering::Relaxed);
         let name = format!("cyfr-triggers-{}-{nth}", std::process::id());

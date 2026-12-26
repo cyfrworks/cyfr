@@ -329,6 +329,33 @@ async fn a_home_without_the_service_opens_nothing_and_keeps_nothing_open() {
     home.opens("shell").await.unwrap();
 }
 
+/// The last few that ended are told in the order they did, whichever of them
+/// was opened first and however little time there was between. The first that
+/// ended is forgotten first.
+#[tokio::test]
+async fn the_last_sessions_that_ended_are_told_the_last_one_first() {
+    for order in [[5, 4, 3, 2, 1, 0], [2, 0, 5, 1, 4, 3]] {
+        let home = with_shell().await;
+        let mut open = Vec::new();
+        for _ in 0..6 {
+            open.push(home.opens("shell").await.unwrap());
+        }
+        for nth in order {
+            home.closes("shell", open[nth]).await.unwrap();
+        }
+        let ended = async || {
+            let listed = home.lists().await;
+            let ended = listed[0]["ended"].as_array().unwrap().iter();
+            let named = ended.map(|it| serde_json::from_value(it["session"].clone()).unwrap());
+            named.collect::<Vec<RunId>>()
+        };
+        let last: Vec<_> = order.iter().rev().map(|nth| open[*nth]).collect();
+        assert_eq!(ended().await, last[..4]);
+        home.opens("shell").await.unwrap();
+        assert_eq!(ended().await, last[..3]);
+    }
+}
+
 /// A program has so many at once. A list shows each of them, so that their
 /// person can close it, and of those that ended the last few.
 #[tokio::test]

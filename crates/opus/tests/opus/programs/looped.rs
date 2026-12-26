@@ -10,7 +10,7 @@ use opus::testkit::programs::brain::FakeBrain;
 use super::brain::{starting, thinker};
 use super::server::Told;
 use super::*;
-use crate::ending::Folder;
+use crate::support::Folder;
 
 const SECOND: u64 = 1_000;
 const MINUTE: u64 = 60 * SECOND;
@@ -162,32 +162,50 @@ async fn a_program_is_held_back_no_more_once_it_is_changed_or_ran_well() {
     assert_eq!(starts(&told), before + 1);
 }
 
-/// Whatever ended all of a program's brains at once ended it once.
+/// Whatever ended all of a program's brains at once ended it once, whether
+/// they end in one moment or not and wherever the clock was set meanwhile.
+/// Each start after that is another try.
 #[tokio::test]
 async fn brains_that_end_together_are_one_fault() {
-    let home = Home::open().await;
-    let _speaks = home.speaks();
-    FakeBrain::scripted(&home.backends, brain::COMMAND, |told| {
-        (told["t"] == "post").then(|| vec![json!({ "t": "ending", "why": "unreadable" })])
-    });
-    home.creates(&thinker()).await.unwrap();
-    let mut brains = Vec::new();
-    for nth in 1..=6 {
-        let start = opus::BrainStart {
-            thread: brain::thread(nth),
-            ..starting()
+    let clocks: [fn(&Clock); 3] = [
+        |clock| clock.advance_ms(SECOND),
+        |_| (),
+        |clock| clock.set_back_ms(SECOND),
+    ];
+    for (which, sets) in clocks.into_iter().enumerate() {
+        let home = Home::open().await;
+        let _speaks = home.speaks();
+        FakeBrain::scripted(&home.backends, brain::COMMAND, |told| {
+            (told["t"] == "post").then(|| vec![json!({ "t": "ending", "why": "unreadable" })])
+        });
+        home.creates(&thinker()).await.unwrap();
+        let begins = async |nth: u8| {
+            let start = opus::BrainStart {
+                thread: brain::thread(nth),
+                ..starting()
+            };
+            home.thinks(&home.turn(nth, 1), start).await
         };
-        let turn = home.turn(nth, 1);
-        brains.push(home.thinks(&turn, start).await.unwrap());
+        let fails = async |brain: &mut opus::Brain| {
+            drop(brain.post(brain::saying("p", "Hi.")).await);
+            brain::over(brain).await;
+        };
+        let mut brains = Vec::new();
+        for nth in 1..=6 {
+            brains.push(begins(nth).await.unwrap());
+        }
+        sets(&home.clock);
+        for brain in &mut brains {
+            fails(brain).await;
+        }
+        // The first alone keeps nobody waiting.
+        let next = begins(7).await;
+        let mut next = next.unwrap_or_else(|why| panic!("clock {which}: {why}"));
+        fails(&mut next).await;
+        let no = begins(8).await.unwrap_err();
+        assert_eq!(no.reason.as_str(), "program_held_back", "clock {which}");
+        assert!(no.message.contains("in 2 seconds"), "clock {which}: {no}");
     }
-    home.clock.advance_ms(SECOND);
-    for brain in &mut brains {
-        drop(brain.post(brain::saying("p", "Hi.")).await);
-        brain::over(brain).await;
-        home.clock.advance_ms(1);
-    }
-    // The first alone keeps nobody waiting.
-    home.thinks(&home.turn(7, 1), starting()).await.unwrap();
 }
 
 /// The same of a brain that ends as it starts. What its person ends is no

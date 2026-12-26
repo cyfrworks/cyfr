@@ -21,7 +21,8 @@ use sanctum::VaultEntry;
 use sanctum::testing::{store, work_ended};
 
 use super::*;
-use crate::ending::{Case, Folder, ended_everywhere, ends_there, runtime, said, says, started_for};
+use crate::ending::{Case, ended_everywhere, ends_there, runtime, said, says, started_for};
+use crate::support::Folder;
 
 /// The process, by its name among the tests.
 const RUNS: &str = "host::crash::the_process_that_runs";

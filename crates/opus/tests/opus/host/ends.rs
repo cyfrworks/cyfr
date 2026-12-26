@@ -15,8 +15,8 @@ use sanctum::{Caller, RawCall};
 use serde_json::value::to_raw_value;
 
 use super::*;
-use crate::ending::{Case, Folder, ended_everywhere, ends_there, runtime, said, says, started_for};
-use crate::support::signs_in;
+use crate::ending::{Case, ended_everywhere, ends_there, runtime, said, says, started_for};
+use crate::support::{Folder, signs_in};
 
 /// The process, by its name among the tests.
 const ENDS: &str = "host::ends::the_process_whose_person_comes_and_goes";

@@ -11,7 +11,7 @@ use prima::EntryRef;
 use wit_component::{ComponentEncoder, StringEncoding, dummy_module, embed_component_metadata};
 use wit_parser::{LiftLowerAbi, ManglingAndAbi, Resolve};
 
-use super::super::support::Home;
+use super::super::support::{Folder, Home};
 
 const WIT: &str = "package local:hook;
 
@@ -51,10 +51,7 @@ pub fn most() -> String {
 
 /// Stores it in the athanor of the home's first person, with `manifest`.
 pub async fn held(home: &Home, manifest: &str) {
-    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let nth = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = format!("cyfr-hook-{}-{nth}", std::process::id());
-    let root = std::env::temp_dir().join(name);
+    let root = Folder::new();
     let version = root.join("entries/local/r/hook/1.0.0");
     let host = version.join("wit/deps/cyfr-host");
     std::fs::create_dir_all(&host).unwrap();
@@ -75,7 +72,6 @@ pub async fn held(home: &Home, manifest: &str) {
 
     let entry = EntryRef::parse("r:local.hook:1.0.0").unwrap();
     let shipped = [Shipped::read(&root, &entry).unwrap()];
-    std::fs::remove_dir_all(&root).unwrap();
     let filled = compendium::testkit::fill(&home.compendium, home.athanor, &shipped);
     filled.await.unwrap();
 }

@@ -250,6 +250,17 @@ impl Over {
 pub(crate) struct Faults {
     pub(crate) count: u64,
     pub(crate) last_at: u64,
+    /// How many were ever counted. It only grows, so that it tells what came
+    /// first however the clock is set.
+    pub(crate) ever: u64,
+}
+
+/// When a session was opened, and how many faults of its program were counted
+/// by then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Opened {
+    pub(crate) at: u64,
+    pub(crate) after: u64,
 }
 
 const SECOND_MS: u64 = 1_000;
@@ -270,7 +281,7 @@ const WELL_MS: u64 = 5 * MINUTE_MS;
 const FORGOTTEN_MS: u64 = 60 * MINUTE_MS;
 
 impl Faults {
-    /// What they are once a session that was opened at `opened_at` ended so
+    /// What they are once a session that was `opened` so ended as `over` says
     /// at `now`. How long one went on that an earlier opening of the home left
     /// nobody knows.
     ///
@@ -278,29 +289,37 @@ impl Faults {
     /// there already as the last one was counted says nothing new with its
     /// fault, however many end together, and only what it ran since says that
     /// all is well again.
-    pub(crate) fn after(self, over: &Over, opened_at: u64, now: u64) -> Self {
+    pub(crate) fn after(self, over: &Over, opened: Opened, now: u64) -> Self {
         if *over == Over::REOPENED {
             return self;
         }
         let since = |at: u64| now.saturating_sub(at);
-        let ran_well = since(opened_at.max(self.last_at)) >= WELL_MS;
+        let ran_well = since(opened.at.max(self.last_at)) >= WELL_MS;
         let before = if ran_well || since(self.last_at) >= FORGOTTEN_MS {
             0
         } else {
             self.count
         };
-        // By a clock that was set back, nothing tells which came first.
-        let was_there = before > 0 && opened_at < self.last_at && self.last_at <= now;
+        let was_there = before > 0 && opened.after < self.ever;
         if over.is_fault() && !was_there {
             Self {
                 count: before + 1,
                 last_at: now,
+                ever: self.ever + 1,
             }
         } else {
             Self {
                 count: before,
                 ..self
             }
+        }
+    }
+
+    /// None of them is held against the program any more.
+    pub(crate) fn forgiven(self) -> Self {
+        Self {
+            ever: self.ever,
+            ..Self::default()
         }
     }
 
@@ -444,9 +463,13 @@ mod tests {
         let fault = Over::exited(Some(1));
         let mut faults = Faults::default();
         let mut now = 1_000_000_000;
+        let begun = |faults: Faults, at| Opened {
+            at,
+            after: faults.ever,
+        };
         assert_eq!(faults.held_back_ms(now), None);
         for wait in [0, 2, 10, 60, 300, 900, 900] {
-            faults = faults.after(&fault, now, now);
+            faults = faults.after(&fault, begun(faults, now), now);
             let wait = Some(wait * SECOND_MS).filter(|wait| *wait > 0);
             assert_eq!(faults.held_back_ms(now), wait);
             let wait = wait.unwrap_or_default();
@@ -454,32 +477,62 @@ mod tests {
             now += wait;
         }
         // What is no fault leaves them as they are.
-        assert_eq!(faults.after(&Over::CLOSED, now, now), faults);
+        let closed = faults.after(&Over::CLOSED, begun(faults, now), now);
+        assert_eq!(closed, faults);
     }
 
-    /// What ends together ends for one reason, however many they are and in
-    /// whatever time they do. Each start after that is another try.
+    /// What ends together ends for one reason, however many they are, in
+    /// whatever time they do and wherever the clock is set meanwhile. Each
+    /// start after that is another try.
     #[test]
     fn sessions_that_were_there_already_are_one_fault() {
-        let (fault, now) = (Over::exited(Some(1)), 1_000_000_000);
-        let mut faults = Faults::default();
-        for nth in 0..6 {
-            faults = faults.after(&fault, now - 100 + nth, now + nth);
+        let (fault, now) = (Over::exited(Some(1)), 1_000_000_000_u64);
+        let there = |at| Opened { at, after: 0 };
+        for apart in [0_i64, 1, -1, -1_000, 10_000] {
+            let at = |nth| now.checked_add_signed(apart * nth).unwrap();
+            let mut faults = Faults::default();
+            for nth in 1..=6 {
+                faults = faults.after(&fault, there(now), at(nth));
+            }
+            let first = Faults {
+                count: 1,
+                last_at: at(1),
+                ever: 1,
+            };
+            assert_eq!(faults, first, "{apart} ms apart");
+            let since = Opened { at: now, after: 1 };
+            let again = faults.after(&fault, since, at(7));
+            assert_eq!((again.count, again.ever), (2, 2), "{apart} ms apart");
         }
-        let first = Faults {
-            count: 1,
-            last_at: now,
-        };
-        assert_eq!(faults, first);
-        assert_eq!(faults.after(&fault, now, now + 10).count, 2);
         // One that was there and goes on without a fault for a while does as
         // it should, and one that ran for long before it says nothing of it.
+        let first = Faults::default().after(&fault, there(now), now);
         let well = now + WELL_MS;
-        assert_eq!(faults.after(&fault, now - 1, well).count, 1);
-        assert_eq!(faults.after(&fault, now - 1, well).last_at, well);
-        assert_eq!(faults.after(&Over::IDLE, now - 1, well).count, 0);
-        assert_eq!(faults.after(&fault, 0, now + 1), first);
-        assert_eq!(faults.after(&Over::IDLE, 0, now + 1), first);
+        let anew = first.after(&fault, there(now), well);
+        assert_eq!((anew.count, anew.last_at), (1, well));
+        assert_eq!(first.after(&Over::IDLE, there(now), well).count, 0);
+        assert_eq!(first.after(&fault, there(0), now + 1), first);
+        assert_eq!(first.after(&Over::IDLE, there(0), now + 1), first);
+    }
+
+    /// What is held against it no more is still known to have been: whatever
+    /// was there by then is one fault, as before.
+    #[test]
+    fn what_was_forgiven_is_counted_from_there() {
+        let (fault, now) = (Over::exited(Some(1)), 1_000_000_000);
+        let there = Opened { at: now, after: 3 };
+        let mut faults = Faults {
+            count: 3,
+            last_at: now,
+            ever: 3,
+        };
+        faults = faults.forgiven();
+        assert_eq!((faults.count, faults.ever), (0, 3));
+        assert_eq!(faults.held_back_ms(now), None);
+        for _ in 0..3 {
+            faults = faults.after(&fault, there, now);
+        }
+        assert_eq!((faults.count, faults.ever), (1, 4));
     }
 
     /// Set back by a day, the clock neither holds a program back for that day
@@ -490,14 +543,15 @@ mod tests {
         let faults = Faults {
             count: 6,
             last_at: now,
+            ever: 6,
         };
         let back = now - 24 * 60 * MINUTE_MS;
         assert_eq!(faults.held_back_ms(now), Some(15 * MINUTE_MS));
         assert_eq!(faults.held_back_ms(back), None);
-        let again = faults.after(&fault, back, back + 1);
+        let since = Opened { at: back, after: 6 };
+        let again = faults.after(&fault, since, back + 1);
         assert_eq!((again.count, again.last_at), (7, back + 1));
         assert_eq!(again.held_back_ms(back + 1), Some(15 * MINUTE_MS));
-        assert_eq!(faults.after(&fault, now, back + 1).last_at, back + 1);
     }
 
     #[test]
@@ -506,8 +560,15 @@ mod tests {
         let faults = Faults {
             count: 4,
             last_at: now,
+            ever: 4,
         };
-        let count = |over: &Over, opened: u64, at: u64| faults.after(over, opened, at).count;
+        let count = |over: &Over, opened: u64, at: u64| {
+            let opened = Opened {
+                at: opened,
+                after: 4,
+            };
+            faults.after(over, opened, at).count
+        };
         let well = now + WELL_MS;
         assert_eq!(count(&fault, now, well), 1);
         assert_eq!(count(&fault, now + 1, well), 5);

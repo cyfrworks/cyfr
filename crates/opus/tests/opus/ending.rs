@@ -11,14 +11,15 @@
 //! came to its own end are the places there are to end the others at.
 
 use std::fs::{self, File, Permissions};
-use std::ops::Deref;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use arca::testkit::{self, Point};
+
+use crate::support::Folder;
 
 /// What the process is told by its environment: the home's folder, and the
 /// place among `Point::ALL` with how often it goes past, unless it comes to
@@ -29,33 +30,6 @@ const ENDS: &str = "CYFR_TEST_ENDS_AT";
 const PATIENCE: Duration = Duration::from_secs(20);
 /// How many are ended at once. Each waits for the disk more than it works.
 const AT_ONCE: usize = 8;
-
-/// A home's folder, which goes with the test however it ends.
-pub struct Folder(PathBuf);
-
-impl Folder {
-    pub fn new() -> Self {
-        static MADE: AtomicU64 = AtomicU64::new(0);
-        let nth = MADE.fetch_add(1, Ordering::Relaxed);
-        let name = format!("opus-home-{}-{nth}", std::process::id());
-        Self(std::env::temp_dir().join(name))
-    }
-}
-
-impl Deref for Folder {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        // One that nothing was opened in is not there.
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// What a home's folder holds, for as many homes as are made of it.
 pub struct Kept {

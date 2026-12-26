@@ -16,7 +16,7 @@ use opus::{BrainBlock, BrainPost, BrainSaid, BrainSession, BrainStart, SESSION_E
 use prima::ThreadId;
 
 use super::*;
-use crate::ending::Folder;
+use crate::support::Folder;
 
 /// How often a test asks the service what it has. Each asking is a message
 /// that can overtake one of the home's own.

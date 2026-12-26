@@ -16,7 +16,7 @@ use prima::{AthanorId, Generation, PersonId, RunId, StandingId};
 use sanctum::cards;
 
 use crate::core::program::Definition;
-use crate::core::session::{Faults, Over, Stands, State};
+use crate::core::session::{Faults, Opened, Over, Stands, State};
 use crate::locus::backends::message::Mode;
 use crate::ops::program::Way;
 use crate::rows::HomeRows;
@@ -122,6 +122,7 @@ impl Record for Program {
             faults: Faults {
                 count: natural(row, "faults")?,
                 last_at: natural(row, "faulted_at")?,
+                ever: natural(row, "fault_no")?,
             },
         })
     }
@@ -194,6 +195,7 @@ pub(crate) fn add_program(
         ("shown", text(&program.shown)),
         ("faults", stored(program.faults.count)),
         ("faulted_at", stored(program.faults.last_at)),
+        ("fault_no", stored(program.faults.ever)),
         ("call_key", text(key)),
     ];
     rows.run(ADD_PROGRAM, row).map(drop)
@@ -234,7 +236,7 @@ pub(crate) struct Session {
     pub(crate) epoch: u64,
     pub(crate) state: State,
     pub(crate) reason: Option<Over>,
-    pub(crate) opened_at: u64,
+    pub(crate) opened: Opened,
 }
 
 impl Record for Session {
@@ -247,7 +249,10 @@ impl Record for Session {
             epoch: natural(row, "epoch")?,
             state: State::from_name(row.text("state")?).ok_or(CORRUPT)?,
             reason: optional(row, "reason")?.map(Over::written),
-            opened_at: natural(row, "opened_at")?,
+            opened: Opened {
+                at: natural(row, "opened_at")?,
+                after: natural(row, "fault_no")?,
+            },
         })
     }
 }
@@ -277,7 +282,8 @@ pub(crate) fn session_by_key(
     rows.one(SESSION_BY_KEY, [("call_key", Value::Text(key))])
 }
 
-/// The sessions of a program, the last one opened first.
+/// The sessions of a program: those that go on, the last one opened first,
+/// and then the others, the last one that ended first.
 pub(crate) fn sessions_of(
     rows: &impl ScopedRead,
     server: &str,
@@ -339,6 +345,8 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("reason", Value::Null),
         ("call_key", text(&new.call_key)),
         ("opened_at", stored(rows.now().0)),
+        ("fault_no", stored(new.program.faults.ever)),
+        ("ended_no", Value::Null),
     ];
     ScopedTx::run(rows, ADD_SESSION, row)?;
     let attached = [
@@ -459,6 +467,7 @@ pub(crate) fn has_faults(
     let now = [
         ("faults", stored(faults.count)),
         ("faulted_at", stored(faults.last_at)),
+        ("fault_no", stored(faults.ever)),
         ("server_id", Value::Text(server)),
     ];
     rows.run(FAULTS_OF, now).map(drop)

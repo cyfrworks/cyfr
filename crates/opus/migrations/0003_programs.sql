@@ -17,9 +17,11 @@ CREATE TABLE opus_programs (
     folder_id  TEXT,
     -- The revision of each credential that its version was shown, as JSON.
     shown      TEXT,
-    -- How often in a row it ended by its own fault, and when it did last.
+    -- How often in a row it ended by its own fault, when it did last, and how
+    -- often it ever did.
     faults     INTEGER NOT NULL,
     faulted_at INTEGER NOT NULL,
+    fault_no   INTEGER NOT NULL,
     call_key   TEXT,
     PRIMARY KEY (athanor_id, name),
     UNIQUE (athanor_id, server_id)
@@ -30,7 +32,8 @@ CREATE UNIQUE INDEX opus_programs_called ON opus_programs (athanor_id, call_key)
 -- A session of a program, by the way it is used. `generation` is of whoever
 -- holds it: one that was taken over is the last holder's no more. `epoch` is
 -- its program's as it opened: one that the program has moved past is not its
--- own any more.
+-- own any more. `fault_no` is its program's as it opened, too. `ended_no`
+-- numbers those that ended in the order they did, whatever the clock says.
 CREATE TABLE opus_sessions (
     athanor_id  TEXT    NOT NULL,
     session_id  TEXT    NOT NULL,
@@ -43,6 +46,8 @@ CREATE TABLE opus_sessions (
     reason      TEXT,
     call_key    TEXT,
     opened_at   INTEGER NOT NULL,
+    fault_no    INTEGER NOT NULL,
+    ended_no    INTEGER,
     PRIMARY KEY (athanor_id, session_id)
 ) STRICT;
 

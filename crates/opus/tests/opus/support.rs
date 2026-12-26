@@ -8,7 +8,9 @@
 
 use std::collections::VecDeque;
 use std::net::IpAddr;
-use std::path::Path;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use arca::testkit::opening_in;
@@ -39,8 +41,33 @@ pub fn nonce() -> [u8; 12] {
     std::array::from_fn(|_| getrandom::u32().unwrap().to_le_bytes()[0])
 }
 
-/// Which of a test's folders it is: no two have one name.
-static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// A folder of a home's or of an entry's, which goes with the test however it
+/// ends.
+pub struct Folder(PathBuf);
+
+impl Folder {
+    pub fn new() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let nth = MADE.fetch_add(1, Ordering::Relaxed);
+        let name = format!("opus-home-{}-{nth}", std::process::id());
+        Self(std::env::temp_dir().join(name))
+    }
+}
+
+impl Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // One that nothing was opened in is not there.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// The release's seed folder.
 pub fn seed() -> std::path::PathBuf {
@@ -507,9 +534,7 @@ impl Home {
 
     /// The same at the version named.
     pub async fn holds_version(&self, name: &str, number: &str, declares: serde_json::Value) {
-        let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root = format!("cyfr-opus-{}-{made}-{name}", std::process::id());
-        let root = std::env::temp_dir().join(root);
+        let root = Folder::new();
         let version = root.join("entries/local/r").join(name).join(number);
         std::fs::create_dir_all(&version).unwrap();
         let mut manifest = json!({ "name": name, "publisher": "local", "version": number });
@@ -523,7 +548,6 @@ impl Home {
         std::fs::write(version.join("wit/world.wit"), wit).unwrap();
         let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
         let shipped = [Shipped::read(&root, &entry).unwrap()];
-        std::fs::remove_dir_all(&root).unwrap();
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
     }

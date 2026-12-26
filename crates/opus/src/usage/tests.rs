@@ -4,7 +4,6 @@
 //! What a home keeps of its Locus's counters, where a test stands between the
 //! two halves of a poll or looks at rows nobody is told of.
 
-use std::os::unix::fs::DirBuilderExt;
 use std::sync::Arc;
 
 use arca::testkit::{Clock, athanor, clock, delivered, opening_in, opening_with_domains};
@@ -19,6 +18,7 @@ use crate::core::usage::Counter;
 use crate::purge;
 use crate::testkit::Scripted;
 use crate::testkit::locus::pool::uses;
+use crate::triggers::tests::Folder;
 
 const DOMAINS: [arca::DomainSpec; 3] = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
 const RUNTIME: Role = Role::Runtime;
@@ -382,14 +382,11 @@ async fn however_much_was_counted_goes_with_its_day() {
 /// have it, and never by another's of the same id.
 #[tokio::test]
 async fn a_program_s_name_is_read_from_its_person_s_own_row() {
-    let folder = std::env::temp_dir().join(format!("cyfr-opus-usage-{}", std::process::id()));
-    // A home is in no folder anyone else reads.
-    let private = std::fs::DirBuilder::new().mode(0o700).create(&folder);
-    private.unwrap();
+    let folder = Folder::new();
     let clock = clock();
     let day = day_at(clock.now().0);
     let [me, other, _] = athanors();
-    let home = opening_in(&folder, None, &DOMAINS, &clock).unwrap();
+    let home = opening_in(&folder.0, None, &DOMAINS, &clock).unwrap();
     for (of, subject, amount) in [
         (me, "mcp_1", 7),
         (me, "mcp_2", 5),
@@ -405,9 +402,10 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
     for (of, name, server) in [(me, "claude", "mcp_1"), (other, "theirs", "mcp_2")] {
         let row = format!(
             "INSERT INTO opus_programs (athanor_id, name, server_id, way, definition, revision, epoch, \
-             faults, faulted_at) VALUES ('{of}', '{name}', '{server}', 'mcp', '{{}}', 1, 1, 0, 0)"
+             faults, faulted_at, fault_no) \
+             VALUES ('{of}', '{name}', '{server}', 'mcp', '{{}}', 1, 1, 0, 0, 0)"
         );
-        arca::testkit::by_hand(&folder, &row);
+        arca::testkit::by_hand(&folder.0, &row);
     }
     let read = home.store.read(move |tx| {
         let told = |of| {
@@ -423,5 +421,4 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
     assert_eq!(mine, [(None, 9), named("claude", 7)]);
     assert_eq!(theirs, [(None, 2), named("theirs", 1)]);
     drop(home);
-    std::fs::remove_dir_all(&folder).unwrap();
 }

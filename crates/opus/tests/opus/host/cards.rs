@@ -17,7 +17,7 @@ use sanctum::testing::sits;
 
 use super::secrets::Shown;
 use super::*;
-use crate::ending::Folder;
+use crate::support::Folder;
 use crate::teller::SECRET;
 
 /// Every file of the home in `folder` that has `text` anywhere in it.

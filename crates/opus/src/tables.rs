@@ -472,15 +472,15 @@ arca::statements! { OpusTables;
     // --- Programs ---
 
     PROGRAM = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
-        p.shown, p.faults, p.faulted_at FROM own_opus_programs p WHERE p.name = :name";
+        p.shown, p.faults, p.faulted_at, p.fault_no FROM own_opus_programs p WHERE p.name = :name";
     PROGRAM_OF = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
-        p.shown, p.faults, p.faulted_at FROM own_opus_programs p WHERE p.server_id = :server_id";
+        p.shown, p.faults, p.faulted_at, p.fault_no FROM own_opus_programs p WHERE p.server_id = :server_id";
     PROGRAMS = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
-        p.shown, p.faults, p.faulted_at FROM own_opus_programs p ORDER BY p.name";
+        p.shown, p.faults, p.faulted_at, p.fault_no FROM own_opus_programs p ORDER BY p.name";
     PROGRAM_BY_KEY = query "SELECT p.name, p.server_id, p.way, p.definition, p.revision, p.epoch, p.folder_id,
-        p.shown, p.faults, p.faulted_at FROM own_opus_programs p WHERE p.call_key = :call_key";
+        p.shown, p.faults, p.faulted_at, p.fault_no FROM own_opus_programs p WHERE p.call_key = :call_key";
     ADD_PROGRAM = insert opus_programs (name, server_id, way, definition, revision, epoch, folder_id, shown, faults,
-        faulted_at, call_key);
+        faulted_at, fault_no, call_key);
     // From the revision its person changed it from, and from no other. What
     // it did as it was before is held against it no more.
     SET_PROGRAM = update opus_programs set "definition = :definition, revision = revision + 1, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
@@ -490,31 +490,34 @@ arca::statements! { OpusTables;
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"
         where "server_id = :server_id AND epoch = :epoch";
     SHOWN_VERSION = update opus_programs set "shown = :shown" where "server_id = :server_id";
-    FAULTS_OF = update opus_programs set "faults = :faults, faulted_at = :faulted_at" where "server_id = :server_id";
+    FAULTS_OF = update opus_programs set "faults = :faults, faulted_at = :faulted_at, fault_no = :fault_no" where "server_id = :server_id";
     OPEN_OF_VERSION = query "SELECT s.session_id FROM own_opus_sessions s
         WHERE s.server_id = :server_id AND s.epoch = :epoch AND s.state <> 'ended' ORDER BY s.session_id";
 
     // A session as its athanor's rows have it, or as the home's own list
     // does where they do not say yet how it ended.
-    SESSION = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at,
+    SESSION = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
         WHERE s.session_id = :session_id";
-    SESSION_BY_KEY = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at,
+    SESSION_BY_KEY = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
         WHERE s.call_key = :call_key";
-    // Those of one program, the last one opened first.
-    SESSIONS_OF = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at,
+    // Those of one program: the ones that go on, the last one opened first,
+    // and then the others, the last one that ended first.
+    SESSIONS_OF = query "SELECT s.session_id, s.server_id, s.way, s.generation, s.epoch, s.opened_at, s.fault_no,
         CASE WHEN a.ended IS NULL THEN s.state ELSE 'ended' END AS state, coalesce(s.reason, a.ended) AS reason
         FROM own_opus_sessions s LEFT JOIN opus_attached a ON a.session_id = s.session_id
-        WHERE s.server_id = :server_id ORDER BY s.session_id DESC";
+        WHERE s.server_id = :server_id
+        ORDER BY s.ended_no IS NOT NULL, s.ended_no DESC, s.session_id DESC";
     ADD_SESSION = insert opus_sessions (session_id, server_id, way, generation, epoch, folder_id, state,
-        reason, call_key, opened_at);
+        reason, call_key, opened_at, fault_no, ended_no);
     RUNS_SESSION = update opus_sessions set "state = 'open'" where "session_id = :session_id AND state = 'opening'";
     TAKE_SESSION = update opus_sessions set "generation = :generation" where "session_id = :session_id";
     // The first end stands.
-    END_SESSION = update opus_sessions set "state = 'ended', reason = :reason"
+    END_SESSION = update opus_sessions set "state = 'ended', reason = :reason,
+        ended_no = 1 + (SELECT coalesce(max(o.ended_no), 0) FROM own_opus_sessions o)"
         where "session_id = :session_id AND state <> 'ended'";
     DROP_SESSION = delete opus_sessions where "session_id = :session_id AND state = 'ended'";
     // Whether a session of this athanor is open and held at this generation.
@@ -581,6 +584,7 @@ mod tests {
     use super::OpusTables;
     use crate::purge::Purge;
     use crate::runs::Settled;
+    use crate::triggers::tests::Folder;
     use crate::usage::Counted;
 
     /// What there is more of with every run there ever was, with every
@@ -683,9 +687,9 @@ mod tests {
     /// changes by itself.
     #[test]
     fn no_statement_reads_all_there_was() {
-        let folder = std::env::temp_dir().join(format!("opus-plans-{}", std::process::id()));
+        let folder = Folder::new();
         let domains = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
-        drop(opening_in(&folder, None, &domains, &clock()).unwrap());
+        drop(opening_in(&folder.0, None, &domains, &clock()).unwrap());
         let (mut looked, mut all) = (0, Vec::new());
         for statement in OpusTables::ALL {
             let Some((sql, mut changes)) = for_one(&statement.shape) else {
@@ -695,7 +699,7 @@ mod tests {
                 continue;
             }
             looked += 1;
-            let steps = read_by_hand(&folder, &format!("EXPLAIN QUERY PLAN {sql}"));
+            let steps = read_by_hand(&folder.0, &format!("EXPLAIN QUERY PLAN {sql}"));
             for step in steps {
                 let (_, step) = step.into_iter().find(|(name, _)| name == "detail").unwrap();
                 let of = step.split(' ').nth(1).unwrap_or_default();
@@ -719,7 +723,6 @@ mod tests {
                 }
             }
         }
-        std::fs::remove_dir_all(&folder).unwrap();
         assert!(looked >= 30, "{looked}");
         assert_eq!(all, Vec::<String>::new());
     }
