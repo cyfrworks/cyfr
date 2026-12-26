@@ -5,10 +5,9 @@
 //! they allowed, as often as they allowed it, where they allowed it, and to
 //! the files that they were asked about.
 
-use prima::ScopeId;
 use sanctum::Caller;
 use sanctum::ops::system::Verdict;
-use sanctum::testing::{athanor_of, by_device};
+use sanctum::testing::by_device;
 use serde_json::{Value, json};
 
 use crate::files::home::{Home, live_home};
@@ -79,10 +78,7 @@ fn facts(facts: &[(&str, &str)]) -> Vec<(String, String)> {
 #[tokio::test]
 async fn a_turn_writes_what_its_person_allowed_and_once() {
     let (home, turn) = turn().await;
-    let (at, own) = (
-        "data/notes/a.txt",
-        ScopeId::Athanor(athanor_of(home.sender)),
-    );
+    let at = "data/notes/a.txt";
     let one = writes(at, "one");
     let card = home.is_asked(&turn, "file.write", one.clone()).await;
     let shown = facts(&[
@@ -99,7 +95,8 @@ async fn a_turn_writes_what_its_person_allowed_and_once() {
     for _ in 0..2 {
         assert_eq!(home.is_asked(&turn, "file.write", one.clone()).await, card);
         assert_eq!(home.paths().await, Vec::<String>::new());
-        assert!(!home.copied(own, b"one").await);
+        let stored = home.opus.sanctum.store().collect().await;
+        assert_eq!(stored, Ok(0), "nothing was staged");
         assert_eq!(home.charged(home.sender).await, 0);
     }
     home.says(card, Verdict::AllowOnce).await.unwrap();
@@ -554,19 +551,28 @@ async fn a_write_is_decided_again_as_it_is_made() {
     }
 }
 
-/// Nor is anyone asked about a file whose place was taken meanwhile.
+/// Nor is anyone asked about a file whose place was taken meanwhile, or that
+/// is no longer what the turn has seen.
 #[tokio::test]
-async fn nobody_is_asked_about_a_place_that_was_taken_while_it_was_looked_at() {
+async fn nobody_is_asked_about_what_became_impossible_while_it_was_looked_at() {
     let (home, turn) = turn().await;
-    let slow = home.rooms.holds_next();
-    let meanwhile = async {
-        slow.came.await.unwrap();
-        home.puts(home.sender, "data/in/a.txt", b"first").await;
-        slow.go.send(()).unwrap();
+    home.puts(home.sender, "data/b.txt", b"first").await;
+    let meanwhile = async |args: Value, at: &str| {
+        let slow = home.rooms.holds_next();
+        let changes = async {
+            slow.came.await.unwrap();
+            home.puts(home.sender, at, b"later").await;
+            slow.go.send(()).unwrap();
+        };
+        tokio::join!(home.does(&turn, "file.write", args), changes).0
     };
-    let write = home.is_refused(&turn, "file.write", writes("data/in", "a folder's"));
-    let (refused, ()) = tokio::join!(write, meanwhile);
-    assert_eq!(refused, "file_path_taken");
+    let taken = meanwhile(writes("data/in", "a folder's"), "data/in/a.txt").await;
+    let taken = taken.unwrap_err();
+    assert_eq!(taken.refusal().reason.as_str(), "file_path_taken");
+    let mut seen = writes("data/b.txt", "from the turn");
+    seen["seen"] = 1.into();
+    let changed = meanwhile(seen, "data/b.txt").await.unwrap();
+    assert_eq!(changed["changed"]["revision"], 3);
     assert!(home.cards().await.is_empty());
 }
 
