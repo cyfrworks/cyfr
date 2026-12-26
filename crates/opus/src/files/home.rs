@@ -48,6 +48,8 @@ pub(super) struct Rooms(Arc<Mutex<Asked>>);
 #[derive(Default)]
 struct Asked {
     most: BTreeMap<AthanorId, u64>,
+    /// How often anybody was asked.
+    times: u32,
     unanswered: bool,
     waits: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
 }
@@ -61,6 +63,11 @@ pub(super) struct Waits {
 impl Rooms {
     pub(super) fn at(&self, person: PersonId, most: u64) {
         self.0.lock().unwrap().most.insert(athanor_of(person), most);
+    }
+
+    /// How often something was charged, or found no room.
+    pub(super) fn asked(&self) -> u32 {
+        self.0.lock().unwrap().times
     }
 
     /// Nobody can say how much there is room for, or somebody can again.
@@ -86,6 +93,7 @@ impl Quota for Rooms {
     fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
         let (most, unanswered, waits) = {
             let mut asked = self.0.lock().unwrap();
+            asked.times += 1;
             let most = asked.most.get(&payer).copied();
             (most, asked.unanswered, asked.waits.pop_front())
         };
@@ -289,12 +297,18 @@ impl Home {
         found
     }
 
-    /// How many bytes `who` is charged for, which is as much as they lack of
-    /// what someone without anything may store. What was copied and never
-    /// kept is theirs to pay for until the home has collected it.
+    /// How many bytes `who` is charged for once the home has collected what
+    /// was copied and never kept.
     pub(super) async fn used(&self, who: PersonId) -> u64 {
-        const ALL: u64 = 1 << 16;
         self.opus.sanctum.store().collect().await.unwrap();
+        self.charged(who).await
+    }
+
+    /// How many bytes `who` is charged for now, which is as much as they lack
+    /// of what someone without anything may store. What was copied and never
+    /// kept is theirs to pay for until it is collected.
+    pub(super) async fn charged(&self, who: PersonId) -> u64 {
+        const ALL: u64 = 1 << 16;
         let rooms = Rooms::default();
         rooms.at(who, ALL);
         let blobs = self.opus.sanctum.store().blobs(Arc::new(rooms));

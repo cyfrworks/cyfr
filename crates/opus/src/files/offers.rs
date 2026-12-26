@@ -4,6 +4,11 @@
 //! What is offered in a shared thread: copies made as they are offered, at
 //! the cost of whoever offers them, to one person who sits there too.
 //!
+//! Where a turn offers, its person is asked before anything is copied, and
+//! only about what there is room for (`Files::offer`). It is decided once
+//! more by the transaction that makes the offer, of the very bytes that were
+//! copied (`cleared`).
+//!
 //! An offer is its two people's. Each reaches it by their own seat, and
 //! every statement asks for one of the two. It ends once, by one statement
 //! that lets its copies go whoever ends it (`ends`).
@@ -11,14 +16,15 @@
 use std::sync::Arc;
 
 use arca::{
-    BlobRef, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Reaction, Record, Row, ScopedRead,
-    ScopedTx, SeatCheck, SharedTx, StoreError, Tx, Value, WriteTx,
+    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Reaction, Record,
+    Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::flow::Widening;
 use prima::json::object;
 use prima::{
-    CardId, Class, OfferId, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, SharedThreadId,
+    AthanorId, CardId, Class, OfferId, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet,
+    SharedThreadId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{
@@ -28,7 +34,8 @@ use sanctum::{
 use super::sweep::{self, Kind};
 use super::tree::{self, NO_FILE, Staged};
 use super::{
-    CORRUPT, Files, OFFER_CHANGED, PATH_INVALID, Transfers, has_read, id, natural, own, stored,
+    CORRUPT, Files, KEEPS_CHANGING, OFFER_CHANGED, PATH_INVALID, TRIES, Transfers, athanor,
+    has_read, id, natural, own, stored,
 };
 use crate::core::asking;
 use crate::core::files::{FilePath, OfferState};
@@ -86,6 +93,18 @@ pub(crate) struct Offered {
     pub(crate) drew_on: ScopeSet,
 }
 
+impl Offered {
+    /// Its bytes in `scope`: the file's in its sender's athanor, and those of
+    /// the copy that waits in the thread.
+    pub(super) fn blob(&self, scope: ScopeId) -> BlobRef {
+        BlobRef {
+            scope,
+            digest: self.digest,
+            size: self.size,
+        }
+    }
+}
+
 /// Everything that `files` drew on.
 fn drawn<'f>(files: impl IntoIterator<Item = &'f Offered>) -> ScopeSet {
     let mut drew_on = ScopeSet::new();
@@ -127,6 +146,25 @@ impl Record for Offer {
     }
 }
 
+/// Copies each of `files` from one scope into another, for a transaction to
+/// publish. All of them are on one `charge`. One that is not there any more
+/// is refused as `NotFound`.
+pub(super) async fn copies(
+    blobs: &Blobs,
+    files: &[Offered],
+    (from, to): (ScopeId, ScopeId),
+    charge: &mut Charge,
+) -> Result<Vec<Staged>, Refusal> {
+    let mut copies = Vec::with_capacity(files.len());
+    for file in files {
+        let bytes = blobs.read(&file.blob(from)).await?;
+        let charge = charge.part(file.size)?;
+        let blob = blobs.stage(to, &charge, bytes).await?;
+        copies.push(Staged { blob, charge });
+    }
+    Ok(copies)
+}
+
 /// The offers whose files `rows` are, each file's row beside the others of
 /// its offer.
 fn whole(rows: Vec<Offer>) -> Vec<Offer> {
@@ -147,15 +185,6 @@ impl Offer {
     pub(super) fn stands(&self, now: u64, sitting: &[PersonId]) -> OfferState {
         let both = sitting.contains(&self.sender) && sitting.contains(&self.recipient);
         self.state.stands(now >= self.expires_at || !both)
-    }
-
-    /// The copy of `file` that waits in `thread`.
-    pub(super) fn snapshot(thread: SharedThreadId, file: &Offered) -> BlobRef {
-        BlobRef {
-            scope: ScopeId::Shared(thread),
-            digest: file.digest,
-            size: file.size,
-        }
     }
 }
 
@@ -246,18 +275,26 @@ fn shown(to: PersonId, files: &[Offered]) -> Vec<Fact> {
     std::iter::once(to).chain(files).collect()
 }
 
-/// Whether what a turn offers may be said to everyone who sits in the
-/// thread, decided in the transaction that offers it. `drew_on` is its
-/// person's `own` athanor, whose files these are, and what these files drew
-/// on. Where that is wider than who sits there, it is offered to nobody yet,
-/// and this is the card its person is asked on.
+/// The card its person is asked on before `files` are offered as `call` says,
+/// or none where they may be: nobody is asked about what a person offers
+/// themselves, and what a turn does is said to everyone who sits in the
+/// thread. That draws on its person's athanor, whose files these are, and on
+/// what the files drew on, and is decided of exactly these bytes. A yes to
+/// one use is used up by the transaction that finds it, if that commits.
 fn cleared<'x>(
     (sanctum, tx): (&Sanctum, &WriteTx<'x>),
     rows: &SharedTx<'_, 'x>,
-    (call, execution): (&Admitted<FileOffer>, Execution),
-    (own, drew_on): (ScopeId, ScopeSet),
+    call: &Admitted<FileOffer>,
     files: &[Offered],
 ) -> Result<Option<CardId>, Refusal> {
+    let own = tx.athanor(&call.enter(tx)?).scope();
+    // What comes of it is between the two, wherever it is asked.
+    let mut drew_on = drawn(files);
+    drew_on.insert(own);
+    has_read(call, &drew_on);
+    let Some(execution) = call.execution() else {
+        return Ok(None);
+    };
     let args = call.args();
     let (Execution::Run { attempt: fence, .. } | Execution::Turn { fence, .. }) = execution;
     let said = Said {
@@ -331,24 +368,50 @@ pub(super) fn sitting<'x>(
     sanctum.shared_threads().people(tx, seat)
 }
 
-/// Fails unless whoever has `seat` may offer something to `to` there.
-fn reaches<'x>(
+/// The seat of whoever offers something as `call` says, while the one they
+/// offer it to sits there too.
+fn beside<'x>(
     sanctum: &Sanctum,
     tx: &impl Tx<'x>,
-    seat: &SeatCheck<'x>,
-    to: PersonId,
-) -> Result<(), Refusal> {
+    call: &Admitted<FileOffer>,
+) -> Result<SeatCheck<'x>, Refusal> {
+    let (seat, to) = (call.seat(tx, call.args().thread)?, call.args().to);
     if to == seat.person() {
         return Err(TO_YOURSELF);
     }
-    let there = sitting(sanctum, tx, seat)?;
-    there.contains(&to).then_some(()).ok_or(NOT_THERE)
+    let there = sitting(sanctum, tx, &seat)?;
+    there.contains(&to).then_some(seat).ok_or(NOT_THERE)
+}
+
+/// Why nothing is kept of having looked whether somebody is to be asked.
+enum Unasked {
+    /// Nobody is. What they allowed once is for the offer to use up, and for
+    /// nothing that comes to none.
+    Goes,
+    Failed(Refusal),
+}
+
+impl From<StoreError> for Unasked {
+    fn from(why: StoreError) -> Self {
+        Self::Failed(why.into())
+    }
+}
+
+impl From<Refusal> for Unasked {
+    fn from(why: Refusal) -> Self {
+        Self::Failed(why)
+    }
 }
 
 impl Files<'_> {
     /// Offers a copy of each file the call names, as it is now, to one
     /// person who sits in its thread. What becomes of the files after it
     /// changes nothing of the offer.
+    ///
+    /// One charge is for every copy, and is made before anyone is asked:
+    /// nobody is asked about what there is no room for, and a yes is not
+    /// used up by it. It is given back where somebody is asked, and what they
+    /// allow is charged and copied then.
     pub(crate) async fn offer(&self, call: Admitted<FileOffer>) -> Result<Offering, Refusal> {
         let paths = call.args().files.iter().map(|path| FilePath::parse(path));
         let paths: Option<Vec<_>> = paths.collect();
@@ -359,50 +422,91 @@ impl Files<'_> {
         if names.len() != paths.len() {
             return Err(NAMED_ALIKE);
         }
-        let (call, sanctum) = (Arc::new(call), self.opus.sanctum.clone());
-        let thread = call.args().thread;
-        let mut copies = Vec::with_capacity(paths.len());
-        for path in &paths {
-            let (at, sanctum, named) = (call.clone(), sanctum.clone(), path.clone());
-            let read = self.read_as(move |tx| {
-                reaches(&sanctum, tx, &at.seat(tx, thread)?, at.args().to)?;
-                let rows = tx.athanor(&at.enter(tx)?);
-                tree::find(&rows, &named)?.ok_or(NO_FILE)
-            });
-            let (held, bytes) = read.await?;
-            let blob = held.blob;
-            let ScopeId::Athanor(sender) = blob.scope else {
-                return Err(CORRUPT.into());
-            };
-            // It is charged before it is copied, and what was copied is let
-            // go of with its charge where the next has no room.
-            let charge = self.opus.blobs.charge(sender, blob.size).await?;
-            let scope = ScopeId::Shared(thread);
-            let copy = self.opus.blobs.stage(scope, &charge, bytes).await?;
-            let file = Offered {
-                name: path.name().to_owned(),
-                size: blob.size,
-                digest: blob.digest,
-                drew_on: held.drew_on,
-            };
-            copies.push((file, Staged { blob: copy, charge }));
+        let (call, paths) = (Arc::new(call), Arc::new(paths));
+        for _ in 0..TRIES {
+            let (own, files) = self.looked_at(&call, &paths).await?;
+            let size = files.iter().map(|file| file.size).sum();
+            let mut charge = self.opus.blobs.charge(own, size).await?;
+            let files = Arc::new(files);
+            if let Some(card) = self.asks(&call, &files).await? {
+                return Ok(Offering::Asked(card));
+            }
+            let into = (ScopeId::Athanor(own), ScopeId::Shared(call.args().thread));
+            match copies(&self.opus.blobs, &files, into, &mut charge).await {
+                // It was written again since, and is another file.
+                Err(why) if why.class == Class::NotFound => {}
+                copies => return self.makes(&call, files, copies?).await,
+            }
         }
+        Err(KEEPS_CHANGING)
+    }
+
+    /// The files at `paths` as they are, in the athanor of whoever offers
+    /// them.
+    async fn looked_at(
+        &self,
+        call: &Arc<Admitted<FileOffer>>,
+        paths: &Arc<Vec<FilePath>>,
+    ) -> Result<(AthanorId, Vec<Offered>), Refusal> {
+        let (call, paths) = (call.clone(), paths.clone());
+        let sanctum = self.opus.sanctum.clone();
+        let looked = self.opus.sanctum.store().read(move |tx| {
+            drop(beside(&sanctum, tx, &call)?);
+            let rows = tx.athanor(&call.enter(tx)?);
+            let files = paths.iter().map(|path| {
+                let held = tree::find(&rows, path)?.ok_or(NO_FILE)?;
+                Ok(Offered {
+                    name: path.name().to_owned(),
+                    size: held.size,
+                    digest: held.blob.digest,
+                    drew_on: held.drew_on,
+                })
+            });
+            let files: Result<_, Refusal> = files.collect();
+            Ok((athanor(&rows)?, files?))
+        });
+        looked.await
+    }
+
+    /// The card that is raised before `files` are offered, or none where they
+    /// may be. Only a card is kept of having looked.
+    async fn asks(
+        &self,
+        call: &Arc<Admitted<FileOffer>>,
+        files: &Arc<Vec<Offered>>,
+    ) -> Result<Option<CardId>, Refusal> {
+        if call.execution().is_none() {
+            return Ok(None);
+        }
+        let (call, files) = (call.clone(), files.clone());
+        let sanctum = self.opus.sanctum.clone();
+        let asked = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
+            let rows = tx.shared(&beside(&sanctum, tx, &call)?);
+            cleared((&sanctum, tx), &rows, &call, &files)?.ok_or(Unasked::Goes)
+        });
+        match asked.await {
+            Ok(card) => Ok(Some(card)),
+            Err(Unasked::Goes) => Ok(None),
+            Err(Unasked::Failed(why)) => Err(why),
+        }
+    }
+
+    /// Offers `files`, whose `copies` are these, in one commit. Who sits
+    /// there and what was allowed may be otherwise by now, so it is decided
+    /// here again, and somebody may be asked after all.
+    async fn makes(
+        &self,
+        call: &Arc<Admitted<FileOffer>>,
+        files: Arc<Vec<Offered>>,
+        copies: Vec<Staged>,
+    ) -> Result<Offering, Refusal> {
+        let (call, sanctum) = (call.clone(), self.opus.sanctum.clone());
         let made = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let args = call.args();
-            let seat = call.seat(tx, thread)?;
-            reaches(&sanctum, tx, &seat, args.to)?;
+            let seat = beside(&sanctum, tx, &call)?;
             let (theirs, rows) = (tx.athanor(&call.enter(tx)?), tx.shared(&seat));
-            let (files, copies): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
-            // What comes of it is between the two, wherever it is asked.
-            let mut drew_on = drawn(&files);
-            drew_on.insert(theirs.scope());
-            has_read(&call, &drew_on);
-            if let Some(execution) = call.execution() {
-                let (by, on) = ((&*call, execution), (theirs.scope(), drew_on));
-                let asked = cleared((&sanctum, tx), &rows, by, on, &files)?;
-                if let Some(card) = asked {
-                    return Ok(Offering::Asked(card));
-                }
+            if let Some(card) = cleared((&sanctum, tx), &rows, &call, &files)? {
+                return Ok(Offering::Asked(card));
             }
             let now = tx.now().0;
             let made = Made {

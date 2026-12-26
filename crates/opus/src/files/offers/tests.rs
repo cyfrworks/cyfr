@@ -24,6 +24,14 @@ impl Offering {
             Self::Asked(card) => panic!("{card} is asked"),
         }
     }
+
+    /// The card its person is asked on.
+    fn asked(self) -> CardId {
+        match self {
+            Self::Asked(card) => card,
+            Self::Made(made) => panic!("{made:?} was offered with nobody asked"),
+        }
+    }
 }
 
 impl Home {
@@ -60,6 +68,18 @@ impl Home {
         });
         let offers = read.await.unwrap().into_iter();
         offers.map(|offer| (offer.id, offer.state)).collect()
+    }
+
+    /// The sender says so to the card they were asked on.
+    async fn settles(&self, card: CardId, verdict: Verdict) {
+        let settles = SystemSettleArgs {
+            card,
+            revision: 0,
+            verdict,
+            signed: None,
+        };
+        let call = self.call::<SystemSettle>(self.sender, &settles).await;
+        self.opus.sanctum.cards().settle(call).await.unwrap();
     }
 
     /// How `who` is told that the last offer they see stands.
@@ -223,27 +243,14 @@ async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
         let call = home.offering(&caller, &["a.txt"]).await;
         home.files().offer(call).await
     };
-    let asked = |came: Result<Offering, Refusal>| match came.unwrap() {
-        Offering::Asked(card) => card,
-        Offering::Made(made) => panic!("{made:?} was offered with nobody asked"),
-    };
+    let asked = |came: Result<Offering, Refusal>| came.unwrap().asked();
     let card = asked(offer().await);
     assert_eq!(asked(offer().await), card, "it is the same question");
     assert!(home.kept(home.recipient).await.is_empty());
     assert_eq!(home.used(home.sender).await, 10);
 
     // Its person is asked about exactly this, and says yes.
-    let settles = async |card, verdict| {
-        let settles = SystemSettleArgs {
-            card,
-            revision: 0,
-            verdict,
-            signed: None,
-        };
-        let call = home.call::<SystemSettle>(home.sender, &settles).await;
-        home.opus.sanctum.cards().settle(call).await.unwrap();
-    };
-    settles(card, Verdict::AllowOnce).await;
+    home.settles(card, Verdict::AllowOnce).await;
 
     // Another file by the same name is not what was allowed, and what they
     // said no to is not asked about again.
@@ -251,7 +258,7 @@ async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
         .await;
     let other = asked(offer().await);
     assert_ne!(other, card);
-    settles(other, Verdict::Deny).await;
+    home.settles(other, Verdict::Deny).await;
     let denied = offer().await.unwrap_err();
     assert_eq!(denied.class, Class::Forbidden);
     home.puts(home.sender, "data/a.txt", TEN).await;
@@ -275,6 +282,127 @@ async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
     assert_eq!(home.kept(home.recipient).await.len(), 2);
 }
 
+/// Nothing is copied and nobody pays before its person has answered, however
+/// often it is offered meanwhile. What they allowed finds the room there was.
+#[tokio::test]
+async fn an_offer_that_waits_for_its_answer_costs_nothing_and_is_charged_once_it_is_made() {
+    let home = live_home().await;
+    let caller = home.turn(home.sender);
+    home.puts(home.sender, "data/a.txt", b"12345").await;
+    home.puts(home.sender, "data/b.txt", b"67890").await;
+    // There is room for what is there, and for a copy of each.
+    home.rooms.at(home.sender, 20);
+    let offer = async || {
+        let call = home.offering(&caller, &["a.txt", "b.txt"]).await;
+        home.files().offer(call).await
+    };
+    let card = offer().await.unwrap().asked();
+    for _ in 0..3 {
+        assert_eq!(home.charged(home.sender).await, 10);
+        assert_eq!(offer().await.unwrap().asked(), card);
+    }
+    home.settles(card, Verdict::AllowOnce).await;
+    let before = home.rooms.asked();
+    let made = offer().await.unwrap().made();
+    assert_eq!(home.rooms.asked(), before + 1, "both are charged at once");
+    assert_eq!(home.charged(home.sender).await, 20);
+    let kept = home.kept(home.recipient).await;
+    assert_eq!(kept, [(made.id, OfferState::Offered)]);
+}
+
+/// Nobody is asked about what could not be made. Where the room is gone once
+/// they said yes, that is what is said, and their yes is there still.
+#[tokio::test]
+async fn an_offer_without_room_asks_nobody_and_uses_no_yes_up() {
+    let home = live_home().await;
+    let caller = home.turn(home.sender);
+    home.puts(home.sender, "data/a.txt", TEN).await;
+    let offer = async |most: u64| {
+        home.rooms.at(home.sender, most);
+        let call = home.offering(&caller, &["a.txt"]).await;
+        home.files().offer(call).await
+    };
+    let full = |came: Result<Offering, Refusal>| {
+        let why = came.expect_err("there is no room for the copy");
+        assert_eq!(why.reason.as_str(), "storage_quota_reached");
+    };
+    full(offer(19).await);
+    let card = offer(20).await.unwrap().asked();
+    home.settles(card, Verdict::AllowOnce).await;
+    for _ in 0..2 {
+        full(offer(19).await);
+    }
+    offer(20).await.unwrap().made();
+    // It was for one offer.
+    assert_ne!(offer(30).await.unwrap().asked(), card);
+}
+
+/// A file that is written again between being looked at and being copied is
+/// another one: its person is asked about that, and what they allowed waits
+/// for what it was given for.
+#[tokio::test]
+async fn what_is_offered_is_what_was_allowed_and_not_what_became_of_it() {
+    let home = live_home().await;
+    let caller = home.turn(home.sender);
+    home.puts(home.sender, "data/a.txt", TEN).await;
+    let offer = async || {
+        let call = home.offering(&caller, &["a.txt"]).await;
+        home.files().offer(call).await.unwrap()
+    };
+    let card = offer().await.asked();
+    home.settles(card, Verdict::AllowOnce).await;
+    let slow = home.rooms.holds_next();
+    let changes = async {
+        slow.came.await.unwrap();
+        home.puts(home.sender, "data/a.txt", b"something else")
+            .await;
+        slow.go.send(()).unwrap();
+    };
+    let (came, ()) = tokio::join!(offer(), changes);
+    assert_ne!(came.asked(), card);
+    assert!(home.kept(home.recipient).await.is_empty());
+    assert_eq!(home.charged(home.sender).await, 14);
+    home.puts(home.sender, "data/a.txt", TEN).await;
+    offer().await.made();
+}
+
+/// It is decided by the transaction that makes the offer, whatever was so
+/// when its files were copied: another offer used the yes up, or somebody
+/// was given a seat.
+#[tokio::test]
+async fn an_offer_is_decided_again_as_it_is_made() {
+    for used_up in [true, false] {
+        let home = live_home().await;
+        let (caller, files) = (home.turn(home.sender), home.files());
+        home.puts(home.sender, "data/a.txt", TEN).await;
+        let offering = async || home.offering(&caller, &["a.txt"]).await;
+        let card = files.offer(offering().await).await.unwrap().asked();
+        home.settles(card, Verdict::AllowOnce).await;
+
+        let call = Arc::new(offering().await);
+        let paths = Arc::new(vec![FilePath::parse("data/a.txt").unwrap()]);
+        let (own, looked) = files.looked_at(&call, &paths).await.unwrap();
+        let looked = Arc::new(looked);
+        assert_eq!(files.asks(&call, &looked).await, Ok(None));
+        let mut charge = home.opus.blobs.charge(own, 10).await.unwrap();
+        let into = (ScopeId::Athanor(own), ScopeId::Shared(home.thread));
+        let copied = copies(&home.opus.blobs, &looked, into, &mut charge).await;
+        if used_up {
+            files.offer(offering().await).await.unwrap().made();
+        } else {
+            let two = [home.sender, home.recipient];
+            sanctum::testing::sits(&home.opus.sanctum, home.thread, &two).await;
+            let all = [home.sender, home.recipient, home.other];
+            sanctum::testing::sits(&home.opus.sanctum, home.thread, &all).await;
+        }
+        let made = files.makes(&call, looked, copied.unwrap()).await;
+        assert_ne!(made.unwrap().asked(), card);
+        let kept = home.kept(home.recipient).await;
+        assert_eq!(kept.len(), usize::from(used_up));
+        assert_eq!(home.used(home.sender).await, if used_up { 20 } else { 10 });
+    }
+}
+
 /// A yes for good is to what draws on the same. A file that a run wrote from
 /// another thread draws on more, and is asked about anew.
 #[tokio::test]
@@ -291,17 +419,8 @@ async fn a_yes_for_good_covers_no_file_that_was_written_from_elsewhere() {
         let call = home.offering(&caller, &[name]).await;
         home.files().offer(call).await.unwrap()
     };
-    let Offering::Asked(card) = offer("a.txt").await else {
-        panic!("its person is asked")
-    };
-    let settles = SystemSettleArgs {
-        card,
-        revision: 0,
-        verdict: Verdict::AllowAlways,
-        signed: None,
-    };
-    let call = home.call::<SystemSettle>(home.sender, &settles).await;
-    home.opus.sanctum.cards().settle(call).await.unwrap();
+    let card = offer("a.txt").await.asked();
+    home.settles(card, Verdict::AllowAlways).await;
     for name in ["a.txt", "b.txt"] {
         assert!(matches!(offer(name).await, Offering::Made(_)), "{name}");
     }
