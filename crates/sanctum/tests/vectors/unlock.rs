@@ -100,7 +100,7 @@ fn an_unlock_is_a_challenge_a_proof_and_a_ticket() {
     );
     let session = unlock.challenge().session().unwrap().clone();
     let now = 1_790_000_001_000;
-    let (ticket, answer) = Ticket::issue([7; TICKET_BYTES], session.clone(), now);
+    let (_, answer) = Ticket::issue([7; TICKET_BYTES], session.clone(), now);
     assert_eq!(names(&answer), prove["result"]);
     assert_eq!(exchange["units"].as_object().unwrap().len(), 2);
     assert_eq!(exchange["units"]["expires_at"], "unix_ms");
@@ -125,7 +125,6 @@ fn an_unlock_is_a_challenge_a_proof_and_a_ticket() {
     let none = object([("proof", Value::Null)]);
     assert_eq!(Unlock::read(&none).unwrap_err().name(), "invalid_field");
     assert_eq!(read_lock(&object([])).unwrap_err().name(), "missing_field");
-    drop(ticket);
 }
 
 #[test]

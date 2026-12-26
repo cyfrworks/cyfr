@@ -274,7 +274,7 @@ pub struct Standing {
 
 /// A stream the home lets a device follow.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Grant {
+pub struct StreamGrant {
     pub grant_id: Id,
     pub stream: StreamName,
     pub subject: Option<String>,
@@ -306,7 +306,7 @@ pub enum FromHome {
         id: Id,
         outcome: Result<Value, Members>,
     },
-    Grant(Box<Grant>),
+    Stream(Box<StreamGrant>),
     /// One fact of a granted stream.
     Event {
         grant_id: Id,
@@ -624,7 +624,7 @@ impl FromHome {
                 holds(fields, &own, &["subject"])?;
                 let stream = |value: &Value| StreamName::parse(value.as_text()?);
                 let projected = |value: &Value| line(value, MAX_PROJECTED_BYTES);
-                Self::Grant(Box::new(Grant {
+                Self::Stream(Box::new(StreamGrant {
                     grant_id: fields.need("grant_id", id)?,
                     stream: fields.need("stream", stream)?,
                     projection: fields.need("projection", |value| names(value, projected))?,
@@ -667,7 +667,7 @@ impl FromHome {
             Self::Standing(_) => "standing",
             Self::Certificate(_) => "certificate",
             Self::Answer { .. } => "answer",
-            Self::Grant(_) => "grant",
+            Self::Stream(_) => "grant",
             Self::Event { .. } => "event",
             Self::Revoke { .. } => "revoke",
         }
@@ -710,7 +710,7 @@ impl FromHome {
                 };
                 message(kind, [("id", text(id)), (name, value)])
             }
-            Self::Grant(grant) => {
+            Self::Stream(grant) => {
                 let mut members = message(
                     kind,
                     [
