@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ipnet::IpNet;
 use prima::locus::envelope::{self, AUTH_HEADER, MAX_BODY_BYTES};
 use prima::locus::worker::{
-    Callback, Dispatch, DispatchKind, Dispatched, Reported, Root, Start, kill_body,
+    Callback, Dispatch, DispatchKind, Dispatched, Refused, Reported, Root, Start, kill_body,
     read_dispatched, read_reported, status_body,
 };
 use prima::net::{self, Reach, Verdict};
@@ -100,6 +100,20 @@ const NO_ENTROPY: Refusal = Refusal::new(
     Reason::new("no_entropy"),
     "Something went wrong.",
 );
+
+/// What a worker service answers a kill of a run that no runner of its boot
+/// holds or held.
+const NOT_HELD: &str = "not_found";
+
+/// Whether a kill's answer says the service runs it no more: it ended the
+/// run, or holds none of the name. Any other answer leaves it owed.
+pub(crate) fn is_ended(answer: &Dispatched) -> bool {
+    match answer {
+        Dispatched::Done => true,
+        Dispatched::Refused(Refused::Named(why)) => why == NOT_HELD,
+        Dispatched::Refused(_) | Dispatched::Lost => false,
+    }
+}
 
 /// Unix milliseconds by the machine's clock, which both ends of a Locus
 /// wire hold a header's time to.
@@ -223,22 +237,36 @@ impl LocusClient {
         }
     }
 
-    /// Ends a run on the service, whatever its runner is doing.
+    /// Ends a run on the service, whatever its runner is doing. A home that
+    /// has started nothing since it opened was told no start of the service,
+    /// and asks for it: a run an earlier opening gave out is ended as one of
+    /// this opening is.
     pub(crate) async fn kill(&self, execution_id: &str) -> Dispatched {
-        let boot = {
+        let known = {
             let boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
             boot.clone()
         };
-        let Some(boot) = boot else {
-            return Dispatched::Lost;
+        let boot = match known {
+            Some(boot) => boot,
+            None => match self.boot().await {
+                Ok(boot) => boot,
+                Err(_) => return Dispatched::Lost,
+            },
         };
-        match self
+        let answer = match self
             .ask(Callback::Kill, &boot, &kill_body(execution_id))
             .await
         {
             Some((status, body)) => read_dispatched(status, &body),
             None => Dispatched::Lost,
+        };
+        // The service may have started again since it said its start: the
+        // next kill asks for it anew.
+        if !is_ended(&answer) {
+            let mut boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
+            *boot = None;
         }
+        answer
     }
 }
 
