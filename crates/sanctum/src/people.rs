@@ -127,7 +127,7 @@ impl Verifier for Curves {
     }
 }
 
-/// What a session's token or an API key is known by here: the digest that is
+/// What a session's token or a chat's is known by here: the digest that is
 /// kept of it, and compared with. This is where either is read as it is.
 pub(crate) fn known_by(token: &Secret<String>) -> Digest {
     Digest::of(token.expose_secret().as_bytes())

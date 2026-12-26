@@ -113,7 +113,7 @@ const USED: Refusal = Refusal::new(
 );
 // A change is signed at the address its caller reached the home at: a
 // session's, or the one a device connected to. Whoever reached it at none,
-// as a key or a chat does, is asked to sign nothing and refused with this.
+// as a chat does, is asked to sign nothing and refused with this.
 pub(crate) const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
