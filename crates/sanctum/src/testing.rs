@@ -76,7 +76,7 @@ pub use account::{Account, Directory, alice, bob, request};
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, keys, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
+    KeptThread, by_device, cap, closed_pairs, erasing, frame_in, kept_threads, neighbour, unseated,
 };
 
 pub use cards::{
@@ -1022,6 +1022,19 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
         core: sanctum.core.clone(),
     });
     sanctum.core.store.deliver(&consumer).await
+}
+
+/// Begins erasing `person`'s athanor, whoever they are.
+pub async fn purging(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let begun = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        match rows.athanor_of(person)? {
+            Some(athanor) => crate::purge::begin(&rows, athanor),
+            None => Ok(()),
+        }
+    });
+    begun.await.expect("the athanor's row is written");
 }
 
 /// `person`'s athanor has been archived since `at`: as long as a home keeps

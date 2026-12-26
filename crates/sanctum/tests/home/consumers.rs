@@ -274,10 +274,6 @@ async fn a_replaced_credential_goes_with_the_last_that_read_it() {
     let home = &apps.home;
     let me = home.alice().await;
     let person = person_of(&me);
-    for revision in [1, 2, 3] {
-        home.stores(&me, a_key("OpenAI", "api_key", KEY, revision))
-            .await;
-    }
     let entry = EntryId::parse(KEY).unwrap();
     let run = RunId::mint(1, [1; 10]);
     let session = "of-a-program".to_owned();
@@ -285,14 +281,19 @@ async fn a_replaced_credential_goes_with_the_last_that_read_it() {
     let of_session = format!("session:{session}");
     // Another program's, whose name only begins the same.
     let beside = format!("session:{session}-2");
-    for (reader, revision) in [
-        (of_run(1), 1),
-        (of_run(2), 2),
-        (of_session, 1),
-        (beside.clone(), 3),
+    for (revision, readers) in [
+        (1, vec![of_run(1), of_session]),
+        (2, vec![of_run(2)]),
+        (3, vec![beside.clone()]),
     ] {
-        shown_to(&home.sanctum, person, &reader, (entry, revision)).await;
+        home.stores(&me, a_key("OpenAI", "api_key", KEY, revision))
+            .await;
+        for reader in readers {
+            shown_to(&home.sanctum, person, &reader, (entry, revision)).await;
+        }
     }
+    let all = [1, 2, 3].map(|revision| (entry, revision));
+    assert_eq!(sealed(&home.sanctum, person).await.0, all);
 
     owed(home, &me, 1, RUN_ENDED, RunEnded { run }).await;
     heard(home).await;

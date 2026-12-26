@@ -72,6 +72,12 @@ const ANOTHER_ACCOUNT: Refusal = Refusal::new(
     Reason::new("another_credential"),
     "This credential is not an account at that provider. Add another.",
 );
+/// What was shown is kept for its reader until its person ends it for good.
+const SHOWN_AND_ENDED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("shown_credential_ended"),
+    "A credential this was shown has ended, so what it says is not kept.",
+);
 const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_needs_session"),
@@ -327,12 +333,10 @@ impl Kept for KeptRows {
         self.read(move |rows| {
             let shown = rows.disclosures_to(&recipient(&to))?.into_iter();
             let shown: BTreeSet<_> = shown.map(|it| (it.entry, it.revision)).collect();
+            // What was shown and cannot be masked is told to nobody.
             let sealed = shown.into_iter().map(|(entry, revision)| {
-                // What was shown and cannot be masked is told to nobody.
                 let sealed = rows.envelope(entry, revision)?;
-                Ok(sealed.ok_or(StoreError::Corrupt {
-                    statement: "ENVELOPE",
-                })?)
+                sealed.ok_or(SHOWN_AND_ENDED)
             });
             sealed.collect()
         })
@@ -648,7 +652,7 @@ impl Vault {
                     Some(_) => rows.set_entry(&row)?,
                     None => rows.add_entry(&row)?,
                 }
-                rows.add_envelope(&account)?;
+                vault::keep(&rows, &account)?;
                 rows.signal(VAULT);
                 vault::known(row).ok_or(NO_ENTRY)
             }
@@ -735,7 +739,7 @@ impl Vault {
                 grant.asked.revision = row.revision + 1;
             }
             rows.set_entry(&row)?;
-            rows.add_envelope(&account)?;
+            vault::keep(&rows, &account)?;
             rows.signal(VAULT);
             Ok::<_, Refusal>(account)
         });

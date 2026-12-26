@@ -5,17 +5,19 @@
 //! it. Nothing here opens one, and nothing reads a secret back: an
 //! envelope leaves only for the teller, through `Custody`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use arca::{Access, AthanorGrant, Head, Tx, WriteTx};
 use prima::dest::Destination;
 use prima::digest::Digest;
+use prima::teller::Held;
 use prima::{AthanorId, Class, EntryId, Reason, Refusal};
 
 use crate::Core;
 use crate::grants;
 use crate::live::Live;
-use crate::rows::{AskedGrant, EntryRow, EntryState, Subject};
+use crate::rows::{AskedGrant, EntryRow, EntryState, Kept, Subject};
 use crate::shares::Sharing;
 use crate::tables::{Rows, RowsMut};
 
@@ -102,6 +104,29 @@ pub(crate) fn make_room(
         .try_for_each(|row| Ok(rows.drop_entry(row.id)?))
 }
 
+/// Keeps `sealed` as what its entry holds from here on, and deletes the
+/// envelopes of the athanor's that this leaves nobody to read. The entry's
+/// row is of that revision already.
+pub(crate) fn keep(rows: &RowsMut<'_, '_>, sealed: &Held) -> Kept<()> {
+    rows.add_envelope(sealed)?;
+    drop_unread(rows, sealed.binding.athanor)
+}
+
+/// Deletes every envelope of `athanor`'s that was replaced and that nobody
+/// it was disclosed to reads any more.
+pub(crate) fn drop_unread(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> {
+    let read = rows.disclosures(athanor)?.into_iter();
+    let read: BTreeSet<_> = read.map(|it| (it.entry, it.revision)).collect();
+    for (entry, revision) in rows.envelopes(athanor)? {
+        let current = rows.entry(entry)?.map(|entry| entry.revision);
+        let replaced = current.is_some_and(|current| revision < current);
+        if replaced && !read.contains(&(entry, revision)) {
+            rows.drop_envelope(entry, revision)?;
+        }
+    }
+    Ok(())
+}
+
 /// What is known of one credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultEntry {
@@ -155,8 +180,9 @@ impl Vault {
         core.judge.entries(&core.rows(tx), owner.athanor())
     }
 
-    /// Ends the entry for good, with its shares and every standing answer
-    /// that names it. One that ended already stays so.
+    /// Ends the entry for good, with its shares, every standing answer that
+    /// names it and all that was sealed of it: nothing the home keeps opens
+    /// it again. One that ended already stays so.
     pub fn revoke<'x>(
         &self,
         tx: &WriteTx<'x>,
@@ -256,6 +282,9 @@ impl Keeping for Live {
         // Whoever is at its provider's page comes back to nothing.
         (row.state, row.preferred, row.grant) = (EntryState::Revoked, false, None);
         rows.set_entry(&row)?;
+        // Whoever was shown it stays written, and is masked no more: what
+        // they still write is refused (`Kept::disclosed`).
+        rows.drop_envelopes(entry)?;
         self.end_of(rows, athanor, &Subject::Entry(entry))?;
         rows.drop_answers_by_entry(entry)?;
         rows.signal(VAULT);

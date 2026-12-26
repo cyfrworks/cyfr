@@ -95,6 +95,7 @@ arca::statements! { SanctumTables;
     PURGE_CHANNELS = delete sanctum_channels where "athanor_id = :athanor_id";
     PURGE_STANDINGS = delete sanctum_standings where "athanor_id = :athanor_id";
     PURGE_FRAMES = delete sanctum_frames where "athanor_id = :athanor_id";
+    PURGE_VISITS = delete sanctum_frames where "person_id = :person_id";
     PURGE_SESSIONS = delete sanctum_sessions where "person_id = :person_id";
     PURGE_DEVICES = delete sanctum_devices where "person_id = :person_id";
     DROP_ATHANOR = delete sanctum_athanors where "athanor_id = :athanor_id";
@@ -104,7 +105,7 @@ arca::statements! { SanctumTables;
     THREAD_MADE_UNDER = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under FROM sanctum_shared_threads WHERE creator = :creator AND made_under = :made_under";
     THREADS_MADE = query "SELECT count(*) AS count FROM sanctum_shared_threads WHERE creator = :creator AND kind = 'group' AND state <> 'purging'";
     ADD_THREAD = insert sanctum_shared_threads (shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under);
-    THREADS_CLOSED_BEFORE = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under FROM sanctum_shared_threads WHERE state = 'closed' AND closed_at <= :before ORDER BY shared_thread_id LIMIT 100";
+    THREADS_OVER = query "SELECT t.shared_thread_id, t.kind, t.title, t.pair_of, t.creator, t.state, t.audience_rev, t.security_rev, t.closed_at, t.made_under FROM sanctum_shared_threads t WHERE t.state = 'closed' AND t.closed_at <= :before AND (t.pair_of IS NULL OR NOT EXISTS (SELECT 1 FROM sanctum_people p WHERE p.person_id IN (substr(t.pair_of, 1, instr(t.pair_of, ' ') - 1), substr(t.pair_of, instr(t.pair_of, ' ') + 1)) AND p.state = 'admitted')) ORDER BY t.shared_thread_id LIMIT 100";
     SET_THREAD = update sanctum_shared_threads set "title = :title, state = :state, audience_rev = :audience_rev, security_rev = :security_rev, closed_at = :closed_at" where "shared_thread_id = :shared_thread_id";
 
     PURGE_SEATS = delete sanctum_seats where "shared_thread_id = :shared_thread_id";
@@ -163,6 +164,7 @@ arca::statements! { SanctumTables;
     ENVELOPE = query "SELECT binding, sealed FROM sanctum_vault_envelopes WHERE entry_id = :entry_id AND revision = :revision";
     ENVELOPES = query "SELECT entry_id, revision FROM sanctum_vault_envelopes WHERE athanor_id = :athanor_id ORDER BY entry_id, revision";
     DROP_ENVELOPE = delete sanctum_vault_envelopes where "entry_id = :entry_id AND revision = :revision";
+    DROP_ENVELOPES = delete sanctum_vault_envelopes where "entry_id = :entry_id";
     ADD_ENVELOPE = insert sanctum_vault_envelopes (entry_id, revision, athanor_id, binding, sealed);
 
     SHARE = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE share_id = :share_id";
@@ -1537,13 +1539,14 @@ impl Rows<'_, '_> {
         self.many(SEATS, Binds(vec![("shared_thread_id", text(thread))]))
     }
 
-    /// Every seat `person` has.
-    /// The threads that closed at `before` or earlier, a hundred at most.
-    pub(crate) fn threads_closed_before(&self, before: u64) -> Kept<Vec<SharedThreadRow>> {
-        let binds = Binds(vec![("before", number(before))]);
-        self.many(THREADS_CLOSED_BEFORE, binds)
+    /// The threads that closed at `before` or earlier and open no more, a
+    /// hundred at most. A pair stays while either of its two is let in: it
+    /// opens again when both are.
+    pub(crate) fn threads_over(&self, before: u64) -> Kept<Vec<SharedThreadRow>> {
+        self.many(THREADS_OVER, Binds(vec![("before", number(before))]))
     }
 
+    /// Every seat `person` has.
     pub(crate) fn seats_of(&self, person: PersonId) -> Kept<Vec<SeatRow>> {
         self.many(SEATS_OF, Binds(vec![("person_id", text(person))]))
     }
@@ -1916,8 +1919,10 @@ impl RowsMut<'_, '_> {
     }
 
     /// Deletes everything Sanctum keeps of `athanor`, which is its
-    /// `person`'s, and the athanor last. The person stays known to the door,
-    /// and what the Gate wrote of their calls stays written.
+    /// `person`'s, and the athanor last: with it go the visits others made
+    /// there, and those its person made elsewhere, which are of a session of
+    /// theirs. The person stays known to the door, and what the Gate wrote of
+    /// their calls stays written.
     pub(crate) fn purge_athanor(&self, athanor: AthanorId, person: PersonId) -> Kept<()> {
         let of_athanor = [
             PURGE_CARD_EVENTS,
@@ -1936,7 +1941,7 @@ impl RowsMut<'_, '_> {
         for change in of_athanor {
             self.run(change, Binds(vec![("athanor_id", text(athanor))]))?;
         }
-        for change in [PURGE_SESSIONS, PURGE_DEVICES] {
+        for change in [PURGE_VISITS, PURGE_SESSIONS, PURGE_DEVICES] {
             self.run(change, Binds(vec![("person_id", text(person))]))?;
         }
         self.run(DROP_ATHANOR, Binds(vec![("athanor_id", text(athanor))]))
@@ -2201,6 +2206,11 @@ impl RowsMut<'_, '_> {
             ("revision", number(revision)),
         ]);
         self.run(DROP_ENVELOPE, binds)
+    }
+
+    /// Deletes every envelope of `entry`, of whichever revision.
+    pub(crate) fn drop_envelopes(&self, entry: EntryId) -> Kept<()> {
+        self.run(DROP_ENVELOPES, Binds(vec![("entry_id", text(entry))]))
     }
 
     pub(crate) fn add_card(&self, row: &CardRow) -> Kept<()> {

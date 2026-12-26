@@ -165,7 +165,7 @@ pub async fn renews(sanctum: &Sanctum, entry: EntryId) {
         rows.set_entry(&row)?;
         let mut sealed = sealed.expect("its secret is sealed");
         sealed.binding.revision = row.revision;
-        rows.add_envelope(&sealed)
+        crate::vault::keep(rows, &sealed)
     });
     renewed.await;
 }
@@ -175,7 +175,8 @@ pub async fn revokes(sanctum: &Sanctum, entry: EntryId) {
     let revoked = kept(sanctum, move |rows, _| {
         let mut row = rows.entry(entry)?.expect("the credential is stored");
         row.state = crate::rows::EntryState::Revoked;
-        rows.set_entry(&row)
+        rows.set_entry(&row)?;
+        rows.drop_envelopes(entry)
     });
     revoked.await;
 }

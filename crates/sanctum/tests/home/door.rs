@@ -14,8 +14,10 @@ use sanctum::ops::{
 /// How long the home keeps what nobody reads any more.
 const KEPT_MS: u64 = 30 * 24 * 60 * MINUTE_MS;
 
+use arca::testkit::read_by_hand;
 use prima::SharedThreadId;
 
+use super::restore::{Row, kept};
 use super::*;
 
 /// Makes one call of `$op` as `$caller`, answered by the home's own handler.
@@ -463,6 +465,31 @@ async fn a_thread_nobody_sits_in_is_erased_once_it_was_kept_long_enough() {
     assert_eq!(testing::sweep(sanctum).await, 0);
 }
 
+/// However many closed pairs there are that stay, a thread that was kept
+/// long enough is found behind them.
+#[tokio::test]
+async fn closed_pairs_that_stay_hide_no_thread_that_goes() {
+    let home = home();
+    let admin = home.alice().await;
+    let sanctum = &home.sanctum;
+    let (gone, account) = testing::lodger(sanctum, 1, false).await;
+    let stay = testing::closed_pairs(sanctum, person_of(&admin), 0..120).await;
+    let over = testing::closed_pairs(sanctum, gone, 120..121).await;
+    let group = SharedThreadId::mint(1, [1; 10]);
+    testing::sits(sanctum, group, &[gone]).await;
+    let denied = raw(json!({ "account": account }));
+    answer(home.asks(&admin, "door.deny", denied).await);
+    home.clock.advance_ms(KEPT_MS);
+
+    // Neither of the last pair's two is let in, and nobody sits in the group.
+    assert_eq!(testing::sweep(sanctum).await, 2);
+    while testing::erase(sanctum).await.unwrap() != Delivery::Idle {}
+    let all: Vec<_> = stay.iter().copied().chain(over).chain([group]).collect();
+    let kept = testing::kept_threads(sanctum, all).await;
+    assert_eq!(kept.into_keys().collect::<Vec<_>>(), stay);
+    assert_eq!(testing::sweep(sanctum).await, 0);
+}
+
 #[tokio::test]
 async fn a_home_keeps_one_administrator() {
     let home = home();
@@ -904,4 +931,58 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     ));
     assert_eq!(who["athanor"]["state"], "live");
     assert_eq!(person_of(&back), person);
+}
+
+/// Every row of every table that is an athanor's, or its person's by what
+/// they signed in with, goes with it, and nothing else does. A table that
+/// refers to an athanor and has no row of one here fails this.
+#[tokio::test]
+async fn all_that_is_kept_of_an_athanor_goes_with_it_and_nothing_else() {
+    let home = home_in_a_file();
+    home.alice().await;
+    let filled = testing::fill(&home.sanctum, &bob()).await;
+    let folder = home.file.as_ref().unwrap().0.0.clone();
+    let referring = read_by_hand(
+        &folder,
+        "SELECT t.name AS name, k.\"from\" AS by FROM sqlite_schema t
+         JOIN pragma_foreign_key_list(t.name) k
+         WHERE t.type = 'table' AND k.\"table\" = 'sanctum_athanors'",
+    );
+    let referring: Vec<Row> = referring
+        .into_iter()
+        .map(|row| row.into_iter().collect())
+        .collect();
+    assert!(referring.iter().any(|it| it["name"] == "sanctum_frames"));
+    // The one who has something of everything, and one who visited them.
+    for person in [filled.administrator, filled.other] {
+        let mut expected = kept(&folder);
+        let person_is = person.to_string();
+        let mut athanors = expected["sanctum_athanors"].iter();
+        let own = athanors.find(|row| row["person_id"] == person_is).unwrap();
+        let own = own["athanor_id"].clone();
+        if person == filled.administrator {
+            for it in &referring {
+                let mut rows = expected[&it["name"]].iter();
+                assert!(rows.any(|row| row[&it["by"]] == own), "{it:?}");
+            }
+        }
+        testing::purging(&home.sanctum, person).await;
+        while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
+        let now = kept(&folder);
+        for (table, rows) in &mut expected {
+            let of_person = ["sanctum_sessions", "sanctum_devices", "sanctum_frames"];
+            let of_person = of_person.contains(&table.as_str());
+            rows.retain(|row| {
+                let theirs = of_person && row["person_id"] == person_is;
+                !theirs && row.get("athanor_id") != Some(&own)
+            });
+        }
+        // The record of it was owed, and Sanctum's place is past it.
+        for moves in ["outbox", "sanctum_cursors"] {
+            expected.remove(moves);
+        }
+        for (table, rows) in &expected {
+            assert_eq!(&now[table], rows, "{table}");
+        }
+    }
 }

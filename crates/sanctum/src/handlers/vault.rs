@@ -303,10 +303,12 @@ impl VaultHandlers for Sanctum {
                         // Whoever is at its provider's page asked for what it
                         // was bound to before.
                         row.grant = None;
-                        rows.add_envelope(sealed)?;
                     }
                     if row != was {
                         rows.set_entry(&row)?;
+                        if let Some(sealed) = &sealed {
+                            vault::keep(&rows, sealed)?;
+                        }
                         shares::replaced(&rows, &was, &row)?;
                         rows.signal(VAULT);
                     }
@@ -412,10 +414,8 @@ impl VaultHandlers for Sanctum {
                 } else {
                     rows.add_entry(&row)?;
                 }
-                rows.add_envelope(&Held {
-                    binding: Box::new(binding),
-                    envelope,
-                })?;
+                let binding = Box::new(binding);
+                vault::keep(&rows, &Held { binding, envelope })?;
                 rows.signal(VAULT);
                 Ok(VaultPutAnswer::Stored {
                     entry: row.id,
@@ -432,14 +432,16 @@ impl VaultHandlers for Sanctum {
             let athanor = call.read(tx).map(|rows| arca::ScopedRead::scope(&rows))?;
             let (entry, revision) = (call.args().entry, call.args().revision);
             let rows = core.rows(tx);
-            let kept = rows.entry(entry)?.filter(|row| {
-                prima::ScopeId::Athanor(row.athanor) == athanor && row.revision >= revision
+            // Its row outlives what was sealed. An account at a provider was
+            // stored by no call of this.
+            let stored = rows.entry(entry)?.is_some_and(|row| {
+                prima::ScopeId::Athanor(row.athanor) == athanor
+                    && row.kind != CredentialKind::Oauth
+                    && row.revision >= revision
             });
-            let sealed = rows.envelope(entry, revision)?;
-            match kept.zip(sealed) {
-                Some(_) => Ok(VaultPutAnswer::Stored { entry, revision }),
-                None => Err(Repeat::<VaultPut>::unanswerable()),
-            }
+            stored
+                .then_some(VaultPutAnswer::Stored { entry, revision })
+                .ok_or(Repeat::<VaultPut>::unanswerable())
         }))
     }
 }

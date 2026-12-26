@@ -4,11 +4,13 @@
 //! How a test's gates decide of seats, and what a test does to the shared
 //! threads of a home that decides by its rows.
 
+use std::ops::Range;
+
 use super::*;
 use crate::frames::FrameBinding;
 use crate::gate::CallKey;
 use crate::ops::settings::Caps;
-use crate::rows::{AthanorRow, FrameRow, PersonRow, ThreadKind, ThreadState};
+use crate::rows::{AthanorRow, FrameRow, PersonRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::shared_threads::{
     Manner, NO_PERSON, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seats, Unseated, drawn,
@@ -539,4 +541,35 @@ pub async fn unseated(sanctum: &Sanctum, person: PersonId) {
         unseat_everywhere(&core, tx, person)
     });
     left.await.expect("the seats' rows are written");
+}
+
+/// `person` has a closed pair for each of `numbers`, with someone the home
+/// does not know. Their ids come before that of any thread made since.
+pub async fn closed_pairs(
+    sanctum: &Sanctum,
+    person: PersonId,
+    numbers: Range<u64>,
+) -> Vec<SharedThreadId> {
+    let core = sanctum.core.clone();
+    let written = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let rows = core.rows_mut(tx);
+        let pairs = numbers.map(|number| {
+            let id = SharedThreadId::mint(0, numbered(number));
+            rows.add_thread(&SharedThreadRow {
+                id,
+                kind: ThreadKind::Pair,
+                title: String::new(),
+                pair_of: Some(paired(person, PersonId::mint(0, numbered(number)))),
+                creator: person,
+                state: ThreadState::Closed,
+                audience_rev: 1,
+                rev: 1,
+                closed_at: Some(tx.now().0),
+                made_under: None,
+            })?;
+            Ok::<_, arca::StoreError>(id)
+        });
+        pairs.collect::<Result<Vec<_>, _>>()
+    });
+    written.await.expect("the pairs are written")
 }
