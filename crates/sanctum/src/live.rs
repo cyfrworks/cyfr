@@ -651,7 +651,7 @@ impl Judge for Live {
         )?;
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
         if !basis.reduces {
-            people::unpaused(rows, found.person)?;
+            people::unpaused(rows, found.person, found.via)?;
         }
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)

@@ -30,8 +30,8 @@ use prima::task::BoxFuture;
 use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Secret, Seq};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{
-    Account, Directory, FakeCustody, HEARING, LineAnswer, LiveGate, NoQuota, Parts, alice,
-    athanor_kept, athanor_of, bob, person,
+    Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept,
+    athanor_of, bob, person,
 };
 use sanctum::{
     Caller, Custody, Foundation, Handlers, Outcome, RawCall, RawSubject, Sanctum, SignInAnswer,
@@ -438,8 +438,6 @@ impl Home {
             entries: Arc::new(compendium::ports::Facts),
             fences: Arc::new(RunFences),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
-            // Opus owes the records of the work that ended.
-            own: HEARING,
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);

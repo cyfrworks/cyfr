@@ -1447,3 +1447,84 @@ async fn whoever_is_here_by_a_key_alone_is_followed_and_waits_as_anyone() {
     testing::follow_all(&home.sanctum).await;
     answer(home.probe(&by_key, raw(json!({}))).await);
 }
+
+/// Whether whoever claims work for `standing` holds it.
+async fn held(home: &Home, standing: StandingId) -> Result<PersonId, Refusal> {
+    let standings = home.sanctum.standings();
+    let held = move |tx: &WriteTx<'_>| standings.hold(tx, standing).map(|live| live.person());
+    home.sanctum.store().write(Lane::Normal, held).await
+}
+
+/// Whether a bridge is given the bot's token for the chat `channel`.
+async fn carries(home: &Home, channel: StandingId) -> Result<(), Refusal> {
+    home.sanctum.cards().channel(channel).await.map(drop)
+}
+
+/// A chat waits with its person while their account cannot be read: no
+/// bridge is given its bot's token, as nobody holds it. Read again, it goes
+/// on.
+#[tokio::test]
+async fn a_chat_is_carried_nothing_while_its_persons_account_cannot_be_read() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (channel, code) = home.pairs(&me).await;
+    home.redeems(&code).await.unwrap();
+    home.directory.reachable(false);
+    home.clock.advance_ms(24 * 60 * MINUTE_MS - 1);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(carries(&home, channel).await, Ok(()));
+    assert_eq!(held(&home, channel).await, Ok(person_of(&me)));
+
+    home.clock.advance_ms(1);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(carries(&home, channel).await, Err(unread()));
+    assert_eq!(held(&home, channel).await, Err(unread()));
+
+    home.directory.reachable(true);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(carries(&home, channel).await, Ok(()));
+    assert_eq!(held(&home, channel).await, Ok(person_of(&me)));
+}
+
+/// On a home its person reaches from its own machine alone, what they are
+/// reached by from outside waits while their account cannot be read: a key
+/// and a chat. They go on themselves, and so does what acts from the home.
+#[tokio::test]
+async fn on_a_home_nobody_else_reaches_only_what_is_reached_from_outside_waits() {
+    const LOCAL: &str = "http://127.0.0.1:4000";
+    let home = home();
+    let me = door::comes_at(&home, &alice(), LOCAL, None).await;
+    let person = person_of(&me);
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (key, token) = home.makes_key(&me, "all", &["read", "write"]).await;
+    let by_key = home.by_key(&token).await.unwrap();
+    let (channel, code) = home.pairs(&me).await;
+    home.redeems(&code).await.unwrap();
+    let schedule = home.mints(person, StandingKind::Schedule).await;
+    let asks = async |caller: &Caller| {
+        let asked = home.probe(caller, raw(json!({}))).await;
+        asked.map(drop).map_err(|why| why.refusal().clone())
+    };
+
+    home.directory.reachable(false);
+    home.clock.advance_ms(24 * 60 * MINUTE_MS);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(asks(&me).await, Ok(()));
+    assert_eq!(held(&home, schedule).await, Ok(person));
+    assert_eq!(asks(&by_key).await, Err(unread()));
+    for reached in [key, channel] {
+        assert_eq!(held(&home, reached).await, Err(unread()));
+    }
+    assert_eq!(carries(&home, channel).await, Err(unread()));
+
+    home.directory.reachable(true);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(asks(&by_key).await, Ok(()));
+    for acts in [key, channel, schedule] {
+        assert_eq!(held(&home, acts).await, Ok(person));
+    }
+    assert_eq!(carries(&home, channel).await, Ok(()));
+}

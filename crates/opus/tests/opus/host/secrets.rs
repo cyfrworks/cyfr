@@ -8,7 +8,7 @@ use prima::dest::Destination;
 use prima::json::{self, Value};
 use prima::teller::{CredentialKind, Recipient};
 use prima::{EntryId, RunId};
-use sanctum::testing::{disclosed, settle, store};
+use sanctum::testing::{card_state, disclosed, renews, sealed as sealed_for, settle, store};
 use sanctum::{Reader, VaultEntry};
 
 use super::children::{asks_for, guest};
@@ -233,7 +233,45 @@ struct Shown {
     teller: Teller,
     run: RunId,
     runner: Runner,
-    _worker: Worker,
+    worker: Worker,
+    browser: sanctum::Caller,
+}
+
+/// The one credential there is.
+fn key() -> EntryId {
+    EntryId::mint(1, [5; 10])
+}
+
+/// A run of the reagent that its person lets read it.
+async fn reads(
+    home: &Home,
+    worker: &mut Worker,
+    browser: &sanctum::Caller,
+    named: &str,
+) -> (RunId, Runner) {
+    let run = home.start_as(browser, None, SIGNER, "api#go", json!({}));
+    let run = run.await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, named);
+    runner.attach(&started).await.ok();
+    let card = waits(home, run, &mut runner, 1).await;
+    answers(home, browser, (card, 0), "allow_once").await;
+    home.settle(card, true).await;
+    let shown = runner.call(Callback::SecretGet, &get(1, "value")).await;
+    assert_eq!(shown.ok().as_text(), Some(SECRET));
+    (run, runner)
+}
+
+/// The card `run` waits at, once it asks for the credential.
+async fn waits(home: &Home, run: RunId, runner: &mut Runner, ask_no: u64) -> CardId {
+    let asked = runner
+        .call(Callback::SecretGet, &get(ask_no, "value"))
+        .await;
+    assert_eq!(asked.refused().0, "asked");
+    let RunState::Parked(card) = home.run(run).await.unwrap().state else {
+        panic!("it waits at a card")
+    };
+    card
 }
 
 impl Shown {
@@ -258,7 +296,7 @@ impl Shown {
             paths: Vec::new(),
         };
         let entry = VaultEntry {
-            entry: EntryId::mint(1, [5; 10]),
+            entry: key(),
             revision: 1,
             name: "service.test".to_owned(),
             destination,
@@ -266,28 +304,14 @@ impl Shown {
             live: true,
         };
         store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
-        let run = home.start_as(&browser, None, SIGNER, "api#go", json!({}));
-        let run = run.await.unwrap();
-        let started = worker.started.recv().await.unwrap();
-        let mut runner = Runner::of(&home.opus, &started, "run_one");
-        runner.attach(&started).await.ok();
-
-        // Its person is asked, and allows it.
-        let asked = runner.call(Callback::SecretGet, &get(1, "value")).await;
-        assert_eq!(asked.refused().0, "asked");
-        let RunState::Parked(card) = home.run(run).await.unwrap().state else {
-            panic!("it waits at a card")
-        };
-        answers(&home, &browser, (card, 0), "allow_once").await;
-        home.settle(card, true).await;
-        let shown = runner.call(Callback::SecretGet, &get(1, "value")).await;
-        assert_eq!(shown.ok().as_text(), Some(SECRET));
+        let (run, runner) = reads(&home, &mut worker, &browser, "run_one").await;
         Self {
             home,
             teller,
             run,
             runner,
-            _worker: worker,
+            worker,
+            browser,
         }
     }
 
@@ -335,6 +359,57 @@ async fn a_shown_secret_is_written_down_as_shown_and_masked_in_all_the_run_says(
     // The same close again is not answered with what was posted.
     let again = shown.runner.call(Callback::Complete, &close).await;
     assert_eq!(again.refused().0, "ended");
+}
+
+/// In a home as it opens: once a run has ended, the card it waits at is
+/// withdrawn and what it was shown is forgotten, with the envelope that only
+/// it could still read. A run that goes on keeps all of its own.
+#[tokio::test]
+async fn what_a_run_that_ended_was_shown_is_forgotten() {
+    let mut shown = Shown::new().await;
+    let (home, browser) = (&shown.home, &shown.browser);
+    let (other, mut goes_on) = reads(home, &mut shown.worker, browser, "run_two").await;
+    // They were both shown what the credential was until now.
+    renews(&home.sanctum, key()).await;
+    let ended = waits(home, shown.run, &mut shown.runner, 2).await;
+    let open = waits(home, other, &mut goes_on, 2).await;
+    let kept = async || sealed_for(&home.sanctum, home.me).await;
+    let both = vec![(key(), 1), (key(), 2)];
+    let (envelopes, readers) = kept().await;
+    assert_eq!((&envelopes, readers.len()), (&both, 2));
+
+    home.sanctum.start();
+    let (stop, hears) = home.tasks.take("sanctum.run").expect("a home hears of it");
+    let hears = tokio::spawn(hears);
+    let forgets = async |left: usize| {
+        let patience = std::time::Duration::from_secs(10);
+        let forgotten = async {
+            while kept().await.1.len() != left {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        };
+        let forgotten = tokio::time::timeout(patience, forgotten).await;
+        forgotten.expect("it is forgotten");
+    };
+    home.stop(shown.run).await;
+    forgets(1).await;
+    assert_eq!(card_state(&home.sanctum, ended).await, "withdrawn");
+    assert_eq!(card_state(&home.sanctum, open).await, "open");
+    let reader = |run| Reader::Attempt {
+        run,
+        attempt: prima::Generation::FIRST,
+    };
+    assert_eq!(disclosed(&home.sanctum, reader(shown.run)).await.len(), 0);
+    assert_eq!(disclosed(&home.sanctum, reader(other)).await.len(), 1);
+    assert_eq!(kept().await.0, both, "the other still reads the first");
+
+    home.stop(other).await;
+    forgets(0).await;
+    assert_eq!(card_state(&home.sanctum, open).await, "withdrawn");
+    assert_eq!(kept().await.0, [(key(), 2)]);
+    stop.cancel();
+    hears.await.unwrap();
+    assert_eq!(home.sanctum.store().parked().await.unwrap(), []);
 }
 
 /// Cut anywhere, its two halves said in two calls: neither half is ever read

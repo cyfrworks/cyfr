@@ -6,11 +6,12 @@
 use arca::{
     Domain, Migration, OutboxRecord, RecordKind, SearchIndex, Statement, Statements, Table,
 };
-use prima::Revision;
-use sanctum::testing::{HEARING, archive, entry_changed, sealed, shown_to, work_ended};
+use prima::teller::SessionOwner;
+use prima::{Generation, Revision};
+use sanctum::testing::{archive, athanor_kept, entry_changed, sealed, shown_to, work_ended};
 use sanctum::{
     ENTRY_ACTIVATED, ENTRY_REMOVED, EntryActivated, EntryRemoved, PROGRAM_SESSION_ENDED,
-    ProgramSessionEnded, RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
+    ProgramSessionEnded, ProgramVersion, RUN_ENDED, Reader, RunEnded, TURN_ENDED, TurnEnded,
 };
 use serde::Serialize;
 
@@ -72,11 +73,7 @@ fn hearing() -> (Apps, Arc<Active>) {
     let active = Arc::new(Active(Mutex::new(Some(manifest()))));
     let entries = active.clone();
     let apps = apps_of(|parts| {
-        let parts = Parts {
-            own: HEARING,
-            entries,
-            ..parts
-        };
+        let parts = Parts { entries, ..parts };
         LiveGate.sanctum(parts.with_domains(&[OTHERS]))
     });
     (apps, active)
@@ -260,8 +257,10 @@ async fn work_that_ended_asks_nothing_more_but_what_was_left_for_its_person() {
     let still = BTreeSet::from([left, others, of_turn, left_of_turn]);
     assert_eq!(waiting(home, &me).await, still, "{open} ended with its run");
     owed(home, &me, 1, TURN_ENDED, TurnEnded { turn }).await;
-    let session = "its owner's".to_owned();
-    let ended = ProgramSessionEnded { session };
+    let ended = ProgramSessionEnded {
+        session: "its owner's".to_owned(),
+        over: None,
+    };
     owed(home, &me, 1, PROGRAM_SESSION_ENDED, ended).await;
     heard(home).await;
     let still = BTreeSet::from([left, others, left_of_turn]);
@@ -276,15 +275,31 @@ async fn a_replaced_credential_goes_with_the_last_that_read_it() {
     let person = person_of(&me);
     let entry = EntryId::parse(KEY).unwrap();
     let run = RunId::mint(1, [1; 10]);
-    let session = "of-a-program".to_owned();
-    let of_run = |attempt| format!("run:{run}:{attempt}");
-    let of_session = format!("session:{session}");
-    // Another program's, whose name only begins the same.
-    let beside = format!("session:{session}-2");
+    let athanor = athanor_kept(&home.sanctum, person).await;
+    let of_run = |attempt| Reader::Attempt {
+        run,
+        attempt: Generation::new(attempt).unwrap(),
+    };
+    // One version of a program, as two openings of the home had it at two
+    // starts of its service.
+    let of_program = |server: &str, epoch, generation| {
+        Reader::Session(SessionOwner {
+            athanor,
+            server: server.to_owned(),
+            generation,
+            epoch,
+            boot: format!("bb_{generation}"),
+        })
+    };
+    let version = [1, 2].map(|generation| of_program("mcp_1", 3, generation));
+    // Another version, and another program whose name begins the same.
+    let beside = [of_program("mcp_1", 33, 1), of_program("mcp_12", 3, 1)];
+    let [first, second] = version;
     for (revision, readers) in [
-        (1, vec![of_run(1), of_session]),
-        (2, vec![of_run(2)]),
-        (3, vec![beside.clone()]),
+        (1, vec![of_run(1), first]),
+        (2, vec![of_run(2), second]),
+        (3, vec![of_run(3)]),
+        (4, beside.to_vec()),
     ] {
         home.stores(&me, a_key("OpenAI", "api_key", KEY, revision))
             .await;
@@ -292,20 +307,34 @@ async fn a_replaced_credential_goes_with_the_last_that_read_it() {
             shown_to(&home.sanctum, person, &reader, (entry, revision)).await;
         }
     }
-    let all = [1, 2, 3].map(|revision| (entry, revision));
+    let all = [1, 2, 3, 4].map(|revision| (entry, revision));
     assert_eq!(sealed(&home.sanctum, person).await.0, all);
 
     owed(home, &me, 1, RUN_ENDED, RunEnded { run }).await;
     heard(home).await;
-    // The first is still read by the session, and the last is the one there
-    // is.
-    let (kept, readers) = sealed(&home.sanctum, person).await;
-    assert_eq!(kept, [(entry, 1), (entry, 3)]);
-    assert_eq!(readers.len(), 2);
+    // The first two are still read by the program, and the last is the one
+    // there is.
+    let kept = [1, 2, 4].map(|revision| (entry, revision));
+    let (still, readers) = sealed(&home.sanctum, person).await;
+    assert_eq!((still, readers.len()), (kept.to_vec(), 4));
 
-    let ended = ProgramSessionEnded { session };
-    owed(home, &me, 1, PROGRAM_SESSION_ENDED, ended).await;
+    // One session of the version ends while another goes on, which reads
+    // what they were both shown.
+    let ended = |over| ProgramSessionEnded {
+        session: "its owner's".to_owned(),
+        over,
+    };
+    owed(home, &me, 1, PROGRAM_SESSION_ENDED, ended(None)).await;
     heard(home).await;
-    let after = sealed(&home.sanctum, person).await;
-    assert_eq!(after, (vec![(entry, 3)], vec![beside]));
+    assert_eq!(sealed(&home.sanctum, person).await.0, kept);
+
+    // With the last of them the version is over, wherever it ran.
+    let over = ProgramVersion {
+        server: "mcp_1".to_owned(),
+        epoch: 3,
+    };
+    owed(home, &me, 2, PROGRAM_SESSION_ENDED, ended(Some(over))).await;
+    heard(home).await;
+    let (still, readers) = sealed(&home.sanctum, person).await;
+    assert_eq!((still, readers.len()), (vec![(entry, 4)], 2));
 }
