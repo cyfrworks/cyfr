@@ -13,7 +13,7 @@ const WebhookCreate = "webhook.create"
 func init() {
 	add(
 		WebhookCreate, "Make a webhook", "Let another service start something by sending to an address of its own.", "keyed", "",
-		argument("signature", "json", true, "Signature"),
+		argument("sent", "json", true, "Sent"),
 		argument("signed_with", "text", true, "Signed with"),
 		argument("starts", "json", true, "Starts"),
 		argument("title", "text", true, "Called"),

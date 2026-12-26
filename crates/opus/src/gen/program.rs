@@ -34,16 +34,16 @@ pub mod program {
     }
     impl ::prima::op::Bounded for ProgramCreateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("command", &self.command, 1, 4096)?;
+            ::prima::op::check_text("command", &self.command, 1, 512)?;
             if let Some(value) = &self.environment {
-                ::prima::op::check_len("environment", value.len(), 0, 64)?;
+                ::prima::op::check_len("environment", value.len(), 0, 14)?;
                 for item in value {
                     ::prima::op::Bounded::check(item)?;
                 }
             }
             ::prima::op::Bounded::check(&self.folder)?;
             if let Some(value) = &self.hosts {
-                ::prima::op::check_len("hosts", value.len(), 0, 64)?;
+                ::prima::op::check_len("hosts", value.len(), 0, 12)?;
                 for item in value {
                     ::prima::op::check_text("hosts", item, 1, 255)?;
                 }
@@ -321,16 +321,16 @@ pub mod program {
     }
     impl ::prima::op::Bounded for ProgramUpdateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("command", &self.command, 1, 4096)?;
+            ::prima::op::check_text("command", &self.command, 1, 512)?;
             if let Some(value) = &self.environment {
-                ::prima::op::check_len("environment", value.len(), 0, 64)?;
+                ::prima::op::check_len("environment", value.len(), 0, 14)?;
                 for item in value {
                     ::prima::op::Bounded::check(item)?;
                 }
             }
             ::prima::op::Bounded::check(&self.folder)?;
             if let Some(value) = &self.hosts {
-                ::prima::op::check_len("hosts", value.len(), 0, 64)?;
+                ::prima::op::check_len("hosts", value.len(), 0, 12)?;
                 for item in value {
                     ::prima::op::check_text("hosts", item, 1, 255)?;
                 }
@@ -644,13 +644,13 @@ pub mod program {
     }
     impl ::prima::op::Bounded for Program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("command", &self.command, 1, 4096)?;
-            ::prima::op::check_len("environment", self.environment.len(), 0, 64)?;
+            ::prima::op::check_text("command", &self.command, 1, 512)?;
+            ::prima::op::check_len("environment", self.environment.len(), 0, 14)?;
             for item in &self.environment {
                 ::prima::op::check_text("environment", item, 1, 64)?;
             }
             ::prima::op::Bounded::check(&self.folder)?;
-            ::prima::op::check_len("hosts", self.hosts.len(), 0, 64)?;
+            ::prima::op::check_len("hosts", self.hosts.len(), 0, 12)?;
             for item in &self.hosts {
                 ::prima::op::check_text("hosts", item, 1, 255)?;
             }
@@ -786,7 +786,7 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Text(held) => {
-                    ::prima::op::check_text("text", held, 0, 4096)?;
+                    ::prima::op::check_text("text", held, 0, 400)?;
                 }
                 Self::Credential(held) => {
                     ::prima::op::Bounded::check(held)?;

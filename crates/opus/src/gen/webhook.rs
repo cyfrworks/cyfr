@@ -9,7 +9,7 @@ pub mod webhook {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct WebhookCreateArgs {
-        pub signature: Signature,
+        pub sent: Sent,
         pub signed_with: ::prima::EntryId,
         pub starts: Starts,
         pub title: String,
@@ -22,7 +22,7 @@ pub mod webhook {
     }
     impl ::prima::op::Bounded for WebhookCreateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.signature)?;
+            ::prima::op::Bounded::check(&self.sent)?;
             ::prima::op::check_written("signed_with", &self.signed_with, 40, 40)?;
             ::prima::op::Bounded::check(&self.starts)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
@@ -60,7 +60,7 @@ pub mod webhook {
             mcp: true,
             resource: None,
             labels: &[
-                ("signature", "Signature"),
+                ("sent", "Sent"),
                 ("signed_with", "Signed with"),
                 ("starts", "Starts"),
                 ("title", "Called"),
@@ -91,7 +91,7 @@ pub mod webhook {
     }
     impl ::prima::op::Bounded for Note {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("note", &self.note, 1, 4096)?;
+            ::prima::op::check_text("note", &self.note, 1, 512)?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             Ok(())
         }
@@ -113,13 +113,13 @@ pub mod webhook {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             ::prima::op::check_text("function", &self.function, 1, 200)?;
-            ::prima::op::check_document("input", &self.input, 65536)?;
+            ::prima::op::check_document("input", &self.input, 4096)?;
             Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct Signature {
+    pub struct Sent {
         pub delivery: String,
         pub header: String,
         #[serde(
@@ -129,13 +129,13 @@ pub mod webhook {
         )]
         pub prefix: Option<String>,
     }
-    ::prima::object_only!(Signature);
-    impl ::std::fmt::Debug for Signature {
+    ::prima::object_only!(Sent);
+    impl ::std::fmt::Debug for Sent {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("Signature")
+            f.write_str("Sent")
         }
     }
-    impl ::prima::op::Bounded for Signature {
+    impl ::prima::op::Bounded for Sent {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("delivery", &self.delivery, 1, 64)?;
             ::prima::op::check_text("header", &self.header, 1, 64)?;

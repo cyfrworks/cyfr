@@ -14,7 +14,7 @@
         "additionalProperties": false,
         "properties": {
           "command": {
-            "maxLength": 4096,
+            "maxLength": 512,
             "minLength": 1,
             "type": "string"
           },
@@ -28,7 +28,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "text": {
-                          "maxLength": 4096,
+                          "maxLength": 400,
                           "minLength": 0,
                           "type": "string"
                         }
@@ -80,7 +80,7 @@
               ],
               "type": "object"
             },
-            "maxItems": 64,
+            "maxItems": 14,
             "minItems": 0,
             "type": "array"
           },
@@ -132,7 +132,7 @@
               "minLength": 1,
               "type": "string"
             },
-            "maxItems": 64,
+            "maxItems": 12,
             "minItems": 0,
             "type": "array"
           },
@@ -287,7 +287,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "command": {
-                          "maxLength": 4096,
+                          "maxLength": 512,
                           "minLength": 1,
                           "type": "string"
                         },
@@ -297,7 +297,7 @@
                             "minLength": 1,
                             "type": "string"
                           },
-                          "maxItems": 64,
+                          "maxItems": 14,
                           "minItems": 0,
                           "type": "array"
                         },
@@ -349,7 +349,7 @@
                             "minLength": 1,
                             "type": "string"
                           },
-                          "maxItems": 64,
+                          "maxItems": 12,
                           "minItems": 0,
                           "type": "array"
                         },
@@ -664,7 +664,7 @@
         "additionalProperties": false,
         "properties": {
           "command": {
-            "maxLength": 4096,
+            "maxLength": 512,
             "minLength": 1,
             "type": "string"
           },
@@ -678,7 +678,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "text": {
-                          "maxLength": 4096,
+                          "maxLength": 400,
                           "minLength": 0,
                           "type": "string"
                         }
@@ -730,7 +730,7 @@
               ],
               "type": "object"
             },
-            "maxItems": 64,
+            "maxItems": 14,
             "minItems": 0,
             "type": "array"
           },
@@ -782,7 +782,7 @@
               "minLength": 1,
               "type": "string"
             },
-            "maxItems": 64,
+            "maxItems": 12,
             "minItems": 0,
             "type": "array"
           },

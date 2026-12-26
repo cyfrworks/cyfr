@@ -42,13 +42,13 @@ export interface ToolserverUpdateArgs {
 export type ToolserverUpdateAnswer = { updated: Kept };
 
 export interface Address {
-  credential?: Credential;
+  attached?: Attached;
   url: string;
 }
 
 export type At = { url: Address } | { program: Name };
 
-export interface Credential {
+export interface Attached {
   entry: EntryId;
   header: string;
   template?: string;

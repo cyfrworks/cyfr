@@ -99,7 +99,7 @@ pub mod toolserver {
             ::prima::op::Bounded::check(&self.at)?;
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             if let Some(value) = &self.tools {
-                ::prima::op::check_len("tools", value.len(), 1, 64)?;
+                ::prima::op::check_len("tools", value.len(), 1, 24)?;
                 for item in value {
                     ::prima::op::check_text("tools", item, 1, 200)?;
                 }
@@ -332,7 +332,7 @@ pub mod toolserver {
             )?;
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             if let Some(value) = &self.tools {
-                ::prima::op::check_len("tools", value.len(), 1, 64)?;
+                ::prima::op::check_len("tools", value.len(), 1, 24)?;
                 for item in value {
                     ::prima::op::check_text("tools", item, 1, 200)?;
                 }
@@ -399,7 +399,7 @@ pub mod toolserver {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub credential: Option<Credential>,
+        pub attached: Option<Attached>,
         pub url: String,
     }
     ::prima::object_only!(Address);
@@ -410,10 +410,10 @@ pub mod toolserver {
     }
     impl ::prima::op::Bounded for Address {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.credential {
+            if let Some(value) = &self.attached {
                 ::prima::op::Bounded::check(value)?;
             }
-            ::prima::op::check_text("url", &self.url, 9, 2048)?;
+            ::prima::op::check_text("url", &self.url, 9, 512)?;
             Ok(())
         }
     }
@@ -446,7 +446,7 @@ pub mod toolserver {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct Credential {
+    pub struct Attached {
         pub entry: ::prima::EntryId,
         pub header: String,
         #[serde(
@@ -456,13 +456,13 @@ pub mod toolserver {
         )]
         pub template: Option<String>,
     }
-    ::prima::object_only!(Credential);
-    impl ::std::fmt::Debug for Credential {
+    ::prima::object_only!(Attached);
+    impl ::std::fmt::Debug for Attached {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("Credential")
+            f.write_str("Attached")
         }
     }
-    impl ::prima::op::Bounded for Credential {
+    impl ::prima::op::Bounded for Attached {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("header", &self.header, 1, 64)?;
@@ -514,7 +514,7 @@ pub mod toolserver {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Url(held) => {
-                    ::prima::op::check_text("url", held, 9, 2048)?;
+                    ::prima::op::check_text("url", held, 9, 512)?;
                 }
                 Self::Program(held) => {
                     ::prima::op::check_text("program", held, 1, 40)?;

@@ -22,7 +22,7 @@
       "calls": [
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -41,7 +41,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "header": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -52,7 +52,7 @@
                 "note": {
                   "$repeat": [
                     "a",
-                    4096
+                    512
                   ]
                 },
                 "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
@@ -65,7 +65,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -96,7 +96,7 @@
                 "note": {
                   "$repeat": [
                     "a",
-                    4096
+                    512
                   ]
                 },
                 "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
@@ -120,11 +120,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature left out"
+          "why": "sent left out"
         },
         {
           "args": {
-            "signature": null,
+            "sent": null,
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "starts": {
               "reagent": {
@@ -136,11 +136,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature null"
+          "why": "sent null"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a",
               "x_unknown": 1
@@ -156,11 +156,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature with a member it does not have"
+          "why": "sent with a member it does not have"
         },
         {
           "args": {
-            "signature": [
+            "sent": [
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -176,11 +176,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature as a list of its members"
+          "why": "sent as a list of its members"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "header": "a"
             },
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
@@ -194,11 +194,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature delivery left out"
+          "why": "sent delivery left out"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": null,
               "header": "a"
             },
@@ -213,11 +213,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature delivery null"
+          "why": "sent delivery null"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "",
               "header": "a"
             },
@@ -232,11 +232,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature delivery empty"
+          "why": "sent delivery empty"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "header": "a"
             },
@@ -251,11 +251,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature delivery one character past its most"
+          "why": "sent delivery one character past its most"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "header": "a"
             },
@@ -270,11 +270,11 @@
             "title": "a"
           },
           "expect": "accepted",
-          "why": "signature delivery at its most"
+          "why": "sent delivery at its most"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": 1,
               "header": "a"
             },
@@ -289,11 +289,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature delivery a number"
+          "why": "sent delivery a number"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a"
             },
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
@@ -307,11 +307,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature header left out"
+          "why": "sent header left out"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": null
             },
@@ -326,11 +326,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature header null"
+          "why": "sent header null"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": ""
             },
@@ -345,11 +345,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature header empty"
+          "why": "sent header empty"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             },
@@ -364,11 +364,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature header one character past its most"
+          "why": "sent header one character past its most"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             },
@@ -383,11 +383,11 @@
             "title": "a"
           },
           "expect": "accepted",
-          "why": "signature header at its most"
+          "why": "sent header at its most"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": 1
             },
@@ -402,11 +402,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature header a number"
+          "why": "sent header a number"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -421,11 +421,11 @@
             "title": "a"
           },
           "expect": "accepted",
-          "why": "signature prefix left out"
+          "why": "sent prefix left out"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a",
               "prefix": null
@@ -441,11 +441,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature prefix null"
+          "why": "sent prefix null"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a",
               "prefix": ""
@@ -461,11 +461,11 @@
             "title": "a"
           },
           "expect": "accepted",
-          "why": "signature prefix empty"
+          "why": "sent prefix empty"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a",
               "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -481,11 +481,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature prefix one character past its most"
+          "why": "sent prefix one character past its most"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a",
               "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -501,11 +501,11 @@
             "title": "a"
           },
           "expect": "accepted",
-          "why": "signature prefix at its most"
+          "why": "sent prefix at its most"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a",
               "prefix": 1
@@ -521,11 +521,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature prefix a number"
+          "why": "sent prefix a number"
         },
         {
           "args": {
-            "signature": "x",
+            "sent": "x",
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "starts": {
               "reagent": {
@@ -537,11 +537,11 @@
             "title": "a"
           },
           "expect": "refused",
-          "why": "signature a text"
+          "why": "sent a text"
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -559,7 +559,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -578,7 +578,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -597,7 +597,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -616,7 +616,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -635,7 +635,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -654,7 +654,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -673,7 +673,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -685,7 +685,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -698,7 +698,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -711,7 +711,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -726,7 +726,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -749,7 +749,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -762,7 +762,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -782,7 +782,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -801,7 +801,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -819,7 +819,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -838,7 +838,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -857,7 +857,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -876,7 +876,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -895,7 +895,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -914,7 +914,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -933,7 +933,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -951,7 +951,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -970,7 +970,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -989,7 +989,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1008,7 +1008,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1027,7 +1027,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1046,7 +1046,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1064,7 +1064,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1083,7 +1083,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1102,7 +1102,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1121,7 +1121,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1134,7 +1134,7 @@
                   "a": {
                     "$repeat": [
                       "a",
-                      65536
+                      4096
                     ]
                   }
                 }
@@ -1147,7 +1147,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1162,7 +1162,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1175,7 +1175,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1194,7 +1194,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1204,7 +1204,7 @@
                 {
                   "$repeat": [
                     "a",
-                    4096
+                    512
                   ]
                 },
                 "thr_01a09fee-045b-770b-b745-a62792bb8798"
@@ -1217,7 +1217,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1234,7 +1234,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1252,7 +1252,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1270,7 +1270,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1280,7 +1280,7 @@
                 "note": {
                   "$repeat": [
                     "a",
-                    4097
+                    513
                   ]
                 },
                 "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
@@ -1293,7 +1293,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1303,7 +1303,7 @@
                 "note": {
                   "$repeat": [
                     "a",
-                    4096
+                    512
                   ]
                 },
                 "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
@@ -1316,7 +1316,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1334,7 +1334,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1351,7 +1351,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1369,7 +1369,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1387,7 +1387,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1405,7 +1405,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1423,7 +1423,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1441,7 +1441,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1459,7 +1459,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1474,7 +1474,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1492,7 +1492,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1511,7 +1511,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1530,7 +1530,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1549,7 +1549,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },
@@ -1568,7 +1568,7 @@
         },
         {
           "args": {
-            "signature": {
+            "sent": {
               "delivery": "a",
               "header": "a"
             },

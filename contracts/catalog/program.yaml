@@ -223,8 +223,9 @@ $defs:
   # with, or as the browser your Aqua uses.
   Way: { type: string, enum: [terminal, mcp, brain, browser] }
   # For a shell. No credential goes here: whatever else the program starts
-  # can read it.
-  Command: { type: string, minLength: 1, maxLength: 4096 }
+  # can read it. Whoever adds a program signs for it, so what it runs and is
+  # given is short enough to be shown to them.
+  Command: { type: string, minLength: 1, maxLength: 512 }
   # The folder it is started in: gone when its session ends, or kept with
   # what it signed in to.
   Folder:
@@ -246,11 +247,11 @@ $defs:
   # The hosts it may reach. Without it, every public one.
   Hosts:
     type: array
-    maxItems: 64
+    maxItems: 12
     items: { type: string, minLength: 1, maxLength: 255 }
   Environment:
     type: array
-    maxItems: 64
+    maxItems: 14
     items: { $ref: "#/$defs/Variable" }
   Variable:
     type: object
@@ -263,7 +264,7 @@ $defs:
           - type: object
             additionalProperties: false
             required: [text]
-            properties: { text: { type: string, maxLength: 4096 } }
+            properties: { text: { type: string, maxLength: 400 } }
           # A credential of your vault that may be shown to code.
           - type: object
             additionalProperties: false
@@ -302,7 +303,7 @@ $defs:
       # The names alone.
       environment:
         type: array
-        maxItems: 64
+        maxItems: 14
         items: { type: string, minLength: 1, maxLength: 64 }
       hosts: { $ref: "#/$defs/Hosts" }
       sessions:

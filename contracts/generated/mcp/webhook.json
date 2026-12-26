@@ -13,7 +13,7 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
-          "signature": {
+          "sent": {
             "additionalProperties": false,
             "properties": {
               "delivery": {
@@ -85,7 +85,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "note": {
-                        "maxLength": 4096,
+                        "maxLength": 512,
                         "minLength": 1,
                         "type": "string"
                       },
@@ -116,7 +116,7 @@
           }
         },
         "required": [
-          "signature",
+          "sent",
           "signed_with",
           "starts",
           "title"

@@ -24,12 +24,12 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [title, signed_with, signature, starts]
+      required: [title, signed_with, sent, starts]
       properties:
         title: { type: string, minLength: 1, maxLength: 120 }
         # A signing credential of your vault, which its sender signs with.
         signed_with: { $ref: "#/$defs/EntryId" }
-        signature: { $ref: "#/$defs/Signature" }
+        sent: { $ref: "#/$defs/Sent" }
         starts: { $ref: "#/$defs/Starts" }
     answers:
       created:
@@ -43,7 +43,7 @@ operations:
     words:
       title: Make a webhook
       sentence: Whoever can sign with this credential can start this under your name, until you end it.
-      labels: { title: Called, signed_with: Signed with, signature: Signature, starts: Starts }
+      labels: { title: Called, signed_with: Signed with, sent: Sent, starts: Starts }
 
 $defs:
   EntryId:
@@ -70,13 +70,14 @@ $defs:
     maxLength: 200
     x-rust: prima::EntryRef
     examples: ["r:local.http"]
-  # An HMAC-SHA-256 of the body as it was sent, in hexadecimal.
-  Signature:
+  # How a delivery says who sent it, and which it is. Its signature is an
+  # HMAC-SHA-256 of the body as it was sent, in hexadecimal.
+  Sent:
     type: object
     additionalProperties: false
     required: [header, delivery]
     properties:
-      # The header that holds it, and what stands there before it:
+      # The header that holds the signature, and what stands there before it:
       # `x-hub-signature-256` and `sha256=`.
       header: { type: string, minLength: 1, maxLength: 64 }
       prefix: { type: string, maxLength: 32 }
@@ -93,6 +94,9 @@ $defs:
         additionalProperties: false
         required: [thread]
         properties: { thread: { $ref: "#/$defs/Note" } }
+  # Whoever makes a webhook signs for it, so all of it is short enough to be
+  # shown to them.
+
   # A function that takes a `webhook` of host.wit's type. It is given the
   # delivery beside this input.
   Reagent:
@@ -102,11 +106,11 @@ $defs:
     properties:
       entry: { $ref: "#/$defs/Entry" }
       function: { type: string, minLength: 1, maxLength: 200 }
-      input: { x-document: { maxBytes: 65536 } }
+      input: { x-document: { maxBytes: 4096 } }
   Note:
     type: object
     additionalProperties: false
     required: [thread, note]
     properties:
       thread: { $ref: "#/$defs/ThreadId" }
-      note: { type: string, minLength: 1, maxLength: 4096 }
+      note: { type: string, minLength: 1, maxLength: 512 }
