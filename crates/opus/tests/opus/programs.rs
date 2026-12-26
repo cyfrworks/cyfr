@@ -45,8 +45,8 @@ use opus::ops::{
     ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramSession,
     ProgramUpdate, program::Written,
 };
-use opus::testkit::NoPacks;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
+use opus::testkit::{NoPacks, Outside};
 use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
 use prima::task::{BoxFuture, Canceller, Tasks, Work};
 use prima::{
@@ -254,6 +254,7 @@ impl Home {
             Arc::new(compendium),
             locus.clone(),
             packs,
+            Arc::new(Outside::default()),
             Arc::new(NoQuota),
         );
         let me = people().seated[0];

@@ -29,6 +29,7 @@ mod places;
 pub mod ports;
 mod programs;
 mod purge;
+mod rest;
 mod rows;
 mod runs;
 mod schedules;
@@ -57,7 +58,7 @@ pub use host::{Aloud, Spoken};
 pub use locus::{
     BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusClient, LocusEndpoint,
 };
-pub use ports::{PackMount, PackSource};
+pub use ports::{OutwardHttp, PackMount, PackSource, Unattached};
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
     BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,
@@ -106,6 +107,8 @@ pub struct Opus {
     /// Where a person's files are kept, at the cost of whoever has them.
     blobs: Blobs,
     engine: runs::Engine,
+    /// What sends a request that carries no credential.
+    outward: Arc<dyn OutwardHttp>,
     /// Where a host's name is looked up.
     names: Arc<dyn ports::Names>,
     /// What each caller of the host API presented of late.
@@ -130,6 +133,7 @@ impl Opus {
         compendium: Arc<Compendium>,
         locus: Arc<LocusClient>,
         packs: Arc<dyn PackSource>,
+        outward: Arc<dyn OutwardHttp>,
         quota: Arc<dyn Quota>,
     ) -> Self {
         let blobs = sanctum.store().blobs(quota);
@@ -144,6 +148,7 @@ impl Opus {
             packs,
             blobs,
             engine: runs::Engine::Locus,
+            outward,
             names: Arc::new(ports::SystemNames),
             nonces: Arc::default(),
             held: Arc::default(),

@@ -36,6 +36,10 @@ async fn a_file_reaches_another_by_an_offer_they_accept_and_as_it_was_offered() 
     for who in [me, them] {
         assert_eq!(home.sees(who).await, std::slice::from_ref(&expected));
     }
+    // Whoever opens the home next is to end it by then.
+    let wakes = home.opus.next_wake().await.unwrap();
+    assert_eq!(wakes.map(|wakes| wakes.0), Some(now + 7 * DAY_MS));
+    assert_eq!(home.opus.is_busy().await, Ok(false));
     assert!(home.sees(home.other).await.is_empty());
     let listing = json!({ "thread": home.thread });
     let refused = home.refused(home.outsider, "offers", listing).await;
@@ -70,6 +74,7 @@ async fn a_file_reaches_another_by_an_offer_they_accept_and_as_it_was_offered() 
         .await;
     assert_eq!(again, expected);
     assert_eq!(home.everything(them).await, landed);
+    assert_eq!(home.opus.next_wake().await, Ok(None));
 }
 
 /// V1: "an offer to a person the sender shares no athanor with is refused",

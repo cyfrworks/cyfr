@@ -188,7 +188,15 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
     let locus = Arc::new(LocusClient::new(None));
     let quota = Arc::new(rooms.clone());
-    let opus = Opus::new(sanctum, compendium, locus, Arc::new(NoPacks), quota);
+    let outward = Arc::new(crate::testkit::Outside::default());
+    let opus = Opus::new(
+        sanctum,
+        compendium,
+        locus,
+        Arc::new(NoPacks),
+        outward,
+        quota,
+    );
     let [sender, recipient, other] = people().seated;
     Home {
         opus,

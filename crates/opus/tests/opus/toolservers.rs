@@ -12,6 +12,8 @@ mod accounts;
 mod allowed;
 #[path = "toolservers/answers.rs"]
 mod answers;
+#[path = "toolservers/bare.rs"]
+mod bare;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -850,12 +852,11 @@ async fn a_server_nothing_can_be_sent_to_is_failing_and_says_why() {
     home.round().await;
     let open = home.stands(me, "open").await;
     assert_eq!(open["reached"], json!({ "url": URL }));
-    let expected = "CYFR reaches a server only with a credential of your vault for now.";
     assert_eq!(
         (&open["state"], &open["reason"]),
-        (&json!("failing"), &json!(expected))
+        (&json!("failing"), &json!("Nobody is there."))
     );
-    assert!(home.sent().is_empty());
+    assert_eq!(home.hosts.outside().sent().len(), 1);
     // A program they do not have is none of theirs to connect.
     let mine = json!({ "server": "mine", "at": { "program": "tools" } });
     let no = home.connects(mine).await.unwrap_err();

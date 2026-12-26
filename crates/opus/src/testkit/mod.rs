@@ -8,6 +8,7 @@ pub mod locus;
 pub mod programs;
 
 mod host;
+mod outside;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
@@ -27,6 +28,7 @@ use crate::{LocusClient, LocusEndpoint, Opus, PackMount, PackSource};
 
 pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
+pub use outside::Outside;
 
 /// A run a test's Opus was asked to start.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,6 +177,7 @@ impl Scripted {
             compendium,
             locus,
             Arc::new(NoPacks),
+            Arc::new(Outside::default()),
             Arc::new(NoQuota),
         );
         Opus {
@@ -206,9 +209,15 @@ pub struct Hosts {
     looked_up: Arc<Mutex<Vec<String>>>,
     /// The hosts whose lookup waits to be let go, each with what lets it.
     held: BTreeMap<String, Arc<tokio::sync::Semaphore>>,
+    outside: Outside,
 }
 
 impl Hosts {
+    /// What is at those addresses for a request that carries no credential.
+    pub fn outside(&self) -> &Outside {
+        &self.outside
+    }
+
     pub fn at(mut self, host: &str, address: IpAddr) -> Self {
         self.at.entry(host.to_owned()).or_default().push(address);
         self
@@ -249,6 +258,7 @@ impl Hosts {
             compendium,
             locus,
             Arc::new(NoPacks),
+            Arc::new(self.outside.clone()),
             Arc::new(NoQuota),
         );
         Opus {
