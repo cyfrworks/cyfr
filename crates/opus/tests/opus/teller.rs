@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use prima::locus::envelope::write_ok;
 use prima::mask::Forms;
 use prima::teller::{
-    Answer, Control, End, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Job, MAX_FRAME_BYTES,
+    Answer, Control, End, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Job, MAX_DATA_BYTES,
 };
 use sanctum::Custody;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -141,7 +141,7 @@ async fn one(mut stream: UnixStream, asked: Arc<Mutex<Vec<&'static str>>>) {
                     None => return,
                 }
             }
-            for piece in out.chunks(MAX_FRAME_BYTES) {
+            for piece in out.chunks(MAX_DATA_BYTES) {
                 says(&mut stream, &mut exchange, Frame::Data(piece.to_vec())).await;
             }
             says(&mut stream, &mut exchange, Flow::End.into()).await;

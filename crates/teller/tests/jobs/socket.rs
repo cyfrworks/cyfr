@@ -6,7 +6,8 @@
 use std::time::Duration;
 
 use prima::teller::{
-    Answer, Control, CredentialKind, Flow, Frame, Job, RequestHead, TellerRefusal, Template,
+    Answer, Control, CredentialKind, Flow, Frame, Job, MAX_DATA_BYTES, MAX_IN_FLIGHT_BYTES,
+    RequestHead, TellerRefusal, Template,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -375,15 +376,16 @@ fn a_socket_passes_long_messages_both_ways() {
         // Frames a server could have sent, since they come back as one's.
         let payload = vec![b'x'; 60_000];
         let head = [0x82, 126, 0xea, 0x60];
-        let frame = [&head, payload.as_slice()].concat();
-        let (mut said, mut heard, mut ended) = (0, Vec::<u8>::new(), false);
+        let all = [&head, payload.as_slice()].concat().repeat(50);
+        let mut left = all.chunks(MAX_DATA_BYTES).peekable();
+        let (mut heard, mut ended) = (Vec::<u8>::new(), false);
         while !client.exchange.done() {
-            if said < 50 && client.exchange.room(prima::teller::End::Home) >= frame.len() {
-                client.say(Frame::Data(frame.clone())).await;
-                said += 1;
+            let room = client.exchange.room(prima::teller::End::Home);
+            if let Some(next) = left.next_if(|next| next.len() <= room) {
+                client.say(Frame::Data(next.to_vec())).await;
                 continue;
             }
-            if said == 50 && !ended {
+            if left.peek().is_none() && !ended {
                 client.say(Flow::End).await;
                 ended = true;
             }
@@ -394,7 +396,7 @@ fn a_socket_passes_long_messages_both_ways() {
                 }
             }
         }
-        assert!(heard == frame.repeat(50));
+        assert!(heard == all);
     });
 }
 
@@ -418,8 +420,8 @@ fn a_platform_that_hangs_up_is_heard_out() {
         let mut client = opened(&rig).await;
         // The platform is gone before any of this could be written to it.
         server.did.await.unwrap();
-        for _ in 0..8 {
-            client.say(Frame::Data(vec![0; 60_000])).await;
+        for _ in 0..MAX_IN_FLIGHT_BYTES / MAX_DATA_BYTES {
+            client.say(Frame::Data(vec![0; MAX_DATA_BYTES])).await;
         }
         assert_eq!(client.hear_rest().await, close);
     });

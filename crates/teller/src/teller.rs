@@ -45,13 +45,6 @@ const HANG_UP_WITHIN: Duration = Duration::from_secs(5);
 /// (`process.rs`) are left to the jobs that end.
 const MAX_SESSIONS: usize = 256;
 
-/// The most bytes that wait to be masked, in all masks together. One mask may
-/// have as many as are in flight one way (`MAX_IN_FLIGHT_BYTES`) where the
-/// home is slow to read what it is given back, and few ever do. If all of them
-/// did they would not fit in the 64 MiB the process is given: the one that
-/// goes past this is refused, and the others go on.
-const MAX_WAITING_BYTES: usize = 32 * 1024 * 1024;
-
 /// What the first job reads from the folder. Until then no key is in
 /// memory.
 struct Warm {
@@ -64,8 +57,6 @@ pub(crate) struct Teller {
     pub(crate) policy: Policy,
     warm: Mutex<Option<Warm>>,
     sessions: Semaphore,
-    /// The bytes that may still wait to be masked.
-    waiting: Semaphore,
     /// The last opening greeted, for the masks and sockets of those before
     /// it.
     served: watch::Sender<Option<Generation>>,
@@ -144,7 +135,6 @@ impl Teller {
             policy,
             warm: Mutex::new(None),
             sessions: Semaphore::new(MAX_SESSIONS),
-            waiting: Semaphore::new(MAX_WAITING_BYTES),
             served: watch::Sender::new(None),
             refreshes: Refreshes::default(),
             #[cfg(feature = "testkit")]
@@ -166,19 +156,6 @@ impl Teller {
     /// dropped.
     pub(crate) fn session(&self) -> Result<SemaphorePermit<'_>, TellerRefusal> {
         self.sessions.try_acquire().map_err(|_| TellerRefusal::Busy)
-    }
-
-    /// Room for so many `bytes` to wait to be masked, until it is dropped.
-    pub(crate) fn waits(&self, bytes: usize) -> Result<SemaphorePermit<'_>, TellerRefusal> {
-        let bytes = u32::try_from(bytes).map_err(|_| TellerRefusal::Busy)?;
-        let room = self.waiting.try_acquire_many(bytes);
-        room.map_err(|_| TellerRefusal::Busy)
-    }
-
-    /// The same, with room for no more than so many bytes.
-    #[cfg(feature = "testkit")]
-    pub(crate) fn let_wait(&self, bytes: usize) {
-        self.waiting.forget_permits(MAX_WAITING_BYTES - bytes);
     }
 
     fn state(&self) -> MutexGuard<'_, Option<Warm>> {

@@ -7,7 +7,7 @@
 use std::io;
 
 use prima::teller::{
-    End, Exchange, FRAME_HEAD_BYTES, Frame, FrameKind, MAX_FRAME_BYTES, WireRefusal,
+    End, Exchange, FRAME_HEAD_BYTES, Frame, FrameKind, MAX_DATA_BYTES, WireRefusal,
 };
 use tokio::io::AsyncWriteExt as _;
 use tokio::io::Interest;
@@ -71,16 +71,11 @@ impl Home {
         Ok(())
     }
 
-    /// Whether the home may be waiting for an `ack` before it goes on.
-    pub(crate) fn home_is_full(&self) -> bool {
-        self.exchange.room(End::Home) < MAX_FRAME_BYTES
-    }
-
     /// Says as much of `left` as there is credit for and as a turn should
     /// write, a frame at a time.
     pub(crate) fn say_from(&mut self, left: &mut Vec<u8>) -> Result<(), WireRefusal> {
-        while !left.is_empty() && self.unwritten.len() < MAX_FRAME_BYTES {
-            let next = left.len().min(MAX_FRAME_BYTES);
+        while !left.is_empty() && self.unwritten.len() < MAX_DATA_BYTES {
+            let next = left.len().min(MAX_DATA_BYTES);
             if self.exchange.room(End::Teller) < next {
                 break;
             }
@@ -124,8 +119,9 @@ impl Home {
                 .await
                 .map_err(|_| Gone::Closed)?;
             if ready.is_readable() {
-                // At most one frame that is not whole yet is held here.
-                self.unread.reserve(MAX_FRAME_BYTES);
+                // At most one frame that is not whole yet is held here, and
+                // most are short.
+                self.unread.reserve(MAX_DATA_BYTES);
                 match self.stream.try_read_buf(&mut self.unread) {
                     Ok(0) => return Err(Gone::Closed),
                     Ok(_) => {}

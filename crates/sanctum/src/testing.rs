@@ -24,7 +24,7 @@ use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
-    MAX_FRAME_BYTES, Sealed, WireRefusal,
+    MAX_DATA_BYTES, Sealed, WireRefusal,
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation,
@@ -1770,7 +1770,7 @@ impl Wire {
             End::Teller => End::Home,
         };
         let mut taken = Vec::new();
-        for chunk in piece.chunks(MAX_FRAME_BYTES) {
+        for chunk in piece.chunks(MAX_DATA_BYTES) {
             if let Frame::Data(bytes) = self.cross(from, Frame::Data(chunk.to_vec()))? {
                 let bytes_taken = bytes.len() as u64;
                 self.cross(to, Flow::Ack { bytes: bytes_taken }.into())?;

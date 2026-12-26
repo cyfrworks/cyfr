@@ -89,7 +89,7 @@ fn a_long_body_is_checked_whole() {
         let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
         mac.update(&body);
         let signature = b64::encode_url(&mac.finalize().into_bytes());
-        let pieces: Vec<_> = body.chunks(prima::teller::MAX_FRAME_BYTES).collect();
+        let pieces: Vec<_> = body.chunks(prima::teller::MAX_DATA_BYTES).collect();
         assert!(verified(&rig, &held, signature, &pieces).await);
     });
 }

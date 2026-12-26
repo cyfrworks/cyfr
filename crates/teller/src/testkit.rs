@@ -53,12 +53,6 @@ impl Handed {
         Ok(Self(Arc::new(teller)))
     }
 
-    /// Has room for no more than so many bytes to wait to be masked, from the
-    /// first job on.
-    pub fn lets_wait(&self, bytes: usize) {
-        self.0.let_wait(bytes);
-    }
-
     /// Does the one job `stream` brings.
     pub async fn serve(&self, stream: UnixStream) {
         self.0.serve(stream).await;
@@ -121,7 +115,7 @@ pub fn answer(credential: &str, answer: &[u8], piece: usize) -> Vec<u8> {
     now(async {
         let mask = Forms::of_credentials(&[credential]);
         let (mut theirs, ours) = tokio::io::duplex(1024 * 1024);
-        let upload = Upload::default();
+        let upload = Upload::of(0);
         upload.end();
         let sending = Sending {
             ready: Ready {

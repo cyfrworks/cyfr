@@ -7,6 +7,7 @@
 //! up is `teller_socket.rs`'s, which has one that does as it is told.
 
 mod account;
+mod crowd;
 mod teller;
 
 use std::net::{SocketAddr, SocketAddrV4};

@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow,
-    Frame, FrameKind, Held, IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, Sealed,
+    Frame, FrameKind, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, Placement, Sealed,
     TellerRefusal, VERSION,
 };
 use prima::{Activation, Generation, HomeId};
@@ -179,7 +179,7 @@ impl Client {
         let mut ended = false;
         loop {
             while !ended && !self.exchange.done() {
-                let (next, rest) = body.split_at(body.len().min(MAX_FRAME_BYTES));
+                let (next, rest) = body.split_at(body.len().min(MAX_DATA_BYTES));
                 if next.is_empty() {
                     self.say(Flow::End).await;
                     ended = true;
@@ -333,7 +333,13 @@ impl Rig {
         })
     }
 
+    /// Sends `job` with `body`, whose length it says.
     async fn send(&self, job: Job, body: &[u8]) -> Reply {
+        let job = with(job, |job| job.limits.request_bytes = body.len() as u64);
+        self.send_as_it_says(job, body).await
+    }
+
+    async fn send_as_it_says(&self, job: Job, body: &[u8]) -> Reply {
         let mut client = self.connect();
         client.say(job).await;
         client.send(body).await
@@ -626,7 +632,7 @@ fn what_is_refused_is_never_sent() {
         rig.open(3).await;
         let job = with(job, |job| job.generation = opening(3));
 
-        let cases: [(TellerRefusal, Change); 9] = [
+        let cases: [(TellerRefusal, Change); 8] = [
             (TellerRefusal::StaleGeneration, |job| {
                 job.generation = opening(2);
             }),
@@ -654,13 +660,16 @@ fn what_is_refused_is_never_sent() {
                 job.placement = path();
                 job.url = "https://api.openai.com/".to_owned();
             }),
-            (TellerRefusal::TooLarge, |job| job.limits.request_bytes = 3),
         ];
         for (at, (why, change)) in cases.into_iter().enumerate() {
             let reply = rig.send(with(job.clone(), change), b"body").await;
             assert_eq!(reply.end, Heard::Refused(why), "case {at}");
             assert!(reply.head.is_none() && reply.body.is_empty());
         }
+        // Longer than it says it is, by the first of it.
+        let short = with(job.clone(), |job| job.limits.request_bytes = 3);
+        let reply = rig.send_as_it_says(short, b"body").await;
+        assert_eq!(reply.end, Heard::Refused(TellerRefusal::TooLarge));
         assert_eq!(server.connected.load(Ordering::Relaxed), 0);
         assert_eq!(rig.send(job, b"body").await.end, Heard::Whole);
         assert_eq!(server.connected.load(Ordering::Relaxed), 1);
@@ -812,39 +821,37 @@ fn an_encoded_answer_is_refused() {
 fn long_bodies_cross_whole_in_both_directions() {
     run(async {
         let authority = Authority::new();
+        const LENGTH: usize = 5_000_000;
         let server = upstream(&authority, "api.openai.com", |stream| async move {
             let (mut from, mut to) = tokio::io::split(stream);
             let mut head = Vec::new();
             while !head.ends_with(b"\r\n\r\n") {
                 head.push(from.read_u8().await.unwrap());
             }
-            to.write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n")
-                .await
-                .unwrap();
-            // The request's own chunks are the answer's.
-            let mut last = Vec::new();
+            let answer = format!("HTTP/1.1 200 OK\r\ncontent-length: {LENGTH}\r\n\r\n");
+            to.write_all(answer.as_bytes()).await.unwrap();
+            let mut left = LENGTH;
             let mut piece = vec![0; 100_000];
-            while !last.ends_with(b"\r\n0\r\n\r\n") {
+            while left > 0 {
                 let read = from.read(&mut piece).await.unwrap();
-                assert!(read > 0);
+                assert!((1..=left).contains(&read));
                 to.write_all(&piece[..read]).await.unwrap();
                 to.flush().await.unwrap();
-                last = [&last[last.len().saturating_sub(7)..], &piece[..read]].concat();
+                left -= read;
             }
             String::from_utf8(head).unwrap()
         })
         .await;
         let rig = Rig::new(Some(server.address), &authority);
-        let body: Vec<u8> = (0..5_000_000u32).map(|at| (at % 251) as u8).collect();
+        let body: Vec<u8> = (0..LENGTH).map(|at| (at % 251) as u8).collect();
         let reply = rig.send(rig.job().await, &body).await;
         assert_eq!(reply.end, Heard::Whole);
         assert!(reply.body == body);
+        // It was told how long that is before most of it was there.
+        let head = server.did.await.unwrap();
         assert!(
-            server
-                .did
-                .await
-                .unwrap()
-                .contains("transfer-encoding: chunked")
+            head.contains(&format!("\r\ncontent-length: {LENGTH}\r\n")),
+            "{head}"
         );
     });
 }
@@ -914,9 +921,35 @@ fn a_request_that_grows_too_large_as_it_goes_out_may_have_been_sent() {
         let rig = Rig::new(Some(server.address), &authority);
         let most = 3 * 1024 * 1024;
         let job = with(rig.job().await, |job| job.limits.request_bytes = most);
-        let reply = rig.send(job, &vec![b'x'; 4 * 1024 * 1024]).await;
+        let body = vec![b'x'; 4 * 1024 * 1024];
+        let reply = rig.send_as_it_says(job, &body).await;
         assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::TooLarge));
         server.did.await.unwrap();
+    });
+}
+
+/// One that ends before it is as long as its job said is no request: the
+/// upstream never has all of it, and the home is told nothing.
+#[test]
+fn a_request_that_ends_too_soon_is_hung_up_on() {
+    run(async {
+        let authority = Authority::new();
+        let server = upstream(&authority, "api.openai.com", |mut stream| async move {
+            let mut came = Vec::new();
+            // Until the teller hangs up.
+            let _ = stream.read_to_end(&mut came).await;
+            came
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let job = with(rig.job().await, |job| job.limits.request_bytes = 5);
+        let reply = rig.send_as_it_says(job, b"body").await;
+        assert_eq!(reply.end, Heard::Cut);
+        let came = String::from_utf8(server.did.await.unwrap()).unwrap();
+        assert!(
+            came.is_empty() || came.contains("\r\ncontent-length: 5\r\n"),
+            "{came}"
+        );
     });
 }
 
@@ -965,8 +998,7 @@ fn a_home_that_leaves_takes_its_request_with_it() {
     });
 }
 
-/// The home was opened again while a request of the old opening was still
-/// being given its body.
+/// The home was opened again before the first of a request's body had come.
 #[test]
 fn a_request_of_an_opening_that_ended_is_not_sent() {
     run(async {
@@ -976,12 +1008,11 @@ fn a_request_of_an_opening_that_ended_is_not_sent() {
         })
         .await;
         let rig = Rig::new(Some(server.address), &authority);
-        let job = rig.job().await;
+        let job = with(rig.job().await, |job| job.limits.request_bytes = 1);
         let mut client = rig.connect();
         client.say(job).await;
-        client.say(Frame::Data(b"x".to_vec())).await;
         rig.open(2).await;
-        let reply = client.send(b"").await;
+        let reply = client.send(b"x").await;
         assert_eq!(reply.end, Heard::Refused(TellerRefusal::StaleGeneration));
         assert!(server.did.await.unwrap(), "not a byte of it was sent");
     });

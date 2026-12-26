@@ -5,9 +5,10 @@
 //! one job for each connection.
 //!
 //! A frame is a 4-byte big-endian length, one kind byte and its payload.
-//! The length counts the payload alone, at most `MAX_FRAME_BYTES`. A
-//! control frame is one JSON document in its canonical form (RFC 8785) and
-//! no other, and a data frame raw bytes, of which there is one at least.
+//! The length counts the payload alone. A control frame is one JSON document
+//! in its canonical form (RFC 8785) and no other, at most `MAX_FRAME_BYTES`
+//! of it, and a data frame raw bytes, one at least and at most
+//! `MAX_DATA_BYTES`.
 //!
 //! The home speaks first, with its job. What follows is
 //!
@@ -25,9 +26,11 @@
 //!               data… inject data… ◄── data… end
 //! ```
 //!
-//! A `send` always has a body and it always ends, an empty one at once. The
-//! head may come before the request's body has ended, and `refused` in the
-//! place of any frame the teller has still to send: it is the last.
+//! A `send` always has a body and it always ends, an empty one at once. It
+//! is as long as its job said (`SendLimits`), so that the upstream is told
+//! before the body is there. The head may come before the request's body has
+//! ended, and `refused` in the place of any frame the teller has still to
+//! send: it is the last.
 //!
 //! What a `mask` or a `socket` carries begins once the teller has answered:
 //! a `socket`'s with a head of status 101 and no other, since a platform
@@ -37,7 +40,9 @@
 //! Each end holds at most `MAX_IN_FLIGHT_BYTES` of data the other has not
 //! acknowledged. An `ack` counts the data an end has taken since its last
 //! one, and is owed after every `ACK_BYTES`. Control frames take no credit.
-//! A frame this does not allow ends the connection.
+//! A frame this does not allow ends the connection. So a job whose data
+//! nobody takes stands still, and holds no more than that wherever it does:
+//! the teller has some hundreds of them at once in very little memory.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -61,14 +66,17 @@ pub const VERSION: &str = "cyfr-teller/v1";
 /// The most bytes one frame's payload spans.
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 
+/// The most of them that are data.
+pub const MAX_DATA_BYTES: usize = 16 * 1024;
+
 /// The most unacknowledged bytes either side holds in flight.
-pub const MAX_IN_FLIGHT_BYTES: usize = 1024 * 1024;
+pub const MAX_IN_FLIGHT_BYTES: usize = 32 * 1024;
 
 /// How many bytes an end takes before it owes an `ack`. A sender that waits
 /// for room for one more frame has always sent this much.
-pub const ACK_BYTES: usize = 256 * 1024;
+pub const ACK_BYTES: usize = 16 * 1024;
 
-const _: () = assert!(ACK_BYTES + MAX_FRAME_BYTES <= MAX_IN_FLIGHT_BYTES);
+const _: () = assert!(ACK_BYTES + MAX_DATA_BYTES <= MAX_IN_FLIGHT_BYTES);
 
 /// What a credential is. It decides what may be done with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -488,6 +496,9 @@ impl std::fmt::Debug for RequestHead {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SendLimits {
+    /// The most bytes its body may have, as whoever asks for it says that. In
+    /// a job it is how many there are, which the upstream is told: no more
+    /// are taken, and with fewer the connection ends.
     pub request_bytes: u64,
     pub response_bytes: u64,
     pub timeout_ms: u64,
@@ -759,7 +770,7 @@ pub enum Control {
 /// connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireRefusal {
-    /// A payload past `MAX_FRAME_BYTES`.
+    /// A payload longer than one of its kind may be.
     TooLarge,
     UnknownKind,
     /// A greeting at another version of this wire.
@@ -846,11 +857,19 @@ pub enum FrameKind {
 pub const FRAME_HEAD_BYTES: usize = 5;
 
 impl FrameKind {
+    /// The most bytes a payload of this kind spans.
+    const fn most(self) -> usize {
+        match self {
+            Self::Control => MAX_FRAME_BYTES,
+            Self::Data => MAX_DATA_BYTES,
+        }
+    }
+
     /// The five bytes before a payload of `length` bytes.
     fn head(self, length: usize) -> Result<[u8; FRAME_HEAD_BYTES], WireRefusal> {
         let length = u32::try_from(length)
             .ok()
-            .filter(|length| *length as usize <= MAX_FRAME_BYTES)
+            .filter(|length| *length as usize <= self.most())
             .ok_or(WireRefusal::TooLarge)?;
         let [a, b, c, d] = length.to_be_bytes();
         let kind = match self {
@@ -870,7 +889,7 @@ impl FrameKind {
             _ => return Err(WireRefusal::UnknownKind),
         };
         let length = u32::from_be_bytes([a, b, c, d]) as usize;
-        if length > MAX_FRAME_BYTES {
+        if length > kind.most() {
             Err(WireRefusal::TooLarge)
         } else {
             Ok((kind, length))
@@ -1368,7 +1387,7 @@ mod tests {
         /// its end once it is whole.
         fn send_body(&mut self, body: &mut Vec<u8>, wire: &mut Vec<u8>) {
             while !body.is_empty() {
-                let next = body.len().min(MAX_FRAME_BYTES);
+                let next = body.len().min(MAX_DATA_BYTES);
                 if self.exchange.room(self.end) < next {
                     return;
                 }
@@ -1418,7 +1437,7 @@ mod tests {
 
     #[test]
     fn a_send_crosses_whole_however_long_its_bodies_are() {
-        for length in [0, 1, MAX_FRAME_BYTES, 3 * MAX_IN_FLIGHT_BYTES + 7] {
+        for length in [0, 1, MAX_DATA_BYTES, 3 * MAX_IN_FLIGHT_BYTES + 7] {
             let body: Vec<u8> = (0..length).map(|at| (at % 251) as u8).collect();
             let (mut home, mut teller) = (Party::new(End::Home), Party::new(End::Teller));
             let (mut there, mut back) = (Vec::new(), Vec::new());
@@ -1453,12 +1472,12 @@ mod tests {
     fn a_waiting_sender_is_owed_an_ack() {
         let mut exchange = Exchange::new();
         exchange.pass(End::Home, &send().into()).unwrap();
-        let full = Frame::Data(vec![0; MAX_FRAME_BYTES]);
+        let full = Frame::Data(vec![0; MAX_DATA_BYTES]);
         let mut owed = Owed::default();
         let mut acked = None;
-        while exchange.room(End::Home) >= MAX_FRAME_BYTES {
+        while exchange.room(End::Home) >= MAX_DATA_BYTES {
             exchange.pass(End::Home, &full).unwrap();
-            acked = owed.take(MAX_FRAME_BYTES).or(acked);
+            acked = owed.take(MAX_DATA_BYTES).or(acked);
         }
         assert_eq!(
             exchange.pass(End::Home, &full),
@@ -1497,6 +1516,7 @@ mod tests {
             serde_json::json!({
                 "version": VERSION,
                 "frame_bytes": MAX_FRAME_BYTES,
+                "data_bytes": MAX_DATA_BYTES,
                 "in_flight_bytes": MAX_IN_FLIGHT_BYTES,
                 "ack_bytes": ACK_BYTES,
                 "inject_within_ms": INJECT_WITHIN_MS,
@@ -1709,15 +1729,19 @@ mod tests {
 
     #[test]
     fn a_frame_is_bounded_before_it_is_read() {
-        let largest = Frame::Data(vec![1; MAX_FRAME_BYTES]);
+        let largest = Frame::Data(vec![1; MAX_DATA_BYTES]);
         assert_eq!(frames(&largest.write().unwrap()), [largest]);
-        let larger = Frame::Data(vec![1; MAX_FRAME_BYTES + 1]);
+        let larger = Frame::Data(vec![1; MAX_DATA_BYTES + 1]);
         assert_eq!(larger.write(), Err(WireRefusal::TooLarge));
         assert_eq!(Frame::Data(Vec::new()).write(), Err(WireRefusal::Malformed));
-        assert_eq!(
-            FrameKind::read([0xff, 0xff, 0xff, 0xff, b'd']),
-            Err(WireRefusal::TooLarge)
-        );
+        for (kind, most) in [(b'c', MAX_FRAME_BYTES), (b'd', MAX_DATA_BYTES)] {
+            let head = |length: usize| {
+                let [a, b, c, d] = u32::try_from(length).unwrap().to_be_bytes();
+                FrameKind::read([a, b, c, d, kind])
+            };
+            assert_eq!(head(most).unwrap().1, most);
+            assert_eq!(head(most + 1), Err(WireRefusal::TooLarge));
+        }
     }
 
     /// Locus is told of an athanor by the home that it is of, and no other

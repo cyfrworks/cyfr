@@ -191,6 +191,16 @@ impl Teller {
     pub fn socket(&self) -> PathBuf {
         self.shared.0.join("teller.sock")
     }
+
+    /// The most memory it had at any time, of what it is given: its own, and
+    /// what the kernel holds for it (cgroup v2).
+    pub fn had_at_most(&self) -> u64 {
+        let process = docker(&["inspect", "--format", "{{.State.Pid}}", &self.name]);
+        let group = std::fs::read_to_string(format!("/proc/{process}/cgroup")).unwrap();
+        let group = group.trim().strip_prefix("0::").unwrap();
+        let peak = std::fs::read_to_string(format!("/sys/fs/cgroup{group}/memory.peak"));
+        peak.unwrap().trim().parse().unwrap()
+    }
 }
 
 impl Drop for Teller {

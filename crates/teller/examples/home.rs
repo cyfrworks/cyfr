@@ -17,7 +17,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use prima::teller::{
-    Answer, Control, End, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Job, MAX_FRAME_BYTES,
+    Answer, Control, End, Exchange, FRAME_HEAD_BYTES, Flow, Frame, FrameKind, Job, MAX_DATA_BYTES,
     Owed,
 };
 use serde::Deserialize;
@@ -81,7 +81,7 @@ fn connect(socket: &str) -> io::Result<UnixStream> {
 }
 
 fn say_body(wire: &mut Wire, body: &str) -> io::Result<()> {
-    for piece in body.as_bytes().chunks(MAX_FRAME_BYTES) {
+    for piece in body.as_bytes().chunks(MAX_DATA_BYTES) {
         wire.say(Frame::Data(piece.to_vec()))?;
     }
     wire.say(Flow::End)

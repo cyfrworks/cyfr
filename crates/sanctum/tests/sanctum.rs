@@ -664,7 +664,7 @@ fn request() -> Attach {
         },
         field: None,
         limits: SendLimits {
-            request_bytes: 1,
+            request_bytes: body().len() as u64,
             response_bytes: 64,
             timeout_ms: 1_000,
         },

@@ -300,7 +300,7 @@ def hello(generation=None):
 
 def send(binding, envelope, address, url, placement, body):
     head = {"method": "POST", "url": url, "headers": [["content-type", "application/json"]]}
-    limits = {"request_bytes": 65536, "response_bytes": 65536, "timeout_ms": 10000}
+    limits = {"request_bytes": len(body.encode()), "response_bytes": 65536, "timeout_ms": 10000}
     job = {"job": "send", "generation": 7, "binding": binding, "envelope": envelope, "head": head}
     return {"job": {**job, "address": f"{address}:{PORT}", "placement": placement, "limits": limits}, "body": body}
 

@@ -10,6 +10,7 @@
 
 use std::future::poll_fn;
 use std::io;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker, ready};
@@ -22,10 +23,10 @@ use hyper::{HeaderMap, Request, Response, StatusCode};
 use prima::Secret;
 use prima::mask::Forms;
 use prima::net::FRAMING_HEADERS;
-use prima::teller::{MAX_FRAME_BYTES, TellerRefusal};
+use prima::teller::{MAX_DATA_BYTES, TellerRefusal};
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::sync::{Notify, mpsc};
 #[expect(
     clippy::disallowed_types,
@@ -39,14 +40,15 @@ use crate::request::Ready;
 
 /// The request's body on its way from the home to the upstream. It holds no
 /// more than the home may have in flight.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Upload(Arc<Shared>);
 
-#[derive(Default)]
 struct Shared {
+    /// How long it is, whether or not it is all there yet.
+    length: u64,
     state: Mutex<State>,
-    /// The body is whole, or too long to be waited for.
-    settled: Notify,
+    /// The first of it came.
+    begun: Notify,
     /// Some of it was passed on.
     passed: Notify,
 }
@@ -54,45 +56,51 @@ struct Shared {
 #[derive(Default)]
 struct State {
     held: VecDeque<u8>,
+    begun: bool,
     ended: bool,
-    settled: bool,
     /// Passed on and not yet told of.
     passed: usize,
     waker: Option<Waker>,
 }
 
 impl Upload {
+    pub(crate) fn of(length: u64) -> Self {
+        Self(Arc::new(Shared {
+            length,
+            state: Mutex::default(),
+            begun: Notify::new(),
+            passed: Notify::new(),
+        }))
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn push(&self, bytes: &[u8]) {
-        let mut state = self.state();
-        state.held.extend(bytes);
-        if let Some(waker) = state.waker.take() {
-            waker.wake();
-        }
+        self.comes(|state| state.held.extend(bytes));
     }
 
     pub(crate) fn end(&self) {
+        self.comes(|state| state.ended = true);
+    }
+
+    fn comes(&self, what: impl FnOnce(&mut State)) {
         let mut state = self.state();
-        state.ended = true;
+        what(&mut state);
+        state.begun = true;
         if let Some(waker) = state.waker.take() {
             waker.wake();
         }
         drop(state);
-        self.settle();
+        self.0.begun.notify_one();
     }
 
-    /// Says that the request goes out now, whether its body is whole or not.
-    pub(crate) fn settle(&self) {
-        self.state().settled = true;
-        self.0.settled.notify_one();
-    }
-
-    async fn settled(&self) {
-        while !self.state().settled {
-            self.0.settled.notified().await;
+    /// Waits for the first of it. Nothing is asked of anybody for a home that
+    /// is gone by then.
+    async fn begun(&self) {
+        while !self.state().begun {
+            self.0.begun.notified().await;
         }
     }
 
@@ -106,24 +114,11 @@ impl Upload {
             self.0.passed.notified().await;
         }
     }
-
-    /// The body as the client reads it. One that is whole says how long it
-    /// is, and is sent with its length; any other goes out in chunks.
-    fn body(&self) -> Outgoing {
-        let state = self.state();
-        Outgoing {
-            length: state.ended.then_some(state.held.len() as u64),
-            upload: self.clone(),
-        }
-    }
 }
 
-struct Outgoing {
-    upload: Upload,
-    length: Option<u64>,
-}
-
-impl Body for Outgoing {
+/// The body as the client reads it, which sends its length before it. One that
+/// ends before it is that long is no body, and the connection ends with it.
+impl Body for Upload {
     type Data = Bytes;
     type Error = Infallible;
 
@@ -131,13 +126,13 @@ impl Body for Outgoing {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        let mut state = self.upload.state();
-        let next = state.held.len().min(MAX_FRAME_BYTES);
+        let mut state = self.state();
+        let next = state.held.len().min(MAX_DATA_BYTES);
         if next > 0 {
             let bytes: Vec<u8> = state.held.drain(..next).collect();
             state.passed += next;
             drop(state);
-            self.upload.0.passed.notify_one();
+            self.0.passed.notify_one();
             Poll::Ready(Some(Ok(Frame::data(bytes.into()))))
         } else if state.ended {
             Poll::Ready(None)
@@ -148,11 +143,11 @@ impl Body for Outgoing {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.length == Some(0)
+        self.0.length == 0
     }
 
     fn size_hint(&self) -> SizeHint {
-        self.length.map(SizeHint::with_exact).unwrap_or_default()
+        SizeHint::with_exact(self.0.length)
     }
 }
 
@@ -211,16 +206,14 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
     }
 
     async fn dial(self, tell: &mpsc::Sender<Said>) -> Result<(), Failed> {
-        self.upload.settled().await;
+        self.upload.begun().await;
         let stream = connect(&self.ready, &self.tls).await?;
         self.talk(stream, tell).await
     }
 
     /// Speaks over `stream`, which is the upstream's.
     pub(crate) async fn talk(self, stream: Wire, tell: &mpsc::Sender<Said>) -> Result<(), Failed> {
-        let (mut sender, connection) = http1::handshake(Io(stream))
-            .await
-            .map_err(|_| TellerRefusal::ConnectFailed)?;
+        let (mut sender, connection) = speaks(stream).await?;
         // Dropped with this future, which ends the connection.
         #[expect(
             clippy::disallowed_types,
@@ -231,7 +224,7 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
         (self.goes_out)()?;
 
         let response = sender
-            .send_request(request(self.ready, self.upload.body()))
+            .send_request(request(self.ready, self.upload))
             .await
             .map_err(|_| Failed::Cut)?;
 
@@ -296,9 +289,7 @@ pub(crate) async fn fetch(
     goes_out: impl Fn() -> Result<(), TellerRefusal>,
 ) -> Result<(StatusCode, Secret<Vec<u8>>), Failed> {
     let stream = connect(&ready, tls).await?;
-    let (mut sender, connection) = http1::handshake(Io(stream))
-        .await
-        .map_err(|_| TellerRefusal::ConnectFailed)?;
+    let (mut sender, connection) = speaks(stream).await?;
     #[expect(
         clippy::disallowed_types,
         reason = "the connection's one task, which ends with the request it carries"
@@ -342,9 +333,7 @@ pub(crate) async fn upgrade(
     goes_out: impl Fn() -> Result<(), TellerRefusal>,
 ) -> Result<Upgraded, Failed> {
     let stream = connect(&ready, tls).await?;
-    let (mut sender, mut connection) = http1::handshake(Io(stream))
-        .await
-        .map_err(|_| TellerRefusal::ConnectFailed)?;
+    let (mut sender, mut connection) = speaks(stream).await?;
     goes_out()?;
     let asked = sender.send_request(request(ready, Whole(None)));
     tokio::pin!(asked);
@@ -388,14 +377,27 @@ pub(crate) trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Duplex for S {}
 pub(crate) type Wire = Box<dyn Duplex>;
 
+/// What the kernel holds of a request that its upstream has not taken. Left to
+/// itself it is megabytes for each, which are the teller's own memory.
+const UNSENT_BYTES: u32 = 64 * 1024;
+
+/// A connection to `address`, which says at once what it is given.
+async fn dial(address: SocketAddr) -> io::Result<TcpStream> {
+    let socket = if address.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    socket.set_send_buffer_size(UNSENT_BYTES)?;
+    socket.set_nodelay(true)?;
+    socket.connect(address).await
+}
+
 /// Connects to where `ready` goes, and holds the other end to the name it
 /// is to be.
 async fn connect(ready: &Ready, tls: &Arc<ClientConfig>) -> Result<Wire, TellerRefusal> {
-    let stream = TcpStream::connect(ready.address)
+    let stream = dial(ready.address)
         .await
-        .map_err(|_| TellerRefusal::ConnectFailed)?;
-    stream
-        .set_nodelay(true)
         .map_err(|_| TellerRefusal::ConnectFailed)?;
     match ready.name.clone() {
         None => Ok(Box::new(stream)),
@@ -407,6 +409,22 @@ async fn connect(ready: &Ready, tls: &Arc<ClientConfig>) -> Result<Wire, TellerR
             Ok(Box::new(stream))
         }
     }
+}
+
+/// The most of a connection that HTTP's own reading and writing hold, each. A
+/// head longer than that could not be told to the home either.
+const HELD_BYTES: usize = 32 * 1024;
+
+type Speaks<B> = (http1::SendRequest<B>, http1::Connection<Io<Wire>, B>);
+
+/// Speaks HTTP over `stream`.
+async fn speaks<B>(stream: Wire) -> Result<Speaks<B>, TellerRefusal>
+where
+    B: Body<Data = Bytes, Error = Infallible> + 'static,
+{
+    let mut speaks = http1::Builder::new();
+    let speaks = speaks.max_buf_size(HELD_BYTES).handshake(Io(stream));
+    speaks.await.map_err(|_| TellerRefusal::ConnectFailed)
 }
 
 async fn said(tell: &mpsc::Sender<Said>, said: Said) -> Result<(), Failed> {
@@ -492,7 +510,7 @@ async fn relay(
 struct Io<S>(S);
 
 /// The most one read takes.
-const READ_BYTES: usize = 16 * 1024;
+const READ_BYTES: usize = 8 * 1024;
 
 impl<S: AsyncRead + Unpin> hyper::rt::Read for Io<S> {
     fn poll_read(

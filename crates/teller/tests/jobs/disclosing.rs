@@ -10,11 +10,10 @@ use prima::locus::host_api::{CallFields, Half};
 use prima::locus::worker::Attempt;
 use prima::mac::{Field, Key};
 use prima::teller::{
-    Answer, Control, CredentialKind, Disclosing, End, Flow, Frame, Held, Job, MAX_FRAME_BYTES,
-    Recipient, RecipientKey, SessionOwner, TellerRefusal, Variable,
+    Answer, Control, CredentialKind, Disclosing, End, Flow, Frame, Held, Job, MAX_DATA_BYTES,
+    MAX_IN_FLIGHT_BYTES, Recipient, RecipientKey, SessionOwner, TellerRefusal, Variable,
 };
 use prima::{Secret, seal};
-use tokio::io::AsyncWriteExt as _;
 
 use crate::support::{Authority, binding_of, opening};
 use crate::{Client, Rig, run};
@@ -317,7 +316,7 @@ fn a_long_text_is_masked_within_its_credit() {
         let mut text = b"k3y ".repeat(600_000);
         let mut masked: Vec<u8> = Vec::new();
         while !client.exchange.done() {
-            let next = text.len().min(MAX_FRAME_BYTES);
+            let next = text.len().min(MAX_DATA_BYTES);
             if next > 0 && client.exchange.room(End::Home) >= next {
                 let rest = text.split_off(next);
                 client
@@ -342,40 +341,57 @@ fn a_long_text_is_masked_within_its_credit() {
 /// The most masks and sockets there may be at once.
 const SESSIONS: usize = 256;
 
-/// What waits to be masked is bounded for all masks together. One that nobody
-/// reads from goes past it and is over, and the others go on. The room it had
-/// is given back.
+/// Says as much to be masked as there is credit for.
+async fn fill(client: &mut Client) -> usize {
+    let mut said = 0;
+    while client.exchange.room(End::Home) >= MAX_DATA_BYTES {
+        client.say(Frame::Data(vec![b'x'; MAX_DATA_BYTES])).await;
+        said += MAX_DATA_BYTES;
+    }
+    said
+}
+
+/// Whoever reads nothing of what is masked is held up by their own credit, and
+/// nobody else is: however many there are, what the others say is masked as it
+/// comes. Once they read on nothing of theirs is lost.
 #[test]
-fn a_mask_nobody_reads_from_is_over_before_there_is_no_room_for_the_others() {
-    const FRAMES: usize = 15;
+fn a_mask_nobody_reads_from_holds_up_no_other() {
     run(async {
-        // The teller hangs up in its time on whoever does not read why.
-        tokio::time::pause();
         let rig = Rig::new(None, &Authority::new());
-        rig.teller.lets_wait(2 * MAX_FRAME_BYTES);
         let held = rig.hold(&bundle(), BUNDLE).await;
+        let mut unread = Vec::new();
+        for _ in 0..SESSIONS - 3 {
+            let mut client = mask(&rig, &held).await;
+            let mut said = fill(&mut client).await;
+            assert_eq!(said, MAX_IN_FLIGHT_BYTES);
+            // What it took of that it gives back credit for, and what is said
+            // for that is not taken: neither end moves any more.
+            while client.exchange.room(End::Home) < MAX_DATA_BYTES {
+                client.hear().await.unwrap();
+            }
+            said += fill(&mut client).await;
+            unread.push((client, said));
+        }
         for _ in 0..3 {
             let mut read = mask(&rig, &held).await;
-            let mut unread = mask(&rig, &held).await;
-            for _ in 0..FRAMES {
-                let frame = Frame::Data(vec![b'x'; MAX_FRAME_BYTES]);
-                unread.exchange.pass(End::Home, &frame).unwrap();
-                let frame = frame.write().unwrap();
-                if unread.stream.write_all(&frame).await.is_err() {
-                    break;
+            for _ in 0..4 * MAX_IN_FLIGHT_BYTES / 1024 {
+                read.say(Frame::Data(vec![b'y'; 1024])).await;
+                let came = loop {
+                    if let Some(Frame::Data(came)) = read.hear().await {
+                        break came;
+                    }
+                };
+                assert_eq!(came, [b'y'; 1024]);
+                if let Some(ack) = read.owed.take(came.len()) {
+                    read.say(ack).await;
                 }
             }
-            read.say(Frame::Data(b"goes on".to_vec())).await;
-            assert_eq!(piece(&mut read).await, b"goes on");
-            // What it is given back is what had left it by then, and it is cut.
-            let mut heard = 0;
-            while let Some(frame) = unread.hear().await {
-                if let Frame::Data(bytes) = frame {
-                    heard += bytes.len();
-                }
-                let most = (FRAMES - 3) * MAX_FRAME_BYTES;
-                assert!(heard < most, "{heard} bytes were taken");
-            }
+        }
+        for (mut client, said) in unread {
+            client.say(Flow::End).await;
+            client.hear_rest().await;
+            let masked = client.heard.iter().filter(|it| **it == b'x').count();
+            assert_eq!(masked, said);
         }
     });
 }
