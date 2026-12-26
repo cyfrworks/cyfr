@@ -586,6 +586,54 @@ async fn a_build_whose_right_ended_ends_and_holds_nobody_up() {
     }
 }
 
+/// Whoever ordered it is let in no more, neither as it ends nor by the next
+/// opening. Once they are, the opening after it ends the build by itself, and
+/// says so once.
+#[tokio::test]
+async fn a_build_of_somebody_shut_out_ends_with_the_first_opening_that_lets_them_in() {
+    for (before, meanwhile) in [(2, 0), (0, 2)] {
+        let lost = Arc::new(AtomicUsize::new(0));
+        let of = FakeBuilds::sources(&sources(MANIFEST));
+        let made = FakeBuilds::default().builds(of, Ok(output("built")));
+        let parts = Parts {
+            fences: Arc::new(Loses(lost.clone())),
+            ..Home::parts()
+        };
+        let builds = Arc::new(Meanwhile(made, lost.clone(), meanwhile));
+        let home = Home::of(builds.clone(), parts);
+        let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+        home.write("r:local.made", 0, &files).await.unwrap();
+        compile(&home, "r:local.made", &[]).await.unwrap();
+        lost.store(before, Ordering::SeqCst);
+        home.tasks.settle().await;
+        assert!(home.heard().await.is_empty());
+
+        // Still shut out.
+        lost.store(1, Ordering::SeqCst);
+        next(&home.sanctum, builds.clone()).start();
+        home.tasks.settle().await;
+        assert!(home.heard().await.is_empty());
+        assert_eq!(lost.load(Ordering::SeqCst), 0, "they were asked about");
+
+        next(&home.sanctum, builds.clone()).start();
+        let ran = home.tasks.settle().await;
+        assert_eq!(ran, ["compendium.recover", "compendium.build"]);
+        let (state, versions) = stands(&home, "r:local.made").await;
+        assert!(state.unwrap() == (BuildState::Refused, Some("abandoned".to_owned())));
+        assert_eq!(versions, 0);
+        let heard = home.heard().await;
+        let [(kind, said)] = heard.as_slice() else {
+            panic!("{heard:?}")
+        };
+        assert_eq!(kind, "compendium.build.ended");
+        assert_eq!(said["built"], false);
+        // Nothing is left for the opening after it.
+        next(&home.sanctum, builds).start();
+        assert_eq!(home.tasks.settle().await, ["compendium.recover"]);
+        assert!(home.heard().await.is_empty());
+    }
+}
+
 /// Holds back the first build it is given until a test lets it go.
 struct Held(FakeBuilds, AtomicUsize, [Notify; 2]);
 

@@ -40,7 +40,8 @@ use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null
 use crate::sources::{self, Sources, TREE_BOUNDS};
 use crate::tables::{
     ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
-    ENDED_BUILDS, HAS_ORDER, HOLDS_BUILD, LAST_BUILD, OPEN_BUILDS, ORDERS, RUN_BUILD, SET_ORDER,
+    ENDED_BUILDS, HAS_ORDER, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDERS, RUN_BUILD,
+    SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, served, wit_files};
 
@@ -442,9 +443,9 @@ pub(crate) fn forget(
     forget_ended(rows, entry, 0)
 }
 
-/// The builds of `rows` that have not ended. One without an order is no
-/// longer run by anyone: its person was let in no more when it was let go
-/// of, and it ends here, now that they are again.
+/// The builds of `rows` that have not ended. One whose order lapsed is run by
+/// nobody: its person was let in no more, and it ends here, now that they are
+/// again.
 fn open(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<Vec<BuildRow>, Refusal> {
     let home = tx.home::<CompendiumTables>();
     let found: Vec<Unplaced> = rows.many(OPEN_BUILDS, ())?;
@@ -456,6 +457,7 @@ fn open(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<Vec<BuildRow>, Refusal
             open.push(row);
         } else {
             abandon(rows, &row)?;
+            home.run(DROP_ORDER, [("build", Value::Text(&build))])?;
         }
     }
     Ok(open)
@@ -523,6 +525,9 @@ struct Order {
     standing: Option<StandingId>,
     /// The opening that runs it.
     generation: Generation,
+    /// Its right ended while its person was let in no more. It is not run
+    /// again, and stays until its build can be ended.
+    lapsed: bool,
 }
 
 impl Record for Order {
@@ -534,6 +539,7 @@ impl Record for Order {
             person: PersonId::parse(row.text("person")?).map_err(|_| CORRUPT)?,
             standing: standing.transpose()?,
             generation: Generation::new(row.count("generation")?).ok_or(CORRUPT)?,
+            lapsed: row.count("lapsed")? > 0,
         })
     }
 }
@@ -550,10 +556,11 @@ impl Order {
             .enter_execution(tx, self.person, claim, self.standing)
     }
 
-    /// Lets go of the order: its right to go on ended, and nothing it made
-    /// is kept. Its build ends with it, in the rows of its own person, who
-    /// may be here still though the key they ordered it by is not. One who
-    /// is not is told once they are (`open`).
+    /// Ends an order whose right to go on ended, and its build with it, in
+    /// the rows of its own person: they may be here still though the key they
+    /// ordered it by is not. Nothing it made is kept. Where they are not
+    /// either, the order stays, lapsed, for the first who finds them let in
+    /// again: the next opening, or `open`.
     fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {
         let theirs = Self {
             standing: None,
@@ -565,11 +572,16 @@ impl Order {
                 if let Some(row) = build(&rows, self.build)? {
                     abandon(&rows, &row)?;
                 }
+                Ok(self.drop(tx)?)
             }
-            Err(why) if why.class == Class::Unavailable => return Err(why),
-            Err(_) => {}
+            Err(why) if why.class == Class::Unavailable => Err(why),
+            Err(_) => {
+                let build = self.build.to_string();
+                let home = tx.home::<CompendiumTables>();
+                home.run(LAPSE_ORDER, [("build", Value::Text(&build))])?;
+                Ok(())
+            }
         }
-        Ok(self.drop(tx)?)
     }
 
     fn drop(&self, tx: &WriteTx<'_>) -> Result<(), StoreError> {
@@ -647,6 +659,7 @@ impl Builds {
             person: op.person(),
             standing: op.standing(),
             generation: self.core.store().generation(),
+            lapsed: false,
         };
         let view = BuildView {
             build,
@@ -824,11 +837,15 @@ async fn carried(core: &Arc<Core>, order: Order) -> Result<(), Refusal> {
     end(core, begun, came).await
 }
 
-/// Takes the order up in this opening, or lets go of it: one that ended, and
-/// one whose person may not be here any more.
+/// Takes the order up in this opening, or lets go of it: one whose right
+/// ended, whether it does now or did before.
 async fn begin(core: &Arc<Core>, order: Order) -> Result<Option<Begun>, Refusal> {
     let (this, of) = (core.store().generation(), core.clone());
     let begun = core.store().write(Lane::Normal, move |tx| {
+        if order.lapsed {
+            order.lapse(&of, tx)?;
+            return Ok(None);
+        }
         let grant = match order.enter(&of, tx) {
             Ok(grant) => grant,
             Err(why) if why.class == Class::Unavailable => return Err(why),

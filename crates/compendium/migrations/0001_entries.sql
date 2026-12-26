@@ -90,12 +90,14 @@ CREATE TABLE compendium_builds (
 
 -- The build orders that have not ended, whoever's they are: what the next
 -- opening goes on with. Its athanor's own rows say the rest: `scope` is that
--- athanor, by which its orders go when it is erased.
+-- athanor, by which its orders go when it is erased. One that `lapsed` is not
+-- run again: its build ends once its person is let in.
 CREATE TABLE compendium_orders (
     build      TEXT    NOT NULL PRIMARY KEY,
     person     TEXT    NOT NULL,
     standing   TEXT,
     generation INTEGER NOT NULL,
+    lapsed     INTEGER NOT NULL DEFAULT 0 CHECK (lapsed IN (0, 1)),
     scope      TEXT    NOT NULL
 ) STRICT;
 

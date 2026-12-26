@@ -19,12 +19,12 @@ use std::sync::LazyLock;
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::{Class, Reason, Refusal};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use wasmparser::{Validator, WasmFeatures};
 use wit_parser::decoding::{self, DecodedWasm};
 use wit_parser::{
     Docs, Function, FunctionKind, Handle, InterfaceId, Resolve, Type, TypeDefKind, TypeId,
-    UnresolvedPackageGroup, WorldId, WorldItem, WorldKey,
+    UnresolvedPackage, UnresolvedPackageGroup, WorldId, WorldItem, WorldKey,
 };
 
 use crate::bundle::Files;
@@ -41,6 +41,15 @@ pub(crate) const WIT_BOUNDS: crate::bundle::Bounds = crate::bundle::Bounds {
 /// has whole. A type is written out wherever it is used, so a few lines of
 /// WIT can name more than any memory holds.
 pub(crate) const MAX_FUNCTIONS_BYTES: usize = 220 * 1024;
+/// The most a WIT folder names, over all its packages. Its reader copies
+/// what a world imports, exports and includes into every world that
+/// includes it, so a folder is counted before it is resolved.
+const MAX_WORLDS: usize = 32;
+const MAX_INTERFACES: usize = 512;
+/// Of functions with what they take, types, imports, exports and includes.
+const MAX_ITEMS: usize = 4_096;
+/// Of the names and docs that worlds hold, once for each world there is.
+const MAX_CARRIED_BYTES: usize = 16 * 1024 * 1024;
 /// The most types nested in one another, which is WebAssembly's own bound.
 const MAX_DEPTH: usize = 100;
 
@@ -109,9 +118,17 @@ static WASI: LazyLock<Linked> = LazyLock::new(|| {
     written.interfaces
 });
 
-/// Each interface's functions, by `wasi:package/interface` and by name, with
-/// the digest of each one's signature.
-type Linked = BTreeMap<String, BTreeMap<String, Digest>>;
+/// Each interface, by `wasi:package/interface`.
+type Linked = BTreeMap<String, LinkedInterface>;
+
+/// What the runner links of one interface.
+#[derive(Debug, Serialize, Deserialize)]
+struct LinkedInterface {
+    /// The digest of each function's signature, by its name.
+    functions: BTreeMap<String, Digest>,
+    /// The resources it defines.
+    resources: BTreeSet<String>,
+}
 
 /// `wasi.json`. One that does not read links nothing.
 #[derive(Default, Deserialize)]
@@ -186,8 +203,9 @@ fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
         let asked = matches!(key, WorldKey::Interface(_)).then_some(*id);
         let asked = asked.ok_or(IMPORT_REFUSED)?;
         if let Some(linked) = wasi(resolve, asked) {
+            supplied(resolve, asked, &|name| linked.resources.contains(name))?;
             for (name, function) in &resolve.interfaces[asked].functions {
-                let there = linked.get(name).ok_or(IMPORT_REFUSED)?;
+                let there = linked.functions.get(name).ok_or(IMPORT_REFUSED)?;
                 let same = spelt(resolve, function)? == *there;
                 same.then_some(()).ok_or(IMPORT_REFUSED)?;
             }
@@ -199,6 +217,10 @@ fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
         if !host.worlds[*offers].imports.values().any(imported) {
             return Err(IMPORT_REFUSED);
         }
+        supplied(resolve, asked, &|name| {
+            let there = host.interfaces[at].types.get(name);
+            there.is_some_and(|id| matches!(host.types[*id].kind, TypeDefKind::Resource))
+        })?;
         for (name, function) in &resolve.interfaces[*id].functions {
             let there = host.interfaces[at].functions.get(name);
             let there = there.ok_or(IMPORT_REFUSED)?;
@@ -213,9 +235,32 @@ fn imports(resolve: &Resolve, world: WorldId) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Fails unless every resource the interface `id` defines is one the runner
+/// has. One it only uses is another import's, and is held to that; under the
+/// name of one the runner has, it would be taken for it.
+fn supplied(resolve: &Resolve, id: InterfaceId, has: &dyn Fn(&str) -> bool) -> Result<(), Refusal> {
+    for (name, id) in &resolve.interfaces[id].types {
+        let is_met = match resolve.types[*id].kind {
+            TypeDefKind::Resource => has(name),
+            TypeDefKind::Type(Type::Id(of)) => !(has(name) && is_resource(resolve, of)),
+            _ => true,
+        };
+        is_met.then_some(()).ok_or(IMPORT_REFUSED)?;
+    }
+    Ok(())
+}
+
+/// Whether `id` is a resource, by whatever name it is used.
+fn is_resource(resolve: &Resolve, mut id: TypeId) -> bool {
+    while let TypeDefKind::Type(Type::Id(of)) = resolve.types[id].kind {
+        id = of;
+    }
+    matches!(resolve.types[id].kind, TypeDefKind::Resource)
+}
+
 /// What the runner links of the interface `id`, if it is one of WASI 0.2's
 /// that it links: whichever 0.2 a reagent was built for is met by its own.
-fn wasi(resolve: &Resolve, id: InterfaceId) -> Option<&'static BTreeMap<String, Digest>> {
+fn wasi(resolve: &Resolve, id: InterfaceId) -> Option<&'static LinkedInterface> {
     let interface = &resolve.interfaces[id];
     let package = &resolve.packages.get(interface.package?)?.name;
     let at = package.version.as_ref()?;
@@ -246,6 +291,54 @@ fn spelt(resolve: &Resolve, function: &Function) -> Result<Digest, Refusal> {
     Digest::of_json(&written).map_err(|_| IMPORT_REFUSED)
 }
 
+/// How much a WIT folder names, counted as each of its packages is parsed and
+/// before any is resolved.
+#[derive(Default)]
+struct Named {
+    worlds: usize,
+    interfaces: usize,
+    items: usize,
+    /// Of the names and docs of what its worlds hold.
+    bytes: usize,
+}
+
+impl Named {
+    fn package(&mut self, package: &UnresolvedPackage) -> Result<(), Refusal> {
+        self.worlds += package.worlds.len();
+        self.interfaces += package.interfaces.len();
+        self.items += package.types.len();
+        for (_, interface) in package.interfaces.iter() {
+            let functions = interface.functions.values();
+            self.items += functions.map(|it| 1 + it.params.len()).sum::<usize>();
+        }
+        for (_, world) in package.worlds.iter() {
+            self.items += world.includes.len();
+            for (key, item) in world.imports.iter().chain(&world.exports) {
+                self.items += 1;
+                if let WorldKey::Name(name) = key {
+                    self.bytes += name.len();
+                }
+                let docs = match item {
+                    WorldItem::Interface { docs, .. } => docs,
+                    WorldItem::Type { .. } => continue,
+                    WorldItem::Function(function) => {
+                        self.items += function.params.len();
+                        let names = function.params.iter().map(|param| param.name.len());
+                        self.bytes += function.name.len() + names.sum::<usize>();
+                        &function.docs
+                    }
+                };
+                self.bytes += docs.contents.as_ref().map_or(0, String::len);
+            }
+        }
+        let is_held = self.worlds <= MAX_WORLDS
+            && self.interfaces <= MAX_INTERFACES
+            && self.items <= MAX_ITEMS
+            && self.worlds.saturating_mul(self.bytes) <= MAX_CARRIED_BYTES;
+        is_held.then_some(()).ok_or(TOO_LARGE)
+    }
+}
+
 /// Every package of a WIT folder: the files at its root are one, and each
 /// folder of `deps/` is another.
 fn folder(files: &Files) -> Result<Resolve, Refusal> {
@@ -262,12 +355,16 @@ fn folder(files: &Files) -> Result<Resolve, Refusal> {
         }
         packages.entry(package).or_default().push((path, text));
     }
+    let mut named = Named::default();
     let mut groups = packages.into_iter().map(|(name, files)| {
         let mut map = wit_parser::SourceMap::default();
         for (path, text) in files {
             map.push(path.as_ref(), text);
         }
         let group = map.parse().map_err(|_| WIT_INVALID)?;
+        for package in [&group.main].into_iter().chain(&group.nested) {
+            named.package(package)?;
+        }
         Ok::<(&str, UnresolvedPackageGroup), Refusal>((name, group))
     });
     // The root's own sorts first: its name is no text.
@@ -518,6 +615,7 @@ impl Notation<'_> {
         let (kind, value) = match &of.kind {
             TypeDefKind::Resource => {
                 let name = of.name.as_deref().unwrap_or_default();
+                self.room.takes(name.len())?;
                 ("resource", name.into())
             }
             TypeDefKind::Handle(Handle::Own(id)) => ("own", self.resource(*id, depth)?),
@@ -600,13 +698,18 @@ impl Notation<'_> {
     }
 
     /// The name of the resource a handle holds, through any alias of it.
-    fn resource(&self, id: TypeId, depth: usize) -> Result<Value, Refusal> {
-        let of = &self.resolve.types[id];
+    fn resource(&mut self, id: TypeId, depth: usize) -> Result<Value, Refusal> {
+        let resolve = self.resolve;
+        let of = &resolve.types[id];
         match &of.kind {
             TypeDefKind::Type(Type::Id(target)) if depth <= MAX_DEPTH => {
                 self.resource(*target, depth + 1)
             }
-            TypeDefKind::Resource => Ok(of.name.as_deref().unwrap_or_default().into()),
+            TypeDefKind::Resource => {
+                let name = of.name.as_deref().unwrap_or_default();
+                self.room.takes(name.len())?;
+                Ok(name.into())
+            }
             _ => Err(WIT_INVALID),
         }
     }
@@ -723,7 +826,7 @@ pub(crate) mod tests {
     /// linked_interface`.
     #[test]
     fn every_linked_interface_of_wasi_is_written_down_and_no_other() {
-        const COMMENT: &str = "The interfaces of WASI 0.2 the runner links for a reagent (apps/locus/runner/src/engine.rs, wasmtime_wasi::p2::add_to_linker_async), without sockets: each function with the SHA-256 of its kind, what it takes and what it answers, as crates/compendium/src/component.rs spells them without docs. Its test writes this file from the WIT folder of the wasmtime-wasi that apps/locus/runner/Cargo.lock names: WASI_WIT=<src/p2/wit> cargo test -p compendium --lib linked_interface.";
+        const COMMENT: &str = "The interfaces of WASI 0.2 the runner links for a reagent (apps/locus/runner/src/engine.rs, wasmtime_wasi::p2::add_to_linker_async), without sockets. functions are each one's with the SHA-256 of its kind, what it takes and what it answers, as crates/compendium/src/component.rs spells them without docs, and resources those it defines, which it does not only use of another. Its test writes this file from the WIT folder of the wasmtime-wasi that apps/locus/runner/Cargo.lock names: WASI_WIT=<src/p2/wit> cargo test -p compendium --lib linked_interface.";
         let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src/wasi.json"));
         if let Ok(from) = std::env::var("WASI_WIT") {
             let mut files = Files::new();
@@ -738,7 +841,15 @@ pub(crate) mod tests {
                     let functions = resolve.interfaces[id].functions.iter();
                     let functions = functions
                         .map(|(name, function)| (name.clone(), spelt(&resolve, function).unwrap()));
-                    linked.insert(named, functions.collect());
+                    let types = resolve.interfaces[id].types.iter();
+                    let resources = types.filter(|(_, id)| {
+                        matches!(resolve.types[**id].kind, TypeDefKind::Resource)
+                    });
+                    let of = LinkedInterface {
+                        functions: functions.collect(),
+                        resources: resources.map(|(name, _)| name.clone()).collect(),
+                    };
+                    linked.insert(named, of);
                 }
             }
             let written = serde_json::json!({ "comment": COMMENT, "interfaces": linked });
@@ -748,7 +859,18 @@ pub(crate) mod tests {
         let text = std::fs::read_to_string(path).unwrap();
         let written: WrittenWasi = serde_json::from_str(&text).unwrap();
         assert!(written.interfaces.keys().eq(LINKED));
-        assert_eq!(written.interfaces["wasi:io/error"].len(), 1);
+        assert_eq!(written.interfaces["wasi:io/error"].functions.len(), 1);
+        let defined = |named: &str| -> Vec<&str> {
+            let resources = &written.interfaces[named].resources;
+            resources.iter().map(String::as_str).collect()
+        };
+        assert_eq!(defined("wasi:io/poll"), ["pollable"]);
+        assert_eq!(
+            defined("wasi:io/streams"),
+            ["input-stream", "output-stream"]
+        );
+        assert_eq!(defined("wasi:cli/terminal-input"), ["terminal-input"]);
+        assert!(defined("wasi:cli/environment").is_empty());
     }
 
     /// An import of WASI's, in a reagent that exports nothing.
@@ -816,6 +938,160 @@ pub(crate) mod tests {
             let refused = importing(package, interface);
             assert_eq!(refused, Err(IMPORT_REFUSED), "{package} {interface}");
         }
+    }
+
+    /// A resource is imported by its name alone, whether or not a function of
+    /// its interface is.
+    #[test]
+    fn an_imported_resource_is_one_the_runner_has() {
+        let of = |package: &str, interface: &str| importing(package, interface);
+        for (package, interface) in [
+            ("wasi:io@0.2.6", "poll { resource pollable; }"),
+            (
+                "wasi:cli@0.2.6",
+                "terminal-input { resource terminal-input; }",
+            ),
+            ("wasi:io@0.2.6", "streams { resource input-stream; }"),
+        ] {
+            assert_eq!(of(package, interface), Ok(()), "{interface}");
+        }
+        for (package, interface) in [
+            ("wasi:cli@0.2.6", "environment { resource foreign; }"),
+            ("wasi:io@0.2.6", "poll { resource other; }"),
+            (
+                "wasi:io@0.2.6",
+                "poll { resource pollable; resource other; }",
+            ),
+            // Another interface's is not this one's.
+            ("wasi:cli@0.2.6", "environment { resource pollable; }"),
+            ("cyfr:host@1.0.0", "clock { resource foreign; }"),
+        ] {
+            assert_eq!(of(package, interface), Err(IMPORT_REFUSED), "{interface}");
+        }
+        // What an interface uses of another is met where that one defines it,
+        // and not under a name the runner has something else by.
+        let uses = |named: &str| {
+            let text = format!(
+                "package wasi:io@0.2.6;\ninterface poll {{ resource pollable; }}\ninterface streams {{ use poll.{{pollable{named}}}; }}\n"
+            );
+            let world = "package local:asks;\nworld asks { import wasi:io/streams@0.2.6; }\n";
+            let files = Files::from([
+                ("world.wit".to_owned(), world.as_bytes().to_vec()),
+                ("deps/io/io.wit".to_owned(), text.into_bytes()),
+            ]);
+            // As it is declared: an encoder leaves out what nothing uses.
+            let resolve = folder(&files).unwrap();
+            let world = resolve.worlds.iter().find(|(_, it)| it.name == "asks");
+            imports(&resolve, world.unwrap().0)
+        };
+        for named in ["", " as mine"] {
+            assert_eq!(uses(named), Ok(()), "{named}");
+        }
+        assert_eq!(uses(" as input-stream"), Err(IMPORT_REFUSED));
+    }
+
+    #[test]
+    fn a_long_name_counts_wherever_a_handle_holds_it() {
+        let name = "r".repeat(2_048);
+        for (handle, held) in [("own", "own<t>"), ("borrow", "borrow<t>")] {
+            let mut text = format!("resource {name};\nuse-it: func(it: {handle}<{name}>);\n");
+            text += &format!(
+                "type t0 = tuple<{}>;\n",
+                held.replace("<t>", &format!("<{name}>"))
+            );
+            for n in 1..=10 {
+                let before = n - 1;
+                text += &format!("type t{n} = tuple<t{before}, t{before}>;\n");
+            }
+            text += "wide: func(it: t10);\n";
+            let text = format!(
+                "package local:named;\ninterface it {{\n{text}}}\nworld named {{ export it; }}\n"
+            );
+            assert!(text.len() < 16 * 1024);
+            let resolve = folder(&wit(&text)).unwrap();
+            let world = resolve.worlds.iter().next().unwrap().0;
+            let mut room = Room::new();
+            let refused = exported(&resolve, world, &mut room).map(drop);
+            assert_eq!(refused, Err(TOO_LARGE), "{handle}");
+            // Refused at the first there was no room for: with each name
+            // counted, no more of them were written than fit.
+            assert!(room.bytes < 2 * name.len(), "{handle}: {}", room.bytes);
+        }
+    }
+
+    /// `count` worlds that each hold `line`, beside `more`.
+    fn worlds(count: usize, line: &str, more: &str) -> Files {
+        let mut text = format!("package local:many;\n{more}");
+        for n in 0..count {
+            text += &format!("world w{n} {{ {line} }}\n");
+        }
+        wit(&text)
+    }
+
+    #[test]
+    fn a_folder_that_names_too_much_is_refused_before_it_is_resolved() {
+        let exports = |count: usize| -> String {
+            let lines = (0..count).map(|n| format!("export go{n}: func();\n"));
+            format!("world base {{\n{}}}\n", lines.collect::<String>())
+        };
+        let mut chain = "interface i0 { type t = u8; }\n".to_owned();
+        for n in 1..800 {
+            chain += &format!("interface i{n} {{ use i{}.{{t}}; }}\n", n - 1);
+        }
+        // Each file within what one may be, and every world of all of them.
+        let mut long = worlds(
+            MAX_WORLDS - 3,
+            "include base0; include base1; include base2;",
+            "",
+        );
+        for n in 0..3 {
+            let name = format!("a{n}").repeat(100_000);
+            let text = format!("package local:many;\nworld base{n} {{ export {name}: func(); }}\n");
+            long.insert(format!("base{n}.wit"), text.into_bytes());
+        }
+        let params = |functions: usize, count: usize| -> String {
+            let params: Vec<_> = (0..count).map(|n| format!("p{n}: u8")).collect();
+            let line = |n: usize| format!("export go{n}: func({});\n", params.join(", "));
+            let lines: String = (0..functions).map(line).collect();
+            format!("world base {{\n{lines}}}\n")
+        };
+        for (label, files) in [
+            (
+                "many worlds",
+                worlds(2_000, "include base;", &exports(3_000)),
+            ),
+            ("a chain of uses", worlds(800, "import i799;", &chain)),
+            ("a chain in few worlds", worlds(2, "import i799;", &chain)),
+            ("many worlds of nothing", worlds(MAX_WORLDS + 1, "", "")),
+            (
+                "many exports",
+                worlds(1, "include base;", &exports(MAX_ITEMS)),
+            ),
+            (
+                "many arguments",
+                worlds(1, "include base;", &params(MAX_ITEMS / 128, 128)),
+            ),
+            ("long names in each", long),
+            (
+                "many includes",
+                worlds(1, &"include base;".repeat(MAX_ITEMS), &exports(1)),
+            ),
+        ] {
+            assert_eq!(folder(&files).map(drop), Err(TOO_LARGE), "{label}");
+        }
+        // Over several packages as in one.
+        let mut apart = worlds(MAX_WORLDS / 2, "", "");
+        for n in 0..2 {
+            let text = String::from_utf8(worlds(MAX_WORLDS / 2, "", "")["world.wit"].clone());
+            let text = text
+                .unwrap()
+                .replace("local:many", &format!("local:dep{n}"));
+            apart.insert(format!("deps/d{n}/it.wit"), text.into_bytes());
+        }
+        assert_eq!(folder(&apart).map(drop), Err(TOO_LARGE));
+        // What there is room for is read.
+        let most = worlds(MAX_WORLDS - 1, "include base;", &exports(200));
+        assert!(folder(&most).is_ok());
     }
 
     /// A type written out doubles with each line, and so does every function
