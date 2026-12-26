@@ -259,6 +259,58 @@ async fn an_effect_begins_another_while_its_scope_has_time_and_none_after() {
     assert!(late.names().is_empty());
 }
 
+/// Begins another effect as its own is cut off, which is as it is dropped.
+struct Again(Scope, Arc<AtomicUsize>);
+
+impl Again {
+    fn begin(scope: &Scope, begun: &Arc<AtomicUsize>) {
+        let (of, counts) = (scope.clone(), begun.clone());
+        let work = async move {
+            let nth = counts.fetch_add(1, Ordering::Relaxed);
+            // Not for ever, so that a test of what stops it ends.
+            let _again = (nth < 50).then(|| Self(of, counts));
+            std::future::pending().await
+        };
+        scope.effect("again", Box::pin(work));
+    }
+}
+
+impl Drop for Again {
+    fn drop(&mut self) {
+        Self::begin(&self.0, &self.1);
+    }
+}
+
+/// Once its time is up nothing is begun, by what is cut off either.
+#[tokio::test(start_paused = true)]
+async fn what_is_cut_off_begins_nothing_in_a_scope_whose_time_is_up() {
+    let (root, begun) = (root(), Arc::new(AtomicUsize::new(0)));
+    Again::begin(&root.child("domains", Policy::Never), &begun);
+    let dropped = root.close(soon()).await;
+    // The first was cut off as the time came, and the second right after.
+    assert_eq!(dropped, ["domains.again"; 2]);
+    assert_eq!(begun.load(Ordering::Relaxed), 2);
+}
+
+/// A call that is answered as the home closes begins no turn.
+#[tokio::test(start_paused = true)]
+async fn what_would_live_long_is_not_begun_in_a_scope_that_closes() {
+    let root = root();
+    let scope = root.child("domains", Policy::Never);
+    let ((work, starts), begins) = (counted(|_| Exit::Done), scope.clone());
+    let call = async move {
+        sleep(Duration::from_secs(1)).await;
+        begins.run("turn", work);
+        begins.effect("told", Box::pin(sleep(Duration::from_secs(1))));
+    };
+    scope.effect("call", Box::pin(call));
+    let began = Instant::now();
+    assert!(root.close(soon()).await.is_empty());
+    assert_eq!(starts.load(Ordering::Relaxed), 0);
+    // What it needs to be through is.
+    assert_eq!(began.elapsed(), Duration::from_secs(2));
+}
+
 /// Whoever closes a scope may be cut off, and closes it again: nothing that
 /// was being waited for is lost sight of.
 #[tokio::test(start_paused = true)]

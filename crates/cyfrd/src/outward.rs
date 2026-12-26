@@ -5,6 +5,7 @@
 //! and the servers of its people's tools that take no credential. One that
 //! takes one is asked by the teller. Nobody is followed to where they say.
 
+use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -119,8 +120,8 @@ pub(crate) struct Answer {
     pub(crate) status: StatusCode,
     headers: HeaderMap,
     body: Incoming,
-    /// What the body comes by, until it is over.
-    connection: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+    /// What the body comes by, for as long as it does.
+    connection: BoxFuture<'static, Infallible>,
 }
 
 /// Asks for `url` over `stream`, which is used for nothing else.
@@ -139,30 +140,22 @@ pub(crate) async fn ask(
     let mut speaks = http1::Builder::new();
     let speaks = speaks.max_buf_size(MAX_HEAD_BYTES).handshake(Io(stream));
     let (mut sender, connection) = speaks.await.map_err(|_| Unanswered::Unsent)?;
-    let mut connection = Some(Box::pin(async { drop(connection.await) }) as Pin<Box<_>>);
-    let mut asked = std::pin::pin!(sender.send_request(request));
+    // Whoever waits for something by it is told once it is over.
+    let mut connection: BoxFuture<'static, Infallible> = Box::pin(async {
+        drop(connection.await);
+        std::future::pending().await
+    });
     let response = tokio::select! {
-        biased;
-        response = &mut asked => response,
-        // It has read the whole answer by then, or never will.
-        () = over(&mut connection) => asked.await,
+        response = sender.send_request(request) => response,
+        never = &mut connection => match never {},
     };
     let (head, body) = response.map_err(|_| Unanswered::Lost)?.into_parts();
     Ok(Answer {
         status: head.status,
         headers: head.headers,
         body,
-        connection: connection.map(|it| it as Pin<Box<dyn Future<Output = ()> + Send>>),
+        connection,
     })
-}
-
-/// Ready once `connection` is over, and never again.
-async fn over(connection: &mut Option<Pin<Box<impl Future<Output = ()> + ?Sized>>>) {
-    match connection {
-        Some(goes_on) => goes_on.await,
-        None => std::future::pending().await,
-    }
-    *connection = None;
 }
 
 impl Answer {
@@ -172,9 +165,8 @@ impl Answer {
             let body = &mut self.body;
             let frame = std::future::poll_fn(|cx| Pin::new(&mut *body).poll_frame(cx));
             let frame = tokio::select! {
-                biased;
                 frame = frame => frame?,
-                () = over(&mut self.connection) => continue,
+                never = &mut self.connection => match never {},
             };
             match frame.map(hyper::body::Frame::into_data) {
                 Ok(Ok(bytes)) => return Some(Ok(bytes)),
