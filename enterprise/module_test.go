@@ -21,13 +21,14 @@ const module = "github.com/cyfrworks/cyfr/enterprise"
 // alone. None is CYFR's own, and none could ask a home for anything.
 var packages = []string{"golang.org/x/crypto/acme", "golang.org/x/sys", "modernc.org/sqlite"}
 
-// modules are what those are in, and beneath is what the SQLite driver is
-// made of: every module there is to build this one, each by its whole name.
+// modules are what those are in, and beneath is what the SQLite driver and
+// ACME are made of: every module there is to build this one, each by its
+// whole name.
 var (
 	modules = []string{"golang.org/x/crypto", "golang.org/x/sys", "modernc.org/sqlite"}
 	beneath = []string{
 		"github.com/dustin/go-humanize", "github.com/google/uuid", "github.com/mattn/go-isatty", "github.com/ncruces/go-strftime",
-		"github.com/remyoudompheng/bigfft", "modernc.org/libc", "modernc.org/mathutil", "modernc.org/memory",
+		"github.com/remyoudompheng/bigfft", "golang.org/x/net", "golang.org/x/text", "modernc.org/libc", "modernc.org/mathutil", "modernc.org/memory",
 	}
 )
 
@@ -71,7 +72,7 @@ func TestWhatMayBeImported(t *testing.T) {
 	}
 	for path, may := range map[string][2]bool{
 		"modernc.org/sqlite": {true, true}, "golang.org/x/crypto": {true, true}, "modernc.org/libc": {false, true},
-		"github.com/cyfr/codex": {false, false}, "github.com/cyfr/locus/keeper": {false, false}, "golang.org/x/net": {false, false},
+		"github.com/cyfr/codex": {false, false}, "github.com/cyfr/locus/keeper": {false, false}, "golang.org/x/net": {false, true}, "golang.org/x/term": {false, false},
 	} {
 		if got := [2]bool{mayRequire(path, false), mayRequire(path, true)}; got != may {
 			t.Errorf("%s may be required, and as indirect: %v", path, got)

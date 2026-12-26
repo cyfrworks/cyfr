@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,17 +23,27 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
-// here is a host whose homes are this user's, and one new home of it.
+// here is a host whose homes are this user's, and one new home of it. Its
+// path is short, whatever the test is called: a socket's may not be long.
 func here(t *testing.T) (*Host, store.Home) {
 	t.Helper()
-	return &Host{OneUser: true}, store.Home{ID: "one", Folder: filepath.Join(t.TempDir(), "homes", "one"), UIDCyfrd: 20000, UIDTeller: 20001}
+	root, err := os.MkdirTemp("", "homes.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	return &Host{OneUser: true}, store.Home{ID: "one", Folder: filepath.Join(root, "homes", "one"), UIDCyfrd: 20000, UIDTeller: 20001}
 }
 
 func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
 	h, home := here(t)
 	// Whatever this process takes away of a mode, they have the whole of it.
 	defer syscall.Umask(syscall.Umask(0o077))
-	if err := h.Make(home); err != nil {
+	if err := h.Make(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
 	for path, mode := range map[string]fs.FileMode{
@@ -49,10 +60,10 @@ func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
 	if err := place(home.Folder).check(h.owners(home)); err != nil {
 		t.Error(err)
 	}
-	if err := h.Make(home); err == nil {
+	if err := h.Make(t.Context(), home); err == nil {
 		t.Error("it was made over another")
 	}
-	if err := h.Unmake(home); err != nil {
+	if err := h.Unmake(t.Context(), home); err != nil {
 		t.Error(err)
 	}
 	if _, err := os.Lstat(home.Folder); !os.IsNotExist(err) {
@@ -92,7 +103,8 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 		},
 	} {
 		h, home := here(t)
-		if err := h.Make(home); err != nil {
+		h.Cyfrd, h.CyfrTeller = "/bin/true", "/bin/true"
+		if err := h.Make(t.Context(), home); err != nil {
 			t.Fatal(err)
 		}
 		if err := change(place(home.Folder)); err != nil {
@@ -101,16 +113,65 @@ func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 		if p, err := h.Start(home); err == nil {
 			t.Errorf("%s: it started: %v", what, p)
 		}
+		if p, err := h.Teller(home); err == nil {
+			t.Errorf("%s: its teller started: %v", what, p)
+		}
+		if link, err := h.SetupLink(t.Context(), home); err == nil {
+			t.Errorf("%s: it made %s", what, link)
+		}
+	}
+	// But the one for their sockets is made where there is none, as it was.
+	h, home := here(t)
+	h.CyfrTeller = "/bin/true"
+	if err := h.Make(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(place(home.Folder).run()); err != nil {
+		t.Fatal(err)
+	}
+	teller, err := h.Teller(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-teller.Ended()
+	if about, err := os.Lstat(place(home.Folder).run()); err != nil || about.Mode() != fs.ModeDir|fs.ModeSticky|0o770 {
+		t.Errorf("it is made as %v, %v", about.Mode(), err)
 	}
 	// And one that is another user's.
-	h, home := here(t)
-	if err := h.Make(home); err != nil {
+	h, home = here(t)
+	if err := h.Make(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
 	by := h.owners(home)
 	by.teller++
 	if err := place(home.Folder).check(by); err == nil || !strings.Contains(err.Error(), "is of user") {
 		t.Errorf("one that is another user's: %v", err)
+	}
+}
+
+// What is kept of it is a line that an operator reads, whatever a program
+// writes and however much.
+func TestTheLastAProgramSaidIsALine(t *testing.T) {
+	h, home := here(t)
+	for what, one := range map[string]struct{ script, said string }{
+		"nothing":              {`exit 1`, ""},
+		"the last of three":    {`printf 'first\nsecond\nthird\n\n' >&2`, "third"},
+		"what moves a cursor":  {`printf 'one \033[31mred\033[0m\007 \377two\r\n' >&2`, "one [31mred[0m two"},
+		"its output":           {`echo it; echo said >&2`, "said"},
+		"very much":            {`head -c 3000000 /dev/zero | tr '\0' 'a' >&2; echo b >&2`, strings.Repeat("a", mostSaid-1) + "b"},
+		"in another's letters": {`head -c 3001 /dev/zero | sed 's/\x00/é/g' >&2`, strings.Repeat("é", mostSaid/2)},
+	} {
+		p, err := h.start(home, os.Geteuid(), "", HomeLimits, func() {}, exec.Command("/bin/sh", "-c", one.script))
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-p.Ended()
+		if said := p.Said(); said != one.said {
+			t.Errorf("%s: it said %q", what, said)
+		}
+		if len(p.said) > 2*mostSaid {
+			t.Errorf("%s: %d bytes are kept", what, len(p.said))
+		}
 	}
 }
 
@@ -125,7 +186,7 @@ func TestAHomeThatCannotHaveItsSocketsIsNotMade(t *testing.T) {
 		defer os.RemoveAll(root)
 		folder := filepath.Join(root, "homes") + "/"
 		home.Folder = folder + strings.Repeat("a", bytes-len(folder)-len("/run/witness.sock"))
-		if err := h.Make(home); (err == nil) != made || err != nil && !strings.Contains(err.Error(), "longer") {
+		if err := h.Make(t.Context(), home); (err == nil) != made || err != nil && !strings.Contains(err.Error(), "longer") {
 			t.Errorf("a path of %d bytes: %v", bytes, err)
 		}
 		if _, err := os.Lstat(home.Folder); os.IsNotExist(err) == made {
@@ -166,7 +227,7 @@ func TestAHomeIsOpenWhereItAnswersAsOne(t *testing.T) {
 		all.Go(func() {
 			within, done := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer done()
-			if err := (&process{host: code, socket: path}).Answers(within); (err == nil) != open {
+			if err := (&process{socket: path, host: code}).Answers(within); (err == nil) != open {
 				t.Errorf("%s: %v", code, err)
 			}
 		})
