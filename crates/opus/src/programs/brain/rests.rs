@@ -69,7 +69,7 @@ impl Rests {
         });
         // One of the same thread that is there still is let go of, and ends.
         drop(lock(&self.all).insert(key, rest));
-        self.more.notify_one();
+        self.looks_again();
     }
 
     /// Has it be told that `mind` woke.
@@ -115,9 +115,15 @@ impl Rests {
         }
     }
 
-    /// Listens to each that rests, for good.
+    /// Has whoever listens look again at which there are.
+    pub(in crate::programs) fn looks_again(&self) {
+        self.more.notify_one();
+    }
+
+    /// Listens to each that rests, for as long as this opening of the home
+    /// speaks for its programs.
     pub(in crate::programs) async fn listens(&self, opus: &Opus) {
-        loop {
+        while !opus.held.is_over() {
             let resting: Vec<_> = {
                 let all = lock(&self.all);
                 all.iter()

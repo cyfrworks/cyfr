@@ -4,10 +4,20 @@
 //! What the home and the service that runs its programs do about each other:
 //! leases, another start of either, and what one owes the other.
 
+use std::time::Duration;
+
+use arca::Lane;
+use arca::testkit::read_by_hand;
+use opus::ops::{ScheduleHandlers, ScheduleSet};
 use opus::testkit::locus::backends::client::Controller;
 use opus::testkit::locus::backends::client_of;
+use opus::testkit::programs::brain::FakeBrain;
+use opus::{BrainBlock, BrainPost, BrainSaid, BrainSession, BrainStart, SESSION_ENDED};
+use prima::{Generation, StandingId, ThreadId, TurnId};
+use sanctum::TurnClaim;
 
 use super::*;
+use crate::ending::Folder;
 
 impl Home {
     /// This opening of the home, as the service hears it.
@@ -32,5 +42,271 @@ impl Home {
         while self.folders().await != expected {
             tokio::task::yield_now().await;
         }
+    }
+}
+
+impl Home {
+    /// The session `id`, as a claim on its person's rows at `fence`.
+    async fn holds(&self, id: RunId, fence: u64) -> Result<(), Refusal> {
+        let (sanctum, me) = (self.sanctum.clone(), self.me);
+        let held = Execution::Run {
+            run: id,
+            attempt: Generation::new(fence).unwrap(),
+        };
+        let entered = self.sanctum.store().write(Lane::Normal, move |tx| {
+            sanctum.enter_execution(tx, me, held, None).map(drop)
+        });
+        entered.await
+    }
+
+    /// A schedule of its person's, and a turn that it started.
+    async fn started_by_a_schedule(&self) -> (StandingId, TurnClaim) {
+        let first = self.opus.clone();
+        let args = json!({
+            "title": "Every morning", "when": { "cron": { "expression": "0 8 * * *", "zone": 0 } },
+            "starts": { "thread": { "thread": ThreadId::mint(1, [1; 10]), "note": "Go." } },
+        });
+        let set = self.sanctum.gate().answer::<ScheduleSet>(
+            &self.who,
+            raw(&args),
+            |call| Box::pin(async move { ScheduleHandlers::set(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        let set = read(set.await.unwrap().get());
+        let standing = StandingId::parse(set["set"]["schedule"].as_str().unwrap()).unwrap();
+        let (turn, fence) = (TurnId::mint(1, [9; 10]), Generation::FIRST);
+        self.turns.open(self.me, Execution::Turn { turn, fence });
+        (
+            standing,
+            TurnClaim::new(turn, fence, self.me, Some(standing)),
+        )
+    }
+
+    /// Suspends `standing`, as its person does.
+    async fn suspends(&self, standing: StandingId) {
+        let (sanctum, athanor) = (self.sanctum.clone(), self.athanor());
+        let done = self.sanctum.store().write(Lane::Control, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            sanctum.standings().suspend(tx, &grant, standing)
+        });
+        done.await.unwrap();
+    }
+}
+
+/// The service starts again in the middle of it. Whoever reads is told, and
+/// the next session runs there.
+#[tokio::test]
+async fn a_terminal_ends_with_the_start_of_the_service_it_was_on() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    let _speaks = home.speaks();
+    let first = home.opens("shell").await.unwrap();
+    let mut screen = home.watches("shell", first, None).await.unwrap();
+    assert_eq!(shows(&mut screen).await, "$ ");
+    home.backends.starts_again();
+    let ended = "ended: What runs your programs started again.";
+    assert_eq!(shows(&mut screen).await, ended);
+    let no = home.types("shell", first, "ls").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
+    let second = home.opens("shell").await.unwrap();
+    let mut screen = home.watches("shell", second, None).await.unwrap();
+    assert_eq!(shows(&mut screen).await, "$ ");
+    // Of each version there was one session.
+    let of = &home.backends.running()[0].1.of;
+    assert_eq!(of.epoch, 2);
+}
+
+/// Its lease is renewed for as long as something goes on, and where the
+/// service let go of it all the same its sessions are over.
+#[tokio::test(start_paused = true)]
+async fn a_program_runs_for_as_long_as_the_home_says_that_it_is_wanted() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    let speaks = home.speaks();
+    home.opens("shell").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(home.stands().await.0, "open");
+    // Nobody says so for longer than its lease.
+    speaks.cancel();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let _speaks = home.speaks();
+    let mut ended = home.sanctum.store().signal(SESSION_ENDED);
+    ended.changed().await.unwrap();
+    let (state, reason) = home.stands().await;
+    assert_eq!(state, "ended");
+    assert_eq!(reason.unwrap(), "It was ended to make room for other work.");
+    assert!(home.opens("shell").await.is_ok());
+}
+
+/// A brain another turn goes on with is that one's: what its last holder
+/// was at says nothing in its person's rows.
+#[tokio::test]
+async fn an_older_generation_of_a_session_writes_nothing() {
+    let home = Home::open().await;
+    FakeBrain::plays(&home.backends, "cyfr-codex");
+    let thinker = json!({ "program": "thinker", "way": "brain", "command": "cyfr-codex",
+        "folder": { "kept": { "megabytes": 64 } } });
+    home.creates(&thinker).await.unwrap();
+    let start = |goes_on: bool| BrainStart {
+        program: "thinker".to_owned(),
+        thread: ThreadId::mint(1, [1; 10]),
+        model: None,
+        effort: None,
+        access: None,
+        goes_on: goes_on.then(|| BrainSession {
+            name: "session-1".to_owned(),
+            pending: Vec::new(),
+        }),
+        instructions: None,
+        tools: Vec::new(),
+    };
+    let turn = |n: u8| {
+        let (turn, fence) = (TurnId::mint(1, [n; 10]), Generation::FIRST);
+        home.turns.open(home.me, Execution::Turn { turn, fence });
+        TurnClaim::new(turn, fence, home.me, None)
+    };
+    let programs = home.opus.programs();
+    let mut brain = programs.brain(&turn(1), start(false)).await.unwrap();
+    let id = home.lists().await[0]["sessions"][0]["session"].clone();
+    let id = RunId::parse(id.as_str().unwrap()).unwrap();
+    let post = BrainPost {
+        id: "p".to_owned(),
+        content: vec![BrainBlock::Text("Hi.".to_owned())],
+        context: Vec::new(),
+    };
+    brain.post(post).await.unwrap();
+    while !brain.is_at_rest() {
+        brain.next().await;
+    }
+    assert_eq!(
+        (home.holds(id, 1).await, brain.rest().await),
+        (Ok(()), None)
+    );
+    let _brain = programs.brain(&turn(2), start(true)).await.unwrap();
+    assert_eq!(home.holds(id, 1).await.unwrap_err().class, Class::Stale);
+    assert_eq!(home.holds(id, 2).await, Ok(()));
+    assert_eq!(home.backends.running().len(), 1);
+}
+
+// --- Whose right it was ---
+
+/// A session a schedule's turn started ends with that schedule, by the
+/// record of it, and one its person opened goes on.
+#[tokio::test]
+async fn a_session_ends_with_the_standing_that_started_it() {
+    let home = Home::open().await;
+    FakeBrain::plays(&home.backends, "cyfr-codex");
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    let thinker = json!({ "program": "thinker", "way": "brain", "command": "cyfr-codex",
+        "folder": { "kept": { "megabytes": 64 } } });
+    home.creates(&thinker).await.unwrap();
+    let own = home.opens("shell").await.unwrap();
+    let (standing, turn) = home.started_by_a_schedule().await;
+    let start = BrainStart {
+        program: "thinker".to_owned(),
+        thread: ThreadId::mint(1, [1; 10]),
+        model: None,
+        effort: None,
+        access: None,
+        goes_on: None,
+        instructions: None,
+        tools: Vec::new(),
+    };
+    let mut brain = home.opus.programs().brain(&turn, start).await.unwrap();
+    assert_eq!(home.backends.running().len(), 2);
+    // Nothing but the record is there to end it in its rows.
+    home.opus.start();
+    let _hears = home.runs("opus.standing");
+    let mut ended = home.sanctum.store().signal(SESSION_ENDED);
+    home.suspends(standing).await;
+    ended.changed().await.unwrap();
+    let Some(BrainSaid::Over(over)) = brain.next().await else {
+        panic!("it is over");
+    };
+    assert_eq!(over.reason, "What opened this may act here no more.");
+    let listed = home.lists().await;
+    let of = |name: &str| listed.iter().find(|it| it["program"] == name).unwrap();
+    assert_eq!(of("thinker")["sessions"][0]["state"], "ended");
+    assert_eq!(of("shell")["sessions"][0]["state"], "open");
+    let _speaks = home.runs("opus.programs");
+    home.backends.until_running(1).await;
+    assert!(home.types("shell", own, "ls").await.is_ok());
+}
+
+/// Whoever the home lets in no more has nothing running, whoever looks.
+#[tokio::test]
+async fn nothing_runs_for_a_person_who_is_let_in_no_more() {
+    let home = Home::live().await;
+    home.backends.plays("the-shell", || echoes);
+    home.signs_for(&shell(), false).await;
+    let session = home.opens("shell").await.unwrap();
+    let mut screen = home.watches("shell", session, None).await.unwrap();
+    assert_eq!(shows(&mut screen).await, "$ ");
+    let _speaks = home.speaks();
+    let _hears = home.runs("opus.standing");
+    sanctum::testing::deny(&home.sanctum, home.me).await;
+    home.backends.until_running(0).await;
+    let ended = "ended: What opened this may act here no more.";
+    assert_eq!(shows(&mut screen).await, ended);
+    let no = home.opens("shell").await.unwrap_err();
+    assert_ne!(refused(&no).0, Class::Internal);
+    assert!(home.backends.running().is_empty());
+}
+
+// --- The home's own openings, and what goes for good ---
+
+/// What an earlier opening of the home left is ended by the next, which the
+/// service then believes and nobody else.
+#[tokio::test(start_paused = true)]
+async fn a_later_opening_ends_what_the_last_one_left_and_speaks_alone() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.endpoint();
+    let first = Home::within(&folder, backends, at).await;
+    first.backends.plays("the-shell", || echoes);
+    first.signs_for(&shell(), false).await;
+    first.opens("shell").await.unwrap();
+    first.opus.start();
+    let (_cancel, speaks) = first.tasks.take("opus.programs").unwrap();
+    let speaks = tokio::spawn(speaks);
+    let backends = first.gives_up().await;
+    let at = backends.endpoint();
+    let next = Home::within(&folder, backends, at).await;
+    next.opus.settle().await.unwrap();
+    let ended = Some("This CYFR started again.".to_owned());
+    assert_eq!(next.stands().await, ("ended".to_owned(), ended));
+    let _speaks = next.speaks();
+    next.backends.until_running(0).await;
+    assert!(next.opens("shell").await.is_ok());
+    // The first one has heard that it is not the home any more, and says
+    // nothing after.
+    speaks.await.unwrap();
+    assert_eq!(next.backends.running().len(), 1);
+    next.gives_up().await;
+}
+
+/// Nothing of an athanor that was erased is left, in the home or on Locus.
+#[tokio::test]
+async fn an_athanor_that_is_erased_leaves_no_folder_and_no_row() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.endpoint();
+    let home = Home::within(&folder, backends, at).await;
+    home.backends.plays("the-shell", || echoes);
+    home.signs_for(&shell(), false).await;
+    home.opens("shell").await.unwrap();
+    assert_eq!(home.folders().await.len(), 1);
+    let _speaks = home.speaks();
+    let _hears = home.runs("opus.purge");
+    sanctum::testing::purging(&home.sanctum, home.me).await;
+    home.until_folders(&[]).await;
+    home.backends.until_running(0).await;
+    home.gives_up().await;
+    for table in ["programs", "sessions", "attached", "folders"] {
+        let rows = read_by_hand(&folder, &format!("SELECT 1 FROM opus_{table}"));
+        assert!(rows.is_empty(), "opus_{table}");
     }
 }

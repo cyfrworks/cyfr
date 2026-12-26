@@ -224,9 +224,20 @@ async fn a_program_is_removed_though_the_disk_is_nearly_full() {
 
 const SECRET: &str = "sk-canary-0123456789";
 
+/// Where the credential of these tests goes.
+pub(super) fn destination() -> Destination {
+    Destination {
+        hosts: vec![HostPattern::parse("api.example").unwrap()],
+        scheme: Scheme::Https,
+        port: 443,
+        methods: vec![Method::Post],
+        paths: Vec::new(),
+    }
+}
+
 impl Home {
     /// Signs for `call`, which is refused until it was, and has it made.
-    async fn signs_for(&self, args: &Value, seen: bool) -> Value {
+    pub(super) async fn signs_for(&self, args: &Value, seen: bool) -> Value {
         let asks = async |raw: RawCall| {
             if seen {
                 self.update(raw).await
@@ -246,7 +257,7 @@ impl Home {
     /// The teller seals `value` for whoever is next shown one credential. It
     /// is asked for it once in vain, to be told who that is: the session that
     /// was for is over, and the next one is of the program's next version.
-    async fn shows_next(&self, name: &str, value: &str) {
+    pub(super) async fn shows_next(&self, name: &str, value: &str) {
         let no = self.opens(name).await.unwrap_err();
         assert_eq!(no.class(), Class::Unavailable, "{no}");
         let asked = self.custody.asked().into_iter().rev();
@@ -279,13 +290,7 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
         entry: EntryId::mint(1, [1; 10]),
         revision: 1,
         name: "GitHub".to_owned(),
-        destination: Destination {
-            hosts: vec![HostPattern::parse("api.example").unwrap()],
-            scheme: Scheme::Https,
-            port: 443,
-            methods: vec![Method::Post],
-            paths: Vec::new(),
-        },
+        destination: destination(),
         disclosable: true,
         live: true,
     };
@@ -357,13 +362,7 @@ async fn a_program_whose_credential_ended_is_not_run() {
         entry: key,
         revision: 1,
         name: "GitHub".to_owned(),
-        destination: Destination {
-            hosts: vec![HostPattern::parse("api.example").unwrap()],
-            scheme: Scheme::Https,
-            port: 443,
-            methods: vec![Method::Post],
-            paths: Vec::new(),
-        },
+        destination: destination(),
         disclosable: true,
         live: true,
     };

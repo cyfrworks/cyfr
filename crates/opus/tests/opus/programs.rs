@@ -14,31 +14,36 @@ mod definitions;
 mod server;
 #[path = "programs/service.rs"]
 mod service;
+#[path = "programs/shown.rs"]
+mod shown;
 #[path = "programs/terminal.rs"]
 mod terminal;
 
 use std::path::Path;
 use std::sync::Arc;
 
-use arca::testkit::Clock;
+use arca::LeaseKeeper;
+use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
     ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramSession,
     ProgramUpdate, program::Written,
 };
+use opus::testkit::NoPacks;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
-use opus::testkit::{Hosts, NoPacks};
-use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
+use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
 use prima::teller::{Answer, Job};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, PersonId, Refusal, RunId, Seq, b64,
 };
 use sanctum::testing::{
-    AllowGate, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Parts, Rights, alice,
+    AllowGate, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Parts, alice,
     athanor_kept, athanor_of, people, person,
 };
-use sanctum::{Caller, Event, Execution, ExecutionFences, RawCall, RawSubject, Sanctum, Source};
+use sanctum::{
+    Caller, Event, Execution, ExecutionFences, Foundation, RawCall, RawSubject, Sanctum, Source,
+};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
@@ -68,34 +73,17 @@ struct Home {
     /// What the home speaks to it with.
     locus: Arc<LocusClient>,
     custody: FakeCustody,
-    rights: Rights,
     /// The turns that are under way.
     turns: Fences,
     clock: Clock,
     tasks: Arc<Inline>,
     who: Caller,
     me: PersonId,
+    /// What keeps the home its own, for one that is in a folder.
+    lease: Option<LeaseKeeper>,
 }
 
-/// What a home is opened with beside what every one here is.
-struct Given {
-    /// A folder, for a home that is opened again.
-    folder: Option<std::path::PathBuf>,
-    clock: Clock,
-    packs: Arc<dyn PackSource>,
-}
-
-impl Default for Given {
-    fn default() -> Self {
-        Self {
-            folder: None,
-            clock: arca::testkit::clock(),
-            packs: Arc::new(NoPacks),
-        }
-    }
-}
-
-fn endpoint(backends: &FakeBackends) -> LocusEndpoint {
+fn endpoint(backends: BackendsEndpoint) -> LocusEndpoint {
     LocusEndpoint {
         worker: "http://127.0.0.1:1".to_owned(),
         service: SERVICE.to_owned(),
@@ -103,46 +91,70 @@ fn endpoint(backends: &FakeBackends) -> LocusEndpoint {
         root: root(),
         builds: None,
         egress: EgressPolicy::default(),
-        backends: Some(backends.endpoint()),
+        backends: Some(backends),
     }
 }
 
 impl Home {
     /// One whose Gate lets everybody in and asks nobody to sign.
     async fn open() -> Self {
-        Self::given(Given::default()).await
+        Self::with(Arc::new(NoPacks)).await
     }
 
-    async fn given(given: Given) -> Self {
-        let gate = AllowGate::default();
-        let rights = gate.rights.clone();
+    /// The same, whose people have these packs.
+    async fn with(packs: Arc<dyn PackSource>) -> Self {
         let backends = FakeBackends::serve().await;
-        let home = Self::of(given, backends, |parts| gate.sanctum(parts));
-        Self { rights, ..home }
+        let at = backends.endpoint();
+        Self::of((backends, at), packs, |parts| {
+            (AllowGate::default().sanctum(parts), None)
+        })
     }
 
     /// One whose Gate decides as a home's does, by its own rows, for its
     /// person's browser.
     async fn live() -> Self {
         let backends = FakeBackends::serve().await;
-        let mut home = Self::of(Given::default(), backends, |parts| LiveGate.sanctum(parts));
-        let (browser, me, _) = signed_in(&home.sanctum).await;
-        (home.who, home.me) = (browser, me);
-        home
+        let at = backends.endpoint();
+        let home = Self::of((backends, at), Arc::new(NoPacks), |parts| {
+            (LiveGate.sanctum(parts), None)
+        });
+        home.signed_in().await
     }
 
-    fn of(given: Given, backends: FakeBackends, gate: impl FnOnce(Parts) -> Sanctum) -> Self {
-        let Given {
-            folder,
-            clock,
-            packs,
-        } = given;
-        assert!(folder.is_none(), "a home of a folder is opened by its test");
+    /// The home in `folder`, made there if there is none, whose service is at
+    /// `at`. It decides as a home does.
+    async fn within(folder: &Path, backends: FakeBackends, at: BackendsEndpoint) -> Self {
+        let home = Self::of((backends, at), Arc::new(NoPacks), |parts| {
+            let opening = opening_in(folder, None, &parts.domains(), &parts.clock).unwrap();
+            let base = Foundation::new(opening.store, opening.cap);
+            (base.open(parts.ports()), Some(opening.lease))
+        });
+        home.signed_in().await
+    }
+
+    async fn signed_in(self) -> Self {
+        let (who, me, _) = signed_in(&self.sanctum).await;
+        Self { who, me, ..self }
+    }
+
+    /// Lets the home go, for whoever opens it next.
+    async fn gives_up(self) -> FakeBackends {
+        let lease = self.lease.expect("the home is in a folder");
+        lease.release().await.unwrap();
+        self.backends
+    }
+
+    fn of(
+        (backends, at): (FakeBackends, BackendsEndpoint),
+        packs: Arc<dyn PackSource>,
+        gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
+    ) -> Self {
         let (tasks, custody, turns) = (
             Arc::new(Inline::default()),
             FakeCustody::default(),
             Fences::default(),
         );
+        let clock = arca::testkit::clock();
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
@@ -153,19 +165,11 @@ impl Home {
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
-        let sanctum = Arc::new(gate(parts));
-        Self::on(sanctum, backends, (clock, tasks, custody, turns), packs)
-    }
-
-    fn on(
-        sanctum: Arc<Sanctum>,
-        backends: FakeBackends,
-        (clock, tasks, custody, turns): (Clock, Arc<Inline>, FakeCustody, Fences),
-        packs: Arc<dyn PackSource>,
-    ) -> Self {
+        let (sanctum, lease) = gate(parts);
+        let sanctum = Arc::new(sanctum);
         let builds = Arc::new(FakeBuilds::default());
         let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
-        let locus = Arc::new(LocusClient::new(Some(endpoint(&backends))));
+        let locus = Arc::new(LocusClient::new(Some(endpoint(at))));
         let opus = Opus::new(
             sanctum.clone(),
             Arc::new(compendium),
@@ -180,22 +184,28 @@ impl Home {
             backends,
             locus,
             custody,
-            rights: Rights::default(),
             turns,
             clock,
             tasks,
             who: person(me),
             me,
+            lease,
         }
+    }
+
+    /// Goes on with what the home started as `name`, until what is answered
+    /// is cancelled.
+    fn runs(&self, name: &str) -> prima::task::Canceller {
+        let (cancel, work) = self.tasks.take(name).expect("it was started");
+        tokio::spawn(work);
+        cancel
     }
 
     /// Has the home speak to its Locus by itself, until what is answered is
     /// cancelled.
     fn speaks(&self) -> prima::task::Canceller {
         self.opus.start();
-        let (cancel, speaks) = self.tasks.take("opus.programs").expect("it was started");
-        tokio::spawn(speaks);
-        cancel
+        self.runs("opus.programs")
     }
 
     // --- What its people ask ---

@@ -190,7 +190,7 @@ async fn its_person_sees_the_screen_and_types_there() {
         height: 700,
     };
     let screen = browser.ask(&by, thread(1), screen).await.unwrap();
-    answer(&mut hears).await;
+    answer(&mut hears).await.1.unwrap();
     let (process, _) = home.backends.running().remove(0);
     let drawn = json!({ "t": "screen", "id": screen, "seq": 0, "bytes": b64::encode(b"RFB") });
     FakeBrowser::says(&home.backends, &process, &[drawn]);
