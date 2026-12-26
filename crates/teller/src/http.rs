@@ -25,6 +25,7 @@ use prima::Secret;
 use prima::mask::Forms;
 use prima::net::FRAMING_HEADERS;
 use prima::teller::{MAX_DATA_BYTES, MAX_FRAME_BYTES, TellerRefusal};
+use rustix::net::sockopt;
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpSocket, TcpStream};
@@ -435,10 +436,15 @@ pub(crate) type Wire = Box<dyn Duplex>;
 /// than about this goes out in the time an upstream takes to say it has it.
 const UNSENT_BYTES: u32 = 64 * 1024;
 
+/// How long an upstream that has said all it says may take nothing of what is
+/// left for it: a lost packet or two are sent again in less.
+const UNTAKEN_MS: u32 = 5_000;
+
 /// How a connection to an upstream ends. One that is let go of while a request
 /// is on its way is reset: what the upstream has not taken by then the kernel
 /// would keep for minutes, which is the teller's own memory, for nobody. Any
-/// other is closed as one is, and has all of it sent.
+/// other is closed as one is, and has all of it sent to whoever takes it
+/// (`UNTAKEN_MS`).
 #[derive(Clone, Default)]
 struct Ending(Arc<AtomicBool>);
 
@@ -462,9 +468,11 @@ struct Dialed {
 
 impl Drop for Dialed {
     fn drop(&mut self) {
+        // Neither fails for a socket that is open.
         if self.ending.0.load(Ordering::Relaxed) {
-            // It fails for no socket that is open.
             let _ = self.stream.set_zero_linger();
+        } else {
+            let _ = sockopt::set_tcp_user_timeout(&self.stream, UNTAKEN_MS);
         }
     }
 }

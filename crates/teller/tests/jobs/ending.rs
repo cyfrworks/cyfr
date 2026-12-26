@@ -87,21 +87,101 @@ fn an_upstream_that_answers_and_does_not_take_the_request_is_reset() {
         let rig = Rig::new(Some(server.address), &authority);
         let reply = rig.send(rig.job().await, &vec![b'x'; LONG]).await;
         assert_eq!(reply.end, Heard::Whole);
-        gone(server.address.port()).await;
+        gone(server.address.port(), Duration::from_secs(5)).await;
         looked.notify_one();
         assert_eq!(server.did.await.unwrap(), ErrorKind::ConnectionReset);
     });
 }
 
-/// Waits until the kernel has nothing to `port` any more: far sooner than it
-/// gives up by itself on what nobody takes.
-async fn gone(port: u16) {
+/// Waits until the kernel has nothing to `port` any more, for `within` at
+/// most: far sooner than it gives up by itself on what nobody takes.
+async fn gone(port: u16, within: Duration) {
     let began = std::time::Instant::now();
     while held(port) != (0, 0) {
         let left = held(port);
-        assert!(began.elapsed() < Duration::from_secs(5), "{left:?}");
+        assert!(began.elapsed() < within, "{left:?}");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// What the kernel takes whole for an upstream that takes none of it.
+const SHORT: usize = 48 * 1024;
+
+/// An upstream with next to no room, that answers once the kernel has all of
+/// a request of `SHORT` bytes for it, and how it goes on after that.
+async fn narrow<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
+    authority: &Authority,
+    goes_on: impl FnOnce(Box<dyn Stream>) -> F + Send + 'static,
+) -> (SocketAddr, tokio::task::JoinHandle<T>) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(2 * 1024).unwrap();
+    socket.bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let listener = socket.listen(1).unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(authority.server("api.openai.com")));
+    let did = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut stream = acceptor.accept(stream).await.unwrap();
+        while held(address.port()).1 < SHORT as u64 * 3 / 4 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        stream.write_all(OK.as_bytes()).await.unwrap();
+        stream.flush().await.unwrap();
+        goes_on(Box::new(stream)).await
+    });
+    (address, did)
+}
+
+/// It has answered whole, so nobody is let go of early, and what was sent to
+/// it is in the kernel alone.
+#[test]
+fn what_an_upstream_that_answered_never_takes_is_given_up_on() {
+    run(async {
+        let authority = Authority::new();
+        let keeps = |stream| async move {
+            let _kept = stream;
+            std::future::pending::<()>().await;
+        };
+        let (address, _) = narrow(&authority, keeps).await;
+        let rig = Rig::new(Some(address), &authority);
+        let reply = rig.send(rig.job().await, &[b'x'; SHORT]).await;
+        assert_eq!((reply.end, &*reply.body), (Heard::Whole, &b"ok"[..]));
+        // It is closed as any other is, and not at once.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let (count, bytes) = held(address.port());
+        assert!(count == 1 && bytes > 0, "{count} of {bytes} bytes");
+        gone(address.port(), Duration::from_secs(12)).await;
+    });
+}
+
+/// However long that takes it, as long as it takes some.
+#[test]
+fn an_upstream_that_answered_has_the_rest_of_the_request_as_it_takes_it() {
+    run(async {
+        let authority = Authority::new();
+        let (address, did) = narrow(&authority, |mut stream| async move {
+            let (began, mut taken, mut bytes) = (std::time::Instant::now(), 0, [0; 2 * 1024]);
+            loop {
+                match stream.read(&mut bytes).await {
+                    Ok(0) => return (taken, None, began.elapsed()),
+                    Ok(read) => taken += read,
+                    Err(why) if why.kind() == ErrorKind::UnexpectedEof => {
+                        return (taken, None, began.elapsed());
+                    }
+                    Err(why) => return (taken, Some(why.kind()), began.elapsed()),
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        })
+        .await;
+        let rig = Rig::new(Some(address), &authority);
+        let reply = rig.send(rig.job().await, &[b'x'; SHORT]).await;
+        assert_eq!(reply.end, Heard::Whole);
+        let (taken, broke, took) = did.await.unwrap();
+        assert_eq!(broke, None, "after {taken} bytes");
+        assert!(taken > SHORT, "{taken} bytes");
+        assert!(took > Duration::from_secs(6), "{took:?}");
+    });
 }
 
 /// An upstream that takes nothing, asked again and again by whoever gives up
@@ -149,7 +229,7 @@ fn uploads_that_were_given_up_on_leave_nothing_in_the_kernel() {
                 let (why, sent) = client.hear_refusal().await;
                 assert_eq!((why, sent), (TellerRefusal::Timeout, true));
             }
-            gone(address.port()).await;
+            gone(address.port(), Duration::from_secs(5)).await;
         }
     });
 }
