@@ -8,18 +8,17 @@ family: note
 owner: aqua
 
 operations:
-  # Every kind of argument, on the command line and to an agent.
+  # Every kind of argument. A turn's person may allow it for good.
   note.write:
     summary: Write a note — “anything”, in any language.
     effect: write
     planes: [external, run, turn]
+    turn_approval: scoped
     caller: any
     scope: thread
     kernel_only: false
     requestable: true
     replay: keyed
-    cli: true
-    mcp: true
     resource: { arg: thread, kind: thread }
     args:
       type: object
@@ -91,6 +90,7 @@ operations:
       kept: { $ref: "#/$defs/Note" }
       sent: { $ref: "#/$defs/Destination" }
       unchanged: { type: object, additionalProperties: false }
+      asked: { $ref: "#/$defs/Asked" }
     cases:
       - why: a destination without a host's name
         expect: refused
@@ -113,13 +113,11 @@ operations:
     summary: Erase a note.
     effect: destructive
     planes: [external]
-    caller: key
+    caller: channel
     scope: athanor
     kernel_only: false
     replay: safe
     reduces_authority: true
-    cli: true
-    mcp: true
     resource: { arg: note, kind: note }
     args:
       type: object
@@ -130,12 +128,14 @@ operations:
       erased: { type: object, additionalProperties: false }
     words: { title: Erase, labels: { note: Note } }
 
-  # Signed for, and answered once. A key and a turn may ask, and neither has a
-  # person beside it who could sign.
+  # Signed for, and answered once. A chat and a turn may ask, and neither has
+  # a person beside it who could sign. What is signed for is asked about no
+  # other way.
   note.publish:
     summary: Show a note to everyone here.
     effect: external
     planes: [external, turn]
+    turn_approval: none
     caller: any
     scope: home
     fresh: credential_sharing
@@ -173,11 +173,12 @@ operations:
         properties: { count: { type: integer, minimum: 0, maximum: 1000 } }
     words: { title: Count }
 
-  # On no plane a kernel sends from.
+  # On no plane a kernel sends from, and its person is asked each time.
   note.gather:
     summary: Gather what was written.
     effect: execute
     planes: [turn]
+    turn_approval: once_only
     caller: person
     scope: shared
     replay: keyed
@@ -188,6 +189,7 @@ operations:
       properties: { thread: { $ref: "#/$defs/SharedThreadId" } }
     answers:
       gathered: { type: object, additionalProperties: false }
+      asked: { $ref: "#/$defs/Asked" }
     words: { title: Gather }
 
 streams:
@@ -237,7 +239,7 @@ streams:
     kind: delta
     replay_window: { items: 0 }
     planes: [external]
-    caller: key
+    caller: channel
     scope: athanor
     kernel_only: false
   note.tags:
@@ -252,6 +254,18 @@ streams:
     scope: athanor
 
 $defs:
+  # A turn's person is asked, on this card.
+  Asked:
+    type: object
+    additionalProperties: false
+    required: [card]
+    properties: { card: { $ref: "#/$defs/CardId" } }
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-045b-770b-b745-a62792bb8798]
   Word: { type: string, minLength: 1, maxLength: 60 }
   ThreadRef:
     type: string

@@ -63,7 +63,7 @@
       "restore_barrier": ["crates/cyfrd"]
     }},
     {"pins": "What an agent speaks", "awaited_by": ["crates/emissary", "crates/prima"], "files": {
-      "mcp_wire": ["contracts/gen", "crates/opus", "crates/prima"]
+      "mcp_wire": ["crates/opus", "crates/prima"]
     }},
     {"pins": "What the command line is generated from", "awaited_by": [], "files": {
       "operation_contract": []

@@ -41,8 +41,8 @@ WORKFLOW = "v2-full.yml"
 MAIN = "main"
 TRAILER = "Reverts-Merge"
 # What nothing of the released product is built from or tested with.
-OURS = ("crates/", "contracts/", "web/prism/", "scripts/v2/", "deploy/v2/", "apps/codex/internal/ops/v2/",
-        "Dockerfile.cyfrd", "Cargo.toml", "Cargo.lock", "clippy.toml")
+OURS = ("crates/", "contracts/", "web/prism/", "scripts/v2/", "deploy/v2/", "Dockerfile.cyfrd",
+        "Cargo.toml", "Cargo.lock", "clippy.toml")
 BOT = ("-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com")
 TRIES = 3
 

@@ -79,10 +79,6 @@ const FAST: [&str; 7] = [
 const CATALOG: &str = "contracts/catalog/";
 const CONTRACTS: &str = "contracts/";
 
-/// Where the command line's table is generated: the one folder
-/// `contracts-gen check` reads for it, beside V1's own table.
-const TABLE: &str = "apps/codex/internal/ops/v2/";
-
 /// The names that authority is made of (VERIFICATION §6.3).
 const GUARDED: [&str; 6] = [
     "expose_secret",
@@ -115,15 +111,13 @@ impl Tree {
         Ok(Self { families })
     }
 
-    /// `path` as one of the generator's seven outputs. A file in one of
+    /// `path` as one of the generator's five outputs. A file in one of
     /// their folders that the generator would not write there is none.
     fn fragment<'a>(path: &'a str) -> Option<Fragment<'a>> {
         let shared = [
             ("crates/cyfrd/src/gen/roster/", ".rs"),
             ("web/prism/app/src/gen/", ".ts"),
             ("web/prism/kernel/src/gen/allow/", ".ts"),
-            (TABLE, "_gen.go"),
-            ("contracts/generated/mcp/", ".json"),
             ("contracts/generated/conformance/", ".json"),
         ];
         let named = |rest: &'a str, suffix: &str| {
@@ -460,20 +454,18 @@ mod tests {
         }
     }
 
-    fn seven(owner: &str, family: &str) -> [String; 7] {
+    fn outputs(owner: &str, family: &str) -> [String; 5] {
         [
             format!("crates/{owner}/src/gen/{family}.rs"),
             format!("crates/cyfrd/src/gen/roster/{family}.rs"),
             format!("web/prism/app/src/gen/{family}.ts"),
             format!("web/prism/kernel/src/gen/allow/{family}.ts"),
-            format!("apps/codex/internal/ops/v2/{family}_gen.go"),
-            format!("contracts/generated/mcp/{family}.json"),
             format!("contracts/generated/conformance/{family}.json"),
         ]
     }
 
     #[test]
-    fn a_fragment_has_its_familys_lane_in_all_seven_places() {
+    fn a_fragment_has_its_familys_lane_in_all_five_places() {
         for (owner, family, lane) in [
             ("aqua", "message", Lane::Fast),
             ("aqua-memory", "memory", Lane::Fast),
@@ -481,7 +473,7 @@ mod tests {
             ("aqua", "note", Lane::Fortress),
             ("aqua", "stranger", Lane::Fortress),
         ] {
-            for path in seven(owner, family) {
+            for path in outputs(owner, family) {
                 assert_eq!(tree().place(&path).0, lane, "{path}");
             }
             let catalog = format!("contracts/catalog/{family}.yaml");
@@ -501,8 +493,8 @@ mod tests {
             "web/prism/kernel/src/gen/message.ts",
             "web/prism/kernel/src/gen/allow/Message.ts",
             "web/prism/kernel/src/gen/allow/message.js",
-            "apps/codex/internal/ops/v2/ops.go",
-            // V1's folder, which the generator neither writes nor checks.
+            // The command line's own table, which the generator neither
+            // writes nor checks.
             "apps/codex/internal/ops/catalog_gen.go",
             "apps/codex/internal/ops/message_gen.go",
             "contracts/generated/other/message.json",

@@ -2,21 +2,46 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a home is held to: a catalog as its owners wrote it, the examples
-//! and the tools generated of it, and the stub home that answers by it.
+//! generated of it, and the stub home that answers by it.
 
 use std::collections::BTreeMap;
 
 use contracts_gen::model::{Family, Operation, Stream};
-use contracts_gen::stub_home::{EXAMPLES, StubHome, TOOLS};
+use contracts_gen::stub_home::{EXAMPLES, StubHome};
 use contracts_gen::{emit, load};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::support::{As, authority, files, read, text};
+use crate::support::{As, files, read, text};
 
 /// The golden family's folder.
 pub const GOLDEN: &str = "contracts/gen/tests/golden";
-/// What the golden family signs for, which no home's tables name.
-pub const GOLDEN_SIGNED: [(&str, &str); 1] = [("note.publish", "credential_sharing")];
+
+/// The tables of authority with the golden family in them, which is no
+/// home's: what of it is signed for, and what of it a chat may call and
+/// read.
+pub fn golden_tables() -> Value {
+    let mut tables = read(load::AUTHORITY);
+    let place = |table: &Value, member: &str, word: &str| -> usize {
+        let mut rows = table.as_array().unwrap().iter();
+        rows.position(|row| row[member] == word).unwrap()
+    };
+    let row = place(&tables["fresh"], "row", "credential_sharing");
+    let signed = json!({ "name": "note.publish", "kernel_only": true });
+    let operations = &mut tables["fresh"][row]["operations"];
+    operations.as_array_mut().unwrap().push(signed);
+    let chat = place(&tables["ceilings"], "standing", "channel");
+    for (kind, names) in [
+        (
+            "operations",
+            ["note.erase", "note.publish", "note.write"].as_slice(),
+        ),
+        ("streams", &["note.changes", "note.words"]),
+    ] {
+        let held = tables["ceilings"][chat][kind].as_array_mut().unwrap();
+        held.extend(names.iter().map(|name| json!(name)));
+    }
+    tables
+}
 
 pub struct Suite {
     pub name: &'static str,
@@ -36,13 +61,11 @@ impl Suite {
             let family = name.strip_suffix(".yaml").unwrap();
             (family.to_owned(), load::yaml(name, &yaml).unwrap())
         });
-        let folders = [EXAMPLES, TOOLS].into_iter();
-        let paths = folders.flat_map(|folder| {
-            let names = files(folder).into_iter();
-            names.map(move |name| format!("{folder}/{name}"))
-        });
+        let paths = files(EXAMPLES).into_iter();
+        let paths = paths.map(|name| format!("{EXAMPLES}/{name}"));
         let generated = paths.map(|path| (path.clone(), text(&path))).collect();
-        Self::of("the catalog", written.collect(), &[], |_| generated)
+        let tables = read(load::AUTHORITY);
+        Self::of("the catalog", written.collect(), &tables, |_| generated)
     }
 
     /// The family of every shape a contract may have: callers, planes and
@@ -50,7 +73,7 @@ impl Suite {
     pub fn golden() -> Self {
         let yaml = load::yaml("note.yaml", &text(&format!("{GOLDEN}/note.yaml")));
         let written = BTreeMap::from([("note".to_owned(), yaml.unwrap())]);
-        Self::of("the golden family", written, &GOLDEN_SIGNED, |families| {
+        Self::of("the golden family", written, &golden_tables(), |families| {
             emit::all(families).unwrap_or_else(|why| panic!("{why}"))
         })
     }
@@ -58,11 +81,11 @@ impl Suite {
     fn of(
         name: &'static str,
         written: BTreeMap<String, Value>,
-        signed: &[(&str, &str)],
+        tables: &Value,
         generate: impl FnOnce(&[Family]) -> BTreeMap<String, String>,
     ) -> Self {
         let files: Vec<_> = written.clone().into_iter().collect();
-        let families = load::read(&read(load::SCHEMA), &authority(signed), &files);
+        let families = load::read(&read(load::SCHEMA), tables, &files);
         let families = families.unwrap_or_else(|why| panic!("{name}: {why}"));
         let generated = generate(&families);
         let home = StubHome::of(families, |path| {
@@ -81,24 +104,11 @@ impl Suite {
         [Self::catalog(), Self::golden()]
     }
 
-    fn json(&self, folder: &str, family: &str) -> Option<Value> {
-        let text = self.generated.get(&format!("{folder}/{family}.json"))?;
-        Some(serde_json::from_str(text).unwrap())
-    }
-
     /// The examples of a family.
     pub fn examples(&self, family: &str) -> Value {
-        self.json(EXAMPLES, family)
-            .unwrap_or_else(|| panic!("{family} has no examples"))
-    }
-
-    /// Every tool an agent is told of, in the order of the families.
-    pub fn tools(&self) -> Vec<Value> {
-        let families = self.home.families().iter();
-        let files = families.filter_map(|family| self.json(TOOLS, &family.name));
-        files
-            .flat_map(|file| file["tools"].as_array().unwrap().clone())
-            .collect()
+        let text = self.generated.get(&format!("{EXAMPLES}/{family}.json"));
+        let text = text.unwrap_or_else(|| panic!("{family} has no examples"));
+        serde_json::from_str(text).unwrap()
     }
 
     /// Every operation, with its examples.
@@ -138,7 +148,7 @@ pub fn is_on(planes: &[String], plane: &str) -> bool {
 pub fn admits(class: &str, who: As) -> bool {
     match who {
         As::Person => matches!(class, "person" | "any" | "anonymous"),
-        As::Key => matches!(class, "key" | "any" | "anonymous"),
+        As::Channel => matches!(class, "channel" | "any" | "anonymous"),
         As::Nobody => class == "anonymous",
     }
 }

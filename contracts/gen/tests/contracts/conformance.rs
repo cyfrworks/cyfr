@@ -2,22 +2,22 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Every example of a catalog, made through every surface that offers its
-//! operation: in process, over HTTP, over `/sync` and over MCP. What the
-//! handler was given, which step refused a call and with what, and what its
-//! caller was answered are the same on each. The catalog's own examples are
-//! held to it, and so are those of a family that has every shape there is.
+//! operation: in process, over HTTP and over `/sync`. What the handler was
+//! given, which step refused a call and with what, and what its caller was
+//! answered are the same on each. The catalog's own examples are held to it,
+//! and so are those of a family that has every shape there is.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use contracts_gen::model::{Family, Operation, Type};
+use contracts_gen::model::{Case, Family, Operation, Type};
 use contracts_gen::shape;
 use contracts_gen::stub_home::session::{FRAME_BYTES, fits};
 use contracts_gen::stub_home::sync::{Call, FromHome, FromKernel, Place, Sub, Unsub};
 use contracts_gen::stub_home::websocket::Incoming;
 use contracts_gen::stub_home::{
-    CLASSES, Caller, Heard, Made, Rejection, STAGES, StubHome, mcp, spelled,
+    CLASSES, Caller, Heard, Made, Rejection, STAGES, StubHome, spelled,
 };
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -25,54 +25,11 @@ use serde_json::{Value, json};
 use crate::suite::{Suite, admits, is_on, is_open_to_a_kernel};
 use crate::support::{As, Http, Kernel, read, rejection};
 
-/// A rejection as one surface tells it. MCP has a word for its class and its
-/// message, and for whether the tool ran, and for nothing else of it.
-#[derive(Debug, Clone)]
-struct Refused {
-    class: String,
-    message: String,
-    /// The operation's own owner refused it, and no step before.
-    by_owner: bool,
-    whole: Option<Box<Rejection>>,
-}
-
-impl From<Rejection> for Refused {
-    fn from(why: Rejection) -> Self {
-        Self {
-            class: why.class.clone(),
-            message: why.message.clone(),
-            by_owner: why.stage == "handler",
-            whole: Some(Box::new(why)),
-        }
-    }
-}
-
-impl Refused {
-    fn is_as(&self, other: &Self) -> bool {
-        let said = |it: &Self| (it.class.clone(), it.message.clone(), it.by_owner);
-        let both = self.whole.as_ref().zip(other.whole.as_ref());
-        said(self) == said(other) && both.is_none_or(|(one, other)| one == other)
-    }
-}
-
-type Came = Result<String, Refused>;
-
-fn is_alike(one: &Came, other: &Came) -> bool {
-    match (one, other) {
-        (Ok(one), Ok(other)) => one == other,
-        (Err(one), Err(other)) => one.is_as(other),
-        _ => false,
-    }
-}
+type Came = Result<String, Rejection>;
 
 /// A way a call is made.
 trait Surface {
     fn name(&self) -> &'static str;
-
-    /// Whether it carries what goes beside a call: its key, and its card.
-    fn carries_beside(&self) -> bool {
-        true
-    }
 
     /// Whether it offers `op`, whoever asks for it.
     fn offers(&self, op: &Operation) -> bool {
@@ -94,7 +51,7 @@ impl Surface for InProcess<'_> {
     }
 
     fn call(&mut self, made: &Made<'_>) -> Came {
-        self.0.call(self.1, made).map_err(Refused::from)
+        self.0.call(self.1, made)
     }
 }
 
@@ -118,7 +75,7 @@ impl Surface for OverHttp {
         }
         let why = rejection(&serde_json::from_str(&answered.body).unwrap());
         assert_eq!(answered.status, why.status(), "{why:?}");
-        Err(why.into())
+        Err(why)
     }
 }
 
@@ -148,93 +105,18 @@ impl Surface for OverSync {
         };
         assert_eq!(ret.id, self.1);
         match ret.refusal {
-            Some(why) => Err(why.into()),
+            Some(why) => Err(why),
             None => Ok(ret.ok.unwrap().get().to_owned()),
         }
     }
 }
 
-/// `tools/call` of `POST /mcp`.
-struct OverMcp(Http, As);
-
-/// The refusal that an answer over MCP is, with its error's code when it is
-/// one: a result that says its tool failed, or an error. Its class is what
-/// CYFR's own key names, and none where nothing is under it.
-fn refused_over_mcp(reply: &Value) -> Option<(Refused, Option<i64>)> {
-    let of = |class: &Value, message: &Value, by_owner| Refused {
-        class: class.as_str().unwrap_or_default().to_owned(),
-        message: message.as_str().unwrap_or_default().to_owned(),
-        by_owner,
-        whole: None,
-    };
-    if let Some(error) = reply.get("error") {
-        let class = &error["data"][mcp::REFUSAL_CLASS];
-        let code = error["code"].as_i64();
-        return Some((of(class, &error["message"], false), code));
-    }
-    let result = &reply["result"];
-    let class = &result["_meta"][mcp::REFUSAL_CLASS];
-    let message = &result["content"][0]["text"];
-    (result["isError"] == true).then(|| (of(class, message, true), None))
-}
-
-impl Surface for OverMcp {
-    fn name(&self) -> &'static str {
-        "MCP"
-    }
-
-    fn carries_beside(&self) -> bool {
-        false
-    }
-
-    fn offers(&self, op: &Operation) -> bool {
-        op.mcp && is_on(&op.planes, "external")
-    }
-
-    fn call(&mut self, made: &Made<'_>) -> Came {
-        let params = format!(
-            r#"{{"name":{},"arguments":{}}}"#,
-            json!(made.name),
-            made.args
-        );
-        let body = format!(r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{params}}}"#);
-        let answered = self.0.posts(self.1, "/mcp", &[], &body);
-        assert_eq!(answered.status, 200);
-        let reply: Value = serde_json::from_str(&answered.body).unwrap();
-        assert_eq!(
-            (&reply["jsonrpc"], &reply["id"]),
-            (&json!("2.0"), &json!(7))
-        );
-        if let Some((why, code)) = refused_over_mcp(&reply) {
-            let class = CLASSES.iter().find(|(class, ..)| *class == why.class);
-            let (.., own) = class.unwrap_or_else(|| panic!("no class of a refusal's: {reply}"));
-            // Whoever presents nothing is told that apart from who presents
-            // what is not known.
-            let own = match self.1 {
-                As::Nobody if why.class == "unauthenticated" => -33001,
-                _ => *own,
-            };
-            assert!(code.is_none_or(|code| code == i64::from(own)), "{reply}");
-            return Err(why);
-        }
-        let result = &reply["result"];
-        assert_eq!(
-            (&result["isError"], &result["resultType"]),
-            (&json!(false), &json!("complete"))
-        );
-        let text = result["content"][0]["text"].as_str().unwrap();
-        // The same answer twice: as text, and as what it is.
-        let structured: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(result["structuredContent"], structured);
-        Ok(text.to_owned())
-    }
-}
-
-/// The surfaces of the home at `host` for a person, or for their key.
+/// The surfaces of the home at `host` for a person, or for their chat, which
+/// has a token and no session.
 fn surfaces(home: &StubHome, host: SocketAddr, who: As) -> Vec<Box<dyn Surface + '_>> {
     let caller = match who {
         As::Person => Caller::Person,
-        As::Key => Caller::Key,
+        As::Channel => Caller::Channel,
         As::Nobody => Caller::Nobody,
     };
     let mut surfaces: Vec<Box<dyn Surface>> = vec![
@@ -245,9 +127,6 @@ fn surfaces(home: &StubHome, host: SocketAddr, who: As) -> Vec<Box<dyn Surface +
         let mut kernel = Kernel::connects(host, who);
         assert!(matches!(kernel.frame(), FromHome::Ready(_)));
         surfaces.push(Box::new(OverSync(kernel, 0)));
-    } else {
-        // An agent has a key, and no session.
-        surfaces.push(Box::new(OverMcp(Http::connects(host), who)));
     }
     surfaces
 }
@@ -259,7 +138,7 @@ fn offering<'h>(
     host: SocketAddr,
     op: &Operation,
 ) -> Vec<Box<dyn Surface + 'h>> {
-    let whose = [As::Person, As::Key, As::Nobody].into_iter();
+    let whose = [As::Person, As::Channel, As::Nobody].into_iter();
     let mut all: Vec<Box<dyn Surface>> = whose
         .filter(|who| admits(&op.caller, *who))
         .flat_map(|who| surfaces(home, host, who))
@@ -271,27 +150,14 @@ fn offering<'h>(
     all
 }
 
-/// Whether a call of `op` by `surface` is left waiting for its person: it
-/// is signed for, and nothing goes beside a call there, the card that was
-/// signed neither. Whoever calls is told of the card each time, as anyone
-/// is who has not named it.
-fn is_left_waiting(op: &Operation, surface: &dyn Surface) -> bool {
-    op.fresh.is_some() && !surface.carries_beside()
-}
-
 /// What a call that waits for its person is refused with: its class, its
 /// step and its reason.
 const WAITS: [&str; 3] = ["confirmation_required", "fresh", "confirmation_required"];
 
-/// Whether `came` is a refusal of `class` at `stage` for `reason`, as far as
-/// its surface has a word for each.
-fn is_refused_with(came: &Came, [class, stage, reason]: [&str; 3]) -> bool {
-    came.as_ref().is_err_and(|why| {
-        let whole = why.whole.as_ref();
-        why.class == class
-            && !why.by_owner
-            && whole.is_none_or(|it| (&*it.stage, &*it.reason) == (stage, reason))
-    })
+/// Whether `came` is a refusal of one class, at one stage and for one reason.
+fn is_refused_with(came: &Came, with: [&str; 3]) -> bool {
+    came.as_ref()
+        .is_err_and(|why| [&*why.class, &*why.stage, &*why.reason] == with)
 }
 
 fn made<'c>(name: &'c str, args: &'c str) -> Made<'c> {
@@ -310,8 +176,7 @@ fn least(examples: &Value) -> String {
 
 /// One call through `surface`: what the handler was given of it, whether it
 /// waited for its person, and how it was answered. One that waits is made
-/// again naming the card, where a card is carried: its person signed it,
-/// whoever calls.
+/// again naming the card: its person signed it, whoever calls.
 fn through(
     home: &StubHome,
     surface: &mut dyn Surface,
@@ -319,9 +184,7 @@ fn through(
     args: &str,
 ) -> (Vec<Heard>, bool, Came) {
     let first = surface.call(&made(name, args));
-    let whole = first.as_ref().err().and_then(|why| why.whole.as_ref());
-    let card = whole.and_then(|why| why.card.clone());
-    let Some(card) = card.filter(|_| surface.carries_beside()) else {
+    let Some(card) = first.as_ref().err().and_then(|why| why.card.clone()) else {
         return (home.heard(), false, first);
     };
     assert_eq!(
@@ -348,17 +211,13 @@ fn every_example_is_the_same_call_on_every_surface() {
     for suite in Suite::both() {
         let home = &suite.home;
         let mut calls = BTreeMap::<&'static str, usize>::new();
-        // The surfaces by which a call was left waiting for its person.
-        let mut left_waiting = BTreeSet::new();
         let served = home.while_served(|host| {
             for (_, op, examples) in suite.operations() {
                 let mut surfaces = offering(home, host, op);
                 for case in examples["calls"].as_array().unwrap() {
                     let args = spelled(&case["args"]).to_string();
                     let why = format!("{}: {}", op.name, case["why"]);
-                    // Whoever names the card that was signed is answered, and
-                    // whoever cannot is told of it: each alike.
-                    let mut firsts = BTreeMap::<bool, Came>::new();
+                    let mut first: Option<Came> = None;
                     for surface in &mut surfaces {
                         let on = surface.name();
                         // What no frame holds a kernel does not send: it has
@@ -369,13 +228,7 @@ fn every_example_is_the_same_call_on_every_surface() {
                         let (heard, waited, came) =
                             through(home, surface.as_mut(), &op.name, &args);
                         *calls.entry(on).or_default() += 1;
-                        let is_left_waiting = is_left_waiting(op, surface.as_ref());
                         match (case["expect"].as_str().unwrap(), &came) {
-                            ("accepted", _) if is_left_waiting => {
-                                assert!(is_refused_with(&came, WAITS), "{why}, {on}: {came:?}");
-                                assert!(heard.is_empty() && !waited, "{why}, {on}");
-                                left_waiting.insert(on);
-                            }
                             ("accepted", Ok(_)) => {
                                 let given = Heard {
                                     name: op.name.clone(),
@@ -387,37 +240,25 @@ fn every_example_is_the_same_call_on_every_surface() {
                                 assert_eq!(waited, op.fresh.is_some(), "{why}, {on}");
                             }
                             ("refused", Err(refused)) => {
-                                assert_eq!(refused.class, "invalid_argument", "{why}, {on}");
-                                let stage = refused.whole.as_ref().map(|why| why.stage.as_str());
-                                assert!(stage.is_none_or(|it| it == "shaped"), "{why}, {on}");
-                                assert!(!refused.by_owner && heard.is_empty(), "{why}, {on}");
+                                let met = (&*refused.class, &*refused.stage);
+                                assert_eq!(met, ("invalid_argument", "shaped"), "{why}, {on}");
+                                assert!(heard.is_empty(), "{why}, {on}");
                             }
                             (expected, came) => {
                                 panic!("{why}, {on}: {expected}, and came {came:?}")
                             }
                         }
-                        match firsts.get(&is_left_waiting) {
-                            None => {
-                                firsts.insert(is_left_waiting, came);
-                            }
-                            Some(first) => assert!(is_alike(&came, first), "{why}, {on}: {came:?}"),
-                        }
+                        let first = first.get_or_insert_with(|| came.clone());
+                        assert_eq!(came, *first, "{why}, {on}");
                     }
                 }
             }
         });
         served.unwrap();
         let calls = |on: &str| calls.get(on).copied().unwrap_or_default();
-        for on in ["in process", "HTTP", "/sync", "MCP"] {
+        for on in ["in process", "HTTP", "/sync"] {
             assert!(calls(on) >= 30, "{}: {on}, {}", suite.name, calls(on));
         }
-        // A call was left waiting wherever the family offers one that is
-        // signed for where no card is carried.
-        let expected = suite.operations().into_iter().filter_map(|(_, op, _)| {
-            let offered = op.mcp && is_on(&op.planes, "external");
-            (offered && op.fresh.is_some()).then_some("MCP")
-        });
-        assert_eq!(left_waiting, expected.collect(), "{}", suite.name);
     }
 }
 
@@ -511,13 +352,7 @@ fn an_answer_that_is_not_as_declared_is_noticed() {
         let families = suite.home.families();
         let own = families.iter().find(|it| it.name == family).unwrap();
         let wrong = undeclared(&suite.written[family], own, &examples);
-        let home = StubHome::of(vec![own.clone()], |path| {
-            Ok(if path.contains("/conformance/") {
-                examples.to_string()
-            } else {
-                json!({ "tools": [] }).to_string()
-            })
-        });
+        let home = StubHome::of(vec![own.clone()], |_| Ok(examples.to_string()));
         assert!(home.is_err(), "{family} at {at}: a home answers with it");
         wrong
     };
@@ -579,7 +414,6 @@ fn every_answer_is_the_same_on_every_surface() {
         for (_, op, examples) in suite.operations() {
             let args = least(&examples);
             let mut surfaces = offering(home, host, op);
-            surfaces.retain(|surface| !is_left_waiting(op, surface.as_ref()));
             for (answer, sizes) in examples["answers"].as_object().unwrap() {
                 for size in ["least", "most"] {
                     let whole = spelled(&sizes[size]).to_string();
@@ -587,16 +421,12 @@ fn every_answer_is_the_same_on_every_surface() {
                     for surface in &mut surfaces {
                         let (.., came) = through(home, surface.as_mut(), &op.name, &args);
                         let on = surface.name();
-                        assert!(
-                            is_alike(&came, &Ok(whole.clone())),
-                            "{} {answer}, {on}",
-                            op.name
-                        );
+                        assert_eq!(came, Ok(whole.clone()), "{} {answer}, {on}", op.name);
                     }
                 }
             }
             // What its owner refuses is told alike too, whatever the class.
-            for (class, ..) in CLASSES {
+            for (class, _) in CLASSES {
                 if class == "confirmation_required" {
                     continue;
                 }
@@ -604,12 +434,7 @@ fn every_answer_is_the_same_on_every_surface() {
                 home.answers(&op.name, Err(why.clone()));
                 for surface in &mut surfaces {
                     let (.., came) = through(home, surface.as_mut(), &op.name, &args);
-                    let on = surface.name();
-                    assert!(
-                        is_alike(&came, &Err(why.clone().into())),
-                        "{}, {on}: {came:?}",
-                        op.name
-                    );
+                    assert_eq!(came, Err(why.clone()), "{}, {}", op.name, surface.name());
                 }
             }
         }
@@ -623,7 +448,7 @@ fn refused_for(op: &Operation, surface: &dyn Surface, who: As) -> Option<[&'stat
         return Some(["not_found", "known", "not_offered_here"]);
     }
     if admits(&op.caller, who) {
-        return is_left_waiting(op, surface).then_some(WAITS);
+        return None;
     }
     Some(if who == As::Nobody {
         ["unauthenticated", "who", "not_signed_in"]
@@ -639,22 +464,18 @@ fn who_may_not_is_told_so_by_the_same_step() {
     on_both(|suite, host| {
         let home = &suite.home;
         let mut told = BTreeSet::new();
-        for who in [As::Nobody, As::Key, As::Person] {
+        for who in [As::Nobody, As::Channel, As::Person] {
             let mut surfaces = surfaces(home, host, who);
             for (_, op, examples) in suite.operations() {
                 let args = least(&examples);
                 for surface in &mut surfaces {
                     let on = format!("{} as {who:?}, {}", op.name, surface.name());
-                    let Some([class, stage, reason]) = refused_for(op, surface.as_ref(), who)
-                    else {
+                    let Some(refused) = refused_for(op, surface.as_ref(), who) else {
                         continue;
                     };
-                    let why = surface.call(&made(&op.name, &args)).unwrap_err();
-                    assert_eq!((&*why.class, why.by_owner), (class, false), "{on}");
-                    if let Some(whole) = &why.whole {
-                        assert_eq!((&*whole.stage, &*whole.reason), (stage, reason), "{on}");
-                    }
-                    told.insert((class, surface.name()));
+                    let came = surface.call(&made(&op.name, &args));
+                    assert!(is_refused_with(&came, refused), "{on}: {came:?}");
+                    told.insert((refused[0], surface.name()));
                 }
             }
             for surface in &mut surfaces {
@@ -683,11 +504,11 @@ fn who_may_not_is_told_so_by_the_same_step() {
             }
         }
         home.heard();
-        for class in ["unauthenticated", "not_found"] {
-            assert!(told.contains(&(class, "MCP")), "{}: {class}", suite.name);
+        for class in ["unauthenticated", "forbidden"] {
+            assert!(told.contains(&(class, "HTTP")), "{}: {class}", suite.name);
         }
         // Over the socket, whoever has no session has none of it.
-        for who in [As::Nobody, As::Key] {
+        for who in [As::Nobody, As::Channel] {
             let mut kernel = Kernel::connects(host, who);
             let FromHome::Revoke(revoke) = kernel.frame() else {
                 panic!("there is no session")
@@ -716,7 +537,6 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
                 let mut card = |args: &str, confirmation: Option<&str>| {
                     let of = made(&op.name, args);
                     let why = surface.call(&Made { confirmation, ..of }).unwrap_err();
-                    let why = why.whole.unwrap();
                     assert_eq!(
                         (&*why.class, &*why.stage),
                         ("confirmation_required", "fresh")
@@ -738,7 +558,7 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
                 asked.unwrap_err().card.unwrap()
             };
             let (own, others) = (card(&args), card(&other));
-            for caller in [Caller::Key, Caller::Turn] {
+            for caller in [Caller::Channel, Caller::Turn] {
                 let named = Made {
                     confirmation: Some(&others),
                     ..made(&op.name, &args)
@@ -768,7 +588,7 @@ fn a_signature_is_for_the_call_it_was_asked_for() {
         assert_eq!(signed_for, 3 * signable, "{}", suite.name);
         assert!(signable > 0 || suite.name != "the catalog");
         // The catalog signs for nothing but a person's own calls: the
-        // generator's own family has one a key and a turn make too.
+        // generator's own family has one a chat and a turn make too.
         assert_eq!(
             told_of_it > 0,
             suite.name != "the catalog",
@@ -788,19 +608,13 @@ fn a_call_is_done_once_under_its_key_on_whichever_surface() {
             let args = least(&examples);
             let key = format!("k{at}");
             let mut surfaces = offering(home, host, op);
-            surfaces.retain(|surface| surface.carries_beside());
-            surfaces.retain(|surface| !is_left_waiting(op, surface.as_ref()));
-            if surfaces.is_empty() {
-                continue;
-            }
             let asks = |surface: &mut dyn Surface, args: &str| {
                 let mut keyed = Made {
                     idem: Some(&key),
                     ..made(&op.name, args)
                 };
                 let first = surface.call(&keyed);
-                let whole = first.as_ref().err().and_then(|why| why.whole.as_ref());
-                let Some(card) = whole.and_then(|why| why.card.clone()) else {
+                let Some(card) = first.as_ref().err().and_then(|why| why.card.clone()) else {
                     return first;
                 };
                 keyed.confirmation = Some(&card);
@@ -814,8 +628,8 @@ fn a_call_is_done_once_under_its_key_on_whichever_surface() {
             let another = args.replacen('{', "{ ", 1);
             let another = asks(surfaces[0].as_mut(), &another);
             let reason = |came: &Came| {
-                let whole = came.as_ref().err().and_then(|why| why.whole.clone());
-                whole.map(|why| (why.stage, why.reason))
+                let why = came.as_ref().err().cloned();
+                why.map(|why| (why.stage, why.reason))
             };
             let once = |reason: &str| Some(("once".to_owned(), reason.to_owned()));
             match op.replay.as_str() {
@@ -824,7 +638,7 @@ fn a_call_is_done_once_under_its_key_on_whichever_surface() {
                     assert_eq!(heard, 1, "{}", op.name);
                     for again in &answers[1..] {
                         if replay == "keyed" {
-                            assert!(is_alike(again, &answers[0]), "{}", op.name);
+                            assert_eq!(*again, answers[0], "{}", op.name);
                         } else {
                             assert_eq!(reason(again), once("already_answered"), "{}", op.name);
                         }
@@ -889,29 +703,21 @@ fn what_the_gate_does_not_read_is_no_call_on_any_surface() {
                 .unwrap();
             let mut on = BTreeSet::new();
             for surface in &mut offering(home, host, op) {
-                let why = surface.call(&made(name, &args)).unwrap_err();
-                assert_eq!(
-                    (&*why.class, why.by_owner),
-                    ("invalid_argument", false),
-                    "{args}"
-                );
-                if let Some(whole) = &why.whole {
-                    let met = (&*whole.stage, &*whole.reason);
-                    assert_eq!(met, ("shaped", "arguments_malformed"), "{args}");
-                }
+                let came = surface.call(&made(name, &args));
+                let malformed = ["invalid_argument", "shaped", "arguments_malformed"];
+                assert!(is_refused_with(&came, malformed), "{args}: {came:?}");
                 on.insert(surface.name());
             }
             assert!(
                 on.contains("HTTP") && on.contains("/sync"),
                 "{name}: {on:?}"
             );
-            assert_eq!(on.contains("MCP"), op.mcp, "{name}");
         }
         assert_eq!(home.heard(), []);
         // The same thread, whose id is one, is another matter.
         let shared = format!(r#"{{"thread":"sth_{ID}","body":"Hi"}}"#);
         assert!(
-            home.call(Caller::Key, &made("message.send", &shared))
+            home.call(Caller::Channel, &made("message.send", &shared))
                 .is_ok()
         );
     });
@@ -935,7 +741,7 @@ fn every_stream_opens_in_process_and_over_the_socket_alike() {
                     // Whoever is on its plane and is let in.
                     let reader = match (is_open_to_a_kernel(stream), stream.planes[0].as_str()) {
                         (true, _) => Caller::Person,
-                        (false, "external") => Caller::Key,
+                        (false, "external") => Caller::Channel,
                         (false, "run") => Caller::Run,
                         _ => Caller::Turn,
                     };
@@ -991,47 +797,64 @@ fn every_stream_opens_in_process_and_over_the_socket_alike() {
     }
 }
 
-/// What an agent is told of a tool is what the tool is: its schemas take
-/// what is accepted and what is answered. What they pass and the home
-/// refuses is what no schema says.
-#[test]
-fn an_agents_schemas_say_what_its_tools_do() {
-    on_both(|suite, host| {
-        let mut http = Http::connects(host);
-        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
-        let listed = http.posts(As::Key, "/mcp", &[], list);
-        let listed: Value = serde_json::from_str(&listed.body).unwrap();
-        let mut tools = suite.tools();
-        assert_eq!(listed["result"]["tools"], json!(tools));
-        for (_, op, examples) in suite.operations() {
-            if !op.mcp {
-                continue;
-            }
-            let tool = tools.remove(0);
-            assert_eq!(tool["name"], op.name);
-            let takes = |schema: &str, value: &Value| {
-                let schema = jsonschema::draft202012::new(&tool[schema]).unwrap();
-                schema.is_valid(value)
-            };
-            for case in examples["calls"].as_array().unwrap() {
-                let (args, why) = (spelled(&case["args"]), case["why"].as_str().unwrap());
-                let is_taken = takes("inputSchema", &args);
-                if case["expect"] == "accepted" {
-                    assert!(is_taken, "{}: {why}", op.name);
-                } else if is_taken {
-                    let by_hand = op.cases.iter().any(|case| case.why == why);
-                    let is_said_by_none = why.ends_with("a member given its most");
-                    assert!(by_hand || is_said_by_none, "{}: {why}", op.name);
-                }
-            }
-            for sizes in examples["answers"].as_object().unwrap().values() {
-                for size in ["least", "most"] {
-                    assert!(takes("outputSchema", &spelled(&sizes[size])), "{}", op.name);
-                }
-            }
+/// `schema` with each document in it said to be an object, which is all of
+/// one that JSON Schema has a word for.
+fn with_documents(schema: &Value) -> Value {
+    match schema {
+        Value::Object(members) if members.contains_key("x-document") => json!({ "type": "object" }),
+        Value::Object(members) => {
+            let members = members.iter();
+            let read = members.map(|(name, held)| (name.clone(), with_documents(held)));
+            read.collect()
         }
-        assert!(tools.is_empty(), "a tool of no operation: {tools:?}");
-    });
+        Value::Array(items) => items.iter().map(with_documents).collect(),
+        _ => schema.clone(),
+    }
+}
+
+/// Each call and each subject among the examples is taken or refused by its
+/// own schema as it says it is. What a schema passes and the home refuses is
+/// what no schema says: a text that is none of its type's, and a document
+/// that is too long.
+#[test]
+fn every_call_is_taken_or_refused_as_its_owner_declared_it() {
+    let (mut taken, mut refused, mut said_by_none) = (0, 0, 0);
+    for suite in Suite::both() {
+        let written = suite.written.iter();
+        let written = written.map(|(family, file)| (family.as_str(), with_documents(file)));
+        let written: BTreeMap<&str, Value> = written.collect();
+        let mut hold = |family: &str, declared: &Value, cases: &Value, by_hand: &[Case]| {
+            let schema = schema_of(&written[family], declared);
+            for case in cases.as_array().unwrap() {
+                let why = case["why"].as_str().unwrap();
+                let is_taken = schema.is_valid(&spelled(&case["args"]));
+                if case["expect"] == "accepted" {
+                    assert!(is_taken, "{family}: {why}");
+                    taken += 1;
+                } else if is_taken {
+                    let by_hand = by_hand.iter().any(|case| case.why == why);
+                    let is_said_by_none = why.ends_with("a member given its most");
+                    assert!(by_hand || is_said_by_none, "{family}: {why}");
+                    said_by_none += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+        };
+        for (family, op, examples) in suite.operations() {
+            let declared = &written[&*family.name]["operations"][&op.name]["args"];
+            hold(&family.name, declared, &examples["calls"], &op.cases);
+        }
+        for (stream, examples) in suite.streams() {
+            let family = stream.name.split('.').next().unwrap();
+            let declared = &written[family]["streams"][&stream.name]["subject"];
+            hold(family, declared, &examples["subjects"], &stream.cases);
+        }
+    }
+    assert!(
+        taken > 200 && refused > 500 && said_by_none > 0,
+        "{taken}, {refused} and {said_by_none}"
+    );
 }
 
 /// What comes to a door and is no call of it.
@@ -1050,7 +873,7 @@ fn a_door_answers_what_is_no_call_too() {
         for (why, who, line, headers, body, (status, reason)) in [
             (
                 "nothing there",
-                As::Key,
+                As::Channel,
                 "GET /nothing",
                 vec![],
                 "",
@@ -1058,8 +881,8 @@ fn a_door_answers_what_is_no_call_too() {
             ),
             (
                 "another verb",
-                As::Key,
-                "GET /mcp",
+                As::Channel,
+                "GET /api/v2/call/thread.stop",
                 vec![],
                 "",
                 (405, "not_found"),
@@ -1074,16 +897,16 @@ fn a_door_answers_what_is_no_call_too() {
             ),
             (
                 "another type",
-                As::Key,
+                As::Channel,
                 call,
                 vec![("content-type", "text/plain")],
                 "{}",
                 unread,
             ),
-            ("no JSON", As::Key, call, vec![json], "{", unread),
+            ("no JSON", As::Channel, call, vec![json], "{", unread),
             (
                 "another page",
-                As::Key,
+                As::Channel,
                 call,
                 vec![json, evil],
                 "{}",
@@ -1148,101 +971,11 @@ fn a_door_answers_what_is_no_call_too() {
     served.unwrap();
 }
 
-/// What is refused over MCP is written as the carried wire has it, and read
-/// as every client of it reads it.
-#[test]
-fn a_refusal_over_mcp_is_the_carried_wires() {
-    let wire = read("tests/fixtures/mcp_wire.json");
-    let cases = |section: &str| wire[section].as_array().unwrap().clone();
-    assert_eq!(wire["meta"]["refusal_class"], mcp::REFUSAL_CLASS);
-    assert_eq!(wire["meta"]["server_info"], mcp::SERVER_INFO);
-    // The reader that every example above was held to.
-    for case in cases("tool_errors").iter().chain(&cases("protocol_errors")) {
-        let (refused, _) = refused_over_mcp(&case["response"]).expect("a refusal");
-        assert_eq!(refused.class, case["class"], "{}", case["why"]);
-        assert_eq!(refused.by_owner, case["response"].get("result").is_some());
-    }
-
-    let suite = Suite::catalog();
-    let served = suite.home.while_served(|host| {
-        let mut http = Http::connects(host);
-        let mut asks = |who, headers: &[(&str, &str)], id: &Value, args: &str| -> Value {
-            let body = format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"message.send","arguments":{args}}}}}"#
-            );
-            let answered = http.posts(who, "/mcp", headers, &body);
-            assert_eq!(answered.status, 200);
-            serde_json::from_str(&answered.body).unwrap()
-        };
-        let hi = r#"{"body":"Hi"}"#;
-        // An owner's refusal, to the letter.
-        let mut written = 0;
-        for case in cases("tool_errors") {
-            let response = &case["response"];
-            if case["class"] == "" || case.get("execution_id").is_some() {
-                continue;
-            }
-            let class = case["class"].as_str().unwrap();
-            let said = response["result"]["content"][0]["text"].as_str().unwrap();
-            let why = Rejection::new(class, "handler", "of_the_owner", said);
-            suite.home.answers("message.send", Err(why));
-            assert_eq!(asks(As::Key, &[], &response["id"], hi), *response);
-            written += 1;
-        }
-        // The Gate's: the code and the class of the case that is its own.
-        let unknown = [("authorization", "Basic a")];
-        for (who, headers, args, class) in [
-            (As::Nobody, &[][..], hi, "unauthenticated"),
-            (As::Nobody, &unknown[..], hi, "unauthenticated"),
-            (As::Key, &[][..], r#"{"body":"Hi","extra":1}"#, "invalid_argument"),
-        ] {
-            let reply = asks(who, headers, &json!(1), args);
-            let error = &reply["error"];
-            assert_eq!(error["data"], json!({ mcp::REFUSAL_CLASS: class }));
-            assert!(reply.get("result").is_none());
-            let own = cases("protocol_errors").into_iter().find(|case| {
-                let same = &case["response"]["error"];
-                case["class"] == class && same["code"] == error["code"]
-            });
-            let own = own.unwrap_or_else(|| panic!("no such case: {error}"));
-            assert_eq!(own["response"]["error"]["data"], error["data"]);
-            written += 1;
-        }
-        assert_eq!(written, 5);
-        // A cookie lends an agent nothing.
-        let reply = asks(As::Person, &[], &json!(1), hi);
-        assert_eq!(reply["error"]["code"], wire["error_codes"]["cyfr"]["auth_required"]);
-
-        // What is no message is refused by nobody, and names no class.
-        let mut said = |body: &str| -> Value {
-            let answered = http.posts(As::Key, "/mcp", &[], body);
-            serde_json::from_str(&answered.body).unwrap()
-        };
-        for (body, id, code) in [
-            ("{", Value::Null, "parse_error"),
-            ("[]", Value::Null, "invalid_request"),
-            (r#"{"jsonrpc":"1.0","method":"ping"}"#, Value::Null, "invalid_request"),
-            (r#"{"jsonrpc":"2.0","id":"a","method":"resources/read"}"#, json!("a"), "method_not_found"),
-        ] {
-            let reply = said(body);
-            assert_eq!(reply["id"], id, "{body}");
-            assert_eq!(reply["error"]["code"], wire["error_codes"]["jsonrpc"][code], "{body}");
-            assert!(reply["error"].get("data").is_none(), "{body}");
-        }
-        let nameless = said(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#);
-        assert_eq!(nameless["error"]["code"], -32602);
-        let pinged = said(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#);
-        assert_eq!(pinged["result"]["resultType"], "complete");
-    });
-    served.unwrap();
-}
-
-/// A rejection is one of `rejection.json`, and its code is what the carried
-/// wire says it is.
+/// A rejection is one of `rejection.json`.
 #[test]
 fn a_rejection_is_the_one_every_surface_writes() {
     let vectors = read("contracts/vectors/rejection.json");
-    let classes: Vec<&str> = CLASSES.iter().map(|(class, ..)| *class).collect();
+    let classes: Vec<&str> = CLASSES.iter().map(|(class, _)| *class).collect();
     assert_eq!(vectors["classes"], json!(classes));
     assert_eq!(vectors["stages"], json!(STAGES));
     let raw = |value: &Value| RawValue::from_string(value.to_string()).unwrap();
@@ -1265,42 +998,4 @@ fn a_rejection_is_the_one_every_surface_writes() {
         let frame = case["frame"].as_str().unwrap();
         assert_eq!(FromKernel::read(frame).expect("a call").write(), frame);
     }
-    let codes = read("tests/fixtures/mcp_wire.json")["error_codes"].take();
-    let named = [
-        ("invalid_argument", &codes["jsonrpc"]["invalid_params"]),
-        ("not_found", &codes["jsonrpc"]["resource_not_found"]),
-        ("unauthenticated", &codes["cyfr"]["auth_invalid"]),
-        ("forbidden", &codes["cyfr"]["insufficient_permissions"]),
-        ("cancelled", &codes["cyfr"]["request_cancelled"]),
-        ("stale", &codes["cyfr"]["conflict"]),
-    ];
-    for (class, _, code) in CLASSES {
-        let own = named.iter().find(|(of, _)| *of == class);
-        let expected = own.map_or(&codes["cyfr"][class], |(_, code)| *code);
-        assert_eq!(json!(code), *expected, "{class}");
-    }
-}
-
-/// An outcome is a surface's own to tell, and what it tells is compared.
-#[test]
-fn two_refusals_are_alike_only_when_they_are() {
-    let of = |why: Rejection| -> Came { Err(why.into()) };
-    let why = Rejection::new("conflict", "handler", "moved", "It moved.");
-    let told_less = |by_owner| -> Came {
-        Err(Refused {
-            class: "conflict".to_owned(),
-            message: "It moved.".to_owned(),
-            by_owner,
-            whole: None,
-        })
-    };
-    assert!(is_alike(&of(why.clone()), &of(why.clone())));
-    assert!(is_alike(&of(why.clone()), &told_less(true)));
-    assert!(!is_alike(&of(why.clone()), &told_less(false)));
-    let other = Rejection {
-        reason: "gone".to_owned(),
-        ..why.clone()
-    };
-    assert!(!is_alike(&of(why.clone()), &of(other)));
-    assert!(!is_alike(&of(why), &Ok("{}".to_owned())));
 }

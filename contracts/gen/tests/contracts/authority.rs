@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use contracts_gen::load;
 use contracts_gen::model::{Family, Type};
 use contracts_gen::stub_home::{Caller, Made, spelled};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::suite::Suite;
 use crate::support::{read, text};
@@ -35,11 +35,16 @@ fn row<'t>(tables: &'t Value, table: &str, member: &str, word: &str) -> &'t Valu
     found.unwrap_or_else(|| panic!("{table} has no {word}"))
 }
 
+/// Whether an operation or a stream of this caller class admits a chat.
+fn admits_a_chat(class: &str) -> bool {
+    matches!(class, "channel" | "any")
+}
+
 /// The kind of caller the tables know each of the stub home's as.
 const CALLERS: [(Caller, &str); 5] = [
     (Caller::Nobody, "anonymous"),
     (Caller::Person, "session"),
-    (Caller::Key, "key"),
+    (Caller::Channel, "channel"),
     (Caller::Run, "run"),
     (Caller::Turn, "turn"),
 ];
@@ -97,19 +102,18 @@ fn every_operation_admits_whom_the_tables_say() {
     }
     assert_eq!(refusal("fresh"), "confirmation_required");
     assert_eq!(tables["refusals"].get("fresh_unsigned"), None);
-    assert_eq!(waits, ["key", "turn"].into());
+    assert_eq!(waits, ["channel", "turn"].into());
     let suite = Suite::catalog();
-    // The two kinds no stub calls as are let in as the kind beside them is:
-    // a device as a session, and a chat as a key, under its own ceiling.
+    // The one kind no stub calls as is let in as the kind beside it is: a
+    // device as a session.
     let classes = |kind: &str| row(&tables, "callers", "kind", kind)["classes"].clone();
     assert_eq!(classes("device"), classes("session"));
-    assert_eq!(classes("channel"), classes("key"));
     assert_eq!(
         tables["callers"].as_array().unwrap().len(),
-        CALLERS.len() + 2
+        CALLERS.len() + 1
     );
     // Nothing that is signed for is let in to anyone who could not see its
-    // card: a key and a chat answer one, and a run and a turn have none.
+    // card: a chat answers one, and a run and a turn have none.
     for (_, op, _) in suite.operations() {
         if op.fresh.is_some() {
             assert_eq!(op.planes, ["external"], "{}", op.name);
@@ -208,7 +212,7 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog() {
     // Whatever lets someone in, or says a secret once, is of a family the
     // tables keep to the kernel by its verb.
     let families = &kernels["admitting"]["families"];
-    assert_eq!(words(families), ["channel", "invitation", "key", "pairing"]);
+    assert_eq!(words(families), ["channel", "invitation", "pairing"]);
     assert_eq!(
         words(&kernels["admitting"]["verbs"]),
         ["create", "pair", "readmit"]
@@ -222,9 +226,8 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog() {
 
 /// SECURITY.md §2.1 and §10, written out: what each kind of standing does
 /// at most. A chat reaches its person's Aqua, stops it, answers a card and
-/// reads what either says; a key does what its effects allow; what starts
-/// work by itself calls nothing by name; and none of them administers the
-/// home.
+/// reads what either says; what starts work by itself calls nothing by
+/// name; and none of them administers the home.
 #[test]
 fn each_standing_is_held_to_the_ceiling_the_rules_give_it() {
     let tables = tables();
@@ -236,13 +239,6 @@ fn each_standing_is_held_to_the_ceiling_the_rules_give_it() {
     );
     assert_eq!(words(&chat["streams"]), ["system.cards", "thread.events"]);
     assert_eq!(words(&chat["effects"]), ["read", "write"]);
-    let key = ceiling("key");
-    assert_eq!(
-        (&key["operations"], &key["streams"]),
-        (&"any".into(), &"any".into())
-    );
-    let every = ["destructive", "execute", "external", "read", "write"];
-    assert_eq!(words(&key["effects"]), every);
     for standing in ["schedule", "webhook", "feed"] {
         let none = ceiling(standing);
         let held = [&none["operations"], &none["streams"], &none["effects"]];
@@ -252,7 +248,7 @@ fn each_standing_is_held_to_the_ceiling_the_rules_give_it() {
         );
     }
     let ceilings = tables["ceilings"].as_array().unwrap();
-    assert_eq!(ceilings.len(), 5);
+    assert_eq!(ceilings.len(), 4);
     assert!(ceilings.iter().all(|it| it["home"] == false));
 }
 
@@ -318,9 +314,8 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
         let is_administered = named.iter().any(|name| administered.contains(name));
         assert_eq!(of_the_home, is_administered, "{}", op.name);
         homes += usize::from(of_the_home);
-        // No standing reaches the home's scope, so nothing of it is offered
-        // where a standing calls: the command line and an agent.
-        assert!(!of_the_home || !(op.cli || op.mcp), "{}", op.name);
+        // No standing reaches the home's scope, so nothing of it admits one.
+        assert!(!of_the_home || !admits_a_chat(&op.caller), "{}", op.name);
         // An argument that has to name a shared thread.
         let required = words(&written["args"]["required"]);
         let names_shared = required.iter().any(|name| {
@@ -346,13 +341,10 @@ fn every_operation_reaches_what_the_rules_say_it_reaches() {
     for ceiling in tables["ceilings"].as_array().unwrap() {
         assert_eq!(ceiling["home"], false, "{}", ceiling["standing"]);
     }
-    // An answer to a card is given from every surface, a key's and a chat's
-    // too: what each may answer is the settlement table's to say.
+    // An answer to a card is given from every surface, a chat's too: what
+    // each may answer is the settlement table's to say.
     let settle = &suite.written["system"]["operations"]["system.settle"];
-    assert_eq!(
-        (&settle["cli"], &settle["mcp"]),
-        (&true.into(), &true.into())
-    );
+    assert_eq!(settle["caller"], "any");
 }
 
 /// What a frame may do, and what it may ask its person for: the kernel's
@@ -428,12 +420,14 @@ fn a_frame_calls_and_asks_for_what_the_catalog_lets_it() {
 }
 
 /// A ceiling names what there is: every operation and stream a standing is
-/// held to by name is one of the catalog, of an effect the ceiling has.
+/// held to by name is one of the catalog, of an effect the ceiling has and
+/// of a class that admits it. Nothing else of the catalog is.
 #[test]
 fn a_ceiling_names_operations_the_catalog_has() {
     let (suite, tables) = (Suite::catalog(), tables());
     let operations = suite.operations();
     let streams = suite.streams();
+    let mut named = BTreeSet::new();
     for ceiling in tables["ceilings"].as_array().unwrap() {
         let standing = ceiling["standing"].as_str().unwrap();
         let effects = words(&ceiling["effects"]);
@@ -441,22 +435,101 @@ fn a_ceiling_names_operations_the_catalog_has() {
             let found = operations.iter().find(|(_, op, _)| op.name == name);
             let (_, op, _) = found.unwrap_or_else(|| panic!("{standing}: no {name}"));
             assert!(effects.contains(&op.effect.as_str()), "{standing}: {name}");
-            // A standing calls what a key's class admits.
-            assert!(
-                matches!(op.caller.as_str(), "key" | "any"),
-                "{standing}: {name}"
-            );
+            assert!(admits_a_chat(&op.caller), "{standing}: {name}");
+            named.insert(name);
         }
         for name in words(&ceiling["streams"]) {
             let found = streams.iter().find(|(stream, _)| stream.name == name);
             let (stream, _) = found.unwrap_or_else(|| panic!("{standing}: no {name}"));
             assert!(effects.contains(&"read"), "{standing}: {name}");
-            assert!(
-                matches!(stream.caller.as_str(), "key" | "any"),
-                "{standing}: {name}"
-            );
+            assert!(admits_a_chat(&stream.caller), "{standing}: {name}");
+            named.insert(name);
         }
     }
+    let called = operations.iter().map(|(_, op, _)| (&op.name, &op.caller));
+    let read = streams
+        .iter()
+        .map(|(stream, _)| (&stream.name, &stream.caller));
+    for (name, class) in called.chain(read) {
+        assert_eq!(admits_a_chat(class), named.contains(&**name), "{name}");
+    }
+}
+
+/// What a turn's person is asked before it is done for them, as each file
+/// says it. Everything a turn may call says one of the three; what it
+/// destroys, and what it makes public, is asked about each time; what asks
+/// is answered `asked` with its card, and what does not never is.
+#[test]
+fn a_turns_person_is_asked_as_each_operation_says() {
+    let suite = Suite::catalog();
+    let mut of = BTreeMap::<&str, Vec<&str>>::new();
+    for (family, op, _) in suite.operations() {
+        let written = &suite.written[&family.name]["operations"][&op.name];
+        let on_turns = words(&written["planes"]).contains(&"turn");
+        let approval = written["turn_approval"].as_str();
+        assert_eq!(approval.is_some(), on_turns, "{}", op.name);
+        // What anything of it may be answered with, a type of its own or not.
+        let answers = written["answers"]["asked"].as_object();
+        let Some(approval) = approval else {
+            assert!(answers.is_none(), "{}: nobody's turn asks", op.name);
+            continue;
+        };
+        if written["effect"] == "destructive" {
+            assert_eq!(approval, "once_only", "{}", op.name);
+        }
+        assert_eq!(answers.is_some(), approval != "none", "{}", op.name);
+        of.entry(approval).or_default().push(&op.name);
+    }
+    assert_eq!(
+        of["once_only"],
+        [
+            "entry.publish",
+            "entry.remove",
+            "feed.delete",
+            "file.delete",
+            "schedule.delete",
+            "webhook.delete",
+        ]
+    );
+    assert_eq!(
+        of["scoped"],
+        [
+            "build.compile",
+            "entry.activate",
+            "entry.fork",
+            "entry.pull",
+            "file.move",
+            "file.offer",
+            "file.write",
+            "source.write",
+            "toolserver.call",
+        ]
+    );
+    assert_eq!(
+        of.keys().copied().collect::<Vec<_>>(),
+        ["none", "once_only", "scoped"]
+    );
+    // Whatever else a turn does unasked is a read, a run its person's own
+    // entries allow, or a change of the athanor it can undo.
+    let operations = suite.operations();
+    let unasked = operations
+        .iter()
+        .filter(|(_, op, _)| of["none"].contains(&&*op.name));
+    let done: Vec<&str> = unasked
+        .filter(|(_, op, _)| op.effect != "read")
+        .map(|(_, op, _)| op.name.as_str())
+        .collect();
+    assert_eq!(
+        done,
+        [
+            "feed.set",
+            "file.withdraw",
+            "layout.put",
+            "run.start",
+            "run.stop",
+            "schedule.set",
+        ]
+    );
 }
 
 /// The cards a surface is told of are those the tables answer: the same
@@ -497,12 +570,14 @@ fn the_cards_stream_speaks_of_the_cards_the_tables_answer() {
 /// whoever makes the guarded call, an ask and a secret's line by a run
 /// alone, a frame's request by the door it comes through, and what is
 /// signed for and a restore's checklist by Sanctum itself. Each line is
-/// asked on the card of its own kind.
+/// asked on the card of its own kind, but for what of it is allowed once at
+/// a time: what storage deletes, and what an operation says of itself.
 #[test]
 fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
     let tables = tables();
-    let raised: [(&str, &[&str]); 6] = [
-        ("line", &["aqua", "opus"]),
+    let raised: [(&str, &[&str]); 7] = [
+        ("line", &["aqua", "compendium", "opus"]),
+        ("line_once", &["compendium", "opus"]),
         ("line_secret", &["opus"]),
         ("ask", &["opus"]),
         ("frame_request", &["emissary"]),
@@ -514,22 +589,48 @@ fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
         let of = row(&tables, "cards", "card", card);
         assert_eq!(words(&of["raised_by"]), by, "{card}");
     }
+    let never = json!([]);
     let asked_on = [
-        ("aloud", "line"),
-        ("ask", "ask"),
-        ("credential", "line"),
-        ("http", "line"),
-        ("secret", "line_secret"),
-        ("storage", "line"),
-        ("tool", "line"),
+        ("aloud", "line", &never),
+        ("ask", "ask", &never),
+        ("credential", "line", &never),
+        ("http", "line", &never),
+        ("operation", "line", &json!("turn_approval")),
+        ("secret", "line_secret", &never),
+        ("storage", "line", &json!(["delete"])),
+        ("tool", "line", &never),
     ];
     assert_eq!(tables["lines"].as_array().unwrap().len(), asked_on.len());
-    for (line, card) in asked_on {
+    for (line, card, once_only) in asked_on {
         let of = row(&tables, "lines", "line", line);
-        assert_eq!(of["card"], card, "{line}");
+        assert_eq!((&of["card"], &of["once_only"]), (&json!(card), once_only));
         // Only an ask is ever answered for any caller.
         assert_eq!(of["any_caller"].is_null(), line != "ask", "{line}");
     }
+}
+
+/// What is allowed once at a time is answered as a line is, from the same
+/// surfaces and on the same terms, but for the answer that would stand: no
+/// surface has it.
+#[test]
+fn what_is_asked_each_time_is_never_allowed_for_good() {
+    let tables = tables();
+    let settlements = |card: &str| -> Vec<Value> {
+        let all = tables["settlements"].as_array().unwrap().iter();
+        let of_the_card = all.filter(|it| it["card"] == card).cloned();
+        of_the_card
+            .map(|mut it| {
+                it["card"] = Value::Null;
+                it
+            })
+            .collect()
+    };
+    let (mut lines, once) = (settlements("line"), settlements("line_once"));
+    let before = lines.len();
+    lines.retain(|it| it["verdict"] != "allow_always");
+    assert_eq!((once.len(), &once), (before - 1, &lines));
+    // A person is told of it as a line, whose verdicts are fewer.
+    assert_eq!(row(&tables, "cards", "card", "line_once")["kind"], "line");
 }
 
 /// Where a card may go from where it is, and nowhere else: it is settled

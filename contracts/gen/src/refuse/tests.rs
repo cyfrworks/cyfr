@@ -41,7 +41,7 @@ fn base() -> Value {
             "summary": "Rename a thread.",
             "effect": "write",
             "planes": ["external"],
-            "caller": "any",
+            "caller": "person",
             "scope": "thread",
             "kernel_only": false,
             "replay": "keyed",
@@ -133,6 +133,43 @@ fn title(value: Value) -> Change {
     op("args/properties/title", value)
 }
 
+/// The operation on the turn plane too, with what its person is asked first.
+fn on_turns(approval: &str) -> Vec<Change> {
+    vec![
+        op("planes", json!(["external", "turn"])),
+        op("turn_approval", json!(approval)),
+    ]
+}
+
+/// The answer that says its person was asked, and on which card.
+fn asked() -> Change {
+    asked_on(json!({
+        "type": "string", "maxLength": 41, "x-rust": "prima::CardId",
+        "examples": ["card_01a09fee-045b-770b-b745-a62792bb8798"]
+    }))
+}
+
+/// The same answer under another name.
+fn asked_as(name: &str) -> Change {
+    let (_, answer) = asked();
+    op(&format!("answers/{name}"), answer)
+}
+
+/// The same with a `card` of another type.
+fn asked_on(card: Value) -> Change {
+    let mut answer = member(&card);
+    answer["properties"] = json!({ "card": card });
+    answer["required"] = json!(["card"]);
+    op("answers/asked", answer)
+}
+
+const DESTROYS: &str =
+    "what a turn destroys its person allows each time: it needs turn_approval: once_only";
+const PUBLISHES: &str =
+    "what a turn publishes nobody takes back: it needs turn_approval: once_only";
+const UNTOLD: &str =
+    "a turn whose person is asked is told so: it needs the answer asked, with the card";
+const UNASKED: &str = "it answers asked, and turn_approval: none asks nobody";
 const UNPLACED: &str = "a thread's scope needs an argument that names the thread, \
      and a shared one's a required one";
 const SHOWN: &str = "a sealed secret is labelled or the resource: either is shown to a person";
@@ -199,7 +236,7 @@ fn case(held: &Value) -> Value {
 
 /// The one operation under another name, for a rule that is of a name: of
 /// the home's scope where its family is the home's own, and of its caller's
-/// own otherwise.
+/// own otherwise. It admits a chat where a chat's ceiling names it.
 fn named(family: &str, owner: &str, name: &str, changes: Vec<Change>) -> String {
     let scope = if authority().administers(name) {
         "home"
@@ -228,6 +265,9 @@ fn declared(
     let mut value = planted(changes);
     let mut operation = value["operations"]["thread.rename"].take();
     operation["scope"] = json!(scope);
+    if authority().is_standings(name) {
+        operation["caller"] = json!("any");
+    }
     // Under a scope that seats nobody the thread it names is its caller's
     // own, and no other kind.
     let mut thread = value["$defs"]["ThreadRef"].take();
@@ -262,47 +302,83 @@ type Planted = (&'static str, Vec<Change>, &'static str);
 /// A violation of each rule of an operation.
 fn of_operations() -> Vec<Planted> {
     let fresh = json!("credential_entry");
-    let person = || op("caller", json!("person"));
+    let any = || op("caller", json!("any"));
     let kernels = || op("kernel_only", json!(true));
     vec![
         (
-            "cli alone",
-            vec![op("cli", json!(true))],
-            "cli needs mcp: the command line speaks nothing else",
+            "a turn that destroys what it was once allowed",
+            [
+                on_turns("scoped"),
+                vec![op("effect", json!("destructive")), asked()],
+            ]
+            .concat(),
+            DESTROYS,
         ),
         (
-            "mcp for a person",
-            vec![op("mcp", json!(true)), person()],
-            "cli and mcp need a caller that may be a key: neither presents a person",
+            "a turn that destroys and asks nobody",
+            [on_turns("none"), vec![op("effect", json!("destructive"))]].concat(),
+            DESTROYS,
         ),
         (
-            "cli for a person",
-            vec![op("cli", json!(true)), op("mcp", json!(true)), person()],
-            "cli and mcp need a caller that may be a key: neither presents a person",
-        ),
-        (
-            "mcp for nobody",
-            vec![op("mcp", json!(true)), op("caller", json!("anonymous"))],
-            "cli and mcp need a caller that may be a key: neither presents a person",
-        ),
-        (
-            "mcp for what is the home's",
-            vec![op("mcp", json!(true)), op("scope", json!("home"))],
-            "cli and mcp present a standing, and none reaches the home: scope: home needs neither",
-        ),
-        (
-            "cli for what is the home's",
+            "a turn alone that does",
             vec![
-                op("cli", json!(true)),
-                op("mcp", json!(true)),
-                op("scope", json!("home")),
+                op("planes", json!(["turn"])),
+                op("turn_approval", json!("scoped")),
+                op("effect", json!("destructive")),
+                asked(),
             ],
-            "cli and mcp present a standing, and none reaches the home: scope: home needs neither",
+            DESTROYS,
         ),
         (
-            "mcp on the turn plane",
-            vec![op("mcp", json!(true)), op("planes", json!(["turn"]))],
-            "mcp needs the external plane: an agent calls from no other",
+            "a turn that is not told its person is asked",
+            on_turns("scoped"),
+            UNTOLD,
+        ),
+        ("one that is not, each time", on_turns("once_only"), UNTOLD),
+        (
+            "an answer that names no card",
+            [
+                on_turns("scoped"),
+                vec![op(
+                    "answers/asked",
+                    json!({ "type": "object", "additionalProperties": false }),
+                )],
+            ]
+            .concat(),
+            UNTOLD,
+        ),
+        (
+            "one whose card may be left out",
+            [
+                on_turns("scoped"),
+                vec![asked(), op("answers/asked/required", json!([]))],
+            ]
+            .concat(),
+            UNTOLD,
+        ),
+        (
+            "one whose card is any text",
+            [
+                on_turns("scoped"),
+                vec![asked_on(json!({ "type": "string", "maxLength": 41 }))],
+            ]
+            .concat(),
+            UNTOLD,
+        ),
+        (
+            "one whose card is another's id",
+            [on_turns("scoped"), vec![asked_on(own_thread_id())]].concat(),
+            UNTOLD,
+        ),
+        (
+            "a card in an answer of another name",
+            [on_turns("once_only"), vec![asked_as("waiting")]].concat(),
+            UNTOLD,
+        ),
+        (
+            "an answer nobody is asked for",
+            [on_turns("none"), vec![asked()]].concat(),
+            UNASKED,
         ),
         (
             "kernel_only on the run plane",
@@ -315,8 +391,11 @@ fn of_operations() -> Vec<Planted> {
             "requestable and kernel_only contradict: a frame may not ask for what frames may not do",
         ),
         (
-            "requestable by a key",
-            vec![op("caller", json!("key")), op("requestable", json!(true))],
+            "requestable by a chat",
+            vec![
+                op("caller", json!("channel")),
+                op("requestable", json!(true)),
+            ],
             "requestable needs a caller that may be a person, who approves it",
         ),
         (
@@ -370,18 +449,19 @@ fn of_operations() -> Vec<Planted> {
             "requestable on the turn plane",
             vec![
                 op("planes", json!(["turn"])),
+                op("turn_approval", json!("none")),
                 op("requestable", json!(true)),
             ],
             "requestable needs the external plane: it is done as the person who approved it",
         ),
         (
             "a sealed secret from any caller",
-            vec![title(sealed()), kernels()],
+            vec![title(sealed()), kernels(), any()],
             "an operation that takes a sealed secret needs caller: person",
         ),
         (
-            "one from a key",
-            vec![title(sealed()), kernels(), op("caller", json!("key"))],
+            "one from a chat",
+            vec![title(sealed()), kernels(), op("caller", json!("channel"))],
             "an operation that takes a sealed secret needs caller: person",
         ),
         (
@@ -391,22 +471,22 @@ fn of_operations() -> Vec<Planted> {
         ),
         (
             "one in an object",
-            vec![title(member(&sealed()))],
+            vec![title(member(&sealed())), any()],
             "an operation that takes a sealed secret needs caller: person",
         ),
         (
             "one in a list",
-            vec![title(list(&sealed()))],
+            vec![title(list(&sealed())), any()],
             "an operation that takes a sealed secret needs caller: person",
         ),
         (
             "one in a case",
-            vec![title(case(&sealed()))],
+            vec![title(case(&sealed())), any()],
             "an operation that takes a sealed secret needs caller: person",
         ),
         (
             "one in a case in a list in an object",
-            vec![title(member(&list(&case(&sealed()))))],
+            vec![title(member(&list(&case(&sealed())))), any()],
             "an operation that takes a sealed secret needs caller: person",
         ),
         (
@@ -414,12 +494,13 @@ fn of_operations() -> Vec<Planted> {
             vec![
                 ("/$defs/Kept".into(), sealed()),
                 title(list(&json!({ "$ref": "#/$defs/Kept" }))),
+                any(),
             ],
             "an operation that takes a sealed secret needs caller: person",
         ),
         (
             "a sealed secret a frame may send",
-            vec![title(sealed()), person()],
+            vec![title(sealed())],
             "an operation that takes a sealed secret needs kernel_only: true",
         ),
         (
@@ -461,7 +542,11 @@ fn of_operations() -> Vec<Planted> {
         ),
         (
             "fresh on the turn plane",
-            vec![op("planes", json!(["turn"])), op("fresh", fresh.clone())],
+            vec![
+                op("planes", json!(["turn"])),
+                op("turn_approval", json!("none")),
+                op("fresh", fresh.clone()),
+            ],
             "fresh needs the external plane: nobody else can sign",
         ),
         (
@@ -561,12 +646,12 @@ fn of_operations() -> Vec<Planted> {
         ),
         (
             "a sealed secret with a label",
-            vec![person(), kernels(), title(sealed())],
+            vec![kernels(), title(sealed())],
             SHOWN,
         ),
         (
             "a label for what holds one",
-            vec![person(), kernels(), title(list(&member(&sealed())))],
+            vec![kernels(), title(list(&member(&sealed())))],
             SHOWN,
         ),
         // All the arguments are one sealed secret: whatever is shown of them
@@ -574,7 +659,6 @@ fn of_operations() -> Vec<Planted> {
         (
             "a label for a piece of one",
             vec![
-                person(),
                 kernels(),
                 op("args/x-sealed", json!(true)),
                 op("resource", Value::Null),
@@ -584,7 +668,6 @@ fn of_operations() -> Vec<Planted> {
         (
             "a resource that is a piece of one",
             vec![
-                person(),
                 kernels(),
                 op("args/x-sealed", json!(true)),
                 op("words/labels", Value::Null),
@@ -979,8 +1062,6 @@ fn what_the_kernel_alone_sends_is_declared_so() {
         ("channel", "channel.create"),
         ("channel", "channel.pair"),
         ("channel", "channel.readmit"),
-        ("key", "key.create"),
-        ("key", "key.readmit"),
         ("pairing", "pairing.create"),
         ("pairing", "pairing.pair"),
         ("pairing", "pairing.readmit"),
@@ -1010,8 +1091,8 @@ fn what_the_kernel_alone_sends_is_declared_so() {
     }
     // One of another verb lets nobody in and is anyone's to ask, and one
     // that is signed for is the kernel's where its row says so.
-    assert_eq!(named("key", "sanctum", "key.renew", vec![]), "");
-    assert_eq!(named("key", "sanctum", "key.revoke", vec![]), "");
+    assert_eq!(named("channel", "sanctum", "channel.rename", vec![]), "");
+    assert_eq!(named("channel", "sanctum", "channel.revoke", vec![]), "");
     let issued = vec![op("fresh", json!("credential_issuance"))];
     assert_eq!(named("webhook", "opus", "webhook.create", issued), "");
 }
@@ -1027,9 +1108,9 @@ fn what_is_signed_for_names_its_row() {
         .clone();
     let signed = [
         ("athanor", "sanctum", "athanor.erase", "disk_removal"),
+        ("channel", "sanctum", "channel.create", "channel_pairing"),
         ("channel", "sanctum", "channel.pair", "channel_pairing"),
         ("door", "sanctum", "door.promote", "platform_admin_marking"),
-        ("key", "sanctum", "key.create", "credential_issuance"),
         (
             "pairing",
             "sanctum",
@@ -1082,8 +1163,8 @@ fn what_is_signed_for_names_its_row() {
 fn what_the_tables_do_not_sign_for_has_no_row() {
     let unlisted = "fresh names a row, and contracts/authority.json signs this for under none";
     let renewed = vec![op("fresh", json!("credential_issuance"))];
-    let refused = named("key", "sanctum", "key.renew", renewed);
-    assert_eq!(said_of(&refused, "key.renew"), [unlisted]);
+    let refused = named("channel", "sanctum", "channel.rename", renewed);
+    assert_eq!(said_of(&refused, "channel.rename"), [unlisted]);
     let signed = vec![op("fresh", json!("credential_entry"))];
     let refused = problems(planted(signed.clone()));
     assert_eq!(said_of(&refused, "thread.rename"), [unlisted]);
@@ -1129,7 +1210,7 @@ fn tables_that_contradict_themselves_are_refused() {
     };
     said(&again("callers"), "the caller anonymous is named twice");
     said(&again("scopes"), "the scope athanor is named twice");
-    said(&again("ceilings"), "the standing key is named twice");
+    said(&again("ceilings"), "the standing channel is named twice");
     said(&again("lines"), "the line aloud is named twice");
     said(
         &again("settlements"),
@@ -1138,22 +1219,58 @@ fn tables_that_contradict_themselves_are_refused() {
     let unceilinged = |tables: &mut Value| {
         tables["ceilings"].as_array_mut().unwrap().remove(0);
     };
-    said(&unceilinged, "the caller key has no ceiling");
+    said(&unceilinged, "the caller channel has no ceiling");
     let unsurfaced = |tables: &mut Value| {
-        tables["surfaces"] = json!(["kernel", "channel"]);
+        tables["surfaces"] = json!(["kernel"]);
         let settlements = tables["settlements"].as_array_mut().unwrap();
-        settlements.retain(|it| it["surface"] != "key");
+        settlements.retain(|it| it["surface"] != "channel");
     };
-    said(&unsurfaced, "the caller key answers from no surface");
-    let uncarded = |tables: &mut Value| {
-        tables["cards"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|it| it["card"] != "ask");
-        let settlements = tables["settlements"].as_array_mut().unwrap();
-        settlements.retain(|it| it["card"] != "ask");
+    said(&unsurfaced, "the caller channel answers from no surface");
+    let uncarded = |card: &'static str| {
+        move |tables: &mut Value| {
+            for table in ["cards", "settlements"] {
+                let rows = tables[table].as_array_mut().unwrap();
+                rows.retain(|it| it["card"] != card);
+            }
+        }
     };
-    said(&uncarded, "the line ask is asked on no card");
+    said(&uncarded("ask"), "the line ask is asked on no card");
+    // What is asked each time has the card of it, whichever line it is of,
+    // and no surface allows that card for good.
+    for kept in ["operation", "storage"] {
+        let uncarded_once = |tables: &mut Value| {
+            uncarded("line_once")(tables);
+            for line in tables["lines"].as_array_mut().unwrap() {
+                if line["line"] != kept {
+                    line["once_only"] = json!([]);
+                }
+            }
+        };
+        said(
+            &uncarded_once,
+            "what is allowed once at a time is asked on no card",
+        );
+    }
+    let nothing_once = |tables: &mut Value| {
+        uncarded("line_once")(tables);
+        for line in tables["lines"].as_array_mut().unwrap() {
+            line["once_only"] = json!([]);
+        }
+    };
+    assert_eq!(refused(&nothing_once), [] as [String; 0]);
+    for surface in ["kernel", "channel"] {
+        let for_good = |tables: &mut Value| {
+            let settlements = tables["settlements"].as_array_mut().unwrap();
+            settlements.push(json!({
+                "card": "line_once", "surface": surface, "verdict": "allow_always",
+                "when": null, "depleted": "never"
+            }));
+        };
+        said(
+            &for_good,
+            &format!("line_once is allowed for good from {surface}, and it is asked each time"),
+        );
+    }
     said(
         &|tables| {
             tables["verdicts"]
@@ -1176,7 +1293,7 @@ fn tables_that_contradict_themselves_are_refused() {
     };
     said(
         &signed_twice,
-        "the signed operation channel.pair is named twice",
+        "the signed operation channel.create is named twice",
     );
     said(
         &|tables| tables["kernel_only"]["operations"] = json!(["vault.put"]),
@@ -1195,12 +1312,19 @@ fn tables_that_contradict_themselves_are_refused() {
         "the move of a card from open on settle is named twice",
     );
     // What the schema refuses never reaches these: a row that is no row, a
-    // table that is left out and a member nobody reads.
+    // table that is left out, a member nobody reads, a standing that may do
+    // anything, and a line that does not say what of it is allowed once.
     for change in [
         (|tables| tables["fresh"][0]["row"] = json!("anything")) as fn(&mut Value),
         |tables| tables["settlements"][0]["depleted"] = json!("sometimes"),
         |tables| drop(tables.as_object_mut().unwrap().remove("ceilings")),
         |tables| tables["callers"][0]["trusted"] = json!(true),
+        |tables| tables["ceilings"][0]["operations"] = json!("any"),
+        |tables| tables["lines"][0]["once_only"] = json!("always"),
+        |tables| {
+            let line = tables["lines"][0].as_object_mut().unwrap();
+            assert!(line.remove("once_only").is_some());
+        },
     ] {
         let mut tables = tables();
         change(&mut tables);
@@ -1212,9 +1336,9 @@ fn tables_that_contradict_themselves_are_refused() {
 fn what_a_home_says_once_is_never_asked_again() {
     let once = "its answer holds a secret that is said once: it needs replay: never";
     for (family, name) in [
+        ("channel", "channel.create"),
         ("channel", "channel.pair"),
         ("invitation", "invitation.create"),
-        ("key", "key.create"),
     ] {
         for replay in ["keyed", "safe"] {
             let mut said = vec![op("kernel_only", json!(true)), op("replay", json!(replay))];
@@ -1230,12 +1354,7 @@ fn what_a_home_says_once_is_never_asked_again() {
 #[test]
 fn a_type_is_never_several_at_once() {
     let plain = json!({ "type": "boolean" });
-    let person = || {
-        vec![
-            op("caller", json!("person")),
-            op("kernel_only", json!(true)),
-        ]
-    };
+    let kernels = || op("kernel_only", json!(true));
     for keyword in ["anyOf", "allOf", "not", "if"] {
         let of = |held: &Value| match keyword {
             "anyOf" | "allOf" => json!({ keyword: [held, held] }),
@@ -1257,9 +1376,7 @@ fn a_type_is_never_several_at_once() {
                 ),
                 ("beside members", beside(member(&plain))),
             ] {
-                let mut changes = person();
-                changes.push(title(kind));
-                let refused = problems(planted(changes));
+                let refused = problems(planted(vec![kernels(), title(kind)]));
                 let at = "thread.yaml at /operations/thread.rename/args/properties/title";
                 assert!(refused.contains(at), "{keyword} {place}: {refused}");
             }
@@ -1271,19 +1388,20 @@ fn a_type_is_never_several_at_once() {
         }
     }
     // Every way there is to hold one is walked.
+    let any = || op("caller", json!("any"));
     for held in [
         sealed(),
         member(&sealed()),
         list(&sealed()),
         case(&sealed()),
     ] {
-        let refused = problems(planted(vec![title(held.clone())]));
+        let refused = problems(planted(vec![title(held.clone()), any()]));
         assert!(
             refused.contains("needs caller: person"),
             "{held}: {refused}"
         );
     }
-    let refused = problems(planted(vec![op("args/x-sealed", json!(true))]));
+    let refused = problems(planted(vec![op("args/x-sealed", json!(true)), any()]));
     assert!(refused.contains("needs caller: person"), "{refused}");
 }
 
@@ -1340,11 +1458,9 @@ fn the_kernel_alone_reads_the_cards() {
 /// What may be: each is a pair the tables could be thought to refuse.
 #[test]
 fn what_does_not_contradict_itself_is_not_refused() {
-    // A key may deny a card that no frame may answer.
+    // A chat may deny a card that no frame may answer.
     let settles = vec![
         op("kernel_only", json!(true)),
-        op("cli", json!(true)),
-        op("mcp", json!(true)),
         op("reduces_authority", json!("by_card")),
     ];
     assert_eq!(named("system", "sanctum", "system.settle", settles), "");
@@ -1357,8 +1473,18 @@ fn what_does_not_contradict_itself_is_not_refused() {
     ];
     let of_a_turn = vec![
         op("planes", json!(["turn"])),
+        op("turn_approval", json!("none")),
         op("kernel_only", Value::Null),
     ];
+    // A turn's person is asked for what they may allow for good, and each
+    // time for what it destroys; and what no turn does may ask somebody else.
+    let asks_first = [on_turns("scoped"), vec![asked()]].concat();
+    let asks_each_time = [
+        on_turns("once_only"),
+        vec![op("effect", json!("destructive")), asked()],
+    ]
+    .concat();
+    let asks_from_a_run = vec![op("planes", json!(["external", "run"])), asked()];
     let a_read = vec![
         op("effect", json!("read")),
         op("replay", json!("safe")),
@@ -1412,6 +1538,9 @@ fn what_does_not_contradict_itself_is_not_refused() {
     for changes in [
         nobodys,
         of_a_turn,
+        asks_first,
+        asks_each_time,
+        asks_from_a_run,
         a_read,
         called_one,
         answers_no,
@@ -1437,6 +1566,7 @@ fn every_rule_has_a_violation_planted() {
     operations.insert(
         "it says whom something is shared with: it needs the argument audience, and requires it",
     );
+    operations.insert(PUBLISHES);
     assert_eq!(
         operations,
         OF_OPERATIONS.iter().map(|(why, _)| *why).collect()
@@ -1449,6 +1579,7 @@ fn every_rule_has_a_violation_planted() {
     assert_eq!(
         of_a_name,
         [
+            NO_STANDINGS,
             "the kernel alone sends this: it needs kernel_only: true",
             "this is signed for: fresh needs its row of the confirmation table",
             "fresh names a row, and contracts/authority.json signs this for under none",
@@ -1458,9 +1589,123 @@ fn every_rule_has_a_violation_planted() {
     assert_eq!(
         OF_NAMED_STREAMS.map(|(why, _)| why),
         [
+            NO_STANDINGS,
             "the kernel alone reads this: it needs kernel_only: true",
             "it is the home's own to administer: it needs scope: home",
         ]
+    );
+}
+
+/// What a turn is to publish is its person's to allow each time, whatever
+/// they allowed before. It is so of the one name, and of no other write.
+#[test]
+fn what_a_turn_publishes_is_asked_about_each_time() {
+    let publishes = |name: &str, approval: &str| {
+        let mut changes = on_turns(approval);
+        if approval != "none" {
+            changes.push(asked());
+        }
+        let refused = named("entry", "compendium", name, changes);
+        let said = said_of(&refused, name);
+        said.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    for approval in ["none", "scoped"] {
+        assert_eq!(publishes("entry.publish", approval), [PUBLISHES]);
+        assert_eq!(publishes("entry.pull", approval), [] as [&str; 0]);
+    }
+    assert_eq!(publishes("entry.publish", "once_only"), [] as [&str; 0]);
+    // Nobody's turn does it, so there is nobody to ask.
+    assert_eq!(named("entry", "compendium", "entry.publish", vec![]), "");
+}
+
+/// A caller class that a chat is of goes with a chat's ceiling, both ways:
+/// what a ceiling names admits a chat, and nothing else does.
+#[test]
+fn what_a_chat_may_call_is_what_its_ceiling_names() {
+    let only = |refused: &str, name: &str, expected: &[&str]| {
+        assert_eq!(said_of(refused, name), expected, "{refused}");
+        assert_eq!(refused.is_empty(), expected.is_empty(), "{refused}");
+    };
+    // What no ceiling names, open to a chat.
+    for class in ["channel", "any"] {
+        let refused = problems(planted(vec![op("caller", json!(class))]));
+        only(&refused, "thread.rename", &[NO_STANDINGS]);
+    }
+    // What one does, closed to it.
+    let mut held = tables();
+    held["ceilings"][0]["operations"] = json!(["thread.rename"]);
+    for (class, expected) in [
+        ("person", &[NO_STANDINGS][..]),
+        ("channel", &[]),
+        ("any", &[]),
+    ] {
+        let of = |changes: Vec<Change>| problems_under(&held, planted(changes));
+        only(
+            &of(vec![op("caller", json!(class))]),
+            "thread.rename",
+            expected,
+        );
+        let both = vec![op("caller", json!("any")), stream("caller", json!(class))];
+        only(&of(both), "thread.events", expected);
+    }
+    // A stream that is named no more is a person's again.
+    held["ceilings"][0]["streams"] = json!([]);
+    for class in ["channel", "any"] {
+        let both = vec![op("caller", json!("any")), stream("caller", json!(class))];
+        only(
+            &problems_under(&held, planted(both)),
+            "thread.events",
+            &[NO_STANDINGS],
+        );
+    }
+    // It is of any standing's ceiling, and of names that are there.
+    held["ceilings"][2]["streams"] = json!(["thread.events"]);
+    let any = vec![op("caller", json!("any"))];
+    assert_eq!(problems_under(&held, planted(any)), "");
+}
+
+/// Whether a turn's person is asked is said of everything a turn may call,
+/// and of nothing else: neither is guessed, and neither is passed over.
+#[test]
+fn what_a_turn_asks_first_is_said_where_a_turn_may_call() {
+    // What is said of the file, after the line that it is refused.
+    let refused = |changes: Vec<Change>| -> Vec<String> {
+        let refused = problems(planted(changes));
+        refused.lines().skip(1).map(str::to_owned).collect()
+    };
+    let place = format!("thread.yaml at {OP}/turn_approval: ");
+    for planes in [json!(["turn"]), json!(["external", "turn"])] {
+        let unsaid = refused(vec![op("planes", planes.clone())]);
+        let said = format!("thread.yaml at {OP}: \"turn_approval\" is a required property");
+        assert_eq!(unsaid, [said], "{planes}");
+        let another = vec![op("planes", planes), op("turn_approval", json!("always"))];
+        let another = refused(another);
+        assert!(
+            another.len() == 1 && another[0].starts_with(&place),
+            "{another:?}"
+        );
+    }
+    for planes in [
+        json!(["external"]),
+        json!(["run"]),
+        json!(["external", "run"]),
+    ] {
+        for approval in ["none", "scoped", "once_only"] {
+            let of_nobody = refused(vec![
+                op("planes", planes.clone()),
+                op("turn_approval", json!(approval)),
+            ]);
+            assert!(
+                of_nobody.len() == 1 && of_nobody[0].starts_with(&place),
+                "{of_nobody:?}"
+            );
+        }
+    }
+    // A stream is read, and asks nobody.
+    let of_a_stream = refused(vec![stream("turn_approval", json!("none"))]);
+    assert!(
+        of_a_stream.len() == 1 && of_a_stream[0].contains("'turn_approval' was unexpected"),
+        "{of_a_stream:?}"
     );
 }
 
@@ -1546,6 +1791,7 @@ fn a_field_has_one_of_its_own_words() {
         (OP, "planes", json!([])),
         (OP, "planes", json!(["external", "external"])),
         (OP, "caller", json!("admin")),
+        (OP, "caller", json!("key")),
         (OP, "scope", json!("org")),
         (OP, "fresh", json!("always")),
         (OP, "replay", json!("idempotent")),
@@ -1553,8 +1799,6 @@ fn a_field_has_one_of_its_own_words() {
         (OP, "recorded", json!("true")),
         (OP, "kernel_only", json!("no")),
         (OP, "requestable", json!(1)),
-        (OP, "cli", json!("codex")),
-        (OP, "mcp", json!("off")),
         (STREAM, "lane", json!("fast")),
         (STREAM, "kind", json!("table")),
         (STREAM, "replay_window", json!({ "items": 10_001 })),
@@ -1950,8 +2194,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: subject, kind: share_subject }
     args:
       type: object
@@ -1977,12 +2219,11 @@ operations:
     summary: What you share, and what is shared with you.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     replay: safe
-    cli: true
-    mcp: true
     args: { type: object, additionalProperties: false }
     answers:
       shares:
@@ -2116,10 +2357,10 @@ fn a_family_that_is_another_owner_s_is_refused() {
 #[test]
 fn an_admission_route_belongs_to_one_entry() {
     let table = json!({
-        "doors": [{ "route": "POST /mcp" }],
+        "doors": [{ "route": "GET /sync" }],
         "entries": [
             { "name": "A", "routes": ["GET /a"] },
-            { "name": "B", "routes": ["GET /a", "POST /mcp"] }
+            { "name": "B", "routes": ["GET /a", "GET /sync"] }
         ]
     });
     assert_eq!(admission(&table).len(), 2);
