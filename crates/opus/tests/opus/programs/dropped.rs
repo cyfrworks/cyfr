@@ -228,9 +228,9 @@ async fn a_server_of_tools_nobody_waits_for_holds_up_no_other_program() {
     for waits in 0.. {
         // The home has to greet the service anew, whoever comes first.
         home.backends.starts_again();
-        let is_done = stops(home.uses(json!({ "a": waits })), waits)
-            .await
-            .is_some();
+        let used = stops(home.uses(json!({ "a": waits })), waits);
+        let used = tokio::time::timeout(soon, used).await;
+        let is_done = used.expect("it goes on as far as it came").is_some();
         let others = async {
             let terminal = home.opens("shell").await.unwrap();
             let brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
