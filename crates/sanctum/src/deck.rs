@@ -1228,13 +1228,15 @@ fn named(
 
 /// Whether `by` may ask a line of this kind at all: a secret is shown to an
 /// attempt of the run that asks and to no other, a reagent asks for itself
-/// as it runs, and a tool is a turn's.
+/// as it runs, and the home's own operations are tools of a turn alone: a
+/// run calls those its manifest names. An outside server's are asked about
+/// for whoever uses one.
 fn may_ask(by: Actor, kind: &LineKind) -> bool {
     match (by, kind) {
         (Actor::Run { id, .. }, LineKind::Secret { to, .. }) => {
             matches!(to, Reader::Attempt { run, .. } if *run == id)
         }
-        (Actor::Run { .. }, LineKind::Tool { .. })
+        (Actor::Run { .. }, LineKind::Tool { server: None, .. })
         | (Actor::Turn { .. }, LineKind::Secret { .. } | LineKind::Ask { .. }) => false,
         (Actor::Run { .. } | Actor::Turn { .. }, _) => true,
         (Actor::Person(_) | Actor::Standing { .. } | Actor::Home, _) => false,

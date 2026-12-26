@@ -305,6 +305,19 @@ fn kinds() -> Vec<Kind> {
             caller: "Your Aqua",
             about: "Use send of Mail",
         },
+        Kind {
+            made: tool(Some("Mail"), "send"),
+            of_turn: false,
+            card: line(CardLine::Tool, "Use a tool"),
+            shown: vec![
+                ("Asked by", REAGENT, false),
+                ("Tool", "send", true),
+                ("Server", "Mail", false),
+            ],
+            line: "tool",
+            caller: REAGENT,
+            about: "Use send of Mail",
+        },
     ]
 }
 
@@ -469,7 +482,7 @@ async fn an_answer_that_is_taken_back_allows_nothing_more_of_any_kind() {
 }
 
 /// A secret is shown to the attempt that asks and to no other, a reagent
-/// asks only as it runs, and a tool is a turn's.
+/// asks only as it runs, and the home's own operations are a turn's tools.
 #[tokio::test]
 async fn a_line_is_asked_by_what_may_ask_it() {
     let (home, me) = home_that_asks().await;
@@ -1149,7 +1162,9 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
 async fn no_other_answer_is_for_any_caller() {
     let (home, me) = home_that_asks().await;
     for (number, kind) in (1..).zip(kinds()) {
-        let line = asks(&me, number, "code", kind.made);
+        // A turn's code and a run's are never the same one.
+        let by = if kind.of_turn { "aqua" } else { "code" };
+        let line = asks(&me, number, by, kind.made);
         let line = if kind.of_turn { step(line) } else { line };
         home.asked_and(&me, line, "allow_always").await;
         home.clock.advance_ms(1);
