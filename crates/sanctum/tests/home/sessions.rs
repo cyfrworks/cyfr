@@ -139,7 +139,7 @@ impl Home {
     }
 
     /// `account`'s device, let in by `me`.
-    async fn lets_device_in(&self, me: &Caller, account: &Account) -> LetIn {
+    pub(super) async fn lets_device_in(&self, me: &Caller, account: &Account) -> LetIn {
         let waits = self.waits(account).await;
         answer(self.settles(me, account, "admit").await);
         let settled = self.sanctum.devices().settled(&waits).await;
@@ -313,7 +313,7 @@ impl Home {
     }
 }
 
-fn device_of(let_in: &LetIn) -> Caller {
+pub(super) fn device_of(let_in: &LetIn) -> Caller {
     let_in.caller.clone().into()
 }
 

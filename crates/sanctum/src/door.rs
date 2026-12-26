@@ -22,7 +22,7 @@ use crate::people::{Drawn, draw};
 use crate::purge::RETENTION_MS;
 use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
-use crate::{Admitted, Core, deck, entropy, frames, shared_threads, shares, standings};
+use crate::{Admitted, Core, Repeat, deck, entropy, frames, shared_threads, shares, standings};
 
 /// How long an invitation waits for whoever it is for.
 pub(crate) const INVITATION_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
@@ -80,6 +80,18 @@ pub(crate) fn administrator<'x, O: Operation>(
     call: &Admitted<O>,
 ) -> Result<PersonRow, Refusal> {
     drop(call.enter(tx)?);
+    let row = core.rows(tx).person(call.person())?;
+    row.filter(|row| row.admitted && row.administrator)
+        .ok_or(NOWHERE)
+}
+
+/// The same for a call that is made again under its key.
+pub(crate) fn administrator_again<'x, O: Operation>(
+    core: &Core,
+    tx: &impl Tx<'x>,
+    call: &Repeat<O>,
+) -> Result<PersonRow, Refusal> {
+    call.stands(tx)?;
     let row = core.rows(tx).person(call.person())?;
     row.filter(|row| row.admitted && row.administrator)
         .ok_or(NOWHERE)

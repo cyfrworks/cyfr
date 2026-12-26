@@ -25,7 +25,7 @@ use crate::ops::{
 };
 use crate::rows::{EntryRow, EntryState};
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{self, NO_ENTRY, NOT_YOURS, VAULT};
+use crate::vault::{self, NO_ENTRY, VAULT};
 use crate::{Admitted, Core, Repeat, Sanctum, ops, shares};
 
 /// How many credentials one page holds.
@@ -343,19 +343,20 @@ impl VaultHandlers for Sanctum {
     fn put(&self, call: Admitted<VaultPut>) -> BoxFuture<'_, Result<VaultPutAnswer, Refusal>> {
         Box::pin(async move {
             let (core, store) = (self.core.clone(), &self.core.store);
+            let call = Arc::new(call);
+            // The teller is asked to open nothing for a caller whose right
+            // has ended, or for a change the rows refuse as they stand.
             let athanor = store.read({
-                let (core, entry, revision) =
-                    (core.clone(), call.args().entry, call.args().revision);
-                let person = call.person();
-                let is_client = kind_of(call.args().kind) == CredentialKind::OauthClient;
+                let (core, call) = (core.clone(), call.clone());
                 move |tx| {
-                    let rows = core.rows(tx);
-                    let athanor = rows.athanor_of(person)?.ok_or(NOT_YOURS)?;
-                    vault::next(rows.entry(entry)?.as_ref(), athanor.id, revision)?;
-                    if is_client && !grants::administers(&rows, athanor.id)? {
+                    let athanor = call.enter(tx)?.athanor();
+                    let (rows, args) = (core.rows(tx), call.args());
+                    vault::next(rows.entry(args.entry)?.as_ref(), athanor, args.revision)?;
+                    let is_client = kind_of(args.kind) == CredentialKind::OauthClient;
+                    if is_client && !grants::administers(&rows, athanor)? {
                         return Err(NOT_AN_ADMINISTRATORS);
                     }
-                    Ok::<_, Refusal>(athanor.id)
+                    Ok::<_, Refusal>(athanor)
                 }
             });
             let args = call.args();

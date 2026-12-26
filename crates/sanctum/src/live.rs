@@ -20,11 +20,11 @@ use crate::authority::{self, CallerKind};
 use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
-use crate::devices;
+use crate::devices::{self, Connection};
 use crate::frames::{self, names};
 use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
-    Named, Reach, RecordId, Recorded, STILL_AT_WORK,
+    Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
 use crate::rates::{Counting, Tried};
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
@@ -178,6 +178,29 @@ pub(crate) fn whose(
     })
 }
 
+/// Whether what `person` calls by goes on, as the rows have it: the session
+/// was not ended, and the device is let in. Whoever holds either is told
+/// only after its row has committed, and others read meanwhile.
+fn goes_on(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    session: Option<&Session>,
+    device: Option<&Connection>,
+) -> Result<(), Refusal> {
+    if let Some(session) = session {
+        let row = rows.session(session.id())?;
+        if row.is_none_or(|row| row.ended) {
+            return Err(ENDED);
+        }
+    }
+    if let Some(device) = device
+        && !devices::stands(rows, device.kid, person)?
+    {
+        return Err(ENDED);
+    }
+    Ok(())
+}
+
 /// What a call or a subscription is of, as its catalog file declares it.
 #[derive(Clone, Copy)]
 enum Declared {
@@ -253,6 +276,9 @@ impl Asked {
         let person = self.caller.person().ok_or(NOBODY)?;
         let via = self.caller.standing();
         let found = whose(&rows, person, via)?;
+        // Whoever calls by what is over is told that, and nothing of who
+        // sits where.
+        goes_on(&rows, person, self.caller.session(), self.caller.device())?;
         match self.reach {
             // Whoever has no seat there, an administrator like anyone, is
             // told what they are of a thread that is not there.
@@ -473,6 +499,7 @@ impl Judge for Live {
             digest: met.digest,
             found: *found,
             session: met.caller.session().map(|session| session.id()),
+            device: met.caller.device().map(|device| device.home().clone()),
             confirmation: met.confirmation,
             drawn,
         });
@@ -582,19 +609,12 @@ impl Judge for Live {
 
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
         let found = &basis.found;
-        if let Some(session) = &basis.session {
-            // Whoever holds it is told only after this row has committed, and
-            // others read meanwhile.
-            let row = rows.session(session.id())?;
-            if row.is_none_or(|row| row.ended) {
-                return Err(ENDED);
-            }
-        }
-        if let Some(device) = &basis.device
-            && !devices::stands(rows, device.kid, found.person)?
-        {
-            return Err(ENDED);
-        }
+        goes_on(
+            rows,
+            found.person,
+            basis.session.as_ref(),
+            basis.device.as_ref(),
+        )?;
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)

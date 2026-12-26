@@ -47,15 +47,16 @@ pub(crate) const NOT_NEXT: Refusal = Refusal::new(
 
 /// Whether `revision` is the one after what `athanor` holds of an entry: 1
 /// for one it holds nothing of, as of one whose person is at its provider's
-/// page. An entry of anyone else is said to be taken, and nothing more of
-/// it. One that was ended holds nothing again.
+/// page. Of an entry of anyone else it holds nothing, and no revision is
+/// the next: whoever names one is told what they are of an id nobody has.
+/// One that was ended holds nothing again.
 pub(crate) fn next(
     held: Option<&EntryRow>,
     athanor: AthanorId,
     revision: u64,
 ) -> Result<(), Refusal> {
     let last = match held {
-        Some(row) if row.athanor != athanor => return Err(NOT_YOURS),
+        Some(row) if row.athanor != athanor => return Err(NOT_NEXT),
         Some(row) => match row.state {
             EntryState::Revoked => return Err(FOR_GOOD),
             EntryState::Authorizing => 0,

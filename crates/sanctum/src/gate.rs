@@ -1014,9 +1014,11 @@ impl Gate {
         caller: &Caller,
         raw: RawCall,
     ) -> Result<Admitted<O>, GateRejection> {
+        let met = Met::call(caller, O::NAME, &raw);
         match self.pass(caller, raw).await? {
             Passed::First(call) => Ok(call),
-            Passed::Repeat(_) => Err(ANSWERED.into()),
+            // Nobody is here to say what the first was answered.
+            Passed::Repeat(_) => self.refuse_recorded(&met, Err(ANSWERED.into())).await,
         }
     }
 
@@ -1049,7 +1051,9 @@ impl Gate {
                 core,
             }),
             // Without a key there is nothing it repeats.
-            (Recorded::Again, None) => return Err(ANSWERED.into()),
+            (Recorded::Again, None) => {
+                return self.refuse_recorded(&met, Err(ANSWERED.into())).await;
+            }
             (Recorded::First(working), key) => Passed::First(Admitted {
                 args,
                 admission: Admission {
@@ -1131,10 +1135,15 @@ impl Gate {
         first: impl FnOnce(Admitted<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
         repeat: impl FnOnce(Repeat<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
     ) -> Outcome {
+        let met = Met::call(caller, O::NAME, &raw);
         let mut call = match self.pass::<O>(caller, raw).await? {
             Passed::First(call) => call,
-            // Its record is the first call's, which has ended.
-            Passed::Repeat(call) => return Ok(as_json(&repeat(call).await?)?),
+            // What it is answered is the first call's record, which has
+            // ended. One that is refused is written down as any refusal is.
+            Passed::Repeat(call) => {
+                let again = repeat(call).await.map_err(GateRejection::from);
+                return Ok(as_json(&self.refuse_recorded(&met, again).await?)?);
+            }
         };
         // Kept here and not by the handler, so that the call is at work
         // until its ending is written or this is dropped without one.
@@ -1420,6 +1429,12 @@ impl<O: Operation> Repeat<O> {
     /// The rows the first call reached, if the right still stands in `tx`.
     pub fn read<'t, 'x>(&self, tx: &'t ReadTx<'x>) -> Result<EitherRead<'t, 'x>, Refusal> {
         self.core.read(tx, &self.basis, self.reach)
+    }
+
+    /// Whether the right the first call stood on stands in `tx`, for a call
+    /// that reaches nobody's rows: one that administers the home.
+    pub(crate) fn stands<'x>(&self, tx: &impl Tx<'x>) -> Result<(), Refusal> {
+        self.core.enter(tx, &self.basis).map(drop)
     }
 
     /// The refusal of a repeat whose first answer is nowhere any more. It was

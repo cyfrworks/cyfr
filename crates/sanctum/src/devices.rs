@@ -181,6 +181,11 @@ impl Connection {
         &self.going.revoked
     }
 
+    /// Where the device reached the home: what it signs is signed there.
+    pub(crate) fn home(&self) -> &Home {
+        &self.home
+    }
+
     fn binding(&self, athanor: AthanorId) -> Result<Binding, Refusal> {
         binding(&self.home, athanor, &self.kid, self.key)
     }

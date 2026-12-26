@@ -451,6 +451,7 @@ impl Cards {
         let found = call.found();
         if args.verdict == Verdict::Sign {
             let session = call.session().map(|session| session.id());
+            let device = call.device().map(|device| device.home().clone());
             // Whether its surface may sign this card at all is asked before
             // anything of the card or of what was sent with the answer.
             let looked = self.core.store.read({
@@ -458,11 +459,15 @@ impl Cards {
                 move |tx| {
                     let rows = core.rows(tx);
                     let row = deck::waiting(&core, &rows, &found, &settlement, tx.now().0);
-                    let address = match session {
-                        Some(session) => rows.session(session)?.map(|row| row.address),
-                        None => None,
+                    // It is signed where its caller reached the home: at a
+                    // session's address, or the one a device connected to.
+                    let home = match session {
+                        Some(session) => {
+                            let address = rows.session(session)?.map(|row| row.address);
+                            address.as_deref().and_then(Home::parse)
+                        }
+                        None => device,
                     };
-                    let home = address.as_deref().and_then(Home::parse);
                     Ok::<_, Refusal>((row, home))
                 }
             });

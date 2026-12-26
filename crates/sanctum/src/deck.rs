@@ -99,10 +99,9 @@ const USED: Refusal = Refusal::new(
     Reason::new("confirmation_used"),
     "This confirmation was already used.",
 );
-// The rules have a call that needs a signature wait on a card whoever made
-// it. A card's request is addressed to the session's home, and one is made
-// for a session only: a key or a chat that makes such a call is refused with
-// this, which is a part not built and no rule of the tables.
+// A change is signed at the address its caller reached the home at: a
+// session's, or the one a device connected to. Whoever reached it at none,
+// as a key or a chat does, is asked to sign nothing and refused with this.
 pub(crate) const NO_SESSION: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("confirmation_needs_session"),
@@ -615,6 +614,8 @@ pub(crate) struct Change {
     pub(crate) digest: Digest,
     pub(crate) found: Found,
     pub(crate) session: Option<SessionId>,
+    /// Where the device that calls reached the home, for one that does.
+    pub(crate) device: Option<Home>,
     /// The card the call was repeated with.
     pub(crate) confirmation: Option<CardId>,
     /// What a new card and its record are made of.
@@ -674,9 +675,16 @@ pub(crate) fn fresh(
             return Err(GateRejection::confirm(row.id));
         }
     }
-    let session = change.session.ok_or(NO_SESSION)?;
-    let session = rows.session(session).map_err(read)?.ok_or(NO_SESSION)?;
-    let home = Home::parse(&session.address).ok_or(NO_SESSION)?;
+    // A change is signed at the address its caller reached the home at: a
+    // session's, or the one a device connected to.
+    let home = match (change.session, &change.device) {
+        (Some(session), _) => {
+            let session = rows.session(session).map_err(read)?.ok_or(NO_SESSION)?;
+            Home::parse(&session.address).ok_or(NO_SESSION)?
+        }
+        (None, Some(home)) => home.clone(),
+        (None, None) => return Err(NO_SESSION.into()),
+    };
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;

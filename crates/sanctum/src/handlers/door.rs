@@ -7,7 +7,7 @@ use arca::Lane;
 use prima::Refusal;
 use prima::task::BoxFuture;
 
-use crate::door::{administers, administrator, allow, deny};
+use crate::door::{administers, administrator, administrator_again, allow, deny};
 use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
 use crate::ops::{
     DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer,
@@ -140,7 +140,7 @@ impl DoorHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<DoorPromoteAnswer, Refusal>> {
         let core = self.core.clone();
         Box::pin(self.core.store.read(move |tx| {
-            call.read(tx)?;
+            administrator_again(&core, tx, &call)?;
             let rows = core.rows(tx);
             let promoted = rows
                 .person_of(&call.args().account)?

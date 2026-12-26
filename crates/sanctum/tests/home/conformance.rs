@@ -1321,7 +1321,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
     let (mut wrong, mut written) = (Vec::new(), Vec::new());
     let (mut said, mut texted) = (BTreeMap::new(), BTreeSet::new());
     let mut waits: BTreeMap<(PersonId, String), BTreeSet<CardId>> = BTreeMap::new();
-    let (mut apart, mut cells) = (0, 0);
+    let mut cells = 0;
     for (decl, asks) in offered(&home) {
         let named: &[Of] = match &*decl.scope {
             "shared" => &[Of::Shared, Of::Nowhere],
@@ -1368,14 +1368,6 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                     }
                     should => should,
                 };
-                // Two kinds of cell are held to the tables by themselves:
-                // `a_device_is_asked_to_sign_as_a_session_is` and
-                // `a_session_that_is_over_is_told_so_before_anything_else`.
-                let by_device = should == Comes::Asked && who.kind == Some("device");
-                if by_device || !who.goes_on && of != Of::None {
-                    apart += 1;
-                    continue;
-                }
                 texts(&asked_of, &mut texted);
                 let text = serde_json::value::to_raw_value(&asked_of).unwrap();
                 let (bytes, read) = (text.get().len(), prima::json::read(text.get().as_bytes()));
@@ -1430,10 +1422,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
         }
     }
     assert!(wrong.is_empty(), "{} of {cells}: {wrong:#?}", wrong.len());
-    assert!(
-        cells > 4_000 && (30..60).contains(&apart),
-        "{cells} {apart}"
-    );
+    assert!(cells > 4_000, "{cells}");
 
     let now = decisions(sanctum, before).await;
     let differs = now.iter().zip(&written).find(|(is, should)| is != should);
@@ -2537,13 +2526,12 @@ async fn what_ended_with_a_persons_place_is_theirs_to_give_back() {
 /// whoever its caller is, a person's device as their session. `settlements`:
 /// a device answers from the kernel, where a change is signed.
 #[tokio::test]
-#[ignore = "finding: a device, which calls in no session, is refused what is signed for as \
-            `forbidden` / `confirmation_needs_session`: no card is raised, and it signs none"]
 async fn a_device_is_asked_to_sign_as_a_session_is() {
     let home = a_home();
     let me = home.alice().await;
     let things = home.things(&me, &me, 1).await;
-    let device = testing::by_device(person_of(&me));
+    // A device its person let in, connected under its certificate.
+    let device = super::sessions::device_of(&home.lets_device_in(&me, &alice()).await);
     let mut wrong = Vec::new();
     for decl in each(&home).into_iter().filter(|it| it.fresh.is_some()) {
         let name = decl.name.as_str();
@@ -2571,8 +2559,6 @@ async fn a_device_is_asked_to_sign_as_a_session_is() {
 /// SECURITY.md §4: the first step that fails ends the call. Whoever calls in
 /// a session that is over is told that, and nothing of who sits where.
 #[tokio::test]
-#[ignore = "finding: a session that ended is found out after the seat is looked for, so whoever \
-            holds one is told `not_found` or `right_ended` by whether its person sits there"]
 async fn a_session_that_is_over_is_told_so_before_anything_else() {
     let home = a_home();
     let me = home.alice().await;
@@ -2595,8 +2581,6 @@ async fn a_session_that_is_over_is_told_so_before_anything_else() {
 /// credential that is stored under the id of somebody else's is refused as
 /// anything of theirs is.
 #[tokio::test]
-#[ignore = "finding: `vault.put` under the id of another person's credential is refused as \
-            `entry_taken`, which says that there is one"]
 async fn an_id_that_is_anothers_credential_is_told_to_nobody() {
     let (home, signer) = (a_home(), Signer(alice()));
     let me = home.alice().await;
@@ -2617,8 +2601,6 @@ async fn an_id_that_is_anothers_credential_is_told_to_nobody() {
 /// `replay: keyed`: whoever makes a call again under its key is answered
 /// what the first was, where it administers the home as anywhere.
 #[tokio::test]
-#[ignore = "finding: a repeat of `athanor.erase` and of `door.promote` is answered `internal` / \
-            `scope_without_rows`: `Repeat::read` has no rows for the home's scope"]
 async fn a_repeat_of_what_administers_the_home_is_answered_as_its_first() {
     let (home, signer) = (a_home(), Signer(alice()));
     let me = home.alice().await;
@@ -2643,8 +2625,6 @@ async fn a_repeat_of_what_administers_the_home_is_answered_as_its_first() {
 /// SECURITY.md §4: every refusal is recorded. One that a repeat is refused
 /// with is one.
 #[tokio::test]
-#[ignore = "finding: the second call of an operation that is never made again is refused as \
-            `already_answered`, and no decision says so"]
 async fn a_repeat_that_is_refused_is_written_down() {
     let home = a_home();
     let me = home.alice().await;
