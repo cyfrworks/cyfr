@@ -16,8 +16,8 @@ use prima::digest::Digest;
 use prima::op::Effect;
 use prima::teller::Envelope;
 use prima::{
-    AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, ScopeId, SessionId, ShareId,
-    SharedThreadId, StandingId, ThreadId,
+    AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, RestoreId, ScopeId,
+    SessionId, ShareId, SharedThreadId, StandingId, ThreadId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -186,6 +186,21 @@ arca::statements! { SanctumTables;
     ADD_FRAME = insert sanctum_frames (frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state);
     SET_FRAME = update sanctum_frames set "expires_at = :expires_at, state = :state" where "frame_id = :frame_id";
     END_FRAMES = update sanctum_frames set "state = 'ended'" where "session_id = :session_id";
+
+    // What a declared restore takes away, of a whole table at once.
+    RAISE_PEOPLE = update sanctum_people set "security_rev = security_rev + 1" where "1";
+    RAISE_ATHANORS = update sanctum_athanors set "security_rev = security_rev + 1" where "1";
+    RAISE_THREADS = update sanctum_shared_threads set "security_rev = security_rev + 1" where "1";
+    RAISE_STANDINGS = update sanctum_standings set "security_rev = security_rev + 1" where "1";
+    SUSPEND_STANDINGS = update sanctum_standings set "state = 'suspended', reason = 'restore'" where "state <> 'revoked'";
+    SUSPEND_ENTRIES = update sanctum_vault_entries set "state = 'suspended', grant_hash = NULL, grant_attempt = NULL, grant_expires_at = NULL" where "state <> 'revoked'";
+    REVOKE_SHARES = update sanctum_shares set "state = 'revoked'" where "state = 'live'";
+    DROP_ALLOWING_ANSWERS = delete sanctum_answers where "verdict = 'allow'";
+    DROP_CODES = update sanctum_channels set "code_hash = NULL, code_expires_at = NULL, code_tries = 0" where "code_hash IS NOT NULL";
+    DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
+    REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL, signing_kid = NULL" where "state <> 'removed'";
+    END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
+    END_EVERY_FRAME = update sanctum_frames set "state = 'ended'" where "state = 'open'";
 
     DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE decision_id = :decision_id";
     DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
@@ -1661,7 +1676,7 @@ impl Rows<'_, '_> {
 }
 
 impl RowsMut<'_, '_> {
-    /// Runs a change that is of exactly one row.
+    /// Runs a change, of however many rows it is.
     fn run(&self, change: &'static Change<SanctumTables>, binds: Binds) -> Kept<()> {
         self.tx.run(change, binds).map(drop)
     }
@@ -2011,6 +2026,36 @@ impl RowsMut<'_, '_> {
 
     pub(crate) fn end_frames(&self, session: SessionId) -> Kept<()> {
         self.run(END_FRAMES, Binds(vec![("session_id", text(session))]))
+    }
+
+    /// Takes away everything a declared restore takes from the rows as they
+    /// stand, but for the cards that wait: each of those ends as a change of
+    /// its own. Who the home lets in, its rules, and who sits where stay.
+    pub(crate) fn take_away(&self) -> Kept<()> {
+        for change in [
+            RAISE_PEOPLE,
+            RAISE_ATHANORS,
+            RAISE_THREADS,
+            RAISE_STANDINGS,
+            SUSPEND_STANDINGS,
+            SUSPEND_ENTRIES,
+            REVOKE_SHARES,
+            DROP_ALLOWING_ANSWERS,
+            DROP_CODES,
+            DROP_INVITATIONS,
+            REMOVE_DEVICES,
+            END_EVERY_SESSION,
+            END_EVERY_FRAME,
+        ] {
+            self.run(change, Binds(Vec::new()))?;
+        }
+        Ok(())
+    }
+
+    /// Takes the restore `id` for done, as the last thing its transaction
+    /// does.
+    pub(crate) fn restored(&self, id: RestoreId) -> Kept<()> {
+        self.tx.restored(id)
     }
 
     pub(crate) fn add_decision(&self, row: &DecisionRow) -> Kept<()> {

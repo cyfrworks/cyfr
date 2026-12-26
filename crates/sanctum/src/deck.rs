@@ -81,9 +81,9 @@ const USE_MS: u64 = 120_000;
 
 /// The most characters of what a surface is handed to have signed.
 const MAX_SIGNING_CHARS: usize = 16_384;
-const MAX_FACTS: usize = 32;
+pub(crate) const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
-const MAX_VALUE_CHARS: usize = 512;
+pub(crate) const MAX_VALUE_CHARS: usize = 512;
 
 const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
@@ -158,16 +158,16 @@ const UNSHOWN: Refusal = Refusal::new(
 
 /// What a card of a line shows.
 #[derive(Serialize, Deserialize)]
-struct Shown {
-    title: String,
-    facts: Vec<ShownFact>,
+pub(crate) struct Shown {
+    pub(crate) title: String,
+    pub(crate) facts: Vec<ShownFact>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct ShownFact {
-    label: String,
-    value: String,
-    untrusted: bool,
+pub(crate) struct ShownFact {
+    pub(crate) label: String,
+    pub(crate) value: String,
+    pub(crate) untrusted: bool,
 }
 
 /// From where a card is answered, and what is so there.
@@ -285,7 +285,7 @@ fn late(row: &CardRow, now: u64) -> bool {
 }
 
 /// Keeps a new card, and its raising as the first change to it.
-fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
+pub(crate) fn raise(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.seq = rows.last_card_seq()? + 1;
     rows.add_card(row)?;
     rows.add_card_event(&CardEvent::of(row))?;
@@ -307,7 +307,7 @@ fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 
 /// Keeps a change that ends `row`'s waiting, and owes whoever asked a
 /// reaction to it.
-fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
+pub(crate) fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     keep(rows, row)?;
     let answered = matches!(row.state, CardState::Settled | CardState::Spent);
     let settled = CardSettled {
