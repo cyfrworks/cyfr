@@ -103,6 +103,10 @@ async fn a_turn_writes_what_its_person_allowed_and_once() {
         assert_eq!(home.charged(home.sender).await, 0);
     }
     home.says(card, Verdict::AllowOnce).await.unwrap();
+    // It is to these bytes, and to no others.
+    let other = home.is_asked(&turn, "file.write", writes(at, "two")).await;
+    assert_ne!(other, card);
+    home.says(other, Verdict::Deny).await.unwrap();
     let wrote = home.does(&turn, "file.write", one.clone()).await.unwrap();
     assert_eq!(wrote, json!({ "written": { "revision": 1, "size": 3 } }));
     // The same again finds its bytes there.
@@ -110,7 +114,7 @@ async fn a_turn_writes_what_its_person_allowed_and_once() {
         home.does(&turn, "file.write", one.clone()).await.unwrap(),
         wrote
     );
-    assert_eq!(home.cards().await.len(), 1);
+    assert_eq!(home.cards().await.len(), 2);
 
     // The same where it is gone is another question, which nobody answered.
     home.deletes(home.sender, at).await;
@@ -236,6 +240,10 @@ async fn nobody_is_asked_about_what_would_not_be_done() {
         let refused = home.is_refused(&turn, named, args.clone()).await;
         assert_eq!(refused, why, "{named} {args}");
     }
+    // Whether there would be room for it is not looked at.
+    home.rooms.at(home.sender, 0);
+    let refused = home.is_refused(&turn, "file.write", writes("data/in", "a folder's"));
+    assert_eq!(refused.await, "file_path_taken");
     assert!(home.cards().await.is_empty());
     assert_eq!(home.paths().await.len(), 3);
 }
@@ -544,6 +552,22 @@ async fn a_write_is_decided_again_as_it_is_made() {
         assert_eq!(home.text(at).await.as_deref(), Some("later"));
         assert_eq!(home.used(home.sender).await, 5);
     }
+}
+
+/// Nor is anyone asked about a file whose place was taken meanwhile.
+#[tokio::test]
+async fn nobody_is_asked_about_a_place_that_was_taken_while_it_was_looked_at() {
+    let (home, turn) = turn().await;
+    let slow = home.rooms.holds_next();
+    let meanwhile = async {
+        slow.came.await.unwrap();
+        home.puts(home.sender, "data/in/a.txt", b"first").await;
+        slow.go.send(()).unwrap();
+    };
+    let write = home.is_refused(&turn, "file.write", writes("data/in", "a folder's"));
+    let (refused, ()) = tokio::join!(write, meanwhile);
+    assert_eq!(refused, "file_path_taken");
+    assert!(home.cards().await.is_empty());
 }
 
 /// A person chose to, and nobody is asked.
