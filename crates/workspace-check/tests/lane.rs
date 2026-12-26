@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
+#[path = "lane/verdicts.rs"]
+mod verdicts;
+
 const MESSAGE: &str = r##"# SPDX-License-Identifier: Apache-2.0
 family: message
 owner: aqua
@@ -298,6 +301,41 @@ fn an_edit_of_aqua_is_fast_until_it_reaches_for_more() {
             lib,
             "//! Aqua.",
             "use sanctum::CardKind;",
+            "fortress\n",
+        ),
+        (
+            "call-seat",
+            lib,
+            "//! Aqua.",
+            "fn f() { call.seat(tx, thread) }",
+            "fortress\n",
+        ),
+        (
+            "raw-seat",
+            lib,
+            "//! Aqua.",
+            "fn f() { caller .\n    r#seat (tx, thread) }",
+            "fortress\n",
+        ),
+        (
+            "seat-count",
+            lib,
+            "//! Aqua.",
+            "fn f() { thread.seat_count() }",
+            "fast\n",
+        ),
+        (
+            "line-kind",
+            lib,
+            "//! Aqua.",
+            "use prima::r#LineKind;",
+            "fortress\n",
+        ),
+        (
+            "feature-table",
+            manifest,
+            "name = \"aqua\"",
+            "name = \"aqua\"\n[features]\ndefault = [\"extra\"]\nextra = []",
             "fortress\n",
         ),
         (

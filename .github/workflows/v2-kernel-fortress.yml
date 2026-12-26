@@ -38,6 +38,7 @@ jobs:
     outputs:
       lane: ${{ steps.change.outputs.lane }}
       suites: ${{ steps.change.outputs.suites }}
+      run_suites: ${{ steps.change.outputs.lane == 'fortress' || steps.change.outputs.suites != '' }}
     # The linker main's cache was built with (v2-fast-product.yml): with
     # another, Cargo builds everything again.
     env:
@@ -89,9 +90,29 @@ jobs:
   suites:
     name: The suites
     needs: classify
-    if: needs.classify.outputs.lane == 'fortress' || needs.classify.outputs.suites != ''
+    if: needs.classify.outputs.run_suites == 'true'
     uses: ./.github/workflows/v2-suites.yml
     with:
       # The whole workspace is the lane's own, and so is the hosting daemon,
       # which is no crate of it.
       suites: ${{ needs.classify.outputs.lane == 'fortress' && 'workspace enterprise ' || '' }}${{ needs.classify.outputs.suites }}
+
+  verdict:
+    name: Kernel fortress verdict
+    needs: [classify, suites]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that the selected jobs passed
+        env:
+          CLASSIFY: ${{ needs.classify.result }}
+          RUN_SUITES: ${{ needs.classify.outputs.run_suites }}
+          SUITES: ${{ needs.suites.result }}
+        run: |
+          printf 'classify=%s run-suites=%s suites=%s\n' "$CLASSIFY" "$RUN_SUITES" "$SUITES"
+          [ "$CLASSIFY" = success ] || exit 1
+          case "$RUN_SUITES:$SUITES" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac

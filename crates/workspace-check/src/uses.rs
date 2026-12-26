@@ -95,12 +95,14 @@ fn says(source: &Source, word: &str) -> bool {
 pub fn broken(workspace: &Workspace) -> Result<Vec<String>, String> {
     let mut broken = Vec::new();
     for member in &workspace.members {
+        let mut roots = posture::roots(&workspace.root, member)?;
+        roots.extend(posture::build_script(&workspace.root, member)?);
+        let sources = source::of(&workspace.root, &roots)?;
         // It spells every word there is a rule for.
         if member.name == "workspace-check" {
             continue;
         }
-        let roots = posture::roots(&workspace.root, member)?;
-        for source in source::of(&workspace.root, &roots)? {
+        for source in sources {
             let path = &source.path;
             for rule in RULES {
                 let is_there = |place: &&str| {
@@ -150,6 +152,7 @@ mod tests {
     fn a_task_is_begun_by_a_scope_alone() {
         for (word, text) in [
             ("spawn", "fn f() { tokio::spawn(x); }"),
+            ("spawn", "fn f() { r#tokio::r#spawn(x); }"),
             ("spawn", "fn f() { std::thread::spawn(x); }"),
             ("JoinSet", "use tokio::task::JoinSet;"),
             ("spawn_blocking", "fn f() { on.spawn_blocking(x); }"),
@@ -193,30 +196,75 @@ mod tests {
 
     #[test]
     fn a_secret_is_read_where_it_has_to_be_alone() {
-        let text = "fn f() { key.expose_secret(); }";
-        for (name, file) in [("aqua", "brain.rs"), ("sanctum", "deck.rs")] {
-            assert_eq!(
-                of(name, file, text),
-                [format!(
-                    "crates/{name}/src/{file} reads a secret as it is: expose_secret"
-                )]
-            );
+        for text in [
+            "fn f() { key.expose_secret(); }",
+            "fn f() { key.r#expose_secret(); }",
+        ] {
+            for (name, file) in [("aqua", "brain.rs"), ("sanctum", "deck.rs")] {
+                assert_eq!(
+                    of(name, file, text),
+                    [format!(
+                        "crates/{name}/src/{file} reads a secret as it is: expose_secret"
+                    )]
+                );
+            }
+            assert!(of("teller", "envelope.rs", text).is_empty());
+            assert!(of("sanctum", "people.rs", text).is_empty());
         }
-        assert!(of("teller", "envelope.rs", text).is_empty());
-        assert!(of("sanctum", "people.rs", text).is_empty());
     }
 
     #[test]
     fn a_connection_is_sealed_where_it_is_accepted_alone() {
-        let text = "fn f() { AcceptedIngress::seal(way, peer, stream); }";
-        assert_eq!(
-            of("emissary", "site.rs", text),
-            [
-                "crates/emissary/src/site.rs says by which way a connection came: \
-              AcceptedIngress::seal"
-            ]
+        for text in [
+            "fn f() { AcceptedIngress::seal(way, peer, stream); }",
+            "fn f() { r#AcceptedIngress::r#seal(way, peer, stream); }",
+        ] {
+            assert_eq!(
+                of("emissary", "site.rs", text),
+                [
+                    "crates/emissary/src/site.rs says by which way a connection came: \
+                  AcceptedIngress::seal"
+                ]
+            );
+            assert!(of("cyfrd", "listen.rs", text).is_empty());
+        }
+    }
+
+    #[test]
+    fn build_scripts_and_their_modules_are_checked() {
+        let scratch = Scratch::new("build-uses");
+        scratch.write("Cargo.toml", "[workspace]\nmembers = ['crates/aqua']\n");
+        scratch.write("crates/aqua/src/lib.rs", "");
+        scratch.write(
+            "crates/aqua/build.rs",
+            "#[path = \"../build/index.rs\"] mod index;",
         );
-        assert!(of("cyfrd", "listen.rs", text).is_empty());
+        scratch.write(
+            "crates/build/index.rs",
+            "fn read() { key.r#expose_secret(); }",
+        );
+        scratch.write(
+            "crates/aqua/tools/build.rs",
+            "fn main() { tokio::spawn(x); }",
+        );
+        let base = "[package]\nname = 'aqua'\n";
+        for (build, expected) in [
+            (
+                "",
+                &["crates/build/index.rs reads a secret as it is: expose_secret"][..],
+            ),
+            (
+                "build = 'tools/build.rs'",
+                &["crates/aqua/tools/build.rs begins a task outside of a Scope: spawn"][..],
+            ),
+            ("build = false", &[][..]),
+        ] {
+            scratch.write("crates/aqua/Cargo.toml", &format!("{base}{build}"));
+            assert_eq!(
+                broken(&Workspace::read(&scratch.0).unwrap()).unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]

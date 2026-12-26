@@ -75,6 +75,7 @@ const SUITES: [(&str, bool, &[&str]); 10] = [
             "crates/teller/",
             "deploy/v2/",
             "scripts/v2/stack-smoke.sh",
+            "wit/",
         ],
     ),
 ];
@@ -273,7 +274,7 @@ mod tests {
             ("apps/locus/keeper/main.go", "keeper runner"),
             ("apps/locus/runner/src/main.rs", "keeper runner"),
             ("apps/locus/health.sh", "keeper runner"),
-            ("wit/host.wit", WIRED),
+            ("wit/host.wit", WIRED_AND_STACK),
             ("tests/fixtures/x.json", WIRED),
             ("crates/prima/src/json.rs", WIRED),
             // An operation's own files are no wire.

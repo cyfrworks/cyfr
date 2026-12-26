@@ -241,7 +241,7 @@ fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
     }
     let (package, feature, owners) = ALONE.iter().find(|(package, feature, _)| {
         dependency.package == *package
-            && feature.is_none_or(|feature| dependency.features.contains(feature))
+            && feature.is_none_or(|feature| requests(member, dependency, feature))
     })?;
     if owners.contains(&&*member.name) {
         return None;
@@ -253,6 +253,29 @@ fn alone(member: &Member, dependency: &Dependency) -> Option<String> {
     Some(format!(
         "may not depend on {package}{feature}: {owners} alone may"
     ))
+}
+
+/// Whether a dependency declaration or any feature of the member activates
+/// the owned feature. Cargo features are additive, so forwarding edges count
+/// even when another feature has to enable them.
+fn requests(member: &Member, dependency: &Dependency, feature: &str) -> bool {
+    let activates = |requested: &str| {
+        requested == feature
+            // Hyper's `full` includes `server` and its default is empty.
+            || (dependency.package == "hyper" && feature == "server" && requested == "full")
+    };
+    dependency.features.iter().any(|name| activates(name))
+        || member.features().any(|(_, enables)| {
+            enables
+                .iter()
+                .any(|enabled| forwarded(dependency, enabled).is_some_and(activates))
+        })
+}
+
+/// The dependency feature a member forwards, by its name in that manifest.
+fn forwarded<'a>(dependency: &Dependency, enabled: &'a str) -> Option<&'a str> {
+    let (alias, feature) = enabled.split_once('/')?;
+    (alias.trim_end_matches('?') == dependency.name).then_some(feature)
 }
 
 /// What is wrong with a dependency of a crate of rules, or with the features
@@ -288,9 +311,7 @@ fn ungiven(member: &Member, dependency: &Dependency) -> Option<String> {
     }
     member.features().find_map(|(own, enables)| {
         let turned_on = enables.iter().find_map(|it| {
-            let (name, feature) = it.split_once('/')?;
-            let is_it = name.trim_end_matches('?') == dependency.name;
-            (is_it && !may(feature)).then_some(feature)
+            forwarded(dependency, it).filter(|feature| !may(feature))
         })?;
         Some(format!(
             "may not have {package}'s `{turned_on}`, which its `{own}` turns on: it draws nothing itself"
@@ -467,6 +488,36 @@ mod tests {
             has("teller", server),
             ["teller may not depend on hyper's server: emissary alone may"]
         );
+    }
+
+    #[test]
+    fn hyper_server_is_refused_even_through_bundled_and_forwarded_features() {
+        let why = ["teller may not depend on hyper's server: emissary alone may"];
+        for line in [
+            "[build-dependencies]\nhyper = { workspace = true, features = ['full'] }",
+            "[target.'cfg(unix)'.dependencies]\nhttp = { package = 'hyper', version = '1', optional = true }\n\
+             [features]\ndefault = ['extra']\nextra = ['dep:http', 'http?/full']",
+            "[build-dependencies]\nhyper.workspace = true\n[features]\nextra = ['hyper/server']",
+        ] {
+            assert_eq!(with("hyper-forward", &[("teller", line)]), why);
+            assert!(with("hyper-owner", &[("emissary", line)]).is_empty());
+        }
+        assert_eq!(
+            with(
+                "hyper-inherited",
+                &[
+                    (
+                        WORKSPACE,
+                        "http = { package = 'hyper', version = '1', features = ['full'] }"
+                    ),
+                    ("teller", "[build-dependencies]\nhttp.workspace = true"),
+                ],
+            ),
+            why
+        );
+        let client =
+            "[build-dependencies]\nhyper.workspace = true\n[features]\nextra = ['hyper/http2']";
+        assert!(with("hyper-client", &[("teller", client)]).is_empty());
     }
 
     #[test]

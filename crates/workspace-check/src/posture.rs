@@ -11,7 +11,7 @@ use syn::punctuated::Punctuated;
 use syn::{Attribute, Expr, Item, Lit, Meta, Token};
 use toml::Value;
 
-use crate::manifest::{Kind, Member, Workspace};
+use crate::manifest::{Kind, Member, Workspace, joined};
 
 const TESTKIT: &str = "testkit";
 /// Its whole purpose is other crates' test doubles, and no image has it.
@@ -118,6 +118,25 @@ pub fn roots(root: &Path, member: &Member) -> Result<BTreeSet<String>, String> {
     Ok(roots)
 }
 
+/// The build script is hosted by Cargo. It inherits the workspace's lints
+/// and is checked for restricted uses alongside the release's Rust code.
+pub fn build_script(root: &Path, member: &Member) -> Result<Option<String>, String> {
+    let build = member
+        .manifest
+        .get("package")
+        .and_then(|package| package.get("build"));
+    if build.and_then(Value::as_bool) == Some(false) {
+        return Ok(None);
+    }
+    let file = build.and_then(Value::as_str).unwrap_or("build.rs");
+    let path = joined(&member.folder, file)?;
+    match root.join(&path).symlink_metadata() {
+        Ok(_) => Ok(Some(path)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound && build.is_none() => Ok(None),
+        Err(why) => Err(format!("{path}: {why}")),
+    }
+}
+
 fn listed(attribute: &Attribute) -> Vec<Meta> {
     attribute
         .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
@@ -199,20 +218,36 @@ fn ordinary_testkit(member: &Member) -> Vec<String> {
 /// The profiles of a release that have debug assertions on, under which no
 /// guard refuses anything.
 fn armed(workspace: &Workspace) -> Vec<String> {
-    workspace
+    let profiles = workspace
         .manifest
         .get("profile")
         .and_then(Value::as_table)
         .into_iter()
         .flatten()
-        .filter(|(name, profile)| {
-            !["dev", "test"].contains(&name.as_str())
-                && profile.get("debug-assertions").and_then(Value::as_bool) == Some(true)
-        })
-        .map(|(name, _)| {
-            format!("the {name} profile has debug assertions, so no guard refuses `{TESTKIT}`")
-        })
-        .collect()
+        .filter(|(name, _)| !["dev", "test"].contains(&name.as_str()));
+    let enabled =
+        |options: &Value| options.get("debug-assertions").and_then(Value::as_bool) == Some(true);
+    let mut broken = Vec::new();
+    for (name, profile) in profiles {
+        if enabled(profile) {
+            broken.push(format!(
+                "the {name} profile has debug assertions, so no guard refuses `{TESTKIT}`"
+            ));
+        }
+        for (package, options) in profile
+            .get("package")
+            .and_then(Value::as_table)
+            .into_iter()
+            .flatten()
+        {
+            if enabled(options) {
+                broken.push(format!(
+                    "the {name} profile enables debug assertions for {package}, so its guard cannot refuse `{TESTKIT}`"
+                ));
+            }
+        }
+    }
+    broken
 }
 
 #[cfg(test)]
@@ -389,6 +424,23 @@ mod tests {
         assert_eq!(
             with("profile", &profile, ""),
             ["the release profile has debug assertions, so no guard refuses `testkit`"]
+        );
+    }
+
+    #[test]
+    fn release_package_overrides_cannot_enable_debug_assertions() {
+        let profile = format!(
+            "{ROOT}[profile.release]\ndebug-assertions = false\n\
+            [profile.release.package.arca]\ndebug-assertions = true\n\
+            [profile.release.package.'*']\ndebug-assertions = true\n\
+            [profile.dev.package.arca]\ndebug-assertions = true\n\
+            [profile.test.package.arca]\ndebug-assertions = true\n"
+        );
+        assert_eq!(
+            of("package-profile", &profile, MANIFEST, &[("src/lib.rs", LIB)]),
+            ["*", "arca"].map(|package| format!(
+                "the release profile enables debug assertions for {package}, so its guard cannot refuse `testkit`"
+            ))
         );
     }
 }

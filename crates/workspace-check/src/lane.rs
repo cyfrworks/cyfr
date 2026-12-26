@@ -81,8 +81,8 @@ const CONTRACTS: &str = "contracts/";
 /// `contracts-gen check` reads for it, beside V1's own table.
 const TABLE: &str = "apps/codex/internal/ops/v2/";
 
-/// The types that authority is made of (VERIFICATION §6.3).
-const GUARDED: [&str; 3] = ["expose_secret", "SeatCheck", "CardKind"];
+/// The names that authority is made of (VERIFICATION §6.3).
+const GUARDED: [&str; 4] = ["expose_secret", "SeatCheck", "CardKind", "LineKind"];
 
 /// The families of the catalog, before the change and after it, and every
 /// crate each has belonged to.
@@ -158,6 +158,9 @@ impl Tree {
             return self.family(family);
         }
         if FAST.iter().any(|folder| path.starts_with(folder)) {
+            if path.ends_with("/build.rs") {
+                return (Lane::Fortress, "a build script".to_owned());
+            }
             return (Lane::Fast, "a fast path".to_owned());
         }
         if is_prose(path) {
@@ -301,6 +304,9 @@ fn by_content(changes: &Changes, path: &str, verdict: &mut Verdict) -> Result<()
     if is_manifest {
         let then = manifest::parsed(path, &changes.then(path)?.unwrap_or_default())?;
         let now = manifest::parsed(path, &now)?;
+        if then.get("features") != now.get("features") {
+            verdict.add(path, Lane::Fortress, "the Cargo features changed");
+        }
         let before = manifest::declared(&then);
         for declared in manifest::declared(&now) {
             if !before.contains(&declared) {
@@ -315,6 +321,20 @@ fn by_content(changes: &Changes, path: &str, verdict: &mut Verdict) -> Result<()
         if added.iter().any(|line| names(line, name)) {
             verdict.add(path, Lane::Fortress, format!("a new use of {name}"));
         }
+    }
+    // Check the member name so formatting and the receiver's name do not
+    // change the lane of a seat check.
+    let checks_seat = added.join("\n").split('.').skip(1).any(|after| {
+        let after = after.trim_start();
+        let after = after.strip_prefix("r#").unwrap_or(after);
+        after.strip_prefix("seat").is_some_and(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|it| !it.is_alphanumeric() && it != '_')
+        })
+    });
+    if checks_seat {
+        verdict.add(path, Lane::Fortress, "a new seat check");
     }
     Ok(())
 }
@@ -463,6 +483,8 @@ mod tests {
         for (path, lane) in [
             ("crates/aqua-core/src/turn.rs", Lane::Fast),
             ("crates/aqua/src/lib.rs", Lane::Fast),
+            ("crates/aqua/build.rs", Lane::Fortress),
+            ("crates/bridges/telegram/build.rs", Lane::Fortress),
             ("crates/aqua-memory/src/lib.rs", Lane::Fast),
             ("crates/bridges/telegram/src/lib.rs", Lane::Fast),
             ("web/prism/app/src/thread.ts", Lane::Fast),

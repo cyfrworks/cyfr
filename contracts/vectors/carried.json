@@ -45,11 +45,11 @@
       "confirmation_pending": [],
       "device": [],
       "device_cert": [],
-      "device_unlock": [],
+      "device_unlock": ["web/prism/kernel"],
       "directory_wire": ["crates/sanctum", "scripts/v2"],
       "identity": ["crates/prima"],
       "invitation_qr": [],
-      "login_directory": [],
+      "login_directory": ["web/prism/kernel"],
       "recovery_code": [],
       "registry_wire": [],
       "sign_in": ["crates/prima"]
@@ -60,7 +60,7 @@
       "link": [],
       "link_code": [],
       "release_manifest": [],
-      "restore_barrier": []
+      "restore_barrier": ["crates/cyfrd"]
     }},
     {"pins": "What an agent speaks", "awaited_by": ["crates/emissary", "crates/prima"], "files": {
       "mcp_wire": ["contracts/gen", "crates/prima"]
@@ -69,6 +69,6 @@
       "operation_contract": []
     }}
   ],
-  "redrawn": ["cards_stream", "login_directory", "operation_contract", "tincture_wire"],
+  "redrawn": ["cards_stream", "operation_contract", "tincture_wire"],
   "beside": ["residue-canary.go"]
 }

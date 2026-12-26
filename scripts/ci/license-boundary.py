@@ -4,6 +4,7 @@
 """The licence boundary, checked over a checkout's tracked files:
 
     python3 -I scripts/ci/license-boundary.py [ROOT]
+    python3 -I scripts/ci/license-boundary.py --self-test
 
 ROOT is the checkout, the current directory by default. Every breach is
 printed as a GitHub error line and the exit is 1. tests/license_boundary_test.py
@@ -46,6 +47,8 @@ holds each rule to a case, and runs this on the checkout itself.
      Enterprise's by alias, import, require or use (.ex: a test's own .exs
      may show one that is refused).
    A path that a file must show as an example is in SHOWS, which is exact.
+7. Every tracked symlink resolves inside the checkout to a target with the
+   same licence. A file it names is read under the symlink's tracked path.
 
 What it deliberately does not do: it reads no comment or string for a
 header, so one below line five, or after code, is missing; for rule 6 a
@@ -62,6 +65,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 ZONES = ("apps/enterprise/", "enterprise/")
 FSL = "FSL-1.1-Apache-2.0"
@@ -74,7 +78,7 @@ HEADER = re.compile(
     % ("|".join(map(re.escape, OPENERS)), "|".join(map(re.escape, CLOSERS)))
 )
 
-CHECKED_TYPES = (".ex", ".exs", ".go", ".py", ".mjs", ".js", ".wit")
+CHECKED_TYPES = (".ex", ".exs", ".go", ".py", ".mjs", ".js", ".wit", ".rs", ".ts")
 # CYFR's own source of the checked types that carries no header yet, and
 # third parties' code; each path must still hold a checked file without one.
 NOT_CHECKED = {
@@ -109,7 +113,7 @@ PATH_SAID = re.compile(r"[\w.@~+*$%/-]+")
 ELIXIR_APP = re.compile(r"(?<![\w:]):enterprise\b")
 ELIXIR_TAKES = re.compile(r"^\s*(?:alias|import|require|use)[\s(]+Enterprise\b", re.MULTILINE)
 
-SHIPPING = ["Dockerfile", "Dockerfile.locus"]
+SHIPPING = ["Dockerfile", "Dockerfile.locus", "Dockerfile.cyfrd"]
 LABEL_KEY = "org.opencontainers.image.licenses"
 # The key named whole, not as the tail or head of a longer key.
 LABEL_NAMED = re.compile(r"(?<![\w.-])" + re.escape(LABEL_KEY) + r"(?![\w.-])")
@@ -150,22 +154,45 @@ def tracked(root):
     return [p for p in out.decode().split("\0") if p]
 
 
-def lines_of(root, path):
-    """The file's lines, or None for a binary, a symlink or a file not on disk."""
-    full = os.path.join(root, path)
-    if os.path.islink(full) or not os.path.isfile(full):
+def is_fsl(path):
+    # A target can be the directory that starts the zone.
+    return (path + "/").startswith(ZONES)
+
+
+def file_paths(root):
+    """Tracked files and permitted targets, with a breach for each invalid link."""
+    paths, errors = {}, []
+    for path in tracked(root):
+        full = root / path
+        if full.is_symlink():
+            try:
+                target = full.resolve(strict=True)
+            except (OSError, RuntimeError) as why:
+                errors.append((path, f"cannot resolve symlink: {why}"))
+                continue
+            if not target.is_relative_to(root) or is_fsl(path) != is_fsl(target.relative_to(root).as_posix()):
+                errors.append((path, f"symlink leaves its licence zone: {target}"))
+                continue
+            full = target
+        paths[path] = full
+    return paths, errors
+
+
+def lines_of(full):
+    """The file's lines, or None for a binary or a file not on disk."""
+    if full is None or full.is_symlink() or not full.is_file():
         return None
-    data = open(full, "rb").read()
+    data = full.read_bytes()
     return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace").splitlines()
 
 
-def check_files(root, not_checked, examples):
+def check_files(paths, not_checked, examples):
     errors, unheaded, shown = [], set(), set()
-    for path in tracked(root):
-        lines = lines_of(root, path)
+    for path, full in paths.items():
+        lines = lines_of(full)
         if lines is None:
             continue
-        zone = path.startswith(ZONES)
+        zone = is_fsl(path)
         want = FSL if zone else APACHE
         if path.endswith(CHECKED_TYPES):
             skip = None if zone else next((p for p in not_checked if path == p or (p.endswith("/") and path.startswith(p))), None)
@@ -258,12 +285,12 @@ def dependencies(path, text, folders):
     return sorted(found.items())
 
 
-def check_dependencies(root, shows):
+def check_dependencies(root, paths, shows):
     errors, shown = [], set()
-    for path in tracked(root):
-        if not path.startswith(DEPENDENTS) or path.startswith(ZONES) or not path.endswith(READ_TYPES):
+    for path, full in paths.items():
+        if not path.startswith(DEPENDENTS) or is_fsl(path) or not path.endswith(READ_TYPES):
             continue
-        for n, what in dependencies(path, "\n".join(lines_of(root, path) or []), list(bases(root, path))):
+        for n, what in dependencies(path, "\n".join(lines_of(full) or []), list(bases(root, path))):
             if (path, what) in shows:
                 shown.add((path, what))
                 continue
@@ -273,8 +300,8 @@ def check_dependencies(root, shows):
     return errors
 
 
-def check_label(root, dockerfile):
-    lines = lines_of(root, dockerfile)
+def check_label(paths, dockerfile):
+    lines = lines_of(paths.get(dockerfile))
     if lines is None:
         return [(dockerfile, "a shipping Dockerfile is missing")]
     froms = [n for n, line in enumerate(lines, 1) if FROM_LINE.match(line)]
@@ -352,14 +379,75 @@ def selector_breaches(lines, last_set, last_from, finals):
 
 def check(root, not_checked=None, examples=None, shows=None):
     """Every breach in the checkout at ROOT, as (path, message)."""
-    errors = check_files(root, NOT_CHECKED if not_checked is None else not_checked, EXAMPLES if examples is None else examples)
-    errors += check_dependencies(root, SHOWS if shows is None else shows)
+    root = Path(root).resolve()
+    paths, errors = file_paths(root)
+    errors += check_files(paths, NOT_CHECKED if not_checked is None else not_checked, EXAMPLES if examples is None else examples)
+    errors += check_dependencies(root, paths, SHOWS if shows is None else shows)
     for dockerfile in SHIPPING:
-        errors += check_label(root, dockerfile)
+        errors += check_label(paths, dockerfile)
     return errors
 
 
+def self_test():
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory(prefix="cyfr-license-boundary-") as directory:
+        root = Path(directory) / "checkout"
+        root.mkdir()
+
+        def write(path, text):
+            full = root / path
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(text, encoding="utf-8")
+
+        def track():
+            subprocess.run(["git", "-C", root, "add", "-A"], check=True)
+
+        def breaches():
+            return check(root, not_checked={}, examples={}, shows={})
+
+        subprocess.run(["git", "-C", root, "init", "-q"], check=True)
+        shipping = f'FROM scratch\nLABEL {LABEL_KEY}="{APACHE}"\n'
+        for path in ("Dockerfile", "Dockerfile.locus", "Dockerfile.cyfrd"):
+            write(path, shipping)
+        write("crates/a.rs", f"// SPDX-License-Identifier: {APACHE}\n")
+        write("enterprise/a.ts", f"// SPDX-License-Identifier: {FSL}\n")
+        (root / "crates/alias.rs").symlink_to("a.rs")
+        track()
+        assert not (errors := breaches()), errors
+
+        outside = Path(directory) / "outside.txt"
+        outside.touch()
+        (root / "crates/outside").symlink_to(outside)
+        (root / "crates/fsl").symlink_to("../enterprise")
+        (root / "enterprise/apache").symlink_to("../crates")
+        (root / "crates/indirect").symlink_to("fsl/a.ts")
+        (root / "crates/dangling").symlink_to("missing")
+        write("crates/unheaded.rs", "fn f() {}\n")
+        write("enterprise/unheaded.ts", "export {};\n")
+        write("Dockerfile.cyfrd", shipping + "FROM scratch\n")
+        track()
+        expected = {
+            "crates/outside": "symlink leaves its licence zone",
+            "crates/fsl": "symlink leaves its licence zone",
+            "enterprise/apache": "symlink leaves its licence zone",
+            "crates/indirect": "symlink leaves its licence zone",
+            "crates/dangling": "cannot resolve symlink",
+            "crates/unheaded.rs": "a checked file must carry exactly one header",
+            "enterprise/unheaded.ts": "a checked file must carry exactly one header",
+            "Dockerfile.cyfrd": "after the last FROM line",
+        }
+        errors = breaches()
+        assert len(errors) == len(expected), errors
+        for path, message in errors:
+            assert expected.pop(path) in message, (path, message)
+    print("license boundary self-test passed")
+    return 0
+
+
 def main(argv):
+    if argv[1:] == ["--self-test"]:
+        return self_test()
     errors = check(argv[1] if len(argv) > 1 else ".")
     for path, message in errors:
         print(f"::error file={path}::{message}")
