@@ -255,6 +255,7 @@ impl Rests {
                 return;
             };
             loop {
+                mind.rests_no_more(opus).await;
                 let is_busy = mind.is_busy();
                 let heard_out = async {
                     if !is_busy && self.notes(&key, &rest, true) {

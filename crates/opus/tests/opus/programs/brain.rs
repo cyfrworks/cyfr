@@ -656,6 +656,36 @@ async fn a_brain_at_rest_makes_room_for_one_more_of_its_program() {
     drop(another);
 }
 
+/// Where the machine has no room the service ends what waits for its next work.
+/// A brain that is at something as it rests, or comes to be, is not said to.
+#[tokio::test]
+async fn the_service_is_told_which_brain_only_waits() {
+    let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    brain.post(saying("p", "Hi.")).await.unwrap();
+    hears(&mut brain).await;
+    hears(&mut brain).await;
+    let (process, _) = home.backends.running().remove(0);
+    assert_eq!(brain.rest().await, None);
+    assert!(home.backends.waits(&process));
+    let runs = vec![json!({ "t": "background", "on": ["npm run dev"] })];
+    FakeBrain::says(&home.backends, &process, "", runs);
+    let is_told = home.backends.until_at_work(&process);
+    let soon = tokio::time::timeout(Duration::from_secs(5), is_told).await;
+    soon.expect("it is told that it does not wait");
+    let turn = home.turn(2, 1);
+    let mut brain = home
+        .thinks(&turn, going_on("session-1", &[]))
+        .await
+        .unwrap();
+    brain.post(saying("p2", "Hi.")).await.unwrap();
+    while hears(&mut brain).await != "rests after p2" {}
+    assert_eq!(brain.background(), ["npm run dev"]);
+    assert_eq!(brain.rest().await, None);
+    assert!(!home.backends.waits(&process));
+}
+
 /// It began something by itself, as it rests or just before: whoever waits
 /// for that is told once, and the turn that goes on with it hears of it.
 #[tokio::test]

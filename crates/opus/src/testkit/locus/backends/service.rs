@@ -1859,6 +1859,12 @@ impl State {
             .collect()
     }
 
+    /// Whether the program of the process `session` waits for its next work.
+    pub(super) fn waits(&self, session: &str) -> bool {
+        let running = self.running.iter().find(|it| it.session == session);
+        running.is_some_and(|it| it.rests.is_some())
+    }
+
     /// All that was handed to the process `session`, in order.
     pub(super) fn told(&self, session: &str) -> Vec<Vec<u8>> {
         let running = self.running.iter().find(|it| it.session == session);

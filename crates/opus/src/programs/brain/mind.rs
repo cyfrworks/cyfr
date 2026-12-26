@@ -150,6 +150,8 @@ pub(super) struct Mind {
     /// How often it surely was not given, and when it is written again.
     unsent: u32,
     again_at: Instant,
+    /// Whether the service has it that the program waits.
+    waits_there: bool,
     numbered: u64,
     /// What it said that nobody asked for yet, and the bytes of it.
     said: VecDeque<BrainSaid>,
@@ -181,6 +183,7 @@ impl Mind {
             later: None,
             unsent: 0,
             again_at: Instant::now(),
+            waits_there: false,
             numbered: 0,
             said: VecDeque::new(),
             said_bytes: 0,
@@ -404,6 +407,7 @@ impl Mind {
         if let Command::Post(_) = command {
             self.later = Some(command.clone());
         }
+        self.waits_there = false;
         let sends = opus.clone();
         self.sending = Some(Box::pin(async move {
             match sends.locus.backends() {
@@ -511,13 +515,31 @@ impl Mind {
     }
 
     /// Tells the service that the program waits, so that it is what goes
-    /// first where there is no room.
-    pub(super) async fn rests(&self, opus: &Opus) {
+    /// first where there is no room. One that is at something is not.
+    pub(super) async fn rests(&mut self, opus: &Opus) {
+        if !self.is_busy() {
+            self.tells(opus, true).await;
+        }
+    }
+
+    /// Takes that back once the program is at something, though it rests. It
+    /// is not said again while it does: that could arrive after the work
+    /// somebody gives it.
+    pub(super) async fn rests_no_more(&mut self, opus: &Opus) {
+        if self.is_busy() && self.waits_there {
+            self.tells(opus, false).await;
+        }
+    }
+
+    async fn tells(&mut self, opus: &Opus, waits: bool) {
         if let (Ok((named, of)), Ok(backends)) =
             (opus.runs_as(&self.live).await, opus.locus.backends())
         {
-            // One that is not told so is let go of as any other is.
-            drop(backends.send(&of, &named, Vec::new(), true).await);
+            // One that is not told of so is let go of as any other is.
+            let told = backends.send(&of, &named, Vec::new(), waits).await;
+            if told.is_ok() {
+                self.waits_there = waits;
+            }
         }
     }
 }

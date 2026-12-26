@@ -414,7 +414,7 @@ impl Brain {
     /// room and it is not waited for in vain. One that is not at rest is
     /// ended, and answers how, and so is one whose program is another by now
     /// than the one it began with.
-    pub async fn rest(self) -> Option<BrainOver> {
+    pub async fn rest(mut self) -> Option<BrainOver> {
         if !self.mind.is_at_rest() || !self.mind.is_as_begun(&self.opus) {
             return Some(self.end().await);
         }
