@@ -124,6 +124,7 @@ pub(crate) fn find(rows: &impl ScopedRead, path: &FilePath) -> Result<Option<Hel
 struct Under {
     path: String,
     holder: HolderId,
+    drew_on: ScopeSet,
 }
 
 impl Record for Under {
@@ -131,6 +132,7 @@ impl Record for Under {
         Ok(Self {
             path: row.text("path")?.to_owned(),
             holder: HolderId(row.text("holder")?.to_owned()),
+            drew_on: read_scopes(row.text("read_scopes")?)?,
         })
     }
 }
@@ -146,9 +148,14 @@ fn under(rows: &impl ScopedRead, folder: &FolderPath, most: u64) -> Result<Vec<U
     rows.many(FILES_UNDER, within)
 }
 
-/// Whether any file is in `folder`, which is whether it is there.
-pub(crate) fn has(rows: &impl ScopedRead, folder: &FolderPath) -> Result<bool, Refusal> {
-    Ok(!under(rows, folder, 1)?.is_empty())
+/// What the first file in `folder` drew on, by which the folder is there, or
+/// none where there is no such folder.
+pub(crate) fn there_by(
+    rows: &impl ScopedRead,
+    folder: &FolderPath,
+) -> Result<Option<ScopeSet>, Refusal> {
+    let first = under(rows, folder, 1)?.pop();
+    Ok(first.map(|file| file.drew_on))
 }
 
 /// Whether every folder that a file at `path` is in may be one: none of them
@@ -166,7 +173,7 @@ pub(crate) fn may_hold(rows: &impl ScopedRead, path: &FilePath) -> Result<bool, 
 /// Whether a file may come to be at `path`: nothing is there, and every
 /// folder it would be in may be one.
 pub(crate) fn is_free(rows: &impl ScopedRead, path: &FilePath) -> Result<bool, Refusal> {
-    let taken = find(rows, path)?.is_some() || has(rows, &path.as_folder())?;
+    let taken = find(rows, path)?.is_some() || there_by(rows, &path.as_folder())?.is_some();
     Ok(!taken && may_hold(rows, path)?)
 }
 
@@ -197,6 +204,7 @@ struct InFolder {
     size: u64,
     revision: u64,
     written_at: u64,
+    drew_on: ScopeSet,
 }
 
 impl Record for InFolder {
@@ -206,26 +214,36 @@ impl Record for InFolder {
             size: natural(row, "size")?,
             revision: natural(row, "revision")?,
             written_at: natural(row, "written_at")?,
+            drew_on: read_scopes(row.text("read_scopes")?)?,
         })
     }
 }
 
-struct Folder(String);
+/// A folder that a file is directly in, by that file.
+struct Folder {
+    path: String,
+    drew_on: ScopeSet,
+}
 
 impl Record for Folder {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self(row.text("folder")?.to_owned()))
+        Ok(Self {
+            path: row.text("folder")?.to_owned(),
+            drew_on: read_scopes(row.text("read_scopes")?)?,
+        })
     }
 }
 
 /// Up to `most` of what is directly in `folder`, in the order of the names,
 /// from the one after `after`. An `after` that ends in `/` is a folder's.
+/// Whoever wrote a file named it, so with them is what the files drew on that
+/// each is listed by.
 pub(crate) fn list(
     rows: &impl ScopedRead,
     folder: &FolderPath,
     after: &str,
     most: usize,
-) -> Result<Vec<Entry>, Refusal> {
+) -> Result<(Vec<Entry>, ScopeSet), Refusal> {
     let (within, end) = (folder.as_str(), folder.end());
     let mut after = format!("{within}{after}");
     let files = [
@@ -237,12 +255,13 @@ pub(crate) fn list(
     let mut found = Vec::new();
     for file in files {
         let name = file.path.strip_prefix(within).ok_or(CORRUPT)?;
-        found.push(Entry::File {
+        let entry = Entry::File {
             name: name.to_owned(),
             size: file.size,
             revision: file.revision,
             written_at: file.written_at,
-        });
+        };
+        found.push((entry, file.drew_on));
     }
     for _ in 0..most {
         // Whatever is in a folder that was named is passed over with it.
@@ -250,17 +269,22 @@ pub(crate) fn list(
             after = past(&after);
         }
         let next = [("after", Value::Text(&after)), ("end", Value::Text(&end))];
-        let Some(Folder(next)) = rows.one(NEXT_FOLDER, next)? else {
+        let Some(Folder { path, drew_on }) = rows.one(NEXT_FOLDER, next)? else {
             break;
         };
-        let below = next.strip_prefix(within).ok_or(CORRUPT)?;
+        let below = path.strip_prefix(within).ok_or(CORRUPT)?;
         let name = below.split_inclusive('/').next().ok_or(CORRUPT)?;
         after = format!("{within}{name}");
-        found.push(Entry::Folder(name.to_owned()));
+        found.push((Entry::Folder(name.to_owned()), drew_on));
     }
-    found.sort_by(|one, other| one.name().cmp(other.name()));
+    found.sort_by(|(one, _), (other, _)| one.name().cmp(other.name()));
     found.truncate(most);
-    Ok(found)
+    let mut drew_on = ScopeSet::new();
+    let entries = found.into_iter().map(|(entry, by)| {
+        drew_on.absorb(&by);
+        entry
+    });
+    Ok((entries.collect(), drew_on))
 }
 
 /// Bytes on the disk, with what its person was charged for them, for a
@@ -271,11 +295,13 @@ pub(crate) struct Staged {
     pub(crate) charge: Charge,
 }
 
-/// How a file stands: at 0 of either where there is none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a file stands, and what it drew on: at 0 of either and on nothing
+/// where there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stands {
     pub(crate) revision: u64,
     pub(crate) size: u64,
+    pub(crate) drew_on: ScopeSet,
 }
 
 impl Stands {
@@ -283,12 +309,13 @@ impl Stands {
         Self {
             revision: file.map_or(0, |file| file.revision),
             size: file.map_or(0, |file| file.size),
+            drew_on: file.map_or_else(ScopeSet::new, |file| file.drew_on.clone()),
         }
     }
 }
 
 /// What a write came to, and how the file stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Wrote {
     /// It has what was to be written.
     Written(Stands),
@@ -322,9 +349,8 @@ pub(crate) fn write(
         .is_some_and(|file| file.blob.digest == blob.digest);
     match met(stands.revision, same, seen) {
         Met::Repeats => {
-            let before = there.map(|file| file.drew_on).unwrap_or_default();
-            read_for(rows, path, &before, drew_on)?;
-            return Ok(Wrote::Written(stands));
+            let drew_on = read_for(rows, path, &stands.drew_on, drew_on)?;
+            return Ok(Wrote::Written(Stands { drew_on, ..stands }));
         }
         Met::Changed => return Ok(Wrote::Changed(stands)),
         Met::Writes => {}
@@ -347,8 +373,11 @@ pub(crate) fn write(
     ];
     rows.run(SET_FILE, now)?;
     rows.publish_blob(staged.blob, holder, staged.charge)?;
-    let size = blob.size;
-    Ok(Wrote::Written(Stands { revision, size }))
+    Ok(Wrote::Written(Stands {
+        revision,
+        size: blob.size,
+        drew_on: drew_on.clone(),
+    }))
 }
 
 /// Puts `staged` at `path`, where nothing is yet: what is there is never
@@ -383,29 +412,55 @@ pub(crate) fn add(
     ];
     rows.run(ADD_FILE, row)?;
     rows.publish_blob(staged.blob, holder, staged.charge)?;
-    let size = blob.size;
-    Ok(Wrote::Written(Stands { revision, size }))
+    Ok(Wrote::Written(Stands {
+        revision,
+        size: blob.size,
+        drew_on: drew_on.clone(),
+    }))
 }
 
 /// The file at `path`, which drew on `before`, is written with the bytes it
-/// has by somebody who had read what `drew_on` names.
+/// has by somebody who had read what `drew_on` names. It draws on both from
+/// here on, which is what is answered.
 fn read_for(
     rows: &AthanorTx<'_, '_>,
     path: &FilePath,
     before: &ScopeSet,
     drew_on: &ScopeSet,
-) -> Result<(), StoreError> {
+) -> Result<ScopeSet, StoreError> {
     let mut now = before.clone();
     now.absorb(drew_on);
     if now == *before {
-        return Ok(());
+        return Ok(now);
     }
     let read_scopes = write_scopes(&now)?;
     let set = [
         ("read_scopes", Value::Text(&read_scopes)),
         ("path", Value::Text(path.as_str())),
     ];
-    rows.run(SET_READ_FOR, set).map(drop)
+    rows.run(SET_READ_FOR, set)?;
+    Ok(now)
+}
+
+/// The files something was done to, and what they drew on: whoever is told
+/// how many they are is told that they were there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Touched {
+    pub(crate) files: u64,
+    pub(crate) drew_on: ScopeSet,
+}
+
+impl Touched {
+    fn all(files: &[Under]) -> Self {
+        let mut drew_on = ScopeSet::new();
+        for file in files {
+            drew_on.absorb(&file.drew_on);
+        }
+        Self {
+            files: files.len() as u64,
+            drew_on,
+        }
+    }
 }
 
 fn drop_file(rows: &AthanorTx<'_, '_>, path: &str, holder: HolderId) -> Result<(), StoreError> {
@@ -414,34 +469,38 @@ fn drop_file(rows: &AthanorTx<'_, '_>, path: &str, holder: HolderId) -> Result<(
 }
 
 /// Deletes the file at `path`, if it is the one whoever deletes it has
-/// `seen`, and says whether there was one.
+/// `seen`, or none where there is none.
 pub(crate) fn delete(
     rows: &AthanorTx<'_, '_>,
     path: &FilePath,
     seen: Option<u64>,
-) -> Result<bool, Refusal> {
+) -> Result<Touched, Refusal> {
     let Some(file) = find(rows, path)? else {
-        return Ok(false);
+        return Ok(Touched::default());
     };
     if seen.is_some_and(|seen| seen != file.revision) {
         return Err(CHANGED);
     }
     drop_file(rows, path.as_str(), HolderId(file.holder))?;
-    Ok(true)
+    Ok(Touched {
+        files: 1,
+        drew_on: file.drew_on,
+    })
 }
 
-/// Deletes some of what is in `folder`, and says how much, and whether more
-/// is left: the rest is for a transaction of its own.
+/// Deletes some of what is in `folder`, and says whether more is left: the
+/// rest is for a transaction of its own.
 pub(crate) fn delete_in(
     rows: &AthanorTx<'_, '_>,
     folder: &FolderPath,
-) -> Result<(u64, bool), Refusal> {
+) -> Result<(Touched, bool), Refusal> {
     let files = under(rows, folder, DELETED_AT_ONCE)?;
-    let gone = files.len() as u64;
+    let gone = Touched::all(&files);
     for file in files {
         drop_file(rows, &file.path, file.holder)?;
     }
-    Ok((gone, gone == DELETED_AT_ONCE))
+    let more = gone.files == DELETED_AT_ONCE;
+    Ok((gone, more))
 }
 
 /// Moves a file to where nothing is yet. It stays the same file, at its
@@ -450,8 +509,8 @@ pub(crate) fn move_file(
     rows: &AthanorTx<'_, '_>,
     path: &FilePath,
     to: &FilePath,
-) -> Result<(), Refusal> {
-    find(rows, path)?.ok_or(NO_FILE)?;
+) -> Result<Touched, Refusal> {
+    let file = find(rows, path)?.ok_or(NO_FILE)?;
     if !is_free(rows, to)? {
         return Err(TAKEN);
     }
@@ -461,16 +520,18 @@ pub(crate) fn move_file(
         ("path", Value::Text(path.as_str())),
     ];
     rows.run(MOVE_FILE, moved)?;
-    Ok(())
+    Ok(Touched {
+        files: 1,
+        drew_on: file.drew_on,
+    })
 }
 
-/// Moves a folder with everything in it to where nothing is yet, whole, and
-/// says how many files that is.
+/// Moves a folder with everything in it to where nothing is yet, whole.
 pub(crate) fn move_folder(
     rows: &AthanorTx<'_, '_>,
     folder: &FolderPath,
     to: &FolderPath,
-) -> Result<u64, Refusal> {
+) -> Result<Touched, Refusal> {
     let files = under(rows, folder, MOVED_AT_ONCE + 1)?;
     if files.is_empty() {
         return Err(NO_FILE);
@@ -497,7 +558,8 @@ pub(crate) fn move_folder(
         ("from", Value::Text(folder.as_str())),
         ("end", Value::Text(&end)),
     ];
-    Ok(rows.run(MOVE_FOLDER, moved)?.0)
+    rows.run(MOVE_FOLDER, moved)?;
+    Ok(Touched::all(&files))
 }
 
 /// Fails for a file of more bytes than one has.

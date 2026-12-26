@@ -13,9 +13,10 @@ use prima::{AthanorId, Class, Reason, Refusal, ScopeSet};
 use sanctum::Sanctum;
 
 use super::tree::{self, Held, Wrote};
-use super::{KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
+use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
 use crate::host::storage::{By, Found, Tree};
+use crate::rows;
 
 /// How many names one listing has. A run that lists a folder is told all of
 /// it or that it is too much.
@@ -53,6 +54,24 @@ impl Kept {
         done.await
     }
 
+    /// The same of an act that tells its run something of files: the run has
+    /// read what they drew on by the commit that says so, before it is told.
+    async fn tells<T: Send + 'static>(
+        &self,
+        by: &By,
+        lane: Lane,
+        act: impl FnOnce(&AthanorTx<'_, '_>) -> Result<(T, ScopeSet), Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
+        let run = by.run();
+        self.acts(by, lane, move |files| {
+            let (told, drew_on) = act(files)?;
+            let run = rows::run(files, run)?.ok_or(CORRUPT)?;
+            rows::reads(files, &run, &drew_on)?;
+            Ok(told)
+        })
+        .await
+    }
+
     async fn finds(&self, by: &By, path: &FilePath) -> Result<(AthanorId, Option<Held>), Refusal> {
         let path = path.clone();
         self.acts(by, Lane::Normal, move |rows| {
@@ -88,7 +107,13 @@ impl Tree for Kept {
         Box::pin(async move {
             let path = file(path)?;
             for _ in 0..TRIES {
-                let (_, Some(held)) = self.finds(by, &path).await? else {
+                let at = path.clone();
+                let found = self.tells(by, Lane::Normal, move |rows| {
+                    let held = tree::find(rows, &at)?;
+                    let drew_on = held.as_ref().map(|file| file.drew_on.clone());
+                    Ok((held, drew_on.unwrap_or_default()))
+                });
+                let Some(held) = found.await? else {
                     return Ok(Found::Nothing);
                 };
                 if held.size > most {
@@ -159,7 +184,7 @@ impl Tree for Kept {
     ) -> BoxFuture<'a, Result<Vec<String>, Refusal>> {
         Box::pin(async move {
             let folder = FolderPath::parse(folder).ok_or(PATH_INVALID)?;
-            let listed = self.acts(by, Lane::Normal, move |rows| {
+            let listed = self.tells(by, Lane::Normal, move |rows| {
                 tree::list(rows, &folder, "", LISTED + 1)
             });
             let listed = listed.await?;
@@ -175,8 +200,9 @@ impl Tree for Kept {
         Box::pin(async move {
             let path = file(path)?;
             // It gives back what the disk has too little of.
-            self.acts(by, Lane::Control, move |rows| {
-                tree::delete(rows, &path, None)
+            self.tells(by, Lane::Control, move |rows| {
+                let gone = tree::delete(rows, &path, None)?;
+                Ok((gone.files > 0, gone.drew_on))
             })
             .await
         })
@@ -185,9 +211,12 @@ impl Tree for Kept {
     fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
         Box::pin(async move {
             let path = Path::parse(path).ok_or(PATH_INVALID)?;
-            self.acts(by, Lane::Normal, move |rows| match &path {
-                Path::File(path) => Ok(tree::find(rows, path)?.is_some()),
-                Path::Folder(folder) => tree::has(rows, folder),
+            self.tells(by, Lane::Normal, move |rows| {
+                let there = match &path {
+                    Path::File(path) => tree::find(rows, path)?.map(|file| file.drew_on),
+                    Path::Folder(folder) => tree::there_by(rows, folder)?,
+                };
+                Ok((there.is_some(), there.unwrap_or_default()))
             })
             .await
         })

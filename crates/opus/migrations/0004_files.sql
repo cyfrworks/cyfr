@@ -34,7 +34,8 @@ CREATE INDEX opus_files_in_a_folder ON opus_files (athanor_id, folder, path);
 
 -- One file of an offer, in the thread both of its people sit in. `digest` is
 -- of the copy made as it was offered, and `snapshot` is that copy, which
--- `holder` holds until the offer ends.
+-- `holder` holds until the offer ends. `read_scopes` is the file's as it was
+-- offered, and is told to its sender alone.
 CREATE TABLE opus_file_offers (
     shared_thread_id TEXT    NOT NULL,
     offer_id         TEXT    NOT NULL,
@@ -44,6 +45,7 @@ CREATE TABLE opus_file_offers (
     name             TEXT    NOT NULL,
     size             INTEGER NOT NULL,
     digest           TEXT    NOT NULL,
+    read_scopes      TEXT    NOT NULL,
     snapshot         TEXT,
     holder           TEXT,
     state            TEXT    NOT NULL CHECK (state IN ('offered', 'accepted', 'declined', 'withdrawn', 'ended')),

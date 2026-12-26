@@ -27,10 +27,13 @@ use sanctum::{
 
 use super::sweep::{self, Kind};
 use super::tree::{self, NO_FILE, Staged};
-use super::{CORRUPT, Files, OFFER_CHANGED, PATH_INVALID, Transfers, id, natural, own, stored};
+use super::{
+    CORRUPT, Files, OFFER_CHANGED, PATH_INVALID, Transfers, has_read, id, natural, own, stored,
+};
 use crate::core::files::{FilePath, OfferState};
 use crate::locus::random;
 use crate::ops::{FileDecline, FileOffer, FileOffers, FileWithdraw};
+use crate::rows::{read_scopes, write_scopes};
 use crate::tables::{
     ADD_OFFER, CURSORS, END_OFFER, GIVEN_UP, OFFER, OFFERED_UNDER, OFFERS, OPEN_OFFERS, OpusTables,
 };
@@ -77,6 +80,18 @@ pub(crate) struct Offered {
     pub(crate) name: String,
     pub(crate) size: u64,
     pub(crate) digest: Digest,
+    /// What the file drew on as it was offered. Its recipient finds nothing
+    /// here: it names threads that they may not know of.
+    pub(crate) drew_on: ScopeSet,
+}
+
+/// Everything that `files` drew on.
+fn drawn<'f>(files: impl IntoIterator<Item = &'f Offered>) -> ScopeSet {
+    let mut drew_on = ScopeSet::new();
+    for file in files {
+        drew_on.absorb(&file.drew_on);
+    }
+    drew_on
 }
 
 /// An offer, as its rows have it.
@@ -102,6 +117,7 @@ impl Record for Offer {
                 name: row.text("name")?.to_owned(),
                 size: natural(row, "size")?,
                 digest: id(row, "digest", Digest::parse)?,
+                drew_on: read_scopes(row.text("read_scopes")?)?,
             }],
             state: OfferState::from_name(row.text("state")?).ok_or(CORRUPT)?,
             offered_at: natural(row, "offered_at")?,
@@ -233,18 +249,17 @@ fn shown(to: PersonId, files: &[Offered]) -> Vec<Fact> {
 }
 
 /// Whether what a turn offers may be said to everyone who sits in the
-/// thread, decided in the transaction that offers it. It draws on its
-/// person's athanor, whose files these are, and on what these files do. Where that is wider than who
-/// sits there, it is offered to nobody yet, and this is the card its person
-/// is asked on.
+/// thread, decided in the transaction that offers it. `drew_on` is its
+/// person's `own` athanor, whose files these are, and what these files drew
+/// on. Where that is wider than who sits there, it is offered to nobody yet,
+/// and this is the card its person is asked on.
 fn cleared<'x>(
     (sanctum, tx): (&Sanctum, &WriteTx<'x>),
     rows: &SharedTx<'_, 'x>,
     (call, execution): (&Admitted<FileOffer>, Execution),
-    (own, mut drew_on): (ScopeId, ScopeSet),
+    (own, drew_on): (ScopeId, ScopeSet),
     files: &[Offered],
 ) -> Result<Option<CardId>, Refusal> {
-    drew_on.insert(own);
     let args = call.args();
     let (Execution::Run { attempt: fence, .. } | Execution::Turn { fence, .. }) = execution;
     let said = Said {
@@ -346,7 +361,6 @@ impl Files<'_> {
         let (call, sanctum) = (Arc::new(call), self.opus.sanctum.clone());
         let thread = call.args().thread;
         let mut copies = Vec::with_capacity(paths.len());
-        let mut drew_on = ScopeSet::new();
         for path in &paths {
             let (at, sanctum, named) = (call.clone(), sanctum.clone(), path.clone());
             let read = self.read_as(move |tx| {
@@ -356,7 +370,6 @@ impl Files<'_> {
             });
             let (held, bytes) = read.await?;
             let blob = held.blob;
-            drew_on.absorb(&held.drew_on);
             let ScopeId::Athanor(sender) = blob.scope else {
                 return Err(CORRUPT.into());
             };
@@ -369,6 +382,7 @@ impl Files<'_> {
                 name: path.name().to_owned(),
                 size: blob.size,
                 digest: blob.digest,
+                drew_on: held.drew_on,
             };
             copies.push((file, Staged { blob: copy, charge }));
         }
@@ -378,6 +392,10 @@ impl Files<'_> {
             reaches(&sanctum, tx, &seat, args.to)?;
             let (theirs, rows) = (tx.athanor(&call.enter(tx)?), tx.shared(&seat));
             let (files, copies): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
+            // What comes of it is between the two, wherever it is asked.
+            let mut drew_on = drawn(&files);
+            drew_on.insert(theirs.scope());
+            has_read(&call, &drew_on);
             if let Some(execution) = call.execution() {
                 let (by, on) = ((&*call, execution), (theirs.scope(), drew_on));
                 let asked = cleared((&sanctum, tx), &rows, by, on, &files)?;
@@ -395,6 +413,7 @@ impl Files<'_> {
             let key = call.key().map(|key| key.key().to_owned());
             for (n, (file, copy)) in (1..).zip(files.iter().zip(copies)) {
                 let digest = file.digest.to_string();
+                let read_scopes = write_scopes(&file.drew_on)?;
                 let row = [
                     ("offer_id", Value::Text(&offer)),
                     ("n", stored(n)),
@@ -403,6 +422,7 @@ impl Files<'_> {
                     ("name", Value::Text(&file.name)),
                     ("size", stored(file.size)),
                     ("digest", Value::Text(&digest)),
+                    ("read_scopes", Value::Text(&read_scopes)),
                     ("snapshot", Value::Text(&digest)),
                     ("holder", Value::Text(&holder.0)),
                     ("state", Value::Text(OfferState::Offered.name())),
@@ -435,7 +455,9 @@ impl Files<'_> {
     }
 
     /// Up to `most` of the offers to and by whoever asks in one thread, the
-    /// last one made first, each as it stands now.
+    /// last one made first, each as it stands now. The rows are the thread's
+    /// and what is in them is not: nobody else who sits there is told of an
+    /// offer, so it is read from the caller's own athanor.
     pub(crate) async fn offers(
         &self,
         call: Admitted<FileOffers>,
@@ -456,6 +478,9 @@ impl Files<'_> {
             for offer in &mut offers {
                 offer.state = offer.stands(tx.now().0, &there);
             }
+            let mut drew_on = drawn(offers.iter().flat_map(|offer| &offer.files));
+            drew_on.insert(tx.athanor(&call.enter(tx)?).scope());
+            has_read(&call, &drew_on);
             Ok(offers)
         });
         listed.await
@@ -479,7 +504,8 @@ impl Files<'_> {
     }
 
     /// Ends an open offer as `state`, for the one of its two people who may
-    /// end it so. Asked again it is as it was.
+    /// end it so. Asked again it is as it was. That there was one is between
+    /// the two, as what is told of it is.
     async fn end<O: prima::Operation>(
         &self,
         call: Admitted<O>,
@@ -503,6 +529,7 @@ impl Files<'_> {
             if stands.goes(state).ok_or_else(|| over(stands))? {
                 ends(tx, &rows, id, state)?;
             }
+            call.drew_on(tx.athanor(&call.enter(tx)?).scope());
             Ok(())
         });
         ended.await

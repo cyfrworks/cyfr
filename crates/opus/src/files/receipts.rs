@@ -174,7 +174,7 @@ fn claim(
         None => {
             let empty = |place| {
                 let folder = landing(&receipt.folder, offer, place).ok_or(PATH_TOO_LONG)?;
-                Ok::<_, Refusal>(!tree::has(rows, &folder)?)
+                Ok::<_, Refusal>(tree::there_by(rows, &folder)?.is_none())
             };
             first(1, empty)?.ok_or(NO_PLACE)?
         }

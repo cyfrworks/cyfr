@@ -7,6 +7,7 @@ use prima::{Reason, Refusal, ScopeId, ScopeSet, SharedThreadId, b64};
 
 use super::children::guest;
 use super::*;
+use crate::support::Served;
 
 const KEEPER: &str = "r:local.keeper";
 
@@ -333,4 +334,52 @@ async fn the_home_s_own_files_are_reached_by_no_run_that_ended() {
     let read = read.ok();
     let content = read.get("content").and_then(|it| it.as_text());
     assert_eq!(content, Some(b64::encode(b"kept").as_str()));
+}
+
+/// What is told of a file in the home's own tree is read of it: that it is
+/// there, what it is called and how large it is, as much as what it says.
+#[tokio::test]
+async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 15], &ALL).await;
+    let own = ScopeId::Athanor(home.athanor);
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let (run, started, mut writer) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    home.servers.then(Served::Returns("{}", vec![studio]));
+    let uses = json!({ "arguments": {}, "server": "notes", "tool": "add" });
+    let uses = json!({ "action": "call", "args": uses, "name": "toolserver" }).to_string();
+    writer.call(Callback::ToolCall, &uses).await.ok();
+    let home = home.on_its_own_files();
+    let mut writer = Runner::of(&home.opus, &started, "run_one");
+    let its = home.run(run).await.unwrap().read_scopes;
+    assert_eq!(its, ScopeSet::from_iter([own, studio]));
+    for (ask_no, path, contents) in [
+        (1, "data/notes/of.md", &b"it says"[..]),
+        (2, "data/one.txt", &[0; 64]),
+        (3, "data/one.txt", &[1; 64]),
+        (4, "data/one.txt", &[2; 64]),
+    ] {
+        let adds = brings(ask_no, "append", path, contents);
+        writer.call(Callback::Storage, &adds).await.ok();
+    }
+    for (action, path) in [
+        ("list", "data/notes/"),
+        ("exists", "data/notes/of.md"),
+        ("exists", "data/notes/"),
+        ("read", "data/one.txt"),
+        ("delete", "data/notes/of.md"),
+    ] {
+        let (run, _, mut reader) = attached(&home, &mut worker, KEEPER, "api#go").await;
+        let read = async || home.run(run).await.unwrap().read_scopes;
+        let none = act(1, "exists", "data/notes/none.md");
+        reader.call(Callback::Storage, &none).await.ok();
+        assert_eq!(read().await, ScopeSet::from_iter([own]));
+        let answer = reader.call(Callback::Storage, &act(2, action, path)).await;
+        if action == "read" {
+            assert_eq!(guest(answer), "response_too_large");
+        } else {
+            answer.ok();
+        }
+        let expected = ScopeSet::from_iter([own, studio]);
+        assert_eq!(read().await, expected, "{action} {path}");
+    }
 }
