@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::task::BoxFuture;
-use prima::{AthanorId, Class, Reason, Refusal, Seq};
+use prima::{AthanorId, Class, EntryId, Reason, Refusal, Seq, StandingId};
 use tokio::sync::watch;
 use tokio::time::{Duration, timeout};
 
@@ -16,14 +16,71 @@ use crate::deck::{self, Surface};
 use crate::ops::system::Card;
 use crate::ops::{
     SystemAnswers, SystemAnswersAnswer, SystemBroaden, SystemBroadenAnswer, SystemCards,
-    SystemForget, SystemForgetAnswer, SystemHandlers, SystemSettle, SystemSettleAnswer,
+    SystemForget, SystemForgetAnswer, SystemHandlers, SystemReenable, SystemReenableAnswer,
+    SystemSettle, SystemSettleAnswer,
 };
-use crate::rows::{CardEvent, CardState};
+use crate::rows::{CardEvent, CardState, EntryState, StandingState};
 use crate::source::Items;
+use crate::tables::{Rows, RowsMut};
+use crate::vault::VAULT;
 use crate::{Admitted, Core, Event, Grant, Repeat, Sanctum, Source, ops};
 
 /// Those of them this home does not answer.
 pub(super) const AWAITED: &[&str] = &[];
+
+/// Nothing of the caller's by that id is suspended: there is no such thing,
+/// it is another's, or it is in use or ended. Each is refused alike.
+const NOT_SUSPENDED: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("nothing_suspended"),
+    "There is nothing suspended here by that name.",
+);
+
+/// One thing of a person's that can be suspended, as `system.reenable`
+/// names it.
+#[derive(Clone, Copy)]
+enum Suspended {
+    Standing(StandingId),
+    Entry(EntryId),
+}
+
+impl Suspended {
+    fn read(item: &str) -> Result<Self, Refusal> {
+        let standing = StandingId::parse(item).map(Self::Standing);
+        let entry = || EntryId::parse(item).map(Self::Entry);
+        standing.or_else(|_| entry()).map_err(|_| NOT_SUSPENDED)
+    }
+}
+
+/// Has the credential `id` of `athanor`'s vault be in use again. One that
+/// has no secret, because the restore met it before its account was
+/// authorized, has nothing to give back: it is authorized anew.
+fn give_back(rows: &RowsMut<'_, '_>, athanor: AthanorId, id: EntryId) -> Result<(), Refusal> {
+    let held = rows.entry(id)?.filter(|row| row.athanor == athanor);
+    let mut row = held.ok_or(NOT_SUSPENDED)?;
+    let sealed = rows.envelope(row.id, row.revision)?.is_some();
+    if row.state != EntryState::Suspended || !sealed {
+        return Err(NOT_SUSPENDED);
+    }
+    row.state = EntryState::Live;
+    rows.set_entry(&row)?;
+    rows.signal(VAULT);
+    Ok(())
+}
+
+/// Whether `item` of `athanor`'s is in use: what giving it back left.
+fn in_use(rows: &Rows<'_, '_>, athanor: AthanorId, item: Suspended) -> Result<bool, Refusal> {
+    Ok(match item {
+        Suspended::Standing(id) => {
+            let held = rows.standing(id)?.filter(|row| row.athanor == athanor);
+            held.is_some_and(|row| row.state == StandingState::Active)
+        }
+        Suspended::Entry(id) => {
+            let held = rows.entry(id)?.filter(|row| row.athanor == athanor);
+            held.is_some_and(|row| row.live())
+        }
+    })
+}
 
 /// The cards of one person, as one surface reads them: those that wait,
 /// and every change to any after, each in its order.
@@ -236,6 +293,58 @@ impl SystemHandlers for Sanctum {
                     Ok(SystemBroadenAnswer::Broadened { answer })
                 }
                 _ => Err(Repeat::<SystemBroaden>::unanswerable()),
+            }
+        }))
+    }
+
+    fn reenable(
+        &self,
+        call: Admitted<SystemReenable>,
+    ) -> BoxFuture<'_, Result<SystemReenableAnswer, Refusal>> {
+        let (core, standings) = (self.core.clone(), self.standings());
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            let grant = call.enter(tx)?;
+            let item = call.args().item.clone();
+            // The signature is used up in the commit that gives the thing
+            // back: a refusal below leaves both as they were.
+            let signed = call.consume_confirmation(tx)?;
+            match Suspended::read(&item)? {
+                Suspended::Standing(id) => {
+                    let rows = core.rows(tx);
+                    let theirs = rows
+                        .standing(id)?
+                        .filter(|row| row.athanor == grant.athanor());
+                    let suspended = |row: &_| matches!(row, StandingState::Suspended(_));
+                    theirs
+                        .filter(|row| suspended(&row.state))
+                        .ok_or(NOT_SUSPENDED)?;
+                    standings.reenable(tx, &grant, id, Some(signed))?;
+                }
+                Suspended::Entry(id) => {
+                    drop(signed);
+                    give_back(&core.rows_mut(tx), grant.athanor(), id)?;
+                }
+            }
+            Ok(SystemReenableAnswer::Reenabled { item })
+        }))
+    }
+
+    fn reenable_repeat(
+        &self,
+        call: Repeat<SystemReenable>,
+    ) -> BoxFuture<'_, Result<SystemReenableAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            let scope = call.read(tx).map(|rows| arca::ScopedRead::scope(&rows))?;
+            let item = call.args().item.clone();
+            let named = Suspended::read(&item);
+            match (scope, named) {
+                (prima::ScopeId::Athanor(athanor), Ok(named))
+                    if in_use(&core.rows(tx), athanor, named)? =>
+                {
+                    Ok(SystemReenableAnswer::Reenabled { item })
+                }
+                _ => Err(Repeat::<SystemReenable>::unanswerable()),
             }
         }))
     }

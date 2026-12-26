@@ -50,6 +50,25 @@ pub(super) mod system {
             });
         table
             .keyed::<
+                ::sanctum::ops::SystemReenable,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.reenable(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.reenable_repeat(call).await })
+                    }
+                },
+            );
+        table
+            .keyed::<
                 ::sanctum::ops::SystemSettle,
             >(
                 {
@@ -83,6 +102,7 @@ pub(super) mod system {
         held.operation::<::sanctum::ops::SystemAnswers>().await;
         held.operation::<::sanctum::ops::SystemBroaden>().await;
         held.operation::<::sanctum::ops::SystemForget>().await;
+        held.operation::<::sanctum::ops::SystemReenable>().await;
         held.operation::<::sanctum::ops::SystemSettle>().await;
         held.stream::<::sanctum::ops::SystemCards>().await;
     }

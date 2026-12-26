@@ -162,7 +162,6 @@ fn the_catalog_signs_for_what_the_table_names_and_nothing_else() {
     let expected = [
         "program.create",
         "program.update",
-        "system.reenable",
         "toolserver.create",
         "toolserver.update",
         "webhook.create",

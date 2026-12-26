@@ -491,18 +491,18 @@ async fn every_standing_of_a_person_is_suspended_with_their_place() {
         assert_eq!(home.carried().await, []);
         assert!(home.redeems(&code).await.is_err());
 
-        // What ended with its person's place is not asked back by itself,
-        // and what a restore suspended is signed for.
+        // What a restore suspended is signed for. What was suspended with
+        // its person's place is theirs to give back, and acts for nobody
+        // until they do.
         let not_so = Err((Class::Conflict, "standing_not_given_back".to_owned()));
         if restored {
             let signed_for = (Class::Forbidden, "standing_needs_confirmation".to_owned());
             assert_eq!(home.gives_back(person, key).await, Err(signed_for));
             assert_eq!(home.gives_back_signed(&me, key).await, Ok(()));
-            assert!(home.by_key(&token).await.is_ok());
         } else {
-            assert_eq!(home.gives_back(person, key).await, not_so);
-            assert_eq!(home.gives_back_signed(&me, key).await, not_so);
+            assert_eq!(home.gives_back(person, key).await, Ok(()));
         }
+        assert!(home.by_key(&token).await.is_ok());
         // Nor does a chat that never sent its code act by being given back.
         assert!(home.gives_back(person, waiting).await.is_err());
         assert_eq!(home.gives_back_signed(&me, waiting).await, not_so);

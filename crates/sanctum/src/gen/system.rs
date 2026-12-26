@@ -197,6 +197,66 @@ pub mod system {
             None
         }
     }
+    /// Have something of yours that was suspended be in use again.
+    pub struct SystemReenable;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SystemReenableArgs {
+        pub item: String,
+    }
+    ::prima::object_only!(SystemReenableArgs);
+    impl ::std::fmt::Debug for SystemReenableArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SystemReenableArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SystemReenableArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("item", &self.item, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SystemReenableAnswer {
+        #[serde(rename = "reenabled")]
+        Reenabled { item: String },
+    }
+    ::prima::object_only!(SystemReenableAnswer);
+    impl ::std::fmt::Debug for SystemReenableAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SystemReenableAnswer")
+        }
+    }
+    impl ::prima::Operation for SystemReenable {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("system.reenable");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: true,
+            requestable: false,
+            fresh: Some(::prima::op::Fresh::RestoreReenable),
+            replay: ::prima::op::Replay::Keyed,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            cli: false,
+            mcp: false,
+            resource: None,
+            labels: &[("item", "What")],
+            title: "Use this again",
+            sentence: Some("It is in use again, as it was before it was suspended."),
+        };
+        type Args = SystemReenableArgs;
+        type Answer = SystemReenableAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    impl ::prima::op::Keyed for SystemReenable {}
     /// Answer a card.
     pub struct SystemSettle;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -650,6 +710,22 @@ pub mod system {
             &self,
             call: ::sanctum::Admitted<SystemForget>,
         ) -> ::prima::task::BoxFuture<'_, Result<SystemForgetAnswer, ::prima::Refusal>>;
+        /// Have something of yours that was suspended be in use again.
+        fn reenable(
+            &self,
+            call: ::sanctum::Admitted<SystemReenable>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<SystemReenableAnswer, ::prima::Refusal>,
+        >;
+        /// What `reenable` answered the same call before, from the caller's own rows.
+        fn reenable_repeat(
+            &self,
+            call: ::sanctum::Repeat<SystemReenable>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<SystemReenableAnswer, ::prima::Refusal>,
+        >;
         /// Answer a card.
         fn settle(
             &self,
@@ -676,6 +752,7 @@ pub mod system {
             .with::<SystemAnswers>()
             .with::<SystemBroaden>()
             .with::<SystemForget>()
+            .with::<SystemReenable>()
             .with::<SystemSettle>()
             .with_stream::<SystemCards>()
     }
@@ -683,6 +760,7 @@ pub mod system {
 pub use system::{
     SystemAnswers, SystemAnswersAnswer, SystemAnswersArgs, SystemBroaden,
     SystemBroadenAnswer, SystemBroadenArgs, SystemCards, SystemCardsSubject,
-    SystemForget, SystemForgetAnswer, SystemForgetArgs, SystemHandlers, SystemSettle,
-    SystemSettleAnswer, SystemSettleArgs,
+    SystemForget, SystemForgetAnswer, SystemForgetArgs, SystemHandlers, SystemReenable,
+    SystemReenableAnswer, SystemReenableArgs, SystemSettle, SystemSettleAnswer,
+    SystemSettleArgs,
 };

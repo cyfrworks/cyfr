@@ -148,6 +148,41 @@ operations:
       sentence: Any reagent that asks for this is then allowed, without asking you.
       labels: { answer: Answer }
 
+  # What a restore suspended acts again only by its person's signature, one
+  # thing at a time: something that acts for them, or a credential of
+  # theirs. What was suspended when they left the home is given back so too.
+  system.reenable:
+    summary: Have something of yours that was suspended be in use again.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: restore_reenable
+    kernel_only: true
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [item]
+      properties:
+        item: { $ref: "#/$defs/Suspended" }
+    answers:
+      reenabled:
+        type: object
+        additionalProperties: false
+        required: [item]
+        properties:
+          item: { $ref: "#/$defs/Suspended" }
+    words:
+      title: Use this again
+      sentence: It is in use again, as it was before it was suspended.
+      labels: { item: What }
+
 streams:
   system.cards:
     summary: The cards that wait for you, and what became of them.
@@ -226,6 +261,10 @@ $defs:
       # say anything.
       untrusted: { type: boolean }
   AnswerId: { type: string, minLength: 1, maxLength: 64 }
+  # One thing of the person's that is suspended, by its id: something that
+  # acts for them (an API key, a chat, a schedule, a webhook or a feed), or
+  # a credential of their vault.
+  Suspended: { type: string, minLength: 40, maxLength: 40 }
   Answer:
     type: object
     additionalProperties: false

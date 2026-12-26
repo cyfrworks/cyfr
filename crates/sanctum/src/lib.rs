@@ -353,6 +353,11 @@ impl Sanctum {
         self.consumes(purge::Purge {
             core: self.core.clone(),
         });
+        let core = self.core.clone();
+        let sweeps = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(purge::sweeps(core.clone(), token))
+        };
+        self.tasks.run("sanctum.retention", Box::new(sweeps));
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

@@ -97,6 +97,7 @@ mod tests {
                 "system.answers",
                 "system.broaden",
                 "system.forget",
+                "system.reenable",
                 "system.settle",
                 "vault.intake",
                 "vault.list",

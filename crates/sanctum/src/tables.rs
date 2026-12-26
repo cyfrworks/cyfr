@@ -104,6 +104,7 @@ arca::statements! { SanctumTables;
     THREAD_MADE_UNDER = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under FROM sanctum_shared_threads WHERE creator = :creator AND made_under = :made_under";
     THREADS_MADE = query "SELECT count(*) AS count FROM sanctum_shared_threads WHERE creator = :creator AND kind = 'group' AND state <> 'purging'";
     ADD_THREAD = insert sanctum_shared_threads (shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under);
+    THREADS_CLOSED_BEFORE = query "SELECT shared_thread_id, kind, title, pair_of, creator, state, audience_rev, security_rev, closed_at, made_under FROM sanctum_shared_threads WHERE state = 'closed' AND closed_at <= :before ORDER BY shared_thread_id LIMIT 100";
     SET_THREAD = update sanctum_shared_threads set "title = :title, state = :state, audience_rev = :audience_rev, security_rev = :security_rev, closed_at = :closed_at" where "shared_thread_id = :shared_thread_id";
 
     PURGE_SEATS = delete sanctum_seats where "shared_thread_id = :shared_thread_id";
@@ -1520,6 +1521,12 @@ impl Rows<'_, '_> {
     }
 
     /// Every seat `person` has.
+    /// The threads that closed at `before` or earlier, a hundred at most.
+    pub(crate) fn threads_closed_before(&self, before: u64) -> Kept<Vec<SharedThreadRow>> {
+        let binds = Binds(vec![("before", number(before))]);
+        self.many(THREADS_CLOSED_BEFORE, binds)
+    }
+
     pub(crate) fn seats_of(&self, person: PersonId) -> Kept<Vec<SeatRow>> {
         self.many(SEATS_OF, Binds(vec![("person_id", text(person))]))
     }

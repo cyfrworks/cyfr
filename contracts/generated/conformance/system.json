@@ -276,6 +276,93 @@
         }
       ]
     },
+    "system.reenable": {
+      "answers": {
+        "reenabled": {
+          "least": {
+            "reenabled": {
+              "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "most": {
+            "reenabled": {
+              "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "item left out"
+        },
+        {
+          "args": {
+            "item": null
+          },
+          "expect": "refused",
+          "why": "item null"
+        },
+        {
+          "args": {
+            "item": ""
+          },
+          "expect": "refused",
+          "why": "item empty"
+        },
+        {
+          "args": {
+            "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "item one character past its most"
+        },
+        {
+          "args": {
+            "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "item at its most"
+        },
+        {
+          "args": {
+            "item": 1
+          },
+          "expect": "refused",
+          "why": "item a number"
+        }
+      ]
+    },
     "system.settle": {
       "answers": {
         "settled": {

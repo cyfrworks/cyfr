@@ -1022,6 +1022,13 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
     sanctum.core.store.deliver(&consumer).await
 }
 
+/// Looks once for the shared threads that were kept long enough, and says
+/// how many it began to erase.
+pub async fn sweep(sanctum: &Sanctum) -> usize {
+    let swept = crate::purge::sweep(&sanctum.core).await;
+    swept.expect("the threads are looked for")
+}
+
 /// What a test's Sanctum is given. Each part does nothing until the test
 /// puts its own in its place.
 pub struct Parts {

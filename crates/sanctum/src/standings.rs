@@ -150,9 +150,10 @@ impl Standings {
 
     /// Its person gives it back. One that a restore suspended is given back
     /// only with `signed`: the signature the call that asks for it used up
-    /// in this transaction. One that waits for its chat acts once that sends
-    /// its code, and one that ended with its person's place in the home comes
-    /// back with that: neither is given back here.
+    /// in this transaction. One that was suspended with its person's place
+    /// in the home is theirs to give back once the home lets them in again:
+    /// nothing acts for them again by itself. One that waits for its chat
+    /// acts once that sends its code, and is not given back here.
     pub fn reenable<'x>(
         &self,
         tx: &WriteTx<'x>,
@@ -308,11 +309,6 @@ impl By {
     /// Whether a standing of `person`'s that is suspended for `reason` is
     /// this one's to give back.
     fn gives_back(self, person: PersonId, reason: &str) -> Result<(), Refusal> {
-        // What ended with its person's place in the home is not theirs to
-        // ask for by itself.
-        if [PERSON_DENIED, ATHANOR_ARCHIVED].contains(&reason) {
-            return Err(NOT_THEIRS_TO_GIVE);
-        }
         let by = authority::tables().reenabled_by(reason);
         let signed_for = by.and_then(Fresh::of) == Some(Fresh::RestoreReenable);
         match self {
@@ -650,11 +646,13 @@ mod tests {
             (RESTORE, By::Signed(me), acts()),
             (RESTORE, By::Signed(other), Err(NOT_ITS_PERSON)),
             (RESTORE, By::Chat, Err(NOT_THEIRS_TO_GIVE)),
-            (PERSON_DENIED, By::Person, Err(NOT_THEIRS_TO_GIVE)),
-            (PERSON_DENIED, By::Signed(me), Err(NOT_THEIRS_TO_GIVE)),
+            (PERSON_DENIED, By::Person, acts()),
+            (PERSON_DENIED, By::Signed(me), acts()),
+            (PERSON_DENIED, By::Signed(other), Err(NOT_ITS_PERSON)),
             (PERSON_DENIED, By::Chat, Err(NOT_THEIRS_TO_GIVE)),
-            (ATHANOR_ARCHIVED, By::Person, Err(NOT_THEIRS_TO_GIVE)),
-            (ATHANOR_ARCHIVED, By::Signed(me), Err(NOT_THEIRS_TO_GIVE)),
+            (ATHANOR_ARCHIVED, By::Person, acts()),
+            (ATHANOR_ARCHIVED, By::Signed(me), acts()),
+            (ATHANOR_ARCHIVED, By::Signed(other), Err(NOT_ITS_PERSON)),
             (ATHANOR_ARCHIVED, By::Chat, Err(NOT_THEIRS_TO_GIVE)),
             ("anything", By::Person, Err(NOT_THEIRS_TO_GIVE)),
         ] {

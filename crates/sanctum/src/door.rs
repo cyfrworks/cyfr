@@ -19,9 +19,10 @@ use prima::{Class, Operation, PersonId, Reason, Refusal, Revision};
 use crate::events::{ATHANOR_PURGING, StandingChange, StandingChanged, standing_changed};
 use crate::gate::NOWHERE;
 use crate::people::{Drawn, draw};
-use crate::rows::{AthanorRow, AthanorState, Door, DoorRow, PersonRow};
+use crate::purge::RETENTION_MS;
+use crate::rows::{AthanorRow, AthanorState, CardState, DeviceState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
-use crate::{Admitted, Core, entropy};
+use crate::{Admitted, Core, deck, entropy, frames, shared_threads, shares, standings};
 
 /// How long an invitation waits for whoever it is for.
 pub(crate) const INVITATION_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
@@ -52,6 +53,11 @@ const NOT_REMOVED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("athanor_not_archived"),
     "Remove them from this CYFR first.",
+);
+const KEPT: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("athanor_kept"),
+    "What someone left here is kept for 30 days before it can be erased.",
 );
 const NO_INVITATION: Refusal = Refusal::new(
     Class::NotFound,
@@ -112,7 +118,7 @@ pub(crate) fn allow(
             match athanor.state {
                 AthanorState::Purging => return Err(ERASING),
                 AthanorState::Archived | AthanorState::Live => {
-                    athanor.state = AthanorState::Live;
+                    (athanor.state, athanor.archived_at) = (AthanorState::Live, None);
                     athanor.rev += 1;
                     rows.set_athanor(&athanor)?;
                 }
@@ -172,7 +178,23 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     person.rev += 1;
     rows.set_person(&person)?;
     crate::people::end_sessions(core, tx, id)?;
+    for mut device in rows.devices_of(id)? {
+        if device.state != DeviceState::Removed {
+            (device.certificate, device.signer) = (None, None);
+            device.state = DeviceState::Removed;
+            rows.set_device(&device)?;
+        }
+    }
+    // Their seats go before what they opened by them does.
+    shared_threads::unseat_everywhere(core, tx, id)?;
+    frames::end_of_person(&rows, id)?;
     if let Some(mut athanor) = rows.athanor_of(id)? {
+        for mut card in rows.cards_waiting(athanor.id)? {
+            card.state = CardState::Withdrawn;
+            deck::close(&rows, &mut card)?;
+        }
+        shares::revoke_all(core, tx, athanor.id)?;
+        standings::suspend_all(core, tx, athanor.id, standings::PERSON_DENIED)?;
         if athanor.state == AthanorState::Live {
             athanor.state = AthanorState::Archived;
             athanor.archived_at = Some(now);
@@ -266,8 +288,9 @@ pub(crate) fn uninvite(core: &Core, tx: &WriteTx<'_>, id: &str) -> Result<(), Re
 }
 
 /// Begins erasing what the person of `named` left behind: they were
-/// removed, and their athanor is archived. Every domain deletes what it
-/// keeps there, unread, and Sanctum the athanor last.
+/// removed, and their athanor has been archived for as long as the home
+/// keeps one. Every domain deletes what it keeps there, unread, and Sanctum
+/// the athanor last.
 pub(crate) fn erase(core: &Core, tx: &WriteTx<'_>, named: &str) -> Result<String, Refusal> {
     let (rows, named) = (core.rows_mut(tx), account(named)?);
     let person = rows.person_of(&named)?.ok_or(NO_PERSON)?;
@@ -275,6 +298,12 @@ pub(crate) fn erase(core: &Core, tx: &WriteTx<'_>, named: &str) -> Result<String
     let archived = !person.admitted && athanor.state == AthanorState::Archived;
     if !archived {
         return Err(NOT_REMOVED);
+    }
+    let kept_until = athanor
+        .archived_at
+        .map(|at| at.saturating_add(RETENTION_MS));
+    if kept_until.is_none_or(|until| tx.now().0 < until) {
+        return Err(KEPT);
     }
     let erasing = AthanorRow {
         state: AthanorState::Purging,
