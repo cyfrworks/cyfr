@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The home's keys: the master key every envelope is wrapped under, and the
-//! key pair browsers seal new secrets to. They are made once, for a folder
-//! that was never used, and never leave this process.
+//! The home's keys: the master keys envelopes are wrapped under, and the
+//! key pair browsers seal new secrets to. They are made for a folder that
+//! was never used, and never leave this process.
+//!
+//! The intake pair is replaced after `INTAKE_LASTS`, and the one before it
+//! still opens what a form sealed to it for `PREVIOUS_LASTS`.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime};
 
 use hpke::kem::DhP256HkdfSha256;
 use hpke::{Deserializable as _, Kem, Serializable as _};
@@ -23,6 +27,12 @@ const FILE: &str = "keyring.json";
 /// The label a new home's master key has.
 const FIRST_LABEL: &str = "k1";
 
+/// How long an intake key is given out before another takes its place.
+const INTAKE_LASTS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// How long a form that was open then may still be sent.
+const PREVIOUS_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// The bytes of a public key's digest its name is made of.
 const KID_BYTES: usize = 9;
 
@@ -36,6 +46,10 @@ pub(crate) struct Keyring {
     primary: String,
     keys: BTreeMap<String, mac::Key>,
     intake: Intake,
+    /// When `intake` was made, in seconds of Unix time.
+    since: u64,
+    /// The intake key before it.
+    previous: Option<Intake>,
 }
 
 /// The key pair new secrets are sealed to.
@@ -44,8 +58,8 @@ pub(crate) struct Intake {
     pub(crate) private: IntakePrivate,
 }
 
-/// The file: every key 32 bytes in unpadded base64url. It borrows, so that
-/// reading it copies no key.
+/// The file: every key 32 bytes in unpadded base64url, and each intake key
+/// under its name. It borrows, so that reading it copies no key.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stored<'a> {
@@ -54,6 +68,11 @@ struct Stored<'a> {
     keys: BTreeMap<&'a str, &'a str>,
     #[serde(borrow)]
     intake: BTreeMap<&'a str, &'a str>,
+    /// A key nobody knows the age of is due to be replaced.
+    #[serde(default)]
+    since: u64,
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    previous: Option<BTreeMap<&'a str, &'a str>>,
 }
 
 /// Why there is no keyring to use. None of them says what the file holds.
@@ -73,12 +92,40 @@ pub(crate) fn random<const N: usize>() -> Zeroizing<[u8; N]> {
     bytes
 }
 
+/// Seconds of Unix time.
+pub(crate) fn now() -> u64 {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    now.unwrap_or_default().as_secs()
+}
+
 fn key(text: &str) -> Option<mac::Key> {
     let bytes = Zeroizing::new(b64::decode_url(text)?);
     <[u8; 32]>::try_from(bytes.as_slice()).ok().map(Secret::new)
 }
 
 impl Intake {
+    fn drawn() -> Self {
+        let (private, _) = DhP256HkdfSha256::derive_keypair(random::<32>().as_slice());
+        Self::new(private)
+    }
+
+    /// The one pair `stored` has, if it is under its own name.
+    fn read(stored: &BTreeMap<&str, &str>) -> Option<Self> {
+        let mut pairs = stored.iter();
+        let (Some((kid, private)), None) = (pairs.next(), pairs.next()) else {
+            return None;
+        };
+        let private = Zeroizing::new(b64::decode_url(private)?);
+        let intake = Self::new(IntakePrivate::from_bytes(&private).ok()?);
+        (intake.kid == *kid).then_some(intake)
+    }
+
+    fn write(&self) -> Zeroizing<String> {
+        let mut private = Zeroizing::new([0; 32]);
+        self.private.write_exact(private.as_mut_slice());
+        Zeroizing::new(b64::encode_url(private.as_slice()))
+    }
+
     fn new(private: IntakePrivate) -> Self {
         let digest = Sha256::digest(Self::point(&private));
         Self {
@@ -101,13 +148,15 @@ impl Intake {
 }
 
 impl Keyring {
-    fn new() -> Self {
+    /// New keys, which are in no folder yet.
+    pub(crate) fn new() -> Self {
         let master = Secret::new(*random::<32>());
-        let (private, _) = DhP256HkdfSha256::derive_keypair(random::<32>().as_slice());
         Self {
             primary: FIRST_LABEL.to_owned(),
             keys: BTreeMap::from([(FIRST_LABEL.to_owned(), master)]),
-            intake: Intake::new(private),
+            intake: Intake::drawn(),
+            since: now(),
+            previous: None,
         }
     }
 
@@ -133,16 +182,16 @@ impl Keyring {
         for (label, text) in stored.keys {
             keys.insert(label.to_owned(), key(text)?);
         }
-        let mut pairs = stored.intake.into_iter();
-        let (Some((kid, private)), None) = (pairs.next(), pairs.next()) else {
-            return None;
+        let previous = match &stored.previous {
+            Some(stored) => Some(Intake::read(stored)?),
+            None => None,
         };
-        let private = Zeroizing::new(b64::decode_url(private)?);
-        let intake = Intake::new(IntakePrivate::from_bytes(&private).ok()?);
-        (intake.kid == kid && keys.contains_key(stored.primary)).then(|| Self {
+        keys.contains_key(stored.primary).then_some(Self {
             primary: stored.primary.to_owned(),
             keys,
-            intake,
+            intake: Intake::read(&stored.intake)?,
+            since: stored.since,
+            previous,
         })
     }
 
@@ -153,9 +202,11 @@ impl Keyring {
             .iter()
             .map(|(label, key)| (label.as_str(), text(key.expose_secret())))
             .collect();
-        let mut private = Zeroizing::new([0; 32]);
-        self.intake.private.write_exact(private.as_mut_slice());
-        let private = text(private.as_slice());
+        let private = self.intake.write();
+        let previous = self
+            .previous
+            .as_ref()
+            .map(|it| (it.kid.as_str(), it.write()));
         let stored = Stored {
             primary: &self.primary,
             keys: keys
@@ -163,6 +214,10 @@ impl Keyring {
                 .map(|(label, key)| (*label, key.as_str()))
                 .collect(),
             intake: BTreeMap::from([(self.intake.kid.as_str(), private.as_str())]),
+            since: self.since,
+            previous: previous
+                .as_ref()
+                .map(|(kid, private)| BTreeMap::from([(*kid, private.as_str())])),
         };
         let mut out = Zeroizing::new(Vec::with_capacity(FILE_ROOM));
         serde_json::to_writer(&mut *out, &stored).expect("a keyring is written to memory");
@@ -178,8 +233,49 @@ impl Keyring {
         self.keys.get(label)
     }
 
+    /// The key new secrets are sealed to.
     pub(crate) fn intake(&self) -> &Intake {
         &self.intake
+    }
+
+    /// The intake key `kid` names, if a secret may still be sealed to it.
+    pub(crate) fn intake_of(&self, kid: &str, now: u64) -> Option<&Intake> {
+        let previous = self.previous.as_ref().filter(|_| !self.is_spent(now));
+        [Some(&self.intake), previous]
+            .into_iter()
+            .flatten()
+            .find(|intake| intake.kid == kid)
+    }
+
+    /// Whether the previous intake key opens nothing any more.
+    fn is_spent(&self, now: u64) -> bool {
+        now.saturating_sub(self.since) >= PREVIOUS_LASTS.as_secs()
+    }
+
+    /// Makes a new intake key once this one's time is over, and forgets the
+    /// one before it once nothing may be sealed to that any more. What the
+    /// folder does not take is not done: a key is given out only once it
+    /// would survive this process.
+    pub(crate) fn tend(&mut self, folder: &Folder, now: u64) -> Result<(), NoKeyring> {
+        let is_due = now.saturating_sub(self.since) >= INTAKE_LASTS.as_secs();
+        let is_done = self.previous.is_some() && self.is_spent(now);
+        if !is_due && !is_done {
+            return Ok(());
+        }
+        let before = (self.since, self.previous.take());
+        if is_due {
+            let made = Intake::drawn();
+            self.previous = Some(std::mem::replace(&mut self.intake, made));
+            self.since = now;
+        }
+        let written = folder.replace(FILE, &self.write(), 0o400);
+        if written.is_err() {
+            if is_due && let Some(intake) = self.previous.take() {
+                self.intake = intake;
+            }
+            (self.since, self.previous) = before;
+        }
+        written.map_err(|_| NoKeyring::Io)
     }
 }
 
@@ -235,6 +331,7 @@ mod tests {
             &whole.replacen("\"k1\"", "\"k2\"", 1),
             &whole.replacen("\"intake\":{", "\"intake\":{\"x\":\"AA\",", 1),
             &whole.replacen("\"primary\"", "\"x\":1,\"primary\"", 1),
+            &whole.replacen("\"since\"", "\"previous\":{},\"since\"", 1),
         ] {
             folder.replace(FILE, broken.as_bytes(), 0o400).unwrap();
             assert_eq!(
@@ -242,5 +339,56 @@ mod tests {
                 Some(NoKeyring::Unreadable)
             );
         }
+    }
+    #[test]
+    fn an_intake_key_is_replaced_after_30_days_and_opens_for_a_day_more() {
+        const DAY: u64 = 24 * 60 * 60;
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let mut keyring = Keyring::load(&folder, true).unwrap();
+        let (first, made) = (keyring.intake().kid.clone(), keyring.since);
+        keyring.tend(&folder, made + 30 * DAY - 1).unwrap();
+        assert_eq!(keyring.intake().kid, first);
+
+        let turned = made + 30 * DAY;
+        keyring.tend(&folder, turned).unwrap();
+        let second = keyring.intake().kid.clone();
+        assert_ne!(second, first);
+        // Another process of this home's goes on from there.
+        let mut keyring = Keyring::load(&folder, false).unwrap();
+        assert_eq!(keyring.intake().kid, second);
+        let opens = |keyring: &Keyring, kid: &str, now| keyring.intake_of(kid, now).is_some();
+        assert!(opens(&keyring, &first, turned + DAY - 1) && opens(&keyring, &second, turned));
+        assert!(!opens(&keyring, &first, turned + DAY) && !opens(&keyring, "k1", turned));
+
+        // It is forgotten, on disk as well, and the new one keeps its time.
+        keyring.tend(&folder, turned + DAY).unwrap();
+        let text = std::fs::read_to_string(scratch.path().join(FILE)).unwrap();
+        assert!(
+            text.contains(&second) && !text.contains(&first),
+            "a key that is spent stays"
+        );
+        keyring.tend(&folder, turned + 30 * DAY - 1).unwrap();
+        assert_eq!(keyring.intake().kid, second);
+        keyring.tend(&folder, turned + 30 * DAY).unwrap();
+        assert_ne!(keyring.intake().kid, second);
+    }
+
+    /// A key is given out only once it is on disk.
+    #[test]
+    fn a_key_the_folder_does_not_take_is_not_given_out() {
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let mut keyring = Keyring::load(&folder, true).unwrap();
+        let (first, made) = (keyring.intake().kid.clone(), keyring.since);
+        // What is in the way of the file that would take its place.
+        std::fs::create_dir(scratch.path().join("keyring.json.new")).unwrap();
+        let late = made + INTAKE_LASTS.as_secs();
+        assert_eq!(keyring.tend(&folder, late), Err(NoKeyring::Io));
+        assert_eq!(
+            (keyring.intake().kid.as_str(), keyring.since),
+            (first.as_str(), made)
+        );
+        assert!(keyring.previous.is_none());
     }
 }

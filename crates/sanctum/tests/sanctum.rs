@@ -8,6 +8,8 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "sanctum/authority.rs"]
+mod authority;
 #[path = "sanctum/rights.rs"]
 mod rights;
 
@@ -29,8 +31,8 @@ use prima::{
 };
 use sanctum::cards::{Allowed, Checked, Confirmed, Line, LineKind, To};
 use sanctum::ops::{
-    ChannelPair, ChannelPairAnswer, ChannelPairArgs, SystemCards, SystemSettle, VaultPut,
-    VaultPutAnswer,
+    ChannelPair, ChannelPairAnswer, ChannelPairArgs, ShareAudience, ShareCreate, SystemCards,
+    SystemSettle, VaultPut, VaultPutAnswer,
 };
 use sanctum::testing::{
     self, Admittance, AllowGate, Decisions, FakeCustody, Inline, LineAnswer, Parts, RefuseGate,
@@ -452,11 +454,26 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
         ("name", text("My key")),
     ];
     let details = details.map(|(name, detail)| (name.to_owned(), detail));
-    assert_eq!(shown.details, details.into());
+    // Beside them, what its secret is bound to, as a home's own card shows
+    // it: another for another revision of the same entry.
+    let mut said = shown.details.clone();
+    let bound = said
+        .remove("binding")
+        .expect("a credential's card shows its binding");
+    assert_eq!(said, details.into());
+    let mut next = put("My key");
+    next["revision"] = json!(2);
+    let other = asked(gate.admit::<VaultPut>(&me, raw(next)).await);
+    let other = signatures.preview(other).unwrap();
+    assert_ne!(other.details["binding"], bound);
+    let mut other = other.details;
+    other.remove("binding");
+    assert_eq!(other, said);
     let label = |name: &str| {
         let label = shown.labels.iter().find(|(named, _)| named == name);
         label.map(|(_, label)| label.as_str())
     };
+    assert_eq!(label("binding"), Some("Bound as"));
     assert_eq!(label("name"), Some("Name"));
     assert_eq!(
         label("destination_hosts"),
@@ -762,7 +779,7 @@ async fn lines_are_answered_in_the_order_of_the_script() {
         LineAnswer::Allow,
         LineAnswer::Refuse(no.clone()),
     ];
-    let sanctum = AllowGate::lines(script).sanctum(Parts::default());
+    let sanctum = testing::lines(script).sanctum(Parts::default());
     let http = LineKind::Http {
         host: "example.com".to_owned(),
     };
@@ -840,4 +857,252 @@ fn a_thread_is_named_by_either_kind_of_id() {
 #[test]
 fn the_tables_are_sanctums() {
     assert_eq!(sanctum::DOMAIN.prefix, "sanctum_");
+}
+
+/// A card a scripted line raised is settled when a test says so, and
+/// whoever asked is owed the record of it.
+#[tokio::test]
+async fn a_scripted_card_is_settled_on_cue() {
+    let card = CardId::mint(1, [7; 10]);
+    let sanctum =
+        testing::lines([LineAnswer::Ask(card), LineAnswer::Allow]).sanctum(Parts::default());
+    let person = people().seated[0];
+    assert_eq!(testing::react(&sanctum).await, Ok(arca::Delivery::Idle));
+    testing::settle(&sanctum, person, card, true).await;
+    let passed = testing::react(&sanctum).await;
+    assert!(
+        matches!(passed, Ok(arca::Delivery::Passed(_))),
+        "{passed:?}"
+    );
+    assert_eq!(testing::react(&sanctum).await, Ok(arca::Delivery::Idle));
+}
+
+/// Sharing with everyone says so on the card its person signs, as sharing
+/// with one person or one thread's people does: an audience that holds
+/// nothing but its name is shown by it.
+#[tokio::test]
+async fn a_share_says_who_it_is_with_on_its_card() {
+    let signatures = Signatures::default();
+    let gate = AllowGate {
+        signatures: Some(signatures.clone()),
+        ..AllowGate::default()
+    };
+    let sanctum = gate.sanctum(Parts::default());
+    let people = people();
+    let caller = testing::person(people.seated[0]);
+    let (person, thread) = (people.seated[1].to_string(), people.thread.to_string());
+    let audiences = [
+        (
+            json!({ "everyone": {} }),
+            "audience_everyone",
+            "Shared with",
+            "everyone",
+        ),
+        (
+            json!({ "person": person }),
+            "audience_person",
+            "Shared with: person",
+            person.as_str(),
+        ),
+        (
+            json!({ "thread": thread }),
+            "audience_thread",
+            "Shared with: thread",
+            thread.as_str(),
+        ),
+    ];
+    let share = "shr_01a09fee-045b-770b-b745-a62792bb8798";
+    for (audience, name, label, value) in audiences {
+        let created = json!({ "subject": "t:local.weather-lookup", "audience": audience });
+        let card = asked(
+            sanctum
+                .gate()
+                .admit::<ShareCreate>(&caller, raw(created))
+                .await,
+        );
+        let changed = json!({ "share": share, "audience": audience });
+        let other = asked(
+            sanctum
+                .gate()
+                .admit::<ShareAudience>(&caller, raw(changed))
+                .await,
+        );
+        for (card, resource) in [(card, "t:local.weather-lookup"), (other, share)] {
+            let shown = signatures.preview(card).unwrap();
+            assert_eq!(shown.resource.as_deref(), Some(resource));
+            let said = shown.details.get(name);
+            assert_eq!(said, Some(&Detail::Text(value.to_owned())), "{name}");
+            let labelled = (name.to_owned(), label.to_owned());
+            assert!(shown.labels.contains(&labelled), "{:?}", shown.labels);
+        }
+    }
+}
+
+/// A pull is its person's own call: made by themselves or by a key of
+/// theirs, and by nothing else that acts for them.
+#[tokio::test]
+async fn a_registry_credential_is_allowed_its_person_and_a_key_of_theirs() {
+    use sanctum::Ceiling;
+    use sanctum::authority::StandingKind;
+
+    let gate = AllowGate::default();
+    let rights = gate.rights.clone();
+    let sanctum = Arc::new(gate.sanctum(Parts::default()));
+    let person = people().seated[0];
+    let entry = prima::EntryId::mint(1, [5; 10]);
+    let mut asked = Vec::new();
+    asked.push((testing::person(person), None, true));
+    for (number, kind) in StandingKind::ALL.into_iter().enumerate() {
+        let standing = StandingId::mint(1, [number as u8 + 1; 10]);
+        let caller = testing::channel(standing, person);
+        asked.push((caller, Some((standing, kind)), kind == StandingKind::Key));
+    }
+    for (caller, standing, allowed) in asked {
+        if let Some((standing, kind)) = standing {
+            let effects = Vec::new();
+            rights.stand(standing, person, Ceiling { kind, effects });
+        }
+        let call = sanctum
+            .gate()
+            .admit::<ChannelPair>(&caller, raw(pair()))
+            .await;
+        let call = call.unwrap_or_else(|why| panic!("{why}"));
+        let cards = sanctum.cards();
+        let pulled = sanctum
+            .store()
+            .read(move |tx| cards.registry(tx, &call, entry));
+        let pulled = pulled.await.map(drop).map_err(|why| why.reason);
+        let refused = Err(prima::Reason::new("registry_not_its_person"));
+        let kind = standing.map(|(_, kind)| kind);
+        assert_eq!(pulled, if allowed { Ok(()) } else { refused }, "{kind:?}");
+    }
+    // A standing nobody holds any more makes nobody's call.
+    let gone = StandingId::mint(1, [9; 10]);
+    let caller = testing::channel(gone, person);
+    let call = sanctum
+        .gate()
+        .admit::<ChannelPair>(&caller, raw(pair()))
+        .await;
+    let (call, cards) = (call.unwrap(), sanctum.cards());
+    let pulled = sanctum
+        .store()
+        .read(move |tx| cards.registry(tx, &call, entry));
+    assert_eq!(
+        pulled.await.map(drop).map_err(|why| why.class),
+        Err(Class::Unauthenticated)
+    );
+}
+
+/// A test's Gate holds the standings and the shares a test tells it of, and
+/// its teller says of a body what a test has it say: nothing another
+/// crate's test asks of them is left unanswered.
+#[tokio::test]
+async fn a_tests_gate_holds_what_a_test_tells_it_of() {
+    use sanctum::authority::StandingKind;
+    use sanctum::{Ceiling, MacScheme, PresentedMac};
+
+    let gate = AllowGate::default();
+    let rights = gate.rights.clone();
+    let unavailable = Refusal::new(
+        Class::Unavailable,
+        prima::Reason::new("credentials_unavailable"),
+        "Credentials cannot be used just now.",
+    );
+    let teller = FakeCustody::default()
+        .verifies(Ok(false))
+        .verifies(Err(unavailable));
+    let sanctum = Arc::new(gate.sanctum(Parts {
+        custody: teller.custody(),
+        ..Parts::default()
+    }));
+    let people = people();
+    let (owner, other, outsider) = (people.seated[0], people.seated[1], people.administrator);
+    let standing = StandingId::mint(1, [3; 10]);
+    let share = prima::ShareId::mint(1, [4; 10]);
+    let ceiling = Ceiling {
+        kind: StandingKind::Webhook,
+        effects: Vec::new(),
+    };
+
+    let held = || {
+        let sanctum = sanctum.clone();
+        async move {
+            let standings = sanctum.standings();
+            let held = sanctum.store().write(Lane::Normal, move |tx| {
+                let live = standings.hold(tx, standing)?;
+                let own = ScopedRead::scope(&arca::Tx::read_athanor(tx, live.grant()));
+                Ok::<_, Refusal>((live.person(), live.ceiling().clone(), own))
+            });
+            held.await.map_err(|why| why.class)
+        }
+    };
+    let entered = |person| {
+        let sanctum = sanctum.clone();
+        async move {
+            let shares = sanctum.shares();
+            let entered = sanctum.store().read(move |tx| {
+                let used = shares.enter(tx, person, share)?;
+                let theirs = ScopedRead::scope(&arca::Tx::read_athanor(tx, used.grant()));
+                Ok::<_, Refusal>((used.owner(), used.user(), used.share(), theirs))
+            });
+            entered.await.map_err(|why| why.class)
+        }
+    };
+    let athanor = ScopeId::Athanor(testing::athanor_of(owner));
+
+    // Nothing acts, and nothing is shared, until a test says so.
+    assert_eq!(held().await, Err(Class::Unauthenticated));
+    assert_eq!(entered(other).await, Err(Class::NotFound));
+    rights.stand(standing, owner, ceiling.clone());
+    assert_eq!(held().await, Ok((owner, ceiling.clone(), athanor)));
+    rights.share(share, owner, [other]);
+    assert_eq!(entered(other).await, Ok((owner, other, share, athanor)));
+    // Whoever it is not shared with finds nothing, an administrator too.
+    assert_eq!(entered(outsider).await, Err(Class::NotFound));
+    assert_eq!(entered(people.seated[2]).await, Err(Class::NotFound));
+
+    // Each ends when a test ends it, and both with their owner's place in
+    // the home.
+    rights.end_share(share);
+    assert_eq!(entered(other).await, Err(Class::NotFound));
+    rights.share(share, owner, [other]);
+    rights.end_standing(standing);
+    assert_eq!(held().await, Err(Class::Unauthenticated));
+    rights.stand(standing, owner, ceiling);
+    rights.deny(owner);
+    assert_eq!(held().await, Err(Class::Unauthenticated));
+    assert_eq!(entered(other).await, Err(Class::NotFound));
+
+    // A body is signed unless a test said otherwise, and what verified it
+    // names the standing and the very bytes.
+    let presented = PresentedMac::new(vec![1, 2, 3]);
+    let verify = |body: &'static [u8]| {
+        let (custody, presented) = (sanctum.custody().clone(), presented.clone());
+        async move {
+            let scheme = MacScheme::HmacSha256;
+            let verified = custody.verify(standing, scheme, body, &presented).await;
+            verified
+                .map(|it| (it.standing(), it.digest()))
+                .map_err(|why| why.class)
+        }
+    };
+    assert_eq!(verify(b"forged").await, Err(Class::Unauthenticated));
+    assert_eq!(verify(b"unasked").await, Err(Class::Unavailable));
+    assert_eq!(
+        verify(b"signed").await,
+        Ok((standing, Digest::of(b"signed")))
+    );
+
+    // A pull is allowed a credential, and a card is left, as in a home.
+    let entry = prima::EntryId::mint(1, [5; 10]);
+    let pairing: ChannelPairArgs = serde_json::from_value(pair()).unwrap();
+    let Admittance { sanctum, call } =
+        AllowGate::admit::<ChannelPair>(&testing::person(other), &pairing).await;
+    let cards = sanctum.cards();
+    let pulled = sanctum.store().write(Lane::Normal, move |tx| {
+        cards.leave(tx, CardId::mint(1, [6; 10]))?;
+        cards.registry(tx, &call, entry)
+    });
+    let pulled: Allowed = pulled.await.unwrap();
+    drop(pulled);
 }

@@ -16,18 +16,19 @@ use prima::json;
 use prima::op::{Bounded, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Actor, AthanorId, CardId, Catalog, Class, FrameId, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, SessionId, SharedThreadId,
-    Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, FrameId, GateRejection, Generation, Ingress,
+    OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, SessionId, ShareId,
+    SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 
 use crate::Core;
-use crate::cards::{Arguments, Checked, Confirmed, Line};
+use crate::cards::{Allowed, Arguments, Checked, Confirmed, Line};
 use crate::ports::{Dispatch, Handlers, Subscribe};
 use crate::source::{Event, Source, as_json};
+use crate::standings::Ceiling;
 use crate::tables::Rows;
 
 /// Who is calling. Every caller but an anonymous one is exactly one person's.
@@ -643,6 +644,11 @@ impl CallKey {
 /// that names nothing, one that does not read, one refused by a row, one
 /// admitted and one repeated alike.
 pub(crate) trait Judge: Send + Sync {
+    /// Known: whether the home answers the operation of this name, which
+    /// its catalog has. One it keeps no rows for is not offered, and nobody
+    /// is asked to sign for it.
+    fn answers(&self, name: &OpName) -> bool;
+
     /// Who, whose, where, may and room, as `tx` has them. The Gate holds
     /// what is found to the caller's session and to the fence of its
     /// attempt or step on that same snapshot.
@@ -754,6 +760,32 @@ pub(crate) trait Judge: Send + Sync {
 
     /// Decides a guarded call (`Cards::check`).
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
+
+    /// Leaves a card nobody watches for its person (`Cards::leave`).
+    fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
+
+    /// What a person's own pull or push of a release allows
+    /// (`Cards::registry`).
+    fn registry(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+    ) -> Result<Allowed, Refusal>;
+
+    /// The standing `id`, if it acts as `rows` have it: whose it is, as
+    /// found now, and the most it does (`Standings::hold`).
+    fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal>;
+
+    /// The owner of `share`, as found now, if `person` is of its audience
+    /// as `rows` have it and its owner still stands (`Shares::enter`).
+    fn shared(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        share: ShareId,
+    ) -> Result<Found, Refusal>;
 }
 
 impl Core {
@@ -855,7 +887,7 @@ pub struct Gate {
     handlers: Arc<dyn Handlers>,
 }
 
-const NOT_HERE: Refusal = Refusal::new(
+pub(crate) const NOT_HERE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("not_offered_here"),
     "There is no such operation here.",
@@ -892,7 +924,8 @@ fn shaped<A: DeserializeOwned + Bounded>(text: &RawValue) -> Result<A, Refusal> 
     Ok(args)
 }
 
-/// Whether the home's catalog has it, and offers it where the caller is.
+/// Whether the home's catalog has it, answers it, and offers it where the
+/// caller is.
 fn known(held: bool, planes: &[Plane], caller: &Caller) -> Result<(), Refusal> {
     if held && planes.contains(&caller.plane()) {
         Ok(())
@@ -902,10 +935,10 @@ fn known(held: bool, planes: &[Plane], caller: &Caller) -> Result<(), Refusal> {
 }
 
 impl Gate {
-    pub(crate) fn new(core: Arc<Core>, catalog: Arc<Catalog>, handlers: Arc<dyn Handlers>) -> Self {
+    pub(crate) fn new(core: Arc<Core>, handlers: Arc<dyn Handlers>) -> Self {
         Self {
+            catalog: core.catalog.clone(),
             core,
-            catalog,
             handlers,
         }
     }
@@ -984,7 +1017,8 @@ impl Gate {
         met: &mut Met,
         raw: &RawCall,
     ) -> Result<(O::Args, Reach, Basis, Actor), GateRejection> {
-        known(self.catalog.holds::<O>(), O::DECL.planes, &met.caller)?;
+        let answered = self.catalog.holds::<O>() && self.core.judge.answers(&O::NAME);
+        known(answered, O::DECL.planes, &met.caller)?;
         let args = shaped(&raw.args)?;
         let reach = Reach::of(O::DECL.scope, O::thread(&args))?;
         met.reach = Some(reach);

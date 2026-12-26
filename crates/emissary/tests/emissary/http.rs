@@ -487,9 +487,9 @@ async fn an_agents_message_goes_through_the_gate_and_never_by_a_cookie() {
     }
     assert!(house.thread.sent.lock().unwrap().is_empty());
     // One that no agent is offered is not there for one.
-    let settle = json!({ "name": "system.settle", "arguments": {} });
-    let settle = ours(mcp("tools/call", settle)).await.json();
-    assert_eq!(settle["error"]["data"]["reason"], "not_offered_here");
+    let put = json!({ "name": "vault.put", "arguments": {} });
+    let put = ours(mcp("tools/call", put)).await.json();
+    assert_eq!(put["error"]["data"]["reason"], "not_offered_here");
     let other = ours(mcp("resources/list", json!({}))).await.json();
     assert_eq!(other["error"]["code"], -32601);
     let foreign = mcp("ping", json!({})).header("origin", "http://evil.example");

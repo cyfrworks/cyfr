@@ -26,8 +26,7 @@ use prima::locus::worker::{
 };
 use prima::{CardId, Catalog, PersonId, Refusal, RunId, Secret};
 use sanctum::testing::{
-    AllowGate, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_of,
-    person,
+    Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_of, person,
 };
 use sanctum::{RawCall, Sanctum};
 use serde_json::json;
@@ -332,7 +331,7 @@ impl Home {
         let live = lines.is_none();
         let (sanctum, rights) = match lines {
             Some(lines) => {
-                let gate = AllowGate::lines(lines);
+                let gate = sanctum::testing::lines(lines);
                 let rights = gate.rights.clone();
                 (gate.sanctum(parts), rights)
             }

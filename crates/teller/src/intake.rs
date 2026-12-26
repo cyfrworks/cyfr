@@ -5,23 +5,19 @@
 //! one suite, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and AES-256-GCM, which
 //! every browser's WebCrypto can speak.
 //!
-//! What is sealed is the canonical JSON of the fields the credential's kind
-//! has. An API key and a chat platform's token have one: `{"value":"…"}`.
+//! What is sealed is a credential's document (`document.rs`).
 
 use hpke::aead::AesGcm256;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::DhP256HkdfSha256;
 use hpke::{Deserializable as _, Kem, OpModeR, single_shot_open};
-use prima::teller::{Binding, CredentialKind, Sealed};
+use prima::teller::{Binding, Sealed};
 use prima::{Secret, b64};
 
-use crate::keyring::{Intake, IntakePrivate};
+use crate::keyring::{IntakePrivate, Keyring};
 
 /// What the intake key's name follows in HPKE's `info`.
 const INFO: &str = "cyfr-teller/v1/intake";
-
-/// The longest secret a request's head has room for.
-const MAX_SECRET_BYTES: usize = 8 * 1024;
 
 /// A secret that was sealed to another key or for other facts, or bytes
 /// that are none.
@@ -48,15 +44,15 @@ fn unseal(
     .map_err(|_| Unopened)
 }
 
-/// What `sealed` holds, if it was sealed to `intake` for `binding`.
+/// What `sealed` holds, if it was sealed for `binding` to a key that still
+/// opens at `now`.
 pub(crate) fn open(
-    intake: &Intake,
+    keyring: &Keyring,
+    now: u64,
     binding: &Binding,
     sealed: &Sealed,
 ) -> Result<Secret<Vec<u8>>, Unopened> {
-    if sealed.kid != intake.kid {
-        return Err(Unopened);
-    }
+    let intake = keyring.intake_of(&sealed.kid, now).ok_or(Unopened)?;
     let aad = binding.canonical().map_err(|_| Unopened)?;
     unseal(
         &intake.private,
@@ -67,68 +63,119 @@ pub(crate) fn open(
     )
 }
 
-/// The credential in `document`, if it has exactly the fields of `kind`,
-/// and in them what a credential of that kind can be. It is read where it
-/// lies: its characters are ones no JSON escapes and every header takes. A
-/// chat platform's token goes in a path as well, so it is one segment's.
-pub(crate) fn credential(kind: CredentialKind, document: &Secret<Vec<u8>>) -> Option<&str> {
-    let in_segment = |b: u8| b.is_ascii_alphanumeric() || b"-._~!$&'()*+,=:@".contains(&b);
-    let in_header = |b: u8| b.is_ascii_graphic() && !b"\"\\".contains(&b);
-    let value = std::str::from_utf8(document.expose_secret())
-        .ok()?
-        .strip_prefix("{\"value\":\"")?
-        .strip_suffix("\"}")
-        .filter(|value| (1..=MAX_SECRET_BYTES).contains(&value.len()))?;
-    let fits = match kind {
-        CredentialKind::ApiKey => value.bytes().all(in_header),
-        CredentialKind::Chat => value.bytes().all(in_segment),
-        CredentialKind::Bundle
-        | CredentialKind::Oauth
-        | CredentialKind::OauthClient
-        | CredentialKind::Registry
-        | CredentialKind::Signing => false,
-    };
-    fits.then_some(value)
-}
-
 #[cfg(test)]
 mod tests {
+    use hpke::aead::Aead as _;
+    use hpke::kdf::Kdf as _;
     use hpke::{Serializable as _, single_shot_seal_with_rng};
 
     use super::*;
-    use crate::keyring::Keyring;
+    use crate::document::Document;
+    use crate::keyring;
     use crate::testing::{Draws, Scratch, binding, seal_as_a_browser};
 
-    fn document(text: &str) -> Secret<Vec<u8>> {
-        Secret::new(text.as_bytes().to_vec())
+    /// The one pair of keys a sender of the vectors drew.
+    struct Drawn(Vec<u8>);
+
+    impl hpke::rand_core::TryRng for Drawn {
+        type Error = std::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            panic!("a sender draws the input of its key alone")
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            panic!("a sender draws the input of its key alone")
+        }
+
+        fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
+            bytes.copy_from_slice(&std::mem::take(&mut self.0));
+            Ok(())
+        }
     }
 
-    /// The suite's own case in the vectors RFC 9180 was published with
-    /// (cfrg/draft-irtf-cfrg-hpke, 5f503c5): mode 0, KEM 0x0010, KDF
-    /// 0x0001, AEAD 0x0002, the first message.
+    impl hpke::rand_core::TryCryptoRng for Drawn {}
+
+    /// The suite's own case in the vectors RFC 9180 was published with.
     #[test]
     fn rfc_9180() {
-        let hex = |text: &str| prima::testkit::unhex(&text.into());
-        let ikm = hex("a0ce15d49e28bd47a18a97e147582d814b08cbe00109fed5ec27d1b4e9f6f5e3");
-        let (private, _) = DhP256HkdfSha256::derive_keypair(&ikm);
-        assert_eq!(
-            private.to_bytes().to_vec(),
-            hex("317f915db7bc629c48fe765587897e01e282d3e8445f79f27f65d031a88082b2")
+        let vectors = prima::testkit::own_vectors("teller_intake");
+        let case = vectors.section("rfc_9180");
+        let hex = |name: &str| prima::testkit::unhex(&case[name]);
+        let (private, public) = DhP256HkdfSha256::derive_keypair(&hex("ikm_r"));
+        assert_eq!(private.to_bytes().to_vec(), hex("private_key_r"));
+        assert_eq!(public.to_bytes().to_vec(), hex("public_key_r"));
+        let open =
+            |info: &[u8], aad: &[u8]| unseal(&private, info, &hex("enc"), &hex("ciphertext"), aad);
+        let opened = open(&hex("info"), &hex("aad")).unwrap();
+        assert!(*opened.expose_secret() == hex("plaintext"));
+        assert!(open(&hex("info"), b"Count-1").is_err());
+        assert!(open(b"Ode", &hex("aad")).is_err());
+    }
+
+    /// One secret of each kind, as another implementation sealed it: each
+    /// opens, is one of its kind, and is sealed to the same bytes here from
+    /// the same draw.
+    #[test]
+    fn teller_intake() {
+        use prima::testkit::text;
+        let vectors = prima::testkit::own_vectors("teller_intake");
+        vectors.assert_sections(
+            &["suite", "rfc_9180", "keyring", "intake", "cases", "refused"],
+            &[],
         );
-        let enc = hex(concat!(
-            "04c06b4f6bebc7bb495cb797ab753f911aff80aefb86fd8b6fcc35525f3ab5f0",
-            "3e0b21bd31a86c6048af3cb2d98e0d3bf01da5cc4c39ff5370d331a4f1f7d5a4e0"
-        ));
-        let ciphertext = hex(concat!(
-            "58c61a45059d0c5704560e9d88b564a8b63f1364b8d1fcb3c4c6ddc1d2917424",
-            "65e902cd216f8908da49f8f96f"
-        ));
-        let info = b"Ode on a Grecian Urn";
-        let open = |info: &[u8], aad: &[u8]| unseal(&private, info, &enc, &ciphertext, aad);
-        let opened = open(info, b"Count-0").unwrap();
-        assert_eq!(opened.expose_secret(), b"Beauty is truth, truth beauty");
-        assert!(open(info, b"Count-1").is_err());
-        assert!(open(b"Ode", b"Count-0").is_err());
+        assert_eq!(
+            *vectors.section("suite"),
+            serde_json::json!({
+                "kem": DhP256HkdfSha256::KEM_ID,
+                "kdf": HkdfSha256::KDF_ID,
+                "aead": AesGcm256::AEAD_ID,
+                "info": INFO,
+            })
+        );
+        let keyring = crate::testing::vectors_keyring();
+        let intake = serde_json::to_value(keyring.intake().public()).unwrap();
+        assert_eq!(intake, *vectors.section("intake"));
+        let public = b64::decode_url(text(&intake["public_key"])).unwrap();
+        let public = <DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(&public).unwrap();
+        for case in vectors.cases("cases") {
+            let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
+            assert_eq!(binding.canonical().unwrap(), case["aad"], "{}", case["why"]);
+            let sealed: Sealed = serde_json::from_value(case["sealed"].clone()).unwrap();
+            let opened = open(&keyring, 0, &binding, &sealed).unwrap();
+            let document = text(&case["document"]).as_bytes();
+            assert!(opened.expose_secret() == document, "{}", case["why"]);
+            let read = Document::read(binding.kind, &opened).expect("a credential of its kind");
+            assert!(read.is_a_persons());
+
+            let ephemeral = &case["ephemeral"];
+            let ikm = b64::decode_url(text(&ephemeral["ikm"])).unwrap();
+            let (private, _) = DhP256HkdfSha256::derive_keypair(&ikm);
+            let private = b64::encode_url(&private.to_bytes());
+            assert_eq!(private, text(&ephemeral["private_key"]));
+            let (enc, ciphertext) =
+                single_shot_seal_with_rng::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+                    &hpke::OpModeS::Base,
+                    &public,
+                    [INFO, &sealed.kid].concat().as_bytes(),
+                    document,
+                    text(&case["aad"]).as_bytes(),
+                    &mut Drawn(ikm),
+                )
+                .unwrap();
+            assert_eq!(b64::encode_url(&enc.to_bytes()), sealed.enc);
+            assert_eq!(b64::encode_url(&ciphertext), sealed.ciphertext);
+        }
+        for case in vectors.cases("refused") {
+            let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
+            let sealed: Sealed = serde_json::from_value(case["sealed"].clone()).unwrap();
+            let refused = match open(&keyring, 0, &binding, &sealed) {
+                Err(Unopened) => "binding_mismatch",
+                Ok(opened) if Document::read(binding.kind, &opened).is_none() => "kind_refused",
+                Ok(_) => "nothing",
+            };
+            assert_eq!(refused, case["refused"], "{}", case["why"]);
+        }
     }
 
     #[test]
@@ -136,25 +183,26 @@ mod tests {
         let keyring = Keyring::load(&Scratch::new().folder(), true).unwrap();
         let intake = keyring.intake();
         let sealed = seal_as_a_browser(&intake.public(), &binding(), b"{\"value\":\"sk-1\"}");
-        let opened = open(intake, &binding(), &sealed).unwrap();
-        assert_eq!(credential(CredentialKind::ApiKey, &opened), Some("sk-1"));
+        let now = keyring::now();
+        let opened = open(&keyring, now, &binding(), &sealed).unwrap();
+        assert_eq!(opened.expose_secret(), b"{\"value\":\"sk-1\"}");
 
         let mut other = binding();
         other.revision += 1;
-        assert!(open(intake, &other, &sealed).is_err());
+        assert!(open(&keyring, now, &other, &sealed).is_err());
         let another = Keyring::load(&Scratch::new().folder(), true).unwrap();
-        assert!(open(another.intake(), &binding(), &sealed).is_err());
+        assert!(open(&another, now, &binding(), &sealed).is_err());
         let renamed = Sealed {
             kid: "k1".to_owned(),
             ..sealed.clone()
         };
-        assert!(open(intake, &binding(), &renamed).is_err());
+        assert!(open(&keyring, now, &binding(), &renamed).is_err());
         for broken in ["", "BA", &sealed.enc.replacen('B', "A", 1)] {
             let broken = Sealed {
                 enc: broken.to_owned(),
                 ..sealed.clone()
             };
-            assert!(open(intake, &binding(), &broken).is_err());
+            assert!(open(&keyring, now, &binding(), &broken).is_err());
         }
     }
 
@@ -180,34 +228,6 @@ mod tests {
             enc: b64::encode_url(&enc.to_bytes()),
             ciphertext: b64::encode_url(&ciphertext),
         };
-        assert!(open(intake, &binding(), &sealed).is_err());
-    }
-
-    #[test]
-    fn a_document_has_its_kinds_field_and_no_other() {
-        use CredentialKind::{ApiKey, Chat, Signing};
-        for (kind, text, held) in [
-            (ApiKey, r#"{"value":"sk-a/b+c="}"#, Some("sk-a/b+c=")),
-            (Chat, r#"{"value":"123:AB-c_d"}"#, Some("123:AB-c_d")),
-            (ApiKey, r#"{"api_key":"sk"}"#, None),
-            (Chat, r#"{"value":"12/3"}"#, None),
-            (Signing, r#"{"value":"sk"}"#, None),
-            (ApiKey, r#"{"value":""}"#, None),
-            (ApiKey, r#"{"value": "sk"}"#, None),
-            (ApiKey, r#"{"value":"sk","x":"y"}"#, None),
-            (ApiKey, r#"{"value":"s\u006b"}"#, None),
-            (ApiKey, r#"{"value":"s k"}"#, None),
-            (ApiKey, "{\"value\":\"sk\r\nx: y\"}", None),
-            (ApiKey, r#"{"value":"é"}"#, None),
-            (ApiKey, "sk", None),
-            (Chat, r#"{"value":"123/../x"}"#, None),
-            (Chat, r#"{"value":"123?x"}"#, None),
-            (Chat, r#"{"value":"123%2f"}"#, None),
-        ] {
-            assert_eq!(credential(kind, &document(text)), held, "{text}");
-        }
-        let long = |bytes| document(&format!("{{\"value\":\"{}\"}}", "k".repeat(bytes)));
-        assert!(credential(ApiKey, &long(MAX_SECRET_BYTES)).is_some());
-        assert!(credential(ApiKey, &long(MAX_SECRET_BYTES + 1)).is_none());
+        assert!(open(&keyring, keyring::now(), &binding(), &sealed).is_err());
     }
 }

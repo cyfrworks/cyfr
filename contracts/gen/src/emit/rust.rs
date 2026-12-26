@@ -433,6 +433,8 @@ impl Writer<'_> {
                      mcp: {mcp},\n\
                      resource: {resource},\n\
                      labels: &[{labels}],\n\
+                     title: {title:?},\n\
+                     sentence: {sentence},\n\
                  }};\n\
                  type Args = {name}Args;\n\
                  type Answer = {name}Answer;\n\
@@ -450,6 +452,11 @@ impl Writer<'_> {
             recorded = op.recorded,
             cli = op.cli,
             mcp = op.mcp,
+            title = op.words.title,
+            sentence = match &op.words.sentence {
+                None => "None".to_owned(),
+                Some(sentence) => format!("Some({sentence:?})"),
+            },
             thread = self.thread("args", "Args", &op.args),
         ));
         if op.is_keyed() {

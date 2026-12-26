@@ -4,35 +4,38 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { gather } from "../src/allow.ts";
 import { Bridge } from "../src/app.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { Frames } from "../src/frames.ts";
 import type { ToApp } from "../src/wire/port.ts";
 import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+import "./gathered.ts";
 
 const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
 
 /** The application's bridge over a fake home, with everything the application was told. */
 function bridged() {
   const document: FakeDocument = fakeDocument();
-  const { sync, home } = wired();
+  const { sync, home, clock } = wired();
   sync.start();
   home.greet();
   const told: ToApp[] = [];
   const stage = document.createElement("main");
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
+  const forms = new Forms(confirmations, store);
   const frames = new Frames(stage as unknown as HTMLElement, { send: (frameId, msg) => sync.frame(frameId, msg), tell: (message) => void told.push(message) });
   const card = { waits: false };
-  const bridge = new Bridge(sync, frames, forms, (message) => void told.push(message), () => card.waits);
+  const bridge = new Bridge(sync, confirmations, frames, forms, (message) => void told.push(message), () => card.waits);
   const sent = () => home.sent.slice(1);
-  return { bridge, home, told, sent, stage, forms, card };
+  return { bridge, home, told, sent, stage, forms, card, confirmations, store, clock };
 }
 
 test("what only the kernel may call or read is refused here, and the home hears nothing", async () => {
   const { bridge, told, sent } = bridged();
-  for (const [id, op] of ["vault.intake", "vault.put", "channel.pair", "system.settle", "vault.list", "__proto__"].entries()) {
+  for (const [id, op] of ["vault.intake", "vault.put", "channel.pair", "system.settle", "vault.authorize", "__proto__"].entries()) {
     bridge.heard({ t: "op", id, op, args: {}, idem: "k" });
   }
   bridge.heard({ t: "sub", id: 20, stream: "system.cards", args: {}, credit: 8 });
@@ -223,4 +226,53 @@ test("the application asks for a form, and learns only how it ended", async () =
   dialog.close();
   await settle();
   assert.deepEqual(told.at(-1), { t: "ret", id: 6, ok: { state: "closed" } });
+});
+
+test("an application's call that waits for a card is kept, and made again with the card once it is signed", async () => {
+  const { bridge, home, told, sent, confirmations, store } = bridged();
+  const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
+  bridge.heard({ t: "op", id: 7, op: "pairing.remove", args: { device: "key-1" }, idem: "k1" });
+  await settle();
+  assert.deepEqual(sent().map(({ t, op, args, idem }) => [t, op, args, idem]), [["call", "pairing.remove", { device: "key-1" }, "k1"]]);
+  home.say({ t: "ret", id: sent()[0]?.id, refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD } });
+  await settle();
+  // The application is told that it waits, and the kernel holds the very call under the card that asks for it.
+  assert.deepEqual(told.map((message) => (message as Json).refusal?.class), ["confirmation_required"]);
+  assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), { [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1" } });
+  assert.equal(confirmations.holds(CARD), true);
+
+  // Signed, the card is settled and the same call is made once more, naming it.
+  const signed = confirmations.signed(CARD, 0, "signed-by-the-account");
+  await settle();
+  assert.deepEqual(sent().at(-1)?.op, "system.settle");
+  home.say({ t: "ret", id: sent().at(-1)?.id, ok: { settled: {} } });
+  await settle();
+  const again = sent().at(-1) as Json;
+  assert.deepEqual([again.op, again.args, again.idem, again.confirmation], ["pairing.remove", { device: "key-1" }, "k1", CARD]);
+  home.say({ t: "ret", id: again.id, ok: { removed: { device: "key-1" } } });
+  assert.deepEqual((await signed).outcome, { ok: { removed: { device: "key-1" } } });
+  assert.equal(store.getItem("cyfr.waiting"), "{}");
+});
+
+test("a call the home answers once is sent once for an application too, whatever a list lets through", async () => {
+  // No list forwards one: the catalog keeps each to the kernel. Were a list ever to, its answer is still asked for once.
+  gather([{ operations: ["invitation.create"], streams: [] }]);
+  const { bridge, home, told, clock } = bridged();
+  const calls = () => home.sockets.flatMap(({ sent }) => sent.filter(({ t }) => t === "call").map(({ op, idem }) => [op, idem]));
+  bridge.heard({ t: "op", id: 1, op: "invitation.create", args: { label: "Sam" }, idem: "k1" });
+  bridge.heard({ t: "op", id: 2, op: "message.send", args: { body: "hi" }, idem: "k2" });
+  await settle();
+  assert.deepEqual(calls(), [["invitation.create", "k1"], ["message.send", "k2"]]);
+
+  // The socket drops before either is answered, and comes back.
+  home.last.heard.close();
+  await settle();
+  clock.advance(250);
+  home.greet();
+  await settle();
+  // What may be asked again is, under its key. What is answered once is not: it may have been made.
+  assert.deepEqual(calls(), [["invitation.create", "k1"], ["message.send", "k2"], ["message.send", "k2"]]);
+  const lost = told.find((message) => (message as Json).id === 1) as Json;
+  assert.deepEqual([lost.refusal.class, lost.refusal.reason], ["uncertain", "answer_lost"]);
+  assert.equal(told.some((message) => (message as Json).id === 2), false);
 });

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# Fuzz targets for the two places a teller reads bytes nobody it trusts
+# wrote: the frames on its socket, and what an upstream answers (teller.md
+# §6). A key or a credential a target uses is made of the bytes it was
+# given.
+#
+#   cargo install cargo-fuzz
+#   cd crates/teller && cargo +nightly fuzz run response -- -max_total_time=300
+#
+# A crash is kept under `artifacts/<target>/` and is run again with
+# `cargo +nightly fuzz run <target> artifacts/<target>/<file>`; what it
+# found becomes a case of `src/properties.rs` or of its module's tests with
+# the mend.
+#
+# This is a workspace of its own, with its own lockfile, as
+# `crates/prima/fuzz` is: libFuzzer needs a nightly compiler and a C++ one,
+# and no build or check of the workspace above pays for either.
+[package]
+name = "teller-fuzz"
+description = "Fuzz targets for the teller's wire and what an upstream answers"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+teller = { path = "..", features = ["testkit"] }
+
+[[bin]]
+name = "frames"
+path = "fuzz_targets/frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "response"
+path = "fuzz_targets/response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "socket"
+path = "fuzz_targets/socket.rs"
+test = false
+doc = false
+bench = false

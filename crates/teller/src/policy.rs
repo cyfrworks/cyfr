@@ -43,6 +43,16 @@ fn refused(why: &str) -> Stop {
 }
 
 impl Policy {
+    /// What holds where the operator says nothing.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn nothing_more() -> Self {
+        Self {
+            private_hosts: Vec::new(),
+            added: RootCertStore::empty(),
+            tls: OnceLock::new(),
+        }
+    }
+
     pub(crate) fn load(folder: &Folder) -> Result<Self, Stop> {
         let stored = match folder
             .read(FILE)

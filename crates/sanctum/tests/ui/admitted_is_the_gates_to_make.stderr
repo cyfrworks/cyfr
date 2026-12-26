@@ -1,0 +1,7 @@
+error: cannot construct `sanctum::Admitted<_>` with struct literal syntax due to private fields
+ --> tests/ui/admitted_is_the_gates_to_make.rs:9:5
+  |
+9 |     sanctum::Admitted { args }
+  |     ^^^^^^^^^^^^^^^^^   ---- private field
+  |
+  = note: ...and other private fields `admission`, `working`, `footing` and `core` that were not provided

@@ -139,6 +139,19 @@ fn it_does_not_start_on_a_command_line_or_a_policy_it_cannot_read() {
 }
 
 #[test]
+fn it_checks_itself_and_leaves_nothing() {
+    let tested = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cyfr-teller"));
+        command.args(args).output().unwrap()
+    };
+    let output = tested(&["--self-test"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    // It is all it is asked, or an argument like any other.
+    refused(&tested(&["--self-test", "--dir", "/tmp"]), "--self-test");
+}
+
+#[test]
 fn a_stranger_is_hung_up_on_and_no_key_is_made_for_it() {
     let scratch = Scratch::new();
     let running = TellerChild::spawn(&mut teller(&scratch, own_user() + 1));
@@ -214,8 +227,101 @@ fn probe(socket: &Path) -> Vec<u8> {
     answer
 }
 
+/// Held by each test that serves in this process: a signal is to all of it.
+static SIGNALS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What is still open when it is told to stop is cut after a while, and no
+/// other job is taken meanwhile.
+#[tokio::test]
+async fn it_stops_with_a_session_open() {
+    let _alone = SIGNALS.lock().await;
+    use prima::teller::{Answer, Binding, Held, Opening};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let scratch = Scratch::new();
+    let config = Config {
+        dir: scratch.path().to_owned(),
+        socket: socket(&scratch),
+        home_uid: own_user(),
+    };
+    // Every task is the runtime's own thread's, so each waits for the others.
+    let ask = async |job: Job| {
+        let mut stream = loop {
+            match tokio::net::UnixStream::connect(&config.socket).await {
+                Ok(stream) => break stream,
+                Err(_) => tokio::time::sleep(Duration::from_millis(1)).await,
+            }
+        };
+        let frame = Frame::from(job).write().unwrap();
+        stream.write_all(&frame).await.unwrap();
+        let mut head = [0; FRAME_HEAD_BYTES];
+        stream.read_exact(&mut head).await.unwrap();
+        let (_, length) = prima::teller::FrameKind::read(head).unwrap();
+        let mut payload = vec![0; length];
+        stream.read_exact(&mut payload).await.unwrap();
+        match Control::decode(&payload).unwrap() {
+            Control::Answer(answer) => (stream, answer),
+            other => panic!("{other:?}"),
+        }
+    };
+    let binding: Binding = support::binding_of(
+        prima::teller::CredentialKind::ApiKey,
+        "api.example.com",
+        true,
+    );
+    let session = async {
+        let greeting = Job::Hello {
+            v: VERSION.to_owned(),
+            home: home(),
+            opening: Some(Opening {
+                activation: prima::Activation::mint(1, [0; 10]),
+                generation: support::opening(1),
+            }),
+        };
+        let (_, Answer::Hello { intake, .. }) = ask(greeting).await else {
+            panic!("it is greeted");
+        };
+        let sealed = support::seal_as_a_browser(&intake, &binding, b"{\"value\":\"sk-1\"}");
+        let seal = Job::Seal {
+            generation: support::opening(1),
+            binding: binding.clone(),
+            sealed,
+        };
+        let (_, Answer::Sealed { envelope }) = ask(seal).await else {
+            panic!("it is kept");
+        };
+        let mask = Job::Mask {
+            generation: support::opening(1),
+            disclosed: vec![Held {
+                binding: Box::new(binding.clone()),
+                envelope,
+            }],
+        };
+        let (mut open, answer) = ask(mask).await;
+        assert_eq!(answer, Answer::Masking);
+        // An open session keeps it awake past its idle time.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let told = Instant::now();
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM)
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            UnixStream::connect(&config.socket).is_err(),
+            "it takes no job"
+        );
+        assert_eq!(open.read(&mut [0; 1]).await.unwrap(), 0, "it is cut");
+        told.elapsed()
+    };
+    let (idle, stop) = (Duration::from_millis(100), Duration::from_millis(500));
+    let serving = testkit::serve_oneself(&config, idle, stop);
+    let (served, took) = tokio::join!(serving, session);
+    served.unwrap();
+    assert!(took >= stop, "after {took:?}");
+}
+
 #[tokio::test]
 async fn it_waits_cold_and_ends_once_it_was_warm_and_idle() {
+    let _alone = SIGNALS.lock().await;
     let scratch = Scratch::new();
     let keyring = scratch.path().join("keyring.json");
     let config = Config {
@@ -224,7 +330,7 @@ async fn it_waits_cold_and_ends_once_it_was_warm_and_idle() {
         home_uid: own_user(),
     };
     let idle = Duration::from_millis(200);
-    let serving = testkit::serve_oneself(&config, idle);
+    let serving = testkit::serve_oneself(&config, idle, idle);
     tokio::pin!(serving);
     let cold = tokio::time::timeout(3 * idle, &mut serving).await;
     assert!(cold.is_err(), "cold, it waits");

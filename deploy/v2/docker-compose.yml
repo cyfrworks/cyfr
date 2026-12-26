@@ -88,10 +88,9 @@ services:
       - teller
     restart: always
     stop_grace_period: 10s
-    deploy:
-      resources:
-        limits:
-          memory: 256M
+    # The two are one number: nothing of its memory goes to a disk's swap.
+    mem_limit: 64m
+    memswap_limit: 64m
 
   # A home without a Locus opens, and runs nothing. One with it has `locus`
   # among its profiles and its image, a release's own by its digest, in

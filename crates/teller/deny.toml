@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# What the teller is built of (teller.md §2): every crate in its release, by
+# name. One that is not listed is refused, whoever brought it, and adding
+# one is a stated decision: the process that opens every credential of a
+# home is read whole. There is no database, no resolver, no log exporter
+# and no decompressor among them, and none is to be.
+#
+#   cargo deny --manifest-path crates/teller/Cargo.toml --locked check
+#
+# A crate under an advisory, of a licence not listed, from a source other
+# than crates.io or at two versions is refused with it. v2-suites.yml runs
+# all but the advisories, which change without this repository changing.
+
+[graph]
+# What an image is built for.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+]
+all-features = false
+# The tests' own crates are in no release.
+exclude-dev = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# The certificate roots are CDLA-Permissive-2.0, and AWS-LC is ISC and
+# BSD-3-Clause beside its Apache-2.0.
+allow = ["Apache-2.0", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "MIT", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+skip = [
+    { crate = "syn@2.0.119", reason = "zeroize_derive's, beside the other macros' syn 3: neither is in the program" },
+]
+allow = [
+    "teller",
+    # Its own (teller.md §2).
+    "aes-gcm",
+    "getrandom",
+    "hkdf",
+    "hmac",
+    "hpke",
+    "hyper",
+    "prima",
+    "rustix",
+    "rustls",
+    "serde",
+    "serde_json",
+    "sha2",
+    "tokio",
+    "tokio-rustls",
+    "webpki-roots",
+    "zeroize",
+    # Theirs.
+    "aead",
+    "aes",
+    "atomic-waker",
+    "autocfg",
+    "aws-lc-rs",
+    "aws-lc-sys",
+    "base16ct",
+    "base64",
+    "bitflags",
+    "block-buffer",
+    "bytes",
+    "cc",
+    "cfg-if",
+    "cipher",
+    "cmake",
+    "cmov",
+    "const-oid",
+    "cpubits",
+    "cpufeatures",
+    "crypto-bigint",
+    "crypto-common",
+    "ctr",
+    "ctutils",
+    "der",
+    "digest",
+    "dunce",
+    "elliptic-curve",
+    "errno",
+    "ff",
+    "find-msvc-tools",
+    "fs_extra",
+    "futures-core",
+    "ghash",
+    "group",
+    "http",
+    "http-body",
+    "httparse",
+    "hybrid-array",
+    "inout",
+    "ipnet",
+    "itoa",
+    "jobserver",
+    "libc",
+    "linux-raw-sys",
+    "memchr",
+    "mio",
+    "num-traits",
+    "once_cell",
+    "p256",
+    "p384",
+    "p521",
+    "pin-project-lite",
+    "pkg-config",
+    "polyval",
+    "primefield",
+    "primeorder",
+    "proc-macro2",
+    "quote",
+    "rand_core",
+    "rustls-pki-types",
+    "rustls-webpki",
+    "sec1",
+    "serde_core",
+    "serde_derive",
+    "shlex",
+    "signal-hook-registry",
+    "smallvec",
+    "socket2",
+    "subtle",
+    "syn",
+    "tokio-macros",
+    "try-lock",
+    "typenum",
+    "unicode-ident",
+    "universal-hash",
+    "untrusted",
+    "uuid",
+    "want",
+    "wnaf",
+    "zeroize_derive",
+    "zmij",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

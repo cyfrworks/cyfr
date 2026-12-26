@@ -63,6 +63,8 @@ pub mod message {
             mcp: true,
             resource: None,
             labels: &[("body", "Message"), ("thread", "Thread")],
+            title: "Send a message",
+            sentence: None,
         };
         type Args = MessageSendArgs;
         type Answer = MessageSendAnswer;

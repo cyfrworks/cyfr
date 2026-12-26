@@ -62,6 +62,8 @@ pub mod frame {
                 kind: "entry",
             }),
             labels: &[("entry", "Tincture")],
+            title: "Open",
+            sentence: None,
         };
         type Args = FrameOpenArgs;
         type Answer = FrameOpenAnswer;

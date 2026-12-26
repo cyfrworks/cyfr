@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use prima::op::ScopeClass;
 use prima::testkit::contracts_json;
 use prima::{Class, GateRejection, Generation, Operation, Plane, RunId, Stage, Stream, TurnId};
 use sanctum::testing::{AllowGate, Fences, Parts, people, person};
@@ -66,11 +67,18 @@ fn examples(name: &str, kind: &str) -> &'static Value {
     &file.unwrap_or_else(|| panic!("{name} has no examples"))[kind][name]
 }
 
-/// Fails unless each case was read or refused as it expects.
-fn held(name: &str, case: &Value, read: Result<(), GateRejection>) {
+/// Fails unless each case was read or refused as it expects. `seated` is
+/// whether what it is of reaches a shared thread by a seat.
+fn held(name: &str, seated: bool, case: &Value, read: Result<(), GateRejection>) {
     let why = &case["why"];
     match (case["expect"].as_str().unwrap(), read) {
         ("accepted", Ok(())) => {}
+        // Read, and refused its place: nobody of a test's home sits in the
+        // shared thread an example names. Nothing else is refused a place
+        // it was read for.
+        ("accepted", Err(rejection))
+            if seated
+                && (rejection.class(), rejection.stage()) == (Class::NotFound, Stage::Where) => {}
         ("refused", Err(rejection)) => {
             let met = (rejection.class(), rejection.stage());
             assert_eq!(
@@ -142,7 +150,8 @@ impl Examples {
             for case in calls {
                 let raw = RawCall::new(raw(&case["args"]));
                 let admitted = self.sanctum.gate().admit::<O>(caller, raw).await;
-                held(&name, case, admitted.map(drop));
+                let seated = O::DECL.scope == ScopeClass::Shared;
+                held(&name, seated, case, admitted.map(drop));
             }
         }
         // What its owner answers is written as its declaration says.
@@ -163,7 +172,9 @@ impl Examples {
             for case in subjects {
                 let subject = RawSubject(raw(&case["args"]));
                 let opened = self.sanctum.gate().open::<S>(caller, subject).await;
-                held(&name, case, opened.map(drop).map_err(GateRejection::from));
+                let seated = S::DECL.scope == ScopeClass::Shared;
+                let opened = opened.map(drop).map_err(GateRejection::from);
+                held(&name, seated, case, opened);
             }
         }
         written::<S::Item>(&name, &examples["items"]);

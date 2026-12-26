@@ -8,6 +8,7 @@
 //! worker key alone, and a runner its attempt's two, so neither signs what
 //! another would accept.
 
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::b64;
@@ -29,7 +30,8 @@ pub(super) const ATTEMPT_SEAL: &str = "cyfr-locus/v1/runtime/seal";
 pub(super) const ATTEMPT_KEYS: &str = "cyfr-locus/v1/runtime/attempt-keys";
 
 /// The attempt a run's keys are bound to, each id as the wire writes it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Attempt {
     pub athanor_id: String,
     pub execution_id: String,

@@ -23,9 +23,12 @@ const OF_EVERY_CRATE: [&str; 8] = [
     "wit/",
 ];
 
-/// Files outside of a crate, and the crates that read them.
-const READ_BY: [(&str, &[&str]); 4] = [
+/// Files outside of a crate, and the crates that read them. The rules of
+/// authority are compiled into the generator and into Sanctum, which decides
+/// by them.
+const READ_BY: [(&str, &[&str]); 5] = [
     ("contracts/", &["contracts-gen"]),
+    ("contracts/authority.json", &["sanctum"]),
     ("contracts/generated/mcp/", &["emissary"]),
     ("contracts/generated/conformance/", &["cyfrd"]),
     ("seed/", &["aqua", "compendium", "opus"]),
@@ -66,6 +69,9 @@ const SUITES: [(&str, bool, &[&str]); 10] = [
         &[
             "Dockerfile.cyfrd",
             "crates/cyfrd/",
+            // The teller's wire, and what it masks by.
+            "crates/prima/src/mask.rs",
+            "crates/prima/src/teller.rs",
             "crates/teller/",
             "deploy/v2/",
             "scripts/v2/stack-smoke.sh",
@@ -211,6 +217,7 @@ mod tests {
     }
 
     const WIRED: &str = "codex keeper prism-kernel runner";
+    const WIRED_AND_STACK: &str = "codex keeper prism-kernel runner stack";
     const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum";
 
     #[test]
@@ -224,6 +231,10 @@ mod tests {
                 "contracts/generated/conformance/thread.json",
                 "contracts-gen cyfrd",
             ),
+            (
+                "contracts/authority.json",
+                "aqua contracts-gen cyfrd sanctum",
+            ),
             ("Cargo.lock", ALL),
             ("crates/build/index.rs", ALL),
             ("crates/gone/src/lib.rs", ALL),
@@ -231,6 +242,18 @@ mod tests {
         ] {
             assert_eq!(of(&[path])[1], packages, "{path}");
         }
+    }
+
+    /// Sanctum is built from the rules of authority, as the generator is:
+    /// a change of them is a change of both, and of no crate that reads
+    /// neither.
+    #[test]
+    fn the_rules_of_authority_change_whoever_is_built_from_them() {
+        let said = of(&["contracts/authority.json"]);
+        assert_eq!(said[0], "contracts-gen sanctum");
+        assert_eq!(said[1], "aqua contracts-gen cyfrd sanctum");
+        let beside = of(&["contracts/catalog/thread.yaml"]);
+        assert_eq!(beside[..2], ["contracts-gen", "contracts-gen"]);
     }
 
     #[test]
@@ -262,6 +285,7 @@ mod tests {
             ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
             ("scripts/v2/measure/measure.py", ""),
             ("crates/teller/src/process.rs", "stack"),
+            ("crates/prima/src/teller.rs", WIRED_AND_STACK),
             ("crates/cyfrd/src/listen.rs", "stack"),
             ("crates/cyfrd/src/gen/roster/thread.rs", ""),
             ("Dockerfile.cyfrd.dockerignore", "stack"),

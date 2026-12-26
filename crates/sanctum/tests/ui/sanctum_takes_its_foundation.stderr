@@ -1,0 +1,15 @@
+error[E0382]: borrow of moved value: `base`
+  --> tests/ui/sanctum_takes_its_foundation.rs:11:13
+   |
+ 9 | fn twice(base: Foundation, ports: Ports) {
+   |          ---- move occurs because `base` has type `Foundation`, which does not implement the `Copy` trait
+10 |     let _home = base.open(ports);
+   |                      ----------- `base` moved due to this method call
+11 |     let _ = base.quota();
+   |             ^^^^ value borrowed here after move
+   |
+note: `sanctum::Foundation::open` takes ownership of the receiver `self`, which moves `base`
+  --> src/lib.rs
+   |
+   |     pub fn open(self, ports: Ports) -> Sanctum {
+   |                 ^^^^

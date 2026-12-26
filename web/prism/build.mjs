@@ -17,6 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
@@ -25,8 +26,15 @@ import { build as bundle, transform } from "esbuild";
 const root = new URL(".", import.meta.url);
 const at = (path) => fileURLToPath(new URL(path, root));
 
-/** The most the kernel may be: lines of its source, and bytes gzipped. */
+/**
+ * The most the kernel may be: lines of the source that is written by hand,
+ * and bytes gzipped of all of it. The lists the catalog generates into
+ * `kernel/src/gen/allow/` grow with the catalog and are read by nobody line
+ * for line: they count towards the bytes alone. Nothing else is set apart,
+ * whatever folder it is in.
+ */
 export const KERNEL_LINES = 2000;
+const GENERATED = "kernel/src/gen/allow/";
 export const KERNEL_GZIP_BYTES = 20_000;
 export const SDK_GZIP_BYTES = 10_000;
 
@@ -48,6 +56,19 @@ const styleText = {
   },
 };
 
+/** The modules of a folder, in the order of their names: `gathered:<folder>`, from beside whatever imports it. */
+const gathered = {
+  name: "gathered",
+  setup(build) {
+    build.onResolve({ filter: /^gathered:/ }, ({ path, resolveDir }) => ({ path: join(resolveDir, path.slice("gathered:".length)), namespace: "gathered" }));
+    build.onLoad({ filter: /.*/, namespace: "gathered" }, async ({ path }) => {
+      const names = (await readdir(path)).filter((name) => name.endsWith(".ts")).sort();
+      const imports = names.map((name, nth) => `import * as m${nth} from ${JSON.stringify(`./${name}`)};`);
+      return { resolveDir: path, loader: "js", contents: `${imports.join("\n")}\nexport default [${names.map((_, nth) => `m${nth}`)}];` };
+    });
+  },
+};
+
 async function script(entry, format, plugins = []) {
   const { outputFiles } = await bundle({
     entryPoints: [at(entry)],
@@ -63,10 +84,12 @@ async function script(entry, format, plugins = []) {
   return outputFiles[0].contents;
 }
 
-async function lines(directory) {
+/** The lines of the TypeScript under `directory`, but for what is under `apart`. */
+async function lines(directory, apart) {
   let total = 0;
   for (const entry of await readdir(at(directory), { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+    if (`${entry.parentPath}/`.startsWith(at(apart))) continue;
     const text = await readFile(`${entry.parentPath}/${entry.name}`, "utf8");
     total += text.split("\n").length - 1;
   }
@@ -76,13 +99,13 @@ async function lines(directory) {
 /** Builds everything into `out`, and resolves to the manifest it wrote. */
 export async function build(out = at("dist/")) {
   const [kernel, sdk, app, appStyle, appPage, kernelPage, kernelLines] = await Promise.all([
-    script("kernel/src/main.ts", "iife", [styleText]),
+    script("kernel/src/main.ts", "iife", [styleText, gathered]),
     script("sdk/src/main.ts", "iife"),
     script("app/src/main.ts", "esm"),
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
     readFile(at("app/static/index.html")),
     readFile(at("kernel/static/index.html"), "utf8"),
-    lines("kernel/src/"),
+    lines("kernel/src/", GENERATED),
   ]);
   const appFiles = { "app.css": Buffer.from(appStyle.code), "app.js": app, "index.html": appPage };
   const appHash = hashOf(...Object.entries(appFiles).flat());
@@ -100,7 +123,7 @@ export async function build(out = at("dist/")) {
   };
   const over = [
     [manifest.kernel.gzip_bytes, KERNEL_GZIP_BYTES, "the kernel's script, gzipped bytes, which stay under it", true],
-    [manifest.kernel.source_lines, KERNEL_LINES, "the kernel's source, lines"],
+    [manifest.kernel.source_lines, KERNEL_LINES, "the kernel's source written by hand, lines"],
     [manifest.sdk.gzip_bytes, SDK_GZIP_BYTES, "the SDK's script, gzipped bytes"],
   ].filter(([is, most, , strictly]) => (strictly ? is >= most : is > most));
   if (over.length > 0) {

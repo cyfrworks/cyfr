@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: settings
+owner: sanctum
+
+operations:
+  settings.get:
+    summary: How this CYFR is set up, and the most it lets anyone have.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: home
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: false
+    mcp: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      settings:
+        type: object
+        additionalProperties: false
+        required: [revision, caps]
+        properties:
+          revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+          caps: { $ref: "#/$defs/Caps" }
+    words:
+      title: Settings
+
+$defs:
+  # The most of each a person may have. One that is left out is not capped.
+  Caps:
+    type: object
+    additionalProperties: false
+    properties:
+      shared_threads_made: { type: integer, minimum: 0, maximum: 1000000 }
+      seats_per_thread: { type: integer, minimum: 2, maximum: 1000000 }
+      pairs_per_person: { type: integer, minimum: 0, maximum: 1000000 }
+      athanor_bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }

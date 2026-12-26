@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! One request to one address, over one connection that nothing else uses.
+//! One request to one address, over one connection that nothing else uses:
+//! a home's own, whose answer is masked and passed on (`Sending`), one of
+//! the teller's, whose answer it reads itself (`fetch`), and one that opens
+//! a socket (`upgrade`).
 //!
 //! A redirect is an answer like any other, and nothing is tried twice.
 
 use std::future::poll_fn;
 use std::io;
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker, ready};
@@ -15,8 +17,9 @@ use std::{collections::VecDeque, convert::Infallible};
 
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1;
-use hyper::header::{CONTENT_ENCODING, HeaderValue, TRANSFER_ENCODING};
+use hyper::header::{CONTENT_ENCODING, HeaderValue, TRANSFER_ENCODING, UPGRADE};
 use hyper::{HeaderMap, Request, Response, StatusCode};
+use prima::Secret;
 use prima::mask::Forms;
 use prima::net::FRAMING_HEADERS;
 use prima::teller::{MAX_FRAME_BYTES, TellerRefusal};
@@ -30,6 +33,7 @@ use tokio::sync::{Notify, mpsc};
 )]
 use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
+use zeroize::Zeroizing;
 
 use crate::request::Ready;
 
@@ -152,12 +156,15 @@ impl Body for Outgoing {
     }
 }
 
+/// An answer's head, with the credential masked.
+pub(crate) struct Head {
+    pub(crate) status: u16,
+    pub(crate) headers: Vec<(String, String)>,
+}
+
 /// What became of a request, in the order it did.
 pub(crate) enum Said {
-    Head {
-        status: u16,
-        headers: Vec<(String, String)>,
-    },
+    Head(Head),
     Data(Vec<u8>),
     /// The answer was whole.
     End,
@@ -205,23 +212,12 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
 
     async fn dial(self, tell: &mpsc::Sender<Said>) -> Result<(), Failed> {
         self.upload.settled().await;
-        let stream = connect(self.ready.address).await?;
-        match self.ready.name.clone() {
-            None => self.talk(stream, tell).await,
-            Some(name) => {
-                let stream = TlsConnector::from(self.tls.clone())
-                    .connect(name, stream)
-                    .await
-                    .map_err(|_| TellerRefusal::TlsFailed)?;
-                self.talk(stream, tell).await
-            }
-        }
+        let stream = connect(&self.ready, &self.tls).await?;
+        self.talk(stream, tell).await
     }
 
-    async fn talk<S>(self, stream: S, tell: &mpsc::Sender<Said>) -> Result<(), Failed>
-    where
-        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    {
+    /// Speaks over `stream`, which is the upstream's.
+    pub(crate) async fn talk(self, stream: Wire, tell: &mpsc::Sender<Said>) -> Result<(), Failed> {
         let (mut sender, connection) = http1::handshake(Io(stream))
             .await
             .map_err(|_| TellerRefusal::ConnectFailed)?;
@@ -234,36 +230,183 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
         driver.spawn(connection);
         (self.admitted)()?;
 
-        let mut request = Request::new(self.upload.body());
-        *request.method_mut() = self.ready.method;
-        *request.uri_mut() = self.ready.target;
-        *request.headers_mut() = self.ready.headers;
         let response = sender
-            .send_request(request)
+            .send_request(request(self.ready, self.upload.body()))
             .await
             .map_err(|_| Failed::Cut)?;
 
         let (head, body) = Response::into_parts(response);
+        let told = answer(self.mask, head.status, &head.headers);
         if head.status == StatusCode::SWITCHING_PROTOCOLS {
             // What follows is no body, and nobody asked for it.
-            return said(tell, answer(self.mask, head.status, &head.headers)).await;
+            return said(tell, Said::Head(told)).await;
         }
         if is_encoded(&head.headers) {
             return Err(TellerRefusal::Unmaskable.into());
         }
-        said(tell, answer(self.mask, head.status, &head.headers)).await?;
+        said(tell, Said::Head(told)).await?;
         relay(body, self.mask, self.response_bytes, tell).await
     }
 }
 
-async fn connect(address: SocketAddr) -> Result<TcpStream, TellerRefusal> {
-    let stream = TcpStream::connect(address)
+fn request<B>(ready: Ready, body: B) -> Request<B> {
+    let mut request = Request::new(body);
+    *request.method_mut() = ready.method;
+    *request.uri_mut() = ready.target;
+    *request.headers_mut() = ready.headers;
+    request
+}
+
+/// A body that is whole, and zeroed once it was sent.
+struct Whole(Option<Bytes>);
+
+impl Whole {
+    fn new(body: Zeroizing<Vec<u8>>) -> Self {
+        Self((!body.is_empty()).then(|| Bytes::from_owner(body)))
+    }
+}
+
+impl Body for Whole {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        Poll::Ready(self.0.take().map(|bytes| Ok(Frame::data(bytes))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.0.is_none()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.0.as_ref().map_or(0, |bytes| bytes.len() as u64))
+    }
+}
+
+/// Sends `body` and reads the answer whole, up to `most` bytes of it. The
+/// teller asks this for itself: nothing of it reaches the home as it is.
+pub(crate) async fn fetch(
+    ready: Ready,
+    body: Zeroizing<Vec<u8>>,
+    tls: &Arc<ClientConfig>,
+    most: usize,
+    admitted: impl Fn() -> Result<(), TellerRefusal>,
+) -> Result<(StatusCode, Secret<Vec<u8>>), Failed> {
+    let stream = connect(&ready, tls).await?;
+    let (mut sender, connection) = http1::handshake(Io(stream))
+        .await
+        .map_err(|_| TellerRefusal::ConnectFailed)?;
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the connection's one task, which ends with the request it carries"
+    )]
+    let mut driver = JoinSet::new();
+    driver.spawn(connection);
+    admitted()?;
+    let response = sender
+        .send_request(request(ready, Whole::new(body)))
+        .await
+        .map_err(|_| Failed::Cut)?;
+    let (head, mut body) = Response::into_parts(response);
+    if is_encoded(&head.headers) {
+        return Err(TellerRefusal::Unmaskable.into());
+    }
+    // Room for all it may be, so that no part is left where it grew from.
+    let mut whole = Zeroizing::new(Vec::with_capacity(most));
+    while let Some(piece) = next_piece(&mut body).await? {
+        if whole.len() + piece.len() > most {
+            return Err(TellerRefusal::TooLarge.into());
+        }
+        whole.extend_from_slice(&piece);
+    }
+    Ok((head.status, Secret::new(std::mem::take(&mut *whole))))
+}
+
+/// What came of asking for a socket.
+pub(crate) struct Upgraded {
+    pub(crate) head: Head,
+    /// The socket, if it is one, and what of it came with the head. Of any
+    /// other answer the head is all that is told.
+    pub(crate) open: Option<(Wire, Bytes)>,
+}
+
+/// Asks for a WebSocket. It is one only without an extension: what one
+/// changes, no credential is found in.
+pub(crate) async fn upgrade(
+    ready: Ready,
+    mask: &Forms,
+    tls: &Arc<ClientConfig>,
+    admitted: impl Fn() -> Result<(), TellerRefusal>,
+) -> Result<Upgraded, Failed> {
+    let stream = connect(&ready, tls).await?;
+    let (mut sender, mut connection) = http1::handshake(Io(stream))
+        .await
+        .map_err(|_| TellerRefusal::ConnectFailed)?;
+    admitted()?;
+    let asked = sender.send_request(request(ready, Whole(None)));
+    tokio::pin!(asked);
+    // The connection is driven here and not by a task: once it is upgraded,
+    // its stream is taken back out of it.
+    let mut is_driven = true;
+    let response = loop {
+        tokio::select! {
+            response = &mut asked => break response,
+            _ = poll_fn(|cx| connection.poll_without_shutdown(cx)), if is_driven => is_driven = false,
+        }
+    };
+    let head = response.map_err(|_| Failed::Cut)?;
+    let told = answer(mask, head.status(), head.headers());
+    if head.status() != StatusCode::SWITCHING_PROTOCOLS {
+        return Ok(Upgraded {
+            head: told,
+            open: None,
+        });
+    }
+    let is_socket = |value: &HeaderValue| value.as_bytes().eq_ignore_ascii_case(b"websocket");
+    if !head.headers().get(UPGRADE).is_some_and(is_socket)
+        || head.headers().contains_key("sec-websocket-extensions")
+    {
+        return Err(TellerRefusal::Unmaskable.into());
+    }
+    if is_driven {
+        poll_fn(|cx| connection.poll_without_shutdown(cx))
+            .await
+            .map_err(|_| Failed::Cut)?;
+    }
+    let parts = connection.into_parts();
+    Ok(Upgraded {
+        head: told,
+        open: Some((parts.io.0, parts.read_buf)),
+    })
+}
+
+/// A connection to an upstream, secured or not.
+pub(crate) trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> Duplex for S {}
+pub(crate) type Wire = Box<dyn Duplex>;
+
+/// Connects to where `ready` goes, and holds the other end to the name it
+/// is to be.
+async fn connect(ready: &Ready, tls: &Arc<ClientConfig>) -> Result<Wire, TellerRefusal> {
+    let stream = TcpStream::connect(ready.address)
         .await
         .map_err(|_| TellerRefusal::ConnectFailed)?;
     stream
         .set_nodelay(true)
         .map_err(|_| TellerRefusal::ConnectFailed)?;
-    Ok(stream)
+    match ready.name.clone() {
+        None => Ok(Box::new(stream)),
+        Some(name) => {
+            let stream = TlsConnector::from(tls.clone())
+                .connect(name, stream)
+                .await
+                .map_err(|_| TellerRefusal::TlsFailed)?;
+            Ok(Box::new(stream))
+        }
+    }
 }
 
 async fn said(tell: &mpsc::Sender<Said>, said: Said) -> Result<(), Failed> {
@@ -292,7 +435,7 @@ fn masked(mask: &Forms, value: &[u8]) -> Vec<u8> {
 
 /// The head with the credential masked, and without what framed the body
 /// on its way here.
-fn answer(mask: &Forms, status: StatusCode, headers: &HeaderMap) -> Said {
+fn answer(mask: &Forms, status: StatusCode, headers: &HeaderMap) -> Head {
     let headers = headers
         .iter()
         .filter(|(name, _)| !FRAMING_HEADERS.contains(&name.as_str()))
@@ -303,10 +446,21 @@ fn answer(mask: &Forms, status: StatusCode, headers: &HeaderMap) -> Said {
             (name.as_str().to_owned(), value)
         })
         .collect();
-    Said::Head {
+    Head {
         status: status.as_u16(),
         headers,
     }
+}
+
+/// The next bytes of `body`, or none once it is over.
+async fn next_piece(body: &mut Incoming) -> Result<Option<Bytes>, Failed> {
+    while let Some(frame) = poll_fn(|cx| Pin::new(&mut *body).poll_frame(cx)).await {
+        // Anything but data is trailers, which this wire has no place for.
+        if let Ok(piece) = frame.map_err(|_| Failed::Cut)?.into_data() {
+            return Ok(Some(piece));
+        }
+    }
+    Ok(None)
 }
 
 async fn relay(
@@ -317,11 +471,7 @@ async fn relay(
 ) -> Result<(), Failed> {
     let mut stream = mask.stream();
     let mut taken = 0;
-    while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
-        let Ok(piece) = frame.map_err(|_| Failed::Cut)?.into_data() else {
-            // Trailers, which this wire has no place for.
-            continue;
-        };
+    while let Some(piece) = next_piece(&mut body).await? {
         taken += piece.len() as u64;
         if taken > limit {
             return Err(TellerRefusal::TooLarge.into());

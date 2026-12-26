@@ -53,6 +53,8 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+#[path = "home/authority.rs"]
+mod authority;
 #[path = "home/heard.rs"]
 mod heard;
 
@@ -73,6 +75,9 @@ struct Invoke;
 struct Probe;
 /// A run of a reagent, by the name and on the planes Opus declares it.
 struct Start;
+/// Something its person signs for that only takes authority away, as
+/// removing a device is.
+struct Remove;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -123,6 +128,8 @@ const fn declared(
         mcp: false,
         resource,
         labels: &[],
+        title: "Act",
+        sentence: None,
     }
 }
 
@@ -153,6 +160,22 @@ impl Operation for Probe {
         &[Plane::External, Plane::Run, Plane::Turn],
         None,
     );
+    type Args = ProbeArgs;
+    type Answer = ();
+
+    fn thread(_args: &ProbeArgs) -> Option<ThreadRef> {
+        None
+    }
+}
+
+impl Operation for Remove {
+    const NAME: OpName = OpName::declared("test.remove");
+    const DECL: &'static OpDecl = &{
+        let mut decl = declared(Self::NAME, Effect::Write, &[Plane::External], None);
+        decl.fresh = Some(prima::op::Fresh::PairingRevocation);
+        decl.reduces_authority = Reduces::Yes;
+        decl
+    };
     type Args = ProbeArgs;
     type Answer = ();
 
@@ -318,7 +341,11 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
     let catalog = sanctum::ops::declare(Catalog::default());
     let parts = Parts {
         clock: clock.clone(),
-        catalog: catalog.with::<Invoke>().with::<Probe>().with::<Start>(),
+        catalog: catalog
+            .with::<Invoke>()
+            .with::<Probe>()
+            .with::<Start>()
+            .with::<Remove>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         custody: teller.custody(),
@@ -2963,4 +2990,467 @@ async fn sanctums_own_consumer_passes_each_record_it_is_owed() {
     assert!(inline.take("sanctum.frame_call").is_none());
     sanctum.start();
     assert!(inline.take("sanctum.frame_call").is_some());
+}
+
+/// An operation the catalog declares and this home keeps no rows for is not
+/// here, for anyone: nobody is asked to sign for a change that cannot be
+/// made, and what it is written down as is what an unknown name is.
+#[tokio::test]
+async fn an_operation_this_home_does_not_answer_is_not_here_and_asks_nobody() {
+    use sanctum::ops::{KeyCreate, ShareCreate, VaultList};
+
+    let home = home();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let not_here = at(Class::NotFound, "not_offered_here", Stage::Known);
+    let key = json!({ "label": "ci", "may": ["read"] });
+    let refused = gate.admit::<KeyCreate>(&me, raw(key)).await;
+    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
+    let share = json!({ "subject": "t:local.weather-lookup", "audience": { "everyone": {} } });
+    let refused = gate.admit::<ShareCreate>(&me, raw(share)).await;
+    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
+    let refused = gate.admit::<VaultList>(&me, raw(json!({}))).await;
+    assert_eq!(why(refused.map(|_| unreachable!())), not_here);
+    assert!(home.waiting(&me).await.is_empty());
+    // One that is answered is asked for as it was.
+    asked(home.pair(&me, raw(a_pairing())).await);
+    assert_eq!(home.waiting(&me).await.len(), 1);
+}
+
+/// While storage is depleted a card is denied or cancelled, and nothing
+/// that would take more on settles: what waits offers no more, and an
+/// approval that is sent all the same is refused as anything is that needs
+/// room.
+#[tokio::test]
+async fn a_depleted_home_takes_a_denial_and_a_cancellation_and_no_approval() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let line = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let other = asked_card(home.checks(http(run, person, 2, "the reagent")).await);
+    let change = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let shown = home.card(&me, change).await;
+    let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+    assert_eq!(shown.verdicts, [Verdict::Cancel, Verdict::Sign]);
+
+    let store = home.sanctum.store();
+    home.clock.leave_free(0);
+    arca::testkit::look_at_disk(store);
+    assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+
+    assert_eq!(home.card(&me, line).await.verdicts, [Verdict::Deny]);
+    let waits = home.card(&me, change).await;
+    assert_eq!(
+        (waits.verdicts, waits.signing),
+        (vec![Verdict::Cancel], None)
+    );
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Handler);
+    for verdict in ["allow_once", "allow_always"] {
+        assert_eq!(why(home.says(&me, line, verdict).await), no_room);
+    }
+    // Storing a credential takes authority on, so its signature waits too.
+    let sign = json!({
+        "card": change, "revision": shown.revision, "verdict": "sign", "signed": signed,
+    });
+    assert_eq!(why(home.settle(&me, raw(sign.clone())).await), no_room);
+    // No surface gives a verdict of another card's, depleted or not.
+    let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
+    assert_eq!(why(home.says(&me, line, "cancel").await), not_here);
+    assert_eq!(home.owed(), 0);
+
+    answer(home.says(&me, line, "deny").await);
+    answer(home.says(&me, change, "cancel").await);
+    assert_eq!(home.owed(), 2);
+
+    // With room again an approval is taken as it was before.
+    home.clock.leave_free(4 * arca::testkit::MARK);
+    arca::testkit::look_at_disk(store);
+    assert_eq!(store.reserve(), arca::ReserveState::Ok);
+    let offered = home.card(&me, other).await.verdicts;
+    assert_eq!(
+        offered,
+        [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways]
+    );
+    answer(home.says(&me, other, "allow_once").await);
+}
+
+/// What a secret is bound to is on the card its person signs: the digest
+/// the teller is handed with it, and another for another revision.
+#[tokio::test]
+async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
+    let home = home();
+    let me = home.alice().await;
+    let bound = |card: &Card| {
+        let facts = card.facts.iter();
+        let fact = facts.filter(|fact| fact.label == "Bound as");
+        let said: Vec<_> = fact.map(|fact| fact.value.clone()).collect();
+        assert_eq!(said.len(), 1, "{:?}", card.facts);
+        said[0].clone()
+    };
+    let args = a_key("OpenAI", "api_key", KEY, 1);
+    let first = asked(home.put(&me, raw(args.clone())).await);
+    let shown = bound(&home.card(&me, first).await);
+    answer(home.signs(&me, &alice(), first).await);
+    home.seals();
+    answer(home.put(&me, with(first, args)).await);
+    let sealed = home
+        .teller
+        .asked()
+        .into_iter()
+        .find_map(|(job, _)| match job {
+            Job::Seal { binding, .. } => Some(binding.digest().unwrap().to_string()),
+            Job::Hello { .. } | Job::Send { .. } => None,
+        });
+    assert_eq!(sealed, Some(shown.clone()));
+
+    let again = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 2))).await);
+    assert_ne!(bound(&home.card(&me, again).await), shown);
+    // And another where it may be sent to more.
+    answer(home.says(&me, again, "cancel").await);
+    let mut wider = a_key("OpenAI", "api_key", KEY, 2);
+    wider["destination"]["methods"] = json!(["POST", "GET"]);
+    let wider = asked(home.put(&me, raw(wider)).await);
+    assert_ne!(bound(&home.card(&me, wider).await), shown);
+}
+
+/// Whoever claims work for a standing holds it in that transaction: live
+/// there, with its person and the most it does, or refused.
+#[tokio::test]
+async fn a_standing_is_held_only_while_it_acts() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (channel, code) = home.pairs(&me).await;
+    let held = |home: &Home| {
+        let standings = home.sanctum.standings();
+        let store = home.sanctum.store().clone();
+        async move {
+            let held = store.write(Lane::Normal, move |tx| {
+                let live = standings.hold(tx, channel)?;
+                // What it is handed opens its person's own rows.
+                let own = ScopedRead::scope(&arca::Tx::read_athanor(tx, live.grant()));
+                Ok::<_, Refusal>((live.person(), live.ceiling().clone(), own))
+            });
+            held.await.map_err(|why| why.class)
+        }
+    };
+    // One whose chat has not sent its code acts for nobody yet.
+    assert_eq!(held(&home).await, Err(Class::Unauthenticated));
+    home.redeems(&code).await.unwrap();
+    let (person, ceiling, own) = held(&home).await.unwrap();
+    assert_eq!(person, person_of(&me));
+    assert!(matches!(own, prima::ScopeId::Athanor(_)), "{own:?}");
+    assert_eq!(ceiling.kind, sanctum::authority::StandingKind::Channel);
+    assert_eq!(ceiling.effects, [Effect::Read, Effect::Write]);
+
+    testing::stop(&home.sanctum, channel, false).await;
+    assert_eq!(held(&home).await, Err(Class::Unauthenticated));
+    let nobodys = StandingId::mint(1, [9; 10]);
+    let standings = home.sanctum.standings();
+    let none = home.sanctum.store().write(Lane::Normal, move |tx| {
+        standings.hold(tx, nobodys).map(|live| live.person())
+    });
+    assert_eq!(
+        none.await.map_err(|why| why.class),
+        Err(Class::Unauthenticated)
+    );
+}
+
+/// A card nobody watches is left for its person in the transaction that
+/// ends what asked: it waits for them with no time to wait out, and is
+/// answered as any other.
+#[tokio::test]
+async fn a_card_that_is_left_waits_for_its_person() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let card = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let before = home.card(&me, card).await;
+    assert_eq!(before.state, CardState::Open);
+
+    let leaves = |home: &Home, card| {
+        let cards = home.sanctum.cards();
+        let store = home.sanctum.store().clone();
+        async move {
+            let left = store.write(Lane::Normal, move |tx| cards.leave(tx, card));
+            left.await
+        }
+    };
+    leaves(&home, card).await.unwrap();
+    let left = home.card(&me, card).await;
+    assert_eq!((left.state, left.deadline), (CardState::Left, None));
+    assert_eq!(left.revision, before.revision + 1);
+    assert_eq!(left.verdicts, before.verdicts);
+    // Nobody is owed anything yet, and leaving it again changes nothing.
+    leaves(&home, card).await.unwrap();
+    leaves(&home, CardId::mint(1, [9; 10])).await.unwrap();
+    assert_eq!(home.card(&me, card).await.revision, left.revision);
+    assert_eq!(home.owed(), 0);
+    // For as long as its person may answer anything, it waits.
+    home.clock.advance_ms(50 * MINUTE_MS);
+    assert_eq!(home.card(&me, card).await.state, CardState::Left);
+    answer(home.says(&me, card, "allow_once").await);
+    assert_eq!(home.owed(), 1);
+    // One that was answered is not left: it waits no more.
+    leaves(&home, card).await.unwrap();
+    assert!(home.waiting(&me).await.is_empty());
+    assert_eq!(home.owed(), 1);
+}
+
+/// A home whose storage is depleted still takes what only takes authority
+/// away, start to end: the change is asked for, its card is signed and
+/// believed against the account as its directory has it now, and the call
+/// is made. A change that takes authority on is not asked for there.
+#[tokio::test]
+async fn a_depleted_home_asks_for_signs_and_makes_a_change_that_takes_authority_away() {
+    // Whether its directory answers or not: where it does, the home keeps
+    // its reading of the account as it settles, which takes no more room
+    // than the reading before it.
+    for reachable in [true, false] {
+        let home = home();
+        let me = home.alice().await;
+        let store = home.sanctum.store();
+        home.clock.leave_free(0);
+        arca::testkit::look_at_disk(store);
+        assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+        home.directory.reachable(reachable);
+
+        let gate = home.sanctum.gate();
+        let card = asked(done::<Remove>(gate, &me, raw(json!({}))).await);
+        let shown = home.card(&me, card).await;
+        assert_eq!(shown.verdicts, [Verdict::Cancel, Verdict::Sign]);
+        assert!(shown.signing.is_some(), "{reachable}");
+        answer(home.signs(&me, &alice(), card).await);
+        let made = done::<Remove>(gate, &me, with(card, json!({}))).await;
+        assert!(made.is_ok(), "{reachable}");
+
+        let no_room = at(Class::Unavailable, "storage_depleted", Stage::Handler);
+        let put = home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1)));
+        assert_eq!(why(put.await), no_room, "{reachable}");
+    }
+}
+
+/// A card whose time is up ends while the home's storage is depleted too:
+/// its end takes nothing on. What still waits is shown after it, with the
+/// answer a depleted home takes.
+#[tokio::test]
+async fn a_depleted_home_ends_a_card_whose_time_is_up_and_shows_what_waits() {
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let change = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let line = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let (mut raised, mut place) = (home.cards(&me).await, 0);
+    while let Some(Some(event)) = ready(raised.next()) {
+        place = place.max(event.seq.0);
+    }
+    assert_eq!(home.waiting(&me).await.len(), 2);
+
+    // The confirmation's time runs out with nobody watching, and the home
+    // has no room left.
+    home.clock.advance_ms(5 * MINUTE_MS);
+    let store = home.sanctum.store();
+    home.clock.leave_free(0);
+    arca::testkit::look_at_disk(store);
+    assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+
+    let shown = |cards: Vec<Card>| -> Vec<_> {
+        let cards = cards.into_iter();
+        cards.map(|it| (it.card, it.state, it.verdicts)).collect()
+    };
+    let waits = [(line, CardState::Open, vec![Verdict::Deny])];
+    assert_eq!(shown(home.waiting(&me).await), waits);
+    // Whoever asked for the change is owed its end, once.
+    assert_eq!(home.owed(), 1);
+    assert_eq!(shown(home.waiting(&me).await), waits);
+    assert_eq!(home.owed(), 1);
+    // Whoever reads on from where they were is told of the end in its place.
+    let mut since = home.cards_after(&me, Some(place)).await;
+    let mut ended = Vec::new();
+    while let Some(Some(event)) = ready(since.next()) {
+        ended.push((event.data.card, event.data.state));
+    }
+    assert_eq!(ended, [(change, CardState::Expired)]);
+    answer(home.says(&me, line, "deny").await);
+    assert!(home.waiting(&me).await.is_empty());
+}
+
+/// A run that ends with nobody watching leaves a card for its person and
+/// withdraws the rest, in one transaction: the card it left waits on, and
+/// the others end with the run. A card that was left ends only once what it
+/// showed is no longer what would be done.
+#[tokio::test]
+async fn a_card_left_as_its_asker_ends_waits_for_its_person() {
+    use sanctum::cards::Withdrawal;
+
+    let home = home();
+    let me = home.alice().await;
+    let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
+    let other = RunId::mint(1, [2; 10]);
+    let left = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
+    let open = asked_card(home.checks(http(run, person, 2, "other code")).await);
+    let anothers = asked_card(home.checks(http(other, person, 1, "a third")).await);
+    let change = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let ends = |home: &Home, leaving: Vec<CardId>, why| {
+        let cards = home.sanctum.cards();
+        let store = home.sanctum.store().clone();
+        let asker = Actor::Run {
+            id: run,
+            principal: person,
+        };
+        async move {
+            let ended = store.write(Lane::Normal, move |tx| {
+                for card in leaving {
+                    cards.leave(tx, card)?;
+                }
+                cards.withdraw(tx, asker, why)
+            });
+            ended.await.unwrap();
+        }
+    };
+    let states = async |home: &Home| -> Vec<_> {
+        let cards = home.waiting(&me).await.into_iter();
+        cards
+            .map(|it| (it.card, it.state, it.deadline.is_some()))
+            .collect()
+    };
+
+    // A confirmation is not left: it is its caller's own, and keeps its time.
+    ends(&home, vec![left, change], Withdrawal::AskerEnded).await;
+    assert_eq!(
+        states(&home).await,
+        [
+            (anothers, CardState::Open, false),
+            (change, CardState::Open, true),
+            (left, CardState::Left, false),
+        ]
+    );
+    // The card it did not leave ended with it.
+    let mut all = home.cards_after(&me, Some(0)).await;
+    let mut ended = Vec::new();
+    while let Some(Some(event)) = ready(all.next()) {
+        if event.data.state == CardState::Withdrawn {
+            ended.push(event.data.card);
+        }
+    }
+    assert_eq!(ended, [open]);
+    // The run's end, told again, ends nothing more.
+    ends(&home, Vec::new(), Withdrawal::AskerEnded).await;
+    assert_eq!(states(&home).await.len(), 3);
+    // Its person answers it as any other, with nobody there to go on.
+    assert_eq!(
+        home.card(&me, left).await.verdicts,
+        [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways]
+    );
+
+    // What it showed is no longer what would be done: it ends too.
+    ends(&home, Vec::new(), Withdrawal::Superseded).await;
+    assert_eq!(
+        states(&home).await,
+        [
+            (anothers, CardState::Open, false),
+            (change, CardState::Open, true),
+        ]
+    );
+}
+
+/// A person's own pull is allowed the credential they keep for a registry,
+/// and no other of theirs, and nobody else's. What a run or a turn of
+/// theirs calls is allowed none: it acts by itself, and asks on a line.
+#[tokio::test]
+async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("ghcr", "registry", KEY, 1)).await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let allowed = |home: &Home, caller: &Caller, entry: &str| {
+        let (cards, caller) = (home.sanctum.cards(), caller.clone());
+        let entry = EntryId::parse(entry).unwrap();
+        let gate = home.sanctum.gate().clone();
+        let store = home.sanctum.store().clone();
+        async move {
+            let call = gate.admit::<Probe>(&caller, raw(json!({}))).await;
+            let call = call.unwrap_or_else(|why| panic!("{why}"));
+            let allowed = store.read(move |tx| cards.registry(tx, &call, entry));
+            allowed
+                .await
+                .map_err(|why| (why.class, why.reason.as_str().to_owned()))
+        }
+    };
+    let pulled = allowed(&home, &me, KEY).await.unwrap();
+    // It is what the teller attaches: the entry's own envelope and binding.
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let _ = home.teller.clone().answers(Ok(head));
+    let sent = home.sanctum.custody().send(pulled, to_example()).await;
+    assert_eq!(sent.map(|it| it.status).map_err(|why| why.class), Ok(200));
+    let attached = home
+        .teller
+        .asked()
+        .into_iter()
+        .find_map(|(job, _)| match job {
+            Job::Send { binding, .. } => Some((binding.entry.to_string(), binding.kind)),
+            Job::Hello { .. } | Job::Seal { .. } => None,
+        });
+    let registry = prima::teller::CredentialKind::Registry;
+    assert_eq!(attached, Some((KEY.to_owned(), registry)));
+
+    let none = Err((Class::NotFound, "no_credential_fits".to_owned()));
+    assert_eq!(allowed(&home, &me, BOT).await.map(drop), none);
+    let nobodys = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    assert_eq!(allowed(&home, &me, nobodys).await.map(drop), none);
+
+    // An attempt of a run and a step of a turn are admitted to the same
+    // call as their person, enter the same athanor, and are allowed nothing
+    // by it.
+    let (person, first) = (person_of(&me), Generation::FIRST);
+    let (run, turn) = (RunId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
+    home.open.runs.lock().unwrap().insert((run, 1));
+    home.open.turns.lock().unwrap().insert((turn, 1));
+    let not_theirs = Err((Class::Forbidden, "registry_not_its_person".to_owned()));
+    for acting in [
+        Caller::Run(RunClaim::new(run, first, person, None)),
+        Caller::Turn(TurnClaim::new(turn, first, person, None)),
+    ] {
+        let admitted = home.sanctum.gate().admit::<Probe>(&acting, raw(json!({})));
+        let admitted = Arc::new(admitted.await.unwrap());
+        assert_eq!(enters(&home, &admitted).await, Ok(()));
+        assert_eq!(allowed(&home, &acting, KEY).await.map(drop), not_theirs);
+    }
+    // A paired chat is admitted to answer its person's cards, and is
+    // allowed no credential by that.
+    let (_, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    let settle = json!({ "card": CardId::mint(1, [3; 10]), "revision": 0, "verdict": "deny" });
+    let call = home
+        .sanctum
+        .gate()
+        .admit::<SystemSettle>(&chat, raw(settle));
+    let call = call.await.unwrap();
+    assert!(matches!(call.actor(), Actor::Standing { .. }));
+    let (cards, entry) = (home.sanctum.cards(), EntryId::parse(KEY).unwrap());
+    let chats = home.sanctum.store();
+    let chats = chats.read(move |tx| cards.registry(tx, &call, entry));
+    let chats = chats.await.map(drop).map_err(|why| (why.class, why.reason));
+    let refused = (
+        Class::Forbidden,
+        prima::Reason::new("registry_not_its_person"),
+    );
+    assert_eq!(chats, Err(refused));
+
+    // Its person is allowed it still, and is not once the right their call
+    // was admitted by has ended.
+    assert!(allowed(&home, &me, KEY).await.is_ok());
+    let call = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
+    let call = call.await.unwrap();
+    testing::deny(&home.sanctum, person).await;
+    let (cards, entry) = (home.sanctum.cards(), EntryId::parse(KEY).unwrap());
+    let store = home.sanctum.store();
+    let late = store.read(move |tx| cards.registry(tx, &call, entry));
+    let late = late.await.map(drop).map_err(|why| why.reason);
+    assert_eq!(late, Err(prima::Reason::new("right_ended")));
 }

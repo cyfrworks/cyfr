@@ -114,7 +114,7 @@ done <"$table" || refuse 65 "$table cannot be read"
 
 tools=${CARGO_TARGET_DIR:-$root/target}/debug
 built=$tools/.stage-tools
-sources=(contracts/gen crates/workspace-check Cargo.toml Cargo.lock rust-toolchain.toml)
+sources=(contracts/gen contracts/authority.json crates/workspace-check Cargo.toml Cargo.lock rust-toolchain.toml)
 if [ ! -x "$tools/contracts-gen" ] || [ ! -x "$tools/workspace-check" ] || [ ! -e "$built" ] ||
   [ -n "$(find "${sources[@]}" -newer "$built" -print -quit)" ]; then
   # Marked with when the build began, so an edit made meanwhile is newer.

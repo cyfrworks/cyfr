@@ -25,6 +25,7 @@ testkit = []
 aes-gcm.workspace = true
 getrandom.workspace = true
 hkdf.workspace = true
+hmac.workspace = true
 hpke.workspace = true
 hyper.workspace = true
 prima.workspace = true
@@ -40,5 +41,8 @@ zeroize.workspace = true
 
 [dev-dependencies]
 prima = { workspace = true, features = ["testkit"] }
+proptest.workspace = true
 rcgen.workspace = true
 teller = { path = ".", features = ["testkit"] }
+tokio = { workspace = true, features = ["test-util"] }
+trybuild.workspace = true

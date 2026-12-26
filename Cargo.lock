@@ -1625,6 +1625,7 @@ dependencies = [
  "serde_json",
  "static_assertions",
  "tokio",
+ "trybuild",
 ]
 
 [[package]]
@@ -1867,9 +1868,11 @@ dependencies = [
  "aes-gcm",
  "getrandom 0.4.4",
  "hkdf",
+ "hmac",
  "hpke",
  "hyper",
  "prima",
+ "proptest",
  "rcgen",
  "rustix",
  "rustls",
@@ -1879,6 +1882,7 @@ dependencies = [
  "teller",
  "tokio",
  "tokio-rustls",
+ "trybuild",
  "webpki-roots",
  "zeroize",
 ]

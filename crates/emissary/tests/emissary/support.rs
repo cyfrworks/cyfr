@@ -111,6 +111,8 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         mcp: true,
         resource: None,
         labels: &[],
+        title: "Act",
+        sentence: None,
     }
 }
 

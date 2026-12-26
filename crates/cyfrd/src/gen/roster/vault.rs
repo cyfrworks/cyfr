@@ -11,12 +11,32 @@ pub(super) mod vault {
         let owner: Arc<dyn ::sanctum::ops::VaultHandlers> = owners.sanctum.clone();
         table
             .operation::<
+                ::sanctum::ops::VaultAuthorize,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.authorize(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::sanctum::ops::VaultIntake,
             >({
                 let owner = owner.clone();
                 move |call| {
                     let owner = owner.clone();
                     Box::pin(async move { owner.intake(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::sanctum::ops::VaultList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
                 }
             });
         table
@@ -38,10 +58,34 @@ pub(super) mod vault {
                     }
                 },
             );
+        table
+            .operation::<
+                ::sanctum::ops::VaultRevoke,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.revoke(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::sanctum::ops::VaultUpdate,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.update(call).await })
+                }
+            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::sanctum::ops::VaultAuthorize>().await;
         held.operation::<::sanctum::ops::VaultIntake>().await;
+        held.operation::<::sanctum::ops::VaultList>().await;
         held.operation::<::sanctum::ops::VaultPut>().await;
+        held.operation::<::sanctum::ops::VaultRevoke>().await;
+        held.operation::<::sanctum::ops::VaultUpdate>().await;
     }
 }

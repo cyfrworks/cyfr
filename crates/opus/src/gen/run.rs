@@ -61,6 +61,8 @@ pub mod run {
                 kind: "entry",
             }),
             labels: &[("entry", "Reagent"), ("function", "Function"), ("input", "With")],
+            title: "Run",
+            sentence: None,
         };
         type Args = RunStartArgs;
         type Answer = RunStartAnswer;
