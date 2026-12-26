@@ -73,8 +73,8 @@ impl From<TellerRefusal> for NotGranted {
 ///
 /// What is remembered is what may have spent the token: its new tokens, and
 /// a failure behind which the provider may have taken it. One that never
-/// reached the provider, or that the provider itself said no to or put off,
-/// is forgotten, and the same is asked again. Tokens that are kept since,
+/// reached the provider, or that the provider itself said no to, is
+/// forgotten, and the same is asked again. Tokens that are kept since,
 /// by a new sign-in or by another entry, are in another envelope, and none
 /// of this is theirs.
 #[derive(Default)]
@@ -252,24 +252,30 @@ fn tokens(status: u16, body: &Secret<Vec<u8>>) -> Result<(Token, Said), TellerRe
 }
 
 /// Whether a provider that granted nothing by `why`, with this status, may
-/// have taken what it was asked with. It took nothing where it said no,
-/// where it sent the request elsewhere, and where it put it off (RFC 9110
-/// §15.6.4 for a 503). Of any other answer nobody can say.
+/// have taken what it was asked with. It took nothing where it said no or
+/// sent the request elsewhere. Of any other answer nobody can say, a 503
+/// among them: whoever is in front of a provider says that of it too.
 fn may_have_taken(status: u16, why: TellerRefusal) -> bool {
-    why != TellerRefusal::GrantRefused && !matches!(status, 300..500 | 503)
+    why != TellerRefusal::GrantRefused && !matches!(status, 300..500)
 }
 
 /// What was granted, but for any part of what spells one of the
 /// credentials: a scope is told to the home as it is. The credentials are
 /// looked for before it is split, since one may hold what it is split at.
 fn scopes(scope: &str, mask: &Forms) -> Vec<String> {
-    let spelled: Vec<_> = mask.spelled_in(scope).collect();
+    // By where they begin, and none that ends inside the one before it: both
+    // go up along with the parts, and each is passed once.
+    let mut spelled: Vec<Range<usize>> = mask.spelled_in(scope).collect();
+    spelled.sort_by_key(|it| it.start);
+    spelled.dedup_by(|next, last| next.end <= last.end);
+    let mut spelled = spelled.into_iter().peekable();
     let mut ends = 0;
     let parts = scope.split([' ', ',']).filter(|part| {
         let begins = ends;
         ends = begins + part.len() + 1;
-        let is_part = |it: &Range<usize>| it.start < begins + part.len() && begins < it.end;
-        !part.is_empty() && !spelled.iter().any(is_part)
+        while spelled.next_if(|it| it.end <= begins).is_some() {}
+        let is_part = |it: &Range<usize>| it.start < begins + part.len();
+        !part.is_empty() && !spelled.peek().is_some_and(is_part)
     });
     parts.map(str::to_owned).collect()
 }
@@ -527,11 +533,30 @@ mod tests {
             ("x-one two,three-x,profile", vec!["profile"]),
             ("one%20two%2Cthree a", vec!["a"]),
             ("4,5", vec![]),
+            // One credential in several forms, and one after another.
+            ("one%20two%2Cthree 4,5,a 4,54,5 b", vec!["a", "b"]),
             ("one two three", vec!["one", "two", "three"]),
             (" ,, ", vec![]),
         ] {
             assert_eq!(scopes(scope, &mask), told, "{scope}");
         }
+    }
+
+    /// Sixteen times the scopes, each of them a credential, take about
+    /// sixteen times as long, and not the square of it.
+    #[test]
+    fn what_scopes_cost_goes_up_with_their_number_and_no_faster() {
+        let mask = Forms::of_credentials(&["one two"]);
+        let took = |many: usize| {
+            let scope = "one two mail ".repeat(many);
+            let began = std::time::Instant::now();
+            assert_eq!(scopes(&scope, &mask).len(), many);
+            began.elapsed()
+        };
+        // The least of some, since the machine has others to run.
+        let least = |many| (0..5).map(|_| took(many)).min().unwrap();
+        let (few, many) = (least(1_000), least(16_000));
+        assert!(many < 80 * few, "{many:?} for {few:?}");
     }
 
     /// One entry more than are remembered costs the one that was asked for

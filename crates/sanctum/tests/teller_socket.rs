@@ -625,20 +625,33 @@ async fn a_teller_that_goes_away_unanswering_leaves_a_send_uncertain_and_is_not_
 }
 
 /// Whatever the rule was, a request that may have gone out is one nobody
-/// can say the end of. One that did not is refused by its rule.
+/// can say the end of. One that did not is refused by its rule, and so is
+/// one that was the provider's to refuse: that is its answer.
 #[tokio::test]
 async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
+    const NOT_GRANTED: (Class, &str) = (Class::Internal, "teller_refused");
     let (teller, path) = Teller::bind();
     let cases = [
-        (TellerRefusal::Unmaskable, (Class::Internal, "unmaskable")),
+        (
+            TellerRefusal::Unmaskable,
+            UNCERTAIN,
+            (Class::Internal, "unmaskable"),
+        ),
         (
             TellerRefusal::TooLarge,
+            UNCERTAIN,
             (Class::InvalidArgument, "too_large"),
         ),
-        (TellerRefusal::Timeout, (Class::Timeout, "send_timeout")),
+        (
+            TellerRefusal::Timeout,
+            UNCERTAIN,
+            (Class::Timeout, "send_timeout"),
+        ),
+        (TellerRefusal::GrantFailed, UNCERTAIN, NOT_GRANTED),
+        (TellerRefusal::GrantRefused, NOT_GRANTED, NOT_GRANTED),
     ];
     let served = tokio::spawn(async move {
-        for (why, _) in cases {
+        for (why, ..) in cases {
             for sent in [true, false] {
                 let mut connection = teller.accept().await;
                 connection.job().await;
@@ -650,8 +663,8 @@ async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
         }
     });
 
-    for (_, by_its_rule) in cases {
-        for expected in [UNCERTAIN, by_its_rule] {
+    for (_, once_sent, by_its_rule) in cases {
+        for expected in [once_sent, by_its_rule] {
             let (sanctum, allowed) = allowed(&path).await;
             let refused = sanctum.custody().send(allowed, request(Vec::new())).await;
             assert_eq!(named(&refused.map(drop).unwrap_err()), expected);

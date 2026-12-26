@@ -334,8 +334,8 @@ async fn answered(rig: &Rig, job: Job) -> Option<Answer> {
     }
 }
 
-/// A provider that says no, puts it off or sends it elsewhere has taken
-/// nothing: the token is good for another asking.
+/// A provider that says no or sends it elsewhere has taken nothing: the
+/// token is good for another asking.
 #[test]
 fn what_a_provider_does_not_take_is_said_and_asked_again() {
     run(async {
@@ -352,11 +352,6 @@ fn what_a_provider_does_not_take_is_said_and_asked_again() {
             ),
             ("429 Too Many", "wait", TellerRefusal::GrantFailed),
             ("302 Found", "", TellerRefusal::GrantFailed),
-            (
-                "503 Service Unavailable",
-                "down",
-                TellerRefusal::GrantFailed,
-            ),
         ] {
             let authority = Authority::new();
             let server = answering(&authority, HOSTS, &says(status, body)).await;
@@ -425,6 +420,34 @@ fn a_token_the_provider_may_have_taken_is_not_sent_again() {
             assert_eq!(asked(), 3);
             assert_eq!(answered(&rig, refresh(&client, &old)).await, answer);
             assert_eq!(asked(), 3, "the one before is remembered beside it");
+        }
+    });
+}
+
+/// A 503 may come of whoever is in front of a provider that has the request:
+/// those who ask at once are answered by the one that went out, as after any
+/// other failure of the provider's own.
+#[test]
+fn a_provider_that_fails_is_asked_once_by_all_who_ask_at_once() {
+    run(async {
+        for status in [
+            "500 Internal Server Error",
+            "502 Bad Gateway",
+            "503 Service Unavailable",
+            "504 Gateway Timeout",
+        ] {
+            let authority = Authority::new();
+            let server = answering(&authority, HOSTS, &says(status, "down")).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let client = client_of(&rig).await;
+            let old = rig.hold(&account(), TOKENS).await;
+            let ask = || rig.ask(refresh(&client, &old));
+            let (one, two, three) = tokio::join!(ask(), ask(), ask());
+            let why = TellerRefusal::GrantFailed;
+            for answer in [one, two, three] {
+                assert_eq!(answer, Answer::Refused { why, sent: true }, "{status}");
+            }
+            assert_eq!(server.connected.load(Ordering::Relaxed), 1, "{status}");
         }
     });
 }

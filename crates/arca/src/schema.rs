@@ -25,6 +25,10 @@ pub(crate) const ARCA_MIGRATIONS: &[Migration] = &[
         name: "0002_blobs",
         sql: include_str!("schema/0002_blobs.sql"),
     },
+    Migration {
+        name: "0003_outbox_age",
+        sql: include_str!("schema/0003_outbox_age.sql"),
+    },
 ];
 /// The tables they make.
 pub(crate) const ARCA_TABLES: &[&str] = &[

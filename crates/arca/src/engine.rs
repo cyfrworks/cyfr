@@ -66,7 +66,7 @@ const LONG_JOURNAL: u64 = 4 * 1024 * 1024;
 const PRUNE_MS: u64 = 60_000;
 
 /// How many records one transaction deletes.
-const PRUNED: usize = 256;
+pub(crate) const PRUNED: usize = 256;
 
 /// The folder a home is in, as its writer has it.
 pub(crate) struct Folder {
@@ -607,7 +607,7 @@ impl Engine {
     }
 
     /// Deletes up to `PRUNED` records that every consumer of their kind has
-    /// passed, that none has parked and that are older than `RECORDS_KEPT`,
+    /// passed, that nobody ever parked and that are older than `RECORDS_KEPT`,
     /// and says how many. One of a kind that nobody hears is owed to nobody.
     pub(crate) fn prune_some(&self, now: WallTime) -> Result<usize, StoreError> {
         let kept = u64::try_from(RECORDS_KEPT.as_millis()).unwrap_or(u64::MAX);

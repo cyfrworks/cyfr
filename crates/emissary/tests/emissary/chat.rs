@@ -664,17 +664,21 @@ async fn given_up(why: TellerRefusal, sent: bool) -> (usize, Option<(String, Str
 /// The platform may have it already, whatever came of its answer.
 #[tokio::test]
 async fn a_message_that_may_have_gone_out_is_not_sent_again() {
-    let (unmaskable, too_large, timeout, unsent) = tokio::join!(
+    let (unmaskable, too_large, timeout, unsent, late) = tokio::join!(
         given_up(TellerRefusal::Unmaskable, true),
         given_up(TellerRefusal::TooLarge, true),
         given_up(TellerRefusal::Timeout, true),
         given_up(TellerRefusal::Unmaskable, false),
+        given_up(TellerRefusal::Timeout, false),
     );
     for once in [unmaskable, too_large, timeout] {
         assert_eq!(once, (1, None));
     }
-    // One that surely did not is.
-    assert_eq!(unsent, (2, Some(("77".to_owned(), PAIRED.to_owned()))));
+    // One that surely did not is, and so is one that time ran out for before
+    // it could.
+    for again in [unsent, late] {
+        assert_eq!(again, (2, Some(("77".to_owned(), PAIRED.to_owned()))));
+    }
 }
 
 #[tokio::test]

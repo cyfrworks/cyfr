@@ -18,6 +18,7 @@ use crate::db::defect;
 use crate::domain::{Domain, DomainSpec};
 use crate::engine::{Engine, read_back, unsigned};
 use crate::error::StoreError;
+use crate::plan::Owed;
 use crate::points::Point;
 use crate::schema::number;
 use crate::store::{Lane, Store, WallTime};
@@ -45,7 +46,8 @@ impl RecordKind {
 /// It is owed once for each revision of its source, for as long as it is
 /// kept: until every consumer of its kind has passed it, and `RECORDS_KEPT`
 /// after it was emitted at least. One that a consumer gave up on is kept
-/// until its row in that consumer's `parked` is gone.
+/// until its row in that consumer's `parked` is gone, whether or not a later
+/// release has the consumer or the kind.
 #[derive(Clone, PartialEq)]
 pub struct OutboxRecord {
     pub kind: RecordKind,
@@ -171,6 +173,13 @@ impl<'x> Delivered<'x> {
         })
     }
 
+    /// Which of the kinds `consumer` hears it is of.
+    fn heard(&self, consumer: &ConsumerSpec) -> Result<RecordKind, StoreError> {
+        let mut kinds = consumer.subscribes.iter().copied();
+        let kind = kinds.find(|kind| kind.name() == self.kind);
+        kind.ok_or(StoreError::Internal)
+    }
+
     /// Whether every other consumer of this kind has passed the record and
     /// none has it parked. A purge ends with the consumer that waits for
     /// this (`Reaction::Wait`).
@@ -186,11 +195,8 @@ impl<'x> Delivered<'x> {
     fn others(&self, tx: &WriteTx<'x>, consumer: &ConsumerSpec) -> Result<Others, StoreError> {
         let engine = tx.engine();
         let mut others = Others::Through;
-        for owed in engine.plans.hearing(&self.kind) {
+        for owed in engine.plans.beside(consumer, &self.kind) {
             let name = owed.spec.name;
-            if name == consumer.name {
-                continue;
-            }
             let gave_up = engine.own(owed.spec.parked, |db| {
                 let of = params![name, number(self.seq.0)?];
                 db.row(&owed.gave_up, of, |row| row.get::<_, bool>(0))
@@ -248,6 +254,9 @@ pub struct ConsumerSpec {
     pub name: &'static str,
     pub subscribes: &'static [RecordKind],
     pub cursors: &'static str,
+    /// `opus_parked`: its domain's prefix and `parked`, one for all of the
+    /// domain's consumers. What is in it is found by that name in every later
+    /// release, which may have none of them.
     pub parked: &'static str,
 }
 
@@ -278,9 +287,9 @@ pub enum Reaction {
     /// transaction of its own: a purge in batches.
     More,
     /// What was written stays, and the same record comes again once another
-    /// consumer of its kind has passed or parked one: this one waits until all
+    /// consumer has passed or parked one of its kind: this one waits until all
     /// of them are through with it (`Delivered::passed_by_others`). Nothing is
-    /// asked of the writer until then.
+    /// asked of the writer until then, whatever they do with other kinds.
     ///
     /// Where one of them gave up on the record, there is nothing to wait for:
     /// this one gives up on it too, as if it had failed `MAX_FAILURES` times,
@@ -300,8 +309,9 @@ pub enum Delivery {
     Passed(Seq),
     /// There is more to do of the same record, now.
     More(Seq),
-    /// The consumer waits for others to be through with this record.
-    Waits(Seq),
+    /// The consumer waits for others to be through with this record, of this
+    /// kind.
+    Waits(Seq, RecordKind),
     /// It failed at this record, this many times in a row.
     Failed(Seq, u32),
     /// It failed `MAX_FAILURES` times, or waited for one that gave up. The
@@ -313,7 +323,8 @@ pub enum Delivery {
 /// it is of is told and not what it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parked {
-    pub consumer: &'static str,
+    /// This release may not have it.
+    pub consumer: String,
     pub seq: Seq,
     /// Whose it is, or none for the home's own.
     pub scope: Option<ScopeId>,
@@ -353,12 +364,17 @@ impl Store {
     pub async fn consume<C: Consumer>(&self, consumer: Arc<C>, token: Token) {
         let heads = C::SPEC.subscribes.iter().map(|kind| Head::of(*kind));
         let mut heads: Vec<_> = heads.map(|head| self.signal(head)).collect();
-        let others = self.0.plans.beside(&C::SPEC);
-        let mut others: Vec<_> = others
-            .map(|other| self.signal(Head::place(&other.spec)))
-            .collect();
+        let others = |kind: &RecordKind| {
+            let beside = self.0.plans.beside(&C::SPEC, kind.name());
+            let passed = |other: &Owed| self.signal(Head::passed(&other.spec, *kind));
+            (*kind, beside.map(passed).collect::<Vec<_>>())
+        };
+        let mut others: Vec<_> = C::SPEC.subscribes.iter().map(others).collect();
         let mut troubled = 0;
         while !token.is_cancelled() {
+            // What rose by now, the delivery sees.
+            let risen = others.iter_mut().flat_map(|(_, others)| others);
+            risen.for_each(watch::Receiver::mark_unchanged);
             let mut waits: Vec<BoxFuture<'_, ()>> =
                 vec![Box::pin(token.cancelled()), Box::pin(self.closed())];
             let delivered = self.deliver(&consumer).await;
@@ -366,7 +382,10 @@ impl Store {
             match delivered {
                 Ok(Delivery::Passed(_) | Delivery::More(_) | Delivery::Parked(_)) => continue,
                 Ok(Delivery::Idle) => waits.extend(heads.iter_mut().map(rise)),
-                Ok(Delivery::Waits(_)) => waits.extend(others.iter_mut().map(rise)),
+                Ok(Delivery::Waits(_, kind)) => {
+                    let of = others.iter_mut().filter(|(of, _)| *of == kind);
+                    waits.extend(of.flat_map(|(_, others)| others).map(rise));
+                }
                 Ok(Delivery::Failed(_, times)) => waits.push(Box::pin(self.later(backoff(times)))),
                 Err(StoreError::NotOwner) => return,
                 Err(_) => waits.push(Box::pin(self.later(backoff(troubled)))),
@@ -378,7 +397,8 @@ impl Store {
     /// Every record that a consumer of this home gave up on and that is still
     /// kept for a person, each consumer's in their order. `Head::PARKED` rises
     /// with each one, once it is there to be read: whoever watches that and
-    /// reads this misses none, not one of an earlier opening either.
+    /// reads this misses none, not one of an earlier opening either, nor one
+    /// of a consumer that this release does not have.
     pub async fn parked(&self) -> Result<Vec<Parked>, StoreError> {
         let read = |engine: &Engine| engine.look(|_| parked(engine));
         self.ask(Lane::Normal, true, read).await
@@ -394,16 +414,15 @@ fn rise(head: &mut watch::Receiver<u64>) -> BoxFuture<'_, ()> {
 /// Every record that is parked, in the snapshot that is open.
 fn parked(engine: &Engine) -> Result<Vec<Parked>, StoreError> {
     let mut parked = Vec::new();
-    for owed in engine.plans.consumers() {
-        let consumer = owed.spec.name;
-        let given = engine.own(owed.spec.parked, |db| {
-            db.rows(&owed.parked, [consumer], |row| {
+    for kept in &engine.plans.kept {
+        let given = engine.own(kept.table, |db| {
+            db.rows(&kept.sql, [], |row| {
                 Ok(Parked {
-                    consumer,
-                    seq: Seq(unsigned(row, 0)?),
-                    scope: scope(row, 1)?,
-                    kind: row.get(2)?,
-                    at: WallTime(unsigned(row, 3)?),
+                    consumer: row.get(0)?,
+                    seq: Seq(unsigned(row, 1)?),
+                    scope: scope(row, 2)?,
+                    kind: row.get(3)?,
+                    at: WallTime(unsigned(row, 4)?),
                 })
             })
         })?;
@@ -443,9 +462,9 @@ fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, Store
         match reaction.map_err(|_| StoreError::Internal)? {
             Reaction::More => Ok(Delivery::More(seq)),
             // Nobody else writes before this commits, so whoever is behind
-            // passes or parks the record later, and raises its place then.
+            // passes or parks the record later, and says so then.
             Reaction::Wait => match record.others(tx, spec)? {
-                Others::Behind => Ok(Delivery::Waits(seq)),
+                Others::Behind => Ok(Delivery::Waits(seq, record.heard(spec)?)),
                 Others::GaveUp => {
                     park(tx, spec, seq)?;
                     Ok(Delivery::Parked(seq))
@@ -453,7 +472,7 @@ fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, Store
                 Others::Through => Err(defect(spec.name, "it waits for nobody")),
             },
             Reaction::Done => {
-                pass(tx, spec, seq)?;
+                pass(tx, spec, &record)?;
                 Ok(Delivery::Passed(seq))
             }
         }
@@ -490,9 +509,10 @@ fn deliver<C: Consumer>(engine: &Engine, consumer: &C) -> Result<Delivery, Store
 /// Keeps the record at `seq` for a person and passes it, if it is still the
 /// one `consumer` is owed. One it passed meanwhile is not given up on.
 fn park(tx: &WriteTx<'_>, consumer: &ConsumerSpec, seq: Seq) -> Result<bool, StoreError> {
-    if Delivered::next(tx, consumer)?.is_none_or(|owed| owed.seq != seq) {
+    let record = Delivered::next(tx, consumer)?;
+    let Some(record) = record.filter(|record| record.seq == seq) else {
         return Ok(false);
-    }
+    };
     let engine = tx.engine();
     let owed = engine.plans.consumer(consumer);
     let owed = owed.ok_or(StoreError::Internal)?;
@@ -501,19 +521,23 @@ fn park(tx: &WriteTx<'_>, consumer: &ConsumerSpec, seq: Seq) -> Result<bool, Sto
         db.run(&owed.park, row)
     })?;
     tx.raise(Head::PARKED);
-    pass(tx, consumer, seq)?;
+    pass(tx, consumer, &record)?;
     Ok(true)
 }
 
-/// Moves `consumer`'s cursor to `seq`.
-fn pass(tx: &WriteTx<'_>, consumer: &ConsumerSpec, seq: Seq) -> Result<(), StoreError> {
+/// Moves `consumer`'s cursor to `record`.
+fn pass(
+    tx: &WriteTx<'_>,
+    consumer: &ConsumerSpec,
+    record: &Delivered<'_>,
+) -> Result<(), StoreError> {
     let engine = tx.engine();
     let owed = engine.plans.consumer(consumer);
     let owed = owed.ok_or(StoreError::Internal)?;
     engine.own(consumer.cursors, |db| {
-        db.run(&owed.pass, params![consumer.name, number(seq.0)?])
+        db.run(&owed.pass, params![consumer.name, number(record.seq.0)?])
     })?;
-    tx.raise(Head::place(consumer));
+    tx.raise(Head::passed(consumer, record.heard(consumer)?));
     Ok(())
 }
 
@@ -550,35 +574,44 @@ pub fn unheard(domains: &[DomainSpec]) -> Vec<String> {
 /// Something a reader watches: a counter that says only that there is more
 /// to read. Losing one costs time and never a fact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Head(&'static str);
+pub struct Head {
+    name: &'static str,
+    /// The one kind of record it is of, where `name` is a consumer's.
+    of: Option<RecordKind>,
+}
 
 impl Head {
     /// Rises with each record that a consumer gives up on (`Store::parked`).
-    pub const PARKED: Self = Self("arca.parked");
+    pub const PARKED: Self = Self::new("arca.parked");
 
     pub const fn new(name: &'static str) -> Self {
-        Self(name)
+        Self { name, of: None }
     }
 
     /// The head of a kind of record, which rises with each one.
     pub const fn of(kind: RecordKind) -> Self {
-        Self(kind.0)
+        Self::new(kind.0)
     }
 
-    /// The head of a consumer's place, which rises each time that moves: with
-    /// each record it passes, given up on or not.
-    pub const fn place(consumer: &ConsumerSpec) -> Self {
-        Self(consumer.name)
+    /// The head of what a consumer passed of a kind, which rises with each
+    /// record of it, given up on or not.
+    const fn passed(consumer: &ConsumerSpec, kind: RecordKind) -> Self {
+        Self {
+            name: consumer.name,
+            of: Some(kind),
+        }
     }
 
     pub const fn name(self) -> &'static str {
-        self.0
+        self.name
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Db;
+    use crate::engine::PRUNED;
     use crate::testkit::{clock, opening_with_domains};
     use crate::{Migration, SearchIndex, Statement, Statements, Table, TableScope};
 
@@ -619,6 +652,15 @@ mod tests {
         parked: "heard_parked",
     };
 
+    /// Passes the next `many` records that `consumer` is owed.
+    fn passes(tx: &WriteTx<'_>, consumer: &ConsumerSpec, many: usize) -> Result<(), StoreError> {
+        for _ in 0..many {
+            let record = Delivered::next(tx, consumer)?.expect("one is owed");
+            pass(tx, consumer, &record)?;
+        }
+        Ok(())
+    }
+
     /// A delivery reads what is owed again before it gives up on a record,
     /// whatever it believed when the reaction failed.
     #[tokio::test]
@@ -638,7 +680,7 @@ mod tests {
                 }
                 // The second is not its turn yet, and the first has passed.
                 assert_eq!(park(tx, &SPEC, Seq(2)), Ok(false));
-                pass(tx, &SPEC, Seq(1))?;
+                passes(tx, &SPEC, 1)?;
                 assert_eq!(park(tx, &SPEC, Seq(1)), Ok(false));
                 assert_eq!(park(tx, &SPEC, Seq(2)), Ok(true));
                 assert_eq!(park(tx, &SPEC, Seq(2)), Ok(false));
@@ -703,9 +745,9 @@ mod tests {
         };
         assert_eq!(step(retired).await, [1, 2, 3, 4, 5]);
         let one = |tx: &WriteTx<'_>| {
-            pass(tx, &SPEC, Seq(1))?;
+            passes(tx, &SPEC, 1)?;
             assert_eq!(park(tx, &SPEC, Seq(2)), Ok(true));
-            pass(tx, &SPEC, Seq(3))
+            passes(tx, &SPEC, 1)
         };
         clock.advance_ms(KEPT - 1);
         assert_eq!(step(one).await, [1, 2, 3, 4, 5]);
@@ -715,9 +757,9 @@ mod tests {
         // One of two that hear it has not come so far, or has not begun: it
         // hears of all there are.
         assert_eq!(step(|_| Ok(())).await, [1, 2, 3, 6]);
-        assert_eq!(step(|tx| pass(tx, &TWO, Seq(1))).await, [2, 3, 6]);
+        assert_eq!(step(|tx| passes(tx, &TWO, 1)).await, [2, 3, 6]);
         // One that is parked is kept for whoever sees to it.
-        assert_eq!(step(|tx| pass(tx, &TWO, Seq(3))).await, [2, 6]);
+        assert_eq!(step(|tx| passes(tx, &TWO, 2)).await, [2, 6]);
         let seen_to = |tx: &WriteTx<'_>| {
             tx.engine()
                 .own("heard_parked", |db| db.batch("DELETE FROM heard_parked"))
@@ -726,5 +768,35 @@ mod tests {
         clock.advance_ms(KEPT);
         assert_eq!(step(|_| Ok(())).await, Vec::<i64>::new());
         assert_eq!(emit(KIND, "g").await, Seq(7));
+    }
+
+    /// A clock that ran ahead and was set back leaves more than one
+    /// transaction's worth of records from a time to come, before all others.
+    #[tokio::test]
+    async fn records_from_a_time_to_come_hold_up_no_others() {
+        const HOME: DomainSpec = DomainSpec::of::<Own>().emitting(&[KIND]);
+        const AHEAD: usize = PRUNED + 1;
+        let kept = u64::try_from(RECORDS_KEPT.as_millis()).unwrap();
+        let store = opening_with_domains(&clock(), &[HOME]).store;
+        let left = store.ask(Lane::Normal, false, move |engine: &Engine| {
+            engine.transact(Point::Write, Lane::Normal, |tx| {
+                let now = tx.now().0;
+                for number in 0..AHEAD + 3 {
+                    let record = OutboxRecord {
+                        kind: KIND,
+                        source_id: number.to_string(),
+                        source_revision: Revision(1),
+                        payload: serde_json::Value::Null,
+                    };
+                    let ahead = if number < AHEAD { 10 * kept } else { 0 };
+                    engine.emit(None, &record, WallTime(now + ahead))?;
+                }
+                let pruned = engine.prune_some(WallTime(now + kept))?;
+                let left = "SELECT seq FROM outbox ORDER BY seq";
+                let left = |db: &Db| db.rows(left, [], |row| unsigned(row, 0));
+                Ok::<_, StoreError>((pruned, engine.own("outbox", left)?))
+            })
+        });
+        assert_eq!(left.await, Ok((3, (1..=AHEAD as u64).collect())));
     }
 }
