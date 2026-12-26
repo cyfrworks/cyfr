@@ -40,6 +40,9 @@
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
+          },
+          "shape": {
+            "type": "object"
           }
         },
         "required": [
@@ -48,7 +51,8 @@
           "function",
           "input",
           "label",
-          "name"
+          "name",
+          "shape"
         ],
         "type": "object"
       },

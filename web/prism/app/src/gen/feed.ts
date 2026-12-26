@@ -11,6 +11,7 @@ export interface FeedSetArgs {
   input: Record<string, unknown>;
   label: string;
   name: Name;
+  shape: Record<string, unknown>;
 }
 export type FeedSetAnswer = { set: { feed: StandingId; name: Name } };
 
@@ -50,7 +51,8 @@ export const operations = {
         "function": "Function",
         "input": "With",
         "label": "Shown as",
-        "name": "Called"
+        "name": "Called",
+        "shape": "Holds to"
       },
       "sentence": "It runs under your name until you end it, whether you are here or not.",
       "title": "Keep this fresh"

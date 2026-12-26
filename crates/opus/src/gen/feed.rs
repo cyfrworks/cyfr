@@ -15,6 +15,7 @@ pub mod feed {
         pub input: ::prima::json::Document,
         pub label: String,
         pub name: String,
+        pub shape: ::prima::json::Document,
     }
     ::prima::object_only!(FeedSetArgs);
     impl ::std::fmt::Debug for FeedSetArgs {
@@ -35,6 +36,7 @@ pub mod feed {
             ::prima::op::check_document("input", &self.input, 4096)?;
             ::prima::op::check_text("label", &self.label, 1, 120)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
+            ::prima::op::check_document("shape", &self.shape, 16384)?;
             Ok(())
         }
     }
@@ -78,6 +80,7 @@ pub mod feed {
                 ("input", "With"),
                 ("label", "Shown as"),
                 ("name", "Called"),
+                ("shape", "Holds to"),
             ],
             title: "Keep this fresh",
             sentence: Some(

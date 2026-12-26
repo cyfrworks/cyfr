@@ -19,5 +19,6 @@ func init() {
 		argument("input", "json", true, "With"),
 		argument("label", "text", true, "Shown as"),
 		argument("name", "text", true, "Called"),
+		argument("shape", "json", true, "Holds to"),
 	)
 }

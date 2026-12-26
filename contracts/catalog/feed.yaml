@@ -24,7 +24,7 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [name, label, entry, function, input, every_minutes]
+      required: [name, label, entry, function, input, shape, every_minutes]
       properties:
         # What a page reads it by. One you have of this name is replaced.
         name: { $ref: "#/$defs/Name" }
@@ -36,9 +36,12 @@ operations:
           maxLength: 200
           x-rust: prima::EntryRef
           examples: ["r:local.http"]
-        # One its manifest says the shape of the result of.
         function: { type: string, minLength: 1, maxLength: 200 }
         input: { x-document: { maxBytes: 4096 } }
+        # What the page counts on: the shape a result has to hold to, as
+        # feed.json writes one. A result that does not is not kept, and the
+        # one before it stays.
+        shape: { x-document: { maxBytes: 16384 } }
         # A whole part of an hour.
         every_minutes: { type: integer, minimum: 1, maximum: 60 }
     answers:
@@ -58,6 +61,7 @@ operations:
         entry: Reagent
         function: Function
         input: With
+        shape: Holds to
         every_minutes: Every so many minutes
 
 streams:
@@ -97,5 +101,5 @@ $defs:
       label: { type: string, minLength: 1, maxLength: 120 }
       revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
       at: { type: integer, minimum: 0, maximum: 9007199254740991 }
-      # As JSON, of the shape its manifest gives it.
+      # As JSON, of the shape the feed was set with.
       result: { type: string, minLength: 1, maxLength: 65536 }
