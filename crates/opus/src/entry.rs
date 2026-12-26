@@ -6,7 +6,7 @@
 
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, ScopedRead, Value, WriteTx};
 use compendium::{ENTRY_REMOVED, EntryRemoved};
-use prima::{Class, Refusal};
+use prima::Refusal;
 use sanctum::Entered;
 
 use crate::Opus;
@@ -36,10 +36,8 @@ impl Consumer for Removals {
         };
         let (rows, entry) = (tx.athanor(&grant), entry.unversioned());
         // One that was removed and is there again starts as it did.
-        match opus.compendium.entries().version(&rows, &entry) {
-            Ok(_) => return Ok(Reaction::Done),
-            Err(why) if why.class == Class::NotFound => {}
-            Err(why) => return Err(why),
+        if triggers::is_held(opus, &rows, &entry)? {
+            return Ok(Reaction::Done);
         }
         let entry = entry.to_string();
         let starting: Vec<Named> = rows.many(STARTS_ENTRY, [("entry", Value::Text(&entry))])?;

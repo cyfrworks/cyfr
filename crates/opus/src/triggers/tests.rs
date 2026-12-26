@@ -27,7 +27,7 @@ use serde_json::value::to_raw_value;
 
 use super::*;
 use crate::ops::{
-    FeedSet, FeedSetAnswer, ScheduleDelete, ScheduleList, ScheduleListAnswer, ScheduleSet,
+    FeedDelete, FeedSet, FeedSetAnswer, ScheduleList, ScheduleListAnswer, ScheduleSet,
     ScheduleSetAnswer,
 };
 use crate::runs::{RunState, RunView};
@@ -72,6 +72,7 @@ impl Drop for Folder {
 /// A home whose first person holds the shipped entries, on a clock the test
 /// holds. Nothing listens where its worker service should be, and nothing it
 /// does by itself is started.
+#[derive(Clone)]
 pub(crate) struct Home {
     pub(crate) sanctum: Arc<Sanctum>,
     pub(crate) opus: Opus,
@@ -152,6 +153,14 @@ impl Home {
         (home, opening.lease)
     }
 
+    /// The same home as another of its people has it.
+    async fn beside(&self) -> Self {
+        let me = people().seated[1];
+        resident(&self.sanctum, me).await;
+        let home = self.clone();
+        Self { me, ..home }
+    }
+
     pub(crate) fn athanor(&self) -> AthanorId {
         athanor_of(self.me)
     }
@@ -216,13 +225,18 @@ impl Home {
         found.await.map(|waits| waits.due_at)
     }
 
-    /// Claims what is due and gives none of it out.
+    /// Claims what is due, until nothing is, and gives none of it out.
     async fn claims(&self) -> Vec<RunId> {
         let mut begun = Vec::new();
-        for waits in self.due().await {
-            begun.extend(self.claim(waits).await.map(|begun| begun.id));
+        loop {
+            let due = self.due().await;
+            if due.is_empty() {
+                return begun;
+            }
+            for waits in due {
+                begun.extend(self.claim(waits).await.map(|begun| begun.id));
+            }
         }
-        begun
     }
 
     async fn claim(&self, waits: Waits) -> Option<Begun> {
@@ -331,6 +345,8 @@ impl Home {
                         ("starts", Value::Text(&starts)),
                         ("entry", entry),
                         ("call_key", Value::Null),
+                        ("last_at", Value::Null),
+                        ("last_run", Value::Null),
                     ];
                     ScopedTx::run(&rows, ADD_SCHEDULE, row)?;
                     due_at(&rows, id, Kind::Schedule, now)?;
@@ -345,6 +361,8 @@ impl Home {
                         ("result", Value::Null),
                         ("revision", Value::Null),
                         ("result_at", Value::Null),
+                        ("last_at", Value::Null),
+                        ("last_run", Value::Null),
                     ];
                     ScopedTx::run(&rows, ADD_FEED, row)?;
                     due_at(&rows, id, Kind::Feed, now)?;
@@ -481,40 +499,105 @@ async fn a_fire_whose_run_was_not_given_out_is_not_fired_again() {
     assert_eq!(home.runs().await.len(), 2);
 }
 
+/// How many of the next `minutes` each start a run.
+async fn minutes(home: &Home, minutes: u64) -> usize {
+    let mut started = 0;
+    for _ in 0..minutes {
+        home.clock.advance_ms(MINUTE);
+        started += home.claims().await.len();
+    }
+    started
+}
+
+/// What nobody was there for is one fire. A clock that was only ahead for a
+/// while took nothing with it: once it is right, every time that no run was
+/// started for has its own, and those that were fired have none again.
 #[tokio::test]
-async fn what_was_missed_is_one_fire_and_a_clock_that_is_set_back_brings_none_again() {
+async fn a_clock_that_was_ahead_for_a_while_costs_no_time_and_brings_none_again() {
     let home = Home::open().await;
     let (id, next) = home.sets(fetches(every_minute())).await.unwrap();
-    // Three days with nobody there, or a clock that was set forward.
-    let days = 3 * 24 * 60 * MINUTE;
-    home.clock.advance_ms(days);
+    let year = 365 * 24 * 60 * MINUTE;
+    let before = home.clock.now().0;
+    home.clock.advance_ms(year);
     assert_eq!(home.claims().await.len(), 1);
     assert!(home.claims().await.is_empty());
-    let ahead = home.next(id).await.unwrap();
-    assert!(ahead > next.unwrap() + days - 2 * MINUTE);
+    assert_eq!(minutes(&home, 3).await, 3);
 
-    // It is set right, and waits for no time that is three days away.
-    home.clock.set_back_ms(days);
-    let now = home.clock.now().0;
-    assert_eq!(home.next(id).await, Some(ahead));
+    home.clock.set_back_ms(year + 3 * MINUTE);
+    assert_eq!(home.clock.now().0, before);
     home.opus.set_right().await.unwrap();
-    assert_eq!(home.next(id).await, next);
-    // What its one fire stood for comes again, and is fired no more: not
-    // the time it was due at, and none of those it passed over.
-    for minute in 1..=5 {
-        home.clock.advance_ms(MINUTE);
-        assert!(home.claims().await.is_empty(), "{minute}");
-        assert_eq!(home.next(id).await, Some(next.unwrap() + minute * MINUTE));
-    }
-    home.clock.advance_ms(ahead - home.clock.now().0);
-    assert!(home.clock.now().0 > now);
-    assert!(home.claims().await.is_empty());
-    // Past it there are new ones.
-    home.clock.advance_ms(MINUTE);
-    assert_eq!(home.claims().await.len(), 1);
-    assert_eq!(home.runs().await.len(), 2);
+    // The first of them was fired as the clock went ahead.
+    assert_eq!(home.next(id).await, Some(next.unwrap() + MINUTE));
+    assert_eq!(minutes(&home, 120).await, 119);
 
-    // One that was found due before the clock was set back is not claimed.
+    // A year on it comes to the three it fired then.
+    home.clock.advance_ms(year - 121 * MINUTE);
+    assert_eq!(home.claims().await.len(), 1);
+    assert_eq!(minutes(&home, 5).await, 2);
+}
+
+/// However long ago a time was fired, and however many since, a clock that
+/// is set back to before it does not fire it again.
+#[tokio::test]
+async fn a_time_that_was_fired_is_never_fired_again() {
+    let home = Home::open().await;
+    let (_, next) = home.sets(fetches(every_minute())).await.unwrap();
+    let month = 30 * 24 * 60 * MINUTE;
+    assert_eq!(minutes(&home, 10).await, 10);
+    home.clock.advance_ms(month);
+    assert_eq!(minutes(&home, 10).await, 10);
+    home.clock.set_back_ms(month + 20 * MINUTE);
+    assert!(home.clock.now().0 < next.unwrap());
+    home.opus.set_right().await.unwrap();
+    // The eleventh was missed, and fired a month later.
+    assert_eq!(minutes(&home, 11).await, 0);
+    assert_eq!(minutes(&home, 5).await, 5);
+}
+
+/// A clock that was behind for a while: what was due meanwhile was missed,
+/// and is one fire.
+#[tokio::test]
+async fn what_was_due_while_the_clock_was_behind_is_one_fire() {
+    let home = Home::open().await;
+    home.sets(fetches(every_minute())).await.unwrap();
+    assert_eq!(minutes(&home, 60).await, 60);
+    let hour = 60 * MINUTE;
+    home.clock.set_back_ms(hour / 2);
+    home.opus.set_right().await.unwrap();
+    assert_eq!(minutes(&home, 5).await, 0);
+    home.clock.advance_ms(hour / 2);
+    // It comes past what was fired to the first that was not.
+    assert_eq!(home.claims().await.len(), 1);
+    assert_eq!(minutes(&home, 5).await, 5);
+}
+
+/// One whose rule was changed keeps to what it fired under the rule before,
+/// and to nothing else of that.
+#[tokio::test]
+async fn a_schedule_that_was_changed_knows_which_times_it_fired() {
+    let home = Home::open().await;
+    let hourly = json!({ "cron": { "expression": "0 * * * *", "zone": 0 } });
+    let (id, first) = home.sets(fetches(hourly)).await.unwrap();
+    home.clock.advance_ms(first.unwrap() - home.clock.now().0);
+    assert_eq!(home.claims().await.len(), 1);
+    home.clock.advance_ms(60 * MINUTE);
+    assert_eq!(home.claims().await.len(), 1);
+    let half = json!({ "cron": { "expression": "*/30 * * * *", "zone": 0 } });
+    let mut changed = fetches(half);
+    changed["schedule"] = json!(id);
+    home.clock.set_back_ms(60 * MINUTE + 1);
+    let (_, next) = home.sets(changed).await.unwrap();
+    assert_eq!(next, Some(first.unwrap() + 30 * MINUTE));
+    // The half hour between the two is its own, and the hour is not.
+    assert_eq!(minutes(&home, 61).await, 1);
+    assert_eq!(minutes(&home, 30).await, 1);
+}
+
+/// One that was found due before the clock was set back is not claimed.
+#[tokio::test]
+async fn what_is_not_due_any_more_is_not_claimed() {
+    let home = Home::open().await;
+    let (id, _) = home.sets(fetches(every_minute())).await.unwrap();
     home.clock.advance_ms(MINUTE);
     let [found] = &home.due().await[..] else {
         panic!("it is due");
@@ -522,6 +605,74 @@ async fn what_was_missed_is_one_fire_and_a_clock_that_is_set_back_brings_none_ag
     home.clock.set_back_ms(MINUTE);
     assert!(home.claim(found.clone()).await.is_none());
     assert_eq!(home.next(id).await, Some(found.due_at));
+}
+
+/// Whatever the clock does, no time is fired twice, and once it goes on as
+/// it should every time that was not fired has its fire.
+#[tokio::test]
+async fn whatever_the_clock_does_each_time_is_fired_once_at_most() {
+    let home = Home::open().await;
+    let (id, _) = home.sets(fetches(every_minute())).await.unwrap();
+    let mut fired = std::collections::BTreeSet::new();
+    let look = async || {
+        let mut met = Vec::new();
+        for waits in home.due().await {
+            if home.claim(waits.clone()).await.is_some() {
+                met.push(waits.due_at);
+            }
+        }
+        met
+    };
+    // A minute at a time now and then, and hours or days to and fro.
+    let day: i64 = 24 * 60;
+    for minutes in [
+        1,
+        1,
+        40 * day,
+        1,
+        1,
+        -39 * day,
+        1,
+        1,
+        1,
+        9 * day,
+        1,
+        -10 * day,
+        1,
+        1,
+        60,
+        1,
+        -90,
+        1,
+        1,
+        30,
+        1,
+        8 * day,
+        1,
+        1,
+        -8 * day,
+        1,
+        1,
+        1,
+    ] {
+        match u64::try_from(minutes) {
+            Ok(minutes) => home.clock.advance_ms(minutes * MINUTE),
+            Err(_) => home.clock.set_back_ms(minutes.unsigned_abs() * MINUTE),
+        }
+        home.opus.set_right().await.unwrap();
+        for due in look().await {
+            assert!(fired.insert(due), "{due} came again");
+        }
+    }
+    // From here on it goes as it should.
+    for _ in 0..200 {
+        home.clock.advance_ms(MINUTE);
+        let now = home.clock.now().0;
+        let due = now - now % MINUTE;
+        let expected: &[u64] = if fired.insert(due) { &[due] } else { &[] };
+        assert_eq!(look().await, expected);
+        assert!(home.next(id).await.is_some_and(|next| next > now));
+    }
 }
 
 /// A time that was set once is due once, whatever its clock does after.
@@ -614,14 +765,23 @@ async fn what_a_standing_started_ends_with_it_and_nothing_else_does() {
 
     // One that was ended for good is kept no more, and comes back for
     // nothing.
-    home.changed(Some(one), StandingChange::Revoked).await;
-    home.changed(Some(webhook), StandingChange::Revoked).await;
+    for ended in [one, webhook] {
+        home.changed(Some(ended), StandingChange::Revoked).await;
+        let revoked = json!(StandingChanged {
+            person: home.me,
+            standing: Some(ended),
+            change: StandingChange::Revoked,
+        });
+        let consumer = crate::standing::Endings(home.opus.clone());
+        let heard = home.hears(consumer, STANDING_CHANGED, revoked).await;
+        assert_eq!(heard, Reaction::Done);
+    }
     assert!(!home.is_reached().await);
     let left = home.admits::<ScheduleList>(json!({})).await;
-    let ScheduleListAnswer::Triggers { triggers, .. } =
+    let ScheduleListAnswer::Schedules { schedules, .. } =
         home.opus.schedules().list(left).await.unwrap();
     assert_eq!(
-        triggers.iter().map(|it| it.trigger).collect::<Vec<_>>(),
+        schedules.iter().map(|it| it.schedule).collect::<Vec<_>>(),
         [other]
     );
     home.changed(Some(one), StandingChange::Reenabled).await;
@@ -722,6 +882,160 @@ async fn whatever_starts_an_entry_is_paused_as_that_is_removed() {
     assert!(home.runs().await.is_empty());
 }
 
+/// Everything of `who`'s waits, as while their account cannot be read.
+fn paused(folder: &Folder, who: PersonId, waits: bool) {
+    let waits = if waits { 2 } else { 0 };
+    let sql = format!("UPDATE sanctum_people SET paused = {waits} WHERE person_id = '{who}'");
+    by_hand(&folder.0, &sql);
+}
+
+/// One person whose account cannot be read holds up nobody: a clock that is
+/// set right is so for the next, and what an entry of theirs that is gone
+/// started is ended.
+#[tokio::test]
+async fn a_person_who_waits_for_their_account_holds_up_nobody() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    let other = home.beside().await;
+    // Theirs is looked at first.
+    let waits = other.places(StandingKind::Schedule, noting()).await;
+    let hook = other.webhook().await;
+    clock.advance_ms(1);
+    let mine = home.places(StandingKind::Schedule, noting()).await;
+    let day = 24 * 60 * MINUTE;
+    clock.advance_ms(day);
+    assert_eq!(home.due().await.len(), 2);
+    home.claims().await;
+    let ahead = home.next(mine).await.unwrap();
+    assert_eq!(home.next(waits).await, Some(ahead));
+    clock.set_back_ms(day);
+    let who = other.me;
+    drop((home, other));
+    lease.release().await.unwrap();
+
+    paused(&folder, who, true);
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    let other = Home {
+        me: who,
+        ..home.clone()
+    };
+    let _ = home.opus.set_right().await;
+    assert!(home.next(mine).await.unwrap() < ahead);
+    assert_eq!(home.next(waits).await, Some(ahead));
+    // They have no such entry any more.
+    let removed = json!(compendium::EntryRemoved {
+        entry: EntryRef::parse(HTTP).unwrap(),
+        manifests: Vec::new(),
+    });
+    let consumer = crate::entry::Removals(home.opus.clone());
+    let heard = other.hears(consumer, compendium::ENTRY_REMOVED, removed);
+    assert_eq!(heard.await, Reaction::Done);
+    assert!(!home.is_reached().await);
+    let stands = sanctum::testing::standing(&home.sanctum, hook).await;
+    assert_eq!(stands.unwrap().state, "suspended");
+    drop((home, other));
+    lease.release().await.unwrap();
+
+    // Read again, theirs is set right as anyone's is.
+    paused(&folder, who, false);
+    let (home, _lease) = Home::in_folder(&folder.0, &clock).await;
+    home.opus.set_right().await.unwrap();
+    assert!(home.next(waits).await.unwrap() < ahead);
+}
+
+/// A webhook that was given back after what it starts was removed is found by
+/// nobody: it is paused again.
+#[tokio::test]
+async fn what_is_given_back_with_nothing_to_start_stays_paused() {
+    let home = Home::open().await;
+    let mut starts = fetching();
+    starts["reagent"]["entry"] = json!("r:local.http:9.9.9");
+    let hook = home.places(StandingKind::Webhook, starts).await;
+    home.changed(Some(hook), StandingChange::Suspended).await;
+    home.changed(Some(hook), StandingChange::Reenabled).await;
+    assert!(!home.is_reached().await);
+}
+
+/// However many deliveries a webhook has kept, it is ended in one commit that
+/// touches none of them. They go after that, so many at a time, and go on
+/// going wherever the home stopped.
+#[tokio::test]
+async fn a_busy_webhook_is_ended_at_once_and_what_it_kept_goes_in_batches() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    let busy = home.webhook().await;
+    let (scope, now) = (home.athanor(), clock.now().0);
+    drop(home);
+    lease.release().await.unwrap();
+    by_hand(
+        &folder.0,
+        &format!(
+            "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 2500)
+             INSERT INTO opus_deliveries (athanor_id, standing_id, delivery_id, digest, received_at)
+             SELECT '{scope}', '{busy}', 'd-' || n, 'of it', {now} FROM n"
+        ),
+    );
+    let left = || -> u64 {
+        let rows = read_by_hand(&folder.0, "SELECT count(*) FROM opus_deliveries");
+        rows[0][0].1.parse().unwrap()
+    };
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    assert_eq!(home.sends("d-7").await, Ok(Received::Already));
+    let (opus, athanor) = (home.opus.clone(), home.athanor());
+    let ended = home.store().write(Lane::Control, move |tx| {
+        end(&opus, tx, &arca::testkit::athanor(tx, athanor), busy)
+    });
+    ended.await.unwrap();
+    // It is over for whoever sends to it, and its address is another's to
+    // have.
+    assert!(!home.is_reached().await);
+    let why = home.sends("d-8").await.unwrap_err();
+    assert_eq!(why.reason.as_str(), "delivery_refused");
+    let hears = async |home: &Home| {
+        let consumer = Arc::new(crate::standing::Endings(home.opus.clone()));
+        home.store().deliver(&consumer).await.unwrap()
+    };
+    assert!(matches!(hears(&home).await, Delivery::More(_)));
+    drop(home);
+    lease.release().await.unwrap();
+    assert_eq!(left(), 1_500);
+
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    assert!(matches!(hears(&home).await, Delivery::More(_)));
+    assert!(matches!(hears(&home).await, Delivery::Passed(_)));
+    assert_eq!(hears(&home).await, Delivery::Idle);
+    drop(home);
+    lease.release().await.unwrap();
+    assert_eq!(left(), 0);
+}
+
+/// A right that is gone stops what it started though the disk is nearly full.
+#[tokio::test]
+async fn a_home_whose_disk_is_nearly_full_stops_what_a_right_that_is_gone_started() {
+    let home = Home::open().await;
+    let (id, _) = home.sets(fetches(every_minute())).await.unwrap();
+    home.clock.advance_ms(MINUTE);
+    let [run] = home.claims().await[..] else {
+        panic!("it is due");
+    };
+    home.clock.leave_free(0);
+    arca::testkit::look_at_disk(home.store());
+    assert_eq!(home.store().reserve(), arca::ReserveState::Depleted);
+    let (sanctum, athanor) = (home.sanctum.clone(), home.athanor());
+    let suspended = home.store().write(Lane::Control, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        sanctum.standings().suspend(tx, &grant, id)
+    });
+    suspended.await.unwrap();
+    assert_eq!(
+        home.delivers(crate::standing::Changes(home.opus.clone()))
+            .await,
+        1
+    );
+    assert_eq!(home.state(run).await, RunState::Ended(RunEnd::Stopped));
+    assert_eq!(home.next(id).await, None);
+}
+
 /// What the feeds of a person kept: each one's name and result, in order.
 async fn kept(home: &Home) -> Vec<(u64, String)> {
     struct Row(u64, String);
@@ -789,6 +1103,7 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
     let [fourth] = home.claims().await[..] else {
         panic!("it runs at once");
     };
+    home.clock.advance_ms(1);
     assert_eq!(home.feeds(counts("many", 15)).await, Ok(feed));
     assert_eq!(home.state(fourth).await, RunState::Ended(RunEnd::Stopped));
 
@@ -799,10 +1114,8 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
     home.returns(fifth, json!({ "n": 5 })).await;
     home.delivers(results()).await;
     assert_eq!(kept(&home).await[0].0, 2);
-    let call = home
-        .admits::<ScheduleDelete>(json!({ "trigger": feed }))
-        .await;
-    home.opus.schedules().delete(call).await.unwrap();
+    let call = home.admits::<FeedDelete>(json!({ "name": "many" })).await;
+    home.opus.feeds().delete(call).await.unwrap();
     let again = home.feeds(counts("many", 5)).await.unwrap();
     assert_ne!(again, feed);
     let [sixth] = home.claims().await[..] else {

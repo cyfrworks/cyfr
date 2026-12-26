@@ -139,6 +139,29 @@ pub(crate) fn next(due: &Due, after: u64) -> Option<u64> {
     }
 }
 
+/// Times that were fired in unbroken order: the first of them, the last, and
+/// every one that `due` names between the two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fired {
+    pub(crate) first: u64,
+    pub(crate) last: u64,
+    pub(crate) due: Due,
+}
+
+impl Fired {
+    /// Whether `at` is one of them.
+    pub(crate) fn has(&self, at: u64) -> bool {
+        let names = || next(&self.due, at.saturating_sub(1)) == Some(at);
+        at == self.first || at == self.last || (self.first < at && at < self.last && names())
+    }
+
+    /// Whether `at`, as `due` names it, is the very next after the last of
+    /// them, and one of them once it is fired.
+    pub(crate) fn goes_on(&self, due: &Due, at: u64) -> bool {
+        self.due == *due && next(due, self.last) == Some(at)
+    }
+}
+
 /// The year, the month and the day of the month that is `days` after the
 /// first of 1970, by the Gregorian calendar.
 fn civil(days: i64) -> (i64, i64, i64) {
@@ -388,5 +411,39 @@ mod tests {
         assert_eq!(next(&once, 999), Some(1_000));
         assert_eq!(next(&once, 1_000), None);
         assert_eq!(next(&once, 5_000), None);
+    }
+
+    #[test]
+    fn what_was_fired_in_unbroken_order_is_known_by_its_ends() {
+        let hourly = cron("0 * * * *", 0);
+        let hour = 60 * 60_000;
+        let fired = Fired {
+            first: 3 * hour,
+            last: 7 * hour,
+            due: hourly.clone(),
+        };
+        for at in 3..=7 {
+            assert!(fired.has(at * hour), "{at}");
+        }
+        for at in [
+            2 * hour,
+            8 * hour,
+            5 * hour + 1,
+            5 * hour - 1,
+            5 * hour + 30 * 60_000,
+        ] {
+            assert!(!fired.has(at), "{at}");
+        }
+        assert!(fired.goes_on(&hourly, 8 * hour));
+        assert!(!fired.goes_on(&hourly, 9 * hour));
+        assert!(!fired.goes_on(&cron("0 */2 * * *", 0), 8 * hour));
+        // One that was fired off its hour is known all the same.
+        let once = Fired {
+            first: 17,
+            last: 17,
+            due: hourly.clone(),
+        };
+        assert!(once.has(17) && !once.has(18));
+        assert!(once.goes_on(&hourly, hour));
     }
 }

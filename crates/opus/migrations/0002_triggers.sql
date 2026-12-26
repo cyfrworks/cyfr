@@ -7,7 +7,8 @@
 -- something, and one that is paused or over has none.
 
 -- `due` is when it is due and `starts` what it starts, each as JSON, and
--- `entry` the reagent that is, at no version.
+-- `entry` the reagent that is, at no version. `last_at` is when it last
+-- started something, and `last_run` the run it did.
 CREATE TABLE opus_schedules (
     athanor_id  TEXT NOT NULL,
     standing_id TEXT NOT NULL,
@@ -16,23 +17,28 @@ CREATE TABLE opus_schedules (
     starts      TEXT NOT NULL,
     entry       TEXT,
     call_key    TEXT,
+    last_at     INTEGER,
+    last_run    TEXT,
     PRIMARY KEY (athanor_id, standing_id)
 ) STRICT;
 
 CREATE UNIQUE INDEX opus_schedules_called ON opus_schedules (athanor_id, call_key);
 
--- One fire of a schedule or a feed, once for each time it was due. It stands
--- for every time it was due from then until it was fired.
+-- Which times of a schedule or a feed were fired, for as long as it is there:
+-- none is fired again, whatever the clock does. One row is of those that were
+-- in unbroken order: the first, the last and every one that `due`, the rule
+-- they were fired under, names between the two. So a row is added for each
+-- time that was passed over, and not for each that was fired.
 CREATE TABLE opus_fires (
     athanor_id  TEXT    NOT NULL,
     standing_id TEXT    NOT NULL,
-    due_at      INTEGER NOT NULL,
-    fired_at    INTEGER NOT NULL,
-    run_id      TEXT,
-    PRIMARY KEY (athanor_id, standing_id, due_at)
+    first_at    INTEGER NOT NULL,
+    last_at     INTEGER NOT NULL,
+    due         TEXT    NOT NULL,
+    PRIMARY KEY (athanor_id, standing_id, first_at)
 ) STRICT;
 
-CREATE INDEX opus_fires_in_order ON opus_fires (athanor_id, standing_id, fired_at);
+CREATE INDEX opus_fires_by_their_last ON opus_fires (athanor_id, standing_id, last_at);
 
 -- When each is next due, by the standing alone: whoever looks for what is due
 -- has entered nobody's rows. It goes with its athanor (`opus.purge`).
@@ -71,7 +77,8 @@ CREATE TABLE opus_slugs (
 
 CREATE INDEX opus_slugs_of_an_athanor ON opus_slugs (athanor_id);
 
--- One delivery to a webhook, once however often it was sent.
+-- One delivery to a webhook, once however often it was sent and however long
+-- after: it is known for as long as the webhook is there.
 CREATE TABLE opus_deliveries (
     athanor_id  TEXT    NOT NULL,
     standing_id TEXT    NOT NULL,
@@ -85,8 +92,9 @@ CREATE TABLE opus_deliveries (
 CREATE INDEX opus_deliveries_in_order ON opus_deliveries (athanor_id, standing_id, received_at);
 
 -- A feed. `binding` is feed.json's, `version` its reagent at the version it
--- runs, and `result` the last one that held to its shape, with its place
--- among all of the athanor's feeds.
+-- runs, `last_run` the run it last started as it is set now, and `result` the
+-- last one that held to its shape, with its place among all of the athanor's
+-- feeds.
 CREATE TABLE opus_feeds (
     athanor_id  TEXT NOT NULL,
     standing_id TEXT NOT NULL,
@@ -97,6 +105,8 @@ CREATE TABLE opus_feeds (
     result      TEXT,
     revision    INTEGER,
     result_at   INTEGER,
+    last_at     INTEGER,
+    last_run    TEXT,
     PRIMARY KEY (athanor_id, standing_id),
     UNIQUE (athanor_id, name)
 ) STRICT;

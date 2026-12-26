@@ -26,8 +26,31 @@ world hook {
 }
 ";
 
-/// Stores it in the athanor of the home's first person.
-pub async fn held(home: &Home) {
+/// Its manifest, and one that says as much as a manifest may of what its runs
+/// reach and need.
+pub const LEAST: &str = r#"{"name":"hook","publisher":"local","version":"1.0.0"}"#;
+
+pub fn most() -> String {
+    let label = |n: usize| format!("{}.{n:02}", vec!["d".repeat(61); 4].join("."));
+    let domains: Vec<String> = (0..64).map(label).collect();
+    let need = serde_json::json!({ "type": "api_key", "reason": "It asks." });
+    let needs = (0..16).map(|n| (format!("{}-{n:02}", "n".repeat(29)), need.clone()));
+    let manifest = serde_json::json!({
+        "name": "hook",
+        "publisher": "local",
+        "version": "1.0.0",
+        "caps": { "egress": {
+            "domains": domains,
+            "methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            "schemes": ["https", "http"],
+        } },
+        "needs": needs.collect::<serde_json::Map<_, _>>(),
+    });
+    manifest.to_string()
+}
+
+/// Stores it in the athanor of the home's first person, with `manifest`.
+pub async fn held(home: &Home, manifest: &str) {
     static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nth = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("cyfr-hook-{}-{nth}", std::process::id());
@@ -35,7 +58,6 @@ pub async fn held(home: &Home) {
     let version = root.join("entries/local/r/hook/1.0.0");
     let host = version.join("wit/deps/cyfr-host");
     std::fs::create_dir_all(&host).unwrap();
-    let manifest = r#"{"name":"hook","publisher":"local","version":"1.0.0"}"#;
     std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
     std::fs::write(version.join("wit/world.wit"), WIT).unwrap();
     let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wit/host.wit");

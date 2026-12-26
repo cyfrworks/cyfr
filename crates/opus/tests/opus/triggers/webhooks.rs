@@ -63,7 +63,7 @@ async fn a_delivery_starts_a_run_that_is_given_all_that_may_be_known_of_it() {
     let mut worker = Worker::serve().await;
     let custody = FakeCustody::default();
     let home = home(&worker.url, custody.clone()).await;
-    hook::held(&home).await;
+    hook::held(&home, hook::LEAST).await;
     let made = pushing("local:hook/api#push", json!({ "branch": "main" }));
     let (id, path) = creates(&home, Some("k1"), made.clone()).await.unwrap();
     assert_eq!(
@@ -110,12 +110,9 @@ async fn a_delivery_starts_a_run_that_is_given_all_that_may_be_known_of_it() {
     let branch = call.get("args").and_then(|args| args.get("branch"));
     assert_eq!(branch.and_then(|it| it.as_text()), Some("main"));
 
-    let (listed, _) = lists(&home, json!({ "kind": "webhook" })).await;
+    let (listed, _) = webhooks_of(&home, json!({})).await;
     let last = listed[0].last.as_ref().unwrap();
-    assert_eq!(
-        (listed[0].path.as_ref(), last.at),
-        (Some(&path), home.clock.now().0)
-    );
+    assert_eq!((&listed[0].path, last.at), (&path, home.clock.now().0));
     let run = home.run(last.run.unwrap()).await.unwrap();
     assert_eq!((run.origin, run.standing), (Origin::Webhook, Some(id)));
 
@@ -137,7 +134,7 @@ async fn a_delivery_starts_a_run_that_is_given_all_that_may_be_known_of_it() {
 async fn a_delivery_sent_twice_at_once_starts_one_run() {
     let mut worker = Worker::serve().await;
     let home = home(&worker.url, FakeCustody::default()).await;
-    hook::held(&home).await;
+    hook::held(&home, hook::LEAST).await;
     let made = pushing("local:hook/api#push", json!({ "branch": "main" }));
     let (_, path) = creates(&home, None, made).await.unwrap();
     let slug = slug(&path);
@@ -147,10 +144,12 @@ async fn a_delivery_sent_twice_at_once_starts_one_run() {
     let mut both = [one.unwrap(), other.unwrap()];
     both.sort_by_key(|it| *it == Received::Already);
     assert_eq!(both, [Received::New, Received::Already]);
-    // Long after it is the same delivery still, and another is another.
-    home.clock.advance_ms(29 * 24 * 60 * MINUTE);
+    // However long after, it is the same delivery still, and another is
+    // another, which makes the first no new one.
+    home.clock.advance_ms(400 * 24 * 60 * MINUTE);
     assert_eq!(send("d-1").await, Ok(Received::Already));
     assert_eq!(send("d-2").await, Ok(Received::New));
+    assert_eq!(send("d-1").await, Ok(Received::Already));
     home.tasks.settle().await;
     for _ in 0..2 {
         worker.started.recv().await.unwrap();
@@ -196,9 +195,9 @@ async fn whoever_is_not_taken_is_told_nothing_of_why() {
 
     suspends(&home, id, false).await;
     is_nobodys(sends(&slug, headers("d-1")).await);
-    let (listed, _) = lists(&home, json!({})).await;
-    assert_eq!(listed[0].state, TriggerState::Paused);
-    deletes(&home, id).await.unwrap();
+    let (listed, _) = webhooks_of(&home, json!({})).await;
+    assert_eq!(listed[0].state, WebhookState::Paused);
+    ends_webhook(&home, id).await.unwrap();
     is_nobodys(sends(&slug, headers("d-1")).await);
     assert_eq!(custody.asked().len(), 1);
     assert!(!received.has_changed().unwrap());
@@ -238,13 +237,51 @@ async fn what_is_no_delivery_is_refused_before_anything_runs() {
         let refused = webhooks.receive(&slug, b"{}".to_vec(), headers).await;
         assert_eq!(refused.unwrap_err().reason.as_str(), "delivery_unnamed");
     }
-    assert_eq!(lists(&home, json!({})).await.0[0].last, None);
+    assert_eq!(webhooks_of(&home, json!({})).await.0[0].last, None);
+}
+
+/// A body no run could be given is refused as it comes, as often as it does,
+/// and nobody is told that it was taken. The most that is taken is given to
+/// its run, whatever else that is sent with it.
+#[tokio::test]
+async fn a_body_too_large_for_a_run_is_not_taken() {
+    let mut worker = Worker::serve().await;
+    let home = home(&worker.url, FakeCustody::default()).await;
+    hook::held(&home, &hook::most()).await;
+    let made = pushing("local:hook/api#push", json!({ "branch": "main" }));
+    let (_, path) = creates(&home, None, made).await.unwrap();
+    let slug = slug(&path);
+    let webhooks = home.opus.webhooks();
+    let send = |body: String, id: &str| webhooks.receive(&slug, body.into(), headers(id));
+    // A JSON body is given twice, as text and as what it reads as.
+    let large = format!("{{\"pad\":\"{}\"}}", "x".repeat(600 * 1024));
+    for _ in 0..2 {
+        let refused = send(large.clone(), "d-1").await.unwrap_err();
+        assert_eq!(refused.class, Class::InvalidArgument);
+        assert_eq!(refused.reason.as_str(), "input_too_large");
+    }
+    home.tasks.settle().await;
+    assert!(worker.started.try_recv().is_err());
+    assert_eq!(webhooks_of(&home, json!({})).await.0[0].last, None);
+
+    // The same delivery is taken once it is one that can be given.
+    assert_eq!(send("x".to_owned(), "d-1").await, Ok(Received::New));
+    home.tasks.settle().await;
+    let least = worker.started.recv().await.unwrap().input;
+    let beside = json!(least).to_string().len() - 1;
+    let most = (1024 - 64) * 1024 - beside;
+    let refused = send("x".repeat(most + 1), "d-2").await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "input_too_large");
+    assert_eq!(send("x".repeat(most), "d-2").await, Ok(Received::New));
+    home.tasks.settle().await;
+    let given = worker.started.recv().await.unwrap().input;
+    assert_eq!(given.len(), least.len() - 1 + most);
 }
 
 #[tokio::test]
 async fn a_webhook_that_could_take_no_delivery_is_not_made() {
     let home = home(NOWHERE, FakeCustody::default()).await;
-    hook::held(&home).await;
+    hook::held(&home, hook::LEAST).await;
     let sent = |sent: Value| {
         let mut args = noting();
         args["sent"] = sent;
@@ -280,5 +317,5 @@ async fn a_webhook_that_could_take_no_delivery_is_not_made() {
         let refused = creates(&home, None, args).await.unwrap_err();
         assert_eq!(refused.refusal().reason.as_str(), reason);
     }
-    assert_eq!(lists(&home, json!({})).await.0, []);
+    assert_eq!(webhooks_of(&home, json!({})).await.0, []);
 }
