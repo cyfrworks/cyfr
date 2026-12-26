@@ -30,7 +30,7 @@ use crate::cards::{
 use crate::custody::Reader;
 use crate::entropy;
 use crate::flow;
-use crate::gate::{Admission, Basis, Found};
+use crate::gate::{Admission, Basis, Execution, Found};
 use crate::live::whose;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, Verdict};
@@ -1550,17 +1550,27 @@ pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked,
 fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let line = &flow::told(&rows, line)?;
-    let asker = match line.by {
-        Actor::Run { id, .. } => format!("run:{id}"),
-        Actor::Turn { id, .. } => format!("turn:{id}"),
+    let (asker, claim) = match line.by {
+        Actor::Run { id, .. } => {
+            let attempt = line.fence;
+            (format!("run:{id}"), Execution::Run { run: id, attempt })
+        }
+        Actor::Turn { id, .. } => {
+            let fence = line.fence;
+            (format!("turn:{id}"), Execution::Turn { turn: id, fence })
+        }
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => return Err(NOT_A_LINE.into()),
     };
     if !may_ask(line.by, &line.kind) {
         return Err(NOT_A_LINE.into());
     }
     let person = line.by.person().ok_or(NOT_A_LINE)?;
-    // The person the asker acts for, as the rows have them now.
-    let found = whose(&rows, person, None)?;
+    // The person the asker acts for, as the rows have them now, and the
+    // attempt or the step itself: one that ended, or that another took
+    // over, asks for nothing and is answered nothing.
+    let basis = core.continuing(tx, person, claim, None)?;
+    drop(core.enter(tx, &basis)?);
+    let found = basis.found;
     let asked = rows.card_asked(found.athanor, &asker, line.number)?;
     if asked.as_ref().is_some_and(|row| row.digest != line.digest) {
         return Err(ANOTHER.into());

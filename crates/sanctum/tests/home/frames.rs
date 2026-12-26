@@ -291,6 +291,28 @@ type Opens = Box<
         + Send,
 >;
 
+/// What a frame's context said in the transaction that read it.
+#[derive(Debug)]
+pub(super) struct Entered {
+    binding: FrameBinding,
+    share: Option<ShareId>,
+    person: PersonId,
+}
+
+impl Entered {
+    fn binding(&self) -> FrameBinding {
+        self.binding
+    }
+
+    fn share(&self) -> Option<ShareId> {
+        self.share
+    }
+
+    fn person(&self) -> PersonId {
+        self.person
+    }
+}
+
 impl Apps {
     async fn opens(&self, caller: &Caller, opens: Opens) -> Result<FrameId, Refusal> {
         let gate = self.home.sanctum.gate();
@@ -359,10 +381,20 @@ impl Apps {
         frames.request(&session, frame, name, text(args)).await
     }
 
-    pub(super) async fn enters(&self, frame: FrameId) -> Result<sanctum::FrameContext, Refusal> {
+    /// What entering `frame` finds, read out of the transaction that found
+    /// it: a context is of that transaction, and leaves it with nobody.
+    pub(super) async fn enters(&self, frame: FrameId) -> Result<Entered, Refusal> {
         let frames = self.home.sanctum.frames();
         let store = self.home.sanctum.store();
-        store.read(move |tx| frames.enter(tx, frame)).await
+        let entered = store.read(move |tx| {
+            let context = frames.enter(tx, frame)?;
+            Ok::<_, Refusal>(Entered {
+                binding: context.binding(),
+                share: context.share(),
+                person: context.person(),
+            })
+        });
+        entered.await
     }
 
     /// Hands Sanctum's own consumer all it is owed, and does what that

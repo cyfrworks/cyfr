@@ -202,6 +202,7 @@ fn patterned(length: usize) -> Vec<u8> {
 fn line(number: u64, kind: LineKind) -> Line {
     Line {
         by: Actor::Person(people().seated[0]),
+        fence: Generation::FIRST,
         number,
         manifest: Digest::of(b"manifest"),
         entry: None,

@@ -4,6 +4,7 @@
 //! Open frames: whose each is, and what it is of. A frame says none of it
 //! itself.
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use arca::{Access, AthanorGrant, AthanorRead, Head, ReadTx, SeatCheck, Tx, WallTime, WriteTx};
@@ -63,13 +64,24 @@ pub struct NewFrame {
 /// serves a frame takes one, and only that reading makes one:
 ///
 /// ```compile_fail,E0451
-/// fn forge(of: sanctum::FrameContext, frame: prima::FrameId) -> sanctum::FrameContext {
+/// fn forge<'x>(
+///     of: sanctum::FrameContext<'x>,
+///     frame: prima::FrameId,
+/// ) -> sanctum::FrameContext<'x> {
 ///     sanctum::FrameContext { frame, ..of }
+/// }
+/// ```
+///
+/// It says what was so in that transaction, and is one of no other:
+///
+/// ```compile_fail
+/// fn carry<'a, 'b>(of: sanctum::FrameContext<'a>) -> sanctum::FrameContext<'b> {
+///     of
 /// }
 /// ```
 #[derive(Debug)]
 #[must_use]
-pub struct FrameContext {
+pub struct FrameContext<'x> {
     frame: FrameId,
     session: SessionId,
     person: PersonId,
@@ -77,9 +89,10 @@ pub struct FrameContext {
     manifest: Digest,
     binding: FrameBinding,
     share: Option<ShareId>,
+    _brand: PhantomData<fn(&'x ()) -> &'x ()>,
 }
 
-impl FrameContext {
+impl FrameContext<'_> {
     pub fn frame(&self) -> FrameId {
         self.frame
     }
@@ -490,7 +503,7 @@ impl Frames {
     /// The frame, if it is open and what it stood on still stands in `tx`:
     /// its session, its person, and the seat or the share it was opened by.
     /// It is refused alike whether it ended or never was.
-    pub fn enter<'x>(&self, tx: &impl Tx<'x>, frame: FrameId) -> Result<FrameContext, Refusal> {
+    pub fn enter<'x>(&self, tx: &impl Tx<'x>, frame: FrameId) -> Result<FrameContext<'x>, Refusal> {
         let (row, _) = entered(&self.core, tx, frame, None)?;
         Ok(FrameContext {
             frame: row.id,
@@ -500,6 +513,7 @@ impl Frames {
             manifest: row.manifest,
             binding: row.binding,
             share: row.share,
+            _brand: PhantomData,
         })
     }
 

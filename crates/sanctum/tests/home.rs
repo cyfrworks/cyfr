@@ -746,7 +746,15 @@ impl Home {
     }
 
     /// What is decided of `line`, in a transaction of its own.
+    /// Asks about `line`, for the attempt or the step that asks it: its
+    /// owner holds that open from here on, as it does while one is at work.
     async fn checks(&self, line: Line) -> Checked {
+        let fence = line.fence.get();
+        match line.by {
+            Actor::Run { id, .. } => drop(self.open.runs.lock().unwrap().insert((id, fence))),
+            Actor::Turn { id, .. } => drop(self.open.turns.lock().unwrap().insert((id, fence))),
+            Actor::Person(_) | Actor::Standing { .. } | Actor::Home => {}
+        }
         let cards = self.sanctum.cards();
         let checked = self
             .sanctum
@@ -1612,6 +1620,7 @@ fn http(run: RunId, me: PersonId, number: u64, manifest: &str) -> Line {
             id: run,
             principal: me,
         },
+        fence: Generation::FIRST,
         number,
         manifest: Digest::of(manifest.as_bytes()),
         entry: Some(EntryRef::parse(REAGENT).unwrap()),
@@ -1625,6 +1634,45 @@ fn http(run: RunId, me: PersonId, number: u64, manifest: &str) -> Line {
             untrusted: false,
         }],
     }
+}
+
+/// A line is its attempt's or its step's, at the fence it holds: whoever
+/// asks for one that ended, or that another took over, is answered nothing
+/// and raises no card.
+#[tokio::test]
+async fn a_line_is_decided_for_an_attempt_its_owner_holds_open_and_for_no_other() {
+    let home = home();
+    let me = home.alice().await;
+    let run = RunId::mint(1, [3; 10]);
+    let line = http(run, person_of(&me), 1, "the reagent");
+    let unheld = |line: Line| {
+        let cards = home.sanctum.cards();
+        let checked = home
+            .sanctum
+            .store()
+            .write(Lane::Normal, move |tx| cards.check(tx, line));
+        async move {
+            match checked.await.unwrap() {
+                Checked::Refused(why) => (why.class, why.reason.as_str().to_owned()),
+                Checked::Allowed(_) | Checked::Asked(_) => panic!("it was decided"),
+            }
+        }
+    };
+    let over = (Class::Stale, "execution_superseded".to_owned());
+    assert_eq!(unheld(line.clone()).await, over);
+    assert!(home.waiting(&me).await.is_empty());
+
+    // Held open, it is asked about. The attempt after it is another's.
+    let card = asked_card(home.checks(line.clone()).await);
+    let next = Line {
+        fence: Generation::new(2).unwrap(),
+        ..line.clone()
+    };
+    assert_eq!(unheld(next).await, over);
+    // Once it has ended, what its person answered allows nothing.
+    answer(home.says(&me, card, "allow_once").await);
+    home.open.runs.lock().unwrap().clear();
+    assert_eq!(unheld(line).await, over);
 }
 
 fn asked_card(checked: Checked) -> CardId {
@@ -2083,20 +2131,21 @@ async fn a_frame_is_judged_by_its_own_row() {
         no_frame
     );
 
+    // What entering it finds is of the transaction that read it, and says
+    // there what the frame is.
     let entered = |frame| {
         let frames = home.sanctum.frames();
-        home.sanctum.store().read(move |tx| frames.enter(tx, frame))
+        home.sanctum.store().read(move |tx| {
+            let context = frames.enter(tx, frame)?;
+            let whose = (context.person(), context.session(), context.frame());
+            let shows = (context.entry().to_string(), context.manifest());
+            Ok::<_, Refusal>((whose, shows, context.binding()))
+        })
     };
-    let context = entered(frame_id).await.unwrap();
-    assert_eq!(
-        (context.person(), context.session(), context.frame()),
-        (person_of(&me), session.id(), frame_id)
-    );
-    assert_eq!(context.entry().to_string(), TINCTURE);
-    assert_eq!(
-        (context.manifest(), context.binding()),
-        (manifest(), FrameBinding::Tincture)
-    );
+    let (whose, shows, binding) = entered(frame_id).await.unwrap();
+    assert_eq!(whose, (person_of(&me), session.id(), frame_id));
+    assert_eq!(shows, (TINCTURE.to_owned(), manifest()));
+    assert_eq!(binding, FrameBinding::Tincture);
 
     // What it started is read from its person's rows, for its own session.
     let rows_of = |session: &Session, frame| {

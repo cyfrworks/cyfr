@@ -110,6 +110,7 @@ impl Signed {
         let id = RunId::mint(1, [1; 10]);
         let line = || Line {
             by: Actor::Run { id, principal },
+            fence: Generation::FIRST,
             number,
             manifest: Digest::of(b"a reagent"),
             entry: Some(EntryRef::parse("r:local.http:2.0.4").unwrap()),
@@ -140,12 +141,26 @@ impl Signed {
     }
 }
 
+/// The one run of this test is at work throughout.
+struct AtWork;
+
+impl sanctum::ExecutionFences for AtWork {
+    fn holds(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _execution: sanctum::Execution,
+    ) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+}
+
 #[tokio::test]
 async fn a_home_connects_an_account_attaches_it_and_renews_it() {
     let teller = Teller::start(&[]);
     let parts = Parts {
         custody: Custody::new(&teller.socket()),
         directory: Arc::new(Directory::holding(&[&alice()])),
+        fences: Arc::new(AtWork),
         ..Parts::default()
     };
     // The teller says when a token ends by the time it is.

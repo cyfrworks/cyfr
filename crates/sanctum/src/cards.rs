@@ -122,6 +122,9 @@ pub struct To {
 pub struct Line {
     /// The run or the turn that asks.
     pub by: Actor,
+    /// The fence of the attempt or the step that asks. A line is decided
+    /// for one its owner holds open at this fence, and for no other.
+    pub fence: Generation,
     /// Its own number for the call, from 1.
     pub number: u64,
     /// The code that asks: another manifest is another asker. A turn names

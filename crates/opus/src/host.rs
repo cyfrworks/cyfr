@@ -674,11 +674,15 @@ impl Opus {
         if let Standing::Allowed(pin) = standing {
             return Ok((None, pin));
         }
+        let Some(fence) = Generation::new(live.attempt.fence) else {
+            return answered(by_number("line_denied", ask_no));
+        };
         let line = Line {
             by: Actor::Run {
                 id: of.run,
                 principal: live.attempt.person,
             },
+            fence,
             number: ask_no,
             manifest: runnable.manifest,
             entry: Some(runnable.entry.clone()),

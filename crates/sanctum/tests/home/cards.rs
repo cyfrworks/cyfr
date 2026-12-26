@@ -52,6 +52,7 @@ fn step(line: Line) -> Line {
             id: TurnId::mint(1, [2; 10]),
             person,
         },
+        fence: Generation::FIRST,
         entry: None,
         ..line
     }

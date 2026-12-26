@@ -543,6 +543,7 @@ async fn asks(chats: &Chats, host: &str) {
             id: RunId::mint(1, [1; 10]),
             principal: me,
         },
+        fence: prima::Generation::FIRST,
         number: 1,
         manifest: Digest::of(b"the reagent"),
         entry: Some(prima::EntryRef::parse("r:local.http:2.0.4").unwrap()),

@@ -38,6 +38,7 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
 fn asks(said: &Said, number: u64, widening: Widening) -> Line {
     Line {
         by: said.by,
+        fence: Generation::FIRST,
         number,
         entry: None,
         manifest: said.manifest,

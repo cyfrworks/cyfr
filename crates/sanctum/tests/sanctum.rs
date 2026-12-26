@@ -628,6 +628,7 @@ fn a_sealed_secret_never_shows() {
 fn line(number: u64, kind: LineKind) -> Line {
     Line {
         by: Actor::Person(people().seated[0]),
+        fence: Generation::FIRST,
         number,
         manifest: Digest::of(b"manifest"),
         entry: None,
