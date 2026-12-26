@@ -692,7 +692,7 @@ async fn a_secret_is_written_down_as_disclosed_before_it_is_allowed() {
 
     // Another field is another question, and so is a secret that was
     // replaced: what was shown of the one before stays written.
-    let other = asks(&me, 5, "code", secret("openai", "org_id"));
+    let other = asks(&me, 5, "code", secret("openai", "region"));
     asked_card(home.checks(other).await);
     home.stores(&me, visible("OpenAI", KEY, 2)).await;
     home.asked_and(&me, get(6), "allow_once").await;

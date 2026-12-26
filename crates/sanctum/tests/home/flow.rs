@@ -384,13 +384,14 @@ async fn an_answer_that_is_taken_back_clears_nothing_more() {
         decided.unwrap()
     };
     let (narrow, wide) = (wider(here, &said).await, wider(here, &more).await);
-    for (number, place, said, verdict) in [
-        (1, here, &said, "allow_always"),
-        (2, here, &more, "allow_once"),
-        (3, here, &of_others, "allow_once"),
-        (4, there, &said, "allow_once"),
+    let elsewhere = wider(there, &said).await;
+    for (number, said, widening, verdict) in [
+        (1, &said, &narrow, "allow_always"),
+        (2, &more, &wide, "allow_once"),
+        (3, &of_others, &narrow, "allow_once"),
+        (4, &said, &elsewhere, "allow_once"),
     ] {
-        let line = asks(said, number, wider(place, said).await.unwrap());
+        let line = asks(said, number, widening.clone().unwrap());
         let card = asked_card(home.checks(line).await);
         answer(home.says(&caller, card, verdict).await);
     }
