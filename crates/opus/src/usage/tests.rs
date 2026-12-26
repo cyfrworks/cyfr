@@ -356,8 +356,7 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
     let clock = clock();
     let day = day_at(clock.now().0);
     let [me, other, _] = athanors();
-    let open = |floor| opening_in(&folder, floor, &DOMAINS, &clock).unwrap();
-    let first = open(None);
+    let home = opening_in(&folder, None, &DOMAINS, &clock).unwrap();
     for (of, subject, amount) in [
         (me, "mcp_1", 7),
         (me, "mcp_2", 5),
@@ -366,10 +365,8 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
         (other, "mcp_2", 1),
     ] {
         let work = (HolderKind::Program, subject);
-        uses(&first.store, of, day, work, amount).await.unwrap();
+        uses(&home.store, of, day, work, amount).await.unwrap();
     }
-    let floor = first.store.generation();
-    drop(first);
     for (of, name, server) in [(me, "claude", "mcp_1"), (other, "theirs", "mcp_2")] {
         let row = format!(
             "INSERT INTO opus_programs (athanor_id, name, server_id, way, definition, revision, epoch) \
@@ -377,8 +374,7 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
         );
         arca::testkit::by_hand(&folder, &row);
     }
-    let again = open(Some(floor));
-    let read = again.store.read(move |tx| {
+    let read = home.store.read(move |tx| {
         let told = |of| {
             let took = of_one(&tx.athanor(&athanor(tx, of)), Days::upto(day, 1))?;
             let took = took.into_iter().map(|took| (took.program, took.amount));
@@ -391,6 +387,6 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
     let (mine, theirs) = read.await.unwrap();
     assert_eq!(mine, [(None, 9), named("claude", 7)]);
     assert_eq!(theirs, [(None, 2), named("theirs", 1)]);
-    drop(again);
+    drop(home);
     std::fs::remove_dir_all(&folder).unwrap();
 }
