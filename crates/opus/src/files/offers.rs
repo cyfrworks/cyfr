@@ -30,6 +30,7 @@ use super::tree::{self, NO_FILE, Staged};
 use super::{
     CORRUPT, Files, OFFER_CHANGED, PATH_INVALID, Transfers, has_read, id, natural, own, stored,
 };
+use crate::core::asking;
 use crate::core::files::{FilePath, OfferState};
 use crate::locus::random;
 use crate::ops::{FileDecline, FileOffer, FileOffers, FileWithdraw};
@@ -212,13 +213,10 @@ fn said(thread: SharedThreadId, to: PersonId, files: &[Offered]) -> Result<Diges
     Ok(Digest::of_json(&offer).map_err(|_| CORRUPT)?)
 }
 
-/// What an offer is asked about under: the same files for the same readers
-/// are the same question. Whoever runs the turn counts its own questions from
-/// 1, and never as far as this.
-fn question(offer: Digest, readers: Revision) -> u64 {
-    let asked = Digest::of(format!("{offer} {}", readers.0).as_bytes());
-    let drawn = asked.as_bytes().iter().take(8);
-    drawn.fold(0, |number, byte| number << 8 | u64::from(*byte)) >> 2 | 1 << 62
+/// What its person is asked about an offer: these files, for those who read
+/// there now.
+fn question(offer: Digest, readers: Revision) -> Digest {
+    Digest::of(format!("{offer} {}", readers.0).as_bytes())
 }
 
 /// What a card shows of an offer beside where it goes and who reads there:
@@ -265,8 +263,7 @@ fn cleared<'x>(
     let said = Said {
         by: call.actor(),
         fence,
-        // A turn is its person's Aqua, and each athanor has the one.
-        manifest: Digest::of(own.to_string().as_bytes()),
+        manifest: asking::aqua(own),
         read_scopes: drew_on,
         digest: said(args.thread, args.to, files)?,
     };
@@ -279,17 +276,21 @@ fn cleared<'x>(
         Clearance::Cleared(_) => return Err(CORRUPT.into()),
         Clearance::Wider(widening) => widening,
     };
+    let (question, cards) = (
+        question(said.digest, widening.audience_rev),
+        sanctum.cards(),
+    );
     let line = Line {
         by: said.by,
         fence,
-        number: question(said.digest, widening.audience_rev),
+        number: asking::number(question, |it| cards.is_used_up(tx, said.by, fence, it))?,
         manifest: said.manifest,
         entry: None,
         digest: said.digest,
         kind: LineKind::Aloud { widening },
         facts: shown(args.to, files),
     };
-    match sanctum.cards().check(tx, line)? {
+    match cards.check(tx, line)? {
         Checked::Asked(card) => Ok(Some(card)),
         Checked::Refused(why) => Err(why),
         // Whatever is allowed was cleared above.

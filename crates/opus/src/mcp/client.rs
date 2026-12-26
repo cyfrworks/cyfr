@@ -164,7 +164,8 @@ impl Client<'_> {
 
     /// Finds how the server is spoken to, and whether it offers tools. It is
     /// asked in the current revision first, and greeted by the older one
-    /// where it answers as a server that knows nothing of it.
+    /// where it answers as a server that knows nothing of it: here alone is
+    /// that concluded, of a question that does nothing.
     pub(crate) async fn greets(&self, until: Instant) -> Result<(Greeted, bool), Unanswered> {
         let current = Greeted {
             revision: Revision::Current,
@@ -175,16 +176,20 @@ impl Client<'_> {
             let asked = self.ask(&current, discover, Vec::new(), MAX_ANSWER_BYTES, until);
             match asked.await {
                 Ok((Ok(result), _)) => return Ok((current, has_tools(&finished(result)?))),
-                Ok((Err(fault), _)) if fault.code == METHOD_NOT_FOUND => {}
-                Ok((Err(_), _)) => return Err(Unanswered::Refused(NOT_GREETED)),
-                Err(Unanswered::Older) => {}
+                Ok((Err(fault), _)) if fault.is_current() => {
+                    return Err(Unanswered::Refused(NOT_GREETED));
+                }
+                Ok((Err(_), _)) => {}
+                Err(Unanswered::Unread(_)) => {}
                 Err(why) => return Err(why),
             }
         }
         self.shakes_hands(until).await
     }
 
-    async fn shakes_hands(&self, until: Instant) -> Result<(Greeted, bool), Unanswered> {
+    /// Greets the server by the handshake of the older revision, which opens
+    /// a session where the server has any.
+    pub(crate) async fn shakes_hands(&self, until: Instant) -> Result<(Greeted, bool), Unanswered> {
         let nobody = Greeted {
             revision: Revision::Older,
             session: None,
@@ -194,7 +199,7 @@ impl Client<'_> {
         let (result, session) = match asked.await {
             Ok((Ok(result), session)) => (result, session),
             Ok((Err(_), _)) => return Err(Unanswered::Refused(NOT_GREETED)),
-            Err(Unanswered::Older | Unanswered::Forgotten) => {
+            Err(Unanswered::Unread(_) | Unanswered::Forgotten) => {
                 return Err(Unanswered::Refused(NOT_SPOKEN));
             }
             Err(why) => return Err(why),

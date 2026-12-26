@@ -12,11 +12,13 @@
 //! used, and when a call finds that it changed (`asks`). What it last said
 //! is what is offered, each tool with the digest of its declaration: whoever
 //! allowed one allowed that declaration of it, at that server, and no other.
+//! Whoever acts for a person has them asked before a use (`allowed`).
 //!
 //! All of a server is a stranger's. A request to one is decided by itself
 //! and leaves by the teller alone (`reach`), and what comes back is bounded
 //! and given as what it said.
 
+mod allowed;
 mod asks;
 mod reach;
 mod rows;
@@ -28,14 +30,14 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
+use arca::{AthanorGrant, AthanorTx, Lane, ScopedRead, WriteTx};
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
 use prima::net;
 use prima::teller::Template;
-use prima::{Class, Generation, Operation, Reason, Refusal, RunId};
+use prima::{CardId, Class, Generation, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Confirmed, Defined};
-use sanctum::{Admitted, Repeat, ToolFacts};
+use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
 use crate::core::Url;
@@ -50,6 +52,7 @@ use crate::ops::{
 };
 use crate::tables::OpusTables;
 use crate::{Opus, Programs};
+use allowed::Leave;
 use asks::ASKS;
 use reach::Whose;
 use rows::{Ask, Definition, Server};
@@ -104,6 +107,11 @@ const TOOL_ELSEWHERE: Refusal = Refusal::new(
     Reason::new("tool_without_server"),
     "Say which server's tools you mean, and one of them or those after one.",
 );
+const DECLARED_UNSAID: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("tool_declared_unsaid"),
+    "Look at the tool first, and say which declaration of it you mean.",
+);
 const TOOL_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("tool_changed"),
@@ -123,6 +131,11 @@ const GREETED_IN_VAIN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_forgets"),
     "The server does not know CYFR from one request to the next.",
+);
+const SESSION_OVER: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("tool_server_session_over"),
+    "The server had ended its session with CYFR, and did not do this. Ask for it again.",
 );
 const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
@@ -172,24 +185,25 @@ impl Links {
         lock(&self.greeted).remove(&ask);
     }
 
-    fn begins(&self, ask: RunId) -> Result<AtWork<'_>, Refusal> {
+    fn begins(self: &Arc<Self>, ask: RunId) -> Result<AtWork, Refusal> {
         let mut held = lock(&self.at_work);
         let uses = held.entry(ask).or_default();
         if *uses >= AT_WORK {
             return Err(BUSY);
         }
         *uses += 1;
-        Ok(AtWork { links: self, ask })
+        let links = self.clone();
+        Ok(AtWork { links, ask })
     }
 }
 
 /// One use of a server that is under way. It is no longer once this goes.
-struct AtWork<'l> {
-    links: &'l Links,
+struct AtWork {
+    links: Arc<Links>,
     ask: RunId,
 }
 
-impl Drop for AtWork<'_> {
+impl Drop for AtWork {
     fn drop(&mut self) {
         let mut held = lock(&self.links.at_work);
         if let Some(uses) = held.get_mut(&self.ask) {
@@ -218,7 +232,10 @@ pub(crate) fn declared(
     server: &str,
     tool: &str,
 ) -> Result<Option<ToolFacts>, Refusal> {
-    let found = rows::tool(rows, server, tool)?;
+    let Some(server) = rows::server(rows, server)? else {
+        return Ok(None);
+    };
+    let found = rows::tool(rows, &server, tool)?;
     Ok(found.map(|found| ToolFacts {
         digest: found.digest,
         input_schema: found.input_schema,
@@ -355,12 +372,12 @@ impl ToolServers<'_> {
                 servers: servers.collect(),
             });
         };
-        rows::server(rows, name)?.ok_or(NO_SERVER)?;
+        let server = rows::server(rows, name)?.ok_or(NO_SERVER)?;
         if let Some(tool) = &args.tool {
             if args.after.is_some() {
                 return Err(TOOL_ELSEWHERE);
             }
-            let found = rows::tool(rows, name, tool)?.ok_or(NO_TOOL)?;
+            let found = rows::tool(rows, &server, tool)?.ok_or(NO_TOOL)?;
             let schema = json::Document::parse(&found.input_schema);
             return Ok(ToolserverListAnswer::Tool {
                 tool: found.tool,
@@ -370,7 +387,7 @@ impl ToolServers<'_> {
             });
         }
         let after = args.after.as_deref().unwrap_or_default();
-        let mut tools = rows::tools_after(rows, name, after, AT_ONCE + 1)?;
+        let mut tools = rows::tools_after(rows, &server, after, AT_ONCE + 1)?;
         let more = tools.len() as u64 > AT_ONCE;
         tools.truncate(AT_ONCE as usize);
         let next = tools.last().filter(|_| more).map(|last| last.tool.clone());
@@ -384,35 +401,34 @@ impl ToolServers<'_> {
         })
     }
 
-    /// Uses a tool of a server its caller connected, once. Nothing is sent to a server that is no
-    /// longer as it was found here, and what came of one whose answer was
-    /// lost is not known.
+    /// Uses a tool of a server its caller connected, once. Nothing is sent to
+    /// a server that is no longer as it was found here, and what came of one
+    /// whose answer was lost is not known. Nothing is sent either while a
+    /// person is asked whether whoever acts for them may.
     pub async fn call(
         &self,
         op: Admitted<ToolserverCall>,
     ) -> Result<ToolserverCallAnswer, Refusal> {
+        // The catalog cannot ask an argument of one plane alone.
+        let by_turn = matches!(op.execution(), Some(Execution::Turn { .. }));
+        if by_turn && op.args().declared.is_none() {
+            return Err(DECLARED_UNSAID);
+        }
         let op = Arc::new(op);
         let mut found = self.finds(&op).await?;
-        if !matches!(found.server.state, ServerState::Connected) {
-            // Whoever comes to a server that did not answer has it asked
-            // once more, unless it was only just.
-            if !found.just_asked {
-                let (ask, revision) = (found.server.ask, found.server.revision);
-                self.asks(ask, op.person(), revision).await;
-                found = self.finds(&op).await?;
-            }
-            match found.server.state {
-                ServerState::Connected => {}
-                ServerState::Unasked => return Err(NOT_ASKED),
-                ServerState::Failing => return Err(not_now(found.server.reason)),
-            }
+        // Whoever comes to a server that did not answer has it asked once
+        // more, unless it was only just.
+        if !matches!(found.server.state, ServerState::Connected) && !found.just_asked {
+            let (ask, revision) = (found.server.ask, found.server.revision);
+            self.asks(ask, op.person(), revision).await;
+            found = self.finds(&op).await?;
         }
-        let (server, tool) = (found.server, found.tool.ok_or(NO_TOOL)?);
-        let declared = op.args().declared.as_ref();
-        if declared.is_some_and(|declared| *declared != tool.digest.to_string()) {
-            return Err(TOOL_CHANGED);
-        }
-        let _at_work = self.opus.links.begins(server.ask)?;
+        let server = found.server;
+        let (tool, _at_work) = match found.goes {
+            Goes::Out(tool, at_work) => (tool, at_work),
+            Goes::Asked(card) => return Ok(ToolserverCallAnswer::Asked { card }),
+            Goes::Refused(why) => return Err(why),
+        };
         let used = self.uses(&op, &server, &tool).await;
         // A server that says it has no such tool, or does not answer, is
         // asked what it has.
@@ -538,16 +554,18 @@ impl ToolServers<'_> {
         }
     }
 
-    /// The server `op` names and its tool. The server is one in use from
-    /// here on, and is asked what it offers where a tool it had is gone, or
-    /// where nobody has used it for so long that nobody asked it.
+    /// The server `op` names, and what becomes of the call by it, its tool
+    /// and its person. The server is one in use from here on, and is asked
+    /// what it offers where a tool it had is gone, or where nobody has used
+    /// it for so long that nobody asked it.
     async fn finds(&self, op: &Arc<Admitted<ToolserverCall>>) -> Result<Found, Refusal> {
-        let op = op.clone();
+        let (op, opus) = (op.clone(), self.opus.clone());
         let found = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let args = op.args();
             let rows = tx.athanor(&op.enter(tx)?);
             let server = rows::server(&rows, &args.server)?.ok_or(NO_SERVER)?;
-            let tool = rows::tool(&rows, &args.server, &args.tool)?;
+            is_a_program(&rows, &server.at)?;
+            let tool = rows::tool(&rows, &server, &args.tool)?;
             let (now, home) = (tx.now().0, tx.home::<OpusTables>());
             let connected = matches!(server.state, ServerState::Connected);
             let (mut just_asked, mut wanted) = (false, false);
@@ -564,9 +582,14 @@ impl ToolServers<'_> {
             if wanted {
                 home.signal(ASKS);
             }
+            let goes = match server.state {
+                ServerState::Connected => goes(&opus, (tx, &rows), &op, (&server, tool))?,
+                ServerState::Unasked => Goes::Refused(NOT_ASKED),
+                ServerState::Failing => Goes::Refused(not_now(server.reason.clone())),
+            };
             Ok::<_, Refusal>(Found {
                 server,
-                tool,
+                goes,
                 just_asked,
             })
         });
@@ -593,9 +616,10 @@ impl ToolServers<'_> {
         drop(due.await);
     }
 
-    /// Uses `tool` of `server` once. A server that knows nobody by the
-    /// session it was asked in did nothing, and is greeted and asked once
-    /// more.
+    /// Uses `tool` of `server`: what asks for it is sent once, and after any
+    /// answer not again, whatever that says. A server that ended the session
+    /// it was asked in is greeted anew by whoever asks next. A program that
+    /// was started again was sent nothing, and is greeted and asked here.
     async fn uses(
         &self,
         op: &Arc<Admitted<ToolserverCall>>,
@@ -617,25 +641,29 @@ impl ToolServers<'_> {
             schema: &schema,
             arguments: op.args().arguments.value(),
         };
-        for _ in 0..2 {
-            let greeted = match links.greeted(server) {
-                Some(greeted) => greeted,
-                None => {
-                    // Its tool was asked for nothing yet, whatever came of
-                    // this.
-                    let greeted = client.greets(until).await.map_err(unanswered)?.0;
-                    links.greets(server, greeted.clone());
-                    greeted
-                }
-            };
-            match client.uses(&greeted, &what, until).await {
-                Ok(used) => return Ok(used),
-                Err(Unanswered::Refused(why)) => return Err(why),
-                Err(Unanswered::Lost(_)) => return Err(UNCERTAIN),
-                Err(Unanswered::Forgotten | Unanswered::Older) => links.forgets(server.ask),
+        let greeted = match links.greeted(server) {
+            Some(greeted) => greeted,
+            None => {
+                // Its tool was asked for nothing yet, whatever came of this.
+                let greeted = client.greets(until).await.map_err(unanswered)?.0;
+                links.greets(server, greeted.clone());
+                greeted
             }
+        };
+        let mut used = client.uses(&greeted, &what, until).await;
+        if used == Err(Unanswered::Forgotten) {
+            links.forgets(server.ask);
+            if let At::Url(_) = server.at {
+                return Err(SESSION_OVER);
+            }
+            let greeted = client.shakes_hands(until).await.map_err(unanswered)?.0;
+            links.greets(server, greeted.clone());
+            used = client.uses(&greeted, &what, until).await;
         }
-        Err(GREETED_IN_VAIN)
+        used.map_err(|why| match why {
+            Unanswered::Lost(_) => UNCERTAIN,
+            why => unanswered(why),
+        })
     }
 }
 
@@ -650,15 +678,52 @@ fn is_a_program(rows: &impl ScopedRead, at: &At) -> Result<(), Refusal> {
 /// Why a server that was asked for nothing but itself is not spoken to.
 fn unanswered(why: Unanswered) -> Refusal {
     match why {
-        Unanswered::Refused(why) | Unanswered::Lost(why) => why,
-        Unanswered::Forgotten | Unanswered::Older => GREETED_IN_VAIN,
+        Unanswered::Refused(why) | Unanswered::Unread(why) | Unanswered::Lost(why) => why,
+        Unanswered::Forgotten => GREETED_IN_VAIN,
     }
 }
 
-/// A server a call names, and its tool, as a transaction found them.
+/// What becomes of a call, as the transaction that found its server decided
+/// it.
+enum Goes {
+    /// This tool is used, as one of the uses that are under way there.
+    Out(Declared, AtWork),
+    /// Its person is asked first, on this card.
+    Asked(CardId),
+    Refused(Refusal),
+}
+
+/// What becomes of `op` by `tool` of `server`, which answers. Its person is
+/// asked last, and so of nothing that would not go out.
+fn goes(
+    opus: &Opus,
+    at: (&WriteTx<'_>, &AthanorTx<'_, '_>),
+    op: &Admitted<ToolserverCall>,
+    (server, tool): (&Server, Option<Declared>),
+) -> Result<Goes, Refusal> {
+    let Some(tool) = tool else {
+        return Ok(Goes::Refused(NO_TOOL));
+    };
+    let declared = op.args().declared.as_ref();
+    if declared.is_some_and(|declared| *declared != tool.digest.to_string()) {
+        return Ok(Goes::Refused(TOOL_CHANGED));
+    }
+    let at_work = match opus.links.begins(server.ask) {
+        Ok(at_work) => at_work,
+        Err(busy) => return Ok(Goes::Refused(busy)),
+    };
+    Ok(match allowed::leave(opus, at, op, &tool)? {
+        Leave::Given => Goes::Out(tool, at_work),
+        Leave::Asked(card) => Goes::Asked(card),
+        Leave::Refused(why) => Goes::Refused(why),
+    })
+}
+
+/// A server a call names, as a transaction found it, and what becomes of the
+/// call.
 struct Found {
     server: Server,
-    tool: Option<Declared>,
+    goes: Goes,
     /// Whether the server was asked what it offers a moment ago.
     just_asked: bool,
 }

@@ -45,6 +45,29 @@
           {
             "additionalProperties": false,
             "properties": {
+              "asked": {
+                "additionalProperties": false,
+                "properties": {
+                  "card": {
+                    "maxLength": 41,
+                    "minLength": 41,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "card"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "asked"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "returned": {
                 "additionalProperties": false,
                 "properties": {

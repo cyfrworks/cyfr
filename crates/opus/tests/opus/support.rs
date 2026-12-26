@@ -22,7 +22,7 @@ use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
 use prima::json::Value;
 use prima::task::BoxFuture;
 use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Seq};
-use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
+use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
 use sanctum::testing::{
     Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept,
     athanor_of, bob, person,
@@ -546,27 +546,43 @@ pub fn public() -> IpAddr {
     "93.184.215.14".parse().unwrap()
 }
 
-/// `who`, who is Alice, signs `card`.
-pub async fn signs(sanctum: &Arc<Sanctum>, who: &Caller, card: CardId) {
+/// `card` as `who` is shown it.
+pub async fn raised(sanctum: &Arc<Sanctum>, who: &Caller, card: CardId) -> system::Card {
     let subject = RawSubject(to_raw_value(&json!({})).unwrap().into());
-    let gate = sanctum.gate();
-    let grant = gate.open::<SystemCards>(who, subject).await.unwrap();
+    let grant = sanctum.gate().open::<SystemCards>(who, subject);
+    let grant = grant.await.unwrap();
     let cards = SystemHandlers::cards(&**sanctum, grant, None::<Seq>).await;
     let mut cards = cards.unwrap();
-    let shown = loop {
+    loop {
         let shown = cards.next().await.unwrap().data;
         if shown.card == card {
-            break shown;
+            return shown;
         }
-    };
+    }
+}
+
+/// `who`, who is Alice, signs `card`.
+pub async fn signs(sanctum: &Arc<Sanctum>, who: &Caller, card: CardId) {
+    let shown = raised(sanctum, who, card).await;
     let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
     let args = json!({
         "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
     });
+    answers(sanctum, who, &args).await;
+}
+
+/// `who` answers `card` with `verdict`, which asks for no signature.
+pub async fn settles(sanctum: &Arc<Sanctum>, who: &Caller, card: CardId, verdict: &str) {
+    let shown = raised(sanctum, who, card).await;
+    let args = json!({ "card": card, "revision": shown.revision, "verdict": verdict });
+    answers(sanctum, who, &args).await;
+}
+
+async fn answers(sanctum: &Arc<Sanctum>, who: &Caller, args: &serde_json::Value) {
     let first = sanctum.clone();
-    let settled = gate.answer::<SystemSettle>(
+    let settled = sanctum.gate().answer::<SystemSettle>(
         who,
-        RawCall::new(to_raw_value(&args).unwrap().into()),
+        RawCall::new(to_raw_value(args).unwrap().into()),
         move |call| Box::pin(async move { SystemHandlers::settle(&*first, call).await }),
         sanctum::unrepeatable,
     );

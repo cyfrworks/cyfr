@@ -13,6 +13,7 @@ use sanctum::cards::ToolServer;
 
 use crate::core::tools::Declared;
 use crate::ops::toolserver::{Address, At, ServerState};
+use crate::programs::rows::{Program, program};
 use crate::tables::{
     ADD_TOOL, ADD_TOOL_ASK, ADD_TOOL_SERVER, DROP_TOOL, DROP_TOOL_ASK, DROP_TOOL_SERVER,
     DROP_TOOLS, DUE_TOOL_ASKS, NEXT_TOOL_ASK, OpusTables, SET_TOOL_ASK, SET_TOOL_SERVER,
@@ -103,9 +104,57 @@ pub(super) struct Server {
     /// Of all it last said it offers.
     pub(super) offers: Option<Digest>,
     pub(super) tools: u64,
+    /// The program it is now, for one that is a program which is there.
+    pub(super) runs: Option<Runs>,
+    /// The program that last answered, or did not.
+    answered_by: Option<Digest>,
+}
+
+/// A program, as one transaction found it.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Runs {
+    /// Of which program it is and how it is defined: another of its name is
+    /// another, and so is this one defined otherwise.
+    digest: Digest,
+    /// Of its row: it may have been another in between and be as it was.
+    revision: u64,
+}
+
+impl Runs {
+    fn of(program: &Program) -> Result<Self, StoreError> {
+        let defined = program.definition.digest(program.way);
+        let defined = defined.map_err(|_| StoreError::Internal)?.to_string();
+        Ok(Self {
+            digest: Digest::of(json(&(&program.server, defined))?.as_bytes()),
+            revision: program.revision,
+        })
+    }
 }
 
 impl Server {
+    /// It as it is while its program is the one `rows` has now. What another
+    /// said or did is not its own: nobody has asked this one anything.
+    fn now(mut self, rows: &impl ScopedRead) -> Result<Self, StoreError> {
+        if let At::Program(name) = &self.at {
+            let program = program(rows, name)?;
+            self.runs = program.as_ref().map(Runs::of).transpose()?;
+        }
+        if self.answered_by != self.runs.as_ref().map(|it| it.digest) {
+            self.state = ServerState::Unasked;
+            (self.reason, self.offers, self.tools) = (None, None, 0);
+        }
+        Ok(self)
+    }
+
+    /// What its tools are declared at: where it is reached, and as which
+    /// program.
+    pub(super) fn place(&self) -> String {
+        match &self.runs {
+            Some(runs) => format!("{}\n{}", self.reached, runs.digest),
+            None => self.reached.clone(),
+        }
+    }
+
     pub(super) fn as_signed(&self) -> Result<Option<ToolServer>, StoreError> {
         as_signed(&self.name, &self.at, self.patterns.as_ref())
     }
@@ -131,6 +180,8 @@ impl Record for Server {
             reason: maybe(row, "reason")?.map(str::to_owned),
             offers: maybe(row, "tools_digest")?.map(digest).transpose()?,
             tools: count(row, "tools")?,
+            runs: None,
+            answered_by: maybe(row, "answered_by")?.map(digest).transpose()?,
         })
     }
 }
@@ -189,12 +240,14 @@ impl Record for Listed {
 }
 
 pub(super) fn server(rows: &impl ScopedRead, name: &str) -> Result<Option<Server>, StoreError> {
-    rows.one(TOOL_SERVER, [("name", Value::Text(name))])
+    let found: Option<Server> = rows.one(TOOL_SERVER, [("name", Value::Text(name))])?;
+    found.map(|it| it.now(rows)).transpose()
 }
 
 /// Every server of the athanor, by name.
 pub(super) fn servers(rows: &impl ScopedRead) -> Result<Vec<Server>, StoreError> {
-    rows.many(TOOL_SERVERS, ())
+    let found: Vec<Server> = rows.many(TOOL_SERVERS, ())?;
+    found.into_iter().map(|it| it.now(rows)).collect()
 }
 
 /// The server that is asked by `ask`, if it is still as it was at
@@ -209,7 +262,8 @@ pub(super) fn asked(
         ("ask_id", Value::Text(&ask)),
         ("revision", number(revision)),
     ];
-    rows.one(TOOL_SERVER_ASKED, at)
+    let found: Option<Server> = rows.one(TOOL_SERVER_ASKED, at)?;
+    found.map(|it| it.now(rows)).transpose()
 }
 
 /// Whether what the home does by itself as `run` at `attempt` is to ask a
@@ -244,6 +298,7 @@ pub(super) fn add(
         ("state", Value::Text("unasked")),
         ("reason", Value::Null),
         ("tools_digest", Value::Null),
+        ("answered_by", Value::Null),
         ("call_key", or_null(definition.call_key.as_deref())),
     ];
     rows.run(ADD_TOOL_SERVER, row).map(drop)
@@ -313,56 +368,68 @@ pub(super) fn connected(
             rows.run(ADD_TOOL, row)?;
         }
     }
-    state(rows, &server.name, "connected", None, Some(offers))
+    state(rows, server, "connected", None, Some(offers))
 }
 
 /// The server did not answer as it should, for this reason of the home's
-/// own. What it offers stays as it last said it.
+/// own. What it offers stays as it last said it: one that never did offers
+/// nothing, whatever another in its place said.
 pub(super) fn failing(
     rows: &impl ScopedTx,
     server: &Server,
     reason: &str,
 ) -> Result<(), StoreError> {
-    state(rows, &server.name, "failing", Some(reason), server.offers)
+    if server.offers.is_none() {
+        rows.run(DROP_TOOLS, [("server", Value::Text(&server.name))])?;
+    }
+    state(rows, server, "failing", Some(reason), server.offers)
 }
 
 fn state(
     rows: &impl ScopedTx,
-    name: &str,
+    server: &Server,
     state: &str,
     reason: Option<&str>,
     offers: Option<Digest>,
 ) -> Result<(), StoreError> {
     let offers = offers.map(|digest| digest.to_string());
+    let by = server.runs.as_ref().map(|it| it.digest.to_string());
     let row = [
-        ("name", Value::Text(name)),
+        ("name", Value::Text(&server.name)),
         ("state", Value::Text(state)),
         ("reason", or_null(reason)),
         ("tools_digest", or_null(offers.as_deref())),
+        ("answered_by", or_null(by.as_deref())),
     ];
     rows.run(SET_TOOL_SERVER_STATE, row).map(drop)
 }
 
-/// A tool as its server last declared it, if it is one it may offer.
+/// A tool as `server` last declared it, if it is one it may offer.
 pub(super) fn tool(
     rows: &impl ScopedRead,
-    server: &str,
+    server: &Server,
     tool: &str,
 ) -> Result<Option<Declared>, StoreError> {
-    let named = [("server", Value::Text(server)), ("tool", Value::Text(tool))];
-    rows.one(TOOL, named)
+    if server.offers.is_none() {
+        return Ok(None);
+    }
+    let server = Value::Text(&server.name);
+    rows.one(TOOL, [("server", server), ("tool", Value::Text(tool))])
 }
 
 /// Up to `most` tools of a server, in the order of their names, after the
 /// one of the name `after`.
 pub(super) fn tools_after(
     rows: &impl ScopedRead,
-    server: &str,
+    server: &Server,
     after: &str,
     most: u64,
 ) -> Result<Vec<Declared>, StoreError> {
+    if server.offers.is_none() {
+        return Ok(Vec::new());
+    }
     let from = [
-        ("server", Value::Text(server)),
+        ("server", Value::Text(&server.name)),
         ("after", Value::Text(after)),
         ("most", number(most)),
     ];

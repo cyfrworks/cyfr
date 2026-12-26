@@ -10,7 +10,7 @@ export interface ToolserverCallArgs {
   server: Name;
   tool: ToolName;
 }
-export type ToolserverCallAnswer = { returned: { content: string; cut: boolean; failed: boolean } };
+export type ToolserverCallAnswer = { asked: { card: CardId } } | { returned: { content: string; cut: boolean; failed: boolean } };
 
 /** Connect a server whose tools your Aqua and your reagents may use. */
 export interface ToolserverCreateArgs {
@@ -55,6 +55,8 @@ export interface Attached {
   header: string;
   template?: string;
 }
+
+export type CardId = string;
 
 export type Digest = string;
 

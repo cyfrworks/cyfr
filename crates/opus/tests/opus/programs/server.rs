@@ -4,6 +4,9 @@
 //! A program that is a server of tools, from the moment its person connects
 //! it: started once, greeted once, and shared by whoever asks it something.
 
+#[path = "server/declared.rs"]
+mod declared;
+
 use std::sync::Mutex;
 
 use opus::ops::{ToolserverCall, ToolserverCreate, ToolserverHandlers, ToolserverList};

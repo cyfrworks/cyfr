@@ -160,6 +160,10 @@ operations:
 
   # One whose answer was lost is not called again: asked for once more under
   # its key, it is answered that what came of it is not known.
+  #
+  # A turn and a run have their person asked first, unless an answer of theirs
+  # to that tool, as its server declares it, still stands. A person who calls
+  # it themselves is not asked.
   toolserver.call:
     summary: Use a tool of a server you connected.
     effect: external
@@ -184,7 +188,8 @@ operations:
         # As the tool's own schema has them.
         arguments: { x-document: { maxBytes: 262144 } }
         # As its caller read it: a tool its server declared anew since then is
-        # another tool, and is not used.
+        # another tool, and is not used. A turn always says it, and is refused
+        # without it.
         declared: { $ref: "#/$defs/Digest" }
     answers:
       # What the tool answered, as JSON. It may say that it failed. An answer
@@ -197,11 +202,26 @@ operations:
           content: { type: string, minLength: 1, maxLength: 131072 }
           failed: { type: boolean }
           cut: { type: boolean }
+      # For a turn or a run: nothing was sent, and its person is asked. It
+      # calls the tool once more, under another key, once they said yes. A yes
+      # for once is used up by that call.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Use this tool
       labels: { server: Server, tool: Tool, arguments: With, declared: Declared }
 
 $defs:
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
   Name: { type: string, minLength: 1, maxLength: 40 }
   ToolName: { type: string, minLength: 1, maxLength: 200 }
   Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }

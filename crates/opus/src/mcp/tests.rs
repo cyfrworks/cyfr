@@ -22,7 +22,6 @@ use super::client::{Client, Greeted, Use, Used};
 use super::http::{Http, Post, Posts};
 use super::message::{self, Message, Revision};
 use super::{Greeting, Heard, Sent, Transport, Unanswered, marks};
-use crate::core::Url;
 
 fn value(json: &Json) -> Value {
     json::read(json.to_string().as_bytes()).unwrap()
@@ -136,8 +135,7 @@ fn an_answer_of_a_cyfr_is_a_stranger_s_too() {
     assert_eq!(codes["invalid_params"], message::INVALID_PARAMS);
     for (name, code) in codes.as_object().unwrap() {
         let refused = serde_json::json!({ "error": { "code": code } }).to_string();
-        let current = matches!(&**name, "header_mismatch" | "unsupported_protocol_version")
-            || code.as_i64().unwrap() < -32_020;
+        let current = matches!(&**name, "header_mismatch" | "unsupported_protocol_version");
         assert_eq!(message::is_current(refused.as_bytes()), current, "{name}");
     }
     let read = |response: &Json| {
@@ -308,7 +306,6 @@ impl Items<Result<Vec<u8>, Refusal>> for Pieces {
 
 /// A request as a server at a URL was sent it.
 struct Asked {
-    to: String,
     headers: Vec<(String, String)>,
     body: Json,
 }
@@ -317,19 +314,13 @@ type Responds = Box<dyn FnMut(&Asked) -> Result<Response, Refusal> + Send>;
 
 /// A server that answers each request as `responds` says.
 struct Site {
-    attached: bool,
     responds: Mutex<Responds>,
-    asked: Arc<Mutex<Vec<Asked>>>,
+    asked: Record,
 }
 
 impl Posts for Site {
-    fn is_attached(&self) -> bool {
-        self.attached
-    }
-
-    fn post<'a>(&'a self, to: &'a Url, post: Post) -> BoxFuture<'a, Result<Attached, Refusal>> {
+    fn post(&self, post: Post) -> BoxFuture<'_, Result<Attached, Refusal>> {
         let asked = Asked {
-            to: to.form(),
             headers: post.headers,
             body: serde_json::from_slice(&post.body).unwrap(),
         };
@@ -358,13 +349,11 @@ fn site(
     responds: impl FnMut(&Asked) -> Result<Response, Refusal> + Send + 'static,
 ) -> (Http<Site>, Record) {
     let asked = Record::default();
-    let posts = Site {
-        attached: true,
+    let site = Site {
         responds: Mutex::new(Box::new(responds)),
         asked: asked.clone(),
     };
-    let at = Url::parse("https://tools.example/mcp").unwrap();
-    (Http { at, posts }, asked)
+    (Http(site), asked)
 }
 
 const JSON: &str = "application/json";
@@ -402,9 +391,10 @@ async fn greets(transport: &dyn Transport) -> Result<(Greeted, bool), Unanswered
 
 fn reason(why: Unanswered) -> String {
     match why {
-        Unanswered::Refused(why) | Unanswered::Lost(why) => why.reason.as_str().to_owned(),
+        Unanswered::Refused(why) | Unanswered::Unread(why) | Unanswered::Lost(why) => {
+            why.reason.as_str().to_owned()
+        }
         Unanswered::Forgotten => "forgotten".to_owned(),
-        Unanswered::Older => "older".to_owned(),
     }
 }
 
@@ -458,7 +448,7 @@ fn older(first: Refuses) -> (Http<Site>, Record) {
 
 #[tokio::test(start_paused = true)]
 async fn a_server_that_speaks_only_the_older_revision_is_greeted_by_a_handshake() {
-    let refusals: [Refuses; 4] = [
+    let refusals: [Refuses; 7] = [
         |_| Ok(response(400, "text/plain", "Bad Request")),
         |_| Ok(response(404, JSON, "")),
         |_| {
@@ -466,7 +456,18 @@ async fn a_server_that_speaks_only_the_older_revision_is_greeted_by_a_handshake(
                 r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"No session"}}"#;
             Ok(response(400, JSON, body))
         },
+        // In the words JSON-RPC has for everybody.
+        |_| {
+            let body =
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"No session"}}"#;
+            Ok(response(400, JSON, body))
+        },
+        |_| {
+            let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"What?"}}"#;
+            Ok(response(404, JSON, body))
+        },
         |asked| faults(asked, message::METHOD_NOT_FOUND),
+        |asked| faults(asked, message::INVALID_PARAMS),
     ];
     for refusal in refusals {
         let (http, asked) = older(refusal);
@@ -526,14 +527,23 @@ async fn a_greeting_that_is_refused_for_anything_else_is_no_older_server_s() {
         ),
         (
             Box::new(|_| Ok(response(302, JSON, ""))),
-            "tool_server_turned_away",
+            "tool_server_sends_elsewhere",
         ),
         (
             Box::new(|_| Ok(response(500, JSON, "{}"))),
             "tool_server_troubled",
         ),
+        // Whoever answers waited no longer, and says nothing of the server.
         (
-            Box::new(|asked| faults(asked, -32_603)),
+            Box::new(|_| Ok(response(408, JSON, ""))),
+            "tool_server_troubled",
+        ),
+        (
+            Box::new(|_| Ok(response(499, JSON, ""))),
+            "tool_server_troubled",
+        ),
+        (
+            Box::new(|asked| faults(asked, -32_022)),
             "tool_server_not_greeted",
         ),
         (
@@ -589,17 +599,8 @@ fn current() -> (Http<Site>, Record) {
 async fn uses(
     responds: impl FnMut(&Asked) -> Result<Response, Refusal> + Send + 'static,
 ) -> (Result<Used, Unanswered>, Record) {
-    uses_of(true, responds).await
-}
-
-/// The same of a server whose requests a credential goes with, or none.
-async fn uses_of(
-    attached: bool,
-    responds: impl FnMut(&Asked) -> Result<Response, Refusal> + Send + 'static,
-) -> (Result<Used, Unanswered>, Record) {
     let (greeted, _) = greets(&current().0).await.unwrap();
-    let (mut http, asked) = site(responds);
-    http.posts.attached = attached;
+    let (http, asked) = site(responds);
     let numbers = AtomicU64::new(40);
     let client = Client {
         transport: &http,
@@ -819,48 +820,6 @@ async fn what_became_of_a_tool_whose_answer_is_lost_is_not_known() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_request_is_sent_on_only_where_no_credential_goes_with_it() {
-    let sends = |place: &'static str| {
-        move |asked: &Asked| {
-            if asked.to == "https://tools.example/mcp" {
-                Ok(response(307, "", "").header("Location", place))
-            } else {
-                answers(asked, serde_json::json!({ "at": asked.to }))
-            }
-        }
-    };
-    for (place, to) in [
-        ("/mcp/", "https://tools.example/mcp/"),
-        ("https://other.example/mcp", "https://other.example/mcp"),
-    ] {
-        let (used, asked) = uses_of(false, sends(place)).await;
-        assert_eq!(used.unwrap().content, format!(r#"{{"at":"{to}"}}"#));
-        let asked = taken(&asked);
-        assert_eq!(asked[0].body, asked[1].body);
-    }
-    // Out of TLS or to nowhere it does not go, and one with a credential
-    // goes to the address its person signed for alone.
-    for (attached, place) in [
-        (false, "http://tools.example/mcp"),
-        (false, ""),
-        (true, "/mcp/"),
-        (true, "https://other.example/mcp"),
-    ] {
-        let (used, asked) = uses_of(attached, sends(place)).await;
-        let Err(Unanswered::Refused(why)) = used else {
-            panic!("{place}: {used:?}")
-        };
-        assert_eq!(why.reason.as_str(), "tool_server_sends_elsewhere");
-        assert_eq!(asked.lock().unwrap().len(), 1, "{place}");
-    }
-    // Round and round is nowhere.
-    let round = |_: &Asked| Ok(response(308, "", "").header("location", "/mcp"));
-    let (used, asked) = uses_of(false, round).await;
-    assert_eq!(reason(used.unwrap_err()), "tool_server_turned_away");
-    assert_eq!(asked.lock().unwrap().len(), 5);
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_session_that_is_over_was_asked_nothing_and_its_name_is_masked() {
     let (http, _) = older(|_| Ok(response(400, "", "")));
     let (greeted, _) = greets(&http).await.unwrap();
@@ -890,16 +849,6 @@ async fn a_session_that_is_over_was_asked_nothing_and_its_name_is_masked() {
     };
     let used = client.uses(&greeted, &what, soon()).await;
     assert_eq!(used.unwrap_err(), Unanswered::Forgotten);
-    // It is taken along nowhere, whether or not a credential goes with it.
-    let (mut http, _) =
-        site(|_| Ok(response(307, "", "").header("location", "https://other.example/mcp")));
-    http.posts.attached = false;
-    let client = Client {
-        transport: &http,
-        numbers: &numbers,
-    };
-    let used = client.uses(&greeted, &what, soon()).await;
-    assert_eq!(reason(used.unwrap_err()), "tool_server_sends_elsewhere");
 }
 
 /// Lists over what `responds`.

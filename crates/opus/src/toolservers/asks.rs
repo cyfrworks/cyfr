@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use arca::{AthanorGrant, Head, Lane, WriteTx};
+use arca::{AthanorGrant, Head, Lane, ScopedRead, Tx, WriteTx};
 use prima::digest::Digest;
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
@@ -24,6 +24,7 @@ use super::{ToolServers, unanswered};
 use crate::Opus;
 use crate::core::tools::{self, Declared};
 use crate::mcp::client::{Client, schema_of};
+use crate::ops::toolserver::{At, ServerState};
 use crate::runs::undecided;
 use crate::tables::OpusTables;
 
@@ -51,7 +52,7 @@ const GONE: Refusal = Refusal::new(
 /// it was at `revision`.
 pub(super) fn entered<'x>(
     opus: &Opus,
-    tx: &WriteTx<'x>,
+    tx: &impl Tx<'x>,
     person: PersonId,
     ask: RunId,
     revision: u64,
@@ -92,10 +93,14 @@ impl ToolServers<'_> {
         let opus = self.opus.clone();
         let kept = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
-            let server = rows::asked(&rows, ask, revision)?.ok_or(GONE)?;
+            let found = rows::asked(&rows, ask, revision)?.ok_or(GONE)?;
+            // What a program said, or did, is not of the one it is by now.
+            if found.runs != server.runs {
+                return Err(GONE);
+            }
             match &offers {
-                Ok((tools, digest)) => rows::connected(&rows, &server, tools, *digest)?,
-                Err(why) => rows::failing(&rows, &server, &why.message)?,
+                Ok((tools, digest)) => rows::connected(&rows, &found, tools, *digest)?,
+                Err(why) => rows::failing(&rows, &found, &why.message)?,
             }
             let now = tx.now().0;
             rows::change_ask(&tx.home::<OpusTables>(), ask, |ask| {
@@ -107,11 +112,33 @@ impl ToolServers<'_> {
             })?;
             Ok::<_, Refusal>(())
         });
-        // It was changed or disconnected meanwhile, or the home let go of
-        // whoever it was asked for.
+        // It, or the program it is, was changed or removed meanwhile, or the
+        // home let go of whoever it was asked for.
         if kept.await.is_err() {
             self.opus.links.forgets(ask);
         }
+    }
+
+    /// Has each server of `rows` that is the program `name` be asked now,
+    /// where nobody has asked that program yet: whoever adds, changes or
+    /// removes one does so in the same commit. A program that is defined as
+    /// it was is asked nothing anew.
+    pub(crate) fn asks_anew(
+        tx: &WriteTx<'_>,
+        rows: &impl ScopedRead,
+        name: &str,
+    ) -> Result<(), Refusal> {
+        let (now, home) = (tx.now().0, tx.home::<OpusTables>());
+        for server in rows::servers(rows)? {
+            let is_it = matches!(&server.at, At::Program(program) if program == name);
+            if is_it && matches!(server.state, ServerState::Unasked) {
+                rows::change_ask(&home, server.ask, |ask| {
+                    (ask.asked_at, ask.due_at, ask.failed) = (None, Some(now), 0);
+                })?;
+                home.signal(ASKS);
+            }
+        }
+        Ok(())
     }
 
     /// What `server` says it offers, and the digest of all of it.
@@ -135,7 +162,7 @@ impl ToolServers<'_> {
         };
         self.opus.links.greets(server, greeted);
         let listed = listed.iter().map(|tool| (tool, schema_of(tool)));
-        let tools = tools::taken(listed, server.patterns.as_deref(), &server.reached)?;
+        let tools = tools::taken(listed, server.patterns.as_deref(), &server.place())?;
         let digest = tools::digest_of(&tools);
         Ok((tools, digest))
     }

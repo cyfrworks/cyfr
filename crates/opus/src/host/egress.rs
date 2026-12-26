@@ -176,7 +176,7 @@ impl Opus {
     /// `allowed` with an account's token good for a while, where it is of an
     /// account: whatever uses a credential takes its permission through here
     /// first.
-    pub(super) async fn renewed(&self, allowed: Allowed) -> Result<Allowed, Refusal> {
+    pub(crate) async fn renewed(&self, allowed: Allowed) -> Result<Allowed, Refusal> {
         self.sanctum.vault().renewed(allowed, &Dialed(self)).await
     }
 

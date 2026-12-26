@@ -25,6 +25,11 @@ const MAX_KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The most tools one server offers.
 const MAX_TOOLS: usize = 1_000;
 
+/// How much one piece of what a tool is called with holds on a card, and how
+/// many of them it shows.
+const PIECE_CHARS: usize = 512;
+const PIECES: usize = 4;
+
 /// How long after it answered a server is asked again, and for how long
 /// after it was last used.
 const EVERY_MS: u64 = 30 * 60 * 1_000;
@@ -54,12 +59,6 @@ const TOO_MANY_TOOLS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_too_many_tools"),
     "The server offers more tools than CYFR keeps of one. Say which of them it may offer.",
-);
-pub(crate) const SENT_ELSEWHERE: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("tool_server_sends_elsewhere"),
-    "The server sends whoever asks it to another address. If it is one you trust, connect \
-     that address.",
 );
 
 /// Whether `name` is one a server is called by: lowercase letters, digits
@@ -227,26 +226,6 @@ pub(crate) fn address(text: &str, is_private: impl Fn(&str) -> bool) -> Result<U
     (over_tls && fits).then_some(url).ok_or(NO_ADDRESS)
 }
 
-/// Where a request to `from` is sent on to, which its answer calls `place`.
-/// It is never sent from an address over TLS to one in the clear, and one
-/// that is `bound` to its server, by a session, goes to no other.
-pub(crate) fn follows(from: &Url, place: &str, bound: bool) -> Result<Url, Refusal> {
-    let place = place.split_once('#').map_or(place, |(place, _)| place);
-    let to = if place.starts_with('/') && !place.starts_with("//") {
-        Some(Url {
-            target: place.to_owned(),
-            ..from.clone()
-        })
-    } else {
-        Url::parse(place)
-    };
-    let whole = |to: &Url| to.target.bytes().all(|b| b.is_ascii_graphic());
-    let to = to.filter(whole).ok_or(SENT_ELSEWHERE)?;
-    let kept = from.scheme != "https" || to.scheme == "https";
-    let reached = kept && (!bound || from.same_origin(&to));
-    reached.then_some(to).ok_or(SENT_ELSEWHERE)
-}
-
 /// `text` as far as `most` bytes go without cutting a character, and
 /// whether anything was cut.
 pub(crate) fn cut(mut text: String, most: usize) -> (String, bool) {
@@ -269,8 +248,9 @@ pub(crate) struct Declared {
     pub(crate) description: Option<String>,
     /// The JSON Schema of its arguments, an object.
     pub(crate) input_schema: String,
-    /// Of all of it, and of where its server is reached: a tool declared
-    /// anew is another tool, and so is one of the same name elsewhere.
+    /// Of all of it, and of where its server is reached and which program it
+    /// is: a tool declared anew is another tool, and so is one of the same
+    /// name elsewhere, or of another program.
     pub(crate) digest: Digest,
 }
 
@@ -367,6 +347,36 @@ pub(crate) fn taken<'v>(
     Ok(kept)
 }
 
+/// Of exactly one use of `tool` of `server`: of the declaration it has now,
+/// and of all it is called with, in whatever order that is written.
+pub(crate) fn use_of(server: &str, tool: &Declared, arguments: &Value) -> Digest {
+    let used = object([
+        ("what", "toolserver.call".into()),
+        ("server", server.into()),
+        ("tool", tool.tool.as_str().into()),
+        ("declared", tool.digest.to_string().as_str().into()),
+        ("arguments", in_order(arguments)),
+    ]);
+    Digest::of(json::write(&used).as_bytes())
+}
+
+/// What a person is shown of `arguments`, in pieces, and how many characters
+/// there are past them. What nobody would see in it is spelled out.
+pub(crate) fn shown(arguments: &Value) -> (Vec<String>, usize) {
+    let mut text = String::new();
+    for c in json::write(arguments).chars() {
+        if is_unseen(c) {
+            text.extend(c.escape_unicode());
+        } else {
+            text.push(c);
+        }
+    }
+    let mut left = text.chars();
+    let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
+    let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
+    (pieces.collect(), left.count())
+}
+
 /// Of a whole list: of every declaration in it.
 pub(crate) fn digest_of(tools: &[Declared]) -> Digest {
     let digests: Vec<String> = tools.iter().map(|tool| tool.digest.to_string()).collect();
@@ -396,6 +406,27 @@ mod tests {
 
     fn value(text: &str) -> Value {
         json::read(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_use_is_of_all_that_is_sent_and_of_nothing_else() {
+        let declared = |tool: &str, reached: &str| {
+            Declared::read(&object([("name", tool.into())]), None, reached).unwrap()
+        };
+        let (get, arguments) = (declared("get", "here"), value(r#"{"a":1,"b":[2,3]}"#));
+        let one = use_of("github", &get, &arguments);
+        // However it is written.
+        let same = value(r#"{ "b": [2, 3], "a": 1 }"#);
+        assert_eq!(use_of("github", &get, &same), one);
+        for other in [
+            use_of("gitlab", &get, &arguments),
+            use_of("github", &declared("put", "here"), &arguments),
+            use_of("github", &declared("get", "there"), &arguments),
+            use_of("github", &get, &value(r#"{"a":1,"b":[3,2]}"#)),
+            use_of("github", &get, &value(r#"{"a":1}"#)),
+        ] {
+            assert_ne!(other, one);
+        }
     }
 
     #[test]
@@ -490,41 +521,6 @@ mod tests {
         let query = "?author=a&keywords=b&project_key=c&max_tokens=5&code_lang=ex&%zz=1&%ff=1\
                      &state=one&fields=one&fragment=one&stripe=one";
         assert!(typed(&format!("https://tools.example/mcp{query}")).is_ok());
-    }
-
-    #[test]
-    fn a_request_is_sent_on_within_its_server_and_never_out_of_tls() {
-        let from = Url::parse("https://tools.example/mcp").unwrap();
-        let to = |place, bound| follows(&from, place, bound).map(|url| url.form());
-        for place in [
-            "/mcp/",
-            "https://tools.example/mcp/",
-            "https://TOOLS.example:443/mcp/#x",
-        ] {
-            assert_eq!(
-                to(place, true).unwrap(),
-                "https://tools.example/mcp/",
-                "{place}"
-            );
-        }
-        let elsewhere = "https://other.example/mcp";
-        assert_eq!(to(elsewhere, false).unwrap(), elsewhere);
-        for place in [
-            elsewhere,
-            "https://tools.example:8443/mcp",
-            "//other.example/mcp",
-        ] {
-            assert_eq!(to(place, true).unwrap_err(), SENT_ELSEWHERE, "{place}");
-        }
-        for place in [
-            "",
-            "mcp/",
-            "http://tools.example/mcp",
-            "/a b",
-            "ftp://a.example/",
-        ] {
-            assert_eq!(to(place, false).unwrap_err(), SENT_ELSEWHERE, "{place}");
-        }
     }
 
     #[test]

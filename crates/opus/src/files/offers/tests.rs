@@ -258,7 +258,16 @@ async fn a_turn_offers_what_its_person_allowed_and_a_person_asks_nobody() {
     let made = offer().await.unwrap().made();
     let kept = home.kept(home.recipient).await;
     assert_eq!(kept, [(made.id, OfferState::Offered)]);
-    offer().await.expect_err("they allowed it once");
+
+    // They allowed it once, and are asked about the same again. What they
+    // said no to stays so.
+    let again = asked(offer().await);
+    assert!(![card, other].contains(&again));
+    assert_eq!(asked(offer().await), again);
+    home.puts(home.sender, "data/a.txt", b"something else")
+        .await;
+    assert_eq!(offer().await.unwrap_err(), denied);
+    assert_eq!(home.kept(home.recipient).await.len(), 1);
 
     // A person chose to, and nobody is asked.
     let call = home.offering(&by_device(home.sender), &["a.txt"]).await;
@@ -328,14 +337,13 @@ fn every_file_offered_is_shown_on_the_card_and_whom_it_is_to() {
     assert_eq!(said, names);
 }
 
-/// No number a turn counts to, and none a row cannot hold.
+/// Whoever is given a seat after a yes reads what nobody allowed them to.
 #[test]
-fn an_offer_is_asked_about_under_a_number_of_its_own() {
+fn the_same_files_for_other_readers_are_another_question() {
     let (one, other) = (Digest::of(b"1"), Digest::of(b"2"));
     let asked = question(one, Revision(1));
     assert_eq!(asked, question(one, Revision(1)));
-    for number in [question(one, Revision(2)), question(other, Revision(1))] {
-        assert_ne!(number, asked);
-        assert!((1 << 62..1 << 63).contains(&number));
+    for another in [question(one, Revision(2)), question(other, Revision(1))] {
+        assert_ne!(another, asked);
     }
 }

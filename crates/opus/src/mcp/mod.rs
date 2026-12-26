@@ -30,8 +30,8 @@ use message::{Fault, Revision};
 /// How a server is greeted over a transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Greeting {
-    /// By asking what it offers, and by a handshake where it says that it
-    /// speaks the older revision alone.
+    /// By asking what it offers, and by a handshake where it turns that away
+    /// as one does that speaks the older revision alone.
     Either,
     /// By a handshake. A program is started for whoever speaks to it, and
     /// hears nothing before one.
@@ -70,14 +70,16 @@ pub(crate) struct Heard {
 pub(crate) enum Unanswered {
     /// It never left, or its server turned it away: nothing was done.
     Refused(Refusal),
+    /// The same, by a server that said nothing of the revision it was asked
+    /// in, and may know none of it. Whoever greets it concludes that it
+    /// speaks the older one, and nobody else concludes anything.
+    Unread(Refusal),
     /// It left, or may have, and what its server did with it nobody knows.
     /// The refusal says what became of the answer.
     Lost(Refusal),
     /// Its server does not know who asks any more: the session is over, or
     /// the program was started again. Nothing was done.
     Forgotten,
-    /// Its server speaks the older revision alone. Nothing was done.
-    Older,
 }
 
 /// What carries messages to one server.
