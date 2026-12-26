@@ -122,6 +122,10 @@ pub(crate) enum Counted {
     /// Whoever writes to a bot, by the platform's own name for them.
     Writer(Digest),
     Person(PersonId),
+    /// A device that calls over a connection of its own, by its key. It
+    /// spends nothing of its person's own: one that calls as often as it
+    /// may does not keep them from signing it away.
+    Device(Digest),
     /// An app in a frame, which spends nothing of its person's own.
     Frame(FrameId),
     Standing(StandingId),
@@ -134,6 +138,7 @@ impl fmt::Display for Counted {
             Self::Account(of) => write!(f, "account {of}"),
             Self::Writer(of) => write!(f, "writer {of}"),
             Self::Person(id) => write!(f, "{id}"),
+            Self::Device(kid) => write!(f, "device {kid}"),
             Self::Frame(id) => write!(f, "{id}"),
             Self::Standing(id) => write!(f, "{id}"),
         }
@@ -179,9 +184,10 @@ impl Tried {
             return None;
         }
         let by = match caller {
-            Caller::Person(caller) => match caller.frame.or(frame) {
-                Some(frame) => Counted::Frame(frame),
-                None => Counted::Person(caller.person),
+            Caller::Person(caller) => match (caller.frame.or(frame), &caller.device) {
+                (Some(frame), _) => Counted::Frame(frame),
+                (None, Some(device)) if caller.session.is_none() => Counted::Device(device.kid),
+                (None, _) => Counted::Person(caller.person),
             },
             Caller::Standing(caller) => Counted::Standing(caller.standing),
             Caller::Anonymous(_) | Caller::Run(_) | Caller::Turn(_) => return None,
