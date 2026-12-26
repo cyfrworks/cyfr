@@ -20,6 +20,9 @@ mod directory;
 mod fences;
 #[path = "gen.rs"]
 mod generated;
+#[cfg(test)]
+#[path = "../tests/unit/kills.rs"]
+mod kills;
 mod listen;
 mod opening;
 mod outward;

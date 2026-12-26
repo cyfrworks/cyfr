@@ -14,16 +14,154 @@ use serde_json::json;
 
 use super::*;
 
-/// All but these, each named until the domain that hears it does.
+/// Every record a home emits, and each consumer that is to hear of it.
+const HEARD: &[(&str, &[&str])] = &[
+    ("sanctum.athanor.made", &["compendium.fill", "opus.usage"]),
+    (
+        "sanctum.athanor.purging",
+        &["compendium.purge", "opus.purge", "sanctum.purge"],
+    ),
+    (
+        "sanctum.shared_thread.purging",
+        &["compendium.purge", "opus.purge", "sanctum.purge"],
+    ),
+    (
+        "sanctum.standing.changed",
+        &["opus.standing", "opus.trigger"],
+    ),
+    ("sanctum.seat.changed", &["opus.offer"]),
+    ("sanctum.card.settled", &["opus.card", "sanctum.frame_call"]),
+    ("compendium.entry.activated", &["sanctum.entry"]),
+    ("compendium.entry.removed", &["opus.entry", "sanctum.entry"]),
+    ("opus.run.ended", &["opus.feed", "sanctum.run"]),
+    ("opus.session.ended", &["sanctum.run"]),
+];
+
+/// The records that Aqua alone is to hear of, which it does not yet: it posts
+/// no note of its own, and waits for no build.
+const AQUAS_TO_HEAR: [&str; 3] = [
+    "compendium.build.ended",
+    "opus.schedule.fired",
+    "opus.webhook.received",
+];
+
+/// The record that Aqua is to emit, which its one consumer here waits for.
+const AQUAS_TO_EMIT: (&str, &str) = ("aqua.turn.ended", "sanctum.run");
+
+/// The consumers that Aqua and Memory are to have, and have not yet.
+const AQUAS_CONSUMERS: [&str; 9] = [
+    "aqua.fill",
+    "aqua.wake",
+    "aqua.work",
+    "aqua.card",
+    "aqua.standing",
+    "aqua.seat",
+    "aqua.purge",
+    "aqua.memory",
+    "aqua.memory.purge",
+];
+
+/// The whole of who tells whom what, both ways. A record or a consumer that
+/// is new is said here too, and one of Aqua's leaves its list as it comes.
 #[test]
-fn every_record_has_a_consumer_and_every_consumer_a_record() {
-    let apart = [
-        "compendium.build.ended has no consumer",
-        "opus.schedule.fired has no consumer",
-        "opus.webhook.received has no consumer",
-        "sanctum.run waits for aqua.turn.ended, which nobody emits",
-    ];
-    assert_eq!(arca::unheard(DOMAINS), apart);
+fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
+    let mut heard = BTreeSet::new();
+    for consumer in DOMAINS.iter().flat_map(|domain| domain.consumers) {
+        assert!(
+            !AQUAS_CONSUMERS.contains(&consumer.name),
+            "{}",
+            consumer.name
+        );
+        let kinds = consumer.subscribes.iter();
+        heard.extend(kinds.map(|kind| (kind.name(), consumer.name)));
+    }
+    let expected = HEARD.iter().flat_map(|(kind, consumers)| {
+        let consumers = consumers.iter();
+        consumers.map(move |consumer| (*kind, *consumer))
+    });
+    let expected: BTreeSet<_> = expected.chain([AQUAS_TO_EMIT]).collect();
+    assert_eq!(heard, expected);
+
+    let emitted = DOMAINS.iter().flat_map(|domain| domain.emits);
+    let emitted: Vec<_> = emitted.map(|kind| kind.name()).collect();
+    let known = HEARD.iter().map(|(kind, _)| *kind).chain(AQUAS_TO_HEAR);
+    let known: BTreeSet<_> = known.collect();
+    assert_eq!(emitted.len(), known.len(), "one is emitted by two");
+    assert_eq!(BTreeSet::from_iter(emitted), known);
+
+    // And nothing else is amiss with them, as Arca has it.
+    let mut amiss: Vec<_> = AQUAS_TO_HEAR
+        .map(|kind| format!("{kind} has no consumer"))
+        .into();
+    let (kind, consumer) = AQUAS_TO_EMIT;
+    amiss.push(format!("{consumer} waits for {kind}, which nobody emits"));
+    assert_eq!(arca::unheard(DOMAINS), amiss);
+}
+
+/// A folder of a test's own, gone when this is.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A home whose disk is full by the time it was put back: the restore ends,
+/// and it opens for whoever takes authority away or frees some room.
+#[tokio::test]
+async fn a_restore_is_done_on_a_full_disk_and_the_home_opens() {
+    use arca::testkit::{clock, declare_restore_in, opening_in, read_by_hand};
+    let name = format!("cyfrd-full-{}", std::process::id());
+    let (folder, clock) = (Folder(std::env::temp_dir().join(name)), clock());
+    let first = opening_in(&folder.0, None, DOMAINS, &clock).unwrap();
+    first.lease.release().await.unwrap();
+    let declared = declare_restore_in(&folder.0, DOMAINS, &clock).unwrap();
+    clock.leave_free(0);
+    let opening = opening_in(&folder.0, None, DOMAINS, &clock).unwrap();
+    assert_eq!(opening.standing, FileStanding::RestoreDeclared(declared));
+    let store = opening.store.clone();
+    assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+
+    let hello = Answer::Hello {
+        v: VERSION.to_owned(),
+        floor: None,
+        intake: IntakeKey {
+            kid: "k1".to_owned(),
+            public_key: "p".repeat(87),
+        },
+    };
+    let teller = FakeCustody::default().answers(Ok(hello));
+    let opened = Opened {
+        store: opening.store,
+        cap: opening.cap,
+        standing: opening.standing,
+        custody: teller.custody(),
+        patience: Patience::begins(),
+    };
+    let told = crate::description::tests::least();
+    let mut description = crate::description::tests::described(&told).ok().unwrap();
+    let prepared = Prepared::of(&mut description).ok().unwrap();
+    let root = Scope::root(tokio::runtime::Handle::current());
+    let home = home(opened, description, prepared, root.clone()).await;
+    let home = home.unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+    // It takes on nothing more, and writes what takes away.
+    let normal = store.write(arca::Lane::Normal, |_| Ok::<_, arca::StoreError>(()));
+    assert_eq!(normal.await, Err(arca::StoreError::Depleted));
+    let control = store.write(arca::Lane::Control, |_| Ok::<_, arca::StoreError>(()));
+    assert_eq!(control.await, Ok(()));
+    root.close(Instant::now() + Duration::from_secs(10)).await;
+    drop(home);
+    opening.lease.release().await.unwrap();
+    let is = |sql: &str| read_by_hand(&folder.0, sql)[0][0].1.clone();
+    assert_eq!(is("SELECT restore_marker FROM server_meta"), "NULL");
+    let last = is("SELECT last_restore_id FROM server_meta");
+    assert_eq!(last, declared.to_string());
+    assert_eq!(
+        is("SELECT count(*) FROM opus_live WHERE ended IS NULL"),
+        "0"
+    );
 }
 
 /// Each statement and each consumer of every domain is judged against the
