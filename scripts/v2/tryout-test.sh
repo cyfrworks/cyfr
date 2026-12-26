@@ -34,6 +34,14 @@ case $* in
   inspect*) echo "${RUNS:-true 0} ${RUNS_IMAGE:-${THERE:-$BY_CONFIG}}" ;;
 esac
 STUB
+# What `sed` writes to is there by the time it runs: who may read the next
+# settings at that moment is noted, and then it is the machine's own `sed`.
+export MODES=$S/modes
+cat >"$S/bin/sed" <<'STUB'
+#!/usr/bin/env bash
+[ ! -e deploy/v2/.env.next ] || stat -c %a deploy/v2/.env.next >>"$MODES"
+PATH=${PATH#"${0%/*}":} exec sed "$@"
+STUB
 printf '#!/bin/sh\n' >"$S/bin/sleep"
 chmod +x "$S"/bin/*
 ssh-keygen -q -t ed25519 -N '' -C test -f "$S/key"
@@ -73,7 +81,15 @@ untouched() { [ "$(sed -n 's/^CYFRD_IMAGE=//p' "$S/home/deploy/v2/.env")" = "$ol
 
 begin 'a try-out home gets the files, the image and nothing else'
 home
+# Whatever the account there lets others read, and whatever a run that was
+# cut short left behind.
+umask 022
+echo left >"$S/home/deploy/v2/.env.next"
+chmod 644 "$S/home/deploy/v2/.env.next"
+: >"$MODES"
 deploys 0 "$new"
+[ "$(cat "$MODES")" = 600 ] || fail "others could read its next settings as they were written: $(cat "$MODES")"
+[ ! -e "$S/home/deploy/v2/.env.next" ] || fail 'its next settings were left behind'
 [ "$(cat "$S/home/deploy/v2/.env")" = "CYFRD_IMAGE=$new
 CYFR_HOST=home.example
 LOCUS_RUNTIME_KEY=k|&" ] || fail "its settings: $(cat "$S/home/deploy/v2/.env")"
