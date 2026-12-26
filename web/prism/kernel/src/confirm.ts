@@ -42,8 +42,10 @@ export function pagesOf(directory: string, kernel: string): string {
 }
 
 const WAITING = "cyfr.waiting";
-/** A call's key as the home takes one: a line of printable ASCII, no longer than a key is. */
-const KEY = /^[\x20-\x7e]{1,128}$/;
+/** A call's key as the home takes one: visible ASCII with no space, no longer than a key is. */
+const KEY = /^[\x21-\x7e]{1,128}$/;
+/** An operation's name as the home reads one (`prima::op`): `family.action`, lowercase words of letters, digits and `_`, in 64 bytes. */
+const NAME = /^(?=.{1,64}$)[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
 const HANDOFF = "cyfr.handoff";
 
 /** Why a card is not signed from a tab that did not ask for its change. */
@@ -139,7 +141,7 @@ export class Confirmations {
     const kept = isCardId(card) && Object.hasOwn(waiting, card) ? waiting[card] : undefined;
     if (!isObject(kept) || !isObject(kept.args)) return undefined;
     const { op, args, idem } = kept;
-    const named = typeof op === "string" && op !== "" && typeof idem === "string" && KEY.test(idem);
+    const named = typeof op === "string" && NAME.test(op) && typeof idem === "string" && KEY.test(idem);
     // It is made again naming its card, and has to be something the home takes then: a signature is spent by settling.
     return named && sendable({ t: "call", id: Number.MAX_SAFE_INTEGER, op, args, idem, confirmation: card }) ? { op, args, idem } : undefined;
   }

@@ -465,6 +465,9 @@ test("what the tab's storage holds under a card that is no call is not signed fo
   none.push({ ...call, op: 7 }, { ...call, idem: null }, { ...call, args: null }, { ...call, args: [] }, { ...call, args: "{}" });
   // A call nobody could name or key, and one too large to be made again once its card is named beside it.
   none.push({ ...call, op: "" }, { ...call, idem: "" }, { ...call, idem: "k".repeat(129) }, { ...call, idem: "k\tk" }, { ...call, idem: "cl\u00e9" });
+  // A key with a space in it, and a name that is no operation's: one word, a blank, a capital, three words, more than a name spans.
+  none.push({ ...call, idem: "k 1" }, { ...call, idem: " " });
+  for (const op of ["nothing", " ", "Vault.put", "a.b.c", `vault.${"p".repeat(59)}`, "vault.", ".put", "vault.9put", "vault.put\n", "v\u00e4ult.put"]) none.push({ ...call, op });
   none.push({ ...call, args: { entry: "e".repeat(256 * 1024) } });
   const most = (size: number) => ({ ...call, args: { entry: "e".repeat(size) } });
   const frame = (kept: object) => JSON.stringify({ t: "call", id: Number.MAX_SAFE_INTEGER, ...kept, confirmation: CARD }).length;
@@ -479,7 +482,7 @@ test("what the tab's storage holds under a card that is no call is not signed fo
   }
   assert.equal(home.sent.length, sent);
   // The call whole is held, and nothing else was in its way: the longest key, and the most a frame holds.
-  for (const kept of [{ ...call, idem: "k".repeat(128) }, most(room)]) {
+  for (const kept of [{ ...call, idem: "k".repeat(128) }, { ...call, idem: "!~" }, { ...call, op: `vault.${"p".repeat(58)}` }, { ...call, op: "a1_b.c_2" }, most(room)]) {
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
     assert.equal(confirmations.holds(CARD), true);
   }

@@ -394,6 +394,7 @@ async fn a_key_that_is_none_is_refused_before_the_home_reads_it() {
         "k".repeat(4 * 1024),
         "k".repeat(129),
         "k\tk".to_owned(),
+        "k 1".to_owned(),
         "cl\u{e9}".to_owned(),
     ] {
         for ask in [call(), call().header("cookie", &cookie)] {

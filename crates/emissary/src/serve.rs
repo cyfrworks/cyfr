@@ -422,12 +422,11 @@ async fn call(
     Ok(json(StatusCode::OK, String::from(Box::<str>::from(answer))))
 }
 
-/// Whether `key` is one a call may be made under: a line of printable ASCII
-/// no longer than a key is. What is not is refused here, before anything of
+/// Whether `key` is one a call may be made under: visible ASCII with no
+/// space in it, no longer than a key is. What is not is refused here, before anything of
 /// the home has read it or written it down.
 fn is_key(key: &str) -> bool {
-    let is_printable = |byte: u8| byte == b' ' || byte.is_ascii_graphic();
-    (1..=MAX_KEY_BYTES).contains(&key.len()) && key.bytes().all(is_printable)
+    (1..=MAX_KEY_BYTES).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// The one WebSocket. Whether a session is one is said over it, and which
@@ -480,13 +479,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_key_is_a_short_line_of_printable_ascii() {
+    fn a_key_is_short_visible_ascii_without_a_space() {
         let longest = "k".repeat(MAX_KEY_BYTES);
-        for key in ["k", "order 17/a~", "01a09fee-045b-770b-b745", &longest] {
+        for key in ["k", "order-17/a~!", "01a09fee-045b-770b-b745", &longest] {
             assert!(is_key(key), "{key:?}");
         }
         let longer = "k".repeat(MAX_KEY_BYTES + 1);
-        for key in ["", "k\tk", "k\u{7f}", "k\u{0}", "cl\u{e9}", &longer] {
+        for key in [
+            "", " ", "k 1", "k\tk", "k\u{7f}", "k\u{0}", "cl\u{e9}", &longer,
+        ] {
             assert!(!is_key(key), "{key:?}");
         }
     }
