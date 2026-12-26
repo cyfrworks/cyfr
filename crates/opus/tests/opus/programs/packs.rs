@@ -16,13 +16,20 @@ use prima::digest::Digest;
 use super::*;
 
 const COMMAND: &str = "cyfr-claude-code";
-const SKILL: &str = "# Sums\nAdd them.";
+pub(super) const SKILL: &str = "# Sums\nAdd them.";
 const TOOL: &str = "#!/bin/sh\necho 3";
 
 /// The packs of whoever asks: the next of these sets each time, and the last
 /// of them from then on.
 #[derive(Default)]
-struct Kept(Mutex<Vec<Vec<PackMount>>>);
+pub(super) struct Kept(Mutex<Vec<Vec<PackMount>>>);
+
+impl Kept {
+    /// They are these from here on.
+    pub(super) fn has(&self, set: Vec<PackMount>) {
+        *self.0.lock().unwrap() = vec![set];
+    }
+}
 
 impl PackSource for Kept {
     fn packs<'x>(
@@ -52,11 +59,13 @@ fn mount(of: AthanorId, path: &str, text: &str) -> PackMount {
 }
 
 impl Home {
-    /// One whose person keeps the files of their packs.
-    async fn with_packs() -> (Self, Arc<Kept>) {
-        let kept = Arc::new(Kept::default());
-        let home = Self::with(kept.clone()).await;
-        FakeBrain::plays(&home.backends, COMMAND);
+    pub(super) fn mounts(&self, path: &str, text: &str) -> PackMount {
+        mount(self.athanor(), path, text)
+    }
+
+    /// Its person keeps the files of their packs.
+    pub(super) async fn with_files(&self) {
+        let home = self;
         for (path, text) in [("data/skill.md", SKILL), ("data/tool.sh", TOOL)] {
             let first = home.opus.clone();
             let args = json!({ "path": path, "content": { "text": text } });
@@ -68,6 +77,14 @@ impl Home {
             );
             written.await.unwrap();
         }
+    }
+
+    /// One whose person has packs.
+    async fn with_packs() -> (Self, Arc<Kept>) {
+        let kept = Arc::new(Kept::default());
+        let home = Self::with(kept.clone()).await;
+        FakeBrain::plays(&home.backends, COMMAND);
+        home.with_files().await;
         let program = json!({ "program": "thinker", "way": "brain", "command": COMMAND,
             "folder": { "kept": { "megabytes": 64 } } });
         home.creates(&program).await.unwrap();

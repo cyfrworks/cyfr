@@ -5,7 +5,7 @@
 
 use opus::testkit::locus::backends::Operation;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
-use prima::teller::{CredentialKind, Recipient};
+use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
 use sanctum::testing::{answers_kept, revokes, store};
 
@@ -222,8 +222,6 @@ async fn a_program_is_removed_though_the_disk_is_nearly_full() {
 
 // --- With the Gate a home has ---
 
-const SECRET: &str = "sk-canary-0123456789";
-
 /// Where the credential of these tests goes.
 pub(super) fn destination() -> Destination {
     Destination {
@@ -253,31 +251,6 @@ impl Home {
         };
         asks(signed).await.unwrap()
     }
-
-    /// The teller seals `value` for whoever is next shown one credential. It
-    /// is asked for it once in vain, to be told who that is: the session that
-    /// was for is over, and the next one is of the program's next version.
-    pub(super) async fn shows_next(&self, name: &str, value: &str) {
-        let no = self.opens(name).await.unwrap_err();
-        assert_eq!(no.class(), Class::Unavailable, "{no}");
-        let asked = self.custody.asked().into_iter().rev();
-        let to = asked.filter_map(|(job, _)| match job {
-            Job::Disclose { to, .. } => Some(to),
-            _ => None,
-        });
-        let mut to = to.take(1).next().expect("the teller was asked");
-        let Recipient::Session { owner, .. } = &mut to else {
-            panic!("it is shown to a session");
-        };
-        owner.epoch += 1;
-        let environment = json!({ "program": { "TOKEN": value } }).to_string();
-        let sealed = to.seal(environment.as_bytes(), &[5; 12]).unwrap();
-        drop(
-            self.custody
-                .clone()
-                .answers(Ok(Answer::Disclosed { sealed })),
-        );
-    }
 }
 
 /// With the Gate a home has: a program is given the credential its person
@@ -305,10 +278,9 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
     };
     home.signs_for(&of("first"), false).await;
     assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
-    home.shows_next("github", SECRET).await;
     home.opens("github").await.unwrap();
     let start: Start = home.backends.running().remove(0).1;
-    assert_eq!(start.environment["TOKEN"], SECRET);
+    assert_eq!(start.environment["TOKEN"], teller::secret(1));
     // It was shown to this version of the program, and that is written down.
     let to = sanctum::Reader::Session(prima::teller::SessionOwner {
         athanor: athanor_kept(&home.sanctum, home.me).await,
@@ -329,7 +301,6 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
     changed["seen"] = 1.into();
     home.signs_for(&changed, true).await;
     assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
-    home.shows_next("github", SECRET).await;
     home.opens("github").await.unwrap();
 
     // The credential ended: the program is not run without it.
@@ -443,10 +414,7 @@ async fn a_program_whose_credential_ended_is_not_run() {
     revokes(&home.sanctum, key).await;
     let no = home.opens("github").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Forbidden, "definition_not_confirmed"));
-    let expected = "It may use a credential it was given no more. Confirm the program again.";
-    assert_eq!(
-        home.stands().await,
-        ("ended".to_owned(), Some(expected.to_owned()))
-    );
+    // Nothing was begun of it.
+    assert_eq!(home.lists().await[0]["sessions"], json!([]));
     assert!(home.backends.running().is_empty());
 }

@@ -13,27 +13,27 @@ use opus::{
     BrainPost, BrainPosted, BrainReply, BrainSaid, BrainSession, BrainStart, BrainStop, BrainTool,
     BrainUpdated, ProgramUser,
 };
+use prima::ThreadId;
 use prima::json::Members;
-use prima::{Generation, ThreadId, TurnId};
-use sanctum::{Admitted, TurnClaim};
+use sanctum::Admitted;
 
 use super::*;
 
-const COMMAND: &str = "cyfr-claude-code";
+pub(super) const COMMAND: &str = "cyfr-claude-code";
 
-fn thinker() -> Value {
+pub(super) fn thinker() -> Value {
     json!({
         "program": "thinker", "way": "brain", "command": COMMAND,
         "folder": { "kept": { "megabytes": 64 } },
     })
 }
 
-fn thread(n: u8) -> ThreadId {
+pub(super) fn thread(n: u8) -> ThreadId {
     ThreadId::mint(1, [n; 10])
 }
 
 /// What a brain of the first thread is started with.
-fn starting() -> BrainStart {
+pub(super) fn starting() -> BrainStart {
     BrainStart {
         program: "thinker".to_owned(),
         thread: thread(1),
@@ -51,7 +51,7 @@ fn starting() -> BrainStart {
 }
 
 /// The same, on a session the program had.
-fn going_on(session: &str, pending: &[&str]) -> BrainStart {
+pub(super) fn going_on(session: &str, pending: &[&str]) -> BrainStart {
     let pending = pending.iter().map(|&it| it.to_owned()).collect();
     let name = session.to_owned();
     BrainStart {
@@ -60,7 +60,7 @@ fn going_on(session: &str, pending: &[&str]) -> BrainStart {
     }
 }
 
-fn saying(id: &str, text: &str) -> BrainPost {
+pub(super) fn saying(id: &str, text: &str) -> BrainPost {
     BrainPost {
         id: id.to_owned(),
         content: vec![BrainBlock::Text(text.to_owned())],
@@ -87,12 +87,12 @@ fn told(said: &BrainSaid) -> String {
     }
 }
 
-async fn hears(brain: &mut Brain) -> String {
+pub(super) async fn hears(brain: &mut Brain) -> String {
     told(&brain.next().await.expect("it is not over"))
 }
 
 /// The end of it, whatever it says before.
-async fn over(brain: &mut Brain) -> (String, BrainLeft) {
+pub(super) async fn over(brain: &mut Brain) -> (String, BrainLeft) {
     loop {
         if let BrainSaid::Over(over) = brain.next().await.expect("its end is told") {
             assert_eq!(brain.next().await, None);
@@ -117,13 +117,15 @@ impl Home {
     }
 
     /// The turn `n` begins, at `fence`.
-    fn turn(&self, n: u8, fence: u64) -> TurnClaim {
-        let (turn, fence) = (TurnId::mint(1, [n; 10]), Generation::new(fence).unwrap());
-        self.turns.open(self.me, Execution::Turn { turn, fence });
-        TurnClaim::new(turn, fence, self.me, None)
+    pub(super) fn turn(&self, n: u8, fence: u64) -> TurnClaim {
+        self.turns.begins((n, fence), self.me, None)
     }
 
-    async fn thinks(&self, turn: &TurnClaim, start: BrainStart) -> Result<Brain, Refusal> {
+    pub(super) async fn thinks(
+        &self,
+        turn: &TurnClaim,
+        start: BrainStart,
+    ) -> Result<Brain, Refusal> {
         // No two things happen at one time, so that the last one is told.
         self.clock.advance_ms(1);
         self.opus.programs().brain(turn, start).await
@@ -131,7 +133,7 @@ impl Home {
 
     /// A call of the person's that asks a program something: any of theirs
     /// will do.
-    async fn asking(&self) -> ProgramUser {
+    pub(super) async fn asking(&self) -> ProgramUser {
         let asked = Arc::new(std::sync::Mutex::new(None));
         let kept = asked.clone();
         let answered = self.sanctum.gate().answer::<ProgramList>(
@@ -652,6 +654,73 @@ async fn a_brain_that_wakes_is_told_of_and_goes_on() {
     }
 }
 
+/// Whatever a program was started with that changed since is another start:
+/// its person's packs, whom it is signed in as, and its own session.
+#[tokio::test]
+async fn a_brain_at_rest_is_gone_on_with_only_as_it_began() {
+    let kept = Arc::new(packs::Kept::default());
+    let home = Home::with(kept.clone()).await;
+    let program = FakeBrain::plays(&home.backends, COMMAND);
+    home.backends.plays("the-shell", || echoes);
+    home.with_files().await;
+    home.creates(&thinker()).await.unwrap();
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    // What changes, and how often the next turn has it started anew.
+    for (at, (changes, starts)) in [
+        ("nothing", 0),
+        ("packs", 1),
+        ("nothing", 0),
+        ("terminal", 1),
+        ("terminal before", 1),
+        // It began while somebody was there, who left it since.
+        ("nothing", 1),
+        ("nothing", 0),
+        ("session", 1),
+        ("nothing", 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        brain.post(saying(&format!("p{at}"), "Hi.")).await.unwrap();
+        hears(&mut brain).await;
+        hears(&mut brain).await;
+        // Someone can be at the program's terminal already as it rests.
+        let terminal = match changes {
+            "terminal before" => Some(home.opens("thinker").await.unwrap()),
+            _ => None,
+        };
+        assert_eq!(brain.rest().await, None);
+        match changes {
+            "packs" => kept.has(vec![home.mounts("sums/SKILL.md", packs::SKILL)]),
+            "terminal" => {
+                let terminal = home.opens("thinker").await.unwrap();
+                home.closes("thinker", terminal).await.unwrap();
+            }
+            "session" => {
+                let (by, programs) = (home.asking().await, home.opus.programs());
+                let forgot = programs.forgets(&by, "thinker", "session-1").await;
+                assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
+            }
+            _ => {}
+        }
+        let before = program.heard("start").len();
+        let turn = home.turn(at as u8 + 2, 1);
+        brain = home
+            .thinks(&turn, going_on("session-1", &[]))
+            .await
+            .unwrap();
+        assert_eq!(
+            program.heard("start").len() - before,
+            starts,
+            "{at}: {changes}"
+        );
+        if let Some(terminal) = terminal {
+            home.closes("thinker", terminal).await.unwrap();
+        }
+    }
+}
+
 // --- What a program is asked once ---
 
 #[tokio::test]
@@ -713,6 +782,8 @@ async fn a_program_that_does_not_answer_is_asked_nothing_again() {
     assert_eq!(no.class, Class::Timeout);
     let no = programs.updates(&op, "thinker").await.unwrap_err();
     assert_eq!(no.class, Class::Uncertain);
+    // It said nothing twice, which holds the next start back.
+    home.clock.advance_ms(2_000);
     let no = programs.forgets(&op, "thinker", "session-1").await;
     assert_eq!(no.unwrap_err().class, Class::Uncertain);
     assert_eq!(program.told().len(), 3);

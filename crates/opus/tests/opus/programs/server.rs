@@ -11,15 +11,36 @@ use opus::testkit::locus::backends::{Code, Operation};
 
 use super::*;
 
-/// What such a program was told so far, by every process of it.
+/// How such a program answers whoever greets it.
+#[derive(Clone, Copy, Default)]
+enum Greets {
+    #[default]
+    Well,
+    Badly,
+    Never,
+}
+
+/// What such a program was told so far, by every process of it, and how it
+/// answers its greeting from here on.
 #[derive(Clone, Default)]
-struct Told(Arc<Mutex<Vec<Value>>>);
+pub(super) struct Told(Arc<Mutex<Vec<Value>>>, Arc<Mutex<Greets>>);
 
 impl Told {
-    fn methods(&self) -> Vec<String> {
+    pub(super) fn methods(&self) -> Vec<String> {
         let told = self.0.lock().unwrap();
         let method = |it: &Value| it["method"].as_str().unwrap_or("answer").to_owned();
         told.iter().map(method).collect()
+    }
+
+    fn greets_with(&self, greets: Greets) {
+        *self.1.lock().unwrap() = greets;
+    }
+
+    /// What it was asked last by this name.
+    fn asked(&self, method: &str) -> Value {
+        let told = self.0.lock().unwrap();
+        let asked = told.iter().rev().find(|it| it["method"] == method);
+        asked.unwrap().clone()
     }
 
     fn last(&self) -> Value {
@@ -29,7 +50,7 @@ impl Told {
     /// Plays a server with one tool, which says its arguments back. `hold`
     /// is answered by nothing, `die` ends it, and `ask` has it ask CYFR for
     /// something of its own first.
-    fn plays(&self, home: &Home) {
+    pub(super) fn plays(&self, home: &Home) {
         let told = self.clone();
         home.backends.plays("the-server", move || {
             let told = told.clone();
@@ -43,15 +64,22 @@ impl Told {
                     let answer = json!({ "jsonrpc": "2.0", "id": said["id"], "result": result });
                     Does::line(&answer.to_string())
                 };
-                match said["method"].as_str() {
-                    Some("initialize") => vec![
+                let greets = *told.1.lock().unwrap();
+                match (said["method"].as_str(), greets) {
+                    (Some("initialize"), Greets::Never) => Vec::new(),
+                    (Some("initialize"), Greets::Badly) => {
+                        let error = json!({ "code": -32_603, "message": "Not yet." });
+                        let answer = json!({ "jsonrpc": "2.0", "id": said["id"], "error": error });
+                        vec![Does::line(&answer.to_string())]
+                    }
+                    (Some("initialize"), Greets::Well) => vec![
                         Does::line("listening"),
                         answers(json!({ "capabilities": { "tools": {} } })),
                     ],
-                    Some("tools/list") => vec![answers(json!({ "tools": [{
+                    (Some("tools/list"), _) => vec![answers(json!({ "tools": [{
                         "name": "echo", "inputSchema": { "type": "object" },
                     }] }))],
-                    Some("tools/call") => match said["params"]["arguments"]["do"].as_str() {
+                    (Some("tools/call"), _) => match said["params"]["arguments"]["do"].as_str() {
                         Some("hold") => Vec::new(),
                         Some("die") => vec![Does::Exits(1)],
                         Some("ask") => vec![
@@ -67,26 +95,42 @@ impl Told {
     }
 }
 
-fn server() -> Value {
+pub(super) fn server() -> Value {
     json!({ "program": "tools", "way": "mcp", "command": "the-server",
         "folder": { "scratch": {} } })
 }
 
 impl Home {
-    async fn connects(&self) -> Result<Value, GateRejection> {
-        let first = self.opus.clone();
+    /// Connects the program as the server `mine`, and signs for it where its
+    /// person is asked to.
+    pub(super) async fn connects(&self) -> Result<Value, GateRejection> {
         let args = json!({ "server": "mine", "at": { "program": "tools" } });
-        let answered = self.sanctum.gate().answer::<ToolserverCreate>(
-            &self.who,
-            raw(&args),
-            |call| Box::pin(async move { ToolserverHandlers::create(&*first, call).await }),
-            sanctum::unrepeatable,
-        );
-        Ok(read(answered.await?.get()))
+        let connects = async |raw: RawCall| {
+            let first = self.opus.clone();
+            let answered = self.sanctum.gate().answer::<ToolserverCreate>(
+                &self.who,
+                raw,
+                |call| Box::pin(async move { ToolserverHandlers::create(&*first, call).await }),
+                sanctum::unrepeatable,
+            );
+            Ok::<_, GateRejection>(read(answered.await?.get()))
+        };
+        match connects(raw(&args)).await {
+            Err(why) if why.card().is_some() => {
+                let card = why.card().unwrap();
+                signs(&self.sanctum, &self.who, card).await;
+                let signed = RawCall {
+                    confirmation: Some(card),
+                    ..raw(&args)
+                };
+                connects(signed).await
+            }
+            said => said,
+        }
     }
 
     /// Uses the server's tool with `arguments`.
-    async fn uses(&self, arguments: Value) -> Result<Value, GateRejection> {
+    pub(super) async fn uses(&self, arguments: Value) -> Result<Value, GateRejection> {
         let first = self.opus.clone();
         let args = json!({ "server": "mine", "tool": "echo", "arguments": arguments });
         let answered = self.sanctum.gate().answer::<ToolserverCall>(
@@ -112,7 +156,7 @@ impl Home {
     }
 
     /// One with such a program, connected and asked what it offers.
-    async fn with_server() -> (Self, Told) {
+    pub(super) async fn with_server() -> (Self, Told) {
         let (home, told) = (Self::open().await, Told::default());
         told.plays(&home);
         home.creates(&server()).await.unwrap();
@@ -181,9 +225,11 @@ async fn a_program_that_ended_is_started_again_for_the_next_use() {
     );
     assert_eq!(home.backends.running().len(), 1);
     // One that ended while nobody asked it anything was given nothing: the
-    // next use is made of another.
+    // next use is made of another, once that is not held back any more.
     let (process, _) = home.backends.running().remove(0);
     home.backends.has(&process, vec![Does::Dies]);
+    home.uses(json!({ "e": 4 })).await.unwrap_err();
+    home.clock.advance_ms(2_000);
     assert_eq!(
         home.uses(json!({ "e": 5 })).await.unwrap(),
         json!([{ "e": 5 }])
@@ -227,6 +273,142 @@ async fn a_program_is_started_on_the_service_s_next_start() {
             .count(),
         2
     );
+}
+
+// --- Many who ask at once ---
+
+/// Whoever is never answered holds up nobody who is, however many they are,
+/// and neither does one who gave up.
+#[tokio::test]
+async fn whoever_is_never_answered_holds_up_nobody() {
+    let (home, told) = Home::with_server().await;
+    home.uses(json!({})).await.unwrap();
+    let home = Arc::new(home);
+    let mut hung = Vec::new();
+    // One more and the Gate would let its person ask for nothing else.
+    for at in 0..7 {
+        let one = home.clone();
+        hung.push(tokio::spawn(async move {
+            one.uses(json!({ "do": "hold", "at": at })).await
+        }));
+    }
+    let heard = |methods: &[String]| methods.iter().filter(|it| *it == "tools/call").count();
+    while heard(&told.methods()) < 8 {
+        tokio::task::yield_now().await;
+    }
+    let soon = std::time::Duration::from_secs(5);
+    for at in 0..20 {
+        if at == 10 {
+            // Whoever reads for all of them just now goes with the first.
+            hung.drain(..3).for_each(|it| it.abort());
+        }
+        let said = tokio::time::timeout(soon, home.uses(json!({ "at": at })));
+        assert_eq!(said.await.unwrap().unwrap(), json!([{ "at": at }]));
+    }
+    assert!(hung.iter().all(|it| !it.is_finished()));
+    hung.iter().for_each(|it| it.abort());
+}
+
+// --- How it is started ---
+
+/// A server that turns its greeting away is not one that did for good: the
+/// next that uses it has it started anew.
+#[tokio::test]
+async fn a_greeting_that_failed_is_not_kept() {
+    let (home, told) = Home::with_server().await;
+    home.uses(json!({})).await.unwrap();
+    told.greets_with(Greets::Badly);
+    let (process, _) = home.backends.running().remove(0);
+    home.backends.has(&process, vec![Does::Dies]);
+    let no = home.uses(json!({})).await.unwrap_err();
+    assert_eq!(
+        refused(&no),
+        (Class::Unavailable, "tool_server_not_greeted")
+    );
+    assert_eq!(home.stands().await.0, "ended");
+    told.greets_with(Greets::Well);
+    // Two of its processes ended badly by now, so the next waits.
+    home.clock.advance_ms(5_000);
+    assert_eq!(
+        home.uses(json!({ "a": 1 })).await.unwrap(),
+        json!([{ "a": 1 }])
+    );
+}
+
+/// However long a program takes to start, a call waits for it no longer than
+/// it waits for anything, and the next finds it as far as it came: it is
+/// started once, and greeted once.
+#[tokio::test(start_paused = true)]
+async fn a_program_that_starts_slowly_keeps_no_call_and_is_started_once() {
+    let (home, told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    let greeted = |told: &Told| {
+        told.methods()
+            .iter()
+            .filter(|it| *it == "initialize")
+            .count()
+    };
+    home.uses(json!({})).await.unwrap();
+    // It is slow to run, or runs and is slow to answer.
+    for (runs, answers) in [(false, true), (true, false)] {
+        let before = greeted(&told);
+        for (process, _) in home.backends.running() {
+            home.backends.has(&process, vec![Does::Dies]);
+        }
+        // What it ended by before holds nothing up.
+        home.clock.advance_ms(15 * 60_000);
+        home.backends.until_running(0).await;
+        if !runs {
+            home.backends.holds(Operation::Open);
+        }
+        if !answers {
+            told.greets_with(Greets::Never);
+        }
+        for _ in 0..2 {
+            let since = tokio::time::Instant::now();
+            let no = home.uses(json!({ "a": 1 })).await.unwrap_err();
+            assert_eq!(
+                refused(&no),
+                (Class::Timeout, "tool_server_program_starting")
+            );
+            assert!(since.elapsed() <= std::time::Duration::from_secs(111));
+        }
+        if runs {
+            // It answers what it was asked at first.
+            let asked = told.asked("initialize");
+            let answer = json!({ "jsonrpc": "2.0", "id": asked["id"],
+                "result": { "capabilities": { "tools": {} } } });
+            let (process, _) = home.backends.running().remove(0);
+            home.backends
+                .has(&process, vec![Does::line(&answer.to_string())]);
+        } else {
+            home.backends.lets_go(Operation::Open);
+        }
+        told.greets_with(Greets::Well);
+        assert_eq!(
+            home.uses(json!({ "a": 1 })).await.unwrap(),
+            json!([{ "a": 1 }])
+        );
+        assert_eq!(greeted(&told), before + 1);
+        assert_eq!(home.backends.running().len(), 1);
+    }
+}
+
+/// A start that everybody stopped waiting for is over in its time, with
+/// nobody there to see it.
+#[tokio::test(start_paused = true)]
+async fn a_start_nobody_waits_for_is_given_up() {
+    let (home, told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    told.greets_with(Greets::Never);
+    let no = home.uses(json!({})).await.unwrap_err();
+    assert_eq!(refused(&no).1, "tool_server_failing");
+    let minutes = |n: u64| tokio::time::sleep(std::time::Duration::from_secs(60 * n));
+    minutes(4).await;
+    assert_eq!(home.stands().await.0, "open");
+    minutes(2).await;
+    assert_eq!(home.stands().await.0, "ended");
+    home.backends.until_running(0).await;
 }
 
 /// Only a program that is used as one is a server, and one that is gone is

@@ -12,7 +12,7 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use arca::testkit::{Point, read_by_hand};
@@ -26,7 +26,7 @@ const OPENS: &str = "programs::crash::the_process_that_opens_a_program";
 /// again.
 const KEY: &str = "once";
 /// How many processes are ended at once: each has a service beside it.
-const AT_ONCE: usize = 6;
+const AT_ONCE: usize = 8;
 
 /// A home whose person has a program that keeps a folder.
 async fn made(folder: &Path) {
@@ -148,12 +148,14 @@ async fn goes_on(folder: &Path, backends: FakeBackends, how: &str, waits: &Cell<
     came
 }
 
+/// A session writes rows, and nothing else that could be cut off: the
+/// process is ended at each of its writes.
 #[test]
 fn a_session_is_over_and_nothing_runs_from_wherever_the_home_ended() {
     let home = Case(Folder::new());
     runtime().block_on(made(&home.0));
     let came = Mutex::new(Vec::new());
-    let next = AtomicUsize::new(0);
+    let (next, is_done) = (AtomicU32::new(0), AtomicBool::new(false));
     std::thread::scope(|scope| {
         for _ in 0..AT_ONCE {
             scope.spawn(|| {
@@ -163,26 +165,24 @@ fn a_session_is_over_and_nothing_runs_from_wherever_the_home_ended() {
                     .enable_all()
                     .build()
                     .unwrap();
-                while let Some(point) = Point::ALL.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    for passes in 0.. {
-                        let backends = runtime.block_on(FakeBackends::serve());
-                        backends.plays("the-shell", || echoes);
-                        let at = backends.endpoint().url;
-                        let (case, ended) = ended_at(&home.0, OPENS, &at, (*point, passes));
-                        let killed = !ended.success();
-                        let how = format!("after {point:?}, past {passes}");
-                        let waits = Cell::new("the home to open");
-                        let how_far = runtime.block_on(async {
-                            let gone_on = goes_on(&case.0, backends, &how, &waits);
-                            tokio::time::timeout(Duration::from_secs(20), gone_on).await
-                        });
-                        let how_far = how_far
-                            .unwrap_or_else(|_| panic!("{how}: it waits for {}", waits.get()));
-                        came.lock().unwrap().push((how_far, *point));
-                        if !killed {
-                            assert_eq!(how_far, Came::Deleted, "{how}");
-                            break;
-                        }
+                while !is_done.load(Ordering::Relaxed) {
+                    let at = (Point::Write, next.fetch_add(1, Ordering::Relaxed));
+                    let backends = runtime.block_on(FakeBackends::serve());
+                    backends.plays("the-shell", || echoes);
+                    let service = backends.endpoint().url;
+                    let (case, ended) = ended_at(&home.0, OPENS, &service, at);
+                    let how = format!("after {at:?}");
+                    let waits = Cell::new("the home to open");
+                    let how_far = runtime.block_on(async {
+                        let gone_on = goes_on(&case.0, backends, &how, &waits);
+                        tokio::time::timeout(Duration::from_secs(20), gone_on).await
+                    });
+                    let how_far =
+                        how_far.unwrap_or_else(|_| panic!("{how}: it waits for {}", waits.get()));
+                    came.lock().unwrap().push(how_far);
+                    if ended.success() {
+                        assert_eq!(how_far, Came::Deleted, "{how}");
+                        is_done.store(true, Ordering::Relaxed);
                     }
                 }
             });
@@ -196,7 +196,6 @@ fn a_session_is_over_and_nothing_runs_from_wherever_the_home_ended() {
         Came::Closed,
         Came::Deleted,
     ] {
-        let at = (at, Point::Write);
         assert!(came.contains(&at), "{at:?} is not among {came:?}");
     }
 }

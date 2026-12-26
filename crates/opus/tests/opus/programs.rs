@@ -12,6 +12,12 @@ mod browser;
 mod crash;
 #[path = "programs/definitions.rs"]
 mod definitions;
+#[path = "programs/dropped.rs"]
+mod dropped;
+#[path = "programs/keys.rs"]
+mod keys;
+#[path = "programs/looped.rs"]
+mod looped;
 #[path = "programs/packs.rs"]
 mod packs;
 #[path = "programs/server.rs"]
@@ -20,11 +26,14 @@ mod server;
 mod service;
 #[path = "programs/shown.rs"]
 mod shown;
+#[path = "programs/teller.rs"]
+mod teller;
 #[path = "programs/terminal.rs"]
 mod terminal;
 
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use arca::LeaseKeeper;
 use arca::testkit::{Clock, opening_in};
@@ -37,24 +46,45 @@ use opus::ops::{
 use opus::testkit::NoPacks;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
-use prima::teller::{Answer, Job};
 use prima::{
-    AthanorId, Catalog, Class, EntryId, GateRejection, PersonId, Refusal, RunId, Seq, b64,
+    AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId, Seq,
+    StandingId, TurnId, b64,
 };
 use sanctum::testing::{
-    AllowGate, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Parts, alice,
-    athanor_kept, athanor_of, people, person,
+    AllowGate, Directory, FakeCustody, Inline, LiveGate, NoQuota, Parts, alice, athanor_kept,
+    athanor_of, people, person,
 };
 use sanctum::{
     Caller, Event, Execution, ExecutionFences, Foundation, RawCall, RawSubject, Sanctum, Source,
+    TurnClaim,
 };
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
+use self::teller::Teller;
 use crate::support::{SERVICE, root, signed_in, signs};
 
+/// The turns a test does, each at the fence it is open at.
+#[derive(Clone, Default)]
+struct Turns(Arc<Mutex<BTreeMap<TurnId, Generation>>>);
+
+impl Turns {
+    /// The step `fence` of the turn `n` of `person`'s, which `standing`
+    /// started, goes on from here, and no earlier one of it.
+    fn begins(
+        &self,
+        (n, fence): (u8, u64),
+        person: PersonId,
+        standing: Option<StandingId>,
+    ) -> TurnClaim {
+        let (turn, fence) = (TurnId::mint(1, [n; 10]), Generation::new(fence).unwrap());
+        self.0.lock().unwrap().insert(turn, fence);
+        TurnClaim::new(turn, fence, person, standing)
+    }
+}
+
 /// What Opus holds open, and the turns a test does.
-struct Open(Fences);
+struct Open(Turns);
 
 impl ExecutionFences for Open {
     fn holds(
@@ -64,7 +94,9 @@ impl ExecutionFences for Open {
     ) -> Result<bool, Refusal> {
         match execution {
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
-            Execution::Turn { .. } => self.0.holds(rows, execution),
+            Execution::Turn { turn, fence } => {
+                Ok(self.0.0.lock().unwrap().get(&turn) == Some(&fence))
+            }
         }
     }
 }
@@ -76,15 +108,17 @@ struct Home {
     backends: FakeBackends,
     /// What the home speaks to it with.
     locus: Arc<LocusClient>,
-    custody: FakeCustody,
     /// The turns that are under way.
-    turns: Fences,
+    turns: Turns,
     clock: Clock,
     tasks: Arc<Inline>,
     who: Caller,
     me: PersonId,
     /// What keeps the home its own, for one that is in a folder.
     lease: Option<LeaseKeeper>,
+    /// What seals and masks for it, for one whose programs are shown any of
+    /// its person's credentials.
+    teller: Option<Teller>,
 }
 
 fn endpoint(backends: BackendsEndpoint) -> LocusEndpoint {
@@ -109,7 +143,7 @@ impl Home {
     async fn with(packs: Arc<dyn PackSource>) -> Self {
         let backends = FakeBackends::serve().await;
         let at = backends.endpoint();
-        Self::of((backends, at), packs, |parts| {
+        Self::of((backends, at), packs, None, |parts| {
             (AllowGate::default().sanctum(parts), None)
         })
     }
@@ -119,7 +153,8 @@ impl Home {
     async fn live() -> Self {
         let backends = FakeBackends::serve().await;
         let at = backends.endpoint();
-        let home = Self::of((backends, at), Arc::new(NoPacks), |parts| {
+        let teller = Some(Teller::serve());
+        let home = Self::of((backends, at), Arc::new(NoPacks), teller, |parts| {
             (LiveGate.sanctum(parts), None)
         });
         home.signed_in().await
@@ -128,7 +163,7 @@ impl Home {
     /// The home in `folder`, made there if there is none, whose service is at
     /// `at`. It decides as a home does.
     async fn within(folder: &Path, backends: FakeBackends, at: BackendsEndpoint) -> Self {
-        let home = Self::of((backends, at), Arc::new(NoPacks), |parts| {
+        let home = Self::of((backends, at), Arc::new(NoPacks), None, |parts| {
             let opening = opening_in(folder, None, &parts.domains(), &parts.clock).unwrap();
             let base = Foundation::new(opening.store, opening.cap);
             (base.open(parts.ports()), Some(opening.lease))
@@ -151,19 +186,20 @@ impl Home {
     fn of(
         (backends, at): (FakeBackends, BackendsEndpoint),
         packs: Arc<dyn PackSource>,
+        teller: Option<Teller>,
         gate: impl FnOnce(Parts) -> (Sanctum, Option<LeaseKeeper>),
     ) -> Self {
-        let (tasks, custody, turns) = (
-            Arc::new(Inline::default()),
-            FakeCustody::default(),
-            Fences::default(),
-        );
+        let (tasks, turns) = (Arc::new(Inline::default()), Turns::default());
+        let custody = match &teller {
+            Some(teller) => teller.custody(),
+            None => FakeCustody::default().custody(),
+        };
         let clock = arca::testkit::clock();
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
             catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
-            custody: custody.custody(),
+            custody,
             fences: Arc::new(Open(turns.clone())),
             directory: Arc::new(Directory::holding(&[&alice()])),
             ..Parts::default()
@@ -187,13 +223,13 @@ impl Home {
             opus: Arc::new(opus),
             backends,
             locus,
-            custody,
             turns,
             clock,
             tasks,
             who: person(me),
             me,
             lease,
+            teller,
         }
     }
 
@@ -251,8 +287,8 @@ impl Home {
         Ok(read(answered.await?.get()))
     }
 
-    /// The person's programs, as they see them.
-    async fn lists(&self) -> Vec<Value> {
+    /// The programs of whoever asks, if they may.
+    async fn asks_for_them(&self) -> Result<Vec<Value>, GateRejection> {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ProgramList>(
             &self.who,
@@ -260,8 +296,13 @@ impl Home {
             |call| Box::pin(async move { ProgramHandlers::list(&*first, call).await }),
             sanctum::unrepeatable,
         );
-        let mut listed = read(answered.await.unwrap().get());
-        serde_json::from_value(listed["programs"]["programs"].take()).unwrap()
+        let mut listed = read(answered.await?.get());
+        Ok(serde_json::from_value(listed["programs"]["programs"].take()).unwrap())
+    }
+
+    /// The person's programs, as they see them.
+    async fn lists(&self) -> Vec<Value> {
+        self.asks_for_them().await.unwrap()
     }
 
     /// How the last session opened of the first program stands: its state and
