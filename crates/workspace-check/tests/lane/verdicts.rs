@@ -142,10 +142,7 @@ fn the_fortress_selects_only_suites_it_can_run() {
         std::fs::read_to_string(&output).unwrap()
     };
     assert_eq!(selected(lane.trim(), prism_suites), "suites=\n");
-    assert_eq!(
-        selected("fast", "prism-sdk prism-kernel cli-table"),
-        "suites=\n"
-    );
+    assert_eq!(selected("fast", "prism-sdk prism-kernel"), "suites=\n");
     assert_eq!(selected("fast", "keeper-extra"), "suites=\n");
     assert_eq!(selected("fast", "prism-app runner"), "suites=runner\n");
     assert_eq!(

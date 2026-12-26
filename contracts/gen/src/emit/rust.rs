@@ -401,6 +401,10 @@ impl Writer<'_> {
             None => "None".to_owned(),
             Some(row) => format!("Some(::prima::op::Fresh::{})", pascal(row)),
         };
+        let turn_approval = match &op.turn_approval {
+            None => "None".to_owned(),
+            Some(asked) => format!("Some(::prima::op::TurnApproval::{})", pascal(asked)),
+        };
         let labels: Vec<String> = op
             .words
             .labels
@@ -422,6 +426,7 @@ impl Writer<'_> {
                      owner: {owner:?},\n\
                      effect: ::prima::op::Effect::{effect},\n\
                      planes: {planes},\n\
+                     turn_approval: {turn_approval},\n\
                      caller: ::prima::op::CallerClass::{caller},\n\
                      scope: ::prima::op::ScopeClass::{scope},\n\
                      kernel_only: {kernel_only},\n\
@@ -430,8 +435,6 @@ impl Writer<'_> {
                      replay: ::prima::op::Replay::{replay},\n\
                      reduces_authority: ::prima::op::Reduces::{reduces},\n\
                      recorded: {recorded},\n\
-                     cli: {cli},\n\
-                     mcp: {mcp},\n\
                      resource: {resource},\n\
                      labels: &[{labels}],\n\
                      title: {title:?},\n\
@@ -451,8 +454,6 @@ impl Writer<'_> {
             requestable = op.requestable,
             replay = pascal(&op.replay),
             recorded = op.recorded,
-            cli = op.cli,
-            mcp = op.mcp,
             title = op.words.title,
             sentence = match &op.words.sentence {
                 None => "None".to_owned(),

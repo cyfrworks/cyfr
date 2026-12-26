@@ -22,9 +22,9 @@ use prima::mask::{Forms, MASK};
 use prima::net::{self, Blocked, Reach, Verdict};
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, Disclosing, Envelope, FRAME_HEAD_BYTES, Flow, Frame,
-    FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_FRAME_BYTES, MacScheme, OauthBinding,
-    Opening, Placement, Recipient, RecipientKey, RequestHead, Sealed, SendLimits, SessionOwner,
-    TellerRefusal, Template, VERSION, Variable, WireRefusal,
+    FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, MacScheme,
+    OauthBinding, Opening, Placement, Recipient, RecipientKey, RequestHead, Sealed, SendLimits,
+    SessionOwner, TellerRefusal, Template, VERSION, Variable, WireRefusal,
 };
 use prima::{
     Activation, AthanorId, CardId, EntryId, EntryRef, Generation, HomeId, PersonId, RunId, ScopeId,
@@ -123,7 +123,7 @@ proptest! {
     }
 
     #[test]
-    fn a_frame_head_names_a_kind_and_a_length_within_the_bound(
+    fn a_frame_head_names_a_kind_and_a_length_within_its_bound(
         // Half of them a length within this wire's bound: any four bytes
         // are one all but never.
         length in prop_oneof![0..=MAX_FRAME_BYTES as u32, any::<u32>()],
@@ -137,7 +137,12 @@ proptest! {
             };
             let expected = match known {
                 None => Err(WireRefusal::UnknownKind),
-                Some(_) if length as usize > MAX_FRAME_BYTES => Err(WireRefusal::TooLarge),
+                Some(FrameKind::Control) if length as usize > MAX_FRAME_BYTES => {
+                    Err(WireRefusal::TooLarge)
+                }
+                Some(FrameKind::Data) if length as usize > MAX_DATA_BYTES => {
+                    Err(WireRefusal::TooLarge)
+                }
                 Some(kind) => Ok((kind, length as usize)),
             };
             prop_assert_eq!(FrameKind::read([a, b, c, d, kind]), expected, "{}", kind);

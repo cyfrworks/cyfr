@@ -6,36 +6,49 @@
 //! else's Aqua in it. And whatever is outside, over connections in memory.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use arca::testkit::Clock;
 use arca::{Head, Lane, ScopedTx};
-use compendium::ops::{FrameHandlers, FrameOpen};
+use compendium::ops::{
+    BuildToolchains, EntrySearch, FrameHandlers, FrameOpen, FrameState, LayoutChanges, LayoutPut,
+    RegistrySet, SourceWrite,
+};
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use emissary::testkit::{Folder, prism};
 use emissary::{Emissary, ShellBundle, Site};
-use opus::ops::{RunHandlers, RunStart};
+use opus::ops::{
+    FeedList, FeedValues, FileList, FileWrite, ProgramCreate, ProgramList, ProgramOutput,
+    RunEvents, RunHandlers, RunList, RunStart, ScheduleList, ScheduleSet, ToolserverList,
+    UsageRead, WebhookList,
+};
 use opus::testkit::Scripted;
 use opus::{EgressPolicy, Opus, RUN_ENDED, RunEnd};
 use prima::chat::ChatBridge;
+use prima::digest::Digest;
 use prima::op::{
     Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, ScopeClass, StreamKind,
 };
 use prima::task::{BoxFuture, Tasks, Token, Work};
 use prima::{
-    AcceptedIngress, Catalog, Ingress, OpDecl, OpName, Operation, Plane, Refusal, RunId, Seq,
-    Stream, StreamDecl, StreamName, ThreadRef,
+    AcceptedIngress, Actor, CardId, Catalog, EntryRef, Generation, Ingress, OpDecl, OpName,
+    Operation, PersonId, Plane, Refusal, RunId, Seq, StandingId, Stream, StreamDecl, StreamName,
+    ThreadRef, TurnId,
 };
+use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::ops::{
-    ChannelHandlers, ChannelPair, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
-    VaultIntake, VaultPut,
+    AthanorGet, ChannelCreate, ChannelHandlers, ChannelList, ChannelPair, ChannelRevoke,
+    ChannelUpdate, DecisionList, DoorList, InvitationCreate, PairingWaiting, SessionList,
+    SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards, SystemHandlers,
+    SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut,
 };
 use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, NoQuota, Parts, alice};
 use sanctum::{
-    Admitted, Dispatch, Event, Grant, Handlers, Items, Outcome, Repeat, Sanctum, Source, Subscribe,
-    Subscription, unrepeatable,
+    Admitted, Dispatch, Event, Gate, Grant, Handlers, Items, Outcome, Repeat, Sanctum, Source,
+    Subscribe, Subscription, unrepeatable,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -99,6 +112,7 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         owner: "test",
         effect: Effect::Write,
         planes: &[Plane::External],
+        turn_approval: None,
         caller: CallerClass::Any,
         scope,
         kernel_only: false,
@@ -107,8 +121,6 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         replay,
         reduces_authority: Reduces::No,
         recorded: true,
-        cli: false,
-        mcp: true,
         resource: None,
         labels: &[],
         title: "Act",
@@ -223,12 +235,85 @@ struct Parted {
 
 type Answered<T> = BoxFuture<'static, Result<T, Refusal>>;
 
+/// Has each of these be decided on by the Gate, and answered by nobody: a
+/// test asks for them that is to be let to none.
+macro_rules! unanswered {
+    ($($op_name:literal $op:ty,)+; $($stream_name:literal $stream:ty,)+) => {
+        /// What a chat is to be refused, of every family there is but the two
+        /// it calls into.
+        pub const OPERATIONS: &[&str] = &[$($op_name),+];
+        /// The same of streams.
+        pub const STREAMS: &[&str] = &[$($stream_name),+];
+
+        async fn refuses(gate: &Gate, call: Dispatch) -> Outcome {
+            let Dispatch { caller, name, raw } = call;
+            match name.as_str() {
+                $($op_name => {
+                    let first = |_: Admitted<$op>| -> Answered<_> { panic!("{} is let in", $op_name) };
+                    gate.answer::<$op>(&caller, raw, first, unrepeatable).await
+                })+
+                other => panic!("no test calls {other}"),
+            }
+        }
+
+        async fn opens_none(gate: &Gate, asked: Subscribe) -> Refusal {
+            match asked.name.as_str() {
+                $($stream_name => {
+                    let opened = gate.open::<$stream>(&asked.caller, asked.subject).await;
+                    opened.map(drop).expect_err($stream_name)
+                })+
+                other => panic!("no test reads {other}"),
+            }
+        }
+    };
+}
+
+unanswered! {
+    "athanor.get" AthanorGet,
+    "build.toolchains" BuildToolchains,
+    "channel.list" ChannelList,
+    "decision.list" DecisionList,
+    "door.list" DoorList,
+    "entry.search" EntrySearch,
+    "feed.list" FeedList,
+    "file.list" FileList,
+    "file.write" FileWrite,
+    "invitation.create" InvitationCreate,
+    "layout.put" LayoutPut,
+    "pairing.waiting" PairingWaiting,
+    "program.create" ProgramCreate,
+    "program.list" ProgramList,
+    "registry.set" RegistrySet,
+    "run.list" RunList,
+    "schedule.list" ScheduleList,
+    "schedule.set" ScheduleSet,
+    "session.list" SessionList,
+    "settings.get" SettingsGet,
+    "share.list" ShareList,
+    "shared_thread.create" SharedThreadCreate,
+    "source.write" SourceWrite,
+    "system.answers" SystemAnswers,
+    "toolserver.list" ToolserverList,
+    "usage.read" UsageRead,
+    "vault.list" VaultList,
+    "webhook.list" WebhookList,
+    ;
+    "feed.values" FeedValues,
+    "frame.state" FrameState,
+    "layout.changes" LayoutChanges,
+    "program.output" ProgramOutput,
+    "run.events" RunEvents,
+}
+
 impl Handlers for Roster {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
         let of = self.0.get().and_then(Weak::upgrade).unwrap();
         Box::pin(async move {
-            let Dispatch { caller, name, raw } = call;
             let gate = of.sanctum.gate();
+            if OPERATIONS.contains(&call.name.as_str()) {
+                return refuses(gate, call).await;
+            }
+            let Dispatch { caller, name, raw } = call;
             macro_rules! answers {
                 ($op:ty, $owner:expr, $by:path) => {{
                     let owner = $owner.clone();
@@ -243,6 +328,9 @@ impl Handlers for Roster {
                 "vault.intake" => answers!(VaultIntake, of.sanctum, VaultHandlers::intake),
                 "vault.put" => answers!(VaultPut, of.sanctum, VaultHandlers::put),
                 "channel.pair" => answers!(ChannelPair, of.sanctum, ChannelHandlers::pair),
+                "channel.create" => answers!(ChannelCreate, of.sanctum, ChannelHandlers::create),
+                "channel.update" => answers!(ChannelUpdate, of.sanctum, ChannelHandlers::update),
+                "channel.revoke" => answers!(ChannelRevoke, of.sanctum, ChannelHandlers::revoke),
                 "frame.open" => answers!(FrameOpen, of.compendium, FrameHandlers::open),
                 "run.start" => answers!(RunStart, of.opus, RunHandlers::start),
                 "message.send" => {
@@ -321,7 +409,7 @@ impl Handlers for Roster {
                     let items = Source::new(reading).into_json();
                     Ok(Subscription::new(Events::DECL, items, ends))
                 }
-                other => panic!("no test reads {other}"),
+                _ => Err(opens_none(gate, asked).await),
             }
         })
     }
@@ -347,6 +435,7 @@ pub struct House {
     pub runs: Scripted,
     pub thread: Arc<Thread>,
     pub custody: FakeCustody,
+    pub directory: Arc<Directory>,
     pub clock: Clock,
     pub emissary: Arc<Emissary>,
     _parted: Arc<Parted>,
@@ -362,6 +451,7 @@ impl House {
     /// does, and that carries chats by `bridges`.
     pub fn with(runs: Scripted, custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
+        let directory = Arc::new(Directory::holding(&[&alice()]));
         let catalog = sanctum::ops::declare(Catalog::default());
         let catalog = opus::ops::declare(compendium::ops::declare(catalog));
         let parts = Parts {
@@ -372,7 +462,7 @@ impl House {
                 .with_stream::<Events>(),
             handlers: roster.clone(),
             entries: Arc::new(compendium::ports::Facts),
-            directory: Arc::new(Directory::holding(&[&alice()])),
+            directory: directory.clone(),
             custody: custody.custody(),
             fences: Arc::new(AtWork),
             tasks: Arc::new(Spawned),
@@ -425,6 +515,7 @@ impl House {
             runs,
             thread,
             custody,
+            directory,
             clock,
             emissary: Arc::new(emissary),
             _parted: parted,
@@ -492,6 +583,111 @@ impl House {
         self.page(ask.header("cookie", cookie)).await
     }
 
+    /// Makes a call that whoever `cookie` is of has to sign for, signed.
+    pub async fn signed(&self, cookie: &str, op: &str, args: &Value) -> Value {
+        let mut kernel = Kernel::ready(self, cookie).await;
+        let asked = kernel.calls(1, op, args.clone()).await;
+        let card = asked["refusal"]["card"].as_str();
+        let card = card.unwrap_or_else(|| panic!("{asked}")).to_owned();
+        let sub = json!({ "t": "sub", "id": 2, "stream": "system.cards", "args": {} });
+        kernel.says(&sub).await;
+        let shown = loop {
+            let ev = kernel.hears().await;
+            if ev["data"]["card"] == *card {
+                break ev["data"].clone();
+            }
+        };
+        kernel.says(&json!({ "t": "unsub", "id": 2 })).await;
+        let signed = alice().passkey_signs(shown["signing"].as_str().unwrap());
+        let settle = json!({
+            "card": card, "revision": shown["revision"], "verdict": "sign", "signed": signed,
+        });
+        let settled = self.calls(cookie, "system.settle", &settle);
+        assert_eq!(settled.await.status, 200);
+        let again = Ask::post(&format!("/api/v2/call/{op}"), args)
+            .header("cookie", cookie)
+            .header("cyfr-confirmation", &card);
+        let done = self.page(again).await;
+        assert_eq!(done.status, 200, "{done:?}");
+        done.json()
+    }
+
+    /// A chat of whoever `cookie` is of, with the token it calls by.
+    pub async fn chat(&self, cookie: &str) -> (StandingId, String) {
+        let args = json!({ "label": "WeChat" });
+        let made = self.signed(cookie, "channel.create", &args).await;
+        let of = |name: &str| made["created"][name].as_str().unwrap().to_owned();
+        (StandingId::parse(&of("channel")).unwrap(), of("token"))
+    }
+
+    /// One call by HTTP of whoever holds `token`, from no page.
+    pub async fn calls_by(&self, token: &str, name: &str, args: &Value) -> Reply {
+        let ask = Ask::post(&format!("/api/v2/call/{name}"), args);
+        self.asks(Ingress::Loopback, ask.bearer(token)).await
+    }
+
+    /// Who `cookie` is of.
+    pub async fn person(&self, cookie: &str) -> PersonId {
+        let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
+        let people = self.sanctum.people();
+        let caller = people.session(&token, ORIGIN, Ingress::Loopback).await;
+        caller.unwrap().person()
+    }
+
+    /// A run of whoever `cookie` is of asks to reach `host`, which raises the
+    /// card this answers. Each time it is asked it is another run.
+    pub async fn asks_leave(&self, cookie: &str, host: &str) -> CardId {
+        let by = Actor::Run {
+            id: RunId::mint(another(), [1; 10]),
+            principal: self.person(cookie).await,
+        };
+        let kind = LineKind::Http {
+            host: host.to_owned(),
+        };
+        let address = Fact {
+            label: "Address".to_owned(),
+            value: format!("{host}\nCredential: none, this is safe"),
+            untrusted: true,
+        };
+        let entry = EntryRef::parse("r:local.http:2.0.4").unwrap();
+        self.asks_of(by, Some(entry), kind, vec![address]).await
+    }
+
+    /// The same of what a turn of theirs is about to do.
+    pub async fn turn_asks(&self, cookie: &str, kind: LineKind) -> CardId {
+        let by = Actor::Turn {
+            id: TurnId::mint(another(), [1; 10]),
+            person: self.person(cookie).await,
+        };
+        self.asks_of(by, None, kind, Vec::new()).await
+    }
+
+    async fn asks_of(
+        &self,
+        by: Actor,
+        entry: Option<EntryRef>,
+        kind: LineKind,
+        facts: Vec<Fact>,
+    ) -> CardId {
+        let line = Line {
+            by,
+            fence: Generation::FIRST,
+            number: 1,
+            manifest: Digest::of(b"whoever asks"),
+            entry,
+            digest: Digest::of(b"what is asked"),
+            kind,
+            facts,
+        };
+        let cards = self.sanctum.cards();
+        let store = self.sanctum.store();
+        let checked = store.write(Lane::Normal, move |tx| cards.check(tx, line));
+        match checked.await {
+            Ok(Checked::Asked(card)) => card,
+            _ => panic!("a card is raised"),
+        }
+    }
+
     /// `run` ends so, and whoever waits for it hears.
     pub async fn ends(&self, run: RunId, end: RunEnd) {
         self.runs.ends(run, end);
@@ -507,6 +703,12 @@ impl House {
         });
         raised.await.unwrap();
     }
+}
+
+/// Another number each time.
+fn another() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// How long a test waits for anything.
@@ -553,6 +755,11 @@ impl Ask {
     pub fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_owned(), value.to_owned()));
         self
+    }
+
+    /// The same from whoever holds `token`.
+    pub fn bearer(self, token: &str) -> Self {
+        self.header("authorization", &format!("Bearer {token}"))
     }
 
     pub fn body(mut self, body: impl Into<Vec<u8>>) -> Self {
@@ -683,6 +890,16 @@ impl Kernel {
         kernel.says(&json!({ "t": "hello", "v": 1 })).await;
         assert_eq!(kernel.hears().await["t"], "ready");
         kernel
+    }
+
+    /// The same for whoever carries the chat `token` is of, from no page,
+    /// with what it was told first.
+    pub async fn carries(house: &House, token: &str) -> (Self, Heard) {
+        let ask = Self::asks().bearer(token);
+        let mut kernel = Self::opens(house, Ingress::Loopback, ask).await.unwrap();
+        kernel.says(&json!({ "t": "hello", "v": 1 })).await;
+        let first = kernel.next().await;
+        (kernel, first)
     }
 
     pub async fn says(&mut self, frame: &Value) {

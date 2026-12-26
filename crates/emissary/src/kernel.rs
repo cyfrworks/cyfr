@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! One kernel's socket, from its hello to its end: the calls it makes, the
-//! streams it reads and what its open frames say.
+//! streams it reads and what its open frames say. Whoever carries a chat by
+//! the token it calls with has one like it, in which no frame was opened.
 //!
 //! Everything a call or a stream does is a task of its own, which finds the
 //! socket's outbox closed once the socket is gone. A call is made all the
@@ -19,12 +20,13 @@ use arca::{Store, WallTime};
 use hyper::body::Bytes;
 use prima::op::Lane;
 use prima::task::{Canceller, Token};
-use prima::{Class, Ingress, Reason, Refusal, SessionId, Stage, StreamName};
-use sanctum::{Caller, Event, PersonCaller, RawSubject, Session, SessionToken, Subscription};
+use prima::{Class, Reason, Refusal, Stage, StreamName};
+use sanctum::{Caller, Event, RawSubject, Session, Subscription};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{sleep, timeout};
 
+use crate::asking::{Asking, Holder};
 use crate::outbox::{Outbox, Saying};
 use crate::socket::{self, Broken, Closing, Incoming, Reader};
 use crate::sync::{self, Call, Hello, Ready, Ret, Said, Sub};
@@ -59,15 +61,6 @@ pub(crate) const NOT_OFFERED: Refusal = Refusal::new(
     "There is no such operation here.",
 )
 .at(Stage::Known);
-
-/// What a request for a socket presented, looked at once its kernel has said
-/// hello.
-pub(crate) struct Asking {
-    pub(crate) ingress: Ingress,
-    /// The page it was asked from, and the session that page has. None for
-    /// what is no page of the home's.
-    pub(crate) session: Option<(String, SessionToken)>,
-}
 
 /// The room a stream's reader has given it.
 struct Credits(watch::Sender<u32>);
@@ -110,21 +103,21 @@ pub(crate) struct Socket {
     unanswered: AtomicU32,
 }
 
-/// One of the sockets of a session, for as long as this is kept.
+/// One of the sockets of a session or a chat, for as long as this is kept.
 struct Seat {
     home: Arc<Home>,
-    session: SessionId,
+    holder: Holder,
 }
 
 impl Seat {
-    fn take(home: &Arc<Home>, session: SessionId) -> Option<Self> {
+    fn take(home: &Arc<Home>, holder: Holder) -> Option<Self> {
         let mut sockets = home.sockets();
-        let held = sockets.entry(session).or_default();
+        let held = sockets.entry(holder).or_default();
         (*held < MAX_SOCKETS).then(|| {
             *held += 1;
             Self {
                 home: home.clone(),
-                session,
+                holder,
             }
         })
     }
@@ -133,10 +126,10 @@ impl Seat {
 impl Drop for Seat {
     fn drop(&mut self) {
         let mut sockets = self.home.sockets();
-        if let Some(held) = sockets.get_mut(&self.session) {
+        if let Some(held) = sockets.get_mut(&self.holder) {
             *held -= 1;
             if *held == 0 {
-                sockets.remove(&self.session);
+                sockets.remove(&self.holder);
             }
         }
     }
@@ -247,36 +240,29 @@ impl Socket {
             Ok(Err(why)) => return why,
             Ok(Ok(_)) | Err(_) => return Closing::Protocol,
         }
-        let found = match self.found(&asking).await {
-            Ok(found) => found,
-            // The home could not say. The kernel asks again.
-            Err(_) => return Closing::Overrun,
-        };
-        let known = found.and_then(|(caller, let_go)| {
-            let session = caller.session().cloned()?;
-            Some((caller, session, let_go))
-        });
-        let (caller, session, let_go) = match known {
-            Some(known) => known,
+        let (holder, caller, let_go) = match self.found(&asking).await {
+            Ok(Some(found)) => found,
             // Said over the socket and not by refusing it, so that a kernel
             // can tell this from a proxy that carries no socket.
-            None => {
+            Ok(None) => {
                 self.out
                     .close(Some(sync::revoke("no_session")), Closing::Done);
                 return Closing::Done;
             }
+            // The home could not say, or it was tried too often from there.
+            // The kernel asks again.
+            Err(_) => return Closing::Overrun,
         };
-        let Some(_seat) = Seat::take(&self.home, session.id()) else {
+        let Some(_seat) = Seat::take(&self.home, holder) else {
             return Closing::Overrun;
         };
         let app = self.home.site.shell.as_ref().map(|shell| shell.app_hash());
         let activation = self.home.sanctum.store().activation();
-        let ready = Ready::of(activation, &session, app.unwrap_or_default().to_owned());
+        let ready = Ready::of(activation, caller.session(), app.unwrap_or_default());
         self.out.say(Lane::System, ready.write());
-        let ends = self.clone().ends(session.clone(), let_go);
+        let ends = self.clone().ends(caller.session().cloned(), let_go);
         self.home.tasks.effect("sync.session", Box::pin(ends));
 
-        let caller = Caller::from(caller);
         loop {
             let said = match reader.next().await {
                 Ok(said) => said,
@@ -284,7 +270,7 @@ impl Socket {
             };
             self.unanswered.store(0, Ordering::Relaxed);
             let heard = match said {
-                Incoming::Text(text) => self.heard(&caller, &session, &text),
+                Incoming::Text(text) => self.heard(&caller, &text),
                 Incoming::Ping(ping) => {
                     self.out.pong(ping);
                     Ok(())
@@ -298,51 +284,40 @@ impl Socket {
         }
     }
 
-    /// Whoever's session was presented, with what is cancelled once the home
-    /// lets them in no more. None when it is no session.
-    async fn found(&self, asking: &Asking) -> Result<Option<(PersonCaller, Token)>, Refusal> {
-        let Some((origin, token)) = &asking.session else {
-            return Ok(None);
-        };
+    /// Whoever asks, with what is cancelled once they may no more: the home
+    /// lets their person in no more, or the chat they call by was paused or
+    /// has ended. None for nobody.
+    async fn found(&self, asking: &Asking) -> Result<Option<(Holder, Caller, Token)>, Refusal> {
         let sanctum = &self.home.sanctum;
-        let found = async || match sanctum
-            .people()
-            .session(token, origin, asking.ingress)
-            .await
-        {
-            Ok(caller) => Ok(Some(caller)),
-            Err(why) if why.class == Class::Unauthenticated => Ok(None),
-            Err(why) => Err(why),
-        };
-        let Some(first) = found().await? else {
+        let first = asking.caller(sanctum).await?;
+        let Some(person) = first.person() else {
             return Ok(None);
         };
         // Taken before the rows are read once more: a right that ends is
         // either refused there or heard of here.
-        let let_go = sanctum.watch_execution(first.person(), None);
-        Ok(found().await?.map(|caller| (caller, let_go)))
+        let let_go = sanctum.watch_execution(person, first.standing());
+        let caller = asking.caller(sanctum).await?;
+        Ok(Holder::of(&caller).map(|holder| (holder, caller, let_go)))
     }
 
-    /// Tells the kernel once its session is over, and closes the socket.
-    async fn ends(self: Arc<Self>, session: Session, let_go: Token) {
+    /// Tells whoever has the socket once their session is over, or their
+    /// right without one, and closes it.
+    async fn ends(self: Arc<Self>, session: Option<Session>, let_go: Token) {
         let store = self.home.sanctum.store();
-        let expires = reached(store, Some(session.expires_at()));
+        let over = session
+            .as_ref()
+            .map_or_else(|| let_go.clone(), |it| let_go.or(it.revoked()));
+        let expires = reached(store, session.map(|it| it.expires_at()));
         let reason = tokio::select! {
             () = self.gone.cancelled() => return,
-            () = session.revoked().cancelled() => "ended",
-            () = let_go.cancelled() => "ended",
+            () = over.cancelled() => "ended",
             () = expires => "expired",
         };
         self.out.close(Some(sync::revoke(reason)), Closing::Done);
     }
 
     /// One frame of the kernel's.
-    fn heard(
-        self: &Arc<Self>,
-        caller: &Caller,
-        session: &Session,
-        text: &str,
-    ) -> Result<(), Closing> {
+    fn heard(self: &Arc<Self>, caller: &Caller, text: &str) -> Result<(), Closing> {
         match Said::read(text) {
             // It says hello once.
             None | Some(Said::Hello(_)) => return Err(Closing::Protocol),
@@ -355,7 +330,7 @@ impl Socket {
                     open.credits.add(credit.n);
                 }
             }
-            Some(Said::Frame(framed)) => router::heard(self, session, &framed),
+            Some(Said::Frame(framed)) => router::heard(self, caller.session(), &framed),
             Some(Said::Pong) => {}
         }
         Ok(())

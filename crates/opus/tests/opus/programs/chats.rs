@@ -2,27 +2,25 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Programs are their person's own: they run what they were written to with
-//! what is in its person's folder, and are looked after at their terminal. An
-//! API key does nothing with them, whatever else it may do.
+//! what is in its person's folder, and are looked after at their terminal. A
+//! chat of theirs reaches their Aqua, and does nothing with any program.
 
 use prima::Ingress;
 use prima::Secret;
-use sanctum::ops::{KeyCreate, KeyHandlers};
+use sanctum::ops::{ChannelCreate, ChannelHandlers};
 
 use super::*;
 
 impl Home {
-    /// Whoever calls with a new key of its person's that has every effect
-    /// there is.
-    async fn by_a_key(&self) -> Caller {
-        let may = ["read", "write", "execute", "destructive", "external"];
-        let args = json!({ "label": "All of it", "may": may });
+    /// Whoever calls with the token of a new chat of its person's.
+    async fn by_a_chat(&self) -> Caller {
+        let args = json!({ "label": "WeChat" });
         let makes = async |raw: RawCall| {
             let sanctum = self.sanctum.clone();
-            let made = self.sanctum.gate().answer::<KeyCreate>(
+            let made = self.sanctum.gate().answer::<ChannelCreate>(
                 &self.who,
                 raw,
-                |call| Box::pin(async move { KeyHandlers::create(&*sanctum, call).await }),
+                |call| Box::pin(async move { ChannelHandlers::create(&*sanctum, call).await }),
                 sanctum::unrepeatable,
             );
             Ok::<_, GateRejection>(read(made.await?.get()))
@@ -35,20 +33,20 @@ impl Home {
         };
         let made = makes(signed).await.unwrap();
         let token = Secret::new(made["created"]["token"].as_str().unwrap().to_owned());
-        let standings = self.sanctum.standings();
-        standings.key(&token, Ingress::Loopback).await.unwrap()
+        let channels = self.sanctum.channels();
+        channels.token(&token, Ingress::Loopback).await.unwrap()
     }
 }
 
 #[tokio::test]
-async fn a_key_that_may_do_everything_does_nothing_with_programs() {
+async fn a_chat_does_nothing_with_programs() {
     let mut home = Home::live().await;
     home.backends.plays("the-shell", || echoes);
     home.signs_for(&shell(), false).await;
     let session = home.opens("shell").await.unwrap();
     let before = home.lists().await;
-    let key = home.by_a_key().await;
-    let person = std::mem::replace(&mut home.who, key);
+    let chat = home.by_a_chat().await;
+    let person = std::mem::replace(&mut home.who, chat);
 
     let mut other = shell();
     other["program"] = "other".into();
@@ -66,7 +64,7 @@ async fn a_key_that_may_do_everything_does_nothing_with_programs() {
         home.watches("shell", session, None).await.map(drop),
     ];
     for (at, came) in refusals.into_iter().enumerate() {
-        let no = came.expect_err("a key is refused");
+        let no = came.expect_err("a chat is refused");
         assert_eq!(
             refused(&no),
             (Class::Forbidden, "caller_not_allowed"),

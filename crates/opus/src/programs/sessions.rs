@@ -312,7 +312,7 @@ impl Opus {
         // Taken before anything is entered, so that no end of the right is
         // missed.
         let right = self.sanctum.watch_execution(wants.person, wants.standing);
-        let boot = self.greeted().await?;
+        self.greeted().await?;
         let store = self.sanctum.store();
         let id = RunId::mint(store.now().0, random()?);
         let (wanted, is_wanted) = Wanted::new(&self.held, id);
@@ -338,7 +338,7 @@ impl Opus {
             {
                 return Err(held_back(program.faults, wait));
             }
-            let program = opus.lets_have(tx, &owner, program, &boot)?;
+            let program = opus.lets_have(tx, &owner, program)?;
             let key = wants.key.unwrap_or_else(|| id.to_string());
             let new = Opens {
                 id,
@@ -551,7 +551,7 @@ impl Opus {
             let owner = enter(tx)?;
             let program = stands(&tx.athanor(&owner), id, by, of)?;
             if let Some(live) = held.filter(|live| live.is_shared()) {
-                opus.may_still_have(tx, &owner, &program, &live)?;
+                opus.may_still_have(tx, &owner, &program, &live, false)?;
             }
             Ok::<_, Refusal>(tx.now().0)
         });
@@ -565,10 +565,13 @@ impl Opus {
     /// held at `by`. From then on nothing is done for whoever had it. It is
     /// new work: a session that may not have what it was shown any more, or
     /// whose person's vault has something newer, is gone on with by nobody.
+    /// `is_busy` is whether it is at something by itself, which no renewal
+    /// ends.
     pub(super) async fn takes_over(
         &self,
         live: &Arc<Live>,
         by: Generation,
+        is_busy: bool,
         enter: Enter,
     ) -> Result<Generation, Refusal> {
         let (opus, taken) = (self.clone(), live.clone());
@@ -577,7 +580,7 @@ impl Opus {
             let owner = enter(tx)?;
             let rows = tx.athanor(&owner);
             let program = stands(&rows, taken.id, Some(by), |_, _| true)?;
-            if !opus.may_still_have(tx, &owner, &program, &taken)? {
+            if !opus.may_still_have(tx, &owner, &program, &taken, is_busy)? {
                 return Err(over(Some(&Over::RENEWED)));
             }
             rows::takes(&rows, taken.id, next)?;

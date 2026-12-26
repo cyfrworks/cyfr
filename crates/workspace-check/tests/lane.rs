@@ -27,8 +27,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -43,10 +41,8 @@ operations:
 "##;
 
 /// Where `message` is written, in the order Git lists them.
-const FRAGMENTS: [&str; 7] = [
-    "apps/codex/internal/ops/v2/message_gen.go",
+const FRAGMENTS: [&str; 5] = [
     "contracts/generated/conformance/message.json",
-    "contracts/generated/mcp/message.json",
     "crates/aqua/src/gen/message.rs",
     "crates/cyfrd/src/gen/roster/message.rs",
     "web/prism/app/src/gen/message.ts",
@@ -175,8 +171,8 @@ fn stderr(ran: &Output) -> String {
 }
 
 #[test]
-fn an_aqua_family_in_all_seven_outputs_is_fast() {
-    let repository = Repository::new("seven");
+fn an_aqua_family_in_all_five_outputs_is_fast() {
+    let repository = Repository::new("five");
     let catalog = "contracts/catalog/message.yaml";
     repository.edit(catalog, "Say something.", "Say something else.");
     repository.edit(catalog, "title: Send", "title: Send it");
@@ -189,7 +185,7 @@ fn an_aqua_family_in_all_seven_outputs_is_fast() {
     assert_eq!(repository.lane(), before);
 
     // The roster and the kernel's allowlist hold names alone, which such an
-    // edit leaves, so all seven are named here.
+    // edit leaves, so all five are named here.
     let generator = contracts_gen().to_str().unwrap();
     let mut args = vec!["lane", "--base", "main", "--contracts-gen", generator];
     args.extend(["--files", catalog]);
@@ -247,7 +243,10 @@ fn a_changed_authority_field_is_the_fortress_lanes() {
 #[test]
 fn a_new_family_is_the_fortress_lanes() {
     let repository = Repository::new("new-family");
-    let note = MESSAGE.replace("message", "note");
+    // No chat's ceiling names it, so it is its person's own.
+    let note = MESSAGE
+        .replace("message", "note")
+        .replace("caller: any", "caller: person");
     repository.write("contracts/catalog/note.yaml", &note);
     repository.generate();
     let (lane, why) = repository.lane();
@@ -515,12 +514,12 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
     let catalog = "contracts/catalog/message.yaml";
     repository.edit(catalog, "Say something.", "Say something else.");
     repository.generate();
-    assert_eq!(suites(&repository, &[]), "suites=cli-table prism-app");
+    assert_eq!(suites(&repository, &[]), "suites=prism-app");
     repository.edit(catalog, "replay: keyed", "replay: never");
     repository.generate();
     assert_eq!(
         suites(&repository, &[]),
-        "suites=cli-table codex keeper prism-app prism-kernel runner"
+        "suites=codex keeper prism-app prism-kernel runner"
     );
 }
 

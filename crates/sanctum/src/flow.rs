@@ -292,6 +292,8 @@ pub(crate) fn audience(kind: &LineKind) -> Option<(SharedThreadId, u64)> {
         LineKind::Http { .. }
         | LineKind::Credential { .. }
         | LineKind::Storage { .. }
+        | LineKind::Move { .. }
+        | LineKind::Operation { .. }
         | LineKind::Secret { .. }
         | LineKind::Ask { .. }
         | LineKind::Tool { .. } => None,

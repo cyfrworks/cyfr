@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Where the contracts are, and the three ways a home is called from
-//! outside.
+//! Where the contracts are, and the two ways a home is called from outside.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -33,19 +32,6 @@ pub fn read(path: &str) -> Value {
     serde_json::from_str(&text(path)).unwrap_or_else(|why| panic!("{path}: {why}"))
 }
 
-/// The tables of authority, which also sign each of `signed` for under its
-/// row: an operation of a family that is no home's.
-pub fn authority(signed: &[(&str, &str)]) -> Value {
-    let mut tables = read(contracts_gen::load::AUTHORITY);
-    for (name, row) in signed {
-        let rows = tables["fresh"].as_array_mut().unwrap();
-        let held = rows.iter_mut().find(|held| held["row"] == *row).unwrap();
-        let signed = serde_json::json!({ "name": name, "kernel_only": true });
-        held["operations"].as_array_mut().unwrap().push(signed);
-    }
-    tables
-}
-
 /// The names of the files in `folder`, from the root, in their order.
 pub fn files(folder: &str) -> Vec<String> {
     let entries = std::fs::read_dir(root().join(folder));
@@ -61,7 +47,8 @@ pub fn files(folder: &str) -> Vec<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum As {
     Person,
-    Key,
+    /// A chat's own token.
+    Channel,
     Nobody,
 }
 
@@ -102,7 +89,7 @@ impl Http {
         let mut request = format!("{line} HTTP/1.1\r\nhost: {host}\r\n");
         request += &match who {
             As::Person => format!("cookie: cyfr_session=one\r\norigin: http://{host}\r\n"),
-            As::Key => "authorization: Bearer key\r\n".to_owned(),
+            As::Channel => "authorization: Bearer token\r\n".to_owned(),
             As::Nobody => String::new(),
         };
         for (name, value) in headers {

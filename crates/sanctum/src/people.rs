@@ -127,7 +127,7 @@ impl Verifier for Curves {
     }
 }
 
-/// What a session's token or an API key is known by here: the digest that is
+/// What a session's token or a chat's is known by here: the digest that is
 /// kept of it, and compared with. This is where either is read as it is.
 pub(crate) fn known_by(token: &Secret<String>) -> Digest {
     Digest::of(token.expose_secret().as_bytes())
@@ -590,13 +590,9 @@ async fn kept(core: &Arc<Core>, person: PersonId, reading: Reading) -> Result<Re
 }
 
 /// What a person is reached by from outside, whatever address they are at
-/// themselves: a key, a chat and a webhook. A schedule and a feed act from
-/// the home itself.
-const FROM_OUTSIDE: [StandingKind; 3] = [
-    StandingKind::Key,
-    StandingKind::Channel,
-    StandingKind::Webhook,
-];
+/// themselves: a chat and a webhook. A schedule and a feed act from the home
+/// itself.
+const FROM_OUTSIDE: [StandingKind; 2] = [StandingKind::Channel, StandingKind::Webhook];
 
 /// Refuses what waits of `person`'s until their account is read again:
 /// all of it, or what acts by a standing `via` which they are reached from

@@ -192,7 +192,7 @@ class Proof:
 
     def teller(self, role, *options, user=TELLER, home=HOME):
         # The run folder hands its group, the home's, to the socket in it.
-        memory = ["--memory", "64m", "--memory-swap", "64m"]
+        memory = ["--memory", "128m", "--memory-swap", "128m"]
         where = [*self.folder, *self.run_folder, "--network", f"{self.name}-net"]
         command = ["/bin/cyfr/cyfr-teller", "--dir", "/teller", "--socket", "/run/cyfr/teller.sock"]
         started = self.container(role, f"{user}:{user}", *memory, *where, *options)
@@ -300,7 +300,7 @@ def hello(generation=None):
 
 def send(binding, envelope, address, url, placement, body):
     head = {"method": "POST", "url": url, "headers": [["content-type", "application/json"]]}
-    limits = {"request_bytes": 65536, "response_bytes": 65536, "timeout_ms": 10000}
+    limits = {"request_bytes": len(body.encode()), "response_bytes": 65536, "timeout_ms": 10000}
     job = {"job": "send", "generation": 7, "binding": binding, "envelope": envelope, "head": head}
     return {"job": {**job, "address": f"{address}:{PORT}", "placement": placement, "limits": limits}, "body": body}
 

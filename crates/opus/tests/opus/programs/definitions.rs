@@ -266,6 +266,8 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
         destination: destination(),
         disclosable: true,
         live: true,
+        entered: 1,
+        expires_at: None,
     };
     let key = entry.entry;
     store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
@@ -337,6 +339,8 @@ async fn a_signature_is_for_one_program_and_for_each_field_it_shows() {
         destination: destination(),
         disclosable: true,
         live: true,
+        entered: 1,
+        expires_at: None,
     };
     store(&home.sanctum, home.me, CredentialKind::Bundle, entry).await;
     let of = |name: &str, field: Option<&str>| {
@@ -403,6 +407,8 @@ async fn a_program_whose_credential_ended_is_not_run() {
         destination: destination(),
         disclosable: true,
         live: true,
+        entered: 1,
+        expires_at: None,
     };
     store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
     let args = json!({

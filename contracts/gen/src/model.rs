@@ -24,6 +24,8 @@ pub struct Operation {
     pub summary: String,
     pub effect: String,
     pub planes: Vec<String>,
+    /// `none`, `scoped` or `once_only`, for one that a turn may call.
+    pub turn_approval: Option<String>,
     pub caller: String,
     pub scope: String,
     pub kernel_only: bool,
@@ -33,8 +35,6 @@ pub struct Operation {
     /// `false`, `true`, `by_card` or `by_arguments`.
     pub reduces_authority: String,
     pub recorded: bool,
-    pub cli: bool,
-    pub mcp: bool,
     pub resource: Option<(String, String)>,
     pub args: Object,
     pub answers: Vec<(String, Type)>,
@@ -209,6 +209,7 @@ impl Operation {
             summary: text(value, "summary"),
             effect: text(value, "effect"),
             planes: texts(&value["planes"]),
+            turn_approval: value["turn_approval"].as_str().map(str::to_owned),
             caller: text(value, "caller"),
             scope: text(value, "scope"),
             kernel_only: flag(value, "kernel_only", false),
@@ -220,8 +221,6 @@ impl Operation {
                 other => other.as_bool().unwrap_or(false).to_string(),
             },
             recorded: flag(value, "recorded", true),
-            cli: flag(value, "cli", false),
-            mcp: flag(value, "mcp", false),
             resource: value
                 .get("resource")
                 .map(|resource| (text(resource, "arg"), text(resource, "kind"))),

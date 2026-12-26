@@ -24,7 +24,7 @@ use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
-    MAX_FRAME_BYTES, Sealed, WireRefusal,
+    MAX_DATA_BYTES, Sealed, WireRefusal,
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, FrameId, GateRejection, Generation,
@@ -75,15 +75,17 @@ mod threads;
 mod vault;
 
 pub use account::{Account, Directory, alice, bob, carol, request};
+#[cfg(test)]
+pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
-pub use standings::{StandingFacts, keys, standing, stores, suspend_all};
+pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
     KeptThread, by_device, cap, closed_pairs, erasing, frame_in, kept_threads, neighbour, unseated,
 };
 
 pub use cards::{
-    Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
-    lets_in, makes, renews, revokes,
+    Shown, allows_once, answers_kept, chat_of, chats_of, denies, disclosed, ends_at, enters_anew,
+    gives_more, lets, lets_in, makes, renews, revokes, stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -212,8 +214,8 @@ struct Taken {
     open: Vec<(PersonId, Option<SharedThreadId>, Canceller)>,
     /// The standings a test has act or has made, each its person's.
     standings: BTreeMap<StandingId, standings::Stood>,
-    /// The keys a test tells of, each by the hash of its token.
-    keys: Vec<(Digest, StandingId)>,
+    /// The chats a test tells of, each by the hash of its token.
+    tokens: Vec<(Digest, StandingId)>,
     /// The shares a test made.
     shares: BTreeMap<ShareId, shares::Lent>,
     /// The credentials a test keeps, each with its owner.
@@ -229,11 +231,13 @@ impl Rights {
         taken.end(|whose, _| whose == person);
     }
 
-    /// `person` leaves `thread`. Every stream they have of it ends.
-    pub fn unseat(&self, person: PersonId, thread: SharedThreadId) {
+    /// `person` leaves `thread`, and every stream they have of it ends. The
+    /// record that says so is of the thread's revision that is answered.
+    pub fn unseat(&self, person: PersonId, thread: SharedThreadId) -> Revision {
         let mut taken = lock(&self.0);
-        taken.threads.unseat(person, thread);
+        let left = taken.threads.unseat(person, thread);
         taken.end(|whose, of| whose == person && of == Some(thread));
+        left
     }
 
     /// `person` is added to `thread` again. What ended with their seat stays
@@ -743,6 +747,8 @@ fn allow(core: &Core, line: Line) -> Allowed {
         }
         LineKind::Http { .. }
         | LineKind::Storage { .. }
+        | LineKind::Move { .. }
+        | LineKind::Operation { .. }
         | LineKind::Ask { .. }
         | LineKind::Tool { .. }
         | LineKind::Aloud { .. } => {}
@@ -1764,7 +1770,7 @@ impl Wire {
             End::Teller => End::Home,
         };
         let mut taken = Vec::new();
-        for chunk in piece.chunks(MAX_FRAME_BYTES) {
+        for chunk in piece.chunks(MAX_DATA_BYTES) {
             if let Frame::Data(bytes) = self.cross(from, Frame::Data(chunk.to_vec()))? {
                 let bytes_taken = bytes.len() as u64;
                 self.cross(to, Flow::Ack { bytes: bytes_taken }.into())?;

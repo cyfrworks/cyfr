@@ -3,7 +3,7 @@
 
 //! `stub-home`: serves a home that answers by the catalog alone, for a
 //! surface to be built against. It is this machine's own: it lets in whoever
-//! presents any key or any session cookie, and has nothing of anyone's.
+//! presents any token or any session cookie, and has nothing of anyone's.
 #![forbid(unsafe_code)]
 
 use std::net::{Ipv4Addr, TcpListener};

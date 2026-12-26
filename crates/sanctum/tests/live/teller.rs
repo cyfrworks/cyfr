@@ -167,7 +167,7 @@ impl Teller {
             .args(["--user", &user, "--network", "host"])
             .args(["--cap-drop", "ALL", "--read-only"])
             .args(["--security-opt", "no-new-privileges"])
-            .args(["--memory", "64m", "--memory-swap", "64m"])
+            .args(["--memory", "128m", "--memory-swap", "128m"])
             .args(["--tmpfs", &folder, "--volume", &shared]);
         for library in ["/usr", "/lib", "/lib64"] {
             if Path::new(library).exists() {
@@ -190,6 +190,16 @@ impl Teller {
 
     pub fn socket(&self) -> PathBuf {
         self.shared.0.join("teller.sock")
+    }
+
+    /// The most memory it had at any time, of what it is given: its own, and
+    /// what the kernel holds for it (cgroup v2).
+    pub fn had_at_most(&self) -> u64 {
+        let process = docker(&["inspect", "--format", "{{.State.Pid}}", &self.name]);
+        let group = std::fs::read_to_string(format!("/proc/{process}/cgroup")).unwrap();
+        let group = group.trim().strip_prefix("0::").unwrap();
+        let peak = std::fs::read_to_string(format!("/sys/fs/cgroup{group}/memory.peak"));
+        peak.unwrap().trim().parse().unwrap()
     }
 }
 
@@ -308,15 +318,60 @@ impl Authority {
             .stderr(Stdio::null())
             .spawn();
         let server = Secured(child.unwrap_or_else(|why| panic!("openssl did not run: {why}")));
-        let began = Instant::now();
-        while std::net::TcpStream::connect(address).is_err() {
-            assert!(
-                began.elapsed() < Duration::from_secs(10),
-                "it never listened"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        listens(address);
         server
+    }
+
+    /// `UPSTREAM` at `address`, for all who connect at once: it shakes hands
+    /// with each, and reads nothing that is sent it from then on. OpenSSL's own
+    /// server has one at a time, so it is Python's.
+    pub fn stalls(&self, address: std::net::SocketAddrV4) -> Stalled {
+        const SERVER: &str = r#"
+import socket, ssl, sys, threading
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain("host.crt", "host.key")
+tls.set_alpn_protocols(["http/1.1"])
+kept = []
+def shakes(stream):
+    try:
+        kept.append(tls.wrap_socket(stream, server_side=True))
+    except OSError:
+        pass
+listener = socket.create_server((sys.argv[1], int(sys.argv[2])), backlog=512)
+while True:
+    threading.Thread(target=shakes, args=(listener.accept()[0],), daemon=True).start()
+"#;
+        let child = Command::new("python3")
+            .args(["-I", "-c", SERVER])
+            .args([address.ip().to_string(), address.port().to_string()])
+            .current_dir(&self.0.0)
+            .stdin(Stdio::null())
+            .spawn();
+        let server = Stalled(child.unwrap_or_else(|why| panic!("python3 did not run: {why}")));
+        listens(address);
+        server
+    }
+}
+
+/// Waits until somebody listens at `address`.
+fn listens(address: std::net::SocketAddrV4) {
+    let began = Instant::now();
+    while std::net::TcpStream::connect(address).is_err() {
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "it never listened"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A server that takes nothing, until this is gone.
+pub struct Stalled(Child);
+
+impl Drop for Stalled {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 

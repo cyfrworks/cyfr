@@ -1,5 +1,5 @@
 {
-  "comment": "The one WebSocket between Prism's kernel and its home, /sync: JSON text frames, each an object whose t says what it is. crates/emissary (src/sync.rs, src/kernel.rs) is the home's end, web/prism/kernel (src/sync.ts) the kernel's, and contracts/gen (src/stub_home) both. version is the one there is. limits are the bounds either end counts on: the bytes of a frame, which neither end sends more of, the streams a socket reads and the calls it waits for at once, the sockets of a session, the items a stream is asked for ahead, the frames that wait in the first lane before the socket closes, and in milliseconds how long a socket may be open before its hello, how often a kernel that nothing is heard of is asked whether it is there, and how long a kernel hears nothing before it takes the socket for gone. A home gives a kernel up once it has heard nothing of it for ping_ms as many times over as unanswered_pings says. frames are the kinds each end sends. lanes are in the order they are written, ends are the reasons of an end, revokes those of a revoke, and closes the codes a home closes with. kernel and home are frames each end writes byte for byte, reads what each says: args, msg, data and ok, and the items and messages of an exchange, are the text of the JSON they hold, credit is none where it is left out, and any other member that is left out is null. Nothing is left out by giving it as null. Every call has its key, idem, whatever its operation is, and the operation's replay says what a kernel does when the answer is lost with the socket. Where it is safe or keyed the call is made again under the same key, and where it is keyed a home answers it as it did before. Where it is never the call is not made again: it may or may not have been done, and its kernel ends it as uncertain. A home that is asked again under that key all the same does nothing twice, and refuses it as already_answered. kernel_read are other ways a kernel may write one, and as the frame it is. kernel_refused and home_refused are none of that end's, each with why: one of a kernel's ends the socket with closes.protocol, and one of a home's is passed over. rets_refused are answers that say neither what was done nor why not: the call they number is over, reads the class and the reason its kernel ends it with, and nothing they hold is acted on. msg is a frame's own protocol, which this carries and does not pin, and a refusal is one of rejection.json. order is what waits, each in its lane and in the order it was put there, and written the order it goes out in. exchanges are sockets from their beginning: held is what a home has of a stream, its items after the place gone, and each step is a frame of the kernel's or of the home's, or closes, the code the home closes with. happens is what the home is made to do: opens as another opening, has no session for who asks, says one more item, forgets the items of a stream up to one and with it, revokes the right a stream is read by, ends the session or itself, or tells a frame of its run. A session that ends with a stream open may have that stream end first, as revoked, or say nothing of it: no exchange shows one. Between two steps nothing else is said, and after the last nothing more is.",
+  "comment": "The one WebSocket between Prism's kernel and its home, /sync: JSON text frames, each an object whose t says what it is. crates/emissary (src/sync.rs, src/kernel.rs) is the home's end, web/prism/kernel (src/sync.ts) the kernel's, and contracts/gen (src/stub_home) both. Whoever carries a chat by the token it calls with has a socket like a kernel's, and is one wherever a kernel is spoken of here: it calls and reads as one, under the chat's own ceiling. It has no session and shows no application, so its ready leaves out both session_expires and app, and one that leaves out either alone is none. It has opened no frame, and what it says one asks is refused. Whoever tried too many tokens that are none is not told that there is no session: the socket closes with closes.overrun, as it does for one socket too many, and a kernel comes back later. version is the one there is. limits are the bounds either end counts on: the bytes of a frame, which neither end sends more of, the streams a socket reads and the calls it waits for at once, the sockets of a session and of a chat, the items a stream is asked for ahead, the frames that wait in the first lane before the socket closes, and in milliseconds how long a socket may be open before its hello, how often a kernel that nothing is heard of is asked whether it is there, and how long a kernel hears nothing before it takes the socket for gone. A home gives a kernel up once it has heard nothing of it for ping_ms as many times over as unanswered_pings says. frames are the kinds each end sends. lanes are in the order they are written, ends are the reasons of an end, revokes those of a revoke, and closes the codes a home closes with. kernel and home are frames each end writes byte for byte, reads what each says: args, msg, data and ok, and the items and messages of an exchange, are the text of the JSON they hold, credit is none where it is left out, and any other member that is left out is null. Nothing is left out by giving it as null. Every call has its key, idem, whatever its operation is, and the operation's replay says what a kernel does when the answer is lost with the socket. Where it is safe or keyed the call is made again under the same key, and where it is keyed a home answers it as it did before. Where it is never the call is not made again: it may or may not have been done, and its kernel ends it as uncertain. A home that is asked again under that key all the same does nothing twice, and refuses it as already_answered. kernel_read are other ways a kernel may write one, and as the frame it is. kernel_refused and home_refused are none of that end's, each with why: one of a kernel's ends the socket with closes.protocol, and one of a home's is passed over. rets_refused are answers that say neither what was done nor why not: the call they number is over, reads the class and the reason its kernel ends it with, and nothing they hold is acted on. msg is a frame's own protocol, which this carries and does not pin, and a refusal is one of rejection.json. order is what waits, each in its lane and in the order it was put there, and written the order it goes out in. exchanges are sockets from their beginning: held is what a home has of a stream, its items after the place gone, and each step is a frame of the kernel's or of the home's, or closes, the code the home closes with. happens is what the home is made to do: opens as another opening, is asked by a chat or by nobody it knows and not by a session, says one more item, forgets the items of a stream up to one and with it, revokes the right a stream is read by, ends the session, the chat's right or itself, or tells a frame of its run. A session or a chat's right that ends with a stream open may have that stream end first, as revoked, or say nothing of it: no exchange shows one. Between two steps nothing else is said, and after the last nothing more is.",
   "version": 1,
   "limits": {"frame_bytes": 262144, "streams": 64, "calls": 64, "sockets": 8, "credit": 1024, "system_pending": 32, "hello_ms": 10000, "ping_ms": 5000, "unanswered_pings": 3, "silence_ms": 10000},
   "frames": {"kernel": ["hello", "sub", "unsub", "credit", "call", "frame", "pong"], "home": ["ready", "ev", "end", "ret", "frame", "revoke", "ping"]},
@@ -79,6 +79,7 @@
   "home": [
     {"why": "the first word to a session", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "session_expires": 1790000000000, "app": "a1b2c3d4e5f60718"}},
     {"why": "the first word of a home that has no application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "session_expires": 1790000000000, "app": ""}},
+    {"why": "the first word to a chat, which has no session and loads no application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "session_expires": null, "app": null}},
     {"why": "an item", "frame": "{\"t\":\"ev\",\"id\":1,\"seq\":9,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}", "reads": {"id": 1, "seq": 9, "data": "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}"}},
     {"why": "a stream that did not open, or is read by a right that ended before it did", "frame": "{\"t\":\"end\",\"id\":1,\"reason\":\"refused\"}", "reads": {"id": 1, "reason": "refused"}},
     {"why": "a cursor past what is sent again", "frame": "{\"t\":\"end\",\"id\":1,\"reason\":\"gap\"}", "reads": {"id": 1, "reason": "gap"}},
@@ -91,9 +92,9 @@
     {"why": "a change that waits for a card", "frame": "{\"t\":\"ret\",\"id\":8,\"refusal\":{\"class\":\"confirmation_required\",\"reason\":\"confirmation_required\",\"message\":\"Confirm this change first.\",\"stage\":\"fresh\",\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}", "reads": {"id": 8, "ok": null, "refusal": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "card_01a09fee-045b-770b-b745-a62792bb8798"}}},
     {"why": "what a frame hears of its run", "frame": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"event\",\"id\":1,\"event\":{\"n\":1.5}}}", "reads": {"frame_id": "frm_01a09fee-045b-770b-b745-a62792bb8798", "msg": "{\"t\":\"event\",\"id\":1,\"event\":{\"n\":1.5}}"}},
     {"why": "what that run came to", "frame": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"result\",\"id\":1,\"ok\":{\"status\":200}}}", "reads": {"frame_id": "frm_01a09fee-045b-770b-b745-a62792bb8798", "msg": "{\"t\":\"result\",\"id\":1,\"ok\":{\"status\":200}}"}},
-    {"why": "a session that was signed out, or whose person is let in no more", "frame": "{\"t\":\"revoke\",\"reason\":\"ended\"}", "reads": {"reason": "ended"}},
+    {"why": "a session that was signed out, a chat that was paused or has ended, or either whose person is let in no more", "frame": "{\"t\":\"revoke\",\"reason\":\"ended\"}", "reads": {"reason": "ended"}},
     {"why": "a session that reached its end", "frame": "{\"t\":\"revoke\",\"reason\":\"expired\"}", "reads": {"reason": "expired"}},
-    {"why": "no session", "frame": "{\"t\":\"revoke\",\"reason\":\"no_session\"}", "reads": {"reason": "no_session"}},
+    {"why": "no session, and no chat that acts", "frame": "{\"t\":\"revoke\",\"reason\":\"no_session\"}", "reads": {"reason": "no_session"}},
     {"why": "a question whether it is there", "frame": "{\"t\":\"ping\"}", "reads": {}}
   ],
   "home_refused": [
@@ -108,6 +109,9 @@
     {"why": "a ready without its session's end", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"app\":\"a1b2c3d4e5f60718\"}"},
     {"why": "a session's end that is no number", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":\"soon\",\"app\":\"a1b2c3d4e5f60718\"}"},
     {"why": "a ready without its application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000}"},
+    {"why": "a chat's ready that gives as null what it has none of", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":null,\"app\":null}"},
+    {"why": "a ready with its session's end alone null", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":null,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a chat's ready of no opening", "frame": "{\"t\":\"ready\"}"},
     {"why": "an item of no stream", "frame": "{\"t\":\"ev\",\"seq\":1,\"data\":{}}"},
     {"why": "an item without its place", "frame": "{\"t\":\"ev\",\"id\":1,\"data\":{}}"},
     {"why": "an item that holds nothing", "frame": "{\"t\":\"ev\",\"id\":1,\"seq\":1}"},
@@ -138,7 +142,7 @@
       {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"session_expires\":1790000000000,\"app\":\"b2c3d4e5f6071829\"}"}
     ]},
     {"why": "whoever has no session is told so over the socket", "steps": [
-      {"happens": {"session": false}},
+      {"happens": {"asks": "nobody"}},
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
       {"home": "{\"t\":\"revoke\",\"reason\":\"no_session\"}"},
       {"closes": 1000}
@@ -313,6 +317,31 @@
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"},
       {"happens": {"ends": "closing"}},
       {"closes": 1001}
+    ]},
+    {"why": "a chat is told the opening alone, and calls and reads as a kernel does", "held": [{"stream": "system.cards", "gone": 0, "items": ["{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}"]}], "steps": [
+      {"happens": {"asks": "chat"}},
+      {"kernel": "{\"t\":\"hello\",\"v\":1}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}"},
+      {"kernel": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":\"k1\"}"},
+      {"home": "{\"t\":\"ret\",\"id\":1,\"ok\":{\"idle\":{}}}"},
+      {"kernel": "{\"t\":\"sub\",\"id\":2,\"stream\":\"system.cards\",\"args\":{}}"},
+      {"home": "{\"t\":\"ev\",\"id\":2,\"seq\":1,\"data\":{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}"}
+    ]},
+    {"why": "a chat has opened no frame, and what it says one asks is refused", "steps": [
+      {"happens": {"asks": "chat"}},
+      {"kernel": "{\"t\":\"hello\",\"v\":1}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}"},
+      {"kernel": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"invoke\",\"id\":1,\"ref\":\"r:local.http:2.0.4\",\"fn\":\"api#fetch\",\"args\":{\"url\":\"https://api.example.com/v1\"}}}"},
+      {"home": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"result\",\"id\":1,\"refusal\":{\"class\":\"not_found\",\"reason\":\"frame_not_found\",\"message\":\"There is no such frame.\",\"stage\":\"surface\"}}}"},
+      {"kernel": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"close\"}}"}
+    ]},
+    {"why": "a chat whose right ends is told so as a session is, and nothing is said after", "steps": [
+      {"happens": {"asks": "chat"}},
+      {"kernel": "{\"t\":\"hello\",\"v\":1}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}"},
+      {"happens": {"ends": "ended"}},
+      {"home": "{\"t\":\"revoke\",\"reason\":\"ended\"}"},
+      {"closes": 1000}
     ]},
     {"why": "a frame's message goes to the home, and what it hears comes back to it", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},

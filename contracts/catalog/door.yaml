@@ -18,8 +18,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     args:
       type: object
       additionalProperties: false
@@ -77,8 +75,6 @@ operations:
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: account, kind: account }
     args:
       type: object
@@ -114,8 +110,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: account, kind: account }
     args:
       type: object
@@ -149,8 +143,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: account, kind: account }
     args:
       type: object
@@ -183,8 +175,6 @@ operations:
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: account, kind: account }
     args:
       type: object

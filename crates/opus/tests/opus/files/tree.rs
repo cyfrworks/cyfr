@@ -64,9 +64,10 @@ async fn a_file_is_written_read_moved_and_deleted_by_its_own_person_alone() {
     assert_eq!(home.ask(me, "delete", seen).await, deleted(0));
     let left: Vec<_> = home.everything(me).await.into_keys().collect();
     assert_eq!(left, ["data/b.txt"]);
-    // A new file there is another, whoever saw the last one.
+    // A new file there is another, whoever saw the last one. The move took a
+    // revision as well, and is no file's.
     let wrote = home.ask(me, "write", put("data/kept/b/a.md", "two")).await;
-    assert_eq!(wrote, json!({ "written": { "revision": 3, "size": 3 } }));
+    assert_eq!(wrote, json!({ "written": { "revision": 4, "size": 3 } }));
 }
 
 #[tokio::test]
@@ -325,6 +326,8 @@ async fn a_folder_is_moved_whole_within_bounds_and_deleted_however_full() {
     let moves = json!({ "path": "data/many/", "to": "data/moved/" });
     let refused = home.refused(me, "move", moves.clone()).await;
     assert_eq!(refused, "folder_too_full");
+    let refused = home.asks_in_a_turn(me, "move", moves.clone()).await;
+    assert_eq!(super::why(refused), "folder_too_full");
     home.ask(me, "delete", json!({ "path": "data/many/000001" }))
         .await;
     let moved = home.ask(me, "move", moves).await;

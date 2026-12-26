@@ -5,21 +5,23 @@
 //! ended, and an accepted file that whoever accepted it left on its way is
 //! put in its place.
 //!
-//! The home's own list says which there are, and as whom to enter
-//! (`opus_file_sweeps`). Everything else is read once they are entered.
+//! The home's own list says which there are, and whose (`opus_file_sweeps`).
+//! An offer is ended as its sender's wherever they sit by now, and an
+//! acceptance goes on once its person's rows are entered.
 
 use std::time::Duration;
 
 use arca::{HomeTx, Lane, Record, Row, StoreError, Value};
 use prima::task::{Exit, Work};
-use prima::{Class, Generation, OfferId, PersonId, Reason, Refusal, RunId, ScopeId};
+use prima::{Class, Generation, OfferId, PersonId, Reason, Refusal, Revision, RunId, ScopeId};
 
 use super::offers::ends;
 use super::receipts::{CLAIM_MS, NOT_YOURS};
 use super::{CORRUPT, Files, Transfers, id, natural, stored};
 use crate::Opus;
 use crate::core::files::OfferState;
-use crate::tables::{ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, OpusTables, PUT_OFF};
+use crate::rows::optional;
+use crate::tables::{ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, OFFERS_BEFORE, OpusTables, PUT_OFF};
 
 /// How often the list is looked at.
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -54,49 +56,88 @@ impl Kind {
     }
 }
 
+/// What is due, and how it is seen to.
 struct Due {
-    kind: Kind,
     offer: OfferId,
     scope: ScopeId,
-    whose: Transfers,
+    person: PersonId,
+    /// As what the files of an acceptance go on. None for an offer.
+    accepted: Option<Transfers>,
+}
+
+impl Due {
+    const fn kind(&self) -> Kind {
+        match self.accepted {
+            Some(_) => Kind::Receipt,
+            None => Kind::Offer,
+        }
+    }
 }
 
 impl Record for Due {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let kinds = [Kind::Offer, Kind::Receipt];
-        let kind = row.text("kind")?;
+        let person = id(row, "person_id", PersonId::parse)?;
+        let accepted = match optional(row, "run_id")? {
+            None => None,
+            Some(run) => Some(Transfers {
+                person,
+                run: RunId::parse(&run).map_err(|_| CORRUPT)?,
+                attempt: Generation::new(natural(row, "generation")?).ok_or(CORRUPT)?,
+            }),
+        };
         Ok(Self {
-            kind: kinds
-                .into_iter()
-                .find(|it| it.name() == kind)
-                .ok_or(CORRUPT)?,
             offer: id(row, "offer_id", OfferId::parse)?,
             scope: id(row, "scope_id", ScopeId::parse)?,
-            whose: Transfers {
-                person: id(row, "person_id", PersonId::parse)?,
-                run: id(row, "run_id", RunId::parse)?,
-                attempt: Generation::new(natural(row, "generation")?).ok_or(CORRUPT)?,
-            },
+            person,
+            accepted,
         })
     }
 }
 
-/// Has the sweep see to the `kind` of `offer` at `due_at`, as `whose` own. In
-/// `scope` is what it is about.
-pub(super) fn awaits(
+/// Has the sweep end `offer` once its time comes, unless one of the two it is
+/// `between`, its sender first, leaves `thread` before. That is at the
+/// revision `at` as it is made.
+pub(super) fn offered(
     home: &HomeTx<'_, '_, OpusTables>,
-    (kind, offer): (Kind, OfferId),
-    scope: ScopeId,
+    offer: OfferId,
+    (thread, at): (ScopeId, Revision),
+    between: [PersonId; 2],
+    due_at: u64,
+) -> Result<(), StoreError> {
+    let (offer, thread) = (offer.to_string(), thread.to_string());
+    let [sender, recipient] = between.map(|it| it.to_string());
+    let row = [
+        ("kind", Value::Text(Kind::Offer.name())),
+        ("offer_id", Value::Text(&offer)),
+        ("scope_id", Value::Text(&thread)),
+        ("person_id", Value::Text(&sender)),
+        ("recipient", Value::Text(&recipient)),
+        ("thread_rev", stored(at.0)),
+        ("run_id", Value::Null),
+        ("generation", Value::Null),
+        ("due_at", stored(due_at)),
+    ];
+    home.run(ADD_SWEEP, row).map(drop)
+}
+
+/// Has the sweep put the files of `offer` in their place at `due_at`, which
+/// `whose` person accepted into their athanor `own`.
+pub(super) fn accepted(
+    home: &HomeTx<'_, '_, OpusTables>,
+    offer: OfferId,
+    own: ScopeId,
     whose: &Transfers,
     due_at: u64,
 ) -> Result<(), StoreError> {
-    let (offer, scope) = (offer.to_string(), scope.to_string());
+    let (offer, own) = (offer.to_string(), own.to_string());
     let (person, run) = (whose.person.to_string(), whose.run.to_string());
     let row = [
-        ("kind", Value::Text(kind.name())),
+        ("kind", Value::Text(Kind::Receipt.name())),
         ("offer_id", Value::Text(&offer)),
-        ("scope_id", Value::Text(&scope)),
+        ("scope_id", Value::Text(&own)),
         ("person_id", Value::Text(&person)),
+        ("recipient", Value::Null),
+        ("thread_rev", Value::Null),
         ("run_id", Value::Text(&run)),
         ("generation", stored(whose.attempt.get())),
         ("due_at", stored(due_at)),
@@ -116,6 +157,33 @@ pub(super) fn settled(
         ("offer_id", Value::Text(&offer)),
     ];
     home.run(DROP_SWEEP, which).map(drop)
+}
+
+struct Named(OfferId);
+
+impl Record for Named {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        id(row, "offer_id", OfferId::parse).map(Self)
+    }
+}
+
+/// Up to `most` of the offers that are open in `thread`, to or by `person`,
+/// and were made before the thread was at `until`.
+pub(super) fn offers_before(
+    home: &HomeTx<'_, '_, OpusTables>,
+    (thread, until): (ScopeId, Revision),
+    person: PersonId,
+    most: usize,
+) -> Result<Vec<OfferId>, StoreError> {
+    let (thread, person) = (thread.to_string(), person.to_string());
+    let which = [
+        ("scope_id", Value::Text(&thread)),
+        ("person_id", Value::Text(&person)),
+        ("thread_rev", stored(until.0)),
+        ("most", stored(most as u64)),
+    ];
+    let found: Vec<Named> = home.many(OFFERS_BEFORE, which)?;
+    Ok(found.into_iter().map(|offer| offer.0).collect())
 }
 
 impl Opus {
@@ -158,14 +226,14 @@ impl Files<'_> {
             let due = due.await?;
             let more = due.len() == AT_ONCE;
             for due in due {
-                let done = match due.kind {
-                    Kind::Offer => self.expires(&due).await,
-                    Kind::Receipt => self.land(due.whose, due.offer).await,
+                let done = match due.accepted {
+                    None => self.expires(&due).await,
+                    Some(whose) => self.land(whose, due.offer).await,
                 };
                 if let Err(why) = done {
                     // Whoever is at it is given the time they have.
                     let again = if why == NOT_YOURS { CLAIM_MS } else { AGAIN_MS };
-                    self.put_off(due.kind, due.offer, again).await?;
+                    self.put_off(due.kind(), due.offer, again).await?;
                 }
             }
             if !more {
@@ -174,18 +242,18 @@ impl Files<'_> {
         }
     }
 
-    /// Ends an offer whose time came, by its sender's own seat.
+    /// Ends an offer whose time came as its sender's, whether or not they sit
+    /// in its thread or are let in here any more.
     async fn expires(&self, due: &Due) -> Result<(), Refusal> {
         let ScopeId::Shared(thread) = due.scope else {
             return Err(NOT_ITS_PLACE);
         };
-        let (whose, offer) = (due.whose, due.offer);
+        let (sender, offer) = (due.person, due.offer);
         let sanctum = self.opus.sanctum.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
-            let as_sender = whose.execution();
-            let seat = sanctum.seat_execution(tx, whose.person, as_sender, None, thread)?;
+            let left = sanctum.shared_threads().left(tx, thread, sender)?;
             // It is open: whatever ends one takes it off the list.
-            ends(tx, &tx.shared(&seat), offer, OfferState::Ended)
+            ends(tx, &left.ok_or(NOT_ITS_PLACE)?, offer, OfferState::Ended)
         });
         ended.await
     }

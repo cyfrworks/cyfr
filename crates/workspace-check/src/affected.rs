@@ -24,13 +24,13 @@ const OF_EVERY_CRATE: [&str; 8] = [
 ];
 
 /// Files outside of a crate, and the crates that read them. The rules of
-/// authority are compiled into the generator and into Sanctum, which decides
-/// by them.
-const READ_BY: [(&str, &[&str]); 5] = [
+/// authority are compiled into Sanctum, which decides by them, and the
+/// generator reads them each time it reads the catalog, which it holds to
+/// them.
+const READ_BY: [(&str, &[&str]); 4] = [
     ("contracts/", &["contracts-gen"]),
     ("contracts/authority.json", &["sanctum"]),
-    ("contracts/generated/mcp/", &["emissary"]),
-    ("contracts/generated/conformance/", &["cyfrd"]),
+    ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
     ("seed/", &["aqua", "compendium", "opus"]),
 ];
 
@@ -40,11 +40,10 @@ const READ_BY: [(&str, &[&str]); 5] = [
 /// one too, and `lane::of_a_contract` says which are.
 const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
-/// The suites that run a part of Prism, V2's table of the command line, each
-/// carried part, the stand-in for the hosting daemon and a home's two
-/// programs as they are deployed: whether it reads the wires, and its own
-/// files.
-const SUITES: [(&str, bool, &[&str]); 10] = [
+/// The suites that run a part of Prism, each carried part, the stand-in for
+/// the hosting daemon and a home's two programs as they are deployed: whether
+/// it reads the wires, and its own files.
+const SUITES: [(&str, bool, &[&str]); 9] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -58,7 +57,6 @@ const SUITES: [(&str, bool, &[&str]); 10] = [
     ),
     ("prism-app", false, &["web/prism/app/"]),
     ("prism-sdk", false, &["web/prism/sdk/"]),
-    ("cli-table", false, &["apps/codex/internal/ops/"]),
     ("keeper", true, &["apps/locus/"]),
     ("runner", true, &["apps/locus/", "rust-toolchain.toml"]),
     ("codex", true, &["apps/codex/"]),
@@ -86,9 +84,6 @@ const ROSTER: &str = "crates/cyfrd/src/gen/";
 /// The same of the kernel's allowlist: the kernel's own tests hold it, and
 /// no ring is another's for it.
 const ALLOWED: &str = "web/prism/kernel/src/gen/";
-
-/// The table alone is checked by its own suite.
-const TABLE: &str = "apps/codex/internal/ops/v2/";
 
 const PRISM: &str = "web/prism/";
 
@@ -160,9 +155,6 @@ fn suites(path: &str) -> impl Iterator<Item = &'static str> {
     SUITES
         .into_iter()
         .filter(move |(name, reads_wires, places)| {
-            if path.starts_with(TABLE) {
-                return *name == "cli-table";
-            }
             if path.starts_with(ROSTER) || path.starts_with(ALLOWED) && *name == "prism-rings" {
                 return false;
             }
@@ -245,16 +237,24 @@ mod tests {
         }
     }
 
-    /// Sanctum is built from the rules of authority, as the generator is:
-    /// a change of them is a change of both, and of no crate that reads
-    /// neither.
+    /// Sanctum is built from the rules of authority and the generator holds
+    /// the catalog to them: a change of them is a change of both, and of no
+    /// other crate. The catalog beside them is the generator's to read.
     #[test]
-    fn the_rules_of_authority_change_whoever_is_built_from_them() {
+    fn the_rules_of_authority_change_whoever_reads_them() {
         let said = of(&["contracts/authority.json"]);
         assert_eq!(said[0], "contracts-gen sanctum");
         assert_eq!(said[1], "aqua contracts-gen cyfrd sanctum");
         let beside = of(&["contracts/catalog/thread.yaml"]);
         assert_eq!(beside[..2], ["contracts-gen", "contracts-gen"]);
+    }
+
+    /// The catalog's examples are what each surface is held to: the program
+    /// and what it is reached by.
+    #[test]
+    fn the_examples_change_whoever_is_held_to_them() {
+        let said = of(&["contracts/generated/conformance/thread.json"]);
+        assert_eq!(said[0], "contracts-gen cyfrd emissary");
     }
 
     #[test]
@@ -268,9 +268,8 @@ mod tests {
         for (path, suites) in [
             ("crates/aqua-core/src/turn.rs", ""),
             ("contracts/catalog/thread.yaml", ""),
-            ("apps/codex/internal/ops/v2/message_gen.go", "cli-table"),
             ("apps/codex/cmd/up.go", "codex"),
-            ("apps/codex/internal/ops/field.go", "cli-table codex"),
+            ("apps/codex/internal/ops/field.go", "codex"),
             ("apps/locus/keeper/main.go", "keeper runner"),
             ("apps/locus/runner/src/main.rs", "keeper runner"),
             ("apps/locus/health.sh", "keeper runner"),
@@ -278,7 +277,7 @@ mod tests {
             ("tests/fixtures/x.json", WIRED),
             ("crates/prima/src/json.rs", WIRED),
             // An operation's own files are no wire.
-            ("contracts/generated/mcp/message.json", ""),
+            ("contracts/generated/conformance/message.json", ""),
             ("crates/primary/src/lib.rs", ""),
             ("web/prism/kernel/src/frames.ts", "prism-kernel prism-rings"),
             ("web/prism/kernel/src/gen/allow/thread.ts", "prism-kernel"),

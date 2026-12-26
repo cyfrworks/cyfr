@@ -4,27 +4,39 @@
 //! A home for the tests of files: everyone sits in one shared thread and may
 //! do whatever they ask, and a test says how much each may store.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use arca::testkit::Clock;
 use arca::{AthanorRead, AthanorTx, BlobRef, Lane, Quota};
-use compendium::testkit::Shelf;
+use compendium::Compendium;
+use compendium::testkit::{FakeBuilds, Shelf, fill};
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{
-    AthanorId, Catalog, Class, Generation, OfferId, PersonId, Reason, Refusal, ScopeId, ScopeSet,
-    SharedThreadId, TurnId,
+    AthanorId, CardId, Catalog, Class, GateRejection, Generation, OfferId, PersonId, Reason,
+    Refusal, ScopeId, ScopeSet, Seq, SharedThreadId, TurnId,
 };
+use sanctum::ops::system::{self, Verdict};
+use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, SystemSettleArgs};
 use sanctum::testing::{self, AllowGate, LiveGate, Parts, Rights, athanor_of, by_device, people};
-use sanctum::{Admitted, Caller, Execution, ExecutionFences, RawCall, Sanctum, TurnClaim};
+use sanctum::{
+    Admitted, Caller, Execution, ExecutionFences, RawCall, RawSubject, Sanctum, TurnClaim,
+};
+use serde_json::json;
+use serde_json::value::to_raw_value;
 use tokio::sync::oneshot;
 
 use super::{Files, tree};
 use crate::core::files::{FilePath, FolderPath};
-use crate::ops::{FileOffer, FileOfferArgs};
+use crate::ops::{
+    FeedDelete, FeedHandlers, FeedSet, FileDelete, FileHandlers, FileMove, FileOffer,
+    FileOfferArgs, FileWrite, ScheduleDelete, ScheduleHandlers, ScheduleSet, ToolserverCall,
+    ToolserverHandlers, WebhookDelete, WebhookHandlers,
+};
 use crate::testkit::NoPacks;
+use crate::triggers::tests::shipped;
 use crate::{LocusClient, Opus};
 
 /// What Opus says of an execution, as a home asks it. A turn's step is open
@@ -110,19 +122,19 @@ impl Quota for Rooms {
     }
 }
 
-pub(super) struct Home {
-    pub(super) opus: Opus,
-    pub(super) clock: Clock,
+pub(crate) struct Home {
+    pub(crate) opus: Opus,
+    pub(crate) clock: Clock,
     /// Who may do what, in a home that lets everyone do as they ask.
     pub(super) rights: Rights,
     pub(super) rooms: Rooms,
     /// The turns whose steps are open.
     turns: testing::Fences,
-    pub(super) sender: PersonId,
-    pub(super) recipient: PersonId,
+    pub(crate) sender: PersonId,
+    pub(crate) recipient: PersonId,
     /// Someone else who sits in the thread.
     pub(super) other: PersonId,
-    pub(super) thread: SharedThreadId,
+    pub(crate) thread: SharedThreadId,
 }
 
 /// One whose Gate lets everyone do as they ask.
@@ -137,12 +149,27 @@ pub(super) fn home() -> Home {
 
 /// One whose Gate decides by its own rows, with the same people in the same
 /// thread.
-pub(super) async fn live_home() -> Home {
+pub(crate) async fn live_home() -> Home {
     let home = of(|parts| LiveGate.sanctum(parts));
     let (sanctum, seated) = (&home.opus.sanctum, people().seated);
     let callers = seated.map(by_device);
     testing::known(sanctum, &callers.each_ref()).await;
     testing::sits(sanctum, home.thread, &seated).await;
+    home
+}
+
+/// The same, whose sender holds the shipped entries.
+pub(crate) async fn shipped_home() -> Home {
+    let mut home = live_home().await;
+    let (sanctum, builds) = (home.opus.sanctum.clone(), Arc::new(FakeBuilds::default()));
+    let quota = Arc::new(testing::NoQuota);
+    let compendium = Arc::new(Compendium::new(sanctum, builds, quota, Vec::new()));
+    let filled = fill(&compendium, athanor_of(home.sender), shipped());
+    filled.await.unwrap();
+    home.opus = Opus {
+        compendium,
+        ..home.opus
+    };
     home
 }
 
@@ -153,6 +180,7 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
         clock: clock.clone(),
         catalog: crate::ops::declare(sanctum::ops::declare(Catalog::default())),
         fences: Arc::new(Fences(turns.clone())),
+        tools: Arc::new(crate::ports::ToolTable),
         ..Parts::default()
     };
     let sanctum = sanctum(parts.with_domains(&[compendium::DOMAIN, crate::DOMAIN]));
@@ -180,7 +208,7 @@ fn file(path: &str) -> FilePath {
 }
 
 /// Every file `person` has under `data/`, by its path.
-pub(super) type Everything = BTreeMap<String, Vec<u8>>;
+pub(crate) type Everything = BTreeMap<String, Vec<u8>>;
 
 impl Home {
     pub(super) fn files(&self) -> Files<'_> {
@@ -188,7 +216,7 @@ impl Home {
     }
 
     /// A step of a turn of `person`'s, which is open.
-    pub(super) fn turn(&self, person: PersonId) -> Caller {
+    pub(crate) fn turn(&self, person: PersonId) -> Caller {
         let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
         self.turns.open(person, Execution::Turn { turn, fence });
         Caller::Turn(TurnClaim::new(turn, fence, person, None))
@@ -218,6 +246,107 @@ impl Home {
         admitted.await.unwrap_or_else(|why| panic!("{why}"))
     }
 
+    /// What `who` is answered by an operation that changes something, which is
+    /// `named` as the catalog names it.
+    pub(crate) async fn does(
+        &self,
+        who: &Caller,
+        named: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, GateRejection> {
+        // However often a test does.
+        testing::unhurried(&self.opus.sanctum).await;
+        let (gate, opus) = (self.opus.sanctum.gate(), self.opus.clone());
+        let raw = RawCall::new(to_raw_value(&args).unwrap().into());
+        macro_rules! by {
+            ($op:ty, $handler:path) => {{
+                let first = move |call| -> BoxFuture<'static, _> {
+                    Box::pin(async move { $handler(&opus, call).await })
+                };
+                gate.answer::<$op>(who, raw, first, sanctum::unrepeatable)
+                    .await
+            }};
+        }
+        let answered = match named {
+            "feed.delete" => by!(FeedDelete, FeedHandlers::delete),
+            "feed.set" => by!(FeedSet, FeedHandlers::set),
+            "file.delete" => by!(FileDelete, FileHandlers::delete),
+            "file.move" => by!(FileMove, FileHandlers::r#move),
+            "file.offer" => by!(FileOffer, FileHandlers::offer),
+            "file.write" => by!(FileWrite, FileHandlers::write),
+            "schedule.delete" => by!(ScheduleDelete, ScheduleHandlers::delete),
+            "schedule.set" => by!(ScheduleSet, ScheduleHandlers::set),
+            "toolserver.call" => by!(ToolserverCall, ToolserverHandlers::call),
+            "webhook.delete" => by!(WebhookDelete, WebhookHandlers::delete),
+            _ => panic!("nobody here is asked to {named}"),
+        };
+        answered.map(|answer| serde_json::from_str(answer.get()).unwrap())
+    }
+
+    /// The card that `who` has their person asked on, and nothing else is
+    /// answered.
+    pub(crate) async fn is_asked(
+        &self,
+        who: &Caller,
+        named: &str,
+        args: serde_json::Value,
+    ) -> CardId {
+        let answer = self.does(who, named, args).await.unwrap();
+        let card = answer["asked"]["card"].as_str();
+        let card = card.unwrap_or_else(|| panic!("{named} asked nobody: {answer}"));
+        CardId::parse(card).unwrap()
+    }
+
+    /// Why `who` is refused.
+    pub(crate) async fn is_refused(
+        &self,
+        who: &Caller,
+        named: &str,
+        args: serde_json::Value,
+    ) -> String {
+        let refused = self.does(who, named, args).await;
+        let refused = refused.expect_err("it is refused");
+        refused.refusal().reason.as_str().to_owned()
+    }
+
+    /// The sender answers a card that waits for them.
+    pub(crate) async fn says(&self, card: CardId, verdict: Verdict) -> Result<(), Refusal> {
+        let settles = SystemSettleArgs {
+            card,
+            revision: 0,
+            verdict,
+            signed: None,
+        };
+        let call = self.call::<SystemSettle>(self.sender, &settles).await;
+        self.opus.sanctum.cards().settle(call).await.map(drop)
+    }
+
+    /// Every card the sender was ever asked on, in the order they were, as
+    /// each is now.
+    pub(crate) async fn cards(&self) -> Vec<system::Card> {
+        let sanctum = &self.opus.sanctum;
+        let every = RawSubject(to_raw_value(&json!({})).unwrap().into());
+        let me = by_device(self.sender);
+        let grant = sanctum.gate().open::<SystemCards>(&me, every).await;
+        let cards = SystemHandlers::cards(&**sanctum, grant.unwrap(), Some(Seq(0)));
+        let mut cards = cards.await.unwrap();
+        let (mut known, mut found) = (BTreeSet::new(), Vec::new());
+        loop {
+            // The rows are in memory, so that whatever is there is there at
+            // once, and only what is still to come is waited for.
+            let next = tokio::task::unconstrained(cards.next());
+            let next = tokio::select! {
+                biased;
+                next = next => next,
+                () = std::future::ready(()) => return found,
+            };
+            let card = next.expect("the stream goes on").data;
+            if known.insert(card.card) {
+                found.push(card);
+            }
+        }
+    }
+
     /// The call that offers these files of the sender's to the recipient.
     pub(super) async fn offering(&self, caller: &Caller, names: &[&str]) -> Admitted<FileOffer> {
         let args = FileOfferArgs {
@@ -239,7 +368,7 @@ impl Home {
     }
 
     /// `f` in the rows of `who`.
-    pub(super) async fn rows<T: Send + 'static>(
+    pub(crate) async fn rows<T: Send + 'static>(
         &self,
         who: PersonId,
         f: impl FnOnce(&AthanorTx<'_, '_>) -> Result<T, Refusal> + Send + 'static,
@@ -251,7 +380,15 @@ impl Home {
         done.await
     }
 
-    pub(super) async fn puts(&self, who: PersonId, path: &str, bytes: &[u8]) {
+    /// `bytes` as `who` was charged for them, for a transaction to put in a
+    /// place.
+    pub(super) async fn stages(&self, who: PersonId, bytes: &[u8]) -> tree::Staged {
+        let (blobs, size) = (&self.opus.blobs, bytes.len() as u64);
+        let charge = tree::charge(blobs, athanor_of(who), size).await.unwrap();
+        tree::stage(blobs, charge, bytes.to_vec()).await.unwrap()
+    }
+
+    pub(crate) async fn puts(&self, who: PersonId, path: &str, bytes: &[u8]) {
         self.puts_from(who, path, bytes, ScopeSet::new()).await;
     }
 
@@ -263,8 +400,7 @@ impl Home {
         bytes: &[u8],
         drew_on: ScopeSet,
     ) {
-        let staged = tree::stage(&self.opus.blobs, athanor_of(who), bytes.to_vec()).await;
-        let (path, staged) = (file(path), staged.unwrap());
+        let (path, staged) = (file(path), self.stages(who, bytes).await);
         let wrote = self.rows(who, move |rows| {
             tree::write(rows, &path, None, staged, &drew_on)
         });
@@ -277,7 +413,7 @@ impl Home {
         assert_eq!(there.await.unwrap().files, 1);
     }
 
-    pub(super) async fn everything(&self, who: PersonId) -> Everything {
+    pub(crate) async fn everything(&self, who: PersonId) -> Everything {
         let (mut folders, mut found) = (vec!["data/".to_owned()], Everything::new());
         while let Some(within) = folders.pop() {
             let folder = FolderPath::parse(&within).unwrap();

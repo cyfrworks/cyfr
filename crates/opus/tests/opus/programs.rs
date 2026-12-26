@@ -8,14 +8,14 @@
 mod brain;
 #[path = "programs/browser.rs"]
 mod browser;
+#[path = "programs/chats.rs"]
+mod chats;
 #[path = "programs/crash.rs"]
 mod crash;
 #[path = "programs/definitions.rs"]
 mod definitions;
 #[path = "programs/dropped.rs"]
 mod dropped;
-#[path = "programs/keys.rs"]
-mod keys;
 #[path = "programs/looped.rs"]
 mod looped;
 #[path = "programs/packs.rs"]
@@ -30,6 +30,8 @@ mod shown;
 mod teller;
 #[path = "programs/terminal.rs"]
 mod terminal;
+#[path = "programs/yields.rs"]
+mod yields;
 
 use std::collections::BTreeMap;
 use std::path::Path;

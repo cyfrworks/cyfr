@@ -8,17 +8,17 @@
 
 use std::path::Path;
 
-use contracts_gen::stub_home::{TOOLS, spelled};
+use contracts_gen::stub_home::spelled;
 use contracts_gen::{emit, load, model::Family, shape};
 use serde_json::Value;
 
-use crate::suite::{GOLDEN, GOLDEN_SIGNED};
-use crate::support::{authority, read, text};
+use crate::suite::{GOLDEN, golden_tables};
+use crate::support::{read, text};
 
 fn family() -> Family {
     let file = load::yaml("note.yaml", &text(&format!("{GOLDEN}/note.yaml"))).unwrap();
-    let tables = authority(&GOLDEN_SIGNED);
-    let families = load::read(&read(load::SCHEMA), &tables, &[("note".to_owned(), file)]);
+    let files = [("note".to_owned(), file)];
+    let families = load::read(&read(load::SCHEMA), &golden_tables(), &files);
     families.unwrap_or_else(|why| panic!("{why}")).remove(0)
 }
 
@@ -31,8 +31,6 @@ fn every_shape_is_written_as_it_was() {
         ("crates/cyfrd/src/gen/roster/note.rs", "roster.rs"),
         ("web/prism/app/src/gen/note.ts", "app.ts"),
         ("web/prism/kernel/src/gen/allow/note.ts", "allow.ts"),
-        ("apps/codex/internal/ops/v2/note_gen.go", "table.go"),
-        (&format!("{TOOLS}/note.json"), "tools.json"),
     ] {
         let written = &fragments[path];
         let at = Path::new(env!("CARGO_TARGET_TMPDIR")).join(golden);
@@ -44,7 +42,7 @@ fn every_shape_is_written_as_it_was() {
         );
         held += 1;
     }
-    // The seventh is examples, which the next test holds to their schemas.
+    // The fifth is examples, which the next test holds to their schemas.
     assert_eq!(fragments.len(), held + 1);
 }
 
@@ -92,8 +90,8 @@ fn written_with(
         whole = whole.replace(change, into);
     }
     let file = load::yaml("note.yaml", &whole)?;
-    let tables = authority(&GOLDEN_SIGNED);
-    let families = load::read(&read(load::SCHEMA), &tables, &[("note".to_owned(), file)])?;
+    let files = [("note".to_owned(), file)];
+    let families = load::read(&read(load::SCHEMA), &golden_tables(), &files)?;
     emit::all(&families)
 }
 

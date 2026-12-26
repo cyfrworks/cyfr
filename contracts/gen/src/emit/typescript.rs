@@ -19,6 +19,19 @@ fn comment(text: &str) -> String {
     format!("/** {} */", text.replace("*/", "*\\/"))
 }
 
+/// Every operation of `family` that a turn of a person's Aqua may call: what
+/// it is to them, and whether they are asked before it is done.
+fn turns(family: &Family) -> BTreeMap<&str, Value> {
+    let operations = family.operations.iter();
+    let of_turns = operations.filter_map(|op| Some((op, op.turn_approval.as_ref()?)));
+    of_turns
+        .map(|(op, approval)| {
+            let said = json!({ "title": op.words.title, "summary": op.summary, "effect": op.effect, "approval": approval });
+            (&*op.name, said)
+        })
+        .collect()
+}
+
 /// Whether the kernel sends a frame's own call of it.
 fn is_forwarded(kernel_only: bool, planes: &[String]) -> bool {
     !kernel_only && planes.iter().any(|plane| plane == "external")
@@ -113,6 +126,12 @@ pub fn app(family: &Family) -> String {
     out += &format!(
         "\nexport const streams = {} as const;\n",
         literal(&json!(feeds))
+    );
+    out += &format!(
+        "\n/** What your Aqua may do of `{}`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */\n\
+         export const turns = {} as const;\n",
+        family.name,
+        literal(&json!(turns(family)))
     );
     out
 }

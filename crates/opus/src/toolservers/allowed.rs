@@ -21,12 +21,12 @@ use std::sync::{Arc, OnceLock};
 use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
 use prima::json::Value;
 use prima::{CardId, Class, Reason, Refusal};
+use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{Admitted, Execution};
 
 use super::reach::Whose;
 use super::rows::Server;
-use crate::core::asking;
 use crate::core::tools::{self, Declared};
 use crate::ops::ToolserverCall;
 use crate::runs::{Ending, settle};
@@ -186,7 +186,7 @@ impl Using {
             entry: run.as_ref().map(|run| run.entry.clone()),
             digest,
             kind: LineKind::Tool {
-                server: Some(args.server.clone()),
+                server: args.server.clone(),
                 tool: args.tool.clone(),
             },
             facts: facts(arguments),

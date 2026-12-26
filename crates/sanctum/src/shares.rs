@@ -580,6 +580,8 @@ mod tests {
             .unwrap(),
             disclosable: false,
             live: true,
+            entered: 1,
+            expires_at: None,
         };
         testing::store(&sanctum, person(1), CredentialKind::ApiKey, kept).await;
         let core = sanctum.core.clone();

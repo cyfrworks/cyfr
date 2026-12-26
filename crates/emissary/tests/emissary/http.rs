@@ -7,7 +7,7 @@
 use prima::{FrameId, Ingress};
 use serde_json::json;
 
-use crate::support::{ACCOUNTS, Ask, HOST, House, ORIGIN, Reply, THREAD, WEATHER};
+use crate::support::{ACCOUNTS, Ask, House, ORIGIN, Reply, THREAD, WEATHER};
 
 const APP: &str = "/_app/a1b2c3d4e5f60718";
 const KERNEL_JS: &str = "/_k/0123456789abcdef.js";
@@ -153,7 +153,6 @@ async fn nothing_but_the_two_lower_rings_opens_inside_another_page() {
             Ask::get("/no/such/page"),
             Ask::post("/auth/sign-in", &json!({})),
             Ask::post("/api/v2/call/message.send", &json!({ "body": "Hi" })),
-            Ask::post("/mcp", &json!({})),
         ] {
             let framed = ask
                 .header("sec-fetch-dest", destination)
@@ -364,15 +363,15 @@ async fn a_call_is_made_by_one_credential_from_the_homes_own_page() {
         let reply = ours(ask).await;
         assert_eq!((reply.status, reply.why()), (403, elsewhere.clone()));
     }
-    // A key is looked at alone: the cookie beside it lends it nothing. It
+    // A token is looked at alone: the cookie beside it lends it nothing. It
     // needs no page, and is refused from another.
     let nobody = refused("unauthenticated", "not_signed_in");
-    let keyed = with.header("authorization", "Bearer sk-1");
-    for ask in [keyed.clone(), keyed.clone().header("origin", ORIGIN)] {
+    let borne = with.bearer("sk-1");
+    for ask in [borne.clone(), borne.clone().header("origin", ORIGIN)] {
         let reply = ours(ask).await;
         assert_eq!((reply.status, reply.why()), (401, nobody.clone()));
     }
-    let reply = ours(keyed.header("origin", "http://evil.example")).await;
+    let reply = ours(borne.header("origin", "http://evil.example")).await;
     assert_eq!((reply.status, reply.why()), (403, elsewhere));
     let reply = ours(hi).await;
     assert_eq!((reply.status, reply.why()), (401, nobody));
@@ -488,6 +487,7 @@ async fn a_path_that_is_none_and_a_verb_it_does_not_take_are_told_apart() {
         "/nothing",
         "/api/v2/call/",
         "/api/health",
+        "/mcp",
         "/host/v1/attach",
     ] {
         let gone = house.asks(Ingress::Loopback, Ask::get(path)).await;
@@ -496,7 +496,8 @@ async fn a_path_that_is_none_and_a_verb_it_does_not_take_are_told_apart() {
             (404, refused("not_found", "not_found"))
         );
     }
-    let wrong = house.asks(Ingress::Loopback, Ask::get("/mcp")).await;
+    let wrong = Ask::get("/api/v2/call/message.send");
+    let wrong = house.asks(Ingress::Loopback, wrong).await;
     assert_eq!((wrong.status, wrong.header("allow")), (405, Some("POST")));
     let wrong = Ask::verb("DELETE", "/login");
     let wrong = house.asks(Ingress::Loopback, wrong).await;
@@ -506,50 +507,4 @@ async fn a_path_that_is_none_and_a_verb_it_does_not_take_are_told_apart() {
         (plain.status, plain.header("upgrade")),
         (426, Some("websocket"))
     );
-}
-
-#[tokio::test]
-async fn an_agents_message_goes_through_the_gate_and_never_by_a_cookie() {
-    let house = House::new();
-    let cookie = house.alice().await;
-    let mcp = |method: &str, params: serde_json::Value| {
-        let message = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
-        Ask::post("/mcp", &message)
-    };
-    let ours = |ask: Ask| house.asks(Ingress::Loopback, ask);
-    let pong = ours(mcp("ping", json!({}))).await;
-    assert_eq!(pong.status, 200);
-    assert_eq!(
-        pong.json(),
-        json!({ "jsonrpc": "2.0", "id": 7, "result": {} })
-    );
-
-    let hi = json!({ "name": "message.send", "arguments": { "body": "Hi" } });
-    for ask in [
-        mcp("tools/call", hi.clone()),
-        mcp("tools/call", hi.clone())
-            .header("cookie", &cookie)
-            .header("origin", ORIGIN),
-        mcp("tools/call", hi.clone()).header("authorization", "Bearer sk-1"),
-    ] {
-        let reply = ours(ask).await.json();
-        assert_eq!(reply["error"]["code"], -33002);
-        assert_eq!(reply["error"]["data"]["reason"], "not_signed_in");
-    }
-    assert!(house.thread.sent.lock().unwrap().is_empty());
-    // One that no agent is offered is not there for one.
-    let put = json!({ "name": "vault.put", "arguments": {} });
-    let put = ours(mcp("tools/call", put)).await.json();
-    assert_eq!(put["error"]["data"]["reason"], "not_offered_here");
-    let other = ours(mcp("resources/list", json!({}))).await.json();
-    assert_eq!(other["error"]["code"], -32601);
-    let foreign = mcp("ping", json!({})).header("origin", "http://evil.example");
-    assert_eq!(ours(foreign).await.status, 403);
-    for (body, code) in [("{", -32700), ("[]", -32600), (r#"{"id":1}"#, -32600)] {
-        let ask = Ask::verb("POST", "/mcp")
-            .header("content-type", "application/json")
-            .body(body);
-        assert_eq!(ours(ask).await.json()["error"]["code"], code, "{body}");
-    }
-    assert_eq!(HOST, "localhost:4000");
 }

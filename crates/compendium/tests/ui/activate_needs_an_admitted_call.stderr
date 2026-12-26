@@ -11,5 +11,5 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/entries.rs
    |
-   |     pub async fn activate(&self, op: Admitted<EntryActivate>) -> Result<Activation, Refusal> {
+   |     pub async fn activate(
    |                  ^^^^^^^^

@@ -41,9 +41,10 @@ fn a_home_that_closes_waits_for_nobody() {
     let (kept, half, silent, mut kernel, hushed) = home
         .while_served(|host| {
             let mut kept = Http::connects(host);
-            assert_eq!(kept.asks(As::Key, "GET /nothing", &[], "").status, 404);
+            assert_eq!(kept.asks(As::Channel, "GET /nothing", &[], "").status, 404);
             let mut half = TcpStream::connect(host).unwrap();
-            half.write_all(b"POST /mcp HTTP/1.1\r\nhost: a\r\ncontent-length: 9\r\n\r\n{")
+            let line = "POST /api/v2/call/thread.stop HTTP/1.1";
+            half.write_all(format!("{line}\r\nhost: a\r\ncontent-length: 9\r\n\r\n{{").as_bytes())
                 .unwrap();
             let silent = TcpStream::connect(host).unwrap();
             let mut kernel = Kernel::connects(host, As::Person);

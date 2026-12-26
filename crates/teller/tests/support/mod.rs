@@ -126,6 +126,7 @@ pub fn path() -> Placement {
     }
 }
 
+/// One without a body.
 pub fn send_job(url: &str, headers: &[(&str, &str)]) -> Job {
     Job::Send {
         generation: opening(1),
@@ -143,7 +144,7 @@ pub fn send_job(url: &str, headers: &[(&str, &str)]) -> Job {
         placement: header(),
         field: None,
         limits: SendLimits {
-            request_bytes: 8 * 1024 * 1024,
+            request_bytes: 0,
             response_bytes: 8 * 1024 * 1024,
             timeout_ms: 20_000,
         },

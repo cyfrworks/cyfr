@@ -17,18 +17,19 @@ export type ChannelRevokeAnswer = { revoked: { channel: StandingId } };
 
 export interface Channel {
   allow_once: boolean;
-  bot: EntryId;
+  bot?: EntryId;
   channel: StandingId;
   chat?: string;
+  label?: Label;
   made_at: number;
-  platform: Platform;
+  platform: "telegram" | "external";
   reason?: "unpaired" | "paused" | "restore" | "person_denied" | "athanor_archived";
   state: "active" | "suspended" | "revoked";
 }
 
 export type EntryId = string;
 
-export type Platform = "telegram";
+export type Label = string;
 
 export type StandingId = string;
 
@@ -60,3 +61,6 @@ export const operations = {
 } as const;
 
 export const streams = {} as const;
+
+/** What your Aqua may do of `channel`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {} as const;

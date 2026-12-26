@@ -11,6 +11,7 @@ use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Va
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
 use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId, b64};
+use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::{Admitted, PresentedMac, Repeat, Verified};
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,15 @@ impl Record for Webhook {
             starts: triggers::parsed(row, "starts")?,
             is_reached: row.get("taken")? != Value::Null,
         })
+    }
+}
+
+impl Webhook {
+    /// What a turn's person is asked before it is ended. It is never changed,
+    /// so it is what it was made as.
+    fn ending(&self) -> Result<About, arca::StoreError> {
+        let of = (self.id, self.id.to_string());
+        triggers::ending(of, &self.title, triggers::named(&self.starts), ())
     }
 }
 
@@ -493,8 +503,7 @@ impl Webhooks<'_> {
             let entry = reagent.map(|(reagent, _)| reagent.entry.unversioned().to_string());
             triggers::has_room(&rows)?;
             let standings = opus.sanctum.standings();
-            let ceiling = crate::schedules::ceiling(StandingKind::Webhook);
-            let id = standings.mint(tx, &grant, ceiling)?;
+            let id = standings.mint(tx, &grant, StandingKind::Webhook)?;
             standings.sign_with(tx, &grant, id, args.signed_with)?;
             let (named, key) = (id.to_string(), op.key().map(keyed));
             let (sent, starts) = (triggers::written(&sent)?, triggers::written(&starts)?);
@@ -570,6 +579,7 @@ impl Webhooks<'_> {
     }
 
     /// Ends a webhook for good, and stops what it started that still runs.
+    /// The person of a turn is asked first.
     pub(crate) async fn delete(
         &self,
         op: Admitted<WebhookDelete>,
@@ -577,7 +587,11 @@ impl Webhooks<'_> {
         let opus = self.opus.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, webhook) = (op.enter(tx)?, op.args().webhook);
-            find(&tx.athanor(&grant), webhook)?.ok_or(NOT_FOUND)?;
+            let found = find(&tx.athanor(&grant), webhook)?.ok_or(NOT_FOUND)?;
+            let about = found.ending()?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(WebhookDeleteAnswer::Asked { card });
+            }
             triggers::end(&opus, tx, &grant, webhook)?;
             Ok(WebhookDeleteAnswer::Deleted { webhook })
         });

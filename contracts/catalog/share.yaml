@@ -20,8 +20,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: subject, kind: share_subject }
     args:
       type: object
@@ -55,8 +53,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: share, kind: share }
     args:
       type: object
@@ -81,15 +77,13 @@ operations:
     summary: Stop sharing something of yours.
     effect: write
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: share, kind: share }
     args:
       type: object
@@ -113,15 +107,13 @@ operations:
     summary: What you share, and what is shared with you.
     effect: read
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false

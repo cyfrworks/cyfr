@@ -9,7 +9,6 @@ mod channel;
 mod decision;
 mod door;
 mod invitation;
-mod key;
 mod pairing;
 mod session;
 mod settings;

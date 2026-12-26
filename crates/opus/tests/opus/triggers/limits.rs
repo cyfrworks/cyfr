@@ -1,68 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Who may have something start by itself, and how much of it.
+//! How much of a person's may start by itself.
 
-use prima::op::Effect;
-use prima::{EntryId, Ingress, Secret, Stage};
-use sanctum::authority::StandingKind;
-use sanctum::testing::{Made, people, stands};
+use sanctum::testing::people;
 
 use super::*;
-
-/// The key of `home`'s person that was made with `effects`, as whoever has
-/// its token calls.
-async fn by_key(home: &Home, number: u64, effects: &[Effect]) -> Caller {
-    let made = Made {
-        number,
-        kind: StandingKind::Key,
-        effects: effects.to_vec(),
-        suspended: None,
-        revoked: false,
-    };
-    let bot = EntryId::mint(1, [9; 10]);
-    let key = stands(&home.sanctum, home.me, bot, made).await;
-    let token = Secret::new(key.to_string());
-    let standings = home.sanctum.standings();
-    standings.key(&token, Ingress::Loopback).await.unwrap()
-}
-
-/// What a schedule and a feed start is started for whoever set them: a key
-/// that may start nothing sets neither, whatever it would start.
-#[tokio::test]
-async fn a_key_that_may_run_nothing_has_nothing_start_by_itself() {
-    let hosts = Hosts::default();
-    let (home, _) = Home::open_live(NOWHERE, NOWHERE, hosts, listed(&[])).await;
-    let may = [Effect::Read, Effect::Write];
-    let writes = by_key(&home, 1, &may).await;
-    let runs = by_key(&home, 2, &[Effect::Execute]).await;
-    let daily = || cron("0 8 * * *", 0);
-    let above = |refused: GateRejection| {
-        let met = (
-            refused.class(),
-            refused.refusal().reason.as_str(),
-            refused.stage(),
-        );
-        assert_eq!(met, (Class::Forbidden, "above_ceiling", Stage::May));
-    };
-    above(
-        sets_by(&home, &writes, None, fetches(daily()))
-            .await
-            .unwrap_err(),
-    );
-    above(
-        sets_by(&home, &writes, None, note(daily()))
-            .await
-            .unwrap_err(),
-    );
-    above(feeds_by(&home, &writes, counts("many")).await.unwrap_err());
-    assert_eq!(home.opus.schedules().next_due().await, Ok(None));
-
-    sets_by(&home, &runs, None, fetches(daily())).await.unwrap();
-    sets_by(&home, &runs, None, note(daily())).await.unwrap();
-    feeds_by(&home, &runs, counts("many")).await.unwrap();
-    assert!(home.opus.schedules().next_due().await.unwrap().is_some());
-}
 
 /// A person has so much start by itself and no more, whatever starts it.
 /// What is paused is kept a place, and changing one takes none.

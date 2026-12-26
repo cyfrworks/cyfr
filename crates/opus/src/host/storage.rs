@@ -7,9 +7,10 @@
 //! What is decided here is whether an act is done, of what, and what its
 //! guest is told. How a file is kept is its tree's (`Tree`).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use arca::{AthanorGrant, ScopedRead, WriteTx};
+use arca::{AthanorGrant, AthanorTx, Charge, ScopedRead, WriteTx};
+use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::{Members, Value, object};
 use prima::locus::host_api::{Callback, MAX_ANSWER_BYTES};
@@ -18,8 +19,11 @@ use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, RunId, ScopeSet, b64};
 use sanctum::cards::{LineKind, StorageAction};
 
-use super::{Gone, Guard, Guarded, Looked, Of, answered, denied, once, unread};
+use super::shown::Stopped;
+use super::{Gone, Guarded, Halt, Live, Looked, Of, Step, answered, denied, once, unread};
 use crate::core::storage::{Act, covering, may, path_of};
+use crate::core::{Asked, Line, Standing, standing};
+use crate::files::{KEEPS_CHANGING, TRIES};
 use crate::locus::calls::{Stored, read_storage};
 use crate::locus::host::Answer;
 use crate::rows::Known;
@@ -66,11 +70,66 @@ pub(crate) enum Found {
     },
 }
 
+/// Room for what a file is to have, which its person is charged for until it
+/// is written or this is gone.
+#[derive(Default)]
+#[must_use]
+pub(crate) struct Room(Option<Charge>);
+
+impl Room {
+    pub(crate) const fn charged(charge: Charge) -> Self {
+        Self(Some(charge))
+    }
+
+    /// The charge it is, if that is for `size` bytes. One for another size
+    /// is given back.
+    pub(crate) fn of(self, size: u64) -> Option<Charge> {
+        self.0.filter(|charge| charge.bytes() == size)
+    }
+}
+
+/// Puts what was brought in its place, in the transaction that decides that it
+/// may be there. Whoever reads it reads what the scopes name. It is refused as
+/// `KEEPS_CHANGING` where the file it was to go behind is another by then.
+pub(crate) type Puts = Box<dyn FnOnce(&AthanorTx<'_, '_>, &ScopeSet) -> Result<(), Refusal> + Send>;
+
 /// A person's files. A folder's path ends in `/`, and a path is one
 /// `core::storage::path_of` answered. Each act is performed whole or not at
-/// all, in a transaction the attempt still enters (`By::enter`); one that may
-/// or may not have been is refused as `Class::Uncertain`.
+/// all, in a transaction the attempt still enters (`By::enter`), and what
+/// changes a file in the very one that decides it.
 pub(crate) trait Tree: Send + Sync {
+    /// The revision of the file at `path` as `rows`, its person's own, have
+    /// it, which no other file ever has. It is 0 where there is none.
+    fn stands(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<u64, Refusal>;
+
+    /// Room for the file at `path` once `act` has brought it so many
+    /// `bytes`. It is refused as the act would be: where there is none, and
+    /// where no such file may be. Nothing is written.
+    fn room<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        act: Act,
+        bytes: u64,
+    ) -> BoxFuture<'a, Result<Room, Refusal>>;
+
+    /// Stores what the file at `path` is to have, in the `room` there is for
+    /// it: `contents`, whatever it has now, or those behind that where `act`
+    /// adds to it, which keeps what it drew on. It is in no file until it is
+    /// put there.
+    fn brings<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        act: Act,
+        contents: Vec<u8>,
+        room: Room,
+    ) -> BoxFuture<'a, Result<Puts, Refusal>>;
+
+    /// Whether there was a file at `path` to delete, and what whoever is told
+    /// so has read by it.
+    fn delete(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<(bool, ScopeSet), Refusal>;
+
     /// The file at `path`, if it has no more than `most` bytes.
     fn read<'a>(
         &'a self,
@@ -79,35 +138,12 @@ pub(crate) trait Tree: Send + Sync {
         most: u64,
     ) -> BoxFuture<'a, Result<Found, Refusal>>;
 
-    /// Has the file at `path` be `contents`, whatever it was. Whoever reads
-    /// them reads what `drew_on` names.
-    fn write<'a>(
-        &'a self,
-        by: &'a By,
-        path: &'a str,
-        contents: Vec<u8>,
-        drew_on: &'a ScopeSet,
-    ) -> BoxFuture<'a, Result<(), Refusal>>;
-
-    /// Has `contents` follow what the file at `path` has, or be all of it
-    /// where there is none. What was there keeps what it drew on.
-    fn append<'a>(
-        &'a self,
-        by: &'a By,
-        path: &'a str,
-        contents: Vec<u8>,
-        drew_on: &'a ScopeSet,
-    ) -> BoxFuture<'a, Result<(), Refusal>>;
-
     /// The names directly in `folder`, each folder's with its slash.
     fn list<'a>(
         &'a self,
         by: &'a By,
         folder: &'a str,
     ) -> BoxFuture<'a, Result<Vec<String>, Refusal>>;
-
-    /// Whether there was a file at `path` to delete.
-    fn delete<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>>;
 
     fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>>;
 }
@@ -123,14 +159,13 @@ const fn asked(act: Act) -> StorageAction {
     }
 }
 
-/// An act that its person allowed, once.
-struct Allowed {
-    path: String,
-    /// The most bytes its answer has of a file or a listing.
-    most: u64,
-    /// Everything the run had read as it asked.
-    drew_on: ScopeSet,
-}
+/// Its person lets something be written, which is not stored yet. Nothing of
+/// that is kept, and nobody is told: it is decided again as it is written.
+const NOTHING_BROUGHT: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("nothing_brought"),
+    "There is nothing to write yet.",
+);
 
 /// The most bytes of a file that one sealed answer carries as base64, beside
 /// its other members and a path of `path` bytes.
@@ -181,36 +216,162 @@ impl Opus {
         let Some(stored) = read_storage(args) else {
             return unread();
         };
-        let (at, act, named) = (of.clone(), stored.act, stored.path.clone());
+        let stored = Arc::new(stored);
+        match stored.act {
+            Act::Write | Act::Append => self.brought(of, &stored).await,
+            Act::Delete => self.deleted(of, &stored).await,
+            Act::Read | Act::List | Act::Exists => self.told(of, &stored).await,
+        }
+    }
+
+    /// Writes a file, or adds to one.
+    ///
+    /// It is charged for before its person is asked, as nobody is asked about
+    /// what there is no room for, and stored once they let it be written, as
+    /// nothing is for what they are still asked about. The transaction that
+    /// puts it in its place decides it anew and uses their yes up. So where it
+    /// comes to nothing, their yes and its number are as they were.
+    ///
+    /// A yes to a write is to the file there was, and with another there its
+    /// person is asked again. What is added goes behind the file there is.
+    async fn brought(&self, of: Of, stored: &Arc<Stored>) -> Answer {
+        let (by, tree, act) = (By(of.clone()), &self.tree, stored.act);
         let contents = stored.contents.clone().unwrap_or_default();
         let bytes = contents.len() as u64;
-        let (ask_no, stored) = (stored.ask_no, Arc::new(stored));
-        let reached = move |tx: &WriteTx<'_>, by: &Looked| Self::reached(tx, &at, &stored, by);
-        let allowed = match self.guarded(&of, reached).await {
-            Ok(allowed) => allowed,
-            Err(stopped) => return stopped.answer(ask_no),
+        for _ in 0..TRIES {
+            let (at, asked, its) = (of.clone(), stored.clone(), tree.clone());
+            let undecided = self.step(move |tx| Self::undecided(tx, &at, &asked, &*its));
+            let path = match undecided.await {
+                Ok(path) => path,
+                Err(answer) => return answer,
+            };
+            // Whatever it was charged for before is given back by now.
+            let room = match &path {
+                Some(path) => tree.room(&by, path, act, bytes).await,
+                None => Ok(Room::default()),
+            };
+            let room = match room {
+                Ok(room) => room,
+                Err(why) => return self.not_brought(of, &why).await,
+            };
+            if let Err(stopped) = self.may_be_put(&of, stored).await {
+                return stopped.answer(stored.ask_no);
+            }
+            // It was answered since it was found to need no decision.
+            let Some(path) = path else { continue };
+            let puts = match tree.brings(&by, &path, act, contents.clone(), room).await {
+                Ok(puts) => puts,
+                Err(why) if why == KEEPS_CHANGING => continue,
+                Err(why) => return self.not_brought(of, &why).await,
+            };
+            match self.puts(&of, stored, Some(puts)).await {
+                Ok(()) => {
+                    let done = if act == Act::Append {
+                        "appended"
+                    } else {
+                        "written"
+                    };
+                    return Answer::Ok(object([
+                        ("path", stored.path.as_str().into()),
+                        ("size", bytes.into()),
+                        (done, Value::Bool(true)),
+                    ]));
+                }
+                Err(Stopped::Undone(why)) if why == KEEPS_CHANGING => {}
+                Err(stopped) => return self.stopped(of, stored.ask_no, stopped).await,
+            }
+        }
+        self.undone(of, &KEEPS_CHANGING).await
+    }
+
+    /// Whether what the run is to bring may be put in its place, as things
+    /// stand. Its person is asked where they have to be, and nothing is kept
+    /// of it where it may.
+    async fn may_be_put(&self, of: &Of, stored: &Arc<Stored>) -> Result<(), Stopped> {
+        match self.puts(of, stored, None).await {
+            Err(Stopped::Undone(why)) if why == NOTHING_BROUGHT => Ok(()),
+            decided => decided,
+        }
+    }
+
+    /// Has what was brought put in its place, in the transaction that decides
+    /// that it may be. Without any it comes to `NOTHING_BROUGHT` where it may.
+    async fn puts(&self, of: &Of, stored: &Arc<Stored>, puts: Option<Puts>) -> Result<(), Stopped> {
+        let (at, asked, tree) = (of.clone(), stored.clone(), self.tree.clone());
+        let puts = Arc::new(Mutex::new(puts));
+        let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
+            let live = at.live(tx, false)?;
+            let runnable = live.runnable(&at)?;
+            let (_, guarded) = Self::question(&live, &runnable, &asked, &*tree)?;
+            // Its permission carries nothing, and is used here.
+            drop(once(tx, &at, &live, &runnable, looked, guarded)?);
+            let puts = puts.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let puts = puts.ok_or(NOTHING_BROUGHT).map_err(Halt::Undone)?;
+            puts(&live.rows, &live.run.read_scopes).map_err(Halt::Undone)
         };
-        let Allowed {
-            path,
-            most,
-            drew_on,
-        } = allowed;
-        let (by, tree) = (By(of.clone()), self.tree.clone());
+        self.guarded(of, decided).await
+    }
+
+    /// Deletes the file its person was asked about, in the transaction that
+    /// finds it is that one still and uses their yes up. With another there
+    /// they are asked again. Where it is gone by the time they said yes there
+    /// is nothing left to ask, and nothing to delete.
+    async fn deleted(&self, of: Of, stored: &Arc<Stored>) -> Answer {
+        let (at, asked, tree) = (of.clone(), stored.clone(), self.tree.clone());
+        let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
+            let live = at.live(tx, false)?;
+            let runnable = live.runnable(&at)?;
+            let (path, guarded) = Self::question(&live, &runnable, &asked, &*tree)?;
+            let (ask_no, digest) = (asked.ask_no, guarded.digest);
+            let allowed = Line {
+                digest,
+                state: Asked::Answered { allowed: true },
+            };
+            let line = rows::line(&live.rows, at.run, ask_no)?;
+            if guarded.stands == Some(0) && line == Some(allowed) {
+                let state = Asked::Spent;
+                rows::decide(&live.rows, at.run, ask_no, &Line { digest, state })?;
+                return Ok(false);
+            }
+            drop(once(tx, &at, &live, &runnable, looked, guarded)?);
+            let gone = tree.delete(&live.rows, &path).map_err(Halt::Undone);
+            let (was, drew_on) = gone?;
+            rows::reads(&live.rows, &live.run, &drew_on)?;
+            Ok(was)
+        };
+        match self.guarded(&of, decided).await {
+            Ok(was) => Answer::Ok(object([
+                ("deleted", Value::Bool(was)),
+                ("path", stored.path.as_str().into()),
+            ])),
+            Err(stopped) => self.stopped(of, stored.ask_no, stopped).await,
+        }
+    }
+
+    /// Tells what is there, once its person lets that be told.
+    async fn told(&self, of: Of, stored: &Arc<Stored>) -> Answer {
+        let (by, tree, named) = (By(of.clone()), &self.tree, stored.path.as_str());
+        let (at, asked, its) = (of.clone(), stored.clone(), tree.clone());
+        let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
+            let live = at.live(tx, false)?;
+            let runnable = live.runnable(&at)?;
+            let (path, guarded) = Self::question(&live, &runnable, &asked, &*its)?;
+            drop(once(tx, &at, &live, &runnable, looked, guarded)?);
+            let most = runnable.limits.max_response_size.min(carried(&path));
+            Ok((path, most))
+        };
+        let (path, most) = match self.guarded(&of, decided).await {
+            Ok(allowed) => allowed,
+            Err(stopped) => return stopped.answer(stored.ask_no),
+        };
         let member = |name: &str, value: Value| {
-            let said = object([("path", named.as_str().into()), (name, value)]);
+            let said = object([("path", named.into()), (name, value)]);
             Answer::Ok(said)
         };
-        let written = |name: &str| {
-            Answer::Ok(object([
-                ("path", named.as_str().into()),
-                ("size", bytes.into()),
-                (name, Value::Bool(true)),
-            ]))
-        };
-        let done = match act {
+        let told = match stored.act {
             Act::Read => match tree.read(&by, &path, most).await {
                 Ok(Found::Contents { bytes, drew_on }) => {
-                    return self.file_read(of, &named, &bytes, drew_on).await;
+                    return self.file_read(of, named, &bytes, drew_on).await;
                 }
                 Ok(Found::TooLarge(bytes)) => Ok(too_large("file", bytes, most)),
                 Ok(Found::Nothing) => Ok(Answer::guest(
@@ -219,14 +380,6 @@ impl Opus {
                 )),
                 Err(why) => Err(why),
             },
-            Act::Write => {
-                let done = tree.write(&by, &path, contents, &drew_on).await;
-                done.map(|()| written("written"))
-            }
-            Act::Append => {
-                let done = tree.append(&by, &path, contents, &drew_on).await;
-                done.map(|()| written("appended"))
-            }
             Act::List => tree.list(&by, &path).await.map(|files| {
                 let size: usize = files.iter().map(|name| name.len() + 3).sum();
                 if size as u64 > most {
@@ -235,46 +388,82 @@ impl Opus {
                 let files = files.iter().map(|name| name.as_str().into());
                 member("files", Value::List(files.collect()))
             }),
-            Act::Delete => {
-                let done = tree.delete(&by, &path).await;
-                done.map(|was| member("deleted", Value::Bool(was)))
-            }
-            Act::Exists => {
-                let done = tree.exists(&by, &path).await;
-                done.map(|is| member("exists", Value::Bool(is)))
+            _ => {
+                let is = tree.exists(&by, &path).await;
+                is.map(|is| member("exists", Value::Bool(is)))
             }
         };
-        let why = match done {
-            Ok(answer) => return answer,
-            Err(why) => why,
-        };
-        if why.class == Class::Uncertain {
-            // It stays with the run, however it ends: an append that is made
-            // again would be there twice.
-            let post = of.post(Callback::Storage);
-            self.came(&of, post, Known::Unknown).await;
-            return Answer::Unsure;
+        match told {
+            Ok(answer) => answer,
+            Err(why) => self.stopped(of, stored.ask_no, Stopped::Undone(why)).await,
         }
-        // Refused because the attempt is over, it is told so by its rows.
+    }
+
+    /// What its guest is told of an act that came to nothing, or nothing where
+    /// nobody can say whether it did. That stays with the run, however it
+    /// ends: an append that is made again would be there twice.
+    async fn stopped(&self, of: Of, ask_no: u64, stopped: Stopped) -> Answer {
+        match stopped {
+            Stopped::Failed(why) | Stopped::Undone(why) if why.class == Class::Uncertain => {
+                let post = of.post(Callback::Storage);
+                self.came(&of, post, Known::Unknown).await;
+                Answer::Unsure
+            }
+            Stopped::Undone(why) => self.undone(of, &why).await,
+            stopped => stopped.answer(ask_no),
+        }
+    }
+
+    /// The same where nothing was to be done yet, so that none of it was is in
+    /// no doubt.
+    async fn not_brought(&self, of: Of, why: &Refusal) -> Answer {
+        if why.class == Class::Uncertain {
+            return Answer::refused("unavailable");
+        }
+        self.undone(of, why).await
+    }
+
+    /// What its guest is told of an act that was not done, for `why`.
+    /// Refused because the attempt is over, it is told so by its rows.
+    async fn undone(&self, of: Of, why: &Refusal) -> Answer {
         let still = self.step(move |tx| Ok(of.live(tx, false).map(drop)?));
         match still.await {
-            Ok(()) => refused(&why),
+            Ok(()) => refused(why),
             Err(answer) => answer,
         }
     }
 
-    /// Whether the run may do what it asks, as its manifest says and as its
-    /// person answers. Its number is used up by it.
-    fn reached(tx: &WriteTx<'_>, of: &Of, stored: &Stored, looked: &Looked) -> Guard<Allowed> {
+    /// The path the run asks to write to, where it is still to be decided
+    /// whether it may. A number that needs no decision is answered as it
+    /// stands, whether or not there is room by now.
+    fn undecided(
+        tx: &WriteTx<'_>,
+        of: &Of,
+        stored: &Stored,
+        tree: &dyn Tree,
+    ) -> Step<Option<String>> {
         let live = of.live(tx, false)?;
-        let runnable = live.runnable(of)?;
-        let refused = |message: &str| {
-            denied(&live, "storage_denied")?;
+        let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored, tree)?;
+        let line = rows::line(&live.rows, of.run, stored.ask_no)?;
+        let stands = standing(line.as_ref(), guarded.digest);
+        Ok((stands == Standing::Decide).then_some(path))
+    }
+
+    /// The path that is reached, and what its person is asked about it, if
+    /// the manifest has the run ask at all.
+    fn question<S>(
+        live: &Live<'_, '_>,
+        runnable: &Runnable,
+        stored: &Stored,
+        tree: &dyn Tree,
+    ) -> Result<(String, Guarded), Halt<S>> {
+        let undeclared = |message: &str| {
+            denied(live, "storage_denied")?;
             answered(Answer::guest("storage_denied", message))
         };
         let act = stored.act;
         if !may(&runnable.storage, act) {
-            return refused(&format!(
+            return undeclared(&format!(
                 "The manifest does not name {} of files.",
                 act.name()
             ));
@@ -282,15 +471,14 @@ impl Opus {
         let path = path_of(act, &stored.path);
         let declared = path.and_then(|path| Some((covering(&runnable.storage, &path)?, path)));
         let Some((declared, path)) = declared else {
-            return refused("The path is outside what the manifest names.");
+            return undeclared("The path is outside what the manifest names.");
         };
-        let limits = &runnable.limits;
+        let most = runnable.limits.max_request_size;
         let contents = stored.contents.as_deref().unwrap_or_default();
-        if contents.len() as u64 > limits.max_request_size {
+        if contents.len() as u64 > most {
             let message = format!(
-                "The contents have {} bytes, and no more than {} are taken.",
+                "The contents have {} bytes, and no more than {most} are taken.",
                 contents.len(),
-                limits.max_request_size
             );
             return answered(Answer::guest("request_too_large", &message));
         }
@@ -303,6 +491,14 @@ impl Opus {
                 .as_deref()
                 .map_or(String::new(), |it| Digest::of(it).to_string())
         );
+        let stands = match act {
+            Act::Write | Act::Delete => match tree.stands(&live.rows, &path) {
+                // No file can be there, and nobody is asked about one.
+                Err(why) if why.class == Class::InvalidArgument => return answered(refused(&why)),
+                stands => Some(stands?),
+            },
+            _ => None,
+        };
         let guarded = Guarded {
             ask_no: stored.ask_no,
             digest: Digest::of(digest.as_bytes()),
@@ -313,14 +509,9 @@ impl Opus {
             },
             facts: Vec::new(),
             written: vec![stored.path.clone()],
+            stands,
         };
-        // Its permission carries nothing, and is used here.
-        drop(once(tx, of, &live, &runnable, looked, guarded)?);
-        Ok(Allowed {
-            most: limits.max_response_size.min(carried(&path)),
-            path,
-            drew_on: live.run.read_scopes.clone(),
-        })
+        Ok((path, guarded))
     }
 
     /// Answers a file's contents, once the run is written down as having

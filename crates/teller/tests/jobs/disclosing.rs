@@ -10,8 +10,8 @@ use prima::locus::host_api::{CallFields, Half};
 use prima::locus::worker::Attempt;
 use prima::mac::{Field, Key};
 use prima::teller::{
-    Answer, Control, CredentialKind, Disclosing, End, Flow, Frame, Held, Job, MAX_FRAME_BYTES,
-    Recipient, RecipientKey, SessionOwner, TellerRefusal, Variable,
+    Answer, Control, CredentialKind, Disclosing, End, Flow, Frame, Held, Job, MAX_DATA_BYTES,
+    MAX_IN_FLIGHT_BYTES, Recipient, RecipientKey, SessionOwner, TellerRefusal, Variable,
 };
 use prima::{Secret, seal};
 
@@ -316,7 +316,7 @@ fn a_long_text_is_masked_within_its_credit() {
         let mut text = b"k3y ".repeat(600_000);
         let mut masked: Vec<u8> = Vec::new();
         while !client.exchange.done() {
-            let next = text.len().min(MAX_FRAME_BYTES);
+            let next = text.len().min(MAX_DATA_BYTES);
             if next > 0 && client.exchange.room(End::Home) >= next {
                 let rest = text.split_off(next);
                 client
@@ -338,6 +338,64 @@ fn a_long_text_is_masked_within_its_credit() {
     });
 }
 
+/// The most masks and sockets there may be at once.
+const SESSIONS: usize = 256;
+
+/// Says as much to be masked as there is credit for.
+async fn fill(client: &mut Client) -> usize {
+    let mut said = 0;
+    while client.exchange.room(End::Home) >= MAX_DATA_BYTES {
+        client.say(Frame::Data(vec![b'x'; MAX_DATA_BYTES])).await;
+        said += MAX_DATA_BYTES;
+    }
+    said
+}
+
+/// Whoever reads nothing of what is masked is held up by their own credit, and
+/// nobody else is: however many there are, what the others say is masked as it
+/// comes. Once they read on nothing of theirs is lost.
+#[test]
+fn a_mask_nobody_reads_from_holds_up_no_other() {
+    run(async {
+        let rig = Rig::new(None, &Authority::new());
+        let held = rig.hold(&bundle(), BUNDLE).await;
+        let mut unread = Vec::new();
+        for _ in 0..SESSIONS - 3 {
+            let mut client = mask(&rig, &held).await;
+            let mut said = fill(&mut client).await;
+            assert_eq!(said, MAX_IN_FLIGHT_BYTES);
+            // What it took of that it gives back credit for, and what is said
+            // for that is not taken: neither end moves any more.
+            while client.exchange.room(End::Home) < MAX_DATA_BYTES {
+                client.hear().await.unwrap();
+            }
+            said += fill(&mut client).await;
+            unread.push((client, said));
+        }
+        for _ in 0..3 {
+            let mut read = mask(&rig, &held).await;
+            for _ in 0..4 * MAX_IN_FLIGHT_BYTES / 1024 {
+                read.say(Frame::Data(vec![b'y'; 1024])).await;
+                let came = loop {
+                    if let Some(Frame::Data(came)) = read.hear().await {
+                        break came;
+                    }
+                };
+                assert_eq!(came, [b'y'; 1024]);
+                if let Some(ack) = read.owed.take(came.len()) {
+                    read.say(ack).await;
+                }
+            }
+        }
+        for (mut client, said) in unread {
+            client.say(Flow::End).await;
+            client.hear_rest().await;
+            let masked = client.heard.iter().filter(|it| **it == b'x').count();
+            assert_eq!(masked, said);
+        }
+    });
+}
+
 /// A session stays for as long as its program does, and there is room for
 /// the jobs that end beside as many as there may be.
 #[test]
@@ -346,7 +404,7 @@ fn as_many_masks_as_may_be_open_leave_room_for_every_other_job() {
         let rig = Rig::new(None, &Authority::new());
         let held = rig.hold(&bundle(), BUNDLE).await;
         let mut open = Vec::new();
-        for _ in 0..32 {
+        for _ in 0..SESSIONS {
             open.push(mask(&rig, &held).await);
         }
         let one_more = || Job::Mask {
@@ -372,7 +430,7 @@ fn a_mask_ends_with_the_opening_that_asked_for_it() {
         let rig = Rig::new(None, &Authority::new());
         let held = rig.hold(&bundle(), BUNDLE).await;
         let mut open = Vec::new();
-        for _ in 0..32 {
+        for _ in 0..SESSIONS {
             open.push(mask(&rig, &held).await);
         }
         rig.open(1).await;

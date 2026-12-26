@@ -118,6 +118,16 @@ impl FilePath {
             text: format!("{}/", self.text),
         }
     }
+
+    /// What a yes for good to something done to it is for: the folder it is
+    /// in, with everything there. One directly in `data/` is by itself, so
+    /// that no one yes is for all there is.
+    pub(crate) fn allowed_with(&self) -> &str {
+        match self.folder() {
+            ROOT => &self.text,
+            folder => folder,
+        }
+    }
 }
 
 impl FolderPath {
@@ -170,6 +180,41 @@ impl Path {
             FolderPath::parse(text).map(Self::Folder)
         } else {
             FilePath::parse(text).map(Self::File)
+        }
+    }
+
+    /// What a yes for good to something done to it is for: of a folder,
+    /// itself.
+    pub(crate) fn allowed_with(&self) -> &str {
+        match self {
+            Self::File(path) => path.allowed_with(),
+            Self::Folder(folder) => folder.as_str(),
+        }
+    }
+}
+
+/// From where a file or a folder is to where it is to be: another place of
+/// its own kind.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Way {
+    File(FilePath, FilePath),
+    Folder(FolderPath, FolderPath),
+}
+
+impl Way {
+    pub(crate) fn parse(path: &str, to: &str) -> Option<Self> {
+        match (Path::parse(path)?, Path::parse(to)?) {
+            (Path::File(path), Path::File(to)) => Some(Self::File(path, to)),
+            (Path::Folder(folder), Path::Folder(to)) => Some(Self::Folder(folder, to)),
+            (Path::File(_), Path::Folder(_)) | (Path::Folder(_), Path::File(_)) => None,
+        }
+    }
+
+    /// What a yes for good is for at each of its two places.
+    pub(crate) fn allowed_with(&self) -> [&str; 2] {
+        match self {
+            Self::File(path, to) => [path, to].map(FilePath::allowed_with),
+            Self::Folder(folder, to) => [folder, to].map(FolderPath::as_str),
         }
     }
 }
@@ -332,6 +377,18 @@ pub(crate) fn first<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_yes_for_good_is_for_the_folder_a_file_is_in_and_never_for_all_there_is() {
+        for (path, with) in [
+            ("data/notes/today.md", "data/notes/"),
+            ("data/notes/old/a.md", "data/notes/old/"),
+            ("data/today.md", "data/today.md"),
+            ("data/notes/", "data/notes/"),
+        ] {
+            assert_eq!(Path::parse(path).unwrap().allowed_with(), with, "{path}");
+        }
+    }
 
     #[test]
     fn a_path_is_under_data_and_shown_as_it_is_written() {

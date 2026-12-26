@@ -1,0 +1,1404 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a turn does for its person once they said that it may: each of these
+//! operations asks them first, and does and sends nothing until then. The
+//! Gate and the cards decide by a home's own rows, and the teller answers as
+//! a registry would.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use arca::AthanorRead;
+use arca::testkit::Clock;
+use compendium::Shipped;
+use compendium::ops::{
+    BuildCompile, BuildHandlers, EntryActivate, EntryFork, EntryHandlers, EntryInspect,
+    EntryPublish, EntryPull, EntryRemove, RegistryHandlers, RegistrySet, SourceHandlers,
+    SourceWrite,
+};
+use compendium::testkit::FakeBuilds;
+use prima::dest::{Destination, HostPattern, Method, Scheme};
+use prima::op::TurnApproval;
+use prima::teller::{CredentialKind, Job};
+use prima::{CardId, Catalog, EntryId, GateRejection, Generation, Refusal, Seq, TurnId};
+use sanctum::ops::{
+    SystemAnswers, SystemCards, SystemForget, SystemHandlers, SystemSettle, system,
+};
+use sanctum::testing::{
+    self, FakeCustody, Parts, answers_kept, athanor_of, card_state, person, store,
+};
+use sanctum::{
+    Caller, Execution, ExecutionFences, RawCall, RawSubject, TurnClaim, VaultEntry, unrepeatable,
+};
+use serde_json::value::to_raw_value;
+use serde_json::{Value, json};
+
+use crate::registry::{AT, OF, credential, head, published, takes};
+use crate::seed::{EMPTY_WIT, component, release, tincture};
+use crate::support::{Home, entry, me};
+
+/// The step of a turn that a test holds open, and the builds Compendium runs.
+struct Fences(testing::Fences);
+
+impl ExecutionFences for Fences {
+    fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
+        match execution {
+            Execution::Run { .. } => compendium::ports::Fences.holds(rows, execution),
+            Execution::Turn { .. } => self.0.holds(rows, execution),
+        }
+    }
+}
+
+/// Another registry its person has a credential for, and that credential.
+const ELSEWHERE: &str = "https://203.0.113.8";
+
+fn another() -> EntryId {
+    EntryId::mint(1, [8; 10])
+}
+
+/// Every entry a test touches.
+const ENTRIES: [&str; 12] = [
+    "r:local.kept",
+    "r:local.other",
+    "r:local.made",
+    "r:local.more",
+    "r:local.mine",
+    "r:local.yours",
+    "r:alice.sky",
+    "r:alice.sea",
+    "r:alice.weather",
+    "t:local.page",
+    "t:local.mine",
+    "t:local.yours",
+];
+
+fn manifest(name: &str, version: &str) -> String {
+    format!(r#"{{"name":"{name}","publisher":"local","version":"{version}"}}"#)
+}
+
+/// A builder that makes both sources, at the first of their versions and at
+/// the next.
+fn builds() -> FakeBuilds {
+    let mut builds = FakeBuilds::default();
+    for name in ["made", "more"] {
+        for version in ["1.0.0", "1.1.0"] {
+            let source = manifest(name, version).into_bytes();
+            let sources = FakeBuilds::sources(&[("cyfr-manifest.json".to_owned(), source)]);
+            let outputs = vec![
+                (
+                    "reagent.wasm".to_owned(),
+                    component(&format!("{name} {version}")),
+                ),
+                ("Cargo.lock".to_owned(), b"lock".to_vec()),
+                ("wit/world.wit".to_owned(), EMPTY_WIT.as_bytes().to_vec()),
+            ];
+            builds = builds.builds(sources, Ok(outputs));
+        }
+    }
+    builds
+}
+
+/// A person at home, and their Aqua at work in one step of a turn.
+struct Turned {
+    home: Home,
+    clock: Clock,
+    me: Caller,
+    turn: Caller,
+    custody: FakeCustody,
+}
+
+impl Turned {
+    /// Two reagents and a tincture at several versions, two sources, two
+    /// forks, and a credential for each of two registries.
+    async fn new() -> Self {
+        let (custody, open) = (FakeCustody::default(), testing::Fences::default());
+        let clock = arca::testkit::clock();
+        let parts = Parts {
+            clock: clock.clone(),
+            custody: custody.unkept(),
+            fences: Arc::new(Fences(open.clone())),
+            ..Home::parts()
+        };
+        let home = Home::live(Arc::new(builds()), parts);
+        let caller = person(me());
+        testing::known(&home.sanctum, &[&caller]).await;
+        let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+        open.open(me(), Execution::Turn { turn, fence });
+        let turned = Self {
+            me: caller,
+            turn: Caller::Turn(TurnClaim::new(turn, fence, me(), None)),
+            custody,
+            clock,
+            home,
+        };
+        for name in ["kept", "other"] {
+            for version in ["1.0.0", "1.1.0", "1.2.0"] {
+                turned.ships("asked", name, version).await;
+            }
+        }
+        for version in ["1.0.0", "1.1.0"] {
+            let named = entry(&format!("t:local.page:{version}"));
+            let shipped = Shipped::read(&tincture("page", version), &named).unwrap();
+            let filled = turned.home.fill(athanor_of(me()), &[shipped]).await;
+            filled.unwrap();
+        }
+        for name in ["made", "more"] {
+            turned.writes_manifest(name, 0, "1.0.0").await;
+        }
+        for into in ["r:alice.sky", "r:alice.sea"] {
+            let forks = json!({ "entry": "r:local.kept:1.0.0", "into": into });
+            turned.does("entry.fork", forks).await;
+        }
+        for (id, name, host, port) in [
+            (credential(), "My registry", "203.0.113.7", 5_000),
+            (another(), "The other one", "203.0.113.8", 443),
+        ] {
+            let kept = VaultEntry {
+                entry: id,
+                revision: 1,
+                name: name.to_owned(),
+                destination: Destination {
+                    hosts: vec![HostPattern::parse(host).unwrap()],
+                    scheme: Scheme::Https,
+                    port,
+                    methods: vec![Method::Get],
+                    paths: Vec::new(),
+                },
+                disclosable: false,
+                live: true,
+                entered: 1,
+                expires_at: None,
+            };
+            store(&turned.home.sanctum, me(), CredentialKind::Registry, kept).await;
+        }
+        turned.uses(credential()).await;
+        turned
+    }
+
+    /// Release `of` ships `r:local.{name}` at `version`.
+    async fn ships(&self, of: &str, name: &str, version: &str) {
+        let root = release(of, name, version, r#","defaults":{"days":3}"#);
+        let named = entry(&format!("r:local.{name}:{version}"));
+        let shipped = Shipped::read(&root, &named).unwrap();
+        self.home.fill(athanor_of(me()), &[shipped]).await.unwrap();
+    }
+
+    /// Its person has the source of `r:local.{name}` make `version`.
+    async fn writes_manifest(&self, name: &str, at: u64, version: &str) {
+        let writes = json!({
+            "entry": format!("r:local.{name}"),
+            "at": at,
+            "path": "cyfr-manifest.json",
+            "content": { "text": manifest(name, version) },
+        });
+        self.does("source.write", writes).await;
+    }
+
+    /// Its person uses both registries, the first with `credential`.
+    async fn uses(&self, credential: EntryId) {
+        let registries = json!([
+            { "address": AT, "credential": credential },
+            { "address": ELSEWHERE, "credential": another() },
+        ]);
+        self.does("registry.set", json!({ "registries": registries }))
+            .await;
+    }
+
+    /// The call of `named` that `who` makes, under a key of its own.
+    async fn calls(&self, who: &Caller, named: &str, args: Value) -> Result<Value, Refusal> {
+        static KEYS: AtomicU64 = AtomicU64::new(0);
+        let key = format!("call-{}", KEYS.fetch_add(1, Ordering::Relaxed));
+        self.calls_under(who, named, args, key).await
+    }
+
+    async fn calls_under(
+        &self,
+        who: &Caller,
+        named: &str,
+        args: Value,
+        key: String,
+    ) -> Result<Value, Refusal> {
+        let raw = RawCall {
+            idem: Some(key),
+            ..RawCall::new(to_raw_value(&args).unwrap().into())
+        };
+        let gate = self.home.sanctum.gate();
+        let (first, again) = (self.home.compendium.clone(), self.home.compendium.clone());
+        macro_rules! answer {
+            ($of:ty, $handlers:ident :: $does:ident) => {
+                gate.answer::<$of>(
+                    who,
+                    raw,
+                    |call| Box::pin(async move { $handlers::$does(&*first, call).await }),
+                    unrepeatable,
+                )
+                .await
+            };
+        }
+        let answered = match named {
+            "build.compile" => {
+                let repeats = |call| -> prima::task::BoxFuture<'static, _> {
+                    Box::pin(async move { BuildHandlers::compile_repeat(&*again, call).await })
+                };
+                let does = |call| -> prima::task::BoxFuture<'static, _> {
+                    Box::pin(async move { BuildHandlers::compile(&*first, call).await })
+                };
+                gate.answer::<BuildCompile>(who, raw, does, repeats).await
+            }
+            "entry.activate" => answer!(EntryActivate, EntryHandlers::activate),
+            "entry.fork" => answer!(EntryFork, EntryHandlers::fork),
+            "entry.inspect" => answer!(EntryInspect, EntryHandlers::inspect),
+            "entry.publish" => answer!(EntryPublish, EntryHandlers::publish),
+            "entry.pull" => answer!(EntryPull, EntryHandlers::pull),
+            "entry.remove" => answer!(EntryRemove, EntryHandlers::remove),
+            "registry.set" => answer!(RegistrySet, RegistryHandlers::set),
+            "source.write" => answer!(SourceWrite, SourceHandlers::write),
+            _ => panic!("{named} is called by no test"),
+        };
+        let answered = answered.map_err(|why: GateRejection| why.refusal().clone())?;
+        Ok(serde_json::from_str(answered.get()).unwrap())
+    }
+
+    /// Its person does it themselves, whom nobody asks.
+    async fn does(&self, named: &str, args: Value) -> Value {
+        let done = self.calls(&self.me, named, args).await;
+        let done = done.unwrap_or_else(|why| panic!("{named}: {why}"));
+        assert!(done.get("asked").is_none(), "{named} asks its own person");
+        done
+    }
+
+    /// Their turn does it, and nobody is asked any more.
+    async fn goes(&self, named: &str, args: &Value) -> Value {
+        let done = self.calls(&self.turn, named, args.clone()).await;
+        let done = done.unwrap_or_else(|why| panic!("{named} {args}: {why}"));
+        assert!(done.get("asked").is_none(), "{named} {args} is asked about");
+        done
+    }
+
+    /// The card a turn's call is answered with. Nothing was done: nothing is
+    /// changed, nothing is stored for it, and nothing was sent.
+    async fn asked(&self, named: &str, args: &Value) -> CardId {
+        self.home.sanctum.store().collect().await.unwrap();
+        let (before, sent) = (self.stands().await, self.custody.asked().len());
+        let answer = self.calls(&self.turn, named, args.clone()).await;
+        let answer = answer.unwrap_or_else(|why| panic!("{named} {args}: {why}"));
+        let card = answer["asked"]["card"].as_str();
+        let card = card.unwrap_or_else(|| panic!("{named} {args}: {answer}"));
+        assert_eq!(self.stands().await, before, "{named} changed something");
+        assert_eq!(self.custody.asked().len(), sent, "{named} was sent");
+        let left = self.home.sanctum.store().collect().await.unwrap();
+        assert_eq!(left, 0, "{named} put something there");
+        assert!(self.home.tasks.settle().await.is_empty(), "{named} began");
+        CardId::parse(card).unwrap()
+    }
+
+    /// Why a turn's call is refused.
+    async fn refused(&self, named: &str, args: &Value) -> String {
+        let answer = self.calls(&self.turn, named, args.clone()).await;
+        match answer {
+            Ok(answer) => panic!("{named} {args}: {answer}"),
+            Err(why) => why.reason.as_str().to_owned(),
+        }
+    }
+
+    /// Everything its person reads of every entry a test touches.
+    async fn stands(&self) -> BTreeMap<&'static str, Result<Value, String>> {
+        let mut all = BTreeMap::new();
+        for named in ENTRIES {
+            let read = self.calls(&self.me, "entry.inspect", json!({ "entry": named }));
+            let read = read.await.map_err(|why| why.reason.as_str().to_owned());
+            all.insert(named, read);
+        }
+        all
+    }
+
+    /// What `named` is like for its person: the version that runs, how many
+    /// there are, and the revision of its source.
+    async fn holds(&self, named: &'static str) -> (Option<String>, usize, Option<u64>) {
+        let all = self.stands().await;
+        let Ok(read) = &all[named] else {
+            return (None, 0, None);
+        };
+        let entry = &read["entry"];
+        (
+            entry["active"].as_str().map(str::to_owned),
+            entry["versions"].as_array().unwrap().len(),
+            entry["source"]["revision"].as_u64(),
+        )
+    }
+
+    /// Its person says so on `card`, or why they cannot.
+    async fn says(&self, card: CardId, verdict: &str) -> Result<(), String> {
+        let args = json!({ "card": card, "revision": 0, "verdict": verdict });
+        let sanctum = self.home.sanctum.clone();
+        let raw = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.home.sanctum.gate();
+        let settles = gate.answer::<SystemSettle>(
+            &self.me,
+            raw,
+            move |call| Box::pin(async move { SystemHandlers::settle(&*sanctum, call).await }),
+            unrepeatable,
+        );
+        let said = settles.await.map(drop);
+        said.map_err(|why| why.refusal().reason.as_str().to_owned())
+    }
+
+    async fn state(&self, card: CardId) -> &'static str {
+        card_state(&self.home.sanctum, card).await
+    }
+
+    /// The first card its person is shown, of all there ever was.
+    async fn first_card(&self) -> system::Card {
+        let sanctum = &self.home.sanctum;
+        let subject = RawSubject(to_raw_value(&json!({})).unwrap().into());
+        let grant = sanctum.gate().open::<SystemCards>(&self.me, subject);
+        let cards = SystemHandlers::cards(&**sanctum, grant.await.unwrap(), None::<Seq>);
+        cards.await.unwrap().next().await.unwrap().data
+    }
+
+    /// What they are shown on the card that is the only one: its title, its
+    /// sentence, and each fact as it is labelled, with a `?` where somebody
+    /// else wrote it.
+    async fn shown(&self, card: CardId) -> (String, Option<String>, Vec<(String, String)>) {
+        let shown = self.first_card().await;
+        assert_eq!(shown.card, card);
+        let facts = shown.facts.into_iter().map(|fact| {
+            let mark = if fact.untrusted { "?" } else { "" };
+            (format!("{}{mark}", fact.label), fact.value)
+        });
+        (shown.title, shown.sentence, facts.collect())
+    }
+
+    /// Takes back every answer of theirs that stands.
+    async fn forgets(&self) {
+        let sanctum = self.home.sanctum.clone();
+        let raw = RawCall::new(to_raw_value(&json!({})).unwrap().into());
+        let gate = self.home.sanctum.gate();
+        let of = sanctum.clone();
+        let stands = gate.answer::<SystemAnswers>(
+            &self.me,
+            raw,
+            move |call| Box::pin(async move { SystemHandlers::answers(&*of, call).await }),
+            unrepeatable,
+        );
+        let stands: Value = serde_json::from_str(stands.await.unwrap().get()).unwrap();
+        for answer in stands["answers"]["answers"].as_array().unwrap() {
+            let args = json!({ "answer": answer["answer"] });
+            let raw = RawCall::new(to_raw_value(&args).unwrap().into());
+            let of = sanctum.clone();
+            let forgets = gate.answer::<SystemForget>(
+                &self.me,
+                raw,
+                move |call| Box::pin(async move { SystemHandlers::forget(&*of, call).await }),
+                unrepeatable,
+            );
+            forgets.await.unwrap();
+        }
+    }
+
+    /// What was sent since `from`, each by its method and its path below the
+    /// registry. Every one carries the credential its person keeps for the
+    /// registry it goes to, as their rows have it.
+    fn sent(&self, from: usize) -> Vec<String> {
+        let sent = self.custody.asked().into_iter().skip(from);
+        sent.map(|(job, _)| {
+            let Job::Send {
+                head,
+                binding,
+                envelope,
+                ..
+            } = job
+            else {
+                panic!("a request")
+            };
+            assert_eq!((binding.entry, binding.revision), (credential(), 1));
+            assert_eq!(binding.athanor, athanor_of(me()));
+            assert_eq!(envelope.0, "test");
+            let below = head.url.strip_prefix(AT).unwrap();
+            format!("{:?} {below}", head.method)
+        })
+        .collect()
+    }
+
+    /// What the first asking shows its person of a release, which is what is
+    /// to be published then.
+    async fn publishes(&self, named: &str) -> Value {
+        let shown = self.goes("entry.publish", &json!({ "entry": named })).await;
+        let digest = &shown["unpublished"]["digest"];
+        json!({ "entry": named, "public": true, "digest": digest })
+    }
+}
+
+/// What its person does, one after the other.
+type Steps = Vec<(&'static str, Value)>;
+
+/// One of the operations that are done at home, called of one entry.
+struct Done {
+    named: &'static str,
+    call: Value,
+    /// What its person does to have the entry as it was before.
+    undone: Steps,
+    /// What they do before `version` is called.
+    next: Steps,
+    /// The same of another version of the entry, or of another file of it.
+    version: Value,
+    /// The same of another entry.
+    other: Value,
+}
+
+fn at_home() -> Vec<Done> {
+    let removes = |named: &str| ("entry.remove", json!({ "entry": named }));
+    let file = |named: &str, at: u64, path: &str| json!({ "entry": named, "at": at, "path": path, "content": { "text": "one" } });
+    let source = |at: u64, version: &str| {
+        let content = json!({ "text": manifest("made", version) });
+        let path = "cyfr-manifest.json";
+        let writes = json!({ "entry": "r:local.made", "at": at, "path": path, "content": content });
+        ("source.write", writes)
+    };
+    vec![
+        Done {
+            named: "build.compile",
+            call: json!({ "entry": "r:local.made" }),
+            undone: vec![removes("r:local.made"), source(0, "1.0.0")],
+            next: vec![source(1, "1.1.0")],
+            version: json!({ "entry": "r:local.made" }),
+            other: json!({ "entry": "r:local.more" }),
+        },
+        Done {
+            named: "entry.activate",
+            call: json!({ "entry": "r:local.kept:1.1.0" }),
+            undone: vec![("entry.activate", json!({ "entry": "r:local.kept:1.0.0" }))],
+            next: Vec::new(),
+            version: json!({ "entry": "r:local.kept:1.2.0" }),
+            other: json!({ "entry": "r:local.other:1.1.0" }),
+        },
+        Done {
+            named: "entry.fork",
+            // Of a tincture, whose source is another than any there is.
+            call: json!({ "entry": "t:local.page:1.0.0", "into": "t:local.mine" }),
+            undone: vec![removes("t:local.mine")],
+            next: Vec::new(),
+            version: json!({ "entry": "t:local.page:1.1.0", "into": "t:local.mine" }),
+            other: json!({ "entry": "t:local.page:1.0.0", "into": "t:local.yours" }),
+        },
+        Done {
+            named: "source.write",
+            call: file("r:local.mine", 0, "a.txt"),
+            undone: vec![removes("r:local.mine")],
+            next: Vec::new(),
+            version: file("r:local.mine", 1, "b.txt"),
+            other: file("r:local.yours", 0, "a.txt"),
+        },
+    ]
+}
+
+/// What is gone for good, asked of an entry and of another.
+fn removal() -> Done {
+    Done {
+        named: "entry.remove",
+        call: json!({ "entry": "r:local.mine" }),
+        undone: vec![(
+            "entry.fork",
+            json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.mine" }),
+        )],
+        next: Vec::new(),
+        version: Value::Null,
+        other: json!({ "entry": "r:local.other" }),
+    }
+}
+
+impl Turned {
+    async fn steps(&self, steps: &Steps) {
+        for (named, args) in steps {
+            self.does(named, args.clone()).await;
+        }
+    }
+
+    /// The turn does it, and what it began ends.
+    async fn is_done(&self, named: &str, args: &Value) {
+        let before = self.stands().await;
+        self.goes(named, args).await;
+        self.home.tasks.settle().await;
+        assert_ne!(self.stands().await, before, "{named} {args} did nothing");
+    }
+}
+
+#[tokio::test]
+async fn what_was_allowed_once_is_done_once_and_what_was_denied_is_not() {
+    let mut all = at_home();
+    all.push(removal());
+    for Done {
+        named,
+        call,
+        undone,
+        other,
+        ..
+    } in all
+    {
+        let home = Turned::new().await;
+        if named == "entry.remove" {
+            home.steps(&undone).await;
+        }
+        let card = home.asked(named, &call).await;
+        // Asked for again, it is the same question.
+        assert_eq!(home.asked(named, &call).await, card, "{named}");
+        let before = home.stands().await;
+        home.says(card, "allow_once").await.unwrap();
+        assert_eq!(home.stands().await, before, "a yes does nothing itself");
+        // It was a yes to this, and to nothing else.
+        let of_another = home.asked(named, &other).await;
+        assert_ne!(of_another, card);
+        home.is_done(named, &call).await;
+        assert_eq!(home.state(card).await, "spent", "{named}");
+
+        home.steps(&undone).await;
+        let again = home.asked(named, &call).await;
+        assert_ne!(again, card, "{named}");
+        home.says(again, "deny").await.unwrap();
+        let before = home.stands().await;
+        for _ in 0..2 {
+            assert_eq!(home.refused(named, &call).await, "line_denied");
+        }
+        assert_eq!(home.stands().await, before, "{named}");
+        assert_eq!(answers_kept(&home.home.sanctum, me()).await, 0);
+    }
+}
+
+/// It is so for as long as the entry is there, which is made once: a fork that
+/// was allowed is of whatever is forked into that name.
+#[tokio::test]
+async fn what_was_allowed_for_good_is_so_of_every_version_of_that_entry_alone() {
+    for Done {
+        named,
+        call,
+        next,
+        version,
+        other,
+        ..
+    } in at_home()
+    {
+        let home = Turned::new().await;
+        let card = home.asked(named, &call).await;
+        home.says(card, "allow_always").await.unwrap();
+        // Taken back, it is asked again.
+        home.forgets().await;
+        let again = home.asked(named, &call).await;
+        assert_ne!(again, card, "{named}");
+        home.says(again, "allow_always").await.unwrap();
+        if named != "entry.fork" {
+            home.is_done(named, &call).await;
+            home.steps(&next).await;
+        }
+        home.is_done(named, &version).await;
+        home.asked(named, &other).await;
+    }
+}
+
+/// What was allowed for good is of the entry there was. Once that is removed,
+/// also one that is a source alone, whatever is made by its name is another,
+/// and is asked about before anything is done to it or by it. What waits to be
+/// answered about it is withdrawn.
+#[tokio::test]
+async fn nothing_that_was_allowed_of_an_entry_outlives_it() {
+    let home = Turned::new().await;
+    let writes = |entry: &str| json!({ "entry": entry, "at": 1, "path": "a.txt", "content": { "text": "one" } });
+    let forks = json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.mine" });
+    let activates = |entry: &str| json!({ "entry": entry });
+    let allowed = [
+        ("entry.activate", activates("r:local.kept:1.1.0")),
+        ("source.write", writes("r:local.made")),
+        ("build.compile", json!({ "entry": "r:local.made" })),
+        ("entry.fork", forks.clone()),
+    ];
+    let others = ("source.write", writes("r:local.more"));
+    for (named, args) in allowed.iter().chain([&others]) {
+        let card = home.asked(named, args).await;
+        home.says(card, "allow_always").await.unwrap();
+    }
+    home.goes("entry.fork", &forks).await;
+    let waits = home
+        .asked("entry.activate", &activates("r:local.other:1.1.0"))
+        .await;
+
+    for entry in [
+        "r:local.made",
+        "r:local.mine",
+        "r:local.kept",
+        "r:local.other",
+    ] {
+        home.does("entry.remove", json!({ "entry": entry })).await;
+    }
+    assert_eq!(home.state(waits).await, "withdrawn");
+    let late = home.says(waits, "allow_always").await;
+    assert_eq!(late, Err("card_settled".to_owned()));
+    for version in ["1.0.0", "1.1.0"] {
+        home.ships("anew", "kept", version).await;
+    }
+    home.writes_manifest("made", 0, "1.0.0").await;
+    for (named, args) in &allowed {
+        home.asked(named, args).await;
+    }
+    // What was allowed of another entry is allowed still.
+    home.goes(others.0, &others.1).await;
+}
+
+/// So was what they allowed once and nobody did yet. What is made by the name
+/// of the one that was removed is asked about, though it is the same to the
+/// byte, and what they allowed of another entry is still theirs to have done.
+/// So it is where the time to use it was up by then, and is not any more once
+/// a clock that was fast is set back.
+#[tokio::test]
+async fn a_yes_nobody_used_yet_ends_with_the_entry_it_was_of() {
+    for is_late in [false, true] {
+        a_yes_ends_with_its_entry(is_late).await;
+    }
+}
+
+async fn a_yes_ends_with_its_entry(is_late: bool) {
+    const USED_WITHIN_MS: u64 = 120_000;
+    let home = Turned::new().await;
+    let removes = |entry: &str| ("entry.remove", json!({ "entry": entry }));
+    let writes = |entry: &str| {
+        let content = json!({ "text": "one" });
+        let args = json!({ "entry": entry, "at": 1, "path": "a.txt", "content": content });
+        ("source.write", args)
+    };
+    let of_it = [removes("r:local.made"), writes("r:local.made")];
+    let of_another = writes("r:local.more");
+    let mut cards = Vec::new();
+    for (named, args) in of_it.iter().chain([&of_another]) {
+        let card = home.asked(named, args).await;
+        home.says(card, "allow_once").await.unwrap();
+        cards.push(card);
+    }
+
+    if is_late {
+        home.clock.advance_ms(USED_WITHIN_MS + 1);
+    }
+    let (named, args) = removes("r:local.made");
+    home.does(named, args).await;
+    home.writes_manifest("made", 0, "1.0.0").await;
+    if is_late {
+        home.clock.set_back_ms(2);
+    }
+    let there = home.stands().await;
+    for ((named, args), card) in of_it.iter().zip(&cards) {
+        assert_ne!(home.asked(named, args).await, *card, "{named}, {is_late}");
+        assert_eq!(home.stands().await, there, "{named}, {is_late}");
+    }
+    home.goes(of_another.0, &of_another.1).await;
+}
+
+/// Nobody allows for good what cannot be taken back.
+#[tokio::test]
+async fn what_is_removed_or_made_public_is_asked_about_each_time() {
+    let home = Turned::new().await;
+    home.uses(credential()).await;
+    let publishes = home.publishes("r:alice.sky:1.0.0").await;
+    let removes = json!({ "entry": "r:local.other" });
+    for (named, call) in [("entry.publish", publishes), ("entry.remove", removes)] {
+        let card = home.asked(named, &call).await;
+        let refused = home.says(card, "allow_always").await.unwrap_err();
+        assert_eq!(refused, "asked_each_time", "{named}");
+        assert_eq!(home.state(card).await, "open", "{named}");
+        assert_eq!(answers_kept(&home.home.sanctum, me()).await, 0, "{named}");
+        // It waits for them as it did.
+        assert_eq!(home.asked(named, &call).await, card, "{named}");
+        home.says(card, "allow_once").await.unwrap();
+        if named == "entry.publish" {
+            let custody = takes(home.custody.clone().answers(Ok(head(404, &[]))), 4);
+            assert!(custody.asked().is_empty());
+        }
+        home.goes(named, &call).await;
+        assert_eq!(home.state(card).await, "spent", "{named}");
+    }
+}
+
+/// A yes is to exactly what they were asked about.
+#[tokio::test]
+async fn what_is_asked_of_one_thing_allows_no_other_done_to_the_same_entry() {
+    let file = |more: Value| {
+        let mut args = json!({ "entry": "r:local.made", "at": 1, "path": "cyfr-manifest.json" });
+        let members = args.as_object_mut().unwrap();
+        members.extend(more.as_object().unwrap().clone());
+        args
+    };
+    let text = |text: &str| json!({ "content": { "text": text } });
+    let cases = [
+        (
+            "source.write",
+            file(text("one")),
+            vec![
+                file(text("two")),
+                file(json!({ "remove": true })),
+                file(json!({ "path": "a.txt", "content": { "text": "one" } })),
+            ],
+        ),
+        (
+            "entry.activate",
+            json!({ "entry": "r:local.kept:1.1.0" }),
+            vec![
+                json!({ "entry": "r:local.kept:1.2.0" }),
+                json!({ "entry": "r:local.kept:1.1.0", "changes": { "days": 5 } }),
+            ],
+        ),
+        (
+            "entry.fork",
+            json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.mine" }),
+            vec![
+                json!({ "entry": "r:local.kept:1.1.0", "into": "r:local.mine" }),
+                json!({ "entry": "r:local.other:1.0.0", "into": "r:local.mine" }),
+            ],
+        ),
+        (
+            "build.compile",
+            json!({ "entry": "r:local.made" }),
+            vec![json!({ "entry": "r:local.made", "libraries": ["r:local.kept:1.0.0"] })],
+        ),
+        (
+            "entry.pull",
+            json!({ "entry": "r:alice.weather:1.0.0" }),
+            vec![
+                json!({ "entry": "r:alice.weather:2.0.0" }),
+                json!({ "entry": "r:alice.weather" }),
+                json!({ "entry": "r:alice.weather:1.0.0", "registry": ELSEWHERE }),
+            ],
+        ),
+    ];
+    for (named, call, others) in cases {
+        let home = Turned::new().await;
+        let card = home.asked(named, &call).await;
+        home.says(card, "allow_once").await.unwrap();
+        let mut asked = vec![card];
+        for other in others {
+            let of_it = home.asked(named, &other).await;
+            assert!(!asked.contains(&of_it), "{named} {other}");
+            asked.push(of_it);
+        }
+        assert_eq!(home.state(card).await, "settled", "{named}");
+    }
+}
+
+/// A yes is to what stood as they were asked.
+#[tokio::test]
+async fn what_changed_since_they_were_asked_is_asked_about_anew() {
+    let activates = |named: &str| ("entry.activate", json!({ "entry": named }));
+    let removes = |named: &str| ("entry.remove", json!({ "entry": named }));
+    let writes = |named: &str, at: u64, text: &str| {
+        let content = json!({ "text": text });
+        let args = json!({ "entry": named, "at": at, "path": "a.txt", "content": content });
+        ("source.write", args)
+    };
+    let forks = |from: &str, into: &str| ("entry.fork", json!({ "entry": from, "into": into }));
+    let made = |at: u64, more: &str| {
+        let content = json!({ "text": more });
+        let args =
+            json!({ "entry": "r:local.made", "at": at, "path": "notes", "content": content });
+        ("source.write", args)
+    };
+    let changes = json!({ "entry": "r:local.kept:1.1.0", "changes": { "days": 5 } });
+    let cases: Vec<(Steps, (&str, Value), Steps)> = vec![
+        // Another version runs than did.
+        (
+            Vec::new(),
+            activates("r:local.kept:1.2.0"),
+            vec![activates("r:local.kept:1.1.0")],
+        ),
+        // The same runs, with other defaults than it did.
+        (
+            vec![activates("r:local.kept:1.1.0")],
+            activates("r:local.kept:1.2.0"),
+            vec![("entry.activate", changes)],
+        ),
+        // It has a source, and with it goes more than they were shown.
+        (
+            Vec::new(),
+            removes("r:local.other"),
+            vec![writes("r:local.other", 0, "one")],
+        ),
+        (
+            Vec::new(),
+            removes("r:local.other"),
+            vec![activates("r:local.other:1.1.0")],
+        ),
+        // Another source, at the revision the first one was at.
+        (
+            vec![writes("r:local.mine", 0, "one")],
+            writes("r:local.mine", 1, "two"),
+            vec![removes("r:local.mine"), writes("r:local.mine", 0, "three")],
+        ),
+        // What is forked is the version that runs.
+        (
+            Vec::new(),
+            forks("r:local.kept", "r:local.mine"),
+            vec![activates("r:local.kept:1.1.0")],
+        ),
+        (
+            Vec::new(),
+            ("build.compile", json!({ "entry": "r:local.made" })),
+            vec![made(1, "one")],
+        ),
+    ];
+    for (first, (named, call), changed) in cases {
+        let home = Turned::new().await;
+        home.steps(&first).await;
+        let card = home.asked(named, &call).await;
+        home.says(card, "allow_once").await.unwrap();
+        home.steps(&changed).await;
+        let anew = home.asked(named, &call).await;
+        assert_ne!(anew, card, "{named} {call}");
+        // What they allowed was used by nothing.
+        assert_eq!(home.state(card).await, "settled");
+        home.says(anew, "allow_once").await.unwrap();
+        home.is_done(named, &call).await;
+    }
+
+    // A version it did not have is no part of what they said may go.
+    let home = Turned::new().await;
+    let (named, call) = removes("r:local.other");
+    let card = home.asked(named, &call).await;
+    home.says(card, "allow_once").await.unwrap();
+    home.ships("asked", "other", "1.3.0").await;
+    assert_ne!(home.asked(named, &call).await, card);
+}
+
+/// Nothing that a turn's person is asked about by its declaration is done
+/// for them with nothing said: whatever is declared so has to be here.
+#[tokio::test]
+async fn every_operation_that_asks_a_turns_person_asks_them() {
+    let home = Turned::new().await;
+    let mut calls: BTreeMap<&str, Value> = at_home()
+        .into_iter()
+        .map(|done| (done.named, done.call))
+        .collect();
+    calls.insert("entry.remove", json!({ "entry": "r:local.other" }));
+    calls.insert("entry.pull", json!({ "entry": "r:alice.weather:1.0.0" }));
+    calls.insert("entry.publish", home.publishes("r:alice.sky:1.0.0").await);
+    let catalog = compendium::ops::declare(Catalog::default());
+    let asking = catalog
+        .operations()
+        .filter(|decl| !matches!(decl.turn_approval, None | Some(TurnApproval::None)));
+    let mut asked = Vec::new();
+    for decl in asking {
+        let name = decl.name.to_string();
+        let call = calls.remove(name.as_str());
+        let call = call.unwrap_or_else(|| panic!("{name} is asked about by no test"));
+        asked.push(home.asked(&name, &call).await);
+    }
+    assert!(calls.is_empty(), "{calls:?}");
+    let cards = asked.len();
+    asked.sort_unstable();
+    asked.dedup();
+    assert_eq!((cards, asked.len()), (7, 7), "each on a card of its own");
+}
+
+#[tokio::test]
+async fn what_a_person_does_themselves_raises_no_card() {
+    let (shelf, _) = published().await;
+    let home = Turned::new().await;
+    for done in at_home() {
+        home.does(done.named, done.call).await;
+        home.home.tasks.settle().await;
+    }
+    home.does("entry.remove", json!({ "entry": "t:local.mine" }))
+        .await;
+    let publishes = home.publishes("r:alice.sky:1.0.0").await;
+    drop(takes(home.custody.clone().answers(Ok(head(404, &[]))), 4));
+    home.does("entry.publish", publishes).await;
+    drop(shelf.pull(home.custody.clone(), "1.0.0", &shelf.parts("1.0.0")));
+    home.does("entry.pull", json!({ "entry": "r:alice.weather:1.0.0" }))
+        .await;
+    assert!(!home.sent(0).is_empty());
+    // The first there ever was is of a turn's.
+    let removes = json!({ "entry": "r:local.other" });
+    let card = home.asked("entry.remove", &removes).await;
+    assert_eq!(home.first_card().await.card, card);
+}
+
+/// Nobody is asked about what cannot be done, and none about what would
+/// change nothing, which is answered as it is to its person.
+#[tokio::test]
+async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
+    let home = Turned::new().await;
+    let file = |named: &str, at: u64, path: &str, text: &str| json!({ "entry": named, "at": at, "path": path, "content": { "text": text } });
+    home.does("source.write", file("r:local.mine", 0, "a.txt", "one"))
+        .await;
+    home.does(
+        "source.write",
+        file("r:local.yours", 0, "cyfr-manifest.json", "{"),
+    )
+    .await;
+    home.does("entry.activate", json!({ "entry": "r:local.kept:1.0.0" }))
+        .await;
+    // One version is made, and another is still being built.
+    home.does("build.compile", json!({ "entry": "r:local.made" }))
+        .await;
+    home.home.tasks.settle().await;
+    home.does("build.compile", json!({ "entry": "r:local.more" }))
+        .await;
+    let before = home.stands().await;
+    for (named, args, reason) in [
+        (
+            "entry.activate",
+            json!({ "entry": "r:local.kept" }),
+            "version_missing",
+        ),
+        (
+            "entry.activate",
+            json!({ "entry": "r:local.kept:9.9.9" }),
+            "entry_not_found",
+        ),
+        (
+            "entry.activate",
+            json!({ "entry": "r:local.kept:1.1.0", "changes": { "weeks": 1 } }),
+            "default_unknown",
+        ),
+        (
+            "entry.remove",
+            json!({ "entry": "r:local.gone" }),
+            "entry_not_found",
+        ),
+        (
+            "entry.remove",
+            json!({ "entry": "r:local.kept:1.0.0" }),
+            "version_not_wanted",
+        ),
+        (
+            "entry.fork",
+            json!({ "entry": "r:local.kept", "into": "r:local.other" }),
+            "entry_exists",
+        ),
+        (
+            "entry.fork",
+            json!({ "entry": "r:local.kept", "into": "t:local.kept" }),
+            "fork_name_wrong",
+        ),
+        (
+            "source.write",
+            file("r:local.mine", 1, "../a", "two"),
+            "path_invalid",
+        ),
+        (
+            "source.write",
+            json!({ "entry": "r:local.mine", "at": 1, "path": "b.txt", "remove": true }),
+            "file_not_found",
+        ),
+        (
+            "entry.remove",
+            json!({ "entry": "r:local.more" }),
+            "entry_building",
+        ),
+        (
+            "build.compile",
+            json!({ "entry": "r:local.gone" }),
+            "entry_not_found",
+        ),
+        (
+            "build.compile",
+            json!({ "entry": "r:local.made" }),
+            "version_exists",
+        ),
+        (
+            "build.compile",
+            json!({ "entry": "r:local.yours" }),
+            "manifest_invalid",
+        ),
+        (
+            "entry.pull",
+            json!({ "entry": "r:local.kept" }),
+            "local_stays_home",
+        ),
+        (
+            "entry.pull",
+            json!({ "entry": "r:alice.weather", "registry": "https://203.0.113.9" }),
+            "registry_credential_missing",
+        ),
+        (
+            "entry.publish",
+            json!({ "entry": "r:alice.sky:1.0.0", "public": true }),
+            "digest_missing",
+        ),
+        (
+            "entry.publish",
+            json!({
+                "entry": "r:alice.sky:1.0.0",
+                "public": true,
+                "digest": format!("sha256:{}", "0".repeat(64)),
+            }),
+            "release_changed",
+        ),
+    ] {
+        assert_eq!(home.refused(named, &args).await, reason, "{named} {args}");
+    }
+    let forks = json!({ "entry": "r:local.kept:1.0.0", "into": "r:alice.sky" });
+    for (named, args, answer) in [
+        (
+            "entry.activate",
+            json!({ "entry": "r:local.kept:1.0.0" }),
+            json!({ "activated": { "entry": "r:local.kept:1.0.0", "revision": 2 } }),
+        ),
+        (
+            "entry.fork",
+            forks,
+            json!({ "forked": { "entry": "r:alice.sky:1.0.0" } }),
+        ),
+        // The write that was made last, one of what is there, and one that
+        // comes too late.
+        (
+            "source.write",
+            file("r:local.mine", 0, "a.txt", "one"),
+            json!({ "written": { "revision": 1 } }),
+        ),
+        (
+            "source.write",
+            file("r:local.mine", 1, "a.txt", "one"),
+            json!({ "written": { "revision": 1 } }),
+        ),
+        (
+            "source.write",
+            file("r:local.mine", 0, "a.txt", "two"),
+            json!({ "changed": { "revision": 1 } }),
+        ),
+    ] {
+        assert_eq!(home.goes(named, &args).await, answer, "{named} {args}");
+    }
+    assert_eq!(home.stands().await, before);
+    assert!(home.custody.asked().is_empty());
+    assert_eq!(home.home.tasks.settle().await, ["compendium.build"]);
+    let removes = json!({ "entry": "r:local.other" });
+    let card = home.asked("entry.remove", &removes).await;
+    assert_eq!(home.first_card().await.card, card);
+}
+
+/// What tells one such call from another is on its card, and what a file is
+/// to hold is not. What a model or an outsider wrote is marked as such.
+#[tokio::test]
+async fn a_card_shows_what_would_be_done() {
+    let digest = |home: &Value| home["digest"].as_str().unwrap().to_owned();
+    let home = Turned::new().await;
+    let publishes = home.publishes("r:alice.sky:1.0.0").await;
+    let release = digest(&publishes);
+    let mut signed = publishes.clone();
+    signed["signature"] = "nobody reads this".into();
+    let whole = "Always allows";
+    let hidden = "src/a\\u{202e}b.rs";
+    let cases = [
+        (
+            "entry.activate",
+            json!({ "entry": "r:local.kept:1.1.0", "changes": { "days": 5 } }),
+            "Use this version",
+            vec![
+                ("Entry?", "r:local.kept"),
+                ("Version?", "1.1.0"),
+                ("Runs now?", "1.0.0"),
+                ("Changed defaults?", r#"{"days":5}"#),
+                (whole, "Use this version: r:local.kept"),
+            ],
+        ),
+        (
+            "entry.fork",
+            json!({ "entry": "r:local.kept", "into": "r:local.mine" }),
+            "Make your own",
+            vec![
+                ("Yours?", "r:local.mine"),
+                ("Made from?", "r:local.kept:1.0.0"),
+                (whole, "Make your own: r:local.mine"),
+            ],
+        ),
+        (
+            "entry.remove",
+            json!({ "entry": "r:local.kept" }),
+            "Remove this",
+            vec![
+                ("Entry?", "r:local.kept"),
+                ("Versions", "3"),
+                ("Runs now?", "1.0.0"),
+            ],
+        ),
+        (
+            "entry.remove",
+            json!({ "entry": "r:local.made" }),
+            "Remove this",
+            vec![
+                ("Entry?", "r:local.made"),
+                ("Versions", "0"),
+                ("Source", "At revision 1"),
+            ],
+        ),
+        (
+            "source.write",
+            json!({
+                "entry": "r:local.mine",
+                "at": 0,
+                "path": "src/a\u{202e}b.rs",
+                "content": { "text": "four" },
+            }),
+            "Write this source",
+            vec![
+                ("Entry?", "r:local.mine"),
+                ("File?", hidden),
+                ("Size", "4 bytes"),
+                (whole, "Write this source: r:local.mine"),
+            ],
+        ),
+        (
+            "source.write",
+            json!({ "entry": "r:local.made", "at": 1, "path": "cyfr-manifest.json", "remove": true }),
+            "Write this source",
+            vec![
+                ("Entry?", "r:local.made"),
+                ("Removes?", "cyfr-manifest.json"),
+                (whole, "Write this source: r:local.made"),
+            ],
+        ),
+        (
+            "build.compile",
+            json!({ "entry": "r:local.made", "libraries": ["r:local.kept:1.0.0"] }),
+            "Build this",
+            vec![
+                ("Entry?", "r:local.made"),
+                ("Makes version?", "1.0.0"),
+                ("Source", "At revision 1"),
+                ("Built in?", "r:local.kept:1.0.0"),
+                (whole, "Build this: r:local.made"),
+            ],
+        ),
+        (
+            "entry.pull",
+            json!({ "entry": "r:alice.weather" }),
+            "Get this",
+            vec![
+                ("Entry?", "r:alice.weather"),
+                ("Registry", AT),
+                ("Version", "The latest release it has"),
+                ("Credential", "My registry"),
+                (
+                    whole,
+                    "Get this: r:alice.weather at https://203.0.113.7:5000",
+                ),
+            ],
+        ),
+        (
+            "entry.pull",
+            json!({ "entry": "r:alice.weather:1.0.0", "registry": ELSEWHERE }),
+            "Get this",
+            vec![
+                ("Entry?", "r:alice.weather"),
+                ("Registry", ELSEWHERE),
+                ("Version?", "1.0.0"),
+                ("Credential", "The other one"),
+                (whole, "Get this: r:alice.weather at https://203.0.113.8"),
+            ],
+        ),
+        (
+            "entry.publish",
+            publishes,
+            "Publish this",
+            vec![
+                ("Entry?", "r:alice.sky"),
+                ("Registry", AT),
+                ("Version?", "1.0.0"),
+                ("Digest", release.as_str()),
+                ("Credential", "My registry"),
+            ],
+        ),
+        (
+            "entry.publish",
+            signed,
+            "Publish this",
+            vec![
+                ("Entry?", "r:alice.sky"),
+                ("Registry", AT),
+                ("Version?", "1.0.0"),
+                ("Digest", release.as_str()),
+                ("Signature", "17 bytes nobody checked, public beside it"),
+                ("Credential", "My registry"),
+            ],
+        ),
+    ];
+    for (named, args, title, facts) in cases {
+        let home = Turned::new().await;
+        let card = home.asked(named, &args).await;
+        let (said, _, shown) = home.shown(card).await;
+        assert_eq!(said, title);
+        let shown: Vec<_> = shown
+            .iter()
+            .map(|(label, value)| (label.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(shown[0], ("Asked by", "Your Aqua"));
+        assert_eq!(shown[1..], facts, "{named}");
+    }
+}
+
+/// The build that a turn orders is ordered once its person said yes, by the
+/// call that comes after. The call that asked them made none.
+#[tokio::test]
+async fn a_build_that_was_asked_about_is_ordered_by_none_of_its_repeats() {
+    let home = Turned::new().await;
+    let args = json!({ "entry": "r:local.made" });
+    let under = async |key: &str| {
+        let key = key.to_owned();
+        home.calls_under(&home.turn, "build.compile", args.clone(), key)
+            .await
+    };
+    let first = under("one").await.unwrap();
+    let card = CardId::parse(first["asked"]["card"].as_str().unwrap()).unwrap();
+    home.says(card, "allow_once").await.unwrap();
+    // Made again under its key it is what it was, whatever was said since,
+    // and nothing is ordered by it.
+    let again = under("one").await.unwrap_err();
+    assert_eq!(again, sanctum::Repeat::<BuildCompile>::unanswerable());
+    assert_eq!(home.holds("r:local.made").await, (None, 0, Some(1)));
+    assert!(home.home.tasks.settle().await.is_empty());
+
+    let ordered = under("two").await.unwrap();
+    assert_eq!(ordered["build"]["state"], "queued");
+    assert_eq!(home.home.tasks.settle().await, ["compendium.build"]);
+    let again = under("two").await.unwrap();
+    assert_eq!(again["build"]["build"], ordered["build"]["build"]);
+    assert_eq!(again["build"]["state"], "built");
+    assert_eq!(home.holds("r:local.made").await, (None, 1, Some(1)));
+}
+
+/// What a turn's call may have sent, one of its own that was never let out.
+#[tokio::test]
+async fn a_registry_is_asked_by_a_turn_once_its_person_let_it_and_not_before() {
+    let (shelf, _) = published().await;
+    let home = Turned::new().await;
+    let args = json!({ "entry": "r:alice.weather:1.0.0" });
+    let allowed = async |credential: EntryId| {
+        let raw = RawCall::new(to_raw_value(&args).unwrap().into());
+        let call = home.home.sanctum.gate().admit::<EntryPull>(&home.turn, raw);
+        let (call, sanctum) = (call.await.unwrap(), home.home.sanctum.clone());
+        let read = home.home.sanctum.store().read(move |tx| {
+            let allowed = sanctum.cards().registry(tx, &call, credential);
+            Ok::<_, Refusal>(
+                allowed
+                    .map(drop)
+                    .map_err(|why| why.reason.as_str().to_owned()),
+            )
+        });
+        read.await.unwrap()
+    };
+    let never = Err("registry_not_its_person".to_owned());
+    assert_eq!(allowed(credential()).await, never);
+    let card = home.asked("entry.pull", &args).await;
+    assert_eq!(allowed(credential()).await, never);
+    home.says(card, "allow_once").await.unwrap();
+    // It is let out by the very call that used the yes up, and by no other.
+    assert_eq!(allowed(credential()).await, never);
+    assert_eq!(home.state(card).await, "settled");
+
+    let parts = shelf.parts("1.0.0");
+    drop(shelf.pull(home.custody.clone(), "1.0.0", &parts));
+    let pulled = home.goes("entry.pull", &args).await;
+    assert_eq!(pulled["pulled"]["entry"], "r:alice.weather:1.0.0");
+    let sent = home.sent(0);
+    assert_eq!(sent.len(), 2 + parts.len());
+    assert_eq!(sent[0], format!("Head {OF}/manifests/1.0.0"));
+    assert_eq!(home.holds("r:alice.weather").await, (None, 1, None));
+    assert_eq!(home.state(card).await, "spent");
+    assert_eq!(allowed(credential()).await, never);
+
+    // The same again is asked again, and a yes is used up by what is sent,
+    // whatever comes of it.
+    let again = home.asked("entry.pull", &args).await;
+    assert_ne!(again, card);
+    home.says(again, "allow_once").await.unwrap();
+    drop(home.custody.clone().answers(Ok(head(404, &[]))));
+    assert_eq!(home.refused("entry.pull", &args).await, "registry_has_none");
+    assert_eq!(home.sent(sent.len()).len(), 1);
+    let denied = home.asked("entry.pull", &args).await;
+    home.says(denied, "deny").await.unwrap();
+    assert_eq!(home.refused("entry.pull", &args).await, "line_denied");
+    assert_eq!(home.sent(sent.len()).len(), 1);
+}
+
+#[tokio::test]
+async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
+    let home = Turned::new().await;
+    let pulls = |named: &str| json!({ "entry": named });
+    let first = home
+        .asked("entry.pull", &pulls("r:alice.weather:1.0.0"))
+        .await;
+    home.says(first, "allow_always").await.unwrap();
+    // Any version of it, and the latest there is.
+    for (sent, named) in [
+        "r:alice.weather:1.0.0",
+        "r:alice.weather:2.0.0",
+        "r:alice.weather",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        drop(home.custody.clone().answers(Ok(head(404, &[]))));
+        let refused = home.refused("entry.pull", &pulls(named)).await;
+        assert_eq!(refused, "registry_has_none", "{named}");
+        assert_eq!(home.sent(0).len(), sent + 1);
+    }
+    home.asked("entry.pull", &pulls("r:alice.other:1.0.0"))
+        .await;
+    let elsewhere = json!({ "entry": "r:alice.weather:1.0.0", "registry": ELSEWHERE });
+    home.asked("entry.pull", &elsewhere).await;
+    // It is to send that credential, and is asked again while another is
+    // chosen for the same place.
+    home.uses(another()).await;
+    let args = pulls("r:alice.weather:1.0.0");
+    assert_ne!(home.asked("entry.pull", &args).await, first);
+    home.uses(credential()).await;
+    drop(home.custody.clone().answers(Ok(head(404, &[]))));
+    let refused = home.refused("entry.pull", &args).await;
+    assert_eq!(refused, "registry_has_none");
+    // So is a yes to one use.
+    let args = pulls("r:alice.other:1.0.0");
+    let once = home.asked("entry.pull", &args).await;
+    home.says(once, "allow_once").await.unwrap();
+    home.uses(another()).await;
+    assert_ne!(home.asked("entry.pull", &args).await, once);
+    home.uses(credential()).await;
+    home.forgets().await;
+    home.asked("entry.pull", &pulls("r:alice.weather:2.0.0"))
+        .await;
+}
+
+#[tokio::test]
+async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() {
+    let home = Turned::new().await;
+    // Nothing leaves by the first asking, and nobody is asked about it.
+    let publishes = home.publishes("r:alice.sky:1.0.0").await;
+    assert!(home.custody.asked().is_empty());
+    let card = home.asked("entry.publish", &publishes).await;
+    home.says(card, "allow_once").await.unwrap();
+    // With a signature nobody saw it is another release that is public.
+    let mut signed = publishes.clone();
+    signed["signature"] = "another".into();
+    let other = home.asked("entry.publish", &signed).await;
+    assert_ne!(other, card);
+    // Nor is it sent with another credential than they were shown.
+    home.uses(another()).await;
+    assert_ne!(home.asked("entry.publish", &publishes).await, card);
+    home.uses(credential()).await;
+
+    drop(takes(home.custody.clone().answers(Ok(head(404, &[]))), 4));
+    let done = home.goes("entry.publish", &publishes).await;
+    assert_eq!(done["published"]["digest"], publishes["digest"]);
+    let sent = home.sent(0);
+    assert_eq!(sent.len(), 1 + 4 * 3 + 1);
+    assert_eq!(sent[0], "Head /v2/alice/r/sky/manifests/1.0.0");
+    assert_eq!(home.state(card).await, "spent");
+    home.asked("entry.publish", &publishes).await;
+
+    // What takes the release's place meanwhile is not what they allowed.
+    let next = home.asked("entry.publish", &publishes).await;
+    home.says(next, "allow_once").await.unwrap();
+    home.does("entry.remove", json!({ "entry": "r:alice.sky" }))
+        .await;
+    home.ships("another", "third", "1.0.0").await;
+    let forks = json!({ "entry": "r:local.third:1.0.0", "into": "r:alice.sky" });
+    home.does("entry.fork", forks).await;
+    let refused = home.refused("entry.publish", &publishes).await;
+    assert_eq!(refused, "release_changed");
+    assert_eq!(home.sent(0).len(), sent.len());
+}

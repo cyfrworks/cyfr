@@ -7,7 +7,7 @@
 //! The socket's session proves only that this kernel may carry the frames it
 //! opened. Every message is judged by the frame's own row: a call is made as
 //! that frame's, and the Gate lets it run a reagent its release names and do
-//! nothing else.
+//! nothing else. Whoever has no session has opened no frame, and carries none.
 
 use std::sync::Arc;
 
@@ -21,12 +21,19 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 
 use crate::kernel::{BUSY, Socket};
+use crate::serve::surface;
 use crate::sync::{self, Framed, FromFrame, Invoke};
 
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unreadable"),
     "Something went wrong.",
+);
+
+const NO_FRAME: Refusal = surface(
+    Class::NotFound,
+    "frame_not_found",
+    "There is no such frame.",
 );
 
 /// The arguments of `run.start`, as its catalog entry spells them.
@@ -39,16 +46,24 @@ struct Start<'a> {
 
 /// One message of a frame's. One that is none was dropped by the kernel, and
 /// is dropped here.
-pub(crate) fn heard(socket: &Arc<Socket>, session: &Session, framed: &Framed) {
+pub(crate) fn heard(socket: &Arc<Socket>, session: Option<&Session>, framed: &Framed) {
     let (frame, tasks) = (framed.frame_id, &socket.home.tasks);
-    let (held, session) = (socket.clone(), session.clone());
-    match FromFrame::read(&framed.msg) {
-        None => {}
-        Some(FromFrame::Close) => {
+    let Some(msg) = FromFrame::read(&framed.msg) else {
+        return;
+    };
+    let Some(session) = session.cloned() else {
+        if let FromFrame::Invoke(asked) = msg {
+            says(socket, frame, asked.id, &Err(NO_FRAME.into()));
+        }
+        return;
+    };
+    let held = socket.clone();
+    match msg {
+        FromFrame::Close => {
             let work = async move { close(&held, &session, frame).await };
             tasks.effect("sync.frame", Box::pin(work));
         }
-        Some(FromFrame::Invoke(asked)) => {
+        FromFrame::Invoke(asked) => {
             let Ok(one) = socket.invokes.clone().try_acquire_owned() else {
                 return says(socket, frame, asked.id, &Err(BUSY.into()));
             };

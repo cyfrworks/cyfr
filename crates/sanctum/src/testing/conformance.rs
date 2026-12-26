@@ -9,12 +9,11 @@ use prima::Actor;
 use prima::chat::Platform;
 use prima::identity::State;
 use prima::json;
-use prima::op::Effect;
 
 use super::*;
 use crate::authority::StandingKind;
 use crate::rows::{
-    ApiKeyRow, AthanorRow, CardState, ChannelRow, PendingCode, PersonRow, StandingRow,
+    AthanorRow, Bridged, CardState, Carried, ChannelRow, PendingCode, PersonRow, StandingRow,
 };
 
 /// One decision of a home's own Gate, with everything its row says of the
@@ -146,7 +145,8 @@ pub async fn lodger(sanctum: &Sanctum, number: u64, administrator: bool) -> (Per
 pub struct Made {
     pub number: u64,
     pub kind: StandingKind,
-    pub effects: Vec<Effect>,
+    /// Whether a chat calls with a token of its own, and no bridge carries it.
+    pub by_token: bool,
     /// Why it is suspended, where it is.
     pub suspended: Option<&'static str>,
     pub revoked: bool,
@@ -155,8 +155,8 @@ pub struct Made {
 /// What a chat that is `unpaired` waits for, as its bot is sent it.
 pub const CODE: &str = "CODE234567";
 
-/// Puts `made` in the rows as a standing of `person`'s, with the key or the
-/// chat it is: a key whose token is its own id, and a chat of `bot`.
+/// Puts `made` in the rows as a standing of `person`'s, with the chat it is:
+/// one of `bot`, or one whose token is its own id.
 pub async fn stands(sanctum: &Sanctum, person: PersonId, bot: EntryId, made: Made) -> StandingId {
     let core = sanctum.core.clone();
     let id = StandingId::mint(3, numbered(made.number));
@@ -172,7 +172,6 @@ pub async fn stands(sanctum: &Sanctum, person: PersonId, bot: EntryId, made: Mad
                 Some(reason) => StandingState::Suspended(reason.to_owned()),
                 None => StandingState::Active,
             },
-            effects: made.effects,
             signing: None,
             rev: 1,
             made_at: now,
@@ -180,26 +179,29 @@ pub async fn stands(sanctum: &Sanctum, person: PersonId, bot: EntryId, made: Mad
         let waits = made.suspended == Some(crate::standings::UNPAIRED);
         let said = |what: &str| (!waits).then(|| format!("{what}-{}", made.number));
         match made.kind {
-            StandingKind::Key => rows.add_api_key(&ApiKeyRow {
-                standing: id,
-                athanor,
-                token: Digest::of(id.to_string().as_bytes()),
-                label: format!("Key {}", made.number),
-            }),
             StandingKind::Channel => rows.add_channel(&ChannelRow {
                 standing: id,
                 athanor,
-                platform: Platform::Telegram,
-                bot,
-                chat: said("chat"),
-                user: said("user"),
-                paired_by: said("message"),
                 allow_once: false,
-                code: waits.then(|| PendingCode {
-                    hash: crate::channels::hashed(CODE),
-                    expires_at: now + 60_000,
-                    tries: 0,
-                }),
+                by: if made.by_token {
+                    Carried::Token {
+                        label: format!("Chat {}", made.number),
+                        hash: Digest::of(id.to_string().as_bytes()),
+                    }
+                } else {
+                    Carried::Bridge(Bridged {
+                        platform: Platform::Telegram,
+                        bot,
+                        chat: said("chat"),
+                        user: said("user"),
+                        paired_by: said("message"),
+                        code: waits.then(|| PendingCode {
+                            hash: crate::channels::hashed(CODE),
+                            expires_at: now + 60_000,
+                            tries: 0,
+                        }),
+                    })
+                },
             }),
             StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => Ok(()),
         }

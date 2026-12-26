@@ -88,9 +88,11 @@ services:
       - teller
     restart: always
     stop_grace_period: 10s
-    # The two are one number: nothing of its memory goes to a disk's swap.
-    mem_limit: 64m
-    memswap_limit: 64m
+    # The two are one number: nothing of its memory goes to a disk's swap. It
+    # is what all of a home's sessions and requests take at once, where nobody
+    # reads or takes any of it (crates/sanctum/tests/live/crowd.rs).
+    mem_limit: 128m
+    memswap_limit: 128m
 
   # A home without a Locus opens, and runs nothing. One with it has `locus`
   # among its profiles and its image, a release's own by its digest, in

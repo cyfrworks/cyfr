@@ -66,7 +66,7 @@ impl Teller {
         sent: &Sent,
     ) -> Result<(), Ended> {
         let (ready, mask) = self.ready(&job)?;
-        let upload = Upload::default();
+        let upload = Upload::of(job.limits.request_bytes);
         let (tell, mut heard) = mpsc::channel(1);
         let upstream = Sending {
             ready,
@@ -94,9 +94,6 @@ impl Teller {
                             return Err(TellerRefusal::TooLarge.into());
                         }
                         upload.push(&bytes);
-                        if home.home_is_full() {
-                            upload.settle();
-                        }
                     }
                     Turn::Took(Frame::Control(control)) => {
                         if *control == Control::Flow(Flow::End) {

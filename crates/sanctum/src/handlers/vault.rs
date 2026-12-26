@@ -315,6 +315,7 @@ impl VaultHandlers for Sanctum {
                     if let Some(sealed) = &sealed {
                         vault::next(Some(&was), athanor, sealed.binding.revision)?;
                         row.revision = sealed.binding.revision;
+                        row.entered = row.revision;
                         row.destination.clone_from(&sealed.binding.destination);
                         // Whoever is at its provider's page asked for what it
                         // was bound to before.
@@ -416,6 +417,7 @@ impl VaultHandlers for Sanctum {
                     preferred: false,
                     state: EntryState::Live,
                     revision: args.revision,
+                    entered: args.revision,
                     oauth: binding.oauth.clone(),
                     sign_in_url: args.client.as_ref().map(|it| it.sign_in_url.clone()),
                     scopes: Vec::new(),
@@ -498,6 +500,7 @@ mod tests {
             preferred: false,
             state,
             revision: 1,
+            entered: 1,
             oauth: None,
             sign_in_url: None,
             scopes: Vec::new(),

@@ -15,9 +15,9 @@ use opus::ops::{UsageHandlers, UsageRead, UsageReadAnswer};
 use opus::testkit::Scripted;
 use opus::testkit::locus::pool::{Of, Pool, has, uses};
 use prima::locus::pool::HolderKind;
-use prima::{AthanorId, Catalog, HomeId, PersonId};
+use prima::{AthanorId, Catalog, GateRejection, HomeId, PersonId};
 use sanctum::testing::{
-    AllowGate, NoQuota, Parts, athanor_of, bob, channel, key_of, lets_in, people, person,
+    AllowGate, NoQuota, Parts, athanor_of, bob, channel, chat_of, lets_in, people, person,
 };
 use sanctum::{Caller, RawCall, Sanctum};
 use serde_json::json;
@@ -79,12 +79,12 @@ impl Home {
 }
 
 /// `usage.read` by `who`, through the Gate.
-async fn reads(
+async fn asks(
     sanctum: &Sanctum,
     opus: &Arc<Opus>,
     who: &Caller,
     args: serde_json::Value,
-) -> UsageReadAnswer {
+) -> Result<UsageReadAnswer, GateRejection> {
     let call = RawCall::new(to_raw_value(&args).unwrap().into());
     let first = opus.clone();
     let answered = sanctum.gate().answer::<UsageRead>(
@@ -93,7 +93,18 @@ async fn reads(
         |call| Box::pin(async move { UsageHandlers::read(&*first, call).await }),
         |_| unreachable!("a read has no key"),
     );
-    serde_json::from_str(answered.await.unwrap().get()).unwrap()
+    let answered = answered.await?;
+    Ok(serde_json::from_str(answered.get()).unwrap())
+}
+
+/// The same by one who may.
+async fn reads(
+    sanctum: &Sanctum,
+    opus: &Arc<Opus>,
+    who: &Caller,
+    args: serde_json::Value,
+) -> UsageReadAnswer {
+    asks(sanctum, opus, who, args).await.unwrap()
 }
 
 /// What `who`, who is no administrator, is told.
@@ -392,6 +403,9 @@ async fn an_administrator_is_told_of_each_person_and_nobody_else_is() {
     ];
     assert!(people(&admin).await.is_some_and(|told| told == expected));
     assert!(people(&theirs).await.is_none());
-    let key = key_of(sanctum, home.me).await;
-    assert!(people(&channel(key, home.me)).await.is_none());
+    // Nor is the administrator's own chat, which is told of nobody's.
+    let chat = channel(chat_of(sanctum, home.me).await, home.me);
+    let refused = asks(sanctum, &home.opus, &chat, json!({})).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "caller_not_allowed");
 }

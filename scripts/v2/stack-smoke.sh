@@ -136,9 +136,9 @@ for service in cyfrd teller; do
   [ "$(of "$service" '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Privileged}}')" = 'true false' ] || fail "$service can write its root"
 done
 ok 'they are users 10001 and 10002, with no right, and can gain none'
-[ "$(of teller '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}')" = '67108864 67108864' ] ||
+[ "$(of teller '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}')" = '134217728 134217728' ] ||
   fail "the teller has $(of teller '{{.HostConfig.Memory}} of memory, {{.HostConfig.MemorySwap}} with swap')"
-ok 'the teller has 64 MiB, and no swap'
+ok 'the teller has 128 MiB, and no swap'
 
 mounts() { of "$1" '{{range .Mounts}}{{.Destination}} {{end}}' | tr ' ' '\n' | sed '/^$/d' | sort | paste -sd ' '; }
 [ "$(mounts cyfrd)" = '/run/cyfr /run/cyfr-edge /srv/cyfr/home' ] || fail "cyfrd has $(mounts cyfrd)"

@@ -121,9 +121,11 @@ frames! {
     }
     /// A message of an open tincture's frame, or one to it.
     Framed "frame" { frame_id: String, msg: Box<RawValue>, }
-    /// What a kernel is told first.
+    /// What a kernel is told first. Both of the last are said to one that has
+    /// a session, and neither to whoever carries a chat.
     Ready "ready" {
         activation: String,
+        ;
         /// When its session ends by itself, in Unix milliseconds.
         session_expires: u64,
         /// The bundle it loads the application from.
@@ -242,7 +244,10 @@ impl FromHome {
             _ => return None,
         };
         let is_one = match &frame {
-            Self::Ready(ready) => is_id("act", &ready.activation),
+            Self::Ready(ready) => {
+                let is_whole = ready.session_expires.is_some() == ready.app.is_some();
+                is_whole && is_id("act", &ready.activation)
+            }
             // Answered or refused, and never both or neither.
             Self::Ret(ret) => match (&ret.ok, &ret.refusal) {
                 (Some(_), None) => true,

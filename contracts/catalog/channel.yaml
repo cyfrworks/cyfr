@@ -17,8 +17,6 @@ operations:
     replay: never
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: bot, kind: vault_entry }
     args:
       type: object
@@ -44,19 +42,51 @@ operations:
       sentence: Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
       labels: { platform: Chat app, bot: Bot }
 
+  # For a chat app this CYFR has no bridge to. Whoever carries its messages
+  # calls this home with the token, which reaches your Aqua and nothing else.
+  channel.create:
+    summary: Let a chat app of your own choosing reach your Aqua.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: channel_pairing
+    kernel_only: true
+    requestable: false
+    replay: never
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label: { $ref: "#/$defs/Label" }
+    answers:
+      # The token is said here and never again: the home keeps its hash.
+      created:
+        type: object
+        additionalProperties: false
+        required: [channel, token]
+        properties:
+          channel: { $ref: "#/$defs/StandingId" }
+          token: { type: string, minLength: 22, maxLength: 128 }
+    words:
+      title: Connect another chat app
+      sentence: Whoever holds the token can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
+      labels: { label: Chat app }
+
   channel.list:
     summary: The chats that reach your Aqua.
     effect: read
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -94,8 +124,6 @@ operations:
     replay: safe
     reduces_authority: by_arguments
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: channel, kind: channel }
     args:
       type: object
@@ -125,15 +153,13 @@ operations:
     summary: End a chat for good.
     effect: destructive
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: channel, kind: channel }
     args:
       type: object
@@ -153,7 +179,10 @@ operations:
       labels: { channel: Chat }
 
 $defs:
+  # Those this CYFR has a bridge to.
   Platform: { type: string, enum: [telegram] }
+  # What its person calls a chat app: WeChat.
+  Label: { type: string, minLength: 1, maxLength: 80 }
   EntryId:
     type: string
     minLength: 40
@@ -169,11 +198,14 @@ $defs:
   Channel:
     type: object
     additionalProperties: false
-    required: [channel, platform, bot, state, allow_once, made_at]
+    required: [channel, platform, state, allow_once, made_at]
     properties:
       channel: { $ref: "#/$defs/StandingId" }
-      platform: { $ref: "#/$defs/Platform" }
-      # The vault entry that holds the bot's token.
+      # `external` for one that calls with a token of its own.
+      platform: { type: string, enum: [telegram, external] }
+      # What its person called it, where it is `external`.
+      label: { $ref: "#/$defs/Label" }
+      # The vault entry that holds the bot's token, where there is a bot.
       bot: { $ref: "#/$defs/EntryId" }
       # The chat app's identifier for the chat that was paired, once the code
       # was sent there. Where a chat is between one person and the bot, as on

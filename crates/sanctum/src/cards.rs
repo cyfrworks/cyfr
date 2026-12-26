@@ -13,7 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Lane, ReserveState, Tx, WriteTx};
+use arca::{Access, AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
 use prima::digest::Digest;
@@ -26,7 +26,6 @@ use prima::{
     Operation, PersonId, Reason, Refusal, Stage, StandingId,
 };
 
-use crate::authority::StandingKind;
 use crate::custody::Reader;
 use crate::deck::{self, Settlement};
 use crate::gate::Admission;
@@ -36,6 +35,7 @@ use crate::ops::{SystemSettle, SystemSettleAnswer};
 use crate::people::signed_by;
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
+use crate::vault::VaultEntry;
 use crate::{Admitted, Core};
 
 const UNSIGNED: Refusal = Refusal::new(
@@ -72,6 +72,14 @@ pub enum LineKind {
         /// standing answer is for.
         declared: String,
     },
+    /// A file or a folder of a person's that a turn is about to have
+    /// somewhere else. Each of the two places is written by it.
+    Move {
+        path: String,
+        to: String,
+        /// The path that covers each, which is what a standing answer is for.
+        declared: [String; 2],
+    },
     /// A field of the credential of the manifest's `need`, shown to the
     /// code that asks: to this one attempt of its run.
     Secret {
@@ -87,15 +95,32 @@ pub enum LineKind {
         summary: String,
         payload: String,
     },
-    /// A tool a turn is about to use: one of an outside server's, or of the
-    /// home's own where it names none.
-    Tool {
-        server: Option<String>,
-        tool: String,
+    /// A tool of an outside server's.
+    Tool { server: String, tool: String },
+    /// What a turn is about to have one of the home's own operations do, one
+    /// whose catalog file has its person asked.
+    Operation {
+        operation: OpName,
+        /// What it is done to, in one spelling, which is what a standing
+        /// answer is for.
+        on: String,
+        /// The entry that is, or that it has run. Once that is removed no
+        /// standing answer of it stands (`Cards::forgets`).
+        entry: Option<EntryRef>,
+        registry: Option<Registry>,
     },
     /// What a run or a turn is about to say where others read, which drew
     /// on what some of them could not have read.
     Aloud { widening: Widening },
+}
+
+/// A registry something is asked of or given to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registry {
+    /// In one spelling.
+    pub address: String,
+    /// What its person keeps for it, which goes with every request.
+    pub credential: EntryId,
 }
 
 /// What is done to a path of storage.
@@ -153,6 +178,60 @@ pub struct Fact {
 
 prima::lengths_only! {
     Fact { label, value }
+}
+
+/// The most characters of one fact, and the most facts a text is shown in.
+const PIECE_CHARS: usize = 512;
+const PIECES: usize = 8;
+
+impl Fact {
+    /// Something this home itself says.
+    pub fn said(label: &str, value: impl ToString) -> Self {
+        Self {
+            label: label.to_owned(),
+            value: value.to_string(),
+            untrusted: false,
+        }
+    }
+
+    /// Something a model or an outsider wrote, whole. A card has no room for
+    /// a longer one than it shows, and is not raised.
+    pub fn written(label: &str, text: impl ToString) -> Self {
+        Self {
+            untrusted: true,
+            ..Self::said(label, spelled(&text.to_string()))
+        }
+    }
+
+    /// The same of a text that may be long: in pieces, and how much there is
+    /// past them.
+    pub fn pieces(label: &str, text: &str) -> Vec<Self> {
+        let text = spelled(text);
+        let mut left = text.chars();
+        let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
+        let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
+        let mut facts: Vec<_> = pieces.map(|piece| Self::written(label, piece)).collect();
+        match left.count() {
+            0 => {}
+            more => facts.push(Self::said("Not shown", format!("{more} more characters"))),
+        }
+        facts
+    }
+}
+
+/// `text` with what nobody would see in it spelled out.
+fn spelled(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let as_it_is =
+            c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1;
+        if as_it_is {
+            out.push(c);
+        } else {
+            out.extend(c.escape_unicode());
+        }
+    }
+    out
 }
 
 /// What is decided of a line.
@@ -259,6 +338,18 @@ impl Disclosure {
             field: row.field,
             to,
         })
+    }
+
+    /// The credential it is of.
+    pub(crate) fn held(&self) -> &Attachable {
+        &self.held
+    }
+
+    /// The same leave, of the same credential as it was renewed to `held`.
+    /// That is written down beside what was, which its reader may have been
+    /// shown before.
+    pub(crate) fn renewed(self, rows: &RowsMut<'_, '_>, held: Attachable, at: u64) -> Kept<Self> {
+        Self::recorded(rows, held, self.field, self.to, at)
     }
 
     /// One a test's Gate allows, whose home keeps no rows.
@@ -543,6 +634,15 @@ impl Cards {
         Self { core }
     }
 
+    /// The same, for a transaction to take along.
+    pub(crate) fn again(&self) -> Self {
+        Self::new(self.core.clone())
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.core.store
+    }
+
     /// Decides a guarded call: by a standing answer, by what was already
     /// answered to this very question, or by raising a card in `tx`.
     pub fn check(&self, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
@@ -658,16 +758,15 @@ impl Cards {
         self.core.judge.leave(&self.core, tx, card)
     }
 
-    /// What a person's own pull or push of a release allows: one request to
-    /// a registry with the credential they keep for it, if the right their
-    /// call was admitted by still stands in `tx`. Nobody is asked, since
-    /// they are the one who acts: the call is theirs, made by themselves in
-    /// a session or by a device, or by a key of their own, and the
-    /// credential is one of their own athanor. Whatever else acts for them
-    /// is refused here: a paired chat, which answers cards and is handed
-    /// no credential, and a run or a turn, which acts by itself and asks on
-    /// a line like any other. Nothing else is taken for the call, so nobody
-    /// who entered an athanor another way is allowed by this:
+    /// What a pull or a push of a release allows: one request to a registry
+    /// with the credential its person keeps for it, if the right the call was
+    /// admitted by still stands in `tx`. The call is their own, made by
+    /// themselves in a session or by a device, or a turn's that they let do
+    /// this with this very credential (`Cards::turn`). The credential is one
+    /// of their own athanor. Whatever else acts for them is refused here: a
+    /// chat, which answers cards and is handed no credential, and a run,
+    /// which asks on a line of its own. Nothing else is taken for the call,
+    /// so nobody who entered an athanor another way is allowed by this:
     ///
     /// ```compile_fail,E0308
     /// fn visit(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, shared: &sanctum::SharedUse<'_>) {
@@ -696,12 +795,11 @@ impl Cards {
         let owner = call.enter(tx)?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
         let theirs = match call.actor() {
-            Actor::Person(_) => true,
-            // Of the standings, a key alone makes its person's own calls.
-            Actor::Standing { id, .. } => judge.hold(&rows, id)?.1.kind == StandingKind::Key,
-            Actor::Run { .. } | Actor::Turn { .. } | Actor::Home => false,
+            Actor::Person(_) => call.execution().is_none(),
+            Actor::Turn { .. } => call.goes_with(entry),
+            Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
         };
-        if !theirs || call.execution().is_some() || owner.access() != Access::Own {
+        if !theirs || owner.access() != Access::Own {
             return Err(NOT_ITS_PERSON);
         }
         judge.registry(&self.core, &rows, owner.athanor(), entry)
@@ -761,6 +859,36 @@ impl Cards {
         let (rows, athanor) = (self.core.rows(tx), own(owner)?);
         let judge = &self.core.judge;
         judge.tool_server(&self.core, &rows, athanor, server, method, line)
+    }
+
+    /// Takes back all that was allowed of `entry` of `owner`'s, which is
+    /// removed in `tx`: every standing answer, and what was allowed once and
+    /// is not done yet. What waits to be answered about it is withdrawn.
+    /// Another entry may be made by that name, and is asked about as any,
+    /// though it is the same to the byte.
+    pub fn forgets<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        entry: &EntryRef,
+    ) -> Result<(), Refusal> {
+        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry)
+    }
+
+    /// What the environment of `program` of `owner`'s holds of their vault, if
+    /// it may be shown all of it now: a credential for each of
+    /// `Program::environment`, in its order. It is read as `program_session`
+    /// reads it, and is refused alike. Nothing is written down, and this is
+    /// leave to disclose nothing.
+    pub fn program_may<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        owner: &AthanorGrant<'x>,
+        program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal> {
+        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let judge = &self.core.judge;
+        judge.program_may(&self.core, &rows, athanor, program)
     }
 
     /// Leave to disclose what the environment of `program` of `owner`'s holds
@@ -872,6 +1000,16 @@ pub(crate) trait Asking: Send + Sync {
         line: Digest,
     ) -> Result<Allowed, Refusal>;
 
+    /// What a program's environment holds, if it may be shown it
+    /// (`Cards::program_may`).
+    fn program_may(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal>;
+
     /// Leave to disclose a program's environment to its session
     /// (`Cards::program_session`).
     fn program_session(
@@ -946,6 +1084,16 @@ impl Asking for Live {
         deck::tool_server(core, rows, athanor, server, method, line)
     }
 
+    fn program_may(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal> {
+        deck::program_may(core, rows, athanor, program)
+    }
+
     fn program_session(
         &self,
         core: &Core,
@@ -967,5 +1115,30 @@ impl Asking for Live {
         Ok(core
             .rows_mut(tx)
             .drop_answers_of(athanor, &defined.word())?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_nobody_would_see_is_spelled_out_and_all_of_it_is_accounted_for() {
+        assert_eq!(
+            spelled("src/été, ne pas \"lire\".rs"),
+            "src/été, ne pas \"lire\".rs"
+        );
+        assert_eq!(spelled("你好，世界"), "你好，世界");
+        assert_eq!(
+            spelled("a\u{202e}b\u{200b}\n"),
+            "a\\u{202e}b\\u{200b}\\u{a}"
+        );
+        let short = Fact::pieces("Said", "ab");
+        assert_eq!((short.len(), short[0].value.as_str()), (1, "ab"));
+        let long = Fact::pieces("Said", &"x".repeat(PIECE_CHARS * PIECES + 3));
+        assert_eq!(long.len(), PIECES + 1);
+        assert!(long[..PIECES].iter().all(|it| it.untrusted));
+        assert_eq!(long[PIECES].value, "3 more characters");
+        assert!(Fact::pieces("Said", "").is_empty());
     }
 }

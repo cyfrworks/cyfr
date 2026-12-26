@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::authority::Authority;
+use crate::authority::{Authority, OnceOnly, Settlement};
 use crate::model::{Case, Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::{shape, written};
 
@@ -28,7 +28,6 @@ const OWNERS: [(&str, &[&str]); 5] = [
             "channel",
             "vault",
             "share",
-            "key",
             "pairing",
             "system",
             "decision",
@@ -88,7 +87,16 @@ const ATHANOR_PREFIX: &str = "ath_";
 
 /// Those whose answer holds a secret that is kept as a hash alone: nobody
 /// can say it again.
-const SAID_ONCE: [&str; 3] = ["channel.pair", "invitation.create", "key.create"];
+const SAID_ONCE: [&str; 3] = ["channel.create", "channel.pair", "invitation.create"];
+
+/// Those that give something to whoever asks a registry for it, for good.
+const MADE_PUBLIC: [&str; 1] = ["entry.publish"];
+
+/// The card of a line that is allowed once at a time and never for good.
+const ASKED_EACH_TIME: &str = "line_once";
+
+/// The one that names a card.
+const CARD_TYPE: &str = "prima::CardId";
 
 /// The operations whose arguments say whether a call only takes authority
 /// away: pausing a chat or having it go on, narrowing a credential or
@@ -124,24 +132,23 @@ const UNSEATED: &str =
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
 const OF_OPERATIONS: [Rule<Operation>; 34] = [
+    // Its person would find out once it is done: they are asked each time,
+    // and nothing they said before is taken for a yes.
     (
-        "cli needs mcp: the command line speaks nothing else",
-        |_, op| op.cli && !op.mcp,
+        "what a turn destroys its person allows each time: it needs turn_approval: once_only",
+        |_, op| is_on_turns(op) && op.effect == "destructive" && !is_once_only(op),
     ),
     (
-        "cli and mcp need a caller that may be a key: neither presents a person",
-        |_, op| (op.cli || op.mcp) && !may_be_key(op),
-    ),
-    // Whoever calls by either presents a standing, and no standing's ceiling
-    // reaches the home's own scope (SECURITY.md §2.1): what administers a
-    // home is offered where its administrator is, and nowhere else.
-    (
-        "cli and mcp present a standing, and none reaches the home: scope: home needs neither",
-        |_, op| (op.cli || op.mcp) && op.scope == "home",
+        "what a turn publishes nobody takes back: it needs turn_approval: once_only",
+        |_, op| is_on_turns(op) && MADE_PUBLIC.contains(&&*op.name) && !is_once_only(op),
     ),
     (
-        "mcp needs the external plane: an agent calls from no other",
-        |_, op| op.mcp && !is_external(&op.planes),
+        "a turn whose person is asked is told so: it needs the answer asked, with the card",
+        |family, op| is_asked_about(op) && !answers_asked(family, op),
+    ),
+    (
+        "it answers asked, and turn_approval: none asks nobody",
+        |family, op| is_on_turns(op) && !is_asked_about(op) && answers_asked(family, op),
     ),
     ("kernel_only needs the external plane", |_, op| {
         op.kernel_only && !is_external(&op.planes)
@@ -336,11 +343,18 @@ const OF_STREAMS: [Rule<Stream>; 10] = [
 /// its name.
 type Held<T> = (&'static str, fn(&Authority, &T) -> bool);
 
+/// Why a caller class that a chat is of goes with a chat's ceiling, both ways.
+const NO_STANDINGS: &str =
+    "caller: channel or any is for what a ceiling names, and what a ceiling names needs either";
+
 /// What the kernel alone sends, and what is signed for: SECURITY.md §6.2 and
 /// contracts.md §3.2, as the tables have them. Without its row a change
 /// would go through on a session alone, and under a row the tables do not
 /// sign it for its card would say what it is not.
-const OF_NAMED_OPERATIONS: [Held<Operation>; 4] = [
+const OF_NAMED_OPERATIONS: [Held<Operation>; 5] = [
+    (NO_STANDINGS, |authority, op| {
+        admits_standings(&op.caller) != authority.is_standings(&op.name)
+    }),
     (
         "the kernel alone sends this: it needs kernel_only: true",
         |authority, op| authority.is_kernels(op) && !op.kernel_only,
@@ -362,7 +376,10 @@ const OF_NAMED_OPERATIONS: [Held<Operation>; 4] = [
     ),
 ];
 
-const OF_NAMED_STREAMS: [Held<Stream>; 2] = [
+const OF_NAMED_STREAMS: [Held<Stream>; 3] = [
+    (NO_STANDINGS, |authority, stream| {
+        admits_standings(&stream.caller) != authority.is_standings(&stream.name)
+    }),
     (
         "the kernel alone reads this: it needs kernel_only: true",
         |authority, stream| authority.reads_alone(&stream.name) && !stream.kernel_only,
@@ -381,8 +398,36 @@ fn is_read(op: &Operation) -> bool {
     op.effect == "read"
 }
 
-fn may_be_key(op: &Operation) -> bool {
-    matches!(op.caller.as_str(), "key" | "any")
+/// Whether a caller class is one that a chat is of.
+fn admits_standings(caller: &str) -> bool {
+    matches!(caller, "channel" | "any")
+}
+
+fn is_on_turns(op: &Operation) -> bool {
+    op.planes.iter().any(|plane| plane == "turn")
+}
+
+fn is_once_only(op: &Operation) -> bool {
+    op.turn_approval.as_deref() == Some("once_only")
+}
+
+/// Whether a turn's person is asked before it does this.
+fn is_asked_about(op: &Operation) -> bool {
+    matches!(op.turn_approval.as_deref(), Some("scoped" | "once_only"))
+}
+
+/// Whether it can be answered `asked`, which names the card.
+fn answers_asked(family: &Family, op: &Operation) -> bool {
+    let mut answers = op.answers.iter();
+    answers.any(|(name, kind)| {
+        let Type::Object(object) = family.resolved(kind) else {
+            return false;
+        };
+        let card = object.field("card").filter(|card| card.required);
+        let card = card.map(|card| family.resolved(&card.kind));
+        name == "asked"
+            && matches!(card, Some(Type::Text { rust: Some(rust), .. }) if rust == CARD_TYPE)
+    })
 }
 
 /// Whether every call says what it acts on.
@@ -855,13 +900,26 @@ pub fn authority(table: &Authority, rows: &[&str]) -> Vec<String> {
             say(format!("the line {} is asked on no card", line.line));
         }
     }
+    // What is asked each time is worth asking only if no answer stands.
+    let once_only = table
+        .lines
+        .iter()
+        .any(|line| line.once_only != OnceOnly::These(Vec::new()));
+    if once_only && !cards.iter().any(|card| card == ASKED_EACH_TIME) {
+        say("what is allowed once at a time is asked on no card".to_owned());
+    }
+    let for_good = |it: &&Settlement| it.card == ASKED_EACH_TIME && it.verdict == "allow_always";
+    if let Some(settlement) = table.settlements.iter().find(for_good) {
+        let surface = &settlement.surface;
+        say(format!(
+            "{ASKED_EACH_TIME} is allowed for good from {surface}, and it is asked each time"
+        ));
+    }
     let requests = &table.frame_requests;
     if !is_card(&requests.with_fresh) || !is_card(&requests.without_fresh) {
         say("a frame's request is asked on no card".to_owned());
     }
-    let triple = |it: &crate::authority::Settlement| {
-        format!("{} from {} with {}", it.card, it.surface, it.verdict)
-    };
+    let triple = |it: &Settlement| format!("{} from {} with {}", it.card, it.surface, it.verdict);
     named(
         "the settlement of",
         table.settlements.iter().map(triple).collect(),

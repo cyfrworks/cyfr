@@ -150,6 +150,8 @@ pub(super) struct Mind {
     /// How often it surely was not given, and when it is written again.
     unsent: u32,
     again_at: Instant,
+    /// Whether the service has it that the program waits.
+    waits_there: bool,
     numbered: u64,
     /// What it said that nobody asked for yet, and the bytes of it.
     said: VecDeque<BrainSaid>,
@@ -181,6 +183,7 @@ impl Mind {
             later: None,
             unsent: 0,
             again_at: Instant::now(),
+            waits_there: false,
             numbered: 0,
             said: VecDeque::new(),
             said_bytes: 0,
@@ -217,6 +220,16 @@ impl Mind {
     /// Whether the program began something by itself that no turn has yet.
     pub(super) fn has_woken(&self) -> bool {
         self.session.woke()
+    }
+
+    /// Whether it is at something though no turn has it: something of its
+    /// own runs, it began something by itself, or it said something nobody
+    /// has read. What runs is told by what it says last of that, so none of
+    /// the times it said so is anything to read.
+    pub(super) fn is_busy(&self) -> bool {
+        let is_read = |said: &BrainSaid| matches!(said, BrainSaid::Background(_));
+        let is_quiet = self.session.background().is_empty() && !self.session.woke();
+        !is_quiet || !self.said.iter().all(is_read)
     }
 
     /// An id of the home's own for the next command.
@@ -394,6 +407,7 @@ impl Mind {
         if let Command::Post(_) = command {
             self.later = Some(command.clone());
         }
+        self.waits_there = false;
         let sends = opus.clone();
         self.sending = Some(Box::pin(async move {
             match sends.locus.backends() {
@@ -501,13 +515,117 @@ impl Mind {
     }
 
     /// Tells the service that the program waits, so that it is what goes
-    /// first where there is no room.
-    pub(super) async fn rests(&self, opus: &Opus) {
+    /// first where there is no room. One that is at something is not.
+    pub(super) async fn rests(&mut self, opus: &Opus) {
+        if !self.is_busy() {
+            self.tells(opus, true).await;
+        }
+    }
+
+    /// Takes that back once the program is at something, though it rests. It
+    /// is not said again while it does: that could arrive after the work
+    /// somebody gives it.
+    pub(super) async fn rests_no_more(&mut self, opus: &Opus) {
+        if self.is_busy() && self.waits_there {
+            self.tells(opus, false).await;
+        }
+    }
+
+    async fn tells(&mut self, opus: &Opus, waits: bool) {
         if let (Ok((named, of)), Ok(backends)) =
             (opus.runs_as(&self.live).await, opus.locus.backends())
         {
-            // One that is not told so is let go of as any other is.
-            drop(backends.send(&of, &named, Vec::new(), true).await);
+            // One that is not told of so is let go of as any other is.
+            let told = backends.send(&of, &named, Vec::new(), waits).await;
+            if told.is_ok() {
+                self.waits_there = waits;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+
+    use super::super::rests::tests::mind;
+    use super::*;
+    use crate::locus::brain::VERSION;
+    use crate::locus::brain::command::{Config, Start};
+    use crate::programs::held::Held;
+    use crate::programs::held::tests::person;
+
+    /// Has `mind` read `line`, and keep what it says.
+    fn hears(mind: &mut Mind, line: &Value) {
+        let read = mind.session.read(line.to_string().as_bytes(), 0);
+        let event = read.unwrap_or_else(|why| panic!("{line}: {why:?}"));
+        mind.said.extend(match event.unwrap() {
+            Event::Background(_) => Some(BrainSaid::Background(mind.background())),
+            Event::Native { what, .. } => Some(BrainSaid::from(what)),
+            Event::Woke => Some(BrainSaid::Woke),
+            _ => None,
+        });
+    }
+
+    /// One that waits for its first work.
+    fn started() -> Mind {
+        let mut mind = mind(&Arc::<Held>::default(), 1, person(1), false);
+        hears(
+            &mut mind,
+            &json!({ "t": "hello", "v": VERSION, "driver": "d", "boot": "b" }),
+        );
+        let config = Config {
+            model: None,
+            effort: None,
+            access: None,
+        };
+        let start = Command::Start(Start {
+            generation: 1,
+            config,
+            session: None,
+            system: None,
+            pending: None,
+            tools: None,
+        });
+        mind.session.write(&start, 0).unwrap();
+        hears(
+            &mut mind,
+            &json!({ "t": "started", "session": "s", "fresh": true, "held": [] }),
+        );
+        mind
+    }
+
+    /// What it has running, what it began by itself and what it said that
+    /// nobody read are each something it is at. That something of its own runs
+    /// no more is not.
+    #[tokio::test]
+    async fn a_brain_no_turn_has_may_be_at_something() {
+        let runs = json!({ "t": "background", "on": ["npm run dev"] });
+        let is_done = json!({ "t": "background", "on": [] });
+        let used = json!({ "t": "usage", "gen": 1, "total": "s", "accounting": "unavailable" });
+        let woke = json!({ "t": "woke" });
+        for (says, is_busy) in [
+            (vec![], false),
+            (vec![&runs], true),
+            (vec![&runs, &is_done], false),
+            (vec![&runs, &is_done, &runs], true),
+            (vec![&used], true),
+            (vec![&runs, &used, &is_done], true),
+            (vec![&woke], true),
+        ] {
+            let mut mind = started();
+            says.iter().for_each(|line| hears(&mut mind, line));
+            assert_eq!(mind.is_busy(), is_busy, "{says:?}");
+        }
+        // Once that is read there is nothing. What it began goes on until it is
+        // given its next work.
+        for (says, is_busy) in [(&used, false), (&woke, true)] {
+            let mut mind = started();
+            hears(&mut mind, says);
+            assert!(mind.kept().is_some());
+            assert_eq!(mind.is_busy(), is_busy, "{says}");
         }
     }
 }

@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The seven kinds of fragment, one of each for every family that has it.
+//! The five kinds of fragment, one of each for every family that has it.
 
 mod conformance;
-mod go;
-mod mcp;
 mod roster;
 mod rust;
 mod typescript;
 
-use crate::model::{Family, Type};
+use crate::model::Family;
 use crate::tree::Fragments;
 
 /// What every generated file says of itself.
@@ -31,20 +29,14 @@ pub enum Destination {
     Roster,
     App,
     KernelAllow,
-    /// Families with an operation on the command line.
-    Go,
-    /// Families with an operation offered over MCP.
-    Mcp,
     Conformance,
 }
 
-pub const DESTINATIONS: [Destination; 7] = [
+pub const DESTINATIONS: [Destination; 5] = [
     Destination::Rust,
     Destination::Roster,
     Destination::App,
     Destination::KernelAllow,
-    Destination::Go,
-    Destination::Mcp,
     Destination::Conformance,
 ];
 
@@ -60,8 +52,6 @@ impl Destination {
             Self::Roster => one("crates/cyfrd/src/gen/roster", ".rs"),
             Self::App => one("web/prism/app/src/gen", ".ts"),
             Self::KernelAllow => one("web/prism/kernel/src/gen/allow", ".ts"),
-            Self::Go => one("apps/codex/internal/ops/v2", "_gen.go"),
-            Self::Mcp => one("contracts/generated/mcp", ".json"),
             Self::Conformance => one("contracts/generated/conformance", ".json"),
         }
     }
@@ -85,18 +75,13 @@ impl Destination {
         Ok(format!("{folder}/{}{suffix}", family.name))
     }
 
-    /// The fragment of `family`, or none when the family has nothing here.
-    fn fragment(self, family: &Family) -> Result<Option<String>, String> {
-        let operations =
-            |has: fn(&crate::model::Operation) -> bool| family.operations.iter().any(has);
+    fn fragment(self, family: &Family) -> Result<String, String> {
         Ok(match self {
-            Self::Rust => Some(rust::fragment(family)?),
-            Self::Roster => Some(roster::fragment(family)?),
-            Self::App => Some(typescript::app(family)),
-            Self::KernelAllow => Some(typescript::allow(family)),
-            Self::Go => operations(|op| op.cli).then(|| go::fragment(family)),
-            Self::Mcp => operations(|op| op.mcp).then(|| mcp::fragment(family)),
-            Self::Conformance => Some(conformance::fragment(family)),
+            Self::Rust => rust::fragment(family)?,
+            Self::Roster => roster::fragment(family)?,
+            Self::App => typescript::app(family),
+            Self::KernelAllow => typescript::allow(family),
+            Self::Conformance => conformance::fragment(family),
         })
     }
 }
@@ -106,9 +91,7 @@ pub fn all(families: &[Family]) -> Result<Fragments, String> {
     let mut fragments = Fragments::new();
     for family in families {
         for destination in DESTINATIONS {
-            if let Some(text) = destination.fragment(family)? {
-                fragments.insert(destination.path(family)?, text);
-            }
+            fragments.insert(destination.path(family)?, destination.fragment(family)?);
         }
     }
     Ok(fragments)
@@ -136,58 +119,6 @@ fn json_text(value: &serde_json::Value) -> String {
     format!("{value:#}\n")
 }
 
-/// `kind` as JSON Schema with every reference in its place, for a reader
-/// that has no `$defs`.
-fn schema(family: &Family, kind: &Type) -> serde_json::Value {
-    use serde_json::json;
-    match kind {
-        Type::Ref(name) => schema(family, family.def(name)),
-        Type::Object(object) => object_schema(family, object),
-        Type::Text { min, max, .. } => {
-            json!({ "type": "string", "minLength": min, "maxLength": max })
-        }
-        Type::Enum(values) => json!({ "type": "string", "enum": values }),
-        Type::Integer { min, max } => json!({ "type": "integer", "minimum": min, "maximum": max }),
-        Type::Boolean => json!({ "type": "boolean" }),
-        Type::List { items, min, max } => json!({
-            "type": "array", "items": schema(family, items), "minItems": min, "maxItems": max
-        }),
-        Type::Document { .. } => json!({ "type": "object" }),
-        Type::OneOf(cases) => {
-            json!({ "oneOf": cases.iter().map(|case| case_schema(family, case)).collect::<Vec<_>>() })
-        }
-    }
-}
-
-fn case_schema(family: &Family, (name, kind): &(String, Type)) -> serde_json::Value {
-    serde_json::json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": [name],
-        "properties": { name: schema(family, kind) }
-    })
-}
-
-fn object_schema(family: &Family, object: &crate::model::Object) -> serde_json::Value {
-    let required: Vec<&str> = object
-        .fields
-        .iter()
-        .filter(|field| field.required)
-        .map(|field| &*field.name)
-        .collect();
-    let properties: serde_json::Map<_, _> = object
-        .fields
-        .iter()
-        .map(|field| (field.name.clone(), schema(family, &field.kind)))
-        .collect();
-    serde_json::json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": required,
-        "properties": properties
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,44 +129,22 @@ mod tests {
     }
 
     #[test]
-    fn a_family_has_a_fragment_where_it_has_something_to_say() {
-        let fragments = all(&families()).unwrap();
-        let of = |family: &str| -> Vec<&str> {
-            let named = |path: &&String| {
-                let file = path.rsplit('/').next().unwrap_or_default();
-                file.split('.')
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches("_gen")
-                    == family
-            };
-            fragments.keys().filter(named).map(String::as_str).collect()
-        };
+    fn a_family_has_a_fragment_of_each_kind_and_no_other() {
+        let families = families();
+        let fragments = all(&families).unwrap();
+        assert_eq!(fragments.len(), families.len() * DESTINATIONS.len());
+        let is_message = |path: &&String| path.contains("/message.");
+        let of_message: Vec<&String> = fragments.keys().filter(is_message).collect();
         assert_eq!(
-            of("message"),
+            of_message,
             [
-                "apps/codex/internal/ops/v2/message_gen.go",
                 "contracts/generated/conformance/message.json",
-                "contracts/generated/mcp/message.json",
                 "crates/aqua/src/gen/message.rs",
                 "crates/cyfrd/src/gen/roster/message.rs",
                 "web/prism/app/src/gen/message.ts",
                 "web/prism/kernel/src/gen/allow/message.ts",
             ]
         );
-        // On no command line or offered over no MCP: nothing in either.
-        let families = families();
-        for family in &families {
-            let of = of(&family.name);
-            let has = |folder: &str| of.iter().any(|path| path.starts_with(folder));
-            let operations = || family.operations.iter();
-            let (cli, mcp) = (operations().any(|op| op.cli), operations().any(|op| op.mcp));
-            assert_eq!(has("apps/codex/"), cli, "{}", family.name);
-            assert_eq!(has("contracts/generated/mcp/"), mcp, "{}", family.name);
-            let everywhere = 5 + usize::from(cli) + usize::from(mcp);
-            assert_eq!(of.len(), everywhere, "{}", family.name);
-        }
-        assert!(families.iter().any(|family| of(&family.name).len() == 5));
     }
 
     /// An owner without a crate has its types written nowhere, and never in

@@ -26,7 +26,7 @@ use crate::teller::Teller;
 use crate::{Config, Refused, Stop, log};
 
 /// The most connections at once. The rest wait to be accepted.
-const MAX_CONNECTIONS: usize = 64;
+const MAX_CONNECTIONS: usize = 512;
 
 /// How long a teller waits before it ends.
 #[derive(Debug, Clone, Copy)]
@@ -62,6 +62,18 @@ pub(crate) fn harden() -> Result<(), Stop> {
         .map_err(Stop::failed("refusing dumps"))?;
     rustix::thread::set_no_new_privs(true).map_err(Stop::failed("refusing privileges"))?;
     Ok(())
+}
+
+/// As many files as the system lets this have. A job that sends something has
+/// a connection of its own beside the home's, and what a process begins with
+/// may be less than two for each of `MAX_CONNECTIONS`.
+fn widen() -> Result<(), Stop> {
+    let files = rustix::process::getrlimit(Resource::Nofile);
+    let files = Rlimit {
+        current: files.maximum,
+        ..files
+    };
+    rustix::process::setrlimit(Resource::Nofile, files).map_err(Stop::failed("opening files"))
 }
 
 /// The user this runs as, which is never the home's: a home that could read
@@ -105,6 +117,7 @@ fn is_home(stream: &UnixStream, home: u32) -> bool {
 /// Does the home's jobs until there was none for a while.
 pub fn serve(config: &Config) -> Result<(), Stop> {
     harden()?;
+    widen()?;
     let own = own_user(config.home_uid)?;
     let folder = Folder::open(&config.dir, own)?;
     let policy = Policy::load(&folder)?;

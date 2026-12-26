@@ -11,15 +11,14 @@ operations:
     summary: Build a version of an entry from its source.
     effect: execute
     planes: [external, turn]
-    caller: any
+    turn_approval: scoped
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -35,6 +34,15 @@ operations:
           items: { $ref: "#/$defs/Entry" }
     answers:
       build: { $ref: "#/$defs/Build" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Build this
       sentence: The new version is stored and does not run until you choose it.
@@ -44,15 +52,14 @@ operations:
     summary: Whether an entry's source can be built.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -84,15 +91,14 @@ operations:
     summary: What this CYFR can build with.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
       toolchains:
@@ -108,6 +114,12 @@ operations:
       title: Toolchains
 
 $defs:
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
   Entry:
     type: string
     minLength: 5

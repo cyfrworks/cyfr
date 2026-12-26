@@ -9,15 +9,19 @@
 //! more by the transaction that makes the offer, of the very bytes that were
 //! copied (`cleared`).
 //!
-//! An offer is its two people's. Each reaches it by their own seat, and
-//! every statement asks for one of the two. It ends once, by one statement
-//! that lets its copies go whoever ends it (`ends`).
+//! An offer is its two people's, for as long as both sit where it was made.
+//! Each reaches it by their own seat, and every statement asks for one of the
+//! two. It ends once, by one statement that lets its copies go whoever ends
+//! it (`ends`), and with either's seat where nobody else does (`LostSeats`).
+//! Which seats those were is told by the thread's revision and by no clock:
+//! whoever left and is back sits there anew.
 
 use std::sync::Arc;
 
 use arca::{
-    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Reaction, Record,
-    Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StoreError, Tx, Value, WriteTx,
+    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Params, Reaction,
+    Record, Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StandingRev, StoreError, Tx, Value,
+    WriteTx,
 };
 use prima::digest::Digest;
 use prima::flow::Widening;
@@ -26,24 +30,24 @@ use prima::{
     AthanorId, CardId, Class, OfferId, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet,
     SharedThreadId,
 };
+use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{
-    Admitted, Clearance, Entered, Execution, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged,
+    Admitted, Clearance, Execution, Left, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged, Seated,
 };
 
 use super::sweep::{self, Kind};
 use super::tree::{self, NO_FILE, Staged};
 use super::{
-    CORRUPT, Files, KEEPS_CHANGING, OFFER_CHANGED, PATH_INVALID, TRIES, Transfers, athanor,
-    has_read, id, natural, own, stored,
+    CORRUPT, Files, KEEPS_CHANGING, OFFER_CHANGED, PATH_INVALID, TRIES, athanor, has_read, id,
+    natural, stored,
 };
-use crate::core::asking;
 use crate::core::files::{FilePath, OfferState};
 use crate::locus::random;
 use crate::ops::{FileDecline, FileOffer, FileOffers, FileWithdraw};
 use crate::rows::{read_scopes, write_scopes};
 use crate::tables::{
-    ADD_OFFER, CURSORS, END_OFFER, GIVEN_UP, OFFER, OFFERED_UNDER, OFFERS, OPEN_OFFERS, OpusTables,
+    ADD_OFFER, CURSORS, END_OFFER, GIVEN_UP, OFFER, OFFERED_UNDER, OFFERS, OpusTables,
 };
 
 /// How long an offer waits for its recipient.
@@ -122,6 +126,8 @@ pub(crate) struct Offer {
     pub(crate) recipient: PersonId,
     pub(crate) files: Vec<Offered>,
     pub(crate) state: OfferState,
+    /// The revision of its thread as it was made.
+    pub(super) thread_rev: Revision,
     pub(crate) offered_at: u64,
     pub(crate) expires_at: u64,
 }
@@ -140,6 +146,7 @@ impl Record for Offer {
                 drew_on: read_scopes(row.text("read_scopes")?)?,
             }],
             state: OfferState::from_name(row.text("state")?).ok_or(CORRUPT)?,
+            thread_rev: Revision(natural(row, "thread_rev")?),
             offered_at: natural(row, "offered_at")?,
             expires_at: natural(row, "expires_at")?,
         })
@@ -180,10 +187,13 @@ fn whole(rows: Vec<Offer>) -> Vec<Offer> {
 
 impl Offer {
     /// How it stands at `now`, where `sitting` are who sits in its thread.
-    /// One past its time and one whose two people do not both sit there wait
-    /// for nobody, whether or not anything has ended them yet.
-    pub(super) fn stands(&self, now: u64, sitting: &[PersonId]) -> OfferState {
-        let both = sitting.contains(&self.sender) && sitting.contains(&self.recipient);
+    /// One past its time and one whose two people have not both sat there
+    /// since it was made wait for nobody, whether or not anything has ended
+    /// them yet.
+    pub(super) fn stands(&self, now: u64, sitting: &[Seated]) -> OfferState {
+        let since = |it: &Seated| it.since <= self.thread_rev;
+        let sits = |who| sitting.iter().any(|it| it.person == who && since(it));
+        let both = sits(self.sender) && sits(self.recipient);
         self.state.stands(now >= self.expires_at || !both)
     }
 }
@@ -201,11 +211,38 @@ pub(super) fn find(rows: &impl ScopedRead, id: OfferId) -> Result<Offer, Refusal
     whole(rows).pop().ok_or(NO_OFFER)
 }
 
+/// One of the two of an offer, as whom it is ended: by their seat, or once
+/// they left or its time came as what they had begun.
+pub(super) trait Ends {
+    fn ends(&self, params: impl Params) -> Result<(), StoreError>;
+    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError>;
+}
+
+impl Ends for SharedTx<'_, '_> {
+    fn ends(&self, params: impl Params) -> Result<(), StoreError> {
+        self.run(END_OFFER, params).map(drop)
+    }
+
+    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError> {
+        self.release_blob(holder)
+    }
+}
+
+impl Ends for Left<'_, '_> {
+    fn ends(&self, params: impl Params) -> Result<(), StoreError> {
+        self.run(END_OFFER, params).map(drop)
+    }
+
+    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError> {
+        self.release_blob(holder)
+    }
+}
+
 /// Ends the open offer `id` as `state`, which lets its copies go and gives
 /// its sender back what they were charged. It is asked by one of its two.
 pub(super) fn ends(
     tx: &WriteTx<'_>,
-    rows: &SharedTx<'_, '_>,
+    by: &impl Ends,
     id: OfferId,
     state: OfferState,
 ) -> Result<(), Refusal> {
@@ -214,10 +251,11 @@ pub(super) fn ends(
         ("state", Value::Text(state.name())),
         ("offer_id", Value::Text(&offer)),
     ];
-    rows.run(END_OFFER, ended)?;
-    rows.release_blob(holder(id))?;
-    sweep::settled(&tx.home::<OpusTables>(), Kind::Offer, id)?;
-    rows.signal(OFFER_CHANGED);
+    by.ends(ended)?;
+    by.lets_go(holder(id))?;
+    let home = tx.home::<OpusTables>();
+    sweep::settled(&home, Kind::Offer, id)?;
+    home.signal(OFFER_CHANGED);
     Ok(())
 }
 
@@ -359,13 +397,13 @@ impl Record for Made {
     }
 }
 
-/// Everyone who sits where `seat` is.
+/// Everyone who sits where `seat` is, and since when.
 pub(super) fn sitting<'x>(
     sanctum: &Sanctum,
     tx: &impl Tx<'x>,
     seat: &SeatCheck<'x>,
-) -> Result<Vec<PersonId>, Refusal> {
-    sanctum.shared_threads().people(tx, seat)
+) -> Result<Vec<Seated>, Refusal> {
+    sanctum.shared_threads().seats(tx, seat)
 }
 
 /// The seat of whoever offers something as `call` says, while the one they
@@ -379,7 +417,7 @@ fn beside<'x>(
     if to == seat.person() {
         return Err(TO_YOURSELF);
     }
-    let there = sitting(sanctum, tx, &seat)?;
+    let there = sanctum.shared_threads().people(tx, &seat)?;
     there.contains(&to).then_some(seat).ok_or(NOT_THERE)
 }
 
@@ -504,11 +542,11 @@ impl Files<'_> {
         let made = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let args = call.args();
             let seat = beside(&sanctum, tx, &call)?;
-            let (theirs, rows) = (tx.athanor(&call.enter(tx)?), tx.shared(&seat));
+            let rows = tx.shared(&seat);
             if let Some(card) = cleared((&sanctum, tx), &rows, &call, &files)? {
                 return Ok(Offering::Asked(card));
             }
-            let now = tx.now().0;
+            let (now, StandingRev(at)) = (tx.now().0, seat.standing());
             let made = Made {
                 id: OfferId::mint(now, random()?),
                 expires_at: now + OPEN_MS,
@@ -531,6 +569,7 @@ impl Files<'_> {
                     ("snapshot", Value::Text(&digest)),
                     ("holder", Value::Text(&holder.0)),
                     ("state", Value::Text(OfferState::Offered.name())),
+                    ("thread_rev", stored(at.0)),
                     ("offered_at", stored(now)),
                     ("expires_at", stored(made.expires_at)),
                     ("call_key", key.as_deref().map_or(Value::Null, Value::Text)),
@@ -538,10 +577,8 @@ impl Files<'_> {
                 rows.run(ADD_OFFER, row)?;
                 rows.publish_blob(copy.blob, holder.clone(), copy.charge)?;
             }
-            let as_sender = Transfers::of(&own(&theirs)?, rows.person());
-            let home = tx.home::<OpusTables>();
-            let of = (Kind::Offer, made.id);
-            sweep::awaits(&home, of, rows.scope(), &as_sender, made.expires_at)?;
+            let (home, between) = (tx.home::<OpusTables>(), [rows.person(), args.to]);
+            sweep::offered(&home, made.id, (rows.scope(), at), between, made.expires_at)?;
             rows.signal(OFFER_CHANGED);
             Ok(Offering::Made(made))
         });
@@ -644,27 +681,10 @@ impl Files<'_> {
 /// How many offers one transaction ends.
 const ENDED_AT_ONCE: usize = 200;
 
-/// An open offer, and the two people it is between.
-struct Between {
-    id: OfferId,
-    of: [PersonId; 2],
-}
-
-impl Record for Between {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self {
-            id: id(row, "offer_id", OfferId::parse)?,
-            of: [
-                id(row, "sender", PersonId::parse)?,
-                id(row, "recipient", PersonId::parse)?,
-            ],
-        })
-    }
-}
-
-/// Ends the open offers between two people who no longer both sit in a
-/// thread, once one of them has left it. Whoever of the two is still there
-/// is by whose seat it is done.
+/// Ends the open offers of a thread that are to or by someone who left it, as
+/// theirs: those that were made before they did, whoever else has left by
+/// then and whether or not they are back. The home's own list says which
+/// there are, since they may read the thread no more.
 pub(crate) struct LostSeats(pub(crate) Arc<Sanctum>);
 
 impl Consumer for LostSeats {
@@ -679,29 +699,21 @@ impl Consumer for LostSeats {
     const REDUCES_AUTHORITY: bool = true;
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        let SeatChanged { seated, .. } = record.read()?;
-        if seated {
+        let SeatChanged { thread, .. } = record.read()?;
+        let Some(left) = self.0.reactions().left(tx, record)? else {
             return Ok(Reaction::Done);
+        };
+        let of = (ScopeId::Shared(thread), record.source_revision());
+        let home = tx.home::<OpusTables>();
+        let over = sweep::offers_before(&home, of, left.person(), ENDED_AT_ONCE)?;
+        for id in &over {
+            ends(tx, &left, *id, OfferState::Ended)?;
         }
-        if let Entered::Seats(seats) = self.0.reactions().enter(tx, record)? {
-            let there: Vec<_> = seats.iter().map(SeatCheck::person).collect();
-            let mut ended = 0;
-            for seat in &seats {
-                let rows = tx.shared(seat);
-                let open: Vec<Between> = rows.many(OPEN_OFFERS, ())?;
-                let left = open
-                    .iter()
-                    .filter(|offer| !offer.of.iter().all(|person| there.contains(person)));
-                for offer in left {
-                    if ended == ENDED_AT_ONCE {
-                        return Ok(Reaction::More);
-                    }
-                    ends(tx, &rows, offer.id, OfferState::Ended)?;
-                    ended += 1;
-                }
-            }
-        }
-        Ok(Reaction::Done)
+        Ok(if over.len() == ENDED_AT_ONCE {
+            Reaction::More
+        } else {
+            Reaction::Done
+        })
     }
 }
 

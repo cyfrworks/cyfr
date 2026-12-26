@@ -5,19 +5,21 @@
 //! started before still goes on.
 
 use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WallTime};
-use prima::op::Effect;
+use prima::json;
 use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId};
+use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
-use sanctum::{Admitted, Ceiling, Repeat};
+use sanctum::cards::Fact;
+use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::Opus;
 use crate::core::fire::{self, Due};
-use crate::ops::schedule::{self, Note, ScheduleState, Started, Starts, When};
+use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, Starts, When};
 use crate::ops::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleList, ScheduleListAnswer, ScheduleSet,
-    ScheduleSetAnswer,
+    ScheduleSetAnswer, ScheduleSetArgs,
 };
 use crate::runs::{Begun, Origin};
 use crate::tables::{
@@ -60,13 +62,13 @@ const NOT_FOUND: Refusal = Refusal::new(
 
 /// A schedule as its athanor's rows have it.
 pub(crate) struct Schedule {
-    id: StandingId,
-    title: String,
-    when: When,
+    pub(crate) id: StandingId,
+    pub(crate) title: String,
+    pub(crate) when: When,
     pub(crate) due: Due,
     pub(crate) starts: Starts,
     /// When it is next due. None for one that is paused or over.
-    next: Option<u64>,
+    pub(crate) next: Option<u64>,
     last: Option<Last>,
 }
 
@@ -83,6 +85,76 @@ impl Record for Schedule {
             last: triggers::last(row)?,
         })
     }
+}
+
+impl Schedule {
+    /// What a turn's person is asked before it is ended.
+    fn ending(&self) -> Result<About, arca::StoreError> {
+        let of = (self.id, self.id.to_string());
+        let set = (&self.title, &self.when, &self.starts);
+        triggers::ending(of, &self.title, triggers::named(&self.starts), set)
+    }
+
+    /// Whether it is as `args` say already.
+    fn is_so(&self, args: &ScheduleSetArgs) -> bool {
+        let is_paused = args.paused.unwrap_or_default();
+        self.title == args.title
+            && self.when == args.when
+            && self.starts == args.starts
+            && self.next.is_none() == is_paused
+    }
+}
+
+/// When something starts, as a card says it.
+fn said(when: &When) -> String {
+    match when {
+        When::Cron(Cron { expression, zone }) => {
+            let ahead = if *zone < 0 { '-' } else { '+' };
+            let (hours, minutes) = (zone.abs() / 60, zone.abs() % 60);
+            format!("{expression} at UTC{ahead}{hours:02}:{minutes:02}")
+        }
+        When::At(at) => fire::utc(*at),
+    }
+}
+
+/// What a turn's person is asked before a schedule is as `args` say, in the
+/// place of what it was `before`: all that would run while they are away. An
+/// answer for good is for what is started, and of one there is for that one.
+fn setting(args: &ScheduleSetArgs, before: Option<&Schedule>) -> Result<About, arca::StoreError> {
+    let (starts, entry) = match &args.starts {
+        Starts::Reagent(reagent) => {
+            let entry = reagent.entry.unversioned();
+            (entry.to_string(), Some(entry))
+        }
+        Starts::Thread(note) => (format!("a note in {}", note.thread), None),
+    };
+    let on = match before {
+        Some(before) => format!("{}, starting {starts}", before.id),
+        None => starts,
+    };
+    let mut facts = Vec::new();
+    if let Some(before) = before {
+        facts.push(Fact::written("Changes", &before.title));
+        facts.push(Fact::written("Starts now", triggers::named(&before.starts)));
+        facts.push(Fact::written("Runs now", said(&before.when)));
+        if before.next.is_none() {
+            facts.push(Fact::said("Is now", "Paused, or over"));
+        }
+    }
+    facts.push(Fact::written("Called", &args.title));
+    facts.push(Fact::written("When", said(&args.when)));
+    facts.push(Fact::written("Starts", triggers::named(&args.starts)));
+    facts.extend(match &args.starts {
+        Starts::Reagent(reagent) => Fact::pieces("With", &json::write(reagent.input.value())),
+        Starts::Thread(note) => Fact::pieces("Says", &note.note),
+    });
+    let is_paused = args.paused.unwrap_or_default();
+    if is_paused {
+        facts.push(Fact::said("Paused", "It starts nothing until it goes on"));
+    }
+    let was = before.map(|it| (it.id, &it.title, &it.when, &it.starts, it.next.is_none()));
+    let so = (&args.title, &args.when, &args.starts, is_paused);
+    triggers::about(on, entry, (was, so), facts)
 }
 
 pub(crate) fn find(
@@ -168,6 +240,9 @@ impl Schedules<'_> {
         triggers::note(rows, schedule)
     }
 
+    /// Sets a schedule, a new one or one there is. What is so already stays as
+    /// it is, with the time it next starts at, though that has come. The
+    /// person of a turn is asked before anything changes.
     pub(crate) async fn set(
         &self,
         op: Admitted<ScheduleSet>,
@@ -192,17 +267,28 @@ impl Schedules<'_> {
                 ("starts", Value::Text(&starts)),
                 ("entry", text(&entry)),
             ];
+            let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
+            let before = before.transpose()?;
+            if let Some(before) = before.as_ref().filter(|it| it.is_so(args)) {
+                let (schedule, next) = (before.id, before.next);
+                return Ok(ScheduleSetAnswer::Set { schedule, next });
+            }
             let now = rows.now().0;
             let next = match args.schedule {
                 Some(id) => triggers::later(&rows, id, &due, now)?,
                 None => fire::next(&due, now),
             };
-            let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
-            let before = before.transpose()?;
             // One that is over may be called something else, and one is not
             // set for a time that has passed.
             if next.is_none() && before.as_ref().is_none_or(|it| it.when != args.when) {
                 return Err(NEVER);
+            }
+            if before.is_none() {
+                triggers::has_room(&rows)?;
+            }
+            let about = setting(args, before.as_ref())?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(ScheduleSetAnswer::Asked { card });
             }
             let id = match before {
                 Some(before) => {
@@ -213,12 +299,10 @@ impl Schedules<'_> {
                     before.id
                 }
                 None => {
-                    triggers::has_room(&rows)?;
-                    let id = opus.sanctum.standings().mint(
-                        tx,
-                        &grant,
-                        ceiling(StandingKind::Schedule),
-                    )?;
+                    let id = opus
+                        .sanctum
+                        .standings()
+                        .mint(tx, &grant, StandingKind::Schedule)?;
                     let (named, key) = (id.to_string(), op.key().map(keyed));
                     let [title, due, starts, entry] = said;
                     let first = [
@@ -251,7 +335,9 @@ impl Schedules<'_> {
         set.await
     }
 
-    /// The schedule the first call made, or changed, as it stands now.
+    /// The schedule the first call made, or changed, as it stands now. One of
+    /// a turn's that is not as it said may have had its person asked, and have
+    /// changed nothing: nobody can say.
     pub(crate) async fn was_set(
         &self,
         op: Repeat<ScheduleSet>,
@@ -269,6 +355,9 @@ impl Schedules<'_> {
                 }
             };
             let found = find(&rows, id)?.ok_or(GONE)?;
+            if op.is_by_a_turn() && !found.is_so(op.args()) {
+                return Err(GONE);
+            }
             Ok(ScheduleSetAnswer::Set {
                 schedule: id,
                 next: found.next,
@@ -312,6 +401,7 @@ impl Schedules<'_> {
     }
 
     /// Ends a schedule for good, and stops what it started that still runs.
+    /// The person of a turn is asked first.
     pub(crate) async fn delete(
         &self,
         op: Admitted<ScheduleDelete>,
@@ -319,16 +409,14 @@ impl Schedules<'_> {
         let opus = self.opus.clone();
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, schedule) = (op.enter(tx)?, op.args().schedule);
-            find(&tx.athanor(&grant), schedule)?.ok_or(NOT_FOUND)?;
+            let found = find(&tx.athanor(&grant), schedule)?.ok_or(NOT_FOUND)?;
+            let about = found.ending()?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(ScheduleDeleteAnswer::Asked { card });
+            }
             triggers::end(&opus, tx, &grant, schedule)?;
             Ok(ScheduleDeleteAnswer::Deleted { schedule })
         });
         ended.await
     }
-}
-
-/// The most a trigger's standing does: it calls no operation by name.
-pub(crate) const fn ceiling(kind: StandingKind) -> Ceiling {
-    let effects = Vec::<Effect>::new();
-    Ceiling { kind, effects }
 }

@@ -16,8 +16,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: false
-    mcp: false
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
       settings:
@@ -44,8 +42,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     args:
       type: object
       additionalProperties: false

@@ -49,6 +49,7 @@ pub mod system {
             owner: "sanctum",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
@@ -57,8 +58,6 @@ pub mod system {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: false,
-            mcp: false,
             resource: None,
             labels: &[],
             title: "Standing answers",
@@ -108,6 +107,7 @@ pub mod system {
             owner: "sanctum",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
@@ -116,8 +116,6 @@ pub mod system {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: false,
-            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "answer",
                 kind: "standing_answer",
@@ -173,6 +171,7 @@ pub mod system {
             owner: "sanctum",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
@@ -181,8 +180,6 @@ pub mod system {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
-            cli: false,
-            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "answer",
                 kind: "standing_answer",
@@ -235,6 +232,7 @@ pub mod system {
             owner: "sanctum",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
@@ -243,8 +241,6 @@ pub mod system {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: false,
-            mcp: false,
             resource: None,
             labels: &[("item", "What")],
             title: "Use this again",
@@ -312,6 +308,7 @@ pub mod system {
             owner: "sanctum",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: true,
@@ -320,8 +317,6 @@ pub mod system {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::ByCard,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "card",
                 kind: "card",
@@ -395,6 +390,8 @@ pub mod system {
         Ask,
         #[serde(rename = "tool")]
         Tool,
+        #[serde(rename = "operation")]
+        Operation,
         #[serde(rename = "aloud")]
         Aloud,
     }
@@ -499,6 +496,8 @@ pub mod system {
         Ask,
         #[serde(rename = "tool")]
         Tool,
+        #[serde(rename = "operation")]
+        Operation,
         #[serde(rename = "aloud")]
         Aloud,
     }

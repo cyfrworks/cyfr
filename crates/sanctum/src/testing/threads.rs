@@ -4,6 +4,7 @@
 //! How a test's gates decide of seats, and what a test does to the shared
 //! threads of a home that decides by its rows.
 
+use std::collections::btree_map::Entry;
 use std::ops::Range;
 
 use super::*;
@@ -13,7 +14,7 @@ use crate::ops::settings::Caps;
 use crate::rows::{AthanorRow, FrameRow, PersonRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::shared_threads::{
-    Manner, NO_PERSON, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seats, Unseated, drawn,
+    Manner, NO_PERSON, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seated, Seats, Unseated, drawn,
     seat_changed, unseat_everywhere,
 };
 use crate::tables::paired;
@@ -29,18 +30,22 @@ struct Room {
     pair: Option<(PersonId, PersonId)>,
     /// The call that made it, by its key.
     made_under: Option<CallKey>,
-    seats: BTreeSet<PersonId>,
+    /// Everyone who sits there, and the revision that seated them.
+    seats: BTreeMap<PersonId, u64>,
     /// Rises whenever who sits there changes.
     rev: u64,
 }
 
 impl Room {
     fn seat(&mut self, person: PersonId) {
-        self.rev += u64::from(self.seats.insert(person));
+        if let Entry::Vacant(seat) = self.seats.entry(person) {
+            self.rev += 1;
+            seat.insert(self.rev);
+        }
     }
 
     fn unseat(&mut self, person: PersonId) {
-        self.rev += u64::from(self.seats.remove(&person));
+        self.rev += u64::from(self.seats.remove(&person).is_some());
     }
 
     fn standing(&self) -> StandingRev {
@@ -60,7 +65,7 @@ impl Default for Threads {
         let room = |pair, seats: &[PersonId]| Room {
             pair,
             made_under: None,
-            seats: seats.iter().copied().collect(),
+            seats: seats.iter().map(|it| (*it, REV.0.0)).collect(),
             rev: REV.0.0,
         };
         let group = (thread, room(None, &seated));
@@ -76,15 +81,15 @@ impl Threads {
         }
     }
 
-    pub(super) fn unseat(&mut self, person: PersonId, thread: SharedThreadId) {
-        if let Some(room) = self.0.get_mut(&thread) {
-            room.unseat(person);
-        }
+    pub(super) fn unseat(&mut self, person: PersonId, thread: SharedThreadId) -> Revision {
+        let room = self.0.get_mut(&thread).expect("the thread is one");
+        room.unseat(person);
+        Revision(room.rev)
     }
 
     pub(super) fn sits(&self, person: PersonId, thread: SharedThreadId) -> bool {
         let room = self.0.get(&thread);
-        room.is_some_and(|room| room.seats.contains(&person))
+        room.is_some_and(|room| room.seats.contains_key(&person))
     }
 
     fn between(&self, one: PersonId, other: PersonId) -> Option<SharedThreadId> {
@@ -138,7 +143,7 @@ impl Seats for Allow {
     ) -> Result<StandingRev, Refusal> {
         let taken = lock(&self.rights.0);
         let room = taken.threads.0.get(&thread);
-        let room = room.filter(|room| room.seats.contains(&person));
+        let room = room.filter(|room| room.seats.contains_key(&person));
         room.map(Room::standing).ok_or(NOT_SEATED)
     }
 
@@ -146,15 +151,19 @@ impl Seats for Allow {
         &self,
         _rows: &Rows<'_, '_>,
         thread: SharedThreadId,
-    ) -> Result<Vec<(PersonId, StandingRev)>, Refusal> {
+    ) -> Result<Vec<(Seated, StandingRev)>, Refusal> {
         let taken = lock(&self.rights.0);
         let Some(room) = taken.threads.0.get(&thread) else {
             return Ok(Vec::new());
         };
         // Whoever is let in no more sits nowhere.
-        let seats = room.seats.iter().copied();
-        let seats = seats.filter(|person| !taken.denied.contains(person));
-        Ok(seats.map(|person| (person, room.standing())).collect())
+        let seats = room.seats.iter();
+        let seats = seats.filter(|(person, _)| !taken.denied.contains(person));
+        let seated = |(person, since): (&PersonId, &u64)| Seated {
+            person: *person,
+            since: Revision(*since),
+        };
+        Ok(seats.map(|it| (seated(it), room.standing())).collect())
     }
 
     fn make(
@@ -169,7 +178,7 @@ impl Seats for Allow {
         let room = Room {
             pair: None,
             made_under: key.cloned(),
-            seats: [maker].into(),
+            seats: [(maker, REV.0.0)].into(),
             rev: REV.0.0,
         };
         lock(&self.rights.0).threads.0.insert(id, room);
@@ -197,13 +206,13 @@ impl Seats for Allow {
         let room = taken.threads.0.entry(id).or_insert_with(|| Room {
             pair: Some(paired(one, other)),
             made_under: None,
-            seats: BTreeSet::new(),
+            seats: BTreeMap::new(),
             rev: REV.0.0,
         });
         // One both sit in is open, and is found as it is.
         let rows = core.rows_mut(tx);
         for person in [one, other] {
-            if !room.seats.contains(&person) {
+            if !room.seats.contains_key(&person) {
                 room.seat(person);
                 seat_changed(&rows, (id, room.rev), person, true)?;
             }
@@ -309,7 +318,7 @@ impl Seats for Refuse {
         &self,
         _rows: &Rows<'_, '_>,
         _thread: SharedThreadId,
-    ) -> Result<Vec<(PersonId, StandingRev)>, Refusal> {
+    ) -> Result<Vec<(Seated, StandingRev)>, Refusal> {
         Err(self.why.clone())
     }
 

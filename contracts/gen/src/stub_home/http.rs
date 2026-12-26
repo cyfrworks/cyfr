@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The three doors of `contracts/admission.json` over HTTP/1.1: one
-//! operation, one MCP message, and the one WebSocket.
+//! The two doors of `contracts/admission.json` over HTTP/1.1: one operation,
+//! and the one WebSocket.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -14,7 +14,7 @@ use serde_json::value::RawValue;
 use super::session::{Closing, Saying, Session};
 use super::sync::{FromHome, Ping};
 use super::websocket::{self, Broken, End, Incoming};
-use super::{Caller, Made, Rejection, StubHome, mcp};
+use super::{Caller, Made, Rejection, StubHome};
 use crate::written::is_id;
 
 /// The most a request's head and its body span.
@@ -42,10 +42,10 @@ struct Answer {
     body: String,
 }
 
-/// What a request presents to be let in by. A cookie beside a key is not
+/// What a request presents to be let in by. A cookie beside a token is not
 /// looked at.
 enum Presented {
-    Key(Caller),
+    Token(Caller),
     Cookie,
     Nothing,
 }
@@ -125,9 +125,9 @@ impl Request {
 
     fn presented(&self) -> Presented {
         if let Some(value) = self.header("authorization") {
-            let key = value.strip_prefix("Bearer ").map(str::trim);
-            return Presented::Key(match key {
-                Some(key) if !key.is_empty() => Caller::Key,
+            let token = value.strip_prefix("Bearer ").map(str::trim);
+            return Presented::Token(match token {
+                Some(token) if !token.is_empty() => Caller::Channel,
                 _ => Caller::Nobody,
             });
         }
@@ -155,7 +155,7 @@ impl Request {
         };
         match (self.presented(), origin) {
             (_, Some(false)) | (Presented::Cookie, None) => Err(another()),
-            (Presented::Key(caller), _) => Ok(caller),
+            (Presented::Token(caller), _) => Ok(caller),
             (Presented::Cookie, _) => Ok(Caller::Person),
             (Presented::Nothing, _) => Ok(Caller::Nobody),
         }
@@ -240,21 +240,16 @@ fn connection(home: &StubHome, stream: &TcpStream, id: u64) -> io::Result<()> {
 
 fn answer(home: &StubHome, request: &Request) -> Answer {
     let path = request.path.as_str();
-    let is_door = path.starts_with(CALL) || path == "/mcp";
-    match request.verb.as_str() {
-        "POST" if is_door => {
-            let answered = match path.strip_prefix(CALL) {
-                Some(name) => call(home, request, name),
-                None => agent(home, request),
-            };
-            answered.unwrap_or_else(|why| Answer::refused(&why))
+    match (request.verb.as_str(), path.strip_prefix(CALL)) {
+        ("POST", Some(name)) => {
+            call(home, request, name).unwrap_or_else(|why| Answer::refused(&why))
         }
-        _ => {
+        (_, name) => {
             let nothing = surface("not_found", "not_found", "There is nothing here.");
             let mut answer = Answer::refused(&nothing);
-            if is_door || path == "/sync" {
+            if name.is_some() || path == "/sync" {
                 answer.status = 405;
-                answer = answer.with("allow", if is_door { "POST" } else { "GET" });
+                answer = answer.with("allow", if name.is_some() { "POST" } else { "GET" });
             }
             answer
         }
@@ -282,20 +277,9 @@ fn call(home: &StubHome, request: &Request, name: &str) -> Result<Answer, Reject
     Ok(Answer::json(200, answer))
 }
 
-/// One MCP message. Only a key is looked at.
-fn agent(home: &StubHome, request: &Request) -> Result<Answer, Rejection> {
-    let caller = request.caller()?;
-    let (caller, presented) = match request.presented() {
-        Presented::Key(_) => (caller, true),
-        Presented::Cookie | Presented::Nothing => (Caller::Nobody, false),
-    };
-    let answer = mcp::answer(home, caller, presented, request.json()?);
-    Ok(Answer::json(200, answer.to_string()))
-}
-
-/// Whose socket is asked for, and the answer that makes it one. Whether
-/// there is a session is said over it, so that a kernel can tell that from a
-/// proxy that carries no socket.
+/// Whose socket is asked for, and the answer that makes it one. Whether they
+/// are anyone is said over it, so that a kernel can tell that from a proxy
+/// that carries no socket.
 fn upgrades(request: &Request) -> Result<(Caller, Answer), Answer> {
     let caller = request.caller().map_err(|why| Answer::refused(&why))?;
     let is_asked = request
@@ -318,11 +302,6 @@ fn upgrades(request: &Request) -> Result<(Caller, Answer), Answer> {
     let accepted = accepted
         .with("connection", "upgrade")
         .with("upgrade", "websocket");
-    // A key has no session, and there is no other way to have one.
-    let caller = match caller {
-        Caller::Person => Caller::Person,
-        _ => Caller::Nobody,
-    };
     Ok((caller, accepted))
 }
 

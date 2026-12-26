@@ -11,15 +11,14 @@ operations:
     summary: The reagents and tinctures you have.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -51,15 +50,14 @@ operations:
     summary: One reagent or tincture, its versions, its source and its last build.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -133,20 +131,20 @@ operations:
         functions: Functions
 
   # Asks a registry, with the credential its person keeps for it. Nothing is
-  # stored unless everything that came is what it says it is.
+  # stored unless everything that came is what it says it is. A turn has its
+  # person asked before the registry is.
   entry.pull:
     summary: Get a version of a reagent or a tincture from a registry.
     effect: external
-    planes: [external]
-    caller: any
+    planes: [external, turn]
+    turn_approval: scoped
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -168,26 +166,35 @@ operations:
           digest: { $ref: "#/$defs/Digest" }
           # Whether its namespace's signer signed it.
           signed: { type: boolean }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Get this
       sentence: It is stored and does not run until you choose it.
       labels: { entry: Entry, registry: Registry }
 
   # The first asking pushes nothing: it says what would be public, where, and
-  # whether the namespace has to sign it. The same with `public` publishes it.
+  # whether the namespace has to sign it. The same with `public` publishes it,
+  # which a turn has its person asked for each time.
   entry.publish:
     summary: Make a version you built public in a registry.
     effect: external
-    planes: [external]
-    caller: any
+    planes: [external, turn]
+    turn_approval: once_only
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -222,6 +229,14 @@ operations:
           entry: { $ref: "#/$defs/Entry" }
           registry: { $ref: "#/$defs/Address" }
           digest: { $ref: "#/$defs/Digest" }
+      # For a turn: nothing was done, and its person is asked, each time. It
+      # asks for the same once more after they said yes.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
@@ -231,15 +246,14 @@ operations:
     summary: Choose the version of a reagent or a tincture that runs.
     effect: write
     planes: [external, turn]
-    caller: any
+    turn_approval: scoped
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -260,6 +274,15 @@ operations:
         properties:
           entry: { $ref: "#/$defs/Entry" }
           revision: { $ref: "#/$defs/Revision" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Use this version
       labels: { entry: Entry, changes: Changed defaults }
@@ -268,15 +291,14 @@ operations:
     summary: Remove a reagent or a tincture and every version of it.
     effect: destructive
     planes: [external, turn]
-    caller: any
+    turn_approval: once_only
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -292,6 +314,14 @@ operations:
         required: [entry]
         properties:
           entry: { $ref: "#/$defs/Entry" }
+      # For a turn: nothing was done, and its person is asked, each time. It
+      # asks for the same once more after they said yes.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Remove this
       sentence: Its versions, its source and what it kept are gone for good.
@@ -303,16 +333,15 @@ operations:
     summary: Make a reagent or a tincture of your own from one you have.
     effect: write
     planes: [external, turn]
-    caller: any
+    turn_approval: scoped
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
-    resource: { arg: entry, kind: entry }
+    resource: { arg: into, kind: entry }
     args:
       type: object
       additionalProperties: false
@@ -329,11 +358,26 @@ operations:
         properties:
           entry: { $ref: "#/$defs/Entry" }
           source: { $ref: "#/$defs/Revision" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Make your own
       labels: { entry: From, into: Yours }
 
 $defs:
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
   Entry:
     type: string
     minLength: 5

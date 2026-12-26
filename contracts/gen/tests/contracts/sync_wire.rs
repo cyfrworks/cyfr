@@ -165,12 +165,20 @@ enum Step {
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 enum Happens {
     Opens(Value),
-    Session(bool),
+    Asks(Asks),
     Says { stream: String, data: String },
     Forgets { stream: String, gone: u64 },
     Revokes(String),
     Ends(Ending),
     Tells(Vec<String>),
+}
+
+/// Who asks for the socket, where it is no session.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Asks {
+    Chat,
+    Nobody,
 }
 
 #[derive(Deserialize)]
@@ -469,13 +477,14 @@ fn every_exchange_is_what_a_home_says() {
             };
             home.holds(&kept.stream, held);
         }
-        let has_session = !steps
-            .iter()
-            .any(|step| matches!(step, Step::Happens(Happens::Session(false))));
-        let caller = if has_session {
-            Caller::Person
-        } else {
-            Caller::Nobody
+        let asks = steps.iter().find_map(|step| match step {
+            Step::Happens(Happens::Asks(who)) => Some(*who),
+            _ => None,
+        });
+        let caller = match asks {
+            None => Caller::Person,
+            Some(Asks::Chat) => Caller::Channel,
+            Some(Asks::Nobody) => Caller::Nobody,
         };
         let mut session = Session::new(&home, caller);
         let mut left = Vec::new();
@@ -504,7 +513,8 @@ fn every_exchange_is_what_a_home_says() {
                     happened += 1;
                     match happens {
                         Happens::Opens(ready) => home.opens_as(opening(ready)),
-                        Happens::Session(has) => assert!(!has),
+                        // It does so from the first.
+                        Happens::Asks(_) => assert_eq!(at, 0, "{why}"),
                         Happens::Says { stream, data } => home.says(stream, data.clone()),
                         Happens::Forgets { stream, gone } => home.forgets(stream, *gone),
                         Happens::Revokes(stream) => home.revokes(stream),
@@ -521,7 +531,7 @@ fn every_exchange_is_what_a_home_says() {
     }
     // What no exchange shows is only what takes a bound's worth of frames.
     assert_eq!(closed, BTreeSet::from([1000, 1001, 1002]));
-    assert!(vectors.exchanges.len() >= 26 && happened >= 10);
+    assert!(vectors.exchanges.len() >= 29 && happened >= 14);
 }
 
 /// The two closings that take more frames than an exchange would show.
@@ -654,7 +664,7 @@ fn no_frame_of_a_homes_is_past_the_bound() {
     ] {
         assert!(sent.contains(name), "{name}: {sent:?}");
     }
-    // A key's alone, and a turn's.
+    // A chat's alone, and a turn's.
     for name in ["note.words", "note.tags"] {
         assert!(refused.contains(name), "{name}: {refused:?}");
     }

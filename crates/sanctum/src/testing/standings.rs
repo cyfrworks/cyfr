@@ -9,39 +9,39 @@
 
 use super::*;
 use crate::authority::StandingKind;
-use crate::rows::{ApiKeyRow, EntryRow, EntryState, StandingRow};
-use crate::standings::{self as acting, Acting, Ceiling, Moved, Turn};
+use crate::rows::{EntryRow, EntryState};
+use crate::standings::{self as acting, Acting, Moved, Turn};
 
 /// One standing of a test's gate.
 pub(super) struct Stood {
     person: PersonId,
-    ceiling: Ceiling,
+    kind: StandingKind,
     state: StandingState,
     /// Rises with every change to it.
     rev: u64,
 }
 
 impl Rights {
-    /// Has `standing` act for `person` under `ceiling`: `Standings::hold`
+    /// Has `standing` act for `person` as one of `kind`: `Standings::hold`
     /// finds it live for as long as the home lets them in, and until a
     /// test ends it or its person suspends it.
-    pub fn stand(&self, standing: StandingId, person: PersonId, ceiling: Ceiling) {
+    pub fn stand(&self, standing: StandingId, person: PersonId, kind: StandingKind) {
         let standings = &mut lock(&self.0).standings;
         let rev = standings.get(&standing).map_or(0, |held| held.rev) + 1;
         let stood = Stood {
             person,
-            ceiling,
+            kind,
             state: StandingState::Active,
             rev,
         };
         standings.insert(standing, stood);
     }
 
-    /// Has `token` be that of the key `standing`, which a test has act:
-    /// `Standings::key` finds its person by it.
-    pub fn key(&self, standing: StandingId, token: &str) {
+    /// Has `token` be that of the chat `standing`, which a test has act:
+    /// `Channels::token` finds its person by it.
+    pub fn token(&self, standing: StandingId, token: &str) {
         let hash = Digest::of(token.as_bytes());
-        lock(&self.0).keys.push((hash, standing));
+        lock(&self.0).tokens.push((hash, standing));
     }
 
     /// `standing` acts no more.
@@ -57,7 +57,7 @@ const NONE_OF_THEIRS: Refusal = Refusal::new(
 );
 
 impl Acting for Allow {
-    fn hold(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, Ceiling), Refusal> {
+    fn hold(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, StandingKind), Refusal> {
         let taken = lock(&self.rights.0);
         let held = taken.standings.get(&id).filter(|held| {
             held.state == StandingState::Active && !taken.denied.contains(&held.person)
@@ -69,7 +69,7 @@ impl Acting for Allow {
             via: Some(id),
             standing: REV,
         };
-        Ok((found, held.ceiling.clone()))
+        Ok((found, held.kind))
     }
 
     fn mint(
@@ -77,12 +77,12 @@ impl Acting for Allow {
         _core: &Core,
         tx: &WriteTx<'_>,
         owner: AthanorId,
-        ceiling: Ceiling,
+        kind: StandingKind,
     ) -> Result<StandingId, Refusal> {
-        let ceiling = acting::made(&ceiling)?;
+        acting::made(kind)?;
         let person = self.people.all().find(|it| athanor_of(*it) == owner);
         let id = StandingId::mint(tx.now().0, crate::entropy::bytes()?);
-        self.rights.stand(id, person.ok_or(NOBODY)?, ceiling);
+        self.rights.stand(id, person.ok_or(NOBODY)?, kind);
         Ok(id)
     }
 
@@ -126,23 +126,31 @@ impl Acting for Allow {
         let taken = lock(&self.rights.0);
         let held = taken.standings.get(&standing);
         let held = held.filter(|held| athanor_of(held.person) == owner);
-        acting::takes_signed(held.ok_or(NONE_OF_THEIRS)?.ceiling.kind)
+        acting::takes_signed(held.ok_or(NONE_OF_THEIRS)?.kind)
     }
 
-    fn key(&self, rows: &Rows<'_, '_>, token: &Digest) -> Result<(StandingId, PersonId), Refusal> {
-        let known = lock(&self.rights.0).keys.clone();
+    fn token(
+        &self,
+        rows: &Rows<'_, '_>,
+        token: &Digest,
+    ) -> Result<(StandingId, PersonId), Refusal> {
+        let known = lock(&self.rights.0).tokens.clone();
         let known = known.into_iter().find(|(hash, _)| hash == token);
         let (_, standing) = known.ok_or(NOBODY)?;
-        let (found, ceiling) = self.hold(rows, standing)?;
-        match ceiling.kind {
-            StandingKind::Key => Ok((standing, found.person)),
+        let (found, kind) = self.hold(rows, standing)?;
+        match kind {
+            StandingKind::Channel => Ok((standing, found.person)),
             _ => Err(NOBODY),
         }
     }
 }
 
 impl Acting for Refuse {
-    fn hold(&self, _rows: &Rows<'_, '_>, _id: StandingId) -> Result<(Found, Ceiling), Refusal> {
+    fn hold(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _id: StandingId,
+    ) -> Result<(Found, StandingKind), Refusal> {
         Err(self.why.clone())
     }
 
@@ -151,7 +159,7 @@ impl Acting for Refuse {
         _core: &Core,
         _tx: &WriteTx<'_>,
         _owner: AthanorId,
-        _ceiling: Ceiling,
+        _kind: StandingKind,
     ) -> Result<StandingId, Refusal> {
         Err(self.why.clone())
     }
@@ -178,7 +186,7 @@ impl Acting for Refuse {
         Err(self.why.clone())
     }
 
-    fn key(
+    fn token(
         &self,
         _rows: &Rows<'_, '_>,
         _token: &Digest,
@@ -190,7 +198,7 @@ impl Acting for Refuse {
 /// A standing as a home's own rows have it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandingFacts {
-    pub ceiling: Ceiling,
+    pub kind: StandingKind,
     /// `active`, `suspended` or `revoked`.
     pub state: &'static str,
     /// Why it is suspended.
@@ -206,10 +214,7 @@ pub async fn standing(sanctum: &Sanctum, standing: StandingId) -> Option<Standin
     let read = sanctum.core.store.read(move |tx| {
         let row = core.rows(tx).standing(standing)?;
         Ok::<_, Refusal>(row.map(|row| StandingFacts {
-            ceiling: Ceiling {
-                kind: row.kind,
-                effects: row.effects,
-            },
+            kind: row.kind,
             state: row.state.word(),
             reason: match row.state {
                 StandingState::Suspended(reason) => Some(reason),
@@ -262,6 +267,7 @@ pub async fn stores(
                 EntryState::Suspended
             },
             revision: 1,
+            entered: 1,
             oauth: None,
             sign_in_url: None,
             scopes: Vec::new(),
@@ -271,40 +277,4 @@ pub async fn stores(
         Ok::<_, Refusal>(())
     });
     stored.await.expect("the credential's row is written");
-}
-
-/// Gives `person` as many keys as `number` says, which no token opens. They
-/// are made in their order, and have ended where they are not `live`.
-pub async fn keys(sanctum: &Sanctum, person: PersonId, number: u64, live: bool) {
-    let core = sanctum.core.clone();
-    let made = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let rows = core.rows_mut(tx);
-        let athanor = rows.athanor_of(person)?.ok_or(NONE_OF_THEIRS)?.id;
-        let now = tx.now().0;
-        for nth in 0..number {
-            let id = StandingId::mint(now, numbered(nth));
-            rows.add_standing(&StandingRow {
-                id,
-                athanor,
-                kind: StandingKind::Key,
-                state: if live {
-                    StandingState::Active
-                } else {
-                    StandingState::Revoked
-                },
-                effects: vec![prima::op::Effect::Read],
-                signing: None,
-                rev: 1,
-                made_at: now,
-            })?;
-            rows.add_api_key(&ApiKeyRow {
-                standing: id,
-                athanor,
-                token: Digest::of(id.to_string().as_bytes()),
-                label: format!("Key {nth}"),
-            })?;
-        }
-        Ok::<_, Refusal>(())
-    });
-    made.await.expect("the keys' rows are written");
 }

@@ -272,6 +272,15 @@ fn whoever_has_as_many_files_as_there_may_be_is_told_before_they_take_more() {
         answer(files("write", put("data/one")).await);
         let more = why(files("write", put("data/two")).await);
         assert_eq!(more, "files_at_cap");
+        // Nobody is asked about one more, and of all of them once.
+        let turn = async |named: &str, args: Value| home.asks_in_a_turn(them, named, args).await;
+        let cards = || testkit::read_by_hand(&case.0, "SELECT shown FROM sanctum_cards");
+        assert_eq!(why(turn("write", put("data/two")).await), "files_at_cap");
+        assert!(cards().is_empty());
+        let all = answer(turn("delete", json!({ "path": "data/many/" })).await);
+        assert!(all.get("asked").is_some(), "{all}");
+        let shown = &cards()[0][0].1;
+        assert!(shown.contains("\"99997\""), "{shown}");
         // One that is there is written all the same, and so is another's.
         home.writes(them, "data/many/000001", "again").await;
         home.writes(home.other, "data/two", "theirs").await;

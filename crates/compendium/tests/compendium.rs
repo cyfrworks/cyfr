@@ -12,6 +12,8 @@
 
 #[path = "compendium/activation.rs"]
 mod activation;
+#[path = "compendium/asked.rs"]
+mod asked;
 #[path = "compendium/builds.rs"]
 mod builds;
 #[path = "compendium/doubles.rs"]

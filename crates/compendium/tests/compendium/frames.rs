@@ -25,7 +25,7 @@ use sanctum::{Caller, Event, ExecutionFences, RawCall, RawSubject, Sanctum, Sour
 use serde::Serialize;
 
 use crate::seed::signs_in;
-use crate::support::{Home, entry, me};
+use crate::support::{Home, done, entry, me};
 
 /// A home whose Gate decides by its own rows, and somebody signed in to it
 /// who holds the canvas and the weather.
@@ -355,7 +355,7 @@ async fn a_page_of_a_tincture_that_was_removed_writes_nothing_more() {
         .admit::<compendium::ops::EntryRemove>(&home.alice, raw(&args))
         .await
         .unwrap();
-    home.compendium.entries().remove(call).await.unwrap();
+    done(home.compendium.entries().remove(call).await.unwrap());
     let is_gone = async |at| {
         let refused = put(frame, at).await.map(drop).unwrap_err();
         assert_eq!(refused.class, Class::NotFound);

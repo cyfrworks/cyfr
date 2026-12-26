@@ -18,8 +18,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     args:
       type: object
       additionalProperties: false
@@ -48,15 +46,14 @@ operations:
     summary: What other services start for you by sending to an address.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -83,15 +80,14 @@ operations:
     summary: End a webhook for good.
     effect: destructive
     planes: [external, turn]
-    caller: any
+    turn_approval: once_only
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: webhook, kind: webhook }
     args:
       type: object
@@ -106,12 +102,26 @@ operations:
         required: [webhook]
         properties:
           webhook: { $ref: "#/$defs/StandingId" }
+      # For a turn: nothing was done, and its person is asked, each time. It
+      # asks for the same once more after they said yes.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: End this webhook
       sentence: Its address takes nothing more, and what it started that still runs is stopped.
       labels: { webhook: Webhook }
 
 $defs:
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
   EntryId:
     type: string
     minLength: 40

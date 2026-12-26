@@ -112,6 +112,7 @@ pub async fn sits(sanctum: &Sanctum, thread: SharedThreadId, people: &[PersonId]
                     aqua_listens: true,
                     archived: false,
                     seated_at: now,
+                    since: row.rev,
                 })?;
                 row.audience_rev += 1;
             }

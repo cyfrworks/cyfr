@@ -226,6 +226,20 @@ impl FakeBackends {
         }
     }
 
+    /// Whether the program of the process `session` is said to wait for its next
+    /// work, and so to go first where there is no room.
+    pub fn waits(&self, session: &str) -> bool {
+        self.service.state().waits(session)
+    }
+
+    /// Waits until that of the process `session` is said not to any more.
+    pub async fn until_at_work(&self, session: &str) {
+        let is_so = self
+            .service
+            .until(None, |state, _| (!state.waits(session)).then_some(()));
+        assert!(is_so.await.is_some(), "the service started again meanwhile");
+    }
+
     /// Waits until an `operation` is heard that is not answered yet.
     pub async fn until_heard(&self, operation: Operation) {
         let heard = self.service.until(None, |state, _| {

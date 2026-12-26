@@ -183,7 +183,7 @@ impl TryFrom<Answered> for GateRejection {
 }
 
 /// The closed set of ways a call does not succeed. It alone decides the
-/// HTTP status, the MCP code and what a guest is told.
+/// HTTP status and what a guest is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Class {
@@ -242,28 +242,6 @@ impl Class {
             Self::Corrupt | Self::Cancelled | Self::Uncertain | Self::Internal => 500,
             Self::SetupRequired | Self::Unavailable => 503,
             Self::Timeout => 504,
-        }
-    }
-
-    /// The JSON-RPC code a refusal answers with over MCP, as
-    /// `mcp_wire.json`'s `error_codes` name it.
-    pub const fn mcp_code(self) -> i32 {
-        match self {
-            Self::InvalidArgument => -32602,
-            Self::NotFound => -32002,
-            Self::Unauthenticated => -33002,
-            Self::Forbidden => -33004,
-            Self::Internal => -33100,
-            Self::Conflict | Self::Stale => -33101,
-            Self::NotOwner => -33102,
-            Self::Unavailable => -33103,
-            Self::Corrupt => -33104,
-            Self::Timeout => -33105,
-            Self::Uncertain => -33106,
-            Self::RateLimited => -33304,
-            Self::Cancelled => -33305,
-            Self::SetupRequired => -33501,
-            Self::ConfirmationRequired => -33505,
         }
     }
 
@@ -386,57 +364,6 @@ mod tests {
 
     fn class(name: &str) -> Class {
         serde_json::from_value(name.into()).unwrap_or_else(|why| panic!("{name}: {why}"))
-    }
-
-    /// The name `mcp_wire.json` gives the code each class answers with.
-    fn code_name(class: Class) -> &'static str {
-        match class {
-            Class::Unauthenticated => "auth_invalid",
-            Class::Forbidden => "insufficient_permissions",
-            Class::ConfirmationRequired => "confirmation_required",
-            Class::SetupRequired => "setup_required",
-            Class::InvalidArgument => "invalid_params",
-            Class::NotFound => "resource_not_found",
-            Class::Conflict | Class::Stale => "conflict",
-            Class::RateLimited => "rate_limited",
-            Class::NotOwner => "not_owner",
-            Class::Unavailable => "unavailable",
-            Class::Corrupt => "corrupt",
-            Class::Timeout => "timeout",
-            Class::Cancelled => "request_cancelled",
-            Class::Uncertain => "uncertain",
-            Class::Internal => "internal",
-        }
-    }
-
-    #[test]
-    fn mcp_wire_error_codes() {
-        let vectors = vectors("mcp_wire");
-        let codes = vectors.section("error_codes");
-        for class in Class::ALL {
-            let name = code_name(class);
-            let code = codes["cyfr"]
-                .get(name)
-                .or_else(|| codes["jsonrpc"].get(name));
-            assert_eq!(
-                code.and_then(|code| code.as_i64()),
-                Some(class.mcp_code().into()),
-                "{name}"
-            );
-        }
-        let mut held = 0;
-        for case in vectors.cases("protocol_errors") {
-            let named = text(&case["class"]);
-            let code = &case["response"]["error"]["code"];
-            // One class has two codes there: a key that was refused, and none
-            // at all. The second is the MCP door's own.
-            if named.is_empty() || *code == codes["cyfr"]["auth_required"] {
-                continue;
-            }
-            assert_eq!(*code, class(named).mcp_code(), "{}", case["why"]);
-            held += 1;
-        }
-        assert_eq!(held, 3);
     }
 
     /// What each class is to a guest, written out beside `guest_case`.

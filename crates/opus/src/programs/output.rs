@@ -19,6 +19,7 @@ use sanctum::{Items, Raw, Reader, Source};
 
 use super::held::{Live, lock};
 use super::sessions::over_by;
+use super::yields::Yields;
 use crate::Opus;
 use crate::core::session::Over;
 use crate::locus::backends::answer::{Ended, Reading};
@@ -324,7 +325,9 @@ async fn masks(pulls: &Arc<Pulls>) -> Result<Source<Result<Vec<u8>, Refusal>>, O
                 is_cut: false,
             };
             let of = Reader::Session(asked.owner.of.clone());
-            let place = pulls.opus.place(live.person, Use::Stream, SESSION_WAITS);
+            // What is at nothing gives its own up to whoever has work.
+            let (opus, rested) = (&pulls.opus, Yields(&pulls.opus));
+            let place = opus.place_beside(live.person, Use::Stream, SESSION_WAITS, &rested);
             let place = place.await.map_err(|_| Over::BUSY)?;
             let masked = place.masks(of, Source::new(raw)).await;
             // What it was shown is forgotten once its session is over. A mask
@@ -420,8 +423,26 @@ impl Tail {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::places::Place;
+
+    /// A mask that says nothing, at its place.
+    struct Quiet(#[expect(dead_code, reason = "it is had")] Place);
+
+    impl Items<Result<Vec<u8>, Refusal>> for Quiet {
+        fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// What `live` writes, which is nothing, masked at `place`.
+    pub(in crate::programs) fn quiet(opus: &Opus, live: &Arc<Live>, place: Place) -> Written {
+        Written {
+            masked: Some(Source::new(Quiet(place))),
+            ..Written::of(opus, live)
+        }
+    }
 
     fn wrote(tail: &Tail, bytes: usize) {
         tail.takes(Next::Wrote(vec![b'x'; bytes]));

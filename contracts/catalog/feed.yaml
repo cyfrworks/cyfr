@@ -11,15 +11,14 @@ operations:
     # It runs that function, as run.start does.
     effect: execute
     planes: [external, turn]
-    caller: any
+    turn_approval: scoped
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: name, kind: feed }
     args:
       type: object
@@ -52,6 +51,15 @@ operations:
         properties:
           feed: { $ref: "#/$defs/StandingId" }
           name: { $ref: "#/$defs/Name" }
+      # For a turn: nothing was set, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Keep this fresh
       sentence: It runs under your name until you end it, whether you are here or not.
@@ -68,15 +76,14 @@ operations:
     summary: What is kept fresh for your pages.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -103,15 +110,14 @@ operations:
     summary: End a feed for good.
     effect: destructive
     planes: [external, turn]
-    caller: any
+    turn_approval: once_only
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: name, kind: feed }
     args:
       type: object
@@ -126,6 +132,14 @@ operations:
         required: [name]
         properties:
           name: { $ref: "#/$defs/Name" }
+      # For a turn: nothing was done, and its person is asked, each time. It
+      # asks for the same once more after they said yes.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: End this feed
       sentence: It runs no more, and its pages have nothing of it to read.
@@ -146,11 +160,17 @@ streams:
     kind: journal
     replay_window: { items: 1 }
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
 
 $defs:
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
   StandingId:
     type: string
     minLength: 40

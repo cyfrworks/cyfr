@@ -361,41 +361,46 @@ arca::statements! { OpusTables;
         WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
     FILES_UNDER = query "SELECT f.path, f.holder, f.read_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
+    // Of those, the ones that came to where they are by a revision.
+    FILES_UPTO = query "SELECT f.path, f.holder, f.read_scopes FROM own_opus_files f
+        WHERE f.path > :after AND f.path < :end AND f.placed <= :upto ORDER BY f.path LIMIT :most";
+    // All of a folder, by what its files were written from: how many they are
+    // and what they come to, with the revision of each.
+    FOLDER_WHOLE = query "SELECT count(*) AS n, sum(f.size) AS size, group_concat(f.revision) AS revisions, f.read_scopes
+        FROM own_opus_files f WHERE f.path > :after AND f.path < :end GROUP BY f.read_scopes";
     // A file that was accepted has its room before it is in its place.
     FILES_HELD = query "SELECT count(*) + (SELECT count(*) FROM own_opus_file_receipts r WHERE r.state = 'received') AS n
         FROM own_opus_files f";
-    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, written_at, read_scopes);
+    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, placed, written_at, read_scopes);
     SET_FILE = update opus_files
-        set "digest = :digest, size = :size, revision = :revision, written_at = :written_at, read_scopes = :read_scopes"
+        set "digest = :digest, size = :size, revision = :revision, placed = :revision, written_at = :written_at, read_scopes = :read_scopes"
         where "path = :path";
     SET_READ_FOR = update opus_files set "read_scopes = :read_scopes" where "path = :path";
-    MOVE_FILE = update opus_files set "path = :to, folder = :folder" where "path = :path";
+    MOVE_FILE = update opus_files set "path = :to, folder = :folder, placed = :placed" where "path = :path";
     // Everything in the folder `:from`, which ends at `:end`.
     MOVE_FOLDER = update opus_files
-        set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1)"
+        set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1), placed = :placed"
         where "path > :from AND path < :end";
     DROP_FILE = delete opus_files where "path = :path";
 
     // An offer is its two people's: whoever else sits in the thread finds
     // none of it here, and changes none. Where its files were written from is
     // its sender's to know.
-    OFFER = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at,
+    OFFER = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.thread_rev, o.offered_at, o.expires_at,
         CASE WHEN o.sender = :seat THEN o.read_scopes ELSE '[]' END AS read_scopes
         FROM own_opus_file_offers o
         WHERE o.offer_id = :offer_id AND :seat IN (o.sender, o.recipient) ORDER BY o.n";
-    OFFERS = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.offered_at, o.expires_at,
+    OFFERS = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.thread_rev, o.offered_at, o.expires_at,
         CASE WHEN o.sender = :seat THEN o.read_scopes ELSE '[]' END AS read_scopes
         FROM own_opus_file_offers o
         WHERE o.offer_id IN (SELECT i.offer_id FROM own_opus_file_offers i
             WHERE i.n = 1 AND i.offer_id < :offer_id AND :seat IN (i.sender, i.recipient)
             ORDER BY i.offer_id DESC LIMIT :most)
         ORDER BY o.offer_id DESC, o.n";
-    OPEN_OFFERS = query "SELECT o.offer_id, o.sender, o.recipient FROM own_opus_file_offers o
-        WHERE o.n = 1 AND o.state = 'offered' AND :seat IN (o.sender, o.recipient) ORDER BY o.offer_id";
     OFFERED_UNDER = query "SELECT o.offer_id, o.expires_at FROM own_opus_file_offers o
         WHERE o.n = 1 AND o.sender = :seat AND o.call_key = :call_key";
     ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, read_scopes,
-        snapshot, holder, state, offered_at, expires_at, call_key);
+        snapshot, holder, state, thread_rev, offered_at, expires_at, call_key);
     // The first end stands, and lets the copies go.
     END_OFFER = update opus_file_offers set "state = :state, snapshot = NULL, holder = NULL"
         where "offer_id = :offer_id AND state = 'offered' AND :seat IN (sender, recipient)";
@@ -420,9 +425,14 @@ arca::statements! { OpusTables;
     TRANSFERS = query "SELECT count(*) AS n FROM own_opus_file_trees t
         JOIN opus_file_sweeps s ON s.run_id = t.run_id AND s.generation = t.generation
         WHERE t.run_id = :run_id AND t.generation = :generation";
-    DUE_SWEEPS = query "SELECT s.kind, s.offer_id, s.scope_id, s.person_id, s.run_id, s.generation
+    DUE_SWEEPS = query "SELECT s.offer_id, s.scope_id, s.person_id, s.run_id, s.generation
         FROM opus_file_sweeps s WHERE s.due_at <= :due_at ORDER BY s.due_at LIMIT :most";
-    ADD_SWEEP = insert opus_file_sweeps (kind, offer_id, scope_id, person_id, run_id, generation, due_at);
+    // The open offers of one thread that are to or by one person and older than
+    // a revision of it.
+    OFFERS_BEFORE = query "SELECT s.offer_id FROM opus_file_sweeps s
+        WHERE s.scope_id = :scope_id AND s.kind = 'offer' AND :person_id IN (s.person_id, s.recipient)
+        AND s.thread_rev < :thread_rev LIMIT :most";
+    ADD_SWEEP = insert opus_file_sweeps (kind, offer_id, scope_id, person_id, recipient, thread_rev, run_id, generation, due_at);
     PUT_OFF = update opus_file_sweeps set "due_at = :due_at" where "kind = :kind AND offer_id = :offer_id";
     DROP_SWEEP = delete opus_file_sweeps where "kind = :kind AND offer_id = :offer_id";
 

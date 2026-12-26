@@ -12,6 +12,7 @@
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
 use sanctum::authority::{Card as Asked, Circumstances, StandingKind, Surface, tables};
+use sanctum::cards::StorageAction;
 
 use super::frames::{Apps, Pin, apps_of};
 use super::shares::lendable;
@@ -34,8 +35,9 @@ const VERDICTS: [Verdict; 7] = [
 
 /// Every kind of card, and of the changes that are signed for one that only
 /// takes authority away.
-const RAISED: [(Asked, bool); 7] = [
+const RAISED: [(Asked, bool); 8] = [
     (Asked::Line, false),
+    (Asked::LineOnce, false),
     (Asked::LineSecret, false),
     (Asked::Ask, false),
     (Asked::FrameRequest, false),
@@ -47,10 +49,9 @@ const RAISED: [(Asked, bool); 7] = [
 /// Where it is answered: a surface, and whether its person enabled it to
 /// allow once. A home has one checklist for its person, so the surface that
 /// may dismiss it comes last.
-const ANSWERED: [(Surface, bool); 4] = [
+const ANSWERED: [(Surface, bool); 3] = [
     (Surface::Channel, false),
     (Surface::Channel, true),
-    (Surface::Key, false),
     (Surface::Kernel, false),
 ];
 
@@ -79,7 +80,6 @@ struct Answering {
     chat: Caller,
     /// The chat's own standing.
     standing: StandingId,
-    holder: Caller,
     frame: FrameId,
 }
 
@@ -88,7 +88,7 @@ impl Answering {
         let apps = apps_of(|parts| LiveGate.sanctum(parts));
         let home = &apps.home;
         // What a restore suspends is what its checklist is about.
-        testing::keys(&home.sanctum, person_of(&home.alice().await), 1, true).await;
+        testing::chat_of(&home.sanctum, person_of(&home.alice().await)).await;
         home.is_restored().await;
         home.clock.advance_ms(1);
         let me = home.alice().await;
@@ -102,21 +102,18 @@ impl Answering {
         let standing = testing::Made {
             number: 1,
             kind: StandingKind::Channel,
-            effects: tables().effects(StandingKind::Channel),
+            by_token: false,
             suspended: None,
             revoked: false,
         };
         let standing = testing::stands(&home.sanctum, person, bot, standing).await;
         let chat = testing::channel(standing, person);
-        let holder = testing::key_of(&home.sanctum, person).await;
-        let holder = testing::channel(holder, person);
         let frame = apps.showing(&me, manifest()).await;
         Self {
             apps,
             me,
             chat,
             standing,
-            holder,
             frame,
         }
     }
@@ -125,7 +122,6 @@ impl Answering {
         match surface {
             Surface::Kernel => &self.me,
             Surface::Channel => &self.chat,
-            Surface::Key => &self.holder,
         }
     }
 
@@ -136,6 +132,11 @@ impl Answering {
         let line = http(run, person_of(me), number, &format!("code {number}"));
         let kind = match of {
             Asked::Line => line.kind.clone(),
+            Asked::LineOnce => LineKind::Storage {
+                path: "data/notes/a.txt".to_owned(),
+                action: StorageAction::Delete,
+                declared: "data/notes/".to_owned(),
+            },
             Asked::LineSecret => LineKind::Secret {
                 need: "Shown".to_owned(),
                 field: "api_key".to_owned(),
@@ -239,7 +240,10 @@ async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
             let offered = tables().verdicts(of.0, surface, now);
             let on = format!("{of:?} from {from:?}, {now:?}");
             assert_eq!(shown(card).verdicts, offered, "{on}");
-            let may_be_left = [Asked::Line, Asked::LineSecret, Asked::Ask].contains(&of.0);
+            let may_be_left = matches!(
+                of.0,
+                Asked::Line | Asked::LineOnce | Asked::LineSecret | Asked::Ask
+            );
             let state = if left && may_be_left {
                 CardState::Left
             } else {
@@ -279,8 +283,14 @@ async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
                 // Whether the surface may give the verdict is asked before
                 // anything that came with it is looked at: a signature that
                 // goes with an answer nobody may give is never read.
+                // What is asked each time says so where it may be allowed at
+                // all.
+                let once = tables().settles(of.0, surface, Verdict::AllowOnce, room);
+                let each_time = of.0 == Asked::LineOnce && verdict == Verdict::AllowAlways;
                 let refused = if with_room {
                     (Class::Unavailable, "storage_depleted")
+                } else if each_time && once {
+                    (Class::Forbidden, "asked_each_time")
                 } else {
                     (Class::Forbidden, "verdict_not_allowed_here")
                 };
@@ -318,11 +328,12 @@ async fn a_home_takes_each_answer_the_table_lists_and_no_other() {
     let taken = answered(false, false).await;
     assert_eq!(taken, listed(false));
     // In the kernel a line, a secret's and an ask are each denied, allowed
-    // once and allowed always, what a frame asks for is denied and approved,
-    // a change of either kind is cancelled and signed, and the checklist is
-    // dismissed. Elsewhere each but that is denied or cancelled, and a line
-    // alone is allowed once, by the chat that may.
-    assert_eq!(taken.len(), 3 * 3 + 2 + 2 * 2 + 1 + 3 * 6 + 1);
+    // once and allowed always, a line that is asked each time is denied and
+    // allowed once, what a frame asks for is denied and approved, a change of
+    // either kind is cancelled and signed, and the checklist is dismissed.
+    // From a chat each but that is denied or cancelled, and a line that an
+    // answer for good could cover is allowed once, by the chat that may.
+    assert_eq!(taken.len(), 3 * 3 + 2 + 2 + 2 * 2 + 1 + 2 * 7 + 1);
 }
 
 #[tokio::test]
@@ -337,7 +348,7 @@ async fn a_depleted_home_takes_each_answer_the_table_lists_for_one_and_no_other(
     // What takes authority away, and nothing else: a denial or a
     // cancellation from everywhere, and a signature for a change that only
     // does that.
-    assert_eq!(taken.len(), 6 * 4 + 1);
+    assert_eq!(taken.len(), 7 * 3 + 1);
 }
 
 /// A card that was settled, used, withdrawn or that expired takes no verdict
@@ -435,5 +446,5 @@ async fn a_device_answers_as_its_persons_session_does() {
             assert_eq!(testing::card_state(&home.sanctum, card).await, "settled");
         }
     }
-    assert_eq!(number, 3 * 3 + 2 + 2 + 1);
+    assert_eq!(number, 3 * 3 + 2 + 2 + 2 + 1);
 }

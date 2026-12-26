@@ -3,19 +3,26 @@
 
 //! What a person does with the entries they hold.
 
+use std::sync::{Arc, Mutex};
+
+use arca::Quota;
 use compendium::ops::entry::{Content, Follows, Kind, Origin};
 use compendium::ops::source::Content as Written;
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryFork, EntryForkAnswer, EntryForkArgs, EntryHandlers,
     EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryRemove, EntryRemoveArgs, EntrySearch,
-    EntrySearchAnswer, EntrySearchArgs, SourceWriteAnswer,
+    EntrySearchAnswer, EntrySearchArgs, SourceHandlers, SourceWrite, SourceWriteAnswer,
+    SourceWriteArgs,
 };
-use compendium::testkit::{fill, seed_folder};
-use compendium::{Shipped, VersionId};
+use compendium::testkit::{FakeBuilds, fill, seed_folder};
+use compendium::{Compendium, Shipped, VersionId};
 use prima::json::Document;
-use prima::{Class, Refusal};
+use prima::limits::CapacityCeiling;
+use prima::task::BoxFuture;
+use prima::{AthanorId, Class, Refusal};
 use sanctum::testing::{athanor_of, people, person};
 use serde_json::json;
+use tokio::sync::oneshot::{Receiver, Sender, channel};
 
 use crate::seed::release;
 use crate::support::{Home, entry, me};
@@ -230,8 +237,7 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
     // One of its person's own is made from it, and there is no source that
     // says so.
     let made = fork(&home, "r:local.forked", "r:local.mine").await.unwrap();
-    let EntryForkAnswer::Forked { source, .. } = made;
-    assert_eq!(source, None);
+    assert!(matches!(made, EntryForkAnswer::Forked { source: None, .. }));
     home.heard().await;
 
     // The next release ships a newer version of each.
@@ -451,8 +457,7 @@ async fn a_fork_is_its_persons_own_and_a_tinctures_can_be_changed() {
     let made = fork(&home, "r:local.http:2.0.4", "r:local.web")
         .await
         .unwrap();
-    let EntryForkAnswer::Forked { source, .. } = made;
-    assert_eq!(source, None);
+    assert!(matches!(made, EntryForkAnswer::Forked { source: None, .. }));
     let artifacts = home.read(athanor_of(me()), |compendium, rows| {
         let entries = compendium.entries();
         let of = |named| entries.runnable(rows, &entry(named)).map(|it| it.artifact);
@@ -478,6 +483,9 @@ async fn a_source_is_written_at_the_revision_that_was_read() {
     }
     let behind = home.write("r:local.mine", 2, &[("a.txt", "three")]);
     assert!(behind.await.unwrap() == SourceWriteAnswer::Changed { revision: 3 });
+    // What a file holds already is not written again.
+    let same = home.write("r:local.mine", 3, &[("a.txt", "two")]);
+    assert!(same.await.unwrap() == written(3));
     // A file goes, once; one that never was does not.
     let more = home.write("r:local.mine", 3, &[("c.txt", "")]);
     assert!(more.await.unwrap() == written(4));
@@ -510,6 +518,59 @@ async fn a_source_is_written_at_the_revision_that_was_read() {
     remove(&home, "r:local.mine").await.unwrap();
     // Nobody runs what was never built.
     assert!(home.heard().await.is_empty());
+}
+
+/// Has whoever is charged first wait until a test lets them go on.
+struct Waits(Mutex<Option<(Sender<()>, Receiver<()>)>>);
+
+impl Quota for Waits {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        let waits = self.0.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some((came, go)) = waits {
+                came.send(()).unwrap();
+                go.await.unwrap();
+            }
+            Ok(CapacityCeiling::Unlimited)
+        })
+    }
+}
+
+/// A source that went and came back while a file of it is written is another,
+/// though it is at the same revision.
+#[tokio::test]
+async fn a_source_that_took_anothers_place_is_not_written_over() {
+    let home = Home::new();
+    home.write("r:local.mine", 0, &[("a.txt", "one")])
+        .await
+        .unwrap();
+    let ((came, comes), (go, goes)) = (channel(), channel());
+    let quota = Arc::new(Waits(Mutex::new(Some((came, goes)))));
+    let builds = Arc::new(FakeBuilds::default());
+    let behind = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+    let args = SourceWriteArgs {
+        entry: entry("r:local.mine"),
+        at: 1,
+        path: "b.txt".to_owned(),
+        content: Some(Written::Text("two".to_owned())),
+        remove: None,
+    };
+    let call = home.admit::<SourceWrite>(args).await;
+    let replaced = async {
+        comes.await.unwrap();
+        remove(&home, "r:local.mine").await.unwrap();
+        let other = home.write("r:local.mine", 0, &[("c.txt", "three")]);
+        other.await.unwrap();
+        go.send(()).unwrap();
+    };
+    let (written, ()) = tokio::join!(SourceHandlers::write(&behind, call), replaced);
+    assert!(written.unwrap() == SourceWriteAnswer::Changed { revision: 1 });
+    let EntryInspectAnswer::Entry { source, .. } = inspect(&home, "r:local.mine").await.unwrap()
+    else {
+        panic!("an entry")
+    };
+    let files = source.unwrap().files.into_iter().map(|it| it.path);
+    assert_eq!(files.collect::<Vec<_>>(), ["c.txt"]);
 }
 
 #[tokio::test]

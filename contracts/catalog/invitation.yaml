@@ -16,8 +16,6 @@ operations:
     replay: never
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     args:
       type: object
       additionalProperties: false
@@ -51,8 +49,6 @@ operations:
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: invitation, kind: invitation }
     args:
       type: object

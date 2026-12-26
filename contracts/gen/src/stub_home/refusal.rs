@@ -10,25 +10,24 @@ use serde_json::value::RawValue;
 use super::sync::present;
 use crate::written::is_id;
 
-/// Each class there is, with the status and the MCP code a refusal of it
-/// answers with.
-pub const CLASSES: [(&str, u16, i32); 16] = [
-    ("unauthenticated", 401, -33002),
-    ("forbidden", 403, -33004),
-    ("confirmation_required", 428, -33505),
-    ("setup_required", 503, -33501),
-    ("invalid_argument", 400, -32602),
-    ("not_found", 404, -32002),
-    ("conflict", 409, -33101),
-    ("stale", 409, -33101),
-    ("rate_limited", 429, -33304),
-    ("not_owner", 409, -33102),
-    ("unavailable", 503, -33103),
-    ("corrupt", 500, -33104),
-    ("timeout", 504, -33105),
-    ("cancelled", 500, -33305),
-    ("uncertain", 500, -33106),
-    ("internal", 500, -33100),
+/// Each class there is, with the status a refusal of it answers with.
+pub const CLASSES: [(&str, u16); 16] = [
+    ("unauthenticated", 401),
+    ("forbidden", 403),
+    ("confirmation_required", 428),
+    ("setup_required", 503),
+    ("invalid_argument", 400),
+    ("not_found", 404),
+    ("conflict", 409),
+    ("stale", 409),
+    ("rate_limited", 429),
+    ("not_owner", 409),
+    ("unavailable", 503),
+    ("corrupt", 500),
+    ("timeout", 504),
+    ("cancelled", 500),
+    ("uncertain", 500),
+    ("internal", 500),
 ];
 
 /// The steps a call passes, in their order.
@@ -90,7 +89,7 @@ impl Rejection {
     /// card exactly when it waits for one.
     pub fn is_one(&self) -> bool {
         let waits = self.class == "confirmation_required";
-        CLASSES.iter().any(|(class, ..)| *class == self.class)
+        CLASSES.iter().any(|(class, _)| *class == self.class)
             && STAGES.contains(&&*self.stage)
             && waits == self.card.is_some()
             && self.card.as_ref().is_none_or(|card| is_id("card", card))
@@ -98,16 +97,7 @@ impl Rejection {
 
     /// The status it answers with over HTTP.
     pub fn status(&self) -> u16 {
-        self.answers_with().0
-    }
-
-    /// The code it answers with over MCP.
-    pub fn mcp_code(&self) -> i32 {
-        self.answers_with().1
-    }
-
-    fn answers_with(&self) -> (u16, i32) {
-        let found = CLASSES.iter().find(|(class, ..)| *class == self.class);
-        found.map_or((500, -33100), |(_, status, code)| (*status, *code))
+        let found = CLASSES.iter().find(|(class, _)| *class == self.class);
+        found.map_or(500, |(_, status)| *status)
     }
 }

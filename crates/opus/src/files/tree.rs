@@ -16,16 +16,18 @@ use prima::digest::Digest;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeId, ScopeSet};
 
 use super::{CORRUPT, Count, natural, own, stored};
-use crate::core::files::{FilePath, FolderPath, MAX_FILE_BYTES, MAX_FILES, Met, met, past};
+use crate::core::files::{
+    FilePath, FolderPath, MAX_FILE_BYTES, MAX_FILES, Met, Path, Way, met, past,
+};
 use crate::rows::{read_scopes, write_scopes};
 use crate::tables::{
-    ADD_FILE, DROP_FILE, FILE, FILES_HELD, FILES_IN, FILES_UNDER, MOVE_FILE, MOVE_FOLDER,
-    NEXT_FOLDER, REVISED, SET_FILE, SET_READ_FOR,
+    ADD_FILE, DROP_FILE, FILE, FILES_HELD, FILES_IN, FILES_UNDER, FILES_UPTO, FOLDER_WHOLE,
+    MOVE_FILE, MOVE_FOLDER, NEXT_FOLDER, REVISED, SET_FILE, SET_READ_FOR,
 };
 
 /// How many files one transaction moves, and how many one deletes.
 pub(crate) const MOVED_AT_ONCE: u64 = 5_000;
-const DELETED_AT_ONCE: u64 = 500;
+pub(super) const DELETED_AT_ONCE: u64 = 500;
 
 pub(crate) const NO_FILE: Refusal = Refusal::new(
     Class::NotFound,
@@ -185,6 +187,89 @@ pub(super) fn has_room_for(rows: &impl ScopedRead, more: usize) -> Result<bool, 
     Ok(held.map_or(0, |held| held.0) + more as u64 <= MAX_FILES)
 }
 
+/// Refuses a new file at `path` where it may not come to be, or where its
+/// athanor has as many as it may.
+pub(crate) fn may_add(rows: &impl ScopedRead, path: &FilePath) -> Result<(), Refusal> {
+    if !is_free(rows, path)? {
+        return Err(TAKEN);
+    }
+    if !has_room_for(rows, 1)? {
+        return Err(TOO_MANY);
+    }
+    Ok(())
+}
+
+/// What is at a path, a file or a folder with everything in it, for whoever
+/// is asked about all of it at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Whole {
+    pub(crate) files: u64,
+    pub(crate) size: u64,
+    /// Of the revision of each file: with any of them written, brought there
+    /// or gone it is another.
+    pub(crate) digest: Digest,
+    pub(crate) drew_on: ScopeSet,
+}
+
+impl Whole {
+    fn of(files: Vec<InWhole>) -> Option<Self> {
+        let mut revisions = Vec::new();
+        let (mut count, mut size, mut drew_on) = (0, 0, ScopeSet::new());
+        for part in &files {
+            count += part.files;
+            size += part.size;
+            revisions.extend(part.revisions.split(','));
+            drew_on.absorb(&part.drew_on);
+        }
+        revisions.sort_unstable();
+        (count > 0).then(|| Self {
+            files: count,
+            size,
+            digest: Digest::of(revisions.join(",").as_bytes()),
+            drew_on,
+        })
+    }
+}
+
+/// The files of a folder that were written from the same.
+struct InWhole {
+    files: u64,
+    size: u64,
+    /// Of each, with a comma between them.
+    revisions: String,
+    drew_on: ScopeSet,
+}
+
+impl Record for InWhole {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            files: natural(row, "n")?,
+            size: natural(row, "size")?,
+            revisions: row.text("revisions")?.to_owned(),
+            drew_on: read_scopes(row.text("read_scopes")?)?,
+        })
+    }
+}
+
+/// All of the folder, or none where there is no such folder.
+fn whole_folder(rows: &impl ScopedRead, folder: &FolderPath) -> Result<Option<Whole>, StoreError> {
+    let end = folder.end();
+    let within = [
+        ("after", Value::Text(folder.as_str())),
+        ("end", Value::Text(&end)),
+    ];
+    Ok(Whole::of(rows.many(FOLDER_WHOLE, within)?))
+}
+
+fn whole_file(file: &Held) -> Option<Whole> {
+    Whole::of(vec![InWhole {
+        files: 1,
+        size: file.size,
+        revisions: file.revision.to_string(),
+        drew_on: file.drew_on.clone(),
+    }])
+}
+
 /// Something directly in a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Entry {
@@ -331,13 +416,35 @@ pub(crate) enum Wrote {
     Changed(Stands),
 }
 
-/// The next revision of the athanor's files. No two of them ever had one, so
+/// The next revision of the athanor's files. No two files ever had one, so
 /// that whoever saw a file at one saw these bytes, whatever was moved or
-/// deleted since.
+/// deleted since. A move takes one too, by which what it moved came to its
+/// place.
 fn revised(rows: &AthanorTx<'_, '_>) -> Result<u64, Refusal> {
     let next = own(rows)?.revision + 1;
     rows.run(REVISED, [("revision", stored(next))])?;
     Ok(next)
+}
+
+/// How what is at `path` stands where `write` would put what `digest` is of
+/// there, for whoever has `seen` it so. None where it would write nothing,
+/// and a refusal where it would be refused.
+pub(crate) fn takes(
+    rows: &impl ScopedRead,
+    path: &FilePath,
+    seen: Option<u64>,
+    digest: Digest,
+) -> Result<Option<Stands>, Refusal> {
+    let there = find(rows, path)?;
+    let stands = Stands::of(there.as_ref());
+    let same = there.as_ref().is_some_and(|it| it.blob.digest == digest);
+    if met(stands.revision, same, seen) != Met::Writes {
+        return Ok(None);
+    }
+    if there.is_none() {
+        may_add(rows, path)?;
+    }
+    Ok(Some(stands))
 }
 
 /// Puts `staged` at `path`, in the place of whatever is there, or of what
@@ -396,12 +503,7 @@ pub(crate) fn add(
     staged: Staged,
     drew_on: &ScopeSet,
 ) -> Result<Wrote, Refusal> {
-    if !is_free(rows, path)? {
-        return Err(TAKEN);
-    }
-    if !has_room_for(rows, 1)? {
-        return Err(TOO_MANY);
-    }
+    may_add(rows, path)?;
     let (revision, blob) = (revised(rows)?, staged.blob.blob());
     // It keeps this name wherever it is moved, and no other file has it.
     let holder = HolderId(format!("file:{revision}"));
@@ -414,6 +516,7 @@ pub(crate) fn add(
         ("holder", Value::Text(&holder.0)),
         ("size", stored(blob.size)),
         ("revision", stored(revision)),
+        ("placed", stored(revision)),
         ("written_at", stored(rows.now().0)),
         ("read_scopes", Value::Text(&read_scopes)),
     ];
@@ -475,6 +578,35 @@ fn drop_file(rows: &AthanorTx<'_, '_>, path: &str, holder: HolderId) -> Result<(
     rows.release_blob(holder)
 }
 
+/// The file at `path` that is to be deleted, if it is the one whoever deletes
+/// it has `seen`, or none where there is none.
+fn deletes(
+    rows: &impl ScopedRead,
+    path: &FilePath,
+    seen: Option<u64>,
+) -> Result<Option<Held>, Refusal> {
+    let file = find(rows, path)?;
+    let another = |file: &Held| seen.is_some_and(|seen| seen != file.revision);
+    if file.as_ref().is_some_and(another) {
+        return Err(CHANGED);
+    }
+    Ok(file)
+}
+
+/// All that `delete`, or `Leaving` for as long as there is more, would
+/// delete: none where there is nothing, and a refusal where it would be
+/// refused.
+pub(crate) fn leaves(
+    rows: &impl ScopedRead,
+    path: &Path,
+    seen: Option<u64>,
+) -> Result<Option<Whole>, Refusal> {
+    match path {
+        Path::File(path) => Ok(deletes(rows, path, seen)?.as_ref().and_then(whole_file)),
+        Path::Folder(folder) => Ok(whole_folder(rows, folder)?),
+    }
+}
+
 /// Deletes the file at `path`, if it is the one whoever deletes it has
 /// `seen`, or none where there is none.
 pub(crate) fn delete(
@@ -482,12 +614,9 @@ pub(crate) fn delete(
     path: &FilePath,
     seen: Option<u64>,
 ) -> Result<Touched, Refusal> {
-    let Some(file) = find(rows, path)? else {
+    let Some(file) = deletes(rows, path, seen)? else {
         return Ok(Touched::default());
     };
-    if seen.is_some_and(|seen| seen != file.revision) {
-        return Err(CHANGED);
-    }
     drop_file(rows, path.as_str(), HolderId(file.holder))?;
     Ok(Touched {
         files: 1,
@@ -495,50 +624,109 @@ pub(crate) fn delete(
     })
 }
 
-/// Deletes some of what is in `folder`, and says whether more is left: the
-/// rest is for a transaction of its own.
-pub(crate) fn delete_in(
-    rows: &AthanorTx<'_, '_>,
-    folder: &FolderPath,
-) -> Result<(Touched, bool), Refusal> {
-    let files = under(rows, folder, DELETED_AT_ONCE)?;
-    let gone = Touched::all(&files);
-    for file in files {
-        drop_file(rows, &file.path, file.holder)?;
-    }
-    let more = gone.files == DELETED_AT_ONCE;
-    Ok((gone, more))
+/// A folder that is deleted a part at a time, each in a transaction of its
+/// own: what was in it as the first began, and nothing that was written or
+/// moved there since.
+pub(crate) struct Leaving {
+    folder: FolderPath,
+    /// The last revision there was by then.
+    upto: u64,
 }
 
-/// Moves a file to where nothing is yet. It stays the same file, at its
-/// revision.
-pub(crate) fn move_file(
-    rows: &AthanorTx<'_, '_>,
-    path: &FilePath,
-    to: &FilePath,
-) -> Result<Touched, Refusal> {
-    let file = find(rows, path)?.ok_or(NO_FILE)?;
-    if !is_free(rows, to)? {
-        return Err(TAKEN);
+impl Leaving {
+    pub(crate) fn of(rows: &AthanorTx<'_, '_>, folder: FolderPath) -> Result<Self, Refusal> {
+        let upto = own(rows)?.revision;
+        Ok(Self { folder, upto })
     }
-    let moved = [
-        ("to", Value::Text(to.as_str())),
-        ("folder", Value::Text(to.folder())),
-        ("path", Value::Text(path.as_str())),
-    ];
-    rows.run(MOVE_FILE, moved)?;
-    Ok(Touched {
-        files: 1,
-        drew_on: file.drew_on,
-    })
+
+    /// Deletes some of it, and answers with the rest where there may be one.
+    pub(crate) fn part(
+        self,
+        rows: &AthanorTx<'_, '_>,
+    ) -> Result<(Touched, Option<Self>), StoreError> {
+        let end = self.folder.end();
+        let within = [
+            ("after", Value::Text(self.folder.as_str())),
+            ("end", Value::Text(&end)),
+            ("upto", stored(self.upto)),
+            ("most", stored(DELETED_AT_ONCE)),
+        ];
+        let files: Vec<Under> = rows.many(FILES_UPTO, within)?;
+        let gone = Touched::all(&files);
+        for file in files {
+            drop_file(rows, &file.path, file.holder)?;
+        }
+        let more = gone.files == DELETED_AT_ONCE;
+        Ok((gone, more.then_some(self)))
+    }
 }
 
-/// Moves a folder with everything in it to where nothing is yet, whole.
-pub(crate) fn move_folder(
-    rows: &AthanorTx<'_, '_>,
-    folder: &FolderPath,
-    to: &FolderPath,
-) -> Result<Touched, Refusal> {
+/// A file, or a folder with everything in it, that nothing keeps from its new
+/// place in the transaction that looked.
+#[must_use]
+pub(crate) struct Moving {
+    way: Way,
+    pub(crate) files: Touched,
+}
+
+impl Moving {
+    /// What goes `way`, or why it cannot: nothing is where it is to be, and a
+    /// folder goes whole.
+    pub(crate) fn of(rows: &impl ScopedRead, way: Way) -> Result<Self, Refusal> {
+        let files = match &way {
+            Way::File(path, to) => {
+                let file = find(rows, path)?.ok_or(NO_FILE)?;
+                if !is_free(rows, to)? {
+                    return Err(TAKEN);
+                }
+                Touched {
+                    files: 1,
+                    drew_on: file.drew_on,
+                }
+            }
+            Way::Folder(folder, to) => goes(rows, folder, to)?,
+        };
+        Ok(Self { way, files })
+    }
+
+    /// All that it moves.
+    pub(crate) fn whole(&self, rows: &impl ScopedRead) -> Result<Option<Whole>, Refusal> {
+        match &self.way {
+            Way::File(path, _) => Ok(find(rows, path)?.as_ref().and_then(whole_file)),
+            Way::Folder(folder, _) => Ok(whole_folder(rows, folder)?),
+        }
+    }
+
+    /// Moves it. Each file stays the same file, at its revision.
+    pub(crate) fn moves(self, rows: &AthanorTx<'_, '_>) -> Result<Touched, Refusal> {
+        let placed = ("placed", stored(revised(rows)?));
+        match &self.way {
+            Way::File(path, to) => {
+                let moved = [
+                    ("to", Value::Text(to.as_str())),
+                    ("folder", Value::Text(to.folder())),
+                    ("path", Value::Text(path.as_str())),
+                    placed,
+                ];
+                rows.run(MOVE_FILE, moved)?;
+            }
+            Way::Folder(folder, to) => {
+                let end = folder.end();
+                let moved = [
+                    ("to", Value::Text(to.as_str())),
+                    ("from", Value::Text(folder.as_str())),
+                    ("end", Value::Text(&end)),
+                    placed,
+                ];
+                rows.run(MOVE_FOLDER, moved)?;
+            }
+        }
+        Ok(self.files)
+    }
+}
+
+/// The files of `folder`, all of which may be in `to` instead.
+fn goes(rows: &impl ScopedRead, folder: &FolderPath, to: &FolderPath) -> Result<Touched, Refusal> {
     let files = under(rows, folder, MOVED_AT_ONCE + 1)?;
     if files.is_empty() {
         return Err(NO_FILE);
@@ -559,13 +747,6 @@ pub(crate) fn move_folder(
     {
         return Err(TOO_DEEP);
     }
-    let end = folder.end();
-    let moved = [
-        ("to", Value::Text(to.as_str())),
-        ("from", Value::Text(folder.as_str())),
-        ("end", Value::Text(&end)),
-    ];
-    rows.run(MOVE_FOLDER, moved)?;
     Ok(Touched::all(&files))
 }
 
@@ -580,17 +761,25 @@ pub(crate) async fn bytes(blobs: &Blobs, file: &Held) -> Result<Vec<u8>, Refusal
     blobs.read(&file.blob).await
 }
 
-/// Charges the person of `athanor` for `bytes`, and then stores them for a
+/// Charges the person of `athanor` for a file of `size` bytes, before any of
+/// it is stored. It is given back once what this answers is gone.
+pub(crate) async fn charge(
+    blobs: &Blobs,
+    athanor: AthanorId,
+    size: u64,
+) -> Result<Charge, Refusal> {
+    fits(size)?;
+    blobs.charge(athanor, size).await
+}
+
+/// Stores `bytes`, which their person was given `charge` for, for a
 /// transaction to put in their tree.
 pub(crate) async fn stage(
     blobs: &Blobs,
-    athanor: AthanorId,
+    charge: Charge,
     bytes: Vec<u8>,
 ) -> Result<Staged, Refusal> {
-    let size = bytes.len() as u64;
-    fits(size)?;
-    let charge = blobs.charge(athanor, size).await?;
-    let scope = ScopeId::Athanor(athanor);
+    let scope = ScopeId::Athanor(charge.payer());
     let blob = blobs.stage(scope, &charge, bytes).await?;
     Ok(Staged { blob, charge })
 }
@@ -627,9 +816,9 @@ mod tests {
         let (blobs, own) = (&home.opus.blobs, athanor_of(home.sender));
         let most = usize::try_from(MAX_FILE_BYTES).unwrap();
         home.rooms.at(home.sender, 0);
-        let refused = stage(blobs, own, vec![0; most + 1]).await.err();
+        let refused = charge(blobs, own, MAX_FILE_BYTES + 1).await.err();
         assert_eq!(refused, Some(TOO_LARGE));
-        let charged = stage(blobs, own, vec![0; most]).await.err().unwrap();
+        let charged = charge(blobs, own, MAX_FILE_BYTES).await.err().unwrap();
         assert_eq!(charged.reason.as_str(), "storage_quota_reached");
 
         // What is added to one counts with what it has.
@@ -642,6 +831,54 @@ mod tests {
         assert_eq!(whole, Ok(b"123456".to_vec()));
         let more = vec![0; most - 3];
         assert_eq!(with(blobs, there.as_ref(), &more).await, Err(TOO_LARGE));
+    }
+
+    /// What is deleted a part at a time is what was there at its beginning: a
+    /// file that is written meanwhile, or written over, stays, and so does
+    /// one that was moved there, however old it is.
+    #[tokio::test]
+    async fn a_folder_goes_as_it_was_when_its_first_part_did() {
+        let (home, folder) = (home(), FolderPath::parse("data/in/").unwrap());
+        let me = home.sender;
+        for n in 0..=DELETED_AT_ONCE {
+            home.puts(me, &format!("data/in/{n:03}"), b"1").await;
+        }
+        for older in [
+            "data/in/over",
+            "data/in/turned",
+            "data/old",
+            "data/side/deep/a",
+        ] {
+            home.puts(me, older, b"1").await;
+        }
+        let moves = |path: &str, to: &str| {
+            let way = Way::parse(path, to).unwrap();
+            home.rows(me, |rows| Moving::of(rows, way)?.moves(rows))
+        };
+        let part = |left: Option<Leaving>| {
+            let folder = folder.clone();
+            home.rows(me, move |rows| {
+                let left = left.map_or_else(|| Leaving::of(rows, folder), Ok)?;
+                Ok(left.part(rows)?)
+            })
+        };
+        let (gone, left) = part(None).await.unwrap();
+        assert_eq!(gone.files, DELETED_AT_ONCE);
+        home.puts(me, "data/in/new", b"2").await;
+        home.puts(me, "data/in/over", b"2").await;
+        for (path, to) in [
+            ("data/old", "data/in/old"),
+            ("data/side/", "data/in/side/"),
+            ("data/in/turned", "data/in/under"),
+        ] {
+            assert_eq!(moves(path, to).await.unwrap().files, 1);
+        }
+        let (gone, left) = part(left).await.unwrap();
+        assert_eq!((gone.files, left.is_none()), (1, true));
+        let stay = home.everything(me).await.into_keys();
+        let stay: Vec<_> = stay.collect();
+        let moved = ["new", "old", "over", "side/deep/a", "under"];
+        assert_eq!(stay, moved.map(|name| format!("data/in/{name}")));
     }
 
     /// Whoever reads a file has read what those who wrote what is in it had.
@@ -664,9 +901,9 @@ mod tests {
         assert_eq!(drew_on().await, from(&[one, other]));
         // Moved, it is the same file, and written over it is another.
         let moved = home.rows(me, |rows| {
-            let [from, to] = ["data/a", "data/b"].map(|it| FilePath::parse(it).unwrap());
-            move_file(rows, &from, &to)?;
-            find(rows, &to)
+            let way = Way::parse("data/a", "data/b").unwrap();
+            Moving::of(rows, way)?.moves(rows)?;
+            find(rows, &FilePath::parse("data/b").unwrap())
         });
         let moved = moved.await.unwrap().unwrap();
         assert_eq!(moved.drew_on, from(&[one, other]));

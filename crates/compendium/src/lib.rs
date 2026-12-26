@@ -14,6 +14,7 @@
 compile_error!("compendium's `testkit` feature is for tests: a release build must not enable it");
 
 mod activation;
+mod asking;
 mod builds;
 mod bundle;
 mod component;
@@ -53,6 +54,7 @@ use prima::{AthanorId, EntryRef, Refusal, RunId, ScopeId};
 use sanctum::Sanctum;
 
 pub use activation::Follows;
+pub use asking::Acted;
 pub use builds::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, BuildState, BuildView, Builds, Library,
     Output, Plan, Toolchain,
@@ -128,6 +130,20 @@ impl Core {
         self.blobs.read(blob).await
     }
 
+    /// Charges `payer` for `bytes`, or refuses what there is no room for,
+    /// before they are put anywhere. Let go of, it costs nobody anything.
+    async fn fits(&self, payer: AthanorId, bytes: Vec<u8>) -> Result<Fits, Refusal> {
+        let charge = self.blobs.charge(payer, bytes.len() as u64).await?;
+        Ok(Fits { bytes, charge })
+    }
+
+    /// Puts what there is room for where a row of `scope` can take it.
+    async fn put(&self, scope: ScopeId, fits: Fits) -> Result<Put, Refusal> {
+        let Fits { bytes, charge } = fits;
+        let staged = self.blobs.stage(scope, &charge, bytes).await?;
+        Ok((staged, charge))
+    }
+
     /// Puts `bytes` where a row of `scope` can take them, at the cost of
     /// `payer`.
     async fn stage(
@@ -135,12 +151,19 @@ impl Core {
         scope: ScopeId,
         payer: AthanorId,
         bytes: Vec<u8>,
-    ) -> Result<(StagedBlob, Charge), Refusal> {
-        let charge = self.blobs.charge(payer, bytes.len() as u64).await?;
-        let staged = self.blobs.stage(scope, &charge, bytes).await?;
-        Ok((staged, charge))
+    ) -> Result<Put, Refusal> {
+        self.put(scope, self.fits(payer, bytes).await?).await
     }
 }
+
+/// Bytes there is room for, and nothing holds yet.
+struct Fits {
+    bytes: Vec<u8>,
+    charge: Charge,
+}
+
+/// Bytes that a row can take, and what they cost.
+type Put = (StagedBlob, Charge);
 
 pub struct Compendium {
     core: Arc<Core>,

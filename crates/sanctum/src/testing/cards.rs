@@ -14,7 +14,7 @@ use crate::authority::StandingKind;
 use crate::cards::{Asking, Defined, Definition, EntryField, Program, ToolServer};
 use crate::custody::Reader;
 use crate::people::Curves;
-use crate::rows::{AthanorRow, PersonRow, StandingRow};
+use crate::rows::{AthanorRow, Carried, ChannelRow, PersonRow, StandingRow};
 use crate::tables::RowsMut;
 
 impl Asking for Allow {
@@ -110,6 +110,29 @@ impl Asking for Allow {
         })
     }
 
+    fn program_may(
+        &self,
+        core: &Core,
+        _rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal> {
+        let held = program.environment.iter().map(|EntryField { entry, .. }| {
+            let binding = attachable(core, athanor, *entry, CredentialKind::ApiKey, None).binding;
+            VaultEntry {
+                entry: *entry,
+                revision: binding.revision,
+                name: entry.to_string(),
+                destination: binding.destination,
+                disclosable: true,
+                live: true,
+                entered: binding.revision,
+                expires_at: None,
+            }
+        });
+        Ok(held.collect())
+    }
+
     fn program_session(
         &self,
         core: &Core,
@@ -194,6 +217,16 @@ impl Asking for Refuse {
         _method: Method,
         _line: Digest,
     ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn program_may(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal> {
         Err(self.why.clone())
     }
 
@@ -285,10 +318,25 @@ pub async fn makes(
 /// Has a stored credential go to its next revision with nobody asked, as an
 /// account's does when its tokens are renewed.
 pub async fn renews(sanctum: &Sanctum, entry: EntryId) {
+    goes_on(sanctum, entry, false).await;
+}
+
+/// Has the person of a stored credential enter it anew, or authorize the
+/// account it is again.
+pub async fn enters_anew(sanctum: &Sanctum, entry: EntryId) {
+    goes_on(sanctum, entry, true).await;
+}
+
+/// Has a stored credential go to its next revision, by its person where they
+/// enter it.
+async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
     let renewed = kept(sanctum, move |rows, _| {
         let mut row = rows.entry(entry)?.expect("the credential is stored");
         let sealed = rows.envelope(entry, row.revision)?;
         row.revision += 1;
+        if is_entered {
+            row.entered = row.revision;
+        }
         rows.set_entry(&row)?;
         let mut sealed = sealed.expect("its secret is sealed");
         sealed.binding.revision = row.revision;
@@ -362,6 +410,25 @@ pub async fn answers_kept(sanctum: &Sanctum, person: PersonId) -> usize {
     held.await
 }
 
+/// Has each of `person`'s standing answers whose line begins as `from` be to
+/// the line that begins as `to` instead, as one that was given before what it
+/// is to was declared otherwise.
+pub async fn stood(sanctum: &Sanctum, person: PersonId, from: &'static str, to: &'static str) {
+    let changed = kept(sanctum, move |rows, _| {
+        let athanor = rows.athanor_of(person)?.expect("they have an athanor");
+        for answer in rows.answers_after(athanor.id, "", 0)? {
+            let Some(rest) = answer.line.strip_prefix(from) else {
+                continue;
+            };
+            let line = format!("{to}{rest}");
+            rows.drop_answer(&answer)?;
+            rows.put_answer(&crate::rows::AnswerRow { line, ..answer })?;
+        }
+        Ok(())
+    });
+    changed.await;
+}
+
 /// Has a paired chat allow once, or not.
 pub async fn allows_once(sanctum: &Sanctum, channel: StandingId, allows: bool) {
     let enabled = kept(sanctum, move |rows, _| {
@@ -372,24 +439,58 @@ pub async fn allows_once(sanctum: &Sanctum, channel: StandingId, allows: bool) {
     enabled.await;
 }
 
-/// A key of `person`'s that acts for them.
-pub async fn key_of(sanctum: &Sanctum, person: PersonId) -> StandingId {
+/// A chat of `person`'s that acts for them, whose token is its own id.
+pub async fn chat_of(sanctum: &Sanctum, person: PersonId) -> StandingId {
     let made = kept(sanctum, move |rows, now| {
         let athanor = rows.athanor_of(person)?.expect("they have an athanor");
         let id = StandingId::mint(now, numbered(2));
-        rows.add_standing(&StandingRow {
-            id,
-            athanor: athanor.id,
-            kind: StandingKind::Key,
-            state: StandingState::Active,
-            effects: crate::authority::EFFECTS.to_vec(),
-            signing: None,
-            rev: 1,
-            made_at: now,
-        })?;
+        chat(rows, now, (id, athanor.id), "Another chat app")?;
         Ok(id)
     });
     made.await
+}
+
+/// Gives `person` as many chats that call with a token as `number` says,
+/// each by its own id.
+pub async fn chats_of(sanctum: &Sanctum, person: PersonId, number: u64) {
+    let made = kept(sanctum, move |rows, now| {
+        let athanor = rows.athanor_of(person)?.expect("they have an athanor").id;
+        for nth in 0..number {
+            let drawn = crate::entropy::bytes().expect("a machine draws bytes");
+            let id = StandingId::mint(now, drawn);
+            chat(rows, now, (id, athanor), &format!("Chat app {nth}"))?;
+        }
+        Ok(())
+    });
+    made.await;
+}
+
+/// Puts a chat that calls with a token in the rows, whose token is its own
+/// id.
+fn chat(
+    rows: &RowsMut<'_, '_>,
+    now: u64,
+    (id, athanor): (StandingId, AthanorId),
+    label: &str,
+) -> crate::rows::Kept<()> {
+    rows.add_standing(&StandingRow {
+        id,
+        athanor,
+        kind: StandingKind::Channel,
+        state: StandingState::Active,
+        signing: None,
+        rev: 1,
+        made_at: now,
+    })?;
+    rows.add_channel(&ChannelRow {
+        standing: id,
+        athanor,
+        allow_once: false,
+        by: Carried::Token {
+            label: label.to_owned(),
+            hash: Digest::of(id.to_string().as_bytes()),
+        },
+    })
 }
 
 /// One field of a credential, as it was disclosed: which, at which of its

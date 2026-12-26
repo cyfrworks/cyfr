@@ -82,7 +82,7 @@ pub(crate) struct Home {
 }
 
 /// The shipped entries, read and checked once for every home.
-fn shipped() -> &'static [Shipped] {
+pub(crate) fn shipped() -> &'static [Shipped] {
     static SHIPPED: OnceLock<Vec<Shipped>> = OnceLock::new();
     SHIPPED.get_or_init(|| Shipped::all(&compendium::testkit::seed_folder()).unwrap())
 }
@@ -184,14 +184,18 @@ impl Home {
     /// Sets a schedule, and says which it is and when it is due next.
     async fn sets(&self, args: serde_json::Value) -> Result<(StandingId, Option<u64>), Refusal> {
         let call = self.admits::<ScheduleSet>(args).await;
-        let ScheduleSetAnswer::Set { schedule, next } = self.opus.schedules().set(call).await?;
-        Ok((schedule, next))
+        match self.opus.schedules().set(call).await? {
+            ScheduleSetAnswer::Set { schedule, next } => Ok((schedule, next)),
+            ScheduleSetAnswer::Asked { card } => panic!("{card} is asked"),
+        }
     }
 
     async fn feeds(&self, args: serde_json::Value) -> Result<StandingId, Refusal> {
         let call = self.admits::<FeedSet>(args).await;
-        let FeedSetAnswer::Set { feed, .. } = self.opus.feeds().set(call).await?;
-        Ok(feed)
+        match self.opus.feeds().set(call).await? {
+            FeedSetAnswer::Set { feed, .. } => Ok(feed),
+            FeedSetAnswer::Asked { card } => panic!("{card} is asked"),
+        }
     }
 
     /// `f` in a transaction that holds the rows of its person.
@@ -321,75 +325,8 @@ impl Home {
         unreachable!("nothing is owed without end")
     }
 
-    /// Has a schedule, a webhook or a feed of its person's, which starts
-    /// `starts`, by its rows alone: nobody signed for it, and a schedule and
-    /// a feed are due at once.
     async fn places(&self, kind: StandingKind, starts: serde_json::Value) -> StandingId {
-        let (sanctum, athanor) = (self.sanctum.clone(), self.athanor());
-        let placed = self.store().write(Lane::Normal, move |tx| {
-            let grant = arca::testkit::athanor(tx, athanor);
-            let rows = tx.athanor(&grant);
-            let id = sanctum
-                .standings()
-                .mint(tx, &grant, schedules::ceiling(kind))?;
-            let (named, starts) = (id.to_string(), starts.to_string());
-            let (when, bound) = (every_minute().to_string(), bound().to_string());
-            let entry = if starts.contains(HTTP) {
-                Value::Text(HTTP)
-            } else {
-                Value::Null
-            };
-            let named = ("standing_id", Value::Text(&named));
-            let now = Some(rows.now().0);
-            match kind {
-                StandingKind::Schedule => {
-                    let row = [
-                        named,
-                        ("title", Value::Text("Fetch")),
-                        ("due", Value::Text(&when)),
-                        ("starts", Value::Text(&starts)),
-                        ("entry", entry),
-                        ("call_key", Value::Null),
-                        ("last_at", Value::Null),
-                        ("last_run", Value::Null),
-                    ];
-                    ScopedTx::run(&rows, ADD_SCHEDULE, row)?;
-                    due_at(&rows, id, Kind::Schedule, now)?;
-                }
-                StandingKind::Feed => {
-                    let row = [
-                        named,
-                        ("name", Value::Text("many")),
-                        ("binding", Value::Text(&bound)),
-                        ("entry", Value::Text(HTTP)),
-                        ("version", Value::Text("r:local.http:2.0.4")),
-                        ("result", Value::Null),
-                        ("revision", Value::Null),
-                        ("result_at", Value::Null),
-                        ("last_at", Value::Null),
-                        ("last_run", Value::Null),
-                    ];
-                    ScopedTx::run(&rows, ADD_FEED, row)?;
-                    due_at(&rows, id, Kind::Feed, now)?;
-                }
-                _ => {
-                    let sent = r#"{"header":"x-signature","delivery":"x-id"}"#;
-                    let row = [
-                        named,
-                        ("slug", Value::Text("a-slug")),
-                        ("title", Value::Text("Pushes")),
-                        ("sent", Value::Text(sent)),
-                        ("starts", Value::Text(&starts)),
-                        ("entry", entry),
-                        ("call_key", Value::Null),
-                    ];
-                    ScopedTx::run(&rows, ADD_WEBHOOK, row)?;
-                    reached_at(&rows, id, "a-slug")?;
-                }
-            }
-            Ok::<_, Refusal>(id)
-        });
-        placed.await.unwrap()
+        places(&self.sanctum, self.athanor(), kind, starts).await
     }
 
     /// A webhook of its person's that starts a reagent.
@@ -417,12 +354,86 @@ impl Home {
     }
 }
 
-fn fetching() -> serde_json::Value {
+/// Has a schedule, a webhook or a feed of whoever's `athanor` it is, which
+/// starts `starts`, by its rows alone: nobody signed for it, and a schedule
+/// and a feed are due at once.
+pub(crate) async fn places(
+    sanctum: &Arc<Sanctum>,
+    athanor: AthanorId,
+    kind: StandingKind,
+    starts: serde_json::Value,
+) -> StandingId {
+    let of = sanctum.clone();
+    let placed = sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let rows = tx.athanor(&grant);
+        let id = of.standings().mint(tx, &grant, kind)?;
+        let (named, starts) = (id.to_string(), starts.to_string());
+        let (when, bound) = (every_minute().to_string(), bound().to_string());
+        let entry = if starts.contains(HTTP) {
+            Value::Text(HTTP)
+        } else {
+            Value::Null
+        };
+        let named = ("standing_id", Value::Text(&named));
+        let now = Some(rows.now().0);
+        match kind {
+            StandingKind::Schedule => {
+                let row = [
+                    named,
+                    ("title", Value::Text("Fetch")),
+                    ("due", Value::Text(&when)),
+                    ("starts", Value::Text(&starts)),
+                    ("entry", entry),
+                    ("call_key", Value::Null),
+                    ("last_at", Value::Null),
+                    ("last_run", Value::Null),
+                ];
+                ScopedTx::run(&rows, ADD_SCHEDULE, row)?;
+                due_at(&rows, id, Kind::Schedule, now)?;
+            }
+            StandingKind::Feed => {
+                let row = [
+                    named,
+                    ("name", Value::Text("many")),
+                    ("binding", Value::Text(&bound)),
+                    ("entry", Value::Text(HTTP)),
+                    ("version", Value::Text("r:local.http:2.0.4")),
+                    ("result", Value::Null),
+                    ("revision", Value::Null),
+                    ("result_at", Value::Null),
+                    ("last_at", Value::Null),
+                    ("last_run", Value::Null),
+                ];
+                ScopedTx::run(&rows, ADD_FEED, row)?;
+                due_at(&rows, id, Kind::Feed, now)?;
+            }
+            _ => {
+                let sent = r#"{"header":"x-signature","delivery":"x-id"}"#;
+                let row = [
+                    named,
+                    ("slug", Value::Text("a-slug")),
+                    ("title", Value::Text("Pushes")),
+                    ("sent", Value::Text(sent)),
+                    ("starts", Value::Text(&starts)),
+                    ("entry", entry),
+                    ("call_key", Value::Null),
+                ];
+                ScopedTx::run(&rows, ADD_WEBHOOK, row)?;
+                reached_at(&rows, id, "a-slug")?;
+            }
+        }
+        Ok::<_, Refusal>(id)
+    });
+    placed.await.unwrap()
+}
+
+pub(crate) fn fetching() -> serde_json::Value {
     let input = json!({ "url": "https://example.com/" });
     json!({ "reagent": { "entry": HTTP, "function": "api#fetch", "input": input } })
 }
 
-fn noting() -> serde_json::Value {
+pub(crate) fn noting() -> serde_json::Value {
     json!({ "thread": { "thread": ThreadId::mint(1, [1; 10]), "note": "Good morning" } })
 }
 
@@ -430,12 +441,12 @@ fn fetches(when: serde_json::Value) -> serde_json::Value {
     json!({ "title": "Fetch", "when": when, "starts": fetching() })
 }
 
-fn every_minute() -> serde_json::Value {
+pub(crate) fn every_minute() -> serde_json::Value {
     json!({ "cron": { "expression": "* * * * *", "zone": 0 } })
 }
 
 /// A feed of a number.
-fn counts(name: &str, minutes: u64) -> serde_json::Value {
+pub(crate) fn counts(name: &str, minutes: u64) -> serde_json::Value {
     json!({
         "name": name,
         "label": "How many",
@@ -915,7 +926,8 @@ async fn whatever_starts_an_entry_is_paused_as_that_is_removed() {
 
     let call = home.admits::<compendium::ops::EntryRemove>(json!({ "entry": HTTP }));
     let entries = home.opus.compendium.entries();
-    entries.remove(call.await).await.unwrap();
+    let removed = entries.remove(call.await).await.unwrap();
+    assert!(matches!(removed, compendium::Acted::Done(_)));
     // Found due before anybody heard, it starts nothing and is paused.
     home.clock.advance_ms(MINUTE);
     let due = home.due().await;

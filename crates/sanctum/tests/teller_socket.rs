@@ -25,7 +25,7 @@ use prima::locus::host_api::CallFields;
 use prima::locus::worker::Attempt;
 use prima::teller::{
     ACK_BYTES, Answer, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
-    FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_FRAME_BYTES, MAX_IN_FLIGHT_BYTES,
+    FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_IN_FLIGHT_BYTES,
     Opening, Owed, Placement, RecipientKey, RequestHead, Sealed, SendLimits, SessionOwner,
     TellerRefusal, Template, VERSION, Variable,
 };
@@ -159,7 +159,7 @@ impl Connection {
 
     /// The response's body, and its end.
     async fn respond(&mut self, body: &[u8]) {
-        for chunk in body.chunks(MAX_FRAME_BYTES) {
+        for chunk in body.chunks(MAX_DATA_BYTES) {
             self.data(chunk).await;
         }
         self.write_frame(Flow::End.into()).await;
@@ -360,7 +360,7 @@ async fn a_greeting_answered_as_no_greeting_is_refused() {
 async fn bodies_longer_than_the_credit_cross_whole_both_ways() {
     let (teller, path) = Teller::bind();
     let body = patterned(3 * MAX_IN_FLIGHT_BYTES + 17);
-    let answer = patterned(2 * MAX_IN_FLIGHT_BYTES + MAX_FRAME_BYTES + 5);
+    let answer = patterned(2 * MAX_IN_FLIGHT_BYTES + MAX_DATA_BYTES + 5);
     let answered = answer.clone();
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
@@ -396,17 +396,48 @@ async fn bodies_longer_than_the_credit_cross_whole_both_ways() {
     assert_eq!(head, self::request(Vec::new()).head);
 }
 
+/// The teller is told how long a request is, whatever it might have been. One
+/// past its limit is asked of nobody.
+#[tokio::test]
+async fn a_request_says_how_long_it_is_and_is_no_longer_than_its_limit() {
+    let (teller, path) = Teller::bind();
+    let served = tokio::spawn(async move {
+        let mut connection = teller.accept().await;
+        let Job::Send { limits, .. } = connection.job().await else {
+            panic!("not a send")
+        };
+        let request = connection.request().await;
+        connection.write_frame(head().into()).await;
+        connection.respond(b"").await;
+        let again = tokio::time::timeout(2 * RETRY_FOR, teller.accept()).await;
+        assert!(again.is_err(), "the other was asked, too");
+        (limits.request_bytes, request)
+    });
+    for (length, is_asked) in [(9, true), (11, false)] {
+        let (sanctum, allowed) = allowed(&path).await;
+        let mut request = request(patterned(length));
+        request.limits.request_bytes = 10;
+        let sent = jobs::sends(sanctum.custody(), allowed, request).await;
+        let too_large = (Class::InvalidArgument, "too_large");
+        match sent {
+            Ok(_) => assert!(is_asked),
+            Err(why) => assert_eq!((is_asked, named(&why)), (false, too_large)),
+        }
+    }
+    assert_eq!(served.await.unwrap(), (9, patterned(9)));
+}
+
 #[tokio::test]
 async fn an_answer_may_begin_before_the_request_has_ended() {
     let (teller, path) = Teller::bind();
     let body = patterned(2 * MAX_IN_FLIGHT_BYTES + 1);
-    let answer = patterned(ACK_BYTES + MAX_FRAME_BYTES + 9);
+    let answer = patterned(ACK_BYTES + 9);
     let answered = answer.clone();
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
         connection.job().await;
         connection.write_frame(head().into()).await;
-        for chunk in answered.chunks(MAX_FRAME_BYTES) {
+        for chunk in answered.chunks(MAX_DATA_BYTES) {
             connection.data(chunk).await;
         }
         let request = connection.request().await;
@@ -1270,7 +1301,7 @@ impl sanctum::Items<Raw> for Counted {
             }
             self.left -= 1;
             self.asked.fetch_add(1, Ordering::Relaxed);
-            Some(Raw::Data(patterned(MAX_FRAME_BYTES)))
+            Some(Raw::Data(patterned(MAX_DATA_BYTES)))
         })
     }
 }
@@ -1278,7 +1309,7 @@ impl sanctum::Items<Raw> for Counted {
 #[tokio::test]
 async fn a_long_mask_is_written_no_faster_than_it_is_read() {
     const PIECES: usize = 80;
-    let credit = MAX_IN_FLIGHT_BYTES / MAX_FRAME_BYTES;
+    let credit = MAX_IN_FLIGHT_BYTES / MAX_DATA_BYTES;
     assert!(PIECES > 4 * credit);
     let (teller, path) = Teller::bind();
     let (took, mut taken) = mpsc::unbounded_channel();
@@ -1301,7 +1332,7 @@ async fn a_long_mask_is_written_no_faster_than_it_is_read() {
         let ack = Flow::Ack { bytes: held as u64 };
         connection.write_frame(ack.into()).await;
         for _ in 0..credit {
-            connection.data(&patterned(MAX_FRAME_BYTES)).await;
+            connection.data(&patterned(MAX_DATA_BYTES)).await;
         }
         let over = connection.echo().await;
         connection.write_frame(Flow::End.into()).await;
@@ -1331,7 +1362,7 @@ async fn a_long_mask_is_written_no_faster_than_it_is_read() {
     read_back.extend(read(&mut masked).await);
     assert_eq!(served.await.unwrap(), Flow::End);
     assert_eq!(asked.load(Ordering::Relaxed), PIECES);
-    let whole = patterned(MAX_FRAME_BYTES).repeat(PIECES);
+    let whole = patterned(MAX_DATA_BYTES).repeat(PIECES);
     assert!(read_back == whole, "{} bytes", read_back.len());
 }
 
@@ -1614,7 +1645,7 @@ async fn a_socket_holds_both_ends_to_their_credit() {
         // All it may say before the home has read any, while the home waits
         // for room to say more itself.
         let (now, later) = answered.split_at(MAX_IN_FLIGHT_BYTES);
-        for chunk in now.chunks(MAX_FRAME_BYTES) {
+        for chunk in now.chunks(MAX_DATA_BYTES) {
             connection.write_frame(Frame::Data(chunk.to_vec())).await;
         }
         let request = connection.request().await;
@@ -1730,7 +1761,7 @@ async fn a_socket_ends_from_either_side_and_is_told_of_once() {
     for (before, failure) in [(Some(b"some".to_vec()), UNCERTAIN), (None, BROKEN)] {
         let mut socket = opened(&path).await;
         let why = loop {
-            if let Err(why) = socket.send(patterned(MAX_FRAME_BYTES)).await {
+            if let Err(why) = socket.send(patterned(MAX_DATA_BYTES)).await {
                 break why;
             }
         };

@@ -190,6 +190,7 @@ impl Opus {
             kind: LineKind::Aloud { widening },
             facts: aloud.words.clone(),
             written: Vec::new(),
+            stands: None,
         };
         let by = Asker {
             sanctum,

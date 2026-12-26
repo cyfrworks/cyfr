@@ -82,6 +82,7 @@ impl Opus {
                 },
                 facts: Vec::new(),
                 written: Vec::new(),
+                stands: None,
             };
             Ok(
                 match asks(tx, &at.asker(&live, &runnable, looked), guarded)? {
@@ -100,6 +101,7 @@ impl Opus {
             // It is as one that no card can show.
             Err(Stopped::Tells) => none("invalid"),
             Err(Stopped::Unlooked) => none("unavailable"),
+            Err(stopped @ (Stopped::Failed(_) | Stopped::Undone(_))) => stopped.answer(ask_no),
         }
     }
 

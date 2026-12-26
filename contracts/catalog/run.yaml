@@ -9,15 +9,14 @@ operations:
     summary: Run a reagent.
     effect: execute
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: entry, kind: entry }
     args:
       type: object
@@ -48,15 +47,14 @@ operations:
     summary: Stop a run.
     effect: write
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: run, kind: run }
     args:
       type: object
@@ -87,15 +85,14 @@ operations:
     summary: How a run stands, and what it returned.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     resource: { arg: run, kind: run }
     args:
       type: object
@@ -128,15 +125,14 @@ operations:
     summary: Your runs, the last one started first.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -178,7 +174,7 @@ streams:
     kind: journal
     replay_window: { items: 4096 }
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
 

@@ -10,7 +10,6 @@ use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::entry::EntryKind;
-use prima::op::Effect;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
     AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, SessionId, ShareId,
@@ -46,7 +45,7 @@ pub(crate) struct PersonRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Paused {
     No,
-    /// What they are reached by from outside: a key, a chat and a webhook.
+    /// What they are reached by from outside: a chat and a webhook.
     /// Whoever is on the home's own machine goes on beside them.
     Reached,
     /// All of it: a session or a device of theirs is at an address others
@@ -146,6 +145,8 @@ pub(crate) struct SeatRow {
     /// Whether they put the thread away, for themselves alone.
     pub(crate) archived: bool,
     pub(crate) seated_at: u64,
+    /// The thread's revision that gave them the seat.
+    pub(crate) since: u64,
 }
 
 /// What the door keeps of one account or one invitation.
@@ -235,29 +236,18 @@ impl StandingState {
     }
 }
 
-/// What acts for a person who is not there: a key, a paired chat, a
-/// schedule, a webhook or a feed.
+/// What acts for a person who is not there: a chat, a schedule, a webhook or
+/// a feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StandingRow {
     pub(crate) id: StandingId,
     pub(crate) athanor: AthanorId,
     pub(crate) kind: StandingKind,
     pub(crate) state: StandingState,
-    /// The effects it may have at most, of those its kind may.
-    pub(crate) effects: Vec<Effect>,
     /// The credential whose secret signs what is sent to it.
     pub(crate) signing: Option<EntryId>,
     pub(crate) rev: u64,
     pub(crate) made_at: u64,
-}
-
-/// A key that acts as its person. The token itself is nowhere.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ApiKeyRow {
-    pub(crate) standing: StandingId,
-    pub(crate) athanor: AthanorId,
-    pub(crate) token: Digest,
-    pub(crate) label: String,
 }
 
 /// A pairing code that waits to be sent. Only its hash is kept.
@@ -268,11 +258,30 @@ pub(crate) struct PendingCode {
     pub(crate) tries: u32,
 }
 
-/// One chat channel of a standing.
+/// One chat of a standing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChannelRow {
     pub(crate) standing: StandingId,
     pub(crate) athanor: AthanorId,
+    pub(crate) allow_once: bool,
+    pub(crate) by: Carried,
+}
+
+/// Who carries a chat's messages between its app and the home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Carried {
+    Bridge(Bridged),
+    /// Whoever holds its token. The token itself is nowhere.
+    Token {
+        /// What its person calls the chat app.
+        label: String,
+        hash: Digest,
+    },
+}
+
+/// A chat that a bridge of this home's carries, through a bot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Bridged {
     pub(crate) platform: Platform,
     /// The vault entry that holds the bot's token.
     pub(crate) bot: EntryId,
@@ -281,8 +290,22 @@ pub(crate) struct ChannelRow {
     pub(crate) user: Option<String>,
     /// And its id of the message that held the code, which says nothing else.
     pub(crate) paired_by: Option<String>,
-    pub(crate) allow_once: bool,
     pub(crate) code: Option<PendingCode>,
+}
+
+impl ChannelRow {
+    pub(crate) fn bridged(&self) -> Option<&Bridged> {
+        match &self.by {
+            Carried::Bridge(bridged) => Some(bridged),
+            Carried::Token { .. } => None,
+        }
+    }
+
+    /// Whether it is known who writes there. A chat of a bridge's is once it
+    /// sent its code, and whoever holds a token was given it by its person.
+    pub(crate) fn is_known(&self) -> bool {
+        self.bridged().is_none_or(|bridged| bridged.chat.is_some())
+    }
 }
 
 /// Where a credential stands.
@@ -341,6 +364,9 @@ pub(crate) struct EntryRow {
     pub(crate) preferred: bool,
     pub(crate) state: EntryState,
     pub(crate) revision: u64,
+    /// The revision its person last entered it as, or authorized or narrowed
+    /// it as. Those after are the home's renewing an account's tokens.
+    pub(crate) entered: u64,
     /// For an account and a client: the client's own name at the provider,
     /// and where tokens are traded.
     pub(crate) oauth: Option<OauthBinding>,

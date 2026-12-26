@@ -17,6 +17,18 @@
               "revision": 9007199254740991
             }
           }
+        },
+        "asked": {
+          "least": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
         }
       },
       "calls": [
@@ -148,6 +160,18 @@
     },
     "entry.fork": {
       "answers": {
+        "asked": {
+          "least": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
+        },
         "forked": {
           "least": {
             "forked": {
@@ -788,6 +812,18 @@
     },
     "entry.publish": {
       "answers": {
+        "asked": {
+          "least": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
+        },
         "published": {
           "least": {
             "published": {
@@ -1133,6 +1169,18 @@
     },
     "entry.pull": {
       "answers": {
+        "asked": {
+          "least": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
+        },
         "pulled": {
           "least": {
             "pulled": {
@@ -1307,6 +1355,18 @@
     },
     "entry.remove": {
       "answers": {
+        "asked": {
+          "least": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
+        },
         "removed": {
           "least": {
             "removed": {

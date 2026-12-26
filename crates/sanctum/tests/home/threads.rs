@@ -15,7 +15,7 @@ use sanctum::ops::{
 use sanctum::testing::{
     KeptThread, by_device, cap, erasing, frame_in, kept_threads, neighbour, unseated,
 };
-use sanctum::{Entered, Grant, SEAT_CHANGED, SHARED_THREADS, Unseated};
+use sanctum::{Entered, Grant, SEAT_CHANGED, SHARED_THREADS, SeatChanged, Unseated};
 
 use super::heard::Owed;
 use super::*;
@@ -1029,4 +1029,98 @@ async fn an_open_thread_always_has_somebody_in_it() {
         }
         before = after;
     }
+}
+
+/// What someone who left had begun in a thread is theirs to have ended, by the
+/// record that says they left and by no other, whoever sits there by then.
+/// What has a time of its own is ended as anyone's. Neither is a way into a
+/// thread that is being erased.
+#[tokio::test]
+async fn whoever_left_a_thread_ends_what_was_theirs_whoever_sits_there() {
+    let home = home();
+    let me = home.alice().await;
+    let a = person_of(&me);
+    let [(_, b), _] = two(&home).await;
+    let thread = home.group(&me, &[b]).await;
+    let other = home.group(&me, &[]).await;
+    let left_by = |kind: RecordKind, scope: SharedThreadId, person, seated| {
+        let sanctum = home.sanctum.clone();
+        let left = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let said = SeatChanged {
+                thread,
+                person,
+                seated,
+            };
+            let record = OutboxRecord {
+                kind,
+                source_id: thread.to_string(),
+                source_revision: Revision(1),
+                payload: serde_json::to_value(said).unwrap(),
+            };
+            let record = delivered(tx, Some(ScopeId::Shared(scope)), record);
+            let left = sanctum.reactions().left(tx, &record)?;
+            Ok::<_, Refusal>(left.map(|left| left.person()))
+        });
+        async { left.await.unwrap() }
+    };
+    let left = |person| left_by(SEAT_CHANGED, thread, person, false);
+    let in_time = |scope, person| {
+        let sanctum = home.sanctum.clone();
+        let left = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let left = sanctum.shared_threads().left(tx, scope, person)?;
+            Ok::<_, Refusal>(left.map(|left| left.person()))
+        });
+        async { left.await.unwrap() }
+    };
+    answer(home.removes(&me, thread, b).await);
+    assert_eq!(left(b).await, Some(b), "somebody sits there");
+    unseated(&home.sanctum, a).await;
+    for person in [a, b] {
+        assert_eq!(left(person).await, Some(person));
+        assert_eq!(in_time(thread, person).await, Some(person));
+    }
+    let another = RecordKind::new("a.test.record");
+    assert_eq!(left_by(another, thread, a, false).await, None);
+    assert_eq!(left_by(SEAT_CHANGED, thread, a, true).await, None);
+    assert_eq!(left_by(SEAT_CHANGED, other, a, false).await, None);
+    erasing(&home.sanctum, thread).await;
+    assert_eq!((left(a).await, in_time(thread, a).await), (None, None));
+}
+
+/// A seat is held since the revision of the thread that gave it: whoever left
+/// and is back sits there anew, in the very instant they left, and nobody
+/// else's seat is another by it.
+#[tokio::test]
+async fn whoever_is_back_in_a_thread_sits_there_anew() {
+    let home = home();
+    let me = home.alice().await;
+    let a = person_of(&me);
+    let [(_, b), (_, c)] = two(&home).await;
+    let thread = home.group(&me, &[b, c]).await;
+    let call = home.sanctum.gate().admit::<Probe>(&me, raw(json!({})));
+    let call = call.await.unwrap();
+    let threads = home.sanctum.shared_threads();
+    let changed = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let seats = || {
+            let seat = call.seat(tx, thread)?;
+            let seats = threads.seats(tx, &seat)?.into_iter();
+            let seats = seats.map(|it| (it.person, it.since));
+            Ok::<_, Refusal>((seat.standing().0, seats.collect::<BTreeMap<_, _>>()))
+        };
+        let (_, before) = seats()?;
+        threads.remove(tx, &call.seat(tx, thread)?, b)?;
+        let (left, between) = seats()?;
+        threads.add(tx, &call.seat(tx, thread)?, b)?;
+        let (back, after) = seats()?;
+        assert_eq!(
+            between.keys().copied().collect::<BTreeSet<_>>(),
+            [a, c].into()
+        );
+        assert!(before[&b] < left && left < after[&b] && after[&b] == back);
+        for person in [a, c] {
+            assert_eq!([before[&person], between[&person]], [after[&person]; 2]);
+        }
+        Ok::<_, Refusal>(())
+    });
+    changed.await.unwrap();
 }

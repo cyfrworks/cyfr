@@ -10,15 +10,14 @@ operations:
     summary: What is in a folder of your files.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -47,15 +46,14 @@ operations:
     summary: A file of yours, a piece at a time.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     resource: { arg: path, kind: file }
     args:
       type: object
@@ -83,15 +81,14 @@ operations:
     summary: Write a file of yours.
     effect: write
     planes: [external, turn]
-    caller: any
+    turn_approval: scoped
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: path, kind: file }
     args:
       type: object
@@ -121,6 +118,15 @@ operations:
         properties:
           revision: { $ref: "#/$defs/Revision" }
           size: { $ref: "#/$defs/Bytes" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Write this file
       labels: { path: File, content: Content, seen: Changed from, behind: Behind }
@@ -129,15 +135,14 @@ operations:
     summary: Move or rename a file or a folder of yours.
     effect: write
     planes: [external, turn]
-    caller: any
+    turn_approval: scoped
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: path, kind: file }
     args:
       type: object
@@ -156,6 +161,15 @@ operations:
         properties:
           to: { $ref: "#/$defs/Path" }
           files: { $ref: "#/$defs/Count" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Move this
       labels: { path: From, to: To }
@@ -164,15 +178,14 @@ operations:
     summary: Delete a file or a folder of yours.
     effect: destructive
     planes: [external, turn]
-    caller: any
+    turn_approval: once_only
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: path, kind: file }
     args:
       type: object
@@ -190,6 +203,14 @@ operations:
         required: [files]
         properties:
           files: { $ref: "#/$defs/Count" }
+      # For a turn: nothing was done, and its person is asked, each time. It
+      # asks for the same once more after they said yes.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
     words:
       title: Delete this
       labels: { path: File, seen: Changed from }
@@ -200,15 +221,14 @@ operations:
     summary: Offer copies of files of yours to someone in a shared thread.
     effect: write
     planes: [external, turn]
-    caller: any
+    turn_approval: scoped
+    caller: person
     scope: shared
     kernel_only: false
     requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -247,15 +267,14 @@ operations:
     summary: The files offered to you and by you in a shared thread.
     effect: read
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: shared
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false
@@ -283,15 +302,13 @@ operations:
     summary: Take the files someone offered you into your own.
     effect: write
     planes: [external]
-    caller: any
+    caller: person
     scope: shared
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: offer, kind: offer }
     args:
       type: object
@@ -324,15 +341,13 @@ operations:
     summary: Turn down files someone offered you.
     effect: write
     planes: [external]
-    caller: any
+    caller: person
     scope: shared
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: offer, kind: offer }
     args:
       type: object
@@ -351,15 +366,14 @@ operations:
     summary: Take back files you offered.
     effect: write
     planes: [external, turn]
-    caller: any
+    turn_approval: none
+    caller: person
     scope: shared
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
     resource: { arg: offer, kind: offer }
     args:
       type: object

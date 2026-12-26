@@ -249,7 +249,10 @@ export class Sync {
     switch (frame.t) {
       case "ready": {
         const { activation, session_expires, app } = frame;
-        if (typeof activation !== "string" || typeof session_expires !== "number" || typeof app !== "string") return;
+        if (typeof activation !== "string") return;
+        // A home says neither to whoever carries a chat. Here there is a session, or there is nobody.
+        if (!("session_expires" in frame) && !("app" in frame)) return this.#revoked("no_session");
+        if (typeof session_expires !== "number" || typeof app !== "string") return;
         this.#activation = activation;
         this.#ready = true;
         // Only a socket that held is a reason to come back quickly after the next one is lost.
@@ -299,17 +302,20 @@ export class Sync {
       case "frame":
         if (typeof frame.frame_id === "string" && "msg" in frame) this.#hooks.frame(frame.frame_id, frame.msg);
         return;
-      case "revoke": {
-        const reason = typeof frame.reason === "string" ? frame.reason : "revoked";
-        // The session is over before anything that ends with it is told so:
-        // what hears a stream or a call end finds no session to act in.
-        this.#stopped = true;
-        this.#drop();
-        this.#hooks.connected(false);
-        this.#hooks.revoke(reason);
-        this.stop(reason);
+      case "revoke":
+        this.#revoked(typeof frame.reason === "string" ? frame.reason : "revoked");
         return;
-      }
     }
+  }
+
+  /** The session is over, or there is none. */
+  #revoked(reason: string): void {
+    // It is over before anything that ends with it is told so: what hears a
+    // stream or a call end finds no session to act in.
+    this.#stopped = true;
+    this.#drop();
+    this.#hooks.connected(false);
+    this.#hooks.revoke(reason);
+    this.stop(reason);
   }
 }

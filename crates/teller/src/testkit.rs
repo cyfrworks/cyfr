@@ -115,7 +115,7 @@ pub fn answer(credential: &str, answer: &[u8], piece: usize) -> Vec<u8> {
     now(async {
         let mask = Forms::of_credentials(&[credential]);
         let (mut theirs, ours) = tokio::io::duplex(1024 * 1024);
-        let upload = Upload::default();
+        let upload = Upload::of(0);
         upload.end();
         let sending = Sending {
             ready: Ready {

@@ -5,17 +5,21 @@
 //! a manifest is said to name.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, Store};
+use arca::{AthanorTx, Lane, Quota, ScopedRead as _, Store};
 use compendium::Runnable;
 use prima::json::object;
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeSet};
+use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeId, ScopeSet};
 use tokio::sync::Semaphore;
 
-use crate::host::storage::{By, Found, Tree};
+use crate::core::storage::Act;
+use crate::files::run::Kept;
+use crate::host::storage::{By, Found, Puts, Room, Tree};
 use crate::host::tools::Declares;
+use crate::places::Places;
 use crate::runs::NewRun;
 use crate::{Opus, Origin};
 
@@ -23,9 +27,31 @@ use crate::{Opus, Origin};
 struct Paper {
     bytes: Vec<u8>,
     drew_on: ScopeSet,
+    revision: u64,
+}
+
+impl Paper {
+    /// One that was written now: no two are of one revision.
+    fn new(bytes: Vec<u8>, drew_on: ScopeSet) -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let revision = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        Self {
+            bytes,
+            drew_on,
+            revision,
+        }
+    }
 }
 
 type Shelf = BTreeMap<(AthanorId, String), Paper>;
+
+/// The athanor whose rows these are.
+fn own(rows: &AthanorTx<'_, '_>) -> AthanorId {
+    match rows.scope() {
+        ScopeId::Athanor(own) => own,
+        scope => unreachable!("{scope} is no athanor"),
+    }
+}
 
 /// The files of a test's people, kept in memory. Each act is performed in a
 /// transaction of the home's writer, which the attempt has to enter. Clones
@@ -34,8 +60,8 @@ type Shelf = BTreeMap<(AthanorId, String), Paper>;
 pub struct Papers {
     store: Store,
     shelf: Arc<Mutex<Shelf>>,
-    /// What the next acts are refused with, in order: each after it was
-    /// allowed and before anything is done.
+    /// What the next acts are refused with, in order: each once it was
+    /// allowed, and as it is done.
     refuses: Arc<Mutex<VecDeque<Refusal>>>,
     /// Given, each act waits to be let go before it is performed.
     held: Option<Arc<Semaphore>>,
@@ -78,7 +104,7 @@ impl Papers {
     /// `path` of `athanor` has these bytes, written from what `drew_on` names.
     pub fn has(&self, athanor: AthanorId, path: &str, bytes: &[u8], drew_on: ScopeSet) {
         let bytes = bytes.to_vec();
-        lock(&self.shelf).insert((athanor, path.to_owned()), Paper { bytes, drew_on });
+        lock(&self.shelf).insert((athanor, path.to_owned()), Paper::new(bytes, drew_on));
     }
 
     /// What `path` of `athanor` has now, and what that was written from.
@@ -101,6 +127,17 @@ impl Papers {
         }
     }
 
+    /// Notes that `act` was allowed at `path`, and lets it go on in its turn.
+    async fn allowed(&self, act: &str, path: &str) {
+        lock(&self.asked).push(format!("{act} {path}"));
+        if let Some(held) = &self.held
+            // Never closed: it is let go, or waits.
+            && let Ok(let_go) = held.acquire().await
+        {
+            let_go.forget();
+        }
+    }
+
     /// Performs `act` on the shelf, as the athanor the attempt enters.
     fn perform<'a, T: Send + 'static>(
         &'a self,
@@ -108,21 +145,15 @@ impl Papers {
         (name, path): (&'static str, &'a str),
         act: impl FnOnce(&mut Shelf, (AthanorId, String)) -> T + Send + 'static,
     ) -> BoxFuture<'a, Result<T, Refusal>> {
-        lock(&self.asked).push(format!("{name} {path}"));
-        let (by, path, shelf) = (by.clone(), path.to_owned(), self.shelf.clone());
+        let (by, at, shelf) = (by.clone(), path.to_owned(), self.shelf.clone());
         Box::pin(async move {
-            if let Some(held) = &self.held
-                // Never closed: it is let go, or waits.
-                && let Ok(let_go) = held.acquire().await
-            {
-                let_go.forget();
-            }
+            self.allowed(name, path).await;
             if let Some(why) = lock(&self.refuses).pop_front() {
                 return Err(why);
             }
             let performed = self.store.write(Lane::Normal, move |tx| {
                 let athanor = by.enter(tx)?.athanor();
-                Ok(act(&mut lock(&shelf), (athanor, path)))
+                Ok(act(&mut lock(&shelf), (athanor, at)))
             });
             performed.await
         })
@@ -148,36 +179,48 @@ impl Tree for Papers {
         })
     }
 
-    fn write<'a>(
+    /// Nobody pays for a test's files.
+    fn room<'a>(
         &'a self,
-        by: &'a By,
+        _by: &'a By,
+        _path: &'a str,
+        _act: Act,
+        _bytes: u64,
+    ) -> BoxFuture<'a, Result<Room, Refusal>> {
+        Box::pin(async { Ok(Room::default()) })
+    }
+
+    fn brings<'a>(
+        &'a self,
+        _by: &'a By,
         path: &'a str,
-        bytes: Vec<u8>,
-        drew_on: &'a ScopeSet,
-    ) -> BoxFuture<'a, Result<(), Refusal>> {
-        let drew_on = drew_on.clone();
-        self.perform(by, ("write", path), move |shelf, at| {
-            shelf.insert(at, Paper { bytes, drew_on });
+        act: Act,
+        contents: Vec<u8>,
+        _room: Room,
+    ) -> BoxFuture<'a, Result<Puts, Refusal>> {
+        Box::pin(async move {
+            self.allowed(act.name(), path).await;
+            let (papers, path) = (self.clone(), path.to_owned());
+            let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
+                if let Some(why) = lock(&papers.refuses).pop_front() {
+                    return Err(why);
+                }
+                let (mut shelf, at) = (lock(&papers.shelf), (own(rows), path));
+                let there = shelf.remove(&at).filter(|_| act == Act::Append);
+                let (mut all, mut drew) =
+                    there.map_or_else(Default::default, |it| (it.bytes, it.drew_on));
+                all.extend(contents);
+                drew.absorb(drew_on);
+                shelf.insert(at, Paper::new(all, drew));
+                Ok(())
+            };
+            Ok(Box::new(puts) as Puts)
         })
     }
 
-    fn append<'a>(
-        &'a self,
-        by: &'a By,
-        path: &'a str,
-        bytes: Vec<u8>,
-        drew_on: &'a ScopeSet,
-    ) -> BoxFuture<'a, Result<(), Refusal>> {
-        let drew_on = drew_on.clone();
-        self.perform(by, ("append", path), move |shelf, at| {
-            let nothing = || Paper {
-                bytes: Vec::new(),
-                drew_on: ScopeSet::new(),
-            };
-            let paper = shelf.entry(at).or_insert_with(nothing);
-            paper.bytes.extend(bytes);
-            paper.drew_on.absorb(&drew_on);
-        })
+    fn delete(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<(bool, ScopeSet), Refusal> {
+        let gone = lock(&self.shelf).remove(&(own(rows), path.to_owned()));
+        Ok((gone.is_some(), ScopeSet::new()))
     }
 
     fn list<'a>(
@@ -199,10 +242,10 @@ impl Tree for Papers {
         })
     }
 
-    fn delete<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
-        self.perform(by, ("delete", path), |shelf, at| {
-            shelf.remove(&at).is_some()
-        })
+    fn stands(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<u64, Refusal> {
+        let shelf = lock(&self.shelf);
+        let paper = shelf.get(&(own(rows), path.to_owned()));
+        Ok(paper.map_or(0, |paper| paper.revision))
     }
 
     fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
@@ -212,6 +255,30 @@ impl Tree for Papers {
             };
             shelf.keys().any(there)
         })
+    }
+}
+
+/// The same Opus, whose people store as much as `quota` says, also what their
+/// runs do.
+pub fn held_to(opus: &Opus, quota: Arc<dyn Quota>) -> Opus {
+    let blobs = opus.sanctum.store().blobs(quota);
+    let tree = Kept {
+        sanctum: opus.sanctum.clone(),
+        blobs: blobs.clone(),
+    };
+    Opus {
+        blobs,
+        tree: Arc::new(tree),
+        ..opus.clone()
+    }
+}
+
+/// The same Opus, with as many places of each kind at the teller: `one` for
+/// each person, and `home` for all of them.
+pub fn with_places(opus: &Opus, one: usize, home: usize) -> Opus {
+    Opus {
+        places: Arc::new(Places::with(|_| (one, home))),
+        ..opus.clone()
     }
 }
 

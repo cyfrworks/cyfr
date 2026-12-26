@@ -10,12 +10,12 @@ use prima::teller::OauthBinding;
 use prima::{FrameId, json};
 
 use super::*;
-use crate::authority::{self, StandingKind};
+use crate::authority::StandingKind;
 use crate::frames::FrameBinding;
 use crate::ops::system::Verdict;
 use crate::rows::{
-    AnswerRow, ApiKeyRow, AskedGrant, AthanorRow, Audience, CardEvent, CardKind, CardRow,
-    CardState, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
+    AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
+    Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
     EntryState, FrameRow, Kept, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow, SessionRow,
     SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, Subject, ThreadKind,
     ThreadState,
@@ -89,7 +89,6 @@ fn new_standing(
         athanor,
         kind,
         state,
-        effects: authority::tables().effects(kind),
         signing: None,
         rev: 2,
         made_at: 2,
@@ -114,12 +113,19 @@ fn new_entry(at: u8, athanor: AthanorId, name: &str, state: EntryState) -> Entry
         preferred: false,
         state,
         revision: 1,
+        entered: 1,
         oauth: None,
         sign_in_url: None,
         scopes: Vec::new(),
         expires_at: None,
         grant: None,
     }
+}
+
+/// A card of `athanor`'s that waits, each `at` another. Nothing has it yet.
+#[cfg(test)]
+pub(crate) fn a_card(at: u8, athanor: AthanorId) -> CardRow {
+    new_card(at, athanor, CardState::Open)
 }
 
 fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
@@ -252,6 +258,7 @@ fn seated(rows: &RowsMut<'_, '_>, first: PersonId, other: &PersonRow) -> Kept<Fi
             aqua_listens: !archived,
             archived,
             seated_at: 9,
+            since: 2,
         })?;
     }
     let standing = |at| StandingId::mint(2, [at; 10]);
@@ -329,9 +336,9 @@ fn things(
     let suspended = |why: &str| StandingState::Suspended(why.to_owned());
     let denied = AthanorId::mint(2, [3; 10]);
     for (at, athanor, kind, state) in [
-        (1, mine, StandingKind::Key, StandingState::Active),
-        (2, mine, StandingKind::Key, suspended("paused")),
-        (3, mine, StandingKind::Key, StandingState::Revoked),
+        (1, mine, StandingKind::Channel, StandingState::Active),
+        (2, mine, StandingKind::Channel, suspended("paused")),
+        (3, mine, StandingKind::Channel, StandingState::Revoked),
         (4, mine, StandingKind::Schedule, StandingState::Active),
         (5, mine, StandingKind::Webhook, StandingState::Active),
         (6, mine, StandingKind::Feed, StandingState::Active),
@@ -348,27 +355,33 @@ fn things(
         row.signing = (kind == StandingKind::Webhook).then_some(key.id);
         rows.add_standing(&row)?;
         match kind {
-            StandingKind::Key => rows.add_api_key(&ApiKeyRow {
+            // The first three call with a token of their own.
+            StandingKind::Channel if at <= 3 => rows.add_channel(&ChannelRow {
                 standing: row.id,
                 athanor,
-                token: digest(&format!("key {at}")),
-                label: format!("Key {at}"),
+                allow_once: true,
+                by: Carried::Token {
+                    label: format!("Chat app {at}"),
+                    hash: digest(&format!("token {at}")),
+                },
             })?,
             StandingKind::Channel => {
                 let paired = row.state == StandingState::Active;
                 rows.add_channel(&ChannelRow {
                     standing: row.id,
                     athanor,
-                    platform: Platform::Telegram,
-                    bot: chat.id,
-                    chat: paired.then(|| "chat-7".to_owned()),
-                    user: paired.then(|| "user-7".to_owned()),
-                    paired_by: paired.then(|| "message-7".to_owned()),
                     allow_once: paired,
-                    code: (!paired).then(|| PendingCode {
-                        hash: digest("a code"),
-                        expires_at: 1 << 50,
-                        tries: 2,
+                    by: Carried::Bridge(Bridged {
+                        platform: Platform::Telegram,
+                        bot: chat.id,
+                        chat: paired.then(|| "chat-7".to_owned()),
+                        user: paired.then(|| "user-7".to_owned()),
+                        paired_by: paired.then(|| "message-7".to_owned()),
+                        code: (!paired).then(|| PendingCode {
+                            hash: digest("a code"),
+                            expires_at: 1 << 50,
+                            tries: 2,
+                        }),
                     }),
                 })?;
             }
@@ -514,7 +527,7 @@ fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> 
     approved.stored_call = Some(call.to_owned());
     always.verdict = Some(Verdict::AllowAlways);
     for mut card in cards {
-        card.seq = rows.last_card_seq()? + 1;
+        card.seq = rows.next_card_seq()?;
         rows.add_card(&card)?;
         rows.add_card_event(&CardEvent::of(&card))?;
     }

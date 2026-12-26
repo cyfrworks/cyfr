@@ -170,6 +170,28 @@ fn a_stranger_is_hung_up_on_and_no_key_is_made_for_it() {
     assert!(!socket.exists());
 }
 
+/// However few files it is begun with, it opens as many as the system lets
+/// it: a job that sends something has two.
+#[test]
+fn it_opens_as_many_files_as_it_may() {
+    let scratch = Scratch::new();
+    let own = teller(&scratch, own_user() + 1);
+    let mut begun = Command::new("sh");
+    begun.args(["-c", r#"ulimit -Sn 64; exec "$0" "$@""#]);
+    begun.arg(own.get_program()).args(own.get_args());
+    let mut running = TellerChild::spawn(begun.stderr(Stdio::piped()));
+    drop(connect(&socket(&scratch)));
+    let limits = format!("/proc/{}/limits", running.child().id());
+    let limits = std::fs::read_to_string(limits).unwrap();
+    let files = limits
+        .lines()
+        .find(|line| line.starts_with("Max open files"));
+    let files: Vec<_> = files.unwrap().split_whitespace().skip(3).collect();
+    assert_eq!(files[0], files[1], "{files:?}");
+    assert!(files[0].parse::<u64>().is_ok_and(|files| files > 64));
+    running.stop();
+}
+
 #[test]
 fn a_socket_left_behind_is_replaced_and_nothing_else_is() {
     let scratch = Scratch::new();

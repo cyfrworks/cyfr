@@ -27,6 +27,8 @@ pub(super) fn lendable(name: &str, entry: &str, revision: u64) -> VaultEntry {
         destination: serde_json::from_value(destination).unwrap(),
         disclosable: false,
         live: true,
+        entered: revision,
+        expires_at: None,
     }
 }
 

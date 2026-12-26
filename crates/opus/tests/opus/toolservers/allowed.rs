@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::pin::Pin;
 
 use compendium::Shipped;
-use opus::testkit::starts;
+use opus::testkit::{starts, with_places};
 use opus::{Origin, RunEnd, RunState};
 use prima::CardId;
 use sanctum::ops::{SystemAnswers, SystemForget, SystemHandlers};
@@ -356,19 +356,16 @@ async fn a_use_there_is_no_room_for_leaves_its_yes_as_it_is() {
 /// person is asked again.
 #[tokio::test]
 async fn a_use_that_waits_for_a_place_goes_out_by_what_stands_then() {
-    let (home, who, declared) = Home::with_get(NOWHERE).await;
-    home.connects_as(&who, "other").await;
-    let declared_anew = home.says_it_has(&who, tool("get")).await;
-    assert_eq!(declared_anew, declared);
+    const PLACES: usize = 3;
+    let (mut home, who, declared) = Home::with_get(NOWHERE).await;
+    home.opus = Arc::new(with_places(&home.opus, PLACES, PLACES));
     let step = turn(&home, 1, Generation::FIRST);
     let call = || get(json!({}), Some(&declared));
     let card = home.is_asked(&step, call()).await;
     settles(&home.sanctum, &who, card, "allow_once").await;
-    // One person has twelve places for what ends by itself.
     let mut held = Vec::new();
-    for nth in 0..12 {
-        let server = if nth < 7 { "github" } else { "other" };
-        held.push(home.holds(&who, server).await);
+    for _ in 0..PLACES {
+        held.push(home.holds(&who, "github").await);
     }
     tokio::time::pause();
     let busy = home.is_refused(&step, call()).await;
@@ -383,7 +380,7 @@ async fn a_use_that_waits_for_a_place_goes_out_by_what_stands_then() {
     let card = home.is_asked(&another, call()).await;
     settles(&home.sanctum, &who, card, "allow_always").await;
     home.is_done(&another, call()).await;
-    held.push(home.holds(&who, "other").await);
+    held.push(home.holds(&who, "github").await);
     let (before, looks) = (home.sent().len(), Cell::new(0));
     let waits = || looks.replace(looks.get() + 1) > 1_000;
     let taken_back = async || {

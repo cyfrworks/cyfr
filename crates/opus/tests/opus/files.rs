@@ -30,25 +30,27 @@ use opus::testkit::NoPacks;
 use opus::{LocusClient, Opus};
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Exit};
-use prima::{AthanorId, Catalog, PersonId, Refusal, SharedThreadId};
+use prima::{AthanorId, Catalog, Generation, PersonId, Refusal, SharedThreadId, TurnId};
 use sanctum::testing::{
     Directory, Inline, Parts, alice, athanor_of, by_device, neighbour, numbered, sits, unhurried,
 };
-use sanctum::{Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum};
+use sanctum::{
+    Caller, Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum, TurnClaim,
+};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use crate::support::Folder;
 use crate::support::signed_in;
 
-/// What Opus says of an execution, as a home asks it. No turn is open.
+/// What Opus says of an execution, as a home asks it. Every turn is at work.
 struct Fences;
 
 impl ExecutionFences for Fences {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         match execution {
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
-            Execution::Turn { .. } => Ok(false),
+            Execution::Turn { .. } => Ok(true),
         }
     }
 }
@@ -169,7 +171,24 @@ impl Home {
 
     /// Makes one call of the family by its operation's last word.
     async fn asks(&self, who: PersonId, named: &str, key: Option<&str>, args: Value) -> Outcome {
-        let (gate, caller) = (self.sanctum.gate(), by_device(who));
+        self.asks_as(by_device(who), named, key, args).await
+    }
+
+    /// The same by a turn of theirs, which nothing was allowed.
+    async fn asks_in_a_turn(&self, who: PersonId, named: &str, args: Value) -> Outcome {
+        let turn = TurnId::mint(1, [1; 10]);
+        let claim = TurnClaim::new(turn, Generation::FIRST, who, None);
+        self.asks_as(Caller::Turn(claim), named, None, args).await
+    }
+
+    async fn asks_as(
+        &self,
+        caller: Caller,
+        named: &str,
+        key: Option<&str>,
+        args: Value,
+    ) -> Outcome {
+        let gate = self.sanctum.gate();
         let raw = RawCall {
             idem: key.map(str::to_owned),
             ..RawCall::new(to_raw_value(&args).unwrap().into())
@@ -331,15 +350,18 @@ impl Home {
     }
 }
 
-/// Gives `who` so many files under `data/many/` in the home of `folder`, as
-/// nothing writes them: nobody asks for their bytes.
+/// Gives `who`, who has had a file, so many under `data/many/` in the home of
+/// `folder`, each at a revision of its own, as nothing writes them: nobody
+/// asks for their bytes.
 fn has_many(folder: &Path, who: PersonId, files: u64) {
     let (athanor, digest) = (athanor_of(who), prima::digest::Digest::of(b""));
     let many = format!(
         "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {files}) \
-         INSERT INTO opus_files (athanor_id, path, folder, digest, holder, size, revision, \
+         INSERT INTO opus_files (athanor_id, path, folder, digest, holder, size, revision, placed, \
          written_at, read_scopes) SELECT '{athanor}', format('data/many/%06d', i), 'data/many/', \
-         '{digest}', 'none:' || i, 0, i, 0, '[]' FROM n"
+         '{digest}', 'none:' || i, 0, i + t.revision, i + t.revision, 0, '[]' \
+         FROM n, opus_file_trees t WHERE t.athanor_id = '{athanor}'; \
+         UPDATE opus_file_trees SET revision = revision + {files} WHERE athanor_id = '{athanor}'"
     );
     testkit::by_hand(folder, &many);
 }

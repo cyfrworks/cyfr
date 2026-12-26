@@ -3,6 +3,8 @@
 
 //! How a test's gates decide of the vault.
 
+use prima::teller::OauthBinding;
+
 use super::*;
 use crate::grants::NO_GRANT;
 use crate::rows::{AskedGrant, EntryRow, EntryState, Subject};
@@ -122,9 +124,19 @@ pub(super) fn sealed(home: prima::HomeId, row: &EntryRow) -> Held {
     }
 }
 
+/// The client every account and every client `store` keeps is. Its provider
+/// is at an address, so that nothing is looked up to renew one.
+fn oauth() -> OauthBinding {
+    OauthBinding {
+        token_endpoint: "https://93.184.215.14/token".to_owned(),
+        client_id: "client-1".to_owned(),
+    }
+}
+
 /// Has a home's own rows keep `entry` in `owner`'s vault, as a credential of
 /// `kind` that no teller sealed. One that is not live is as a restore leaves
-/// it.
+/// it. An account is renewed as the client an administrator keeps, once one
+/// is stored.
 pub async fn store(sanctum: &Sanctum, owner: PersonId, kind: CredentialKind, entry: VaultEntry) {
     let core = sanctum.core.clone();
     let kept = sanctum.core.store.write(Lane::Normal, move |tx| {
@@ -145,10 +157,11 @@ pub async fn store(sanctum: &Sanctum, owner: PersonId, kind: CredentialKind, ent
                 EntryState::Suspended
             },
             revision: entry.revision,
-            oauth: None,
+            entered: entry.entered,
+            oauth: matches!(kind, CredentialKind::Oauth | CredentialKind::OauthClient).then(oauth),
             sign_in_url: None,
             scopes: Vec::new(),
-            expires_at: None,
+            expires_at: entry.expires_at,
             grant: None,
         };
         rows.add_entry(&row)?;

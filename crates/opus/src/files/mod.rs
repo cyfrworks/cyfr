@@ -7,9 +7,12 @@
 //! person by an offer they accept, and by nothing else: a copy is made as it
 //! is offered (`offers`), which is theirs before it is put in its place
 //! (`receipts`).
+//!
+//! What a turn changes of them its person is asked about first (`asks`).
 
+pub(crate) mod asks;
 #[cfg(test)]
-mod home;
+pub(crate) mod home;
 pub(crate) mod offers;
 pub(crate) mod receipts;
 pub(crate) mod run;
@@ -30,11 +33,12 @@ use prima::{
 use sanctum::{Admitted, Execution, Sanctum};
 
 use crate::Opus;
-use crate::core::files::{Behind, FilePath, FolderPath, Met, Path, behind, met};
+use crate::core::files::{Behind, FilePath, FolderPath, Met, Path, Way, behind, met};
 use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
-use tree::{Entry, Held, NO_FILE, Stands, Touched, Wrote};
+use asks::{Came, Writing, asked};
+use tree::{Entry, Held, Leaving, Moving, NO_FILE, Stands, Wrote};
 
 pub(crate) use offers::LostSeats;
 
@@ -47,7 +51,7 @@ pub(crate) const PATH_INVALID: Refusal = Refusal::new(
     Reason::new("file_path_invalid"),
     "A file is named by its path under data/, and a folder by one that ends in a slash.",
 );
-const KEEPS_CHANGING: Refusal = Refusal::new(
+pub(crate) const KEEPS_CHANGING: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_keeps_changing"),
     "This file is being written over and over. Try again in a moment.",
@@ -59,7 +63,7 @@ const NO_REVISION: Refusal = Refusal::new(
 );
 
 /// How often something that changes while it is looked at is looked at.
-const TRIES: usize = 4;
+pub(crate) const TRIES: usize = 4;
 
 /// A row that does not read as what was written there.
 const CORRUPT: StoreError = StoreError::Corrupt {
@@ -136,7 +140,7 @@ fn own(rows: &AthanorTx<'_, '_>) -> Result<Tree, Refusal> {
 
 /// What goes on for a person's transfers while they are away: an execution
 /// of their own athanor's, which Opus holds open for as long as there is
-/// something of theirs to end or to put in its place.
+/// something they accepted to put in its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Transfers {
     person: PersonId,
@@ -161,7 +165,7 @@ impl Transfers {
     }
 
     /// The person's own athanor, while the home lets them in. What they
-    /// accepted or offered with is asked no more: it was their doing then.
+    /// accepted with is asked no more: it was their doing then.
     fn enter<'x>(&self, sanctum: &Sanctum, tx: &impl Tx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
         sanctum.enter_execution(tx, self.person, self.execution(), None)
     }
@@ -260,52 +264,84 @@ impl Files<'_> {
 
     /// Writes `given` as the file the call names, or behind what it has. The
     /// same write again finds its bytes there, and is answered as the first:
-    /// nothing is stored for it, and nobody is charged.
+    /// nothing is stored for it, and nobody is charged or asked.
     pub(crate) async fn write(
         &self,
         call: Admitted<FileWrite>,
         given: Vec<u8>,
-    ) -> Result<Wrote, Refusal> {
+    ) -> Result<Came<Wrote>, Refusal> {
         let call = Arc::new(call);
-        let wrote = self.writes(&call, given).await?;
-        let (Wrote::Written(stands) | Wrote::Changed(stands)) = &wrote;
-        has_read(&call, &stands.drew_on);
-        Ok(wrote)
+        let came = self.writes(&call, given).await?;
+        if let Came::Done(Wrote::Written(stands) | Wrote::Changed(stands)) = &came {
+            has_read(&call, &stands.drew_on);
+        }
+        Ok(came)
     }
 
+    /// The charge for it is made before anyone is asked, as nobody is asked
+    /// about what there is no room for, and is given back where somebody is.
     async fn writes(
         &self,
         call: &Arc<Admitted<FileWrite>>,
         given: Vec<u8>,
-    ) -> Result<Wrote, Refusal> {
+    ) -> Result<Came<Wrote>, Refusal> {
         let path = FilePath::parse(&call.args().path).ok_or(PATH_INVALID)?;
         tree::fits(given.len() as u64)?;
+        let asks = Writing {
+            path: path.clone(),
+            digest: Digest::of(&given),
+            size: given.len() as u64,
+            is_behind: call.args().behind.is_some(),
+        };
         for _ in 0..TRIES {
             let (at, named) = (call.clone(), path.clone());
             let found = self.opus.sanctum.store().read(move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
-                Ok::<_, Refusal>((athanor(&rows)?, tree::find(&rows, &named)?))
-            });
-            let (own, there) = found.await?;
-            let (whole, seen, drew_on) =
-                match self.comes_to(there.as_ref(), &given, call.args()).await {
-                    // It was written again while it was read.
-                    Err(why) if why.class == Class::NotFound => continue,
-                    comes_to => match comes_to? {
-                        Comes::To(whole, seen, drew_on) => (whole, seen, drew_on),
-                        Comes::Already(wrote) => return Ok(wrote),
-                    },
+                let there = tree::find(&rows, &named)?;
+                let may = match there {
+                    Some(_) => Ok(()),
+                    None => tree::may_add(&rows, &named),
                 };
-            let staged = tree::stage(&self.opus.blobs, own, whole).await?;
-            let (at, named) = (call.clone(), path.clone());
+                Ok::<_, Refusal>((athanor(&rows)?, there, may))
+            });
+            let (own, there, may) = found.await?;
+            let given = (given.as_slice(), asks.digest);
+            let comes_to = self.comes_to(there.as_ref(), given, call.args());
+            let (whole, seen, drew_on) = match comes_to.await {
+                // It was written again while it was read.
+                Err(why) if why.class == Class::NotFound => continue,
+                comes_to => match comes_to? {
+                    Comes::To(whole, seen, drew_on) => (whole, seen, drew_on),
+                    Comes::Already(wrote) => return Ok(Came::Done(wrote)),
+                },
+            };
+            may?;
+            let charge = tree::charge(&self.opus.blobs, own, whole.len() as u64).await?;
+            let to = Digest::of(&whole);
+            let (at, says) = (call.clone(), asks.clone());
+            let cards = self.opus.sanctum.cards();
+            let asking = cards.asks(call, move |tx| {
+                says.about(&tx.athanor(&at.enter(tx)?), seen, to)
+            });
+            if let Some(card) = asking.await? {
+                return Ok(Came::Asked(card));
+            }
+            let staged = tree::stage(&self.opus.blobs, charge, whole).await?;
+            let (at, says) = (call.clone(), asks.clone());
+            let sanctum = self.opus.sanctum.clone();
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
-                tree::write(&rows, &named, seen, staged, &drew_on)
+                let about = || says.about(&rows, seen, to);
+                if let Some(card) = asked((&sanctum, tx), &at, about)? {
+                    return Ok(Came::Asked(card));
+                }
+                let wrote = tree::write(&rows, &says.path, seen, staged, &drew_on)?;
+                Ok::<_, Refusal>(Came::Done(wrote))
             });
-            let wrote = wrote.await?;
+            let came = wrote.await?;
             // What someone faster left there may be this very write.
-            if matches!(wrote, Wrote::Written(_)) || call.args().behind.is_none() {
-                return Ok(wrote);
+            if !matches!(came, Came::Done(Wrote::Changed(_))) || call.args().behind.is_none() {
+                return Ok(came);
             }
         }
         Err(KEEPS_CHANGING)
@@ -316,12 +352,12 @@ impl Files<'_> {
     async fn comes_to(
         &self,
         there: Option<&Held>,
-        given: &[u8],
+        (given, digest): (&[u8], Digest),
         args: &FileWriteArgs,
     ) -> Result<Comes, Refusal> {
         let stands = Stands::of(there);
         let Some(after) = args.behind else {
-            let same = there.is_some_and(|file| file.blob.digest == Digest::of(given));
+            let same = there.is_some_and(|file| file.blob.digest == digest);
             return Ok(match met(stands.revision, same, args.seen) {
                 Met::Writes => Comes::To(given.to_vec(), args.seen, ScopeSet::new()),
                 Met::Repeats => Comes::Already(Wrote::Written(stands)),
@@ -351,52 +387,75 @@ impl Files<'_> {
 
     /// Moves a file, or a folder whole, to where nothing is yet, and says
     /// how many files that is.
-    pub(crate) async fn r#move(&self, call: Admitted<FileMove>) -> Result<u64, Refusal> {
-        let args = call.args();
-        let (from, to) = (Path::parse(&args.path), Path::parse(&args.to));
+    pub(crate) async fn r#move(&self, call: Admitted<FileMove>) -> Result<Came<u64>, Refusal> {
+        let way = Way::parse(&call.args().path, &call.args().to);
+        let sanctum = self.opus.sanctum.clone();
         let moved = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
-            let moved = match (from, to) {
-                (Some(Path::File(path)), Some(Path::File(to))) => {
-                    tree::move_file(&rows, &path, &to)
-                }
-                (Some(Path::Folder(folder)), Some(Path::Folder(to))) => {
-                    tree::move_folder(&rows, &folder, &to)
-                }
-                _ => return Err(PATH_INVALID),
+            let way = way.ok_or(PATH_INVALID)?;
+            let with = way.allowed_with().map(str::to_owned);
+            let moving = Moving::of(&rows, way)?;
+            // That it is there is said by the card too.
+            has_read(&call, &moving.files.drew_on);
+            let about = || {
+                let whole = moving.whole(&rows)?;
+                let with = with.each_ref().map(String::as_str);
+                Ok(whole.map(|whole| asks::moving(&call, with, &whole)))
             };
-            let Touched { files, drew_on } = moved?;
-            has_read(&call, &drew_on);
-            Ok(files)
+            if let Some(card) = asked((&sanctum, tx), &call, about)? {
+                return Ok(Came::Asked(card));
+            }
+            Ok(Came::Done(moving.moves(&rows)?.files))
         });
         moved.await
     }
 
     /// Deletes a file, or a folder with everything in it, and says how many
     /// files that was. A folder of many goes a part at a time: whoever asks
-    /// again deletes the rest.
-    pub(crate) async fn delete(&self, call: Admitted<FileDelete>) -> Result<u64, Refusal> {
+    /// again deletes the rest. The person of a turn is asked about all of it
+    /// before the first part goes, and what comes there afterwards stays.
+    pub(crate) async fn delete(&self, call: Admitted<FileDelete>) -> Result<Came<u64>, Refusal> {
         let path = Path::parse(&call.args().path).ok_or(PATH_INVALID)?;
         if matches!(path, Path::Folder(_)) && call.args().seen.is_some() {
             return Err(NO_REVISION);
         }
-        let (call, mut gone) = (Arc::new(call), 0);
+        let (call, mut gone, mut left) = (Arc::new(call), 0, None::<Leaving>);
         loop {
             let (at, path) = (call.clone(), path.clone());
+            let sanctum = self.opus.sanctum.clone();
             // It gives back what the disk has too little of.
             let deleted = self.opus.sanctum.store().write(Lane::Control, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
-                let (gone, more) = match &path {
-                    Path::File(path) => (tree::delete(&rows, path, at.args().seen)?, false),
-                    Path::Folder(folder) => tree::delete_in(&rows, folder)?,
+                let about = || {
+                    let whole = tree::leaves(&rows, &path, at.args().seen)?;
+                    Ok(whole.map(|whole| {
+                        // That it is there is said by the card too.
+                        has_read(&at, &whole.drew_on);
+                        asks::deleting(&at, path.allowed_with(), &whole)
+                    }))
+                };
+                // What goes on after a part went goes on as the same call.
+                if left.is_none()
+                    && let Some(card) = asked((&sanctum, tx), &at, about)?
+                {
+                    return Ok(Came::Asked(card));
+                }
+                let (gone, rest) = match (path, left) {
+                    (Path::File(path), _) => (tree::delete(&rows, &path, at.args().seen)?, None),
+                    (Path::Folder(_), Some(left)) => left.part(&rows)?,
+                    (Path::Folder(folder), None) => Leaving::of(&rows, folder)?.part(&rows)?,
                 };
                 has_read(&at, &gone.drew_on);
-                Ok::<_, Refusal>((gone.files, more))
+                Ok::<_, Refusal>(Came::Done((gone.files, rest)))
             });
-            let (some, more) = deleted.await?;
+            let some;
+            (some, left) = match deleted.await? {
+                Came::Done(deleted) => deleted,
+                Came::Asked(card) => return Ok(Came::Asked(card)),
+            };
             gone += some;
-            if !more {
-                return Ok(gone);
+            if left.is_none() {
+                return Ok(Came::Done(gone));
             }
         }
     }

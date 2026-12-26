@@ -132,7 +132,7 @@ pub enum RunState {
 pub enum Origin {
     /// Its person asked for it, in a session of theirs or through their Aqua.
     Interactive,
-    /// A key or a chat of theirs did.
+    /// A turn that a chat of theirs began did.
     Programmatic,
     Schedule,
     Webhook,
@@ -151,8 +151,8 @@ impl Origin {
     }
 
     /// Whether anyone is there to answer what a run of it asks. Of a person
-    /// who began one themselves, or whose key or chat did, nothing here can
-    /// say that they went away: what it asks waits for as long as it may run.
+    /// who began one themselves, or whose chat did, nothing here can say that
+    /// they went away: what it asks waits for as long as it may run.
     pub(crate) const fn is_watched(self) -> bool {
         match self {
             Self::Interactive | Self::Programmatic => true,

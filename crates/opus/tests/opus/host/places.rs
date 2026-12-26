@@ -3,6 +3,9 @@
 
 //! What one person's runs may have at the teller at once.
 
+use std::sync::Arc;
+
+use opus::testkit::with_places;
 use sanctum::testing::{people, person};
 
 use super::attached_fetch::{SENDER, holds_sender, request};
@@ -25,21 +28,23 @@ async fn runs(
     (run, started)
 }
 
-/// One person asks for more than the teller serves the whole home, and none
-/// of it comes to an end: half is never answered, and half breaks off behind
+/// One person asks for more than the home has places for, and none of it comes
+/// to an end: half is never answered, and half breaks off behind
 /// its head. Another's request leaves the home all the same, and what found
 /// no place is refused before it could.
 #[tokio::test]
 async fn one_person_does_not_have_the_teller_to_themselves() {
-    const ASKED: usize = 72;
+    const PLACES: usize = 6;
+    const ASKED: usize = 4 * PLACES;
     let stalls = |custody: FakeCustody, n| {
         let begun = (n % 2 == 0).then(|| (head(), vec![b"some".to_vec()]));
         custody.stalls(begun).0
     };
-    let custody = (0..12).fold(FakeCustody::default(), stalls);
+    let custody = (0..PLACES).fold(FakeCustody::default(), stalls);
     let custody = custody.answers(Ok(head()));
     let lines = vec![LineAnswer::Allow; ASKED + 1];
     let (mut home, mut worker) = home(lines, custody).await;
+    home.opus = Arc::new(with_places(&home.opus, PLACES, 2 * PLACES));
     let [me, other, _] = people().seated;
     for who in [other, me] {
         home.athanor = sanctum::testing::athanor_of(who);
@@ -63,7 +68,7 @@ async fn one_person_does_not_have_the_teller_to_themselves() {
         })
     });
     let calls: Vec<_> = calls.collect();
-    while home.custody.asked().len() < 12 {
+    while home.custody.asked().len() < PLACES {
         tokio::task::yield_now().await;
     }
     let request = request(1, "said", "", &[]);
@@ -95,12 +100,13 @@ async fn one_person_does_not_have_the_teller_to_themselves() {
             },
         }
     }
-    assert_eq!((busy, lost, broken), (ASKED - 12, 6, 6));
-    assert_eq!(home.custody.asked().len(), 13);
+    let half = PLACES / 2;
+    assert_eq!((busy, lost, broken), (ASKED - PLACES, half, half));
+    assert_eq!(home.custody.asked().len(), PLACES + 1);
     // What was refused is in no doubt.
     let mut unsure = 0;
     for (run, _) in &mine {
         unsure += home.run(*run).await.unwrap().uncertain_posts.len();
     }
-    assert_eq!(unsure, 6);
+    assert_eq!(unsure, half);
 }

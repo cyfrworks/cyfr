@@ -370,15 +370,15 @@ async fn one_commit_ends_the_seats_shares_cards_and_standings_of_whoever_is_remo
     testing::sits(sanctum, both, &[me, him]).await;
     testing::sits(sanctum, alone, &[him]).await;
     let pair = pairs_with(&home, &admin, him).await;
-    // A key acts for him, he shares a tincture with everyone, and a card
+    // A chat acts for him, he shares a tincture with everyone, and a card
     // waits for him.
-    let key = testing::key_of(sanctum, him).await;
+    let chat = testing::chat_of(sanctum, him).await;
     let shared = json!({ "subject": "t:local.weather-lookup", "audience": { "everyone": {} } });
     let shared: ShareCreateArgs = serde_json::from_value(shared).unwrap();
     let share = testing::lend(sanctum, him, shared).await;
     let run = RunId::mint(1, [7; 10]);
     asked_card(home.checks(http(run, him, 1, "a manifest")).await);
-    let acting = sanctum.watch_execution(him, Some(key));
+    let acting = sanctum.watch_execution(him, Some(chat));
 
     let named = || raw(json!({ "account": bob().identifier }));
     answer(call!(home, &admin, DoorDeny, DoorHandlers::deny, named()));
@@ -396,7 +396,7 @@ async fn one_commit_ends_the_seats_shares_cards_and_standings_of_whoever_is_remo
     assert_eq!((kept[&both].open, seats(both)), (true, vec![me]));
     assert_eq!((kept[&alone].open, seats(alone)), (false, vec![]));
     assert_eq!((kept[&pair].open, seats(pair)), (false, vec![]));
-    let facts = testing::standing(sanctum, key).await.unwrap();
+    let facts = testing::standing(sanctum, chat).await.unwrap();
     let suspended = ("suspended", Some("person_denied".to_owned()));
     assert_eq!((facts.state, facts.reason), suspended);
     assert!(acting.is_cancelled());
@@ -414,22 +414,22 @@ async fn one_commit_ends_the_seats_shares_cards_and_standings_of_whoever_is_remo
     let his = listed["shares"]["yours"].as_array().unwrap();
     let states: Vec<_> = his.iter().map(|it| (&it["share"], &it["state"])).collect();
     assert_eq!(states, [(&json!(share), &json!("revoked"))]);
-    let facts = testing::standing(sanctum, key).await.unwrap();
+    let facts = testing::standing(sanctum, chat).await.unwrap();
     assert_eq!((facts.state, facts.reason), suspended);
 
     // What acted for him does again once he signs for it, and for nobody
     // else's asking.
-    let hers = gives_back(&home, &admin, &alice(), key.to_string()).await;
+    let hers = gives_back(&home, &admin, &alice(), chat.to_string()).await;
     let nothing = at(Class::NotFound, "nothing_suspended", Stage::Handler);
     assert_eq!(why(hers), nothing);
-    let given = gives_back(&home, &back, &bob(), key.to_string()).await;
-    assert_eq!(answer(given), json!({ "reenabled": { "item": key } }));
+    let given = gives_back(&home, &back, &bob(), chat.to_string()).await;
+    assert_eq!(answer(given), json!({ "reenabled": { "item": chat } }));
     assert_eq!(
-        testing::standing(sanctum, key).await.unwrap().state,
+        testing::standing(sanctum, chat).await.unwrap().state,
         "active"
     );
     // It is in use: there is nothing of that name to give back.
-    let again = gives_back(&home, &back, &bob(), key.to_string()).await;
+    let again = gives_back(&home, &back, &bob(), chat.to_string()).await;
     assert_eq!(why(again), nothing);
 
     // The two pair again in the thread they had.
@@ -1156,9 +1156,10 @@ pub(super) async fn comes_at(
 }
 
 /// What `caller` is answered as they ask for something.
-async fn asks(home: &Home, caller: &Caller) -> Result<(), Refusal> {
-    let asked = home.probe(caller, raw(json!({}))).await;
-    asked.map(drop).map_err(|why| why.refusal().clone())
+pub(super) async fn asks(home: &Home, caller: &Caller) -> Result<(), Refusal> {
+    let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
+    let gate = home.sanctum.gate();
+    gate.open::<SystemCards>(caller, subject).await.map(drop)
 }
 
 /// A key that is gone at the directory ends what it had opened here by the
@@ -1222,17 +1223,17 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
         let (_, code) = invites(&home, &admin).await;
         let local = comes_at(&home, &bob(), LOCAL, Some(code)).await;
         let me = person_of(&admin);
-        let key = testing::key_of(&home.sanctum, me).await;
-        let by_key = testing::channel(key, me);
-        let watched = home.sanctum.watch_execution(me, Some(key));
-        // Whoever claims work for the key holds it so.
+        let chat = testing::chat_of(&home.sanctum, me).await;
+        let by_chat = testing::channel(chat, me);
+        let watched = home.sanctum.watch_execution(me, Some(chat));
+        // Whoever claims work for the chat holds it so.
         let holds = || {
             let standings = home.sanctum.standings();
             home.sanctum.store().write(Lane::Normal, move |tx| {
-                standings.hold(tx, key).map(|live| live.person())
+                standings.hold(tx, chat).map(|live| live.person())
             })
         };
-        let everyone = [&admin, &by_key, &local];
+        let everyone = [&admin, &by_chat, &local];
 
         home.directory.reachable(false);
         home.clock.advance_ms(24 * 60 * MINUTE_MS - 1);
@@ -1249,7 +1250,7 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
             (unread.class, unread.reason.as_str(), unread.stage),
             (Class::Unavailable, "directory_unread", Stage::Whose)
         );
-        assert_eq!(asks(&home, &by_key).await, Err(unread.clone()));
+        assert_eq!(asks(&home, &by_chat).await, Err(unread.clone()));
         assert_eq!(holds().await, Err(unread));
         assert_eq!(asks(&home, &local).await, Ok(()));
         // Nothing of hers was told that it is over.

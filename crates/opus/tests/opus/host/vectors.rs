@@ -289,6 +289,8 @@ async fn a_child_s_connection_is_answered_as_the_vectors_say() {
         destination,
         disclosable: true,
         live: true,
+        entered: 1,
+        expires_at: None,
     };
     home.rights.keep(home.me, personal);
     let (_, _, mut runner) = attached(&home, &mut worker, VECTOR, "api#go").await;

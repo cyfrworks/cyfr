@@ -183,6 +183,60 @@ async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
     assert_eq!(deletes("data/c.txt").await, all(&[own]));
 }
 
+/// A turn that is told its person is asked whether something may go is told
+/// that it is there. One that asks to write is told nothing of what is.
+#[tokio::test]
+async fn whoever_has_their_person_asked_of_a_file_has_read_that_it_is_there() {
+    let home = live_home().await;
+    let (me, own) = (home.sender, ScopeId::Athanor(athanor_of(home.sender)));
+    let [studio, pair] = [7, 8].map(elsewhere);
+    home.puts_from(me, "data/in/a.txt", TEN, all(&[studio]))
+        .await;
+    home.puts_from(me, "data/in/deep/b.txt", TEN, all(&[pair]))
+        .await;
+    let turn = home.turn(me);
+    for (named, read) in [
+        ("data/in/a.txt", &[own, studio][..]),
+        ("data/in/", &[own, studio, pair]),
+    ] {
+        let to = if named.ends_with('/') {
+            "data/out/"
+        } else {
+            "data/b.txt"
+        };
+        let args = FileMoveArgs {
+            path: path(named),
+            to: path(to),
+        };
+        let moved = home
+            .answers::<FileMove>(&turn, &args, handler!(r#move))
+            .await;
+        let args = FileDeleteArgs {
+            path: path(named),
+            seen: None,
+        };
+        let deleted = home
+            .answers::<FileDelete>(&turn, &args, handler!(delete))
+            .await;
+        for asked in [moved.unwrap(), deleted.unwrap()] {
+            assert!(asked.get().contains("asked"));
+            assert_eq!(asked.read, all(read), "{named}");
+        }
+    }
+    let args = FileWriteArgs {
+        path: path("data/in/a.txt"),
+        content: Content::Text("another".to_owned()),
+        seen: None,
+        behind: None,
+    };
+    let asked = home
+        .answers::<FileWrite>(&turn, &args, handler!(write))
+        .await
+        .unwrap();
+    assert!(asked.get().contains("asked"));
+    assert_eq!(asked.read, all(&[own]));
+}
+
 /// A write that finds its bytes there says what the file has, and one that
 /// finds another file how that stands. One that is made says nothing of what
 /// was there before it.

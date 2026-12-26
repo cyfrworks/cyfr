@@ -109,7 +109,7 @@ impl<'de> Deserialize<'de> for IdempotencyKey {
 /// Where a call comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Plane {
-    /// A person's session, device, key or channel.
+    /// A person's session or device, or a chat of theirs.
     External,
     /// An open attempt of a run.
     Run,
@@ -133,10 +133,22 @@ pub enum CallerClass {
     Anonymous,
     /// A person who is present: a session or a device.
     Person,
-    /// An API key or a paired channel.
-    Key,
-    /// A person or a key.
+    /// A chat, by the bridge that carries it or by its token.
+    Channel,
+    /// A person or a chat.
     Any,
+}
+
+/// What the person of a turn is asked before their Aqua does something for
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TurnApproval {
+    /// Nothing.
+    None,
+    /// A card, which they allow once or, within what it says, for good.
+    Scoped,
+    /// A card each time: none of these is allowed for good.
+    OnceOnly,
 }
 
 /// Whose rows a call reaches.
@@ -181,11 +193,11 @@ pub enum Reduces {
 /// signature. No home turns a row off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Fresh {
-    /// Pairing a chat channel.
+    /// Pairing a chat, or making the token one calls with.
     ChannelPairing,
     /// Entering, replacing or authorizing a credential.
     CredentialEntry,
-    /// Making a key or a webhook: what acts with nobody there.
+    /// Making a webhook, which acts with nobody there.
     CredentialIssuance,
     /// Sharing something, or changing who it is shared with.
     CredentialSharing,
@@ -277,6 +289,8 @@ pub struct OpDecl {
     pub owner: &'static str,
     pub effect: Effect,
     pub planes: &'static [Plane],
+    /// What a turn's person is asked first. None for what no turn calls.
+    pub turn_approval: Option<TurnApproval>,
     pub caller: CallerClass,
     pub scope: ScopeClass,
     pub kernel_only: bool,
@@ -285,8 +299,6 @@ pub struct OpDecl {
     pub replay: Replay,
     pub reduces_authority: Reduces,
     pub recorded: bool,
-    pub cli: bool,
-    pub mcp: bool,
     pub resource: Option<Resource>,
     /// What each argument a person is shown is called to them, by its name.
     /// One that is not here is shown to nobody.
@@ -673,7 +685,8 @@ mod tests {
             owner: "test",
             effect: Effect::Read,
             planes: &[Plane::External],
-            caller: CallerClass::Any,
+            turn_approval: None,
+            caller: CallerClass::Person,
             scope: ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -681,8 +694,6 @@ mod tests {
             replay: Replay::Safe,
             reduces_authority: Reduces::No,
             recorded: false,
-            cli: false,
-            mcp: false,
             resource: None,
             labels: &[],
             title: "Act",

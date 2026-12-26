@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Emissary over connections in memory: what each route answers and to whom,
-//! what a kernel's socket carries, what an open frame may ask, and what goes
-//! through a paired chat.
+//! what a kernel's socket carries, what an open frame may ask, what goes
+//! through a paired chat, and what one does by a token of its own.
 
 #![expect(
     clippy::disallowed_methods,
@@ -20,6 +20,8 @@ mod http;
 mod support;
 #[path = "emissary/sync.rs"]
 mod sync;
+#[path = "emissary/token.rs"]
+mod token;
 
 use std::sync::Arc;
 

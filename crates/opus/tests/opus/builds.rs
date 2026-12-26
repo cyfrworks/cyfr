@@ -429,7 +429,9 @@ impl Builds {
         };
         let call = self.admit::<BuildCompile>(args).await;
         let ordered = BuildHandlers::compile(&*self.compendium, call).await;
-        let BuildCompileAnswer::Build(build) = ordered.unwrap();
+        let BuildCompileAnswer::Build(build) = ordered.unwrap() else {
+            panic!("its person builds, and is asked nothing");
+        };
         assert!(build.state == BuildState::Queued);
         build
     }

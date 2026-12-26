@@ -9,6 +9,7 @@ operations:
     summary: Arrange your screen.
     effect: write
     planes: [external, turn]
+    turn_approval: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -16,8 +17,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     args:
       type: object
       additionalProperties: false

@@ -5,8 +5,10 @@
 //!
 //! Compendium opens no connection. Each request is one the caller's own call
 //! allows (`Cards::registry`), sent by the teller with the credential they
-//! keep for that registry. What a tag names is what it hashes to from then
-//! on, and nothing that comes is stored before all of it was checked.
+//! keep for that registry. A turn's call allows none until its person said
+//! that it may go out, and that is asked before the registry's name is even
+//! looked up. What a tag names is what it hashes to from then on, and nothing
+//! that comes is stored before all of it was checked.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -18,12 +20,14 @@ use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
 use prima::teller::{Placement, RequestHead, SendLimits, Template};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
+use sanctum::cards::{Fact, Registry};
 use sanctum::{Admitted, Attach};
 
 use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::MAX_BUNDLE_BYTES;
 use super::{Address, LOCAL, Place};
 use crate::Core;
+use crate::asking::{Acted, about, goes_out};
 use crate::bundle;
 use crate::component::{self, MAX_FUNCTIONS_BYTES, MAX_REAGENT_BYTES, WIT_BOUNDS};
 use crate::entries::{NO_VERSION, publishable, tincture_files};
@@ -433,6 +437,16 @@ async fn place<O: Operation<Args: Sync>>(
     placed.await
 }
 
+impl Place {
+    /// It, as a person is asked whether something may be sent there.
+    fn asked(&self) -> Registry {
+        Registry {
+            address: self.address.to_string(),
+            credential: self.credential,
+        }
+    }
+}
+
 /// A version that came from a registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pulled {
@@ -446,10 +460,21 @@ pub struct Pulled {
 }
 
 /// Gets a version, checks all of it and stores it.
-pub(crate) async fn pull(core: &Arc<Core>, op: Admitted<EntryPull>) -> Result<Pulled, Refusal> {
+pub(crate) async fn pull(
+    core: &Arc<Core>,
+    op: Admitted<EntryPull>,
+) -> Result<Acted<Pulled>, Refusal> {
     let op = Arc::new(op);
     let asked = op.args().entry.clone();
     let place = place(core, &op, &asked, op.args().registry.clone()).await?;
+    let version = match asked.version() {
+        Some(version) => Fact::written("Version", version),
+        None => Fact::said("Version", "The latest release it has"),
+    };
+    let asks = about(&asked, Some(place.asked()), asked.version(), vec![version])?;
+    if let Some(card) = goes_out(core, &op, asks).await? {
+        return Ok(Acted::Asked(card));
+    }
     let client = Client::new(core, &op, &place, &asked).await?;
     let version = match asked.version() {
         Some(version) => version.to_owned(),
@@ -523,7 +548,7 @@ pub(crate) async fn pull(core: &Arc<Core>, op: Admitted<EntryPull>) -> Result<Pu
         rows::store(&rows, &version, staged, &provenance)
     });
     stored.await?;
-    Ok(pulled)
+    Ok(Acted::Done(pulled))
 }
 
 /// What would be public, which nothing was yet.
@@ -541,7 +566,7 @@ pub struct Unpublished {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Published {
     /// It was not said to be public, and is not.
-    Asked(Unpublished),
+    Not(Unpublished),
     Done {
         entry: EntryRef,
         registry: String,
@@ -585,11 +610,12 @@ fn release(held: &rows::Held, artifact: Vec<u8>) -> Result<Release, Refusal> {
 }
 
 /// Publishes a version its person built or forked, once they said that it is
-/// to be public and its namespace signed it, where it has a signer.
+/// to be public and its namespace signed it, where it has a signer. Of a
+/// turn's they are asked once everything about it is so.
 pub(crate) async fn publish(
     core: &Arc<Core>,
     op: Admitted<EntryPublish>,
-) -> Result<Published, Refusal> {
+) -> Result<Acted<Published>, Refusal> {
     let op = Arc::new(op);
     let entry = op.args().entry.clone();
     let version = entry.version().ok_or(NO_VERSION)?.to_owned();
@@ -614,12 +640,12 @@ pub(crate) async fn publish(
     let digest = Digest::of(&image);
     let registry = place.address.to_string();
     if op.args().public != Some(true) {
-        return Ok(Published::Asked(Unpublished {
+        return Ok(Acted::Done(Published::Not(Unpublished {
             entry,
             registry,
             digest,
             to_sign: place.signer.is_some(),
-        }));
+        })));
     }
     // Their yes is to the very release they were shown.
     let shown = op.args().digest.as_deref().ok_or(NOT_SHOWN)?;
@@ -629,6 +655,25 @@ pub(crate) async fn publish(
     let signature = op.args().signature.clone().map(String::into_bytes);
     if let Some(signer) = &place.signer {
         signer.verify(signature.as_deref().ok_or(UNSIGNED)?, digest)?;
+    }
+    let mut facts = vec![
+        Fact::written("Version", &version),
+        Fact::said("Digest", digest),
+    ];
+    if let Some(bundle) = &signature {
+        facts.push(match &place.signer {
+            Some(_) => Fact::said("Signature", "Good, and public beside it"),
+            // Whatever it holds, it is public too.
+            None => Fact::said(
+                "Signature",
+                format!("{} bytes nobody checked, public beside it", bundle.len()),
+            ),
+        });
+    }
+    let said = (&version, digest, signature.as_deref().map(Digest::of));
+    let asks = about(&entry, Some(place.asked()), said, facts)?;
+    if let Some(card) = goes_out(core, &op, asks).await? {
+        return Ok(Acted::Asked(card));
     }
     let client = Client::new(core, &op, &place, &entry).await?;
     match client.resolve(&version).await? {
@@ -648,9 +693,9 @@ pub(crate) async fn publish(
         let named = Digest::of(&manifest).to_string();
         client.put(&named, manifest).await?;
     }
-    Ok(Published::Done {
+    Ok(Acted::Done(Published::Done {
         entry,
         registry,
         digest,
-    })
+    }))
 }

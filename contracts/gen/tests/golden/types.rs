@@ -39,6 +39,7 @@ pub mod note {
             owner: "aqua",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External],
+            turn_approval: None,
             caller: ::prima::op::CallerClass::Anonymous,
             scope: ::prima::op::ScopeClass::None,
             kernel_only: false,
@@ -47,8 +48,6 @@ pub mod note {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
-            cli: false,
-            mcp: false,
             resource: None,
             labels: &[],
             title: "Count",
@@ -98,7 +97,8 @@ pub mod note {
             owner: "aqua",
             effect: ::prima::op::Effect::Destructive,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Key,
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Channel,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
             requestable: false,
@@ -106,8 +106,6 @@ pub mod note {
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "note",
                 kind: "note",
@@ -144,6 +142,8 @@ pub mod note {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum NoteGatherAnswer {
+        #[serde(rename = "asked")]
+        Asked(Asked),
         #[serde(rename = "gathered")]
         Gathered {},
     }
@@ -160,6 +160,7 @@ pub mod note {
             owner: "aqua",
             effect: ::prima::op::Effect::Execute,
             planes: &[::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::OnceOnly),
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
@@ -168,8 +169,6 @@ pub mod note {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: false,
-            mcp: false,
             resource: None,
             labels: &[],
             title: "Gather",
@@ -220,6 +219,7 @@ pub mod note {
             owner: "aqua",
             effect: ::prima::op::Effect::External,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::None),
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Home,
             kernel_only: true,
@@ -228,8 +228,6 @@ pub mod note {
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: false,
-            mcp: false,
             resource: Some(::prima::op::Resource {
                 arg: "note",
                 kind: "note",
@@ -396,6 +394,8 @@ pub mod note {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum NoteWriteAnswer {
+        #[serde(rename = "asked")]
+        Asked(Asked),
         #[serde(rename = "kept")]
         Kept(Note),
         #[serde(rename = "sent")]
@@ -422,6 +422,7 @@ pub mod note {
                 ::prima::Plane::Run,
                 ::prima::Plane::Turn,
             ],
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
@@ -430,8 +431,6 @@ pub mod note {
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
-            cli: true,
-            mcp: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
                 kind: "thread",
@@ -634,7 +633,7 @@ pub mod note {
             kind: ::prima::op::StreamKind::Delta,
             replay_items: 0,
             planes: &[::prima::Plane::External],
-            caller: ::prima::op::CallerClass::Key,
+            caller: ::prima::op::CallerClass::Channel,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
         };
@@ -642,6 +641,23 @@ pub mod note {
         type Item = String;
         fn thread(_subject: &Self::Subject) -> Option<::prima::ThreadRef> {
             None
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Asked {
+        pub card: ::prima::CardId,
+    }
+    ::prima::object_only!(Asked);
+    impl ::std::fmt::Debug for Asked {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Asked")
+        }
+    }
+    impl ::prima::op::Bounded for Asked {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("card", &self.card, 41, 41)?;
+            Ok(())
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

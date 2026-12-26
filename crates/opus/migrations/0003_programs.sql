@@ -15,7 +15,9 @@ CREATE TABLE opus_programs (
     revision   INTEGER NOT NULL,
     epoch      INTEGER NOT NULL,
     folder_id  TEXT,
-    -- The revision of each credential that its version was shown, as JSON.
+    -- What the service was given of its person's vault for a version of it, by
+    -- its epoch: each credential's revision, and until when its token is good,
+    -- as JSON.
     shown      TEXT,
     -- How often in a row it ended by its own fault, when it did last, and how
     -- often it ever did.

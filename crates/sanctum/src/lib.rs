@@ -18,6 +18,7 @@ compile_error!("sanctum's `testkit` feature is for tests: a release build must n
 // Generated code names this crate as every other crate does.
 extern crate self as sanctum;
 
+pub mod asking;
 pub mod authority;
 pub mod cards;
 mod channels;
@@ -98,11 +99,11 @@ pub use ports::{
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
 pub use rates::Client;
-pub use reactions::{Entered, Reactions};
-pub use shared_threads::{SHARED_THREADS, SharedThreads, Unseated};
+pub use reactions::{Entered, Left, Reactions};
+pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
 pub use shares::{SharedUse, Shares};
 pub use source::{Event, Items, Source};
-pub use standings::{Ceiling, StandingLive, Standings};
+pub use standings::{StandingLive, Standings};
 pub use vault::{Vault, VaultEntry};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of

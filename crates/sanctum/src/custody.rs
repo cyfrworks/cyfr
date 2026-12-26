@@ -29,7 +29,7 @@ use prima::locus::instance;
 use prima::task::BoxFuture;
 use prima::teller::{
     Answer, Binding, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
-    FrameKind, Grant, Held, IntakeKey, Job, MAX_FRAME_BYTES, Opening, Owed, Placement, RequestHead,
+    FrameKind, Grant, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, Placement, RequestHead,
     Sealed, SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
 };
 use prima::{Class, EntryId, Generation, HomeId, Reason, Refusal, RunId, StandingId};
@@ -330,7 +330,7 @@ impl Connection {
                 Piece::Flow(flow) => (Some(Frame::from(*flow)), true),
                 Piece::Data(bytes, passed) => {
                     let left = &bytes[*passed..];
-                    let chunk = &left[..left.len().min(MAX_FRAME_BYTES)];
+                    let chunk = &left[..left.len().min(MAX_DATA_BYTES)];
                     if self.exchange.room(End::Home) < chunk.len() {
                         break;
                     }
@@ -706,13 +706,18 @@ impl dyn Courier {
     }
 
     /// Sends one request, with the field of a bundle it names placed in it,
-    /// or the one value of any other kind.
+    /// or the one value of any other kind. One whose body is longer than its
+    /// limit is refused here: its job says how long that is.
     pub(crate) async fn send(
         &self,
         generation: Generation,
         held: Held,
         request: Attach,
     ) -> Result<Attached, Refusal> {
+        let length = request.body.len() as u64;
+        if length > request.limits.request_bytes {
+            return Err(refusal(TellerRefusal::TooLarge, false));
+        }
         let job = Job::Send {
             generation,
             binding: held.binding,
@@ -721,7 +726,10 @@ impl dyn Courier {
             address: request.address,
             placement: request.placement,
             field: request.field,
-            limits: request.limits,
+            limits: SendLimits {
+                request_bytes: length,
+                ..request.limits
+            },
         };
         let Reply { answer, rest } = self.asked(job, Body::Whole(request.body)).await?;
         match answer {

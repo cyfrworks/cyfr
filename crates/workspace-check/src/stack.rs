@@ -169,8 +169,8 @@ fn services(text: &str) -> Result<Vec<String>, String> {
         }
         // teller.md §5: no key of its is ever in a swap file.
         let limits = ["mem_limit", "memswap_limit"].map(text);
-        if name == "teller" && limits != [Some("64m"); 2] {
-            refuse("is not held to 64m of memory without swap".to_owned());
+        if name == "teller" && limits != [Some("128m"); 2] {
+            refuse("is not held to 128m of memory without swap".to_owned());
         }
         let mounts: Vec<(&str, &str)> = list(service, "volumes")
             .into_iter()
@@ -321,14 +321,14 @@ mod tests {
                 "teller is not restarted `always`",
             ),
             (
-                "mem_limit: 64m",
+                "mem_limit: 128m",
                 "mem_limit: 256m",
-                "teller is not held to 64m of memory without swap",
+                "teller is not held to 128m of memory without swap",
             ),
             (
-                "    memswap_limit: 64m\n",
+                "    memswap_limit: 128m\n",
                 "",
-                "teller is not held to 64m of memory without swap",
+                "teller is not held to 128m of memory without swap",
             ),
             (
                 "- ./data/home:/srv/cyfr/home",

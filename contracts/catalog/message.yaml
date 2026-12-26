@@ -16,8 +16,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
     args:
       type: object
       additionalProperties: false

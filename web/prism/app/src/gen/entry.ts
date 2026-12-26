@@ -8,14 +8,14 @@ export interface EntryActivateArgs {
   changes?: Record<string, unknown>;
   entry: Entry;
 }
-export type EntryActivateAnswer = { activated: { entry: Entry; revision: Revision } };
+export type EntryActivateAnswer = { activated: { entry: Entry; revision: Revision } } | { asked: { card: CardId } };
 
 /** Make a reagent or a tincture of your own from one you have. */
 export interface EntryForkArgs {
   entry: Entry;
   into: Entry;
 }
-export type EntryForkAnswer = { forked: { entry: Entry; source?: Revision } };
+export type EntryForkAnswer = { asked: { card: CardId } } | { forked: { entry: Entry; source?: Revision } };
 
 /** One reagent or tincture, its versions, its source and its last build. */
 export interface EntryInspectArgs {
@@ -36,20 +36,20 @@ export interface EntryPublishArgs {
   registry?: Address;
   signature?: string;
 }
-export type EntryPublishAnswer = { published: { digest: Digest; entry: Entry; registry: Address } } | { unpublished: { digest: Digest; entry: Entry; notice: string; registry: Address; to_sign: boolean } };
+export type EntryPublishAnswer = { asked: { card: CardId } } | { published: { digest: Digest; entry: Entry; registry: Address } } | { unpublished: { digest: Digest; entry: Entry; notice: string; registry: Address; to_sign: boolean } };
 
 /** Get a version of a reagent or a tincture from a registry. */
 export interface EntryPullArgs {
   entry: Entry;
   registry?: Address;
 }
-export type EntryPullAnswer = { pulled: { digest: Digest; entry: Entry; registry: Address; signed: boolean } };
+export type EntryPullAnswer = { asked: { card: CardId } } | { pulled: { digest: Digest; entry: Entry; registry: Address; signed: boolean } };
 
 /** Remove a reagent or a tincture and every version of it. */
 export interface EntryRemoveArgs {
   entry: Entry;
 }
-export type EntryRemoveAnswer = { removed: { entry: Entry } };
+export type EntryRemoveAnswer = { asked: { card: CardId } } | { removed: { entry: Entry } };
 
 /** The reagents and tinctures you have. */
 export interface EntrySearchArgs {
@@ -69,6 +69,8 @@ export interface Build {
 }
 
 export type BuildId = string;
+
+export type CardId = string;
 
 export type Content = { text: string } | { base64: string };
 
@@ -214,3 +216,49 @@ export const operations = {
 } as const;
 
 export const streams = {} as const;
+
+/** What your Aqua may do of `entry`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
+export const turns = {
+  "entry.activate": {
+    "approval": "scoped",
+    "effect": "write",
+    "summary": "Choose the version of a reagent or a tincture that runs.",
+    "title": "Use this version"
+  },
+  "entry.fork": {
+    "approval": "scoped",
+    "effect": "write",
+    "summary": "Make a reagent or a tincture of your own from one you have.",
+    "title": "Make your own"
+  },
+  "entry.inspect": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "One reagent or tincture, its versions, its source and its last build.",
+    "title": "Entry"
+  },
+  "entry.publish": {
+    "approval": "once_only",
+    "effect": "external",
+    "summary": "Make a version you built public in a registry.",
+    "title": "Publish this"
+  },
+  "entry.pull": {
+    "approval": "scoped",
+    "effect": "external",
+    "summary": "Get a version of a reagent or a tincture from a registry.",
+    "title": "Get this"
+  },
+  "entry.remove": {
+    "approval": "once_only",
+    "effect": "destructive",
+    "summary": "Remove a reagent or a tincture and every version of it.",
+    "title": "Remove this"
+  },
+  "entry.search": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "The reagents and tinctures you have.",
+    "title": "Entries"
+  }
+} as const;

@@ -18,9 +18,12 @@ use arca::{
     AthanorGrant, AthanorTx, Change, Head, Lane, Query, Record, Row, ScopedRead, ScopedTx, Value,
     WriteTx,
 };
+use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, StandingId};
+use sanctum::asking::{About, Doing};
+use sanctum::cards::Fact;
 use sanctum::{CallKey, StandingLive};
 
 use crate::core::fire::{self, Cron, Due, Fired};
@@ -407,6 +410,49 @@ pub(crate) fn stop_all(opus: &Opus, tx: &WriteTx<'_>, athanor: AthanorId) -> Res
         settle_anywhere(&opus.sanctum, tx, *run, &RunEnd::Stopped, Ending::HERE)?;
     }
     Ok(open.len() > STOPS)
+}
+
+/// What a turn's person is asked of what starts something: of `on`, which has
+/// `entry` run if it is given, and of all that is `said` of it. With any of
+/// that otherwise it is asked about anew.
+pub(crate) fn about(
+    on: String,
+    entry: Option<EntryRef>,
+    said: impl serde::Serialize,
+    facts: Vec<Fact>,
+) -> Read<About> {
+    Ok(About {
+        digest: Digest::of(written(&said)?.as_bytes()),
+        what: Doing::Operation {
+            on,
+            entry,
+            registry: None,
+        },
+        facts,
+    })
+}
+
+/// The same of whether `id` is ended, which its person calls `called` and has
+/// start `starts`. What that is given is not shown.
+pub(crate) fn ending(
+    (id, on): (StandingId, String),
+    called: &str,
+    starts: String,
+    set: impl serde::Serialize,
+) -> Read<About> {
+    let facts = vec![
+        Fact::written("Called", called),
+        Fact::written("Starts", starts),
+    ];
+    about(on, None, (id, set), facts)
+}
+
+/// What `starts` names, as a card shows it.
+pub(crate) fn named(starts: &Starts) -> String {
+    match starts {
+        Starts::Reagent(reagent) => format!("{} of {}", reagent.function, reagent.entry),
+        Starts::Thread(note) => format!("A note in {}", note.thread),
+    }
 }
 
 /// Ends `id` for good: nobody finds it from this commit on, and it takes no

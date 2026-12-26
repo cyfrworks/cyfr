@@ -17,8 +17,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: program, kind: program }
     args:
       type: object
@@ -59,8 +57,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: program, kind: program }
     args:
       type: object
@@ -91,6 +87,7 @@ operations:
     summary: Your programs, and the sessions they have open.
     effect: read
     planes: [external, turn]
+    turn_approval: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -98,8 +95,6 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: false
-    mcp: false
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
       programs:
@@ -125,8 +120,6 @@ operations:
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: program, kind: program }
     args:
       type: object
@@ -161,8 +154,6 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: false
-    mcp: false
     resource: { arg: program, kind: program }
     args:
       type: object

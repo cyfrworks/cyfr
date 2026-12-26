@@ -13,17 +13,20 @@ use prima::json::{self, Document};
 use prima::locus::authority::{Egress, Limits};
 use prima::{Class, EntryRef, Reason, Refusal, Revision};
 use sanctum::Admitted;
+use sanctum::asking::{About, Leave};
+use sanctum::cards::Fact;
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
+use crate::asking::{Acted, about};
 use crate::bundle::{self, Files};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
 use crate::frames::{Binding, Frames};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
-use crate::rows::{self, Activated, CORRUPT, Held, NOT_FOUND, number};
-use crate::sources::{self, TREE_BOUNDS};
+use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
+use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_BINDING, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::tincture::rules::FramePolicy;
 use crate::version::{Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_files};
@@ -165,7 +168,10 @@ impl Entries {
 
     /// Has the version named run from now on. What was admitted before goes
     /// on at the version it began with.
-    pub async fn activate(&self, op: Admitted<EntryActivate>) -> Result<Activation, Refusal> {
+    pub async fn activate(
+        &self,
+        op: Admitted<EntryActivate>,
+    ) -> Result<Acted<Activation>, Refusal> {
         let core = self.core.clone();
         let activated = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
@@ -182,60 +188,73 @@ impl Entries {
             };
             let was = before.as_ref().map(|it| &it.active);
             let active = Active::chosen(was, version.version(), Some(changes.is_some()));
+            let chosen = |revision| {
+                Acted::Done(Activation {
+                    version,
+                    follows: Follows::Pinned,
+                    revision,
+                })
+            };
             // The same choice again is the one that was made.
             let stands = before.as_ref().filter(|it| {
                 it.changes == changes
                     && it.active.follows == Follows::Pinned
                     && it.active.version == active.version
             });
-            let revision = match stands {
-                Some(stands) => stands.active.revision,
-                None => {
-                    let revision = active.revision;
-                    let next = Activated { active, changes };
-                    rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
-                    revision
-                }
-            };
-            Ok(Activation {
-                version,
-                follows: Follows::Pinned,
-                revision,
-            })
+            if let Some(stands) = stands {
+                return Ok(chosen(stands.active.revision));
+            }
+            let next = Activated { active, changes };
+            let said = op.args().changes.is_some();
+            let asks = activating(&held, before.as_ref(), &next, said)?;
+            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
+                return Ok(Acted::Asked(card));
+            }
+            rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
+            Ok(chosen(next.active.revision))
         });
         activated.await
     }
 
     /// Removes an entry: its versions, its source, its builds and what its
     /// frames kept.
-    pub async fn remove(&self, op: Admitted<EntryRemove>) -> Result<EntryRef, Refusal> {
+    pub async fn remove(&self, op: Admitted<EntryRemove>) -> Result<Acted<EntryRef>, Refusal> {
+        let core = self.core.clone();
         let removed = self.core.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&op.enter(tx)?);
-            let entry = op.args().entry.clone();
+            let grant = op.enter(tx)?;
+            let (rows, entry) = (tx.athanor(&grant), op.args().entry.clone());
             if entry.version().is_some() {
                 return Err(NOT_ALL);
             }
-            remove(tx, &rows, &entry)?;
-            Ok(entry)
+            let whole = Whole::of(&rows, &entry)?;
+            builds::none_runs(tx, &rows, &entry)?;
+            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, whole.about(&entry)?)? {
+                return Ok(Acted::Asked(card));
+            }
+            whole.remove(tx, &rows, &entry)?;
+            // Whatever is made by this name from here on is another entry.
+            core.sanctum.cards().forgets(tx, &grant, &entry)?;
+            Ok(Acted::Done(entry))
         });
         removed.await
     }
 
     /// Gets a version from a registry with the credential the caller keeps
     /// for it, and stores it once everything that came was checked.
-    pub async fn pull(&self, op: Admitted<EntryPull>) -> Result<Pulled, Refusal> {
+    pub async fn pull(&self, op: Admitted<EntryPull>) -> Result<Acted<Pulled>, Refusal> {
         registry::pull(&self.core, op).await
     }
 
     /// Makes a version its person built or forked public, once they said so
     /// knowing it: the first asking answers what would be.
-    pub async fn publish(&self, op: Admitted<EntryPublish>) -> Result<Published, Refusal> {
+    pub async fn publish(&self, op: Admitted<EntryPublish>) -> Result<Acted<Published>, Refusal> {
         registry::publish(&self.core, op).await
     }
 
     /// Stores the version named under a name of its person's own, and for a
-    /// tincture the source to change it by.
-    pub async fn fork(&self, op: Admitted<EntryFork>) -> Result<Forked, Refusal> {
+    /// tincture the source to change it by. Room for both is found before
+    /// anyone is asked, and nothing is put there until they said yes.
+    pub async fn fork(&self, op: Admitted<EntryFork>) -> Result<Acted<Forked>, Refusal> {
         let (op, core) = (Arc::new(op), self.core.clone());
         let (from, into) = (op.args().entry.clone(), op.args().into.clone());
         let another =
@@ -244,7 +263,7 @@ impl Entries {
             return Err(NOT_ANOTHER);
         }
         let read = self.core.store().read({
-            let (core, op, from) = (core.clone(), op.clone(), from.clone());
+            let (core, op) = (core.clone(), op.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let held = core.held(&rows, &from)?;
@@ -253,12 +272,12 @@ impl Entries {
             }
         });
         let (held, blob) = read.await?;
-        let version = forked(&held, &into, self.core.bytes(&blob).await?)?;
+        let fork = Fork::of(&held, &into, self.core.bytes(&blob).await?)?;
         let tree = match into.kind {
             EntryKind::Reagent => None,
             EntryKind::Tincture => {
-                let mut files = bundle::read(&version.artifact, TINCTURE_BOUNDS)?;
-                let manifest = version.manifest.canonical.clone().into_bytes();
+                let mut files = bundle::read(&fork.version.artifact, TINCTURE_BOUNDS)?;
+                let manifest = fork.version.manifest.canonical.clone().into_bytes();
                 files.insert(MANIFEST.to_owned(), manifest);
                 // A tincture larger than a source may be is changed nowhere.
                 TREE_BOUNDS.hold(&files).is_ok().then_some(files)
@@ -266,37 +285,45 @@ impl Entries {
         };
         let athanor = blob.scope;
         let payer = sources::payer(athanor)?;
-        let artifact = core.stage(athanor, payer, version.artifact.clone()).await?;
+        let artifact = core.fits(payer, fork.version.artifact.clone()).await?;
         let tree = match tree {
-            Some(files) => Some(sources::stage(&core, athanor, &files).await?),
+            Some(files) => Some(core.fits(payer, bundle::write(&files)).await?),
             None => None,
         };
-        let from = held.manifest.entry.clone();
-        let provenance = Provenance::Forked {
-            from: from.clone(),
-            manifest: held.manifest.digest,
+        let (asks, fork) = (fork.about()?, Arc::new(fork));
+        let cards = core.sanctum.cards();
+        let asked = cards.asks(&op, {
+            let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
+            move |tx| {
+                let rows = tx.athanor(&op.enter(tx)?);
+                Ok(fork.stands(&rows)?.is_none().then_some(asks))
+            }
+        });
+        if let Some(card) = asked.await? {
+            return Ok(Acted::Asked(card));
+        }
+        let artifact = core.put(athanor, artifact).await?;
+        let tree = match tree {
+            Some(files) => Some(core.put(athanor, files).await?),
+            None => None,
         };
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let entry = version.manifest.entry.clone();
-            if let Some(there) = rows::find(&rows, &entry)? {
-                // The same fork again is the one that was made.
-                let same = there.provenance == provenance && rows::holds(&rows, &version)?;
-                let source = sources::find(&rows, &entry)?.map(|it| it.revision);
-                return same.then_some(Forked { entry, source }).ok_or(TAKEN);
+            // The same fork again is the one that was made.
+            if let Some(stands) = fork.stands(&rows)? {
+                return Ok(Acted::Done(stands));
             }
-            let named =
-                rows::origin(&rows, &entry)?.is_some() || sources::find(&rows, &entry)?.is_some();
-            if named {
-                return Err(TAKEN);
+            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
+                return Ok(Acted::Asked(card));
             }
-            rows::store(&rows, &version, artifact, &provenance)?;
-            let source =
-                tree.map(|tree| sources::add(&rows, &entry.unversioned(), tree, Some(&from)));
-            Ok(Forked {
+            let entry = fork.version.manifest.entry.clone();
+            rows::store(&rows, &fork.version, artifact, &fork.provenance())?;
+            let from = Some(&fork.from);
+            let source = tree.map(|tree| sources::add(&rows, &entry.unversioned(), tree, from));
+            Ok(Acted::Done(Forked {
                 source: source.transpose()?,
                 entry,
-            })
+            }))
         });
         written.await
     }
@@ -361,39 +388,156 @@ fn was_forked(rows: &impl ScopedRead, entry: &EntryRef) -> Result<bool, Refusal>
     Ok(forks.is_some_and(|forks| forks.0 > 0))
 }
 
-fn remove(tx: &WriteTx<'_>, rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
-    let versions = rows::versions(rows, entry)?;
-    let has_source = sources::find(rows, entry)?.is_some();
-    if versions.is_empty() && !has_source {
-        return Err(NOT_FOUND);
+/// What a turn's person is asked before `next` runs in the place of `before`.
+/// They are shown the changed defaults where the call says them, and what
+/// they changed themselves before is not asked about again.
+fn activating(
+    held: &Held,
+    before: Option<&Activated>,
+    next: &Activated,
+    changes_said: bool,
+) -> Result<About, Refusal> {
+    let stands = |it: &Activated| {
+        let Active {
+            version, revision, ..
+        } = it.active.clone();
+        (version, revision.0, it.changes.clone())
+    };
+    let this = (held.manifest.digest, held.artifact);
+    let said = (this, before.map(stands), &next.changes);
+    let mut facts = vec![Fact::written("Version", &next.active.version)];
+    if let Some(before) = before {
+        facts.push(Fact::written("Runs now", &before.active.version));
     }
-    builds::forget(tx, rows, entry)?;
-    let name = entry.to_string();
-    let at = [("entry", Value::Text(&name))];
-    let active = rows::activated(rows, entry)?;
-    for listed in &versions {
-        let version = EntryRef::parse(&format!("{name}:{}", listed.version));
-        let holder: HolderId = rows::holder(&version.map_err(|_| CORRUPT)?);
-        rows.release_blob(holder)?;
+    if changes_said {
+        match &next.changes {
+            Some(changes) => facts.extend(Fact::pieces("Changed defaults", changes)),
+            None => facts.push(Fact::said("Changed defaults", "None")),
+        }
     }
-    rows.run(DROP_ACTIVATION, at)?;
-    rows.run(DROP_VERSIONS, at)?;
-    rows.run(DROP_ENTRY, at)?;
-    sources::remove(rows, entry)?;
-    if entry.kind == EntryKind::Tincture {
-        let binding = Binding::Tincture(entry.clone()).text();
-        rows.run(DROP_BINDING, [("binding", Value::Text(&binding))])?;
-        Frames::serves_no_more(tx, rows, entry)?;
-    }
-    if !versions.is_empty() {
-        let removed = EntryRemoved {
-            entry: entry.clone(),
-            manifests: versions.iter().map(|it| it.manifest).collect(),
+    about(&held.manifest.entry, None, said, facts)
+}
+
+/// All there is of an entry as it stands, which is removed at once.
+struct Whole {
+    versions: Vec<Listed>,
+    active: Option<Activated>,
+    source: Option<Tree>,
+}
+
+impl Whole {
+    /// What `rows` have of `entry`, or the refusal where that is nothing.
+    fn of(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Self, Refusal> {
+        let whole = Self {
+            versions: rows::versions(rows, entry)?,
+            active: rows::activated(rows, entry)?,
+            source: sources::find(rows, entry)?,
         };
-        let revision = active.map_or(Revision(0), |it| it.active.revision);
-        owe(rows, ENTRY_REMOVED, &name, revision, &removed)?;
+        let there = !whole.versions.is_empty() || whole.source.is_some();
+        there.then_some(whole).ok_or(NOT_FOUND)
     }
-    Ok(())
+
+    /// What a turn's person is asked before all of it goes.
+    fn about(&self, entry: &EntryRef) -> Result<About, Refusal> {
+        let version = |it: &Listed| (it.version.clone(), it.manifest, it.stored_at);
+        let versions: Vec<_> = self.versions.iter().map(version).collect();
+        let source = self.source.as_ref();
+        let source = source.map(|it| (it.revision.0, it.files.digest));
+        let runs = self.active.as_ref().map(|it| &it.active);
+        let mut facts = vec![Fact::said("Versions", versions.len())];
+        if let Some(runs) = runs {
+            facts.push(Fact::written("Runs now", &runs.version));
+        }
+        if let Some((revision, _)) = source {
+            facts.push(Fact::said("Source", format!("At revision {revision}")));
+        }
+        let said = (versions, runs.map(|it| it.revision.0), source);
+        about(entry, None, said, facts)
+    }
+
+    fn remove(
+        self,
+        tx: &WriteTx<'_>,
+        rows: &impl ScopedTx,
+        entry: &EntryRef,
+    ) -> Result<(), Refusal> {
+        builds::forget(tx, rows, entry)?;
+        let name = entry.to_string();
+        let at = [("entry", Value::Text(&name))];
+        for listed in &self.versions {
+            let version = EntryRef::parse(&format!("{name}:{}", listed.version));
+            let holder: HolderId = rows::holder(&version.map_err(|_| CORRUPT)?);
+            rows.release_blob(holder)?;
+        }
+        rows.run(DROP_ACTIVATION, at)?;
+        rows.run(DROP_VERSIONS, at)?;
+        rows.run(DROP_ENTRY, at)?;
+        sources::remove(rows, entry)?;
+        if entry.kind == EntryKind::Tincture {
+            let binding = Binding::Tincture(entry.clone()).text();
+            rows.run(DROP_BINDING, [("binding", Value::Text(&binding))])?;
+            Frames::serves_no_more(tx, rows, entry)?;
+        }
+        if !self.versions.is_empty() {
+            let removed = EntryRemoved {
+                entry: entry.clone(),
+                manifests: self.versions.iter().map(|it| it.manifest).collect(),
+            };
+            let revision = self.active.map_or(Revision(0), |it| it.active.revision);
+            owe(rows, ENTRY_REMOVED, &name, revision, &removed)?;
+        }
+        Ok(())
+    }
+}
+
+/// A fork before it is stored.
+struct Fork {
+    version: Version,
+    /// What it is made from, at its version.
+    from: EntryRef,
+    /// Of that one's manifest.
+    manifest: Digest,
+}
+
+impl Fork {
+    /// `held` under the name `into`, with the same bytes.
+    fn of(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Self, Refusal> {
+        Ok(Self {
+            version: forked(held, into, artifact)?,
+            from: held.manifest.entry.clone(),
+            manifest: held.manifest.digest,
+        })
+    }
+
+    fn provenance(&self) -> Provenance {
+        Provenance::Forked {
+            from: self.from.clone(),
+            manifest: self.manifest,
+        }
+    }
+
+    /// The very same, where `rows` have it already. Its name is refused where
+    /// it is another entry's.
+    fn stands(&self, rows: &impl ScopedRead) -> Result<Option<Forked>, Refusal> {
+        let entry = &self.version.manifest.entry;
+        let source = sources::find(rows, entry)?.map(|it| it.revision);
+        if let Some(there) = rows::find(rows, entry)? {
+            let same = there.provenance == self.provenance() && rows::holds(rows, &self.version)?;
+            let entry = entry.clone();
+            return same.then_some(Some(Forked { entry, source })).ok_or(TAKEN);
+        }
+        let named = rows::origin(rows, entry)?.is_some() || source.is_some();
+        (!named).then_some(None).ok_or(TAKEN)
+    }
+
+    /// What a turn's person is asked before it is stored: an answer for good
+    /// is for the entry that is made.
+    fn about(&self) -> Result<About, Refusal> {
+        let made = &self.version.manifest;
+        let said = (&self.from, self.manifest, made.digest, self.version.digest);
+        let facts = vec![Fact::written("Made from", &self.from)];
+        about(&made.entry, None, said, facts)
+    }
 }
 
 /// `held` under the name `into`, with the same bytes.

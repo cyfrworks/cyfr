@@ -29,6 +29,7 @@ pub(super) use rests::Rests;
 pub use words::*;
 
 use self::mind::{Came, Mind, invalid};
+use super::held::Live;
 use super::rows::{self, Program};
 use super::sessions::{Enter, TOO_MANY, Wants, over};
 use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
@@ -100,8 +101,9 @@ impl Programs<'_> {
     /// rests as it was started: with the same settings and tools, on the
     /// session `start` goes on with, with its person's packs and credentials
     /// as they are now, and with nothing done to the program since at its
-    /// terminal, or by its updating or forgetting. Any other of the thread's
-    /// is ended.
+    /// terminal, or by its updating or forgetting. An account that was renewed
+    /// since, or whose token has run out, is as it was for one that is at
+    /// something. Any other of the thread's is ended.
     ///
     /// The program is given nothing to answer yet. Where its driver ended,
     /// the refusal says why, and nothing is known that was not before.
@@ -158,10 +160,12 @@ impl Programs<'_> {
             };
             match opus.opens(wants, enter.clone()).await {
                 Ok(live) => break live,
-                // One that rests makes room for one at work.
+                // One that is at nothing makes room for one at work.
                 Err(why) if why.reason == TOO_MANY.reason => {
-                    let rested = rests.longest(&program.server).await.ok_or(why)?;
-                    rested.ends(opus, Over::LET_GO).await;
+                    let is_its = |live: &Live| live.server == program.server;
+                    if !rests.gives_way(opus, is_its).await {
+                        return Err(why);
+                    }
                 }
                 Err(why) => return Err(why),
             }
@@ -207,7 +211,8 @@ impl Opus {
     /// that another is not told.
     async fn goes_on(&self, mut mind: Mind, turn: TurnId, enter: &Enter) -> Option<Brain> {
         let began = mind.began.clone()?;
-        let taken = self.takes_over(&mind.live, mind.generation, enter.clone());
+        let (by, is_busy) = (mind.generation, mind.is_busy());
+        let taken = self.takes_over(&mind.live, by, is_busy, enter.clone());
         let Ok(generation) = taken.await else {
             let ended = if mind.live.is_outdated.load(Ordering::Relaxed) {
                 Over::RENEWED
@@ -409,7 +414,7 @@ impl Brain {
     /// room and it is not waited for in vain. One that is not at rest is
     /// ended, and answers how, and so is one whose program is another by now
     /// than the one it began with.
-    pub async fn rest(self) -> Option<BrainOver> {
+    pub async fn rest(mut self) -> Option<BrainOver> {
         if !self.mind.is_at_rest() || !self.mind.is_as_begun(&self.opus) {
             return Some(self.end().await);
         }

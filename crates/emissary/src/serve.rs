@@ -27,11 +27,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::time::timeout;
 
+use crate::asking::Asking;
 use crate::io::{self, Io, Unread, Whole};
-use crate::kernel::{self, Asking};
+use crate::kernel;
 use crate::routes::{self, Admission, Door, Found};
-use crate::site::{self, ANOTHER_HOST, ANOTHER_ORIGIN, Presented, Reached};
-use crate::{AsyncConn, Home, mcp, socket};
+use crate::site::{self, ANOTHER_HOST, ANOTHER_ORIGIN, Reached};
+use crate::{AsyncConn, Home, socket};
 
 /// The most a call's body spans (`emissary.md` §4.11), and a sign-in's.
 const MAX_CALL_BYTES: usize = 1024 * 1024;
@@ -39,7 +40,7 @@ const MAX_SIGN_IN_BYTES: usize = 64 * 1024;
 /// How long a body may take to come.
 const BODY_WITHIN: Duration = Duration::from_secs(30);
 
-pub(crate) type Answer = Response<Whole>;
+type Answer = Response<Whole>;
 
 const NO_ROUTE: Refusal = surface(Class::NotFound, "not_found", "There is nothing here.");
 const IN_A_FRAME: Refusal = surface(
@@ -139,7 +140,7 @@ fn json(status: StatusCode, body: String) -> Answer {
     with(answer(status, JSON, body), CACHE_CONTROL, "no-store")
 }
 
-pub(crate) fn said(value: &impl Serialize) -> Answer {
+fn said(value: &impl Serialize) -> Answer {
     match serde_json::to_string(value) {
         Ok(body) => json(StatusCode::OK, body),
         Err(_) => json(StatusCode::INTERNAL_SERVER_ERROR, "{}".to_owned()),
@@ -147,14 +148,14 @@ pub(crate) fn said(value: &impl Serialize) -> Answer {
 }
 
 /// Why something was not done, with the status its class has.
-pub(crate) fn refused(why: &GateRejection) -> Answer {
+fn refused(why: &GateRejection) -> Answer {
     let status = StatusCode::from_u16(why.class().http_status());
     let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     json(status, serde_json::to_string(why).unwrap_or_default())
 }
 
 /// The whole of `request`'s body, as JSON text.
-pub(crate) async fn body(request: Request<Incoming>, most: usize) -> Result<Vec<u8>, Refusal> {
+async fn body(request: Request<Incoming>, most: usize) -> Result<Vec<u8>, Refusal> {
     // A form some other page posts can say any other type than this.
     let typed = site::only(request.headers(), &CONTENT_TYPE).ok().flatten();
     let named = typed.and_then(|it| it.split(';').next()).map(str::trim);
@@ -216,23 +217,20 @@ async fn route<C: AsyncConn>(
         }
         Found::None => return Err(NO_ROUTE.into()),
     };
+    let from = (ingress, site::client(ingress, peer, headers));
     match route.admission {
         Admission::Entry(AdmissionEntry::ShellAssets) => shell(home, &reached, &path, &rest),
         Admission::Entry(AdmissionEntry::FrameAssets) => frame(home, &reached, &rest).await,
-        Admission::Entry(AdmissionEntry::SignIn) => {
-            let client = site::client(ingress, peer, headers);
-            sign_in(home, (ingress, client), &reached, request).await
-        }
+        Admission::Entry(AdmissionEntry::SignIn) => sign_in(home, from, &reached, request).await,
         Admission::Door(Door::Call) => {
-            let caller = caller(home, ingress, &reached, headers).await?;
+            let asking = Asking::of(from, &reached, headers)?;
+            let caller = asking.caller(&home.sanctum).await?;
             call(home, &caller, &rest, request).await
         }
-        Admission::Door(Door::Mcp) => {
-            // Only a key is looked at here, and a cookie never.
-            reached.origin(headers)?;
-            mcp::answer(home, &Caller::Anonymous(ingress), request).await
+        Admission::Door(Door::Sync) => {
+            let asking = Asking::of(from, &reached, headers)?;
+            sync::<C>(home, asking, request)
         }
-        Admission::Door(Door::Sync) => sync::<C>(home, ingress, &reached, request),
         // None of these has a route of Emissary's (`routes::tests`).
         Admission::Entry(
             AdmissionEntry::ChatSignature
@@ -362,37 +360,6 @@ fn object<'b, T: Deserialize<'b>>(body: &'b [u8]) -> Result<T, Refusal> {
     read.flatten().ok_or(NOT_JSON)
 }
 
-/// Whoever a call by HTTP is from, by the one thing it presents. A session
-/// is the home's own page's alone. What presents nothing that is known here
-/// is nobody, and the Gate tells it so.
-async fn caller(
-    home: &Home,
-    ingress: Ingress,
-    reached: &Reached,
-    headers: &HeaderMap,
-) -> Result<Caller, GateRejection> {
-    let origin = reached.origin(headers)?;
-    let nobody = Caller::Anonymous(ingress);
-    let Presented::Cookie = Presented::of(headers) else {
-        // This home gives out no key yet, so none that is presented is one.
-        return Ok(nobody);
-    };
-    let origin = origin.ok_or(ANOTHER_ORIGIN)?;
-    let Some(token) = site::session_token(headers, &origin) else {
-        return Ok(nobody);
-    };
-    match home
-        .sanctum
-        .people()
-        .session(&token, &origin, ingress)
-        .await
-    {
-        Ok(caller) => Ok(caller.into()),
-        Err(why) if why.class == Class::Unauthenticated => Ok(nobody),
-        Err(why) => Err(why.into()),
-    }
-}
-
 /// One operation: its arguments are the body, and what goes beside them its
 /// headers.
 async fn call(
@@ -431,33 +398,22 @@ async fn call(
     Ok(json(StatusCode::OK, String::from(answer)))
 }
 
-/// The one WebSocket. Whether a session is one is said over it, and which
-/// page asks is held to here: a browser lets any page open one, and sends
-/// the home's cookie along.
+/// The one WebSocket. Whether what `asking` presented lets anyone in is said
+/// over it. Which page asks was held to before: a browser lets any page open
+/// one, and sends the home's cookie along.
 fn sync<C: AsyncConn>(
     home: &Arc<Home>,
-    ingress: Ingress,
-    reached: &Reached,
+    asking: Asking,
     mut request: Request<Incoming>,
 ) -> Result<Answer, GateRejection> {
-    let headers = request.headers();
-    let origin = reached.origin(headers)?;
-    let session = match (Presented::of(headers), origin) {
-        (Presented::Cookie, None) => return Err(ANOTHER_ORIGIN.into()),
-        (Presented::Cookie, Some(origin)) => {
-            site::session_token(headers, &origin).map(|token| (origin, token))
-        }
-        (Presented::Key | Presented::Nothing, _) => None,
-    };
-    let Some(accept) = socket::accepts(headers) else {
+    let Some(accept) = socket::accepts(request.headers()) else {
         let mut plain = refused(&NO_ROUTE.into());
         *plain.status_mut() = StatusCode::UPGRADE_REQUIRED;
         let plain = with(plain, CONNECTION, "upgrade");
         return Ok(with(plain, UPGRADE, "websocket"));
     };
     let upgraded = hyper::upgrade::on(&mut request);
-    let (held, asking) = (home.clone(), Asking { ingress, session });
-    let one = home.opened();
+    let (held, one) = (home.clone(), home.opened());
     let work = async move {
         // One that did not become a socket was cut on the way.
         let Ok(upgraded) = upgraded.await else {

@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 
 use prima::Generation;
-use prima::teller::{Answer, Control, Flow, Frame, Held, Owed};
+use prima::teller::{Answer, Control, Flow, Frame, Held, MAX_DATA_BYTES, Owed};
 
 use crate::document;
 use crate::log::Entry;
@@ -17,7 +17,9 @@ use crate::wire::{Home, Turn};
 
 impl Teller {
     /// Masks one stream until it is over. A piece is taken, and given back
-    /// its credit, once what the one before it came to was passed on.
+    /// its credit, once what the one before it came to was passed on. So where
+    /// the home reads nothing it soon has no credit to write anything, and
+    /// this holds no more than that: no other stream is asked for room.
     pub(crate) async fn mask(
         &self,
         home: &mut Home,
@@ -30,14 +32,16 @@ impl Teller {
         home.say(Answer::Masking)?;
 
         let mut stream = forms.stream();
-        let mut waiting: VecDeque<Vec<u8>> = VecDeque::new();
+        let mut waiting = VecDeque::<u8>::new();
         let mut owed = Owed::default();
         let mut left = Vec::new();
         let mut over = None;
         loop {
             home.say_from(&mut left)?;
             if left.is_empty() {
-                if let Some(piece) = waiting.pop_front() {
+                if !waiting.is_empty() {
+                    let next = waiting.len().min(MAX_DATA_BYTES);
+                    let piece: Vec<u8> = waiting.drain(..next).collect();
                     left = stream.push(&piece);
                     entry.response_bytes += left.len() as u64;
                     if let Some(ack) = owed.take(piece.len()) {
@@ -58,7 +62,7 @@ impl Teller {
             match home.turn().await? {
                 Turn::Took(Frame::Data(bytes)) => {
                     entry.request_bytes += bytes.len() as u64;
-                    waiting.push_back(bytes);
+                    waiting.extend(bytes);
                 }
                 Turn::Took(Frame::Control(control)) => {
                     if let Control::Flow(flow @ (Flow::End | Flow::Cut)) = *control {
