@@ -86,7 +86,7 @@ jobs:
           { echo "### The lane is $lane"; echo '```'; cat "$reasons"; echo "$affected"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           { echo "lane=$lane"; echo "$affected"; } >>"$GITHUB_OUTPUT"
 
-      - name: Select suites that run in the fortress
+      - name: Set suites that run in the fortress
         id: select
         env:
           LANE: ${{ steps.change.outputs.lane }}

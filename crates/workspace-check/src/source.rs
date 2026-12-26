@@ -379,8 +379,21 @@ impl Reader<'_> {
     }
 
     /// Macros can hold source syntax that the AST visitor cannot see.
-    fn token_forms(&mut self, mut tokens: Cursor<'_>) {
+    fn token_forms(&mut self, mut tokens: Cursor<'_>, in_macro_rules: bool) {
         while let Some((_, rest)) = tokens.token_tree() {
+            if in_macro_rules
+                && let Some((dollar, tail)) = tokens.punct()
+                && dollar.as_char() == '$'
+                && let Some((name, tail)) = tail.ident()
+                && let Some((bang, after)) = tail.punct()
+                && bang.as_char() == '!'
+                && !(bang.spacing() == proc_macro2::Spacing::Joint
+                    && after.punct().is_some_and(|(next, _)| next.as_char() == '='))
+            {
+                self.error.get_or_insert_with(|| {
+                    format!("a macro-name metavariable ${name}! is not known to the static walker")
+                });
+            }
             if let Some((ident, tail)) = tokens.ident()
                 && let Some((punct, tail)) = tail.punct()
                 && punct.as_char() == '!'
@@ -435,7 +448,7 @@ impl Reader<'_> {
                 }
             }
             if let Some((group, _, _, _)) = tokens.any_group() {
-                self.token_forms(group);
+                self.token_forms(group, in_macro_rules);
             }
             tokens = rest;
         }
@@ -570,7 +583,7 @@ impl<'a> Visit<'a> for Reader<'_> {
         if name.is_some_and(|it| it.ident.unraw() == "include") {
             self.include(buffer.begin());
         }
-        self.token_forms(buffer.begin());
+        self.token_forms(buffer.begin(), item.path.is_ident("macro_rules"));
         self.tokens(&item.tokens.to_string());
         visit::visit_macro(self, item);
     }
@@ -796,6 +809,29 @@ mod tests {
         one(
             "inline-module-macro",
             "macro_rules! source { () => { mod inside {} } }",
+        );
+    }
+
+    #[test]
+    fn macro_rules_cannot_substitute_the_name_of_a_macro_call() {
+        let why = read(
+            "macro-name-metavariable",
+            &[
+                (
+                    "src/lib.rs",
+                    r#"macro_rules! w { ($m:ident) => { $m!("hidden.rs"); } } w!(include);"#,
+                ),
+                ("src/hidden.rs", "fn hidden() {}"),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(
+            why,
+            "src/lib.rs: a macro-name metavariable $m! is not known to the static walker"
+        );
+        one(
+            "macro-metavariable-comparison",
+            "macro_rules! different { ($a:expr, $b:expr) => { $a != $b } }",
         );
     }
 
