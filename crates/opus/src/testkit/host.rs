@@ -5,13 +5,14 @@
 //! a manifest is said to name.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, Quota, Store};
+use arca::{AthanorTx, Lane, Quota, ScopedRead as _, Store};
 use compendium::Runnable;
 use prima::json::object;
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeSet};
+use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeId, ScopeSet};
 use tokio::sync::Semaphore;
 
 use crate::core::storage::Act;
@@ -26,6 +27,20 @@ use crate::{Opus, Origin};
 struct Paper {
     bytes: Vec<u8>,
     drew_on: ScopeSet,
+    revision: u64,
+}
+
+impl Paper {
+    /// One that was written now: no two are of one revision.
+    fn new(bytes: Vec<u8>, drew_on: ScopeSet) -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let revision = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        Self {
+            bytes,
+            drew_on,
+            revision,
+        }
+    }
 }
 
 type Shelf = BTreeMap<(AthanorId, String), Paper>;
@@ -81,7 +96,7 @@ impl Papers {
     /// `path` of `athanor` has these bytes, written from what `drew_on` names.
     pub fn has(&self, athanor: AthanorId, path: &str, bytes: &[u8], drew_on: ScopeSet) {
         let bytes = bytes.to_vec();
-        lock(&self.shelf).insert((athanor, path.to_owned()), Paper { bytes, drew_on });
+        lock(&self.shelf).insert((athanor, path.to_owned()), Paper::new(bytes, drew_on));
     }
 
     /// What `path` of `athanor` has now, and what that was written from.
@@ -172,7 +187,7 @@ impl Tree for Papers {
     ) -> BoxFuture<'a, Result<(), Refusal>> {
         let drew_on = drew_on.clone();
         self.perform(by, ("write", path), move |shelf, at| {
-            shelf.insert(at, Paper { bytes, drew_on });
+            shelf.insert(at, Paper::new(bytes, drew_on));
         })
     }
 
@@ -186,13 +201,12 @@ impl Tree for Papers {
     ) -> BoxFuture<'a, Result<(), Refusal>> {
         let drew_on = drew_on.clone();
         self.perform(by, ("append", path), move |shelf, at| {
-            let nothing = || Paper {
-                bytes: Vec::new(),
-                drew_on: ScopeSet::new(),
-            };
-            let paper = shelf.entry(at).or_insert_with(nothing);
-            paper.bytes.extend(bytes);
-            paper.drew_on.absorb(&drew_on);
+            let there = shelf.remove(&at);
+            let (mut all, mut drew) =
+                there.map_or_else(Default::default, |it| (it.bytes, it.drew_on));
+            all.extend(bytes);
+            drew.absorb(&drew_on);
+            shelf.insert(at, Paper::new(all, drew));
         })
     }
 
@@ -215,7 +229,21 @@ impl Tree for Papers {
         })
     }
 
-    fn delete<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
+    fn stands(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<u64, Refusal> {
+        let ScopeId::Athanor(athanor) = rows.scope() else {
+            return Ok(0);
+        };
+        let shelf = lock(&self.shelf);
+        let paper = shelf.get(&(athanor, path.to_owned()));
+        Ok(paper.map_or(0, |paper| paper.revision))
+    }
+
+    fn delete<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        _seen: u64,
+    ) -> BoxFuture<'a, Result<bool, Refusal>> {
         self.perform(by, ("delete", path), |shelf, at| {
             shelf.remove(&at).is_some()
         })

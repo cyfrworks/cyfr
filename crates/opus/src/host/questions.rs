@@ -82,6 +82,7 @@ impl Opus {
                 },
                 facts: Vec::new(),
                 written: Vec::new(),
+                stands: None,
             };
             Ok(
                 match asks(tx, &at.asker(&live, &runnable, looked), guarded)? {

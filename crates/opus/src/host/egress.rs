@@ -289,6 +289,7 @@ impl Opus {
                 },
                 facts: vec![fact("Address", &asked.host, true)],
                 written: vec![written.clone()],
+                stands: None,
             };
             decide(tx, &at, &live, &runnable, looked, guarded)
         });
@@ -464,6 +465,7 @@ impl Opus {
                     fact("Address", &asked.host, true),
                 ],
                 written: vec![written.clone()],
+                stands: None,
             };
             // The permission is used by the request it was given for, and the
             // request is one of the run's rate, which the keeper leaves to

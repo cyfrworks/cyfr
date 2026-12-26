@@ -96,6 +96,7 @@ impl Wanted {
             },
             facts: vec![fact("Need", &need.name, false)],
             written: vec![self.named.clone()],
+            stands: None,
         };
         let allowed = once(tx, of, &live, &runnable, looked, guarded)?;
         rows::holds_credential(&live.rows, of.run, of.fence)?;

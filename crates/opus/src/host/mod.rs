@@ -40,7 +40,7 @@ use prima::locus::envelope::Retry;
 use prima::locus::host_api::{CallFields, Callback, Pin};
 use prima::{Actor, CardId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId};
 use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind};
-use sanctum::{Execution, Reader, Sanctum};
+use sanctum::{Execution, Reader, Sanctum, asking};
 
 use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
@@ -313,6 +313,10 @@ struct Guarded {
     facts: Vec<Fact>,
     /// What of `kind` and `facts` its guest wrote in another spelling.
     written: Vec<String>,
+    /// The revision of what it would do away with, where an answer is of that
+    /// alone. With something else there by then it is another question, under
+    /// the same number of its run.
+    stands: Option<u64>,
 }
 
 /// What a guarded call comes to the first time it is decided.
@@ -368,24 +372,33 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         kind,
         facts,
         written,
+        stands,
     } = guarded;
     let shown = || shown::text(&kind, &facts, &written);
     by.looked.holds(by.holder, shown)?;
-    let (rows, run) = (by.rows, by.run);
+    let (rows, run, cards) = (by.rows, by.run, by.sanctum.cards());
+    let asker = Actor::Run {
+        id: run.id,
+        principal: by.person,
+    };
+    let (number, question) = match stands {
+        None => (ask_no, digest),
+        Some(stands) => {
+            let question = Digest::of(format!("{digest}\n{ask_no}\n{stands}").as_bytes());
+            let is_used_up = |it| cards.is_used_up(tx, asker, by.fence, it);
+            (asking::number(question, is_used_up)?, question)
+        }
+    };
     let line = Line {
-        by: Actor::Run {
-            id: run.id,
-            principal: by.person,
-        },
+        by: asker,
         fence: by.fence,
-        number: ask_no,
+        number,
         manifest: by.runnable.manifest,
         entry: Some(by.runnable.entry.clone()),
-        digest,
+        digest: question,
         kind,
         facts,
     };
-    let cards = by.sanctum.cards();
     let (state, verdict) = match cards.check(tx, line)? {
         Checked::Allowed(allowed) => (Asked::Allowed(None), Verdict::Allowed(allowed)),
         Checked::Asked(card) => (Asked::Open(card), Verdict::Asked(card)),

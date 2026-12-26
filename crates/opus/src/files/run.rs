@@ -106,6 +106,11 @@ impl Kept {
 }
 
 impl Tree for Kept {
+    fn stands(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<u64, Refusal> {
+        let there = tree::find(rows, &file(path)?)?;
+        Ok(there.map_or(0, |file| file.revision))
+    }
+
     fn read<'a>(
         &'a self,
         by: &'a By,
@@ -156,12 +161,16 @@ impl Tree for Kept {
                 if there.is_none() {
                     tree::may_add(rows, &path)?;
                 }
-                Ok((athanor(rows)?, there.map_or(0, |file| file.size)))
+                let there = there.map_or((0, 0), |file| (file.size, file.revision));
+                Ok((athanor(rows)?, there))
             });
-            let (own, there) = looked.await?;
-            let stays = if act == Act::Append { there } else { 0 };
+            let (own, (size, revision)) = looked.await?;
+            let (stays, behind) = match act {
+                Act::Append => (size, Some(revision)),
+                _ => (0, None),
+            };
             let charge = tree::charge(&self.blobs, own, stays + bytes).await?;
-            Ok(Room::charged(charge))
+            Ok(Room::charged(charge, behind))
         })
     }
 
@@ -231,12 +240,17 @@ impl Tree for Kept {
         })
     }
 
-    fn delete<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
+    fn delete<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        seen: u64,
+    ) -> BoxFuture<'a, Result<bool, Refusal>> {
         Box::pin(async move {
             let path = file(path)?;
             // It gives back what the disk has too little of.
             self.tells(by, Lane::Control, move |rows| {
-                let gone = tree::delete(rows, &path, None)?;
+                let gone = tree::delete(rows, &path, Some(seen))?;
                 Ok((gone.files > 0, gone.drew_on))
             })
             .await

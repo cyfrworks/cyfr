@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Charge, ScopedRead, WriteTx};
+use arca::{AthanorGrant, AthanorTx, Charge, ScopedRead, WriteTx};
 use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::{Members, Value, object};
@@ -22,6 +22,7 @@ use sanctum::cards::{LineKind, StorageAction};
 use super::{Gone, Guard, Guarded, Halt, Live, Looked, Of, Step, answered, denied, once, unread};
 use crate::core::storage::{Act, covering, may, path_of};
 use crate::core::{Standing, standing};
+use crate::files::{KEEPS_CHANGING, TRIES};
 use crate::locus::calls::{Stored, read_storage};
 use crate::locus::host::Answer;
 use crate::rows::Known;
@@ -72,17 +73,23 @@ pub(crate) enum Found {
 /// is written or this is gone.
 #[derive(Default)]
 #[must_use]
-pub(crate) struct Room(Option<Charge>);
+pub(crate) struct Room {
+    charge: Option<Charge>,
+    /// The revision of the file it goes behind, by which there is as much room
+    /// as it takes. None where whatever is there goes.
+    behind: Option<u64>,
+}
 
 impl Room {
-    pub(crate) const fn charged(charge: Charge) -> Self {
-        Self(Some(charge))
+    pub(crate) const fn charged(charge: Charge, behind: Option<u64>) -> Self {
+        let charge = Some(charge);
+        Self { charge, behind }
     }
 
     /// The charge it is, if that is for `size` bytes. One for another size
     /// is given back.
     pub(crate) fn of(self, size: u64) -> Option<Charge> {
-        self.0.filter(|charge| charge.bytes() == size)
+        self.charge.filter(|charge| charge.bytes() == size)
     }
 }
 
@@ -91,6 +98,10 @@ impl Room {
 /// all, in a transaction the attempt still enters (`By::enter`); one that may
 /// or may not have been is refused as `Class::Uncertain`.
 pub(crate) trait Tree: Send + Sync {
+    /// The revision of the file at `path` as `rows`, its person's own, have
+    /// it, which no other file ever has. It is 0 where there is none.
+    fn stands(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<u64, Refusal>;
+
     /// Room for the file at `path` once `act` has brought it so many
     /// `bytes`. It is refused as the act would be: where there is none, and
     /// where no such file may be. Nothing is written.
@@ -139,8 +150,14 @@ pub(crate) trait Tree: Send + Sync {
         folder: &'a str,
     ) -> BoxFuture<'a, Result<Vec<String>, Refusal>>;
 
-    /// Whether there was a file at `path` to delete.
-    fn delete<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>>;
+    /// Whether there was a file at `path` to delete, which was at the revision
+    /// `seen`. One that was written there since is refused, and stays.
+    fn delete<'a>(
+        &'a self,
+        by: &'a By,
+        path: &'a str,
+        seen: u64,
+    ) -> BoxFuture<'a, Result<bool, Refusal>>;
 
     fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>>;
 }
@@ -163,6 +180,8 @@ struct Allowed {
     most: u64,
     /// Everything the run had read as it asked.
     drew_on: ScopeSet,
+    /// The revision of what is deleted, and 0 of any other act.
+    stands: u64,
 }
 
 /// The most bytes of a file that one sealed answer carries as base64, beside
@@ -214,7 +233,12 @@ impl Opus {
     /// What it would write is charged for before its person is asked, as
     /// nobody is asked about what there is no room for. A guest that is told
     /// so has asked nothing: its number is as it was, and so is a yes to it
-    /// that was not used. The charge is given back where a card is raised.
+    /// that was not used. The charge is given back where a card is raised, and
+    /// where the file it was to go behind is another by the time it is decided:
+    /// there may be no room behind that.
+    ///
+    /// A delete is asked about as the file is. Once it is another its person is
+    /// asked again.
     pub(super) async fn stored(&self, of: Of, args: &Members) -> Answer {
         let Some(stored) = read_storage(args) else {
             return unread();
@@ -224,37 +248,49 @@ impl Opus {
         let bytes = contents.len() as u64;
         let (ask_no, stored) = (stored.ask_no, Arc::new(stored));
         let (by, tree) = (By(of.clone()), self.tree.clone());
-        let mut room = Room::default();
-        if act.brings_contents() {
-            let (at, asked) = (of.clone(), stored.clone());
-            let undecided = self.step(move |tx| Self::undecided(tx, &at, &asked));
-            let undecided = match undecided.await {
-                Ok(undecided) => undecided,
-                Err(answer) => return answer,
-            };
-            if let Some(path) = undecided {
-                room = match tree.room(&by, &path, act, bytes).await {
-                    Ok(room) => room,
-                    // Nothing was to be done yet, so that none of it was is
-                    // in no doubt.
-                    Err(why) if why.class == Class::Uncertain => {
-                        return Answer::refused("unavailable");
-                    }
-                    Err(why) => return self.undone(of, &why).await,
+        let (mut decided, mut room) = (None, Room::default());
+        for _ in 0..TRIES {
+            if act.brings_contents() {
+                let (at, asked, tree) = (of.clone(), stored.clone(), tree.clone());
+                let undecided = self.step(move |tx| Self::undecided(tx, &at, &asked, &*tree));
+                let undecided = match undecided.await {
+                    Ok(undecided) => undecided,
+                    Err(answer) => return answer,
                 };
+                if let Some(path) = undecided {
+                    room = match self.tree.room(&by, &path, act, bytes).await {
+                        Ok(room) => room,
+                        // Nothing was to be done yet, so that none of it was
+                        // is in no doubt.
+                        Err(why) if why.class == Class::Uncertain => {
+                            return Answer::refused("unavailable");
+                        }
+                        Err(why) => return self.undone(of, &why).await,
+                    };
+                }
+            }
+            let (at, asked, tree) = (of.clone(), stored.clone(), tree.clone());
+            let behind = room.behind;
+            let reached = move |tx: &WriteTx<'_>, by: &Looked| {
+                Self::reached(tx, &at, &asked, by, (&*tree, behind))
+            };
+            decided = match self.guarded(&of, reached).await {
+                Ok(decided) => decided,
+                Err(stopped) => return stopped.answer(ask_no),
+            };
+            if decided.is_some() {
+                break;
             }
         }
-        let at = of.clone();
-        let reached = move |tx: &WriteTx<'_>, by: &Looked| Self::reached(tx, &at, &stored, by);
-        let allowed = match self.guarded(&of, reached).await {
-            Ok(allowed) => allowed,
-            Err(stopped) => return stopped.answer(ask_no),
-        };
-        let Allowed {
+        let Some(Allowed {
             path,
             most,
             drew_on,
-        } = allowed;
+            stands,
+        }) = decided
+        else {
+            return self.undone(of, &KEEPS_CHANGING).await;
+        };
         let member = |name: &str, value: Value| {
             let said = object([("path", named.as_str().into()), (name, value)]);
             Answer::Ok(said)
@@ -295,7 +331,7 @@ impl Opus {
                 member("files", Value::List(files.collect()))
             }),
             Act::Delete => {
-                let done = tree.delete(&by, &path).await;
+                let done = tree.delete(&by, &path, stands).await;
                 done.map(|was| member("deleted", Value::Bool(was)))
             }
             Act::Exists => {
@@ -330,27 +366,46 @@ impl Opus {
     /// The path the run asks to write to, where it is still to be decided
     /// whether it may. A number that needs no decision is answered as it
     /// stands, whether or not there is room by now.
-    fn undecided(tx: &WriteTx<'_>, of: &Of, stored: &Stored) -> Step<Option<String>> {
+    fn undecided(
+        tx: &WriteTx<'_>,
+        of: &Of,
+        stored: &Stored,
+        tree: &dyn Tree,
+    ) -> Step<Option<String>> {
         let live = of.live(tx, false)?;
-        let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored)?;
+        let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored, tree)?;
         let line = rows::line(&live.rows, of.run, stored.ask_no)?;
         let stands = standing(line.as_ref(), guarded.digest);
         Ok((stands == Standing::Decide).then_some(path))
     }
 
     /// Whether the run may do what it asks, as its manifest says and as its
-    /// person answers. Its number is used up by it.
-    fn reached(tx: &WriteTx<'_>, of: &Of, stored: &Stored, looked: &Looked) -> Guard<Allowed> {
+    /// person answers. Its number is used up by it. None, and nothing is
+    /// decided, where the file it goes `behind` is another by now.
+    fn reached(
+        tx: &WriteTx<'_>,
+        of: &Of,
+        stored: &Stored,
+        looked: &Looked,
+        (tree, behind): (&dyn Tree, Option<u64>),
+    ) -> Guard<Option<Allowed>> {
         let live = of.live(tx, false)?;
         let runnable = live.runnable(of)?;
-        let (path, guarded) = Self::question(&live, &runnable, stored)?;
+        let (path, guarded) = Self::question(&live, &runnable, stored, tree)?;
+        if let Some(behind) = behind
+            && tree.stands(&live.rows, &path)? != behind
+        {
+            return Ok(None);
+        }
+        let stands = guarded.stands.unwrap_or_default();
         // Its permission carries nothing, and is used here.
         drop(once(tx, of, &live, &runnable, looked, guarded)?);
-        Ok(Allowed {
+        Ok(Some(Allowed {
             most: runnable.limits.max_response_size.min(carried(&path)),
             path,
             drew_on: live.run.read_scopes.clone(),
-        })
+            stands,
+        }))
     }
 
     /// The path that is reached, and what its person is asked about it, if
@@ -359,6 +414,7 @@ impl Opus {
         live: &Live<'_, '_>,
         runnable: &Runnable,
         stored: &Stored,
+        tree: &dyn Tree,
     ) -> Result<(String, Guarded), Halt<S>> {
         let refused = |message: &str| {
             denied(live, "storage_denied")?;
@@ -394,6 +450,7 @@ impl Opus {
                 .as_deref()
                 .map_or(String::new(), |it| Digest::of(it).to_string())
         );
+        let stands = (act == Act::Delete).then(|| tree.stands(&live.rows, &path));
         let guarded = Guarded {
             ask_no: stored.ask_no,
             digest: Digest::of(digest.as_bytes()),
@@ -404,6 +461,7 @@ impl Opus {
             },
             facts: Vec::new(),
             written: vec![stored.path.clone()],
+            stands: stands.transpose()?,
         };
         Ok((path, guarded))
     }
