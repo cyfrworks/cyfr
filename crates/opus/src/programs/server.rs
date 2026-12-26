@@ -92,6 +92,8 @@ struct Waiter {
     most: usize,
     /// It, or why it is not passed on.
     answer: oneshot::Sender<Result<Answer, Refusal>>,
+    /// Whether the program may have the request.
+    is_out: bool,
 }
 
 /// The one process of a program that is a server of tools, once it was
@@ -142,6 +144,7 @@ impl Talk {
         let waiter = Waiter {
             most,
             answer: sends,
+            is_out: false,
         };
         lock(&self.waits).insert(id, waiter);
         Waits {
@@ -154,6 +157,19 @@ impl Talk {
     /// Whether anybody but whoever asked `id` waits for an answer.
     fn others_wait(&self, id: Option<u64>) -> bool {
         lock(&self.waits).keys().any(|it| Some(*it) != id)
+    }
+
+    /// The program may have the request `id` from here on.
+    fn hands_over(&self, id: Option<u64>) {
+        let mut waits = lock(&self.waits);
+        if let Some(waiter) = id.and_then(|id| waits.get_mut(&id)) {
+            waiter.is_out = true;
+        }
+    }
+
+    /// Whether it was asked for anything that it has not answered.
+    fn is_asked(&self) -> bool {
+        lock(&self.waits).values().any(|waiter| waiter.is_out)
     }
 
     /// Passes `line` on to whoever waits for it. Answers what the program is
@@ -332,7 +348,7 @@ impl Opus {
                         }
                     }
                     Line::Over(ended) => {
-                        self.ends(&live, ended).await;
+                        self.ends(&live, ended.while_asked()).await;
                         return Err(Unstarted::Refused(STOPPED));
                     }
                 }
@@ -396,6 +412,7 @@ impl Opus {
             match line {
                 None => telling = None,
                 Some(Line::Said(line)) => owed.extend(talk.hears(&line)),
+                Some(Line::Over(ended)) if talk.is_asked() => return ended.while_asked(),
                 Some(Line::Over(ended)) => return ended,
             }
         }
@@ -551,12 +568,14 @@ impl AsServer {
         }
         let (named, of) = self.opus.runs_as(live).await.map_err(or_forgotten)?;
         let backends = self.opus.locus.backends().map_err(Unanswered::Refused)?;
-        // One that ended while nobody asked it anything is given nothing.
+        // One that ended while nobody asked it anything is given nothing. How
+        // it did is with what it wrote last, and found by whoever reads that.
         if let Ok(Given::Ended(_)) = backends.send(&of, &named, Vec::new(), false).await {
-            self.opus.ends(live, Over::exited(None)).await;
+            live.ended.cancelled().await;
             return Err(Unanswered::Forgotten);
         }
         is_out.store(true, Ordering::Relaxed);
+        talk.hands_over(id);
         match backends.send(&of, &named, vec![line], false).await {
             // It may have ended by what it read, and have answered first:
             // whoever reads on finds which.

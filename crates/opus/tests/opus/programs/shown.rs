@@ -153,6 +153,43 @@ async fn a_person_has_so_many_sessions_masked_at_once() {
     assert_eq!(home.teller().masks(), [1; 8]);
 }
 
+/// What a session writes is masked for as long as it goes on and no longer,
+/// however much of it nobody read, and whoever still has its screen.
+#[tokio::test]
+async fn a_session_that_ended_leaves_its_place_at_the_teller() {
+    const MANY: u8 = 10;
+    let home = Home::showing(CredentialKind::ApiKey, shell()).await;
+    let mut screens = Vec::new();
+    for nth in 1..=MANY {
+        let session = home.opens("shell").await.unwrap();
+        let mut screen = home.watches("shell", session, None).await.unwrap();
+        home.types("shell", session, "hello").await.unwrap();
+        assert_eq!(shows(&mut screen).await, "hello", "the terminal {nth}");
+        home.types("shell", session, "goodbye").await.unwrap();
+        home.closes("shell", session).await.unwrap();
+        screens.push(screen);
+    }
+
+    let home = Home::showing(CredentialKind::ApiKey, thinker()).await;
+    for nth in 1..=MANY {
+        let start = opus::BrainStart {
+            thread: brain::thread(nth),
+            ..starting()
+        };
+        let brain = home.thinks(&home.turn(nth, 1), start).await;
+        brain.expect("a place for it").end().await;
+    }
+
+    let home = Home::showing(CredentialKind::ApiKey, server::server()).await;
+    let told = server::Told::default();
+    told.plays(&home);
+    home.connects().await.unwrap();
+    for nth in 1..=MANY {
+        let args = json!({ "do": "leave", "nth": nth });
+        assert_eq!(home.uses(args.clone()).await.unwrap(), json!([args]));
+    }
+}
+
 /// Two sessions of one version were shown an account that is renewed since.
 /// What they were shown is forgotten with the last of them, and never what a
 /// session opened after them was, however late that is heard of.

@@ -95,6 +95,8 @@ impl Over {
     pub(crate) const REOPENED: Self = Self::of("reopened");
     /// The service let go of it, or ended it to make room.
     pub(crate) const LET_GO: Self = Self::of("let_go");
+    /// Its process ended by itself so long ago that nobody can say how.
+    pub(crate) const GONE: Self = Self::of("gone");
     /// The service said nothing for too long.
     pub(crate) const UNREACHED: Self = Self::of("unreached");
     /// What it was opened by may act no more.
@@ -106,7 +108,7 @@ impl Over {
     pub(crate) const UNSHOWN: Self = Self::of("unshown");
     /// What it was shown of its person's vault is another since.
     pub(crate) const RENEWED: Self = Self::of("renewed");
-    /// It was greeted as a server of tools, and did not answer as one.
+    /// Its program did not do what it was there for, or stopped as if it had.
     pub(crate) const UNREADY: Self = Self::of("unready");
     /// Its person has as many sessions masked as may be at once.
     pub(crate) const BUSY: Self = Self::of("busy");
@@ -143,11 +145,23 @@ impl Over {
         self.0.starts_with("exited")
     }
 
-    /// Whether its program is to blame, where that was to go on until it was
-    /// ended: it stopped by itself, did not do what it is there for, or took
-    /// more than it may. What a driver finds unfit about how it was asked, or
-    /// about the release beside it, no other start would mend or repeat, and
-    /// a line that was lost on its way is not the program's to lose.
+    /// The same end of a program that was asked for something just then. One
+    /// that stops with nothing to say for it did not do that.
+    pub(crate) fn while_asked(self) -> Self {
+        if self.is_clean() { Self::UNREADY } else { self }
+    }
+
+    /// Whether its program stopped by itself and said that all was well.
+    fn is_clean(&self) -> bool {
+        self.0 == "exited:0"
+    }
+
+    /// Whether its program is to blame: it broke down, did not do what it is
+    /// there for, or took more than it may. One that stops cleanly while
+    /// nobody asks it anything does as it should. What a driver finds unfit
+    /// about how it was asked, or about the release beside it, no other start
+    /// would mend or repeat, and a line that was lost on its way is not the
+    /// program's to lose.
     pub(crate) fn is_fault(&self) -> bool {
         if let Some(word) = self.0.strip_prefix("driver:") {
             let is_asked_amiss = matches!(
@@ -168,7 +182,7 @@ impl Over {
             &*self.0,
             "memory" | "silent" | "unready" | "refused:program_failed"
         );
-        is_one || self.is_exit()
+        is_one || self.is_exit() && !self.is_clean()
     }
 
     pub(crate) fn word(&self) -> &str {
@@ -198,7 +212,7 @@ impl Over {
             "silent" => "The program said nothing for too long.",
             "unshown" => "What it writes cannot be shown safely just now.",
             "renewed" => "What it uses of your vault was renewed.",
-            "unready" => "The program did not answer as a server of tools does.",
+            "unready" => "The program did not answer.",
             "busy" => "Too many programs that use a credential are open. Close one first.",
             "refused:capacity" => "There was no room to run it.",
             "refused:home_over_cap" => "Its folder is full.",
@@ -259,18 +273,25 @@ impl Faults {
     /// What they are once a session that was opened at `opened_at` ended so
     /// at `now`. How long one went on that an earlier opening of the home left
     /// nobody knows.
+    ///
+    /// Each of them is of a start after the one before. A session that was
+    /// there already as the last one was counted says nothing new with its
+    /// fault, however many end together, and only what it ran since says that
+    /// all is well again.
     pub(crate) fn after(self, over: &Over, opened_at: u64, now: u64) -> Self {
         if *over == Over::REOPENED {
             return self;
         }
-        let ran_well = now.saturating_sub(opened_at) >= WELL_MS;
-        let is_long_ago = now.saturating_sub(self.last_at) >= FORGOTTEN_MS;
-        let before = if ran_well || is_long_ago {
+        let since = |at: u64| now.saturating_sub(at);
+        let ran_well = since(opened_at.max(self.last_at)) >= WELL_MS;
+        let before = if ran_well || since(self.last_at) >= FORGOTTEN_MS {
             0
         } else {
             self.count
         };
-        if over.is_fault() {
+        // By a clock that was set back, nothing tells which came first.
+        let was_there = before > 0 && opened_at < self.last_at && self.last_at <= now;
+        if over.is_fault() && !was_there {
             Self {
                 count: before + 1,
                 last_at: now,
@@ -283,13 +304,14 @@ impl Faults {
         }
     }
 
-    /// For how long from `now` on the program is not started again. A clock
-    /// that was set back makes it no longer than it is.
+    /// For how long from `now` on the program is not started again. A fault
+    /// that is still to come, by a clock that was set back since, holds
+    /// nothing back.
     pub(crate) fn held_back_ms(self, now: u64) -> Option<u64> {
         let nth = usize::try_from(self.count).ok()?.checked_sub(1)?;
         let wait = HELD_BACK_MS[nth.min(HELD_BACK_MS.len() - 1)];
-        let left = self.last_at.saturating_add(wait).saturating_sub(now);
-        Some(left.min(wait)).filter(|left| *left > 0)
+        let ago = now.checked_sub(self.last_at)?;
+        wait.checked_sub(ago).filter(|left| *left > 0)
     }
 }
 
@@ -381,8 +403,8 @@ mod tests {
             Over::SILENT,
             Over::UNREADY,
             Over::exited(None),
-            Over::exited(Some(0)),
             Over::exited(Some(3)),
+            Over::exited(Some(0)).while_asked(),
             Over::refused("program_failed"),
             Over::driver("ended"),
             Over::driver("unreadable"),
@@ -403,6 +425,9 @@ mod tests {
             Over::UNSHOWN,
             Over::RENEWED,
             Over::BUSY,
+            Over::GONE,
+            Over::exited(Some(0)),
+            Over::CLOSED.while_asked(),
             Over::refused("capacity"),
             Over::refused("definition"),
             Over::driver("unfit"),
@@ -426,13 +451,53 @@ mod tests {
             assert_eq!(faults.held_back_ms(now), wait);
             let wait = wait.unwrap_or_default();
             assert_eq!(faults.held_back_ms(now + wait), None);
-            // A clock that was set back a day adds nothing to it.
-            let back = faults.held_back_ms(now - 24 * 60 * MINUTE_MS);
-            assert_eq!(back, Some(wait).filter(|wait| *wait > 0));
             now += wait;
         }
         // What is no fault leaves them as they are.
         assert_eq!(faults.after(&Over::CLOSED, now, now), faults);
+    }
+
+    /// What ends together ends for one reason, however many they are and in
+    /// whatever time they do. Each start after that is another try.
+    #[test]
+    fn sessions_that_were_there_already_are_one_fault() {
+        let (fault, now) = (Over::exited(Some(1)), 1_000_000_000);
+        let mut faults = Faults::default();
+        for nth in 0..6 {
+            faults = faults.after(&fault, now - 100 + nth, now + nth);
+        }
+        let first = Faults {
+            count: 1,
+            last_at: now,
+        };
+        assert_eq!(faults, first);
+        assert_eq!(faults.after(&fault, now, now + 10).count, 2);
+        // One that was there and goes on without a fault for a while does as
+        // it should, and one that ran for long before it says nothing of it.
+        let well = now + WELL_MS;
+        assert_eq!(faults.after(&fault, now - 1, well).count, 1);
+        assert_eq!(faults.after(&fault, now - 1, well).last_at, well);
+        assert_eq!(faults.after(&Over::IDLE, now - 1, well).count, 0);
+        assert_eq!(faults.after(&fault, 0, now + 1), first);
+        assert_eq!(faults.after(&Over::IDLE, 0, now + 1), first);
+    }
+
+    /// Set back by a day, the clock neither holds a program back for that day
+    /// nor forgets that it fails.
+    #[test]
+    fn a_clock_that_was_set_back_holds_nothing_back() {
+        let (fault, now) = (Over::exited(Some(1)), 1_000_000_000);
+        let faults = Faults {
+            count: 6,
+            last_at: now,
+        };
+        let back = now - 24 * 60 * MINUTE_MS;
+        assert_eq!(faults.held_back_ms(now), Some(15 * MINUTE_MS));
+        assert_eq!(faults.held_back_ms(back), None);
+        let again = faults.after(&fault, back, back + 1);
+        assert_eq!((again.count, again.last_at), (7, back + 1));
+        assert_eq!(again.held_back_ms(back + 1), Some(15 * MINUTE_MS));
+        assert_eq!(faults.after(&fault, now, back + 1).last_at, back + 1);
     }
 
     #[test]

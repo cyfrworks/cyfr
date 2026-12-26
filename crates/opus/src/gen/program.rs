@@ -662,7 +662,7 @@ pub mod program {
                 1,
                 9007199254740991,
             )?;
-            ::prima::op::check_len("sessions", self.sessions.len(), 0, 4)?;
+            ::prima::op::check_len("sessions", self.sessions.len(), 0, 20)?;
             for item in &self.sessions {
                 ::prima::op::Bounded::check(item)?;
             }

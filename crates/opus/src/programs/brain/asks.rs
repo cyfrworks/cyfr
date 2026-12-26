@@ -171,6 +171,7 @@ impl Programs<'_> {
             let line = match line {
                 Line::Said(line) => line,
                 Line::Over(ended) => {
+                    let ended = ended.while_asked();
                     let why = over(Some(&ended));
                     break (ended, why);
                 }
