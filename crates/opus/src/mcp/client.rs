@@ -214,7 +214,7 @@ impl Client<'_> {
         }
         let greeted = Greeted { session, ..nobody };
         let ready = self.transport.ask(Sent {
-            text: message::told("notifications/initialized"),
+            text: message::ready(),
             id: None,
             revision: greeted.revision,
             headers: Vec::new(),

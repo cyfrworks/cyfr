@@ -243,6 +243,31 @@ async fn two_uses_at_once_each_have_their_own_answer() {
     assert_eq!(home.backends.running().len(), 1);
 }
 
+/// What a program is spoken with by can be cut off, as anything can that goes
+/// on by itself. The program is over with it: nobody waits for one that no one
+/// hears, and the next that uses it has it started again.
+#[tokio::test]
+async fn a_program_that_is_spoken_with_no_more_is_over() {
+    let (home, told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    let mut hangs = pin!(home.uses(json!({ "do": "hold" })));
+    tokio::select! {
+        _ = &mut hangs => unreachable!("nothing answers it"),
+        () = told.until(|told| !told.calls().is_empty()) => {}
+    }
+    for speaks in home.speaking.lock().unwrap().drain(..) {
+        speaks.cancel();
+    }
+    let soon = std::time::Duration::from_secs(5);
+    let heard = tokio::time::timeout(soon, hangs).await;
+    let heard = heard.expect("whoever waited hears that it is over");
+    assert_eq!(heard.unwrap_err().class(), Class::Uncertain);
+    let used = tokio::time::timeout(soon, home.uses(json!({ "b": 2 }))).await;
+    let used = used.expect("another process of it is started");
+    assert_eq!(used.unwrap(), json!([{ "b": 2 }]));
+    assert_eq!(home.backends.running().len(), 1);
+}
+
 /// Whoever was known to a process that is gone is known to nobody, and the
 /// next is greeted anew. A use whose program ended under it may have been
 /// done, and is not made again.
@@ -385,52 +410,67 @@ async fn a_program_that_asks_first_is_always_answered() {
     answered.expect("it is told that nothing of the kind is done here");
 }
 
-/// A program can end at any moment of a use. Where nothing of the use left
-/// yet it is made of the next process, and where it may have, it is made of
-/// none, and whoever asked is told that nobody knows. That a session ended is
-/// nothing they are told: they never heard of one.
+/// A program can end at any moment of a use: the process that was there, or
+/// the one that is started for it. Where nothing of the use left yet it is
+/// made of the next process, and where it may have, it is made of none, and
+/// whoever asked is told that nobody knows. That a session ended is nothing
+/// they are told: they never heard of one.
 #[tokio::test]
 async fn a_use_that_did_not_leave_is_made_of_the_next_process() {
-    let (home, told) = Home::with_server().await;
-    let (mut done, mut unknown) = (0, 0);
-    for waits in 0.. {
-        // Whoever waits for an answer already hears of the end at once.
-        let calls = told.calls().len();
-        let mut hangs = pin!(home.uses(json!({ "do": "hold", "at": waits })));
-        tokio::select! {
-            _ = &mut hangs => unreachable!("nothing answers it"),
-            () = told.until(|told| told.calls().len() > calls) => {}
-        }
-        let ends = async {
-            // It ran well for long enough to be started again at once.
-            home.clock.advance_ms(5 * 60_000);
-            let (process, _) = home.backends.running().remove(0);
-            home.backends.has(&process, vec![Does::Exits(0)]);
-            assert_eq!(hangs.await.unwrap_err().class(), Class::Uncertain);
-        };
-        let used = home.uses(json!({ "at": waits }));
-        let (came, is_whole) = dropped::held(used, waits, ends).await;
-        match came {
-            Ok(said) => {
-                assert_eq!(said, json!([{ "at": waits }]));
-                done += 1;
+    for is_there in [true, false] {
+        let (home, told) = Home::with_server().await;
+        let (mut done, mut unknown) = (0, 0);
+        for waits in 0.. {
+            let hangs = if is_there {
+                // Whoever waits for an answer already hears of the end at once.
+                let calls = told.calls().len();
+                let hold = json!({ "do": "hold", "at": waits });
+                let mut hangs = Box::pin(home.uses(hold));
+                tokio::select! {
+                    _ = &mut hangs => unreachable!("nothing answers it"),
+                    () = told.until(|told| told.calls().len() > calls) => {}
+                }
+                Some(hangs)
+            } else {
+                // Another start of the service has no process of it.
+                home.backends.starts_again();
+                None
+            };
+            let ended = async {
+                // It ran well for long enough to be started again at once.
+                home.clock.advance_ms(5 * 60_000);
+                for (process, _) in home.backends.running() {
+                    home.backends.has(&process, vec![Does::Exits(0)]);
+                }
+                if let Some(hangs) = hangs {
+                    assert_eq!(hangs.await.unwrap_err().class(), Class::Uncertain);
+                }
+            };
+            let used = home.uses(json!({ "at": waits }));
+            let (came, is_whole) = dropped::held(used, waits, ended).await;
+            match came {
+                Ok(said) => {
+                    assert_eq!(said, json!([{ "at": waits }]));
+                    done += 1;
+                }
+                Err(why) => {
+                    let refusal = why.refusal();
+                    let at = (is_there, waits);
+                    assert_eq!(refusal.class, Class::Uncertain, "{at:?}: {refusal:?}");
+                    unknown += 1;
+                }
             }
-            Err(why) => {
-                let refusal = why.refusal();
-                assert_eq!(refusal.class, Class::Uncertain, "{waits}: {refusal:?}");
-                unknown += 1;
+            if is_whole {
+                break;
             }
         }
-        if is_whole {
-            break;
-        }
+        assert!(done > unknown && unknown > 0, "{done} and {unknown}");
+        let mut calls = told.calls();
+        let all = calls.len();
+        calls.sort();
+        calls.dedup();
+        assert_eq!(calls.len(), all, "none was handed over twice");
     }
-    assert!(done > unknown && unknown > 0, "{done} and {unknown}");
-    let mut calls = told.calls();
-    let all = calls.len();
-    calls.sort();
-    calls.dedup();
-    assert_eq!(calls.len(), all, "none was handed over twice");
 }
 
 // --- How it is started ---
