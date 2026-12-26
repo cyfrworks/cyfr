@@ -13,9 +13,9 @@ fn schema() -> Value {
     serde_json::from_str(include_str!("../../../schema/catalog.schema.json")).unwrap()
 }
 
-/// The tables of authority, as the home has them.
+/// The tables of authority, as the tree has them.
 fn tables() -> Value {
-    serde_json::from_str(include_str!("../../../authority.json")).unwrap()
+    serde_json::from_str(&load::tables(&load::root().unwrap()).unwrap()).unwrap()
 }
 
 fn authority() -> Authority {
@@ -152,6 +152,29 @@ fn athanor() -> Value {
     })
 }
 
+fn shared_thread() -> Value {
+    json!({
+        "type": "string", "maxLength": 40, "x-rust": "prima::SharedThreadId",
+        "examples": ["sth_01a09fee-045b-770b-b745-a62792bb8798"]
+    })
+}
+
+/// A thread of its caller's own, and of no other kind.
+fn own_thread_id() -> Value {
+    json!({
+        "type": "string", "maxLength": 40, "x-rust": "prima::ThreadId",
+        "examples": ["thr_01a09fee-045b-770b-b745-a62792bb8798"]
+    })
+}
+
+/// A thread of either kind.
+fn either_thread() -> Value {
+    json!({
+        "type": "string", "maxLength": 40, "x-rust": "prima::ThreadRef",
+        "examples": ["thr_01a09fee-045b-770b-b745-a62792bb8798"]
+    })
+}
+
 /// Ways a value holds another.
 fn member(held: &Value) -> Value {
     json!({ "type": "object", "additionalProperties": false, "properties": { "held": held } })
@@ -186,15 +209,34 @@ fn named(family: &str, owner: &str, name: &str, changes: Vec<Change>) -> String 
     scoped(scope, (family, owner, name), changes)
 }
 
-/// The same under `scope`.
-fn scoped(scope: &str, (family, owner, name): (&str, &str, &str), changes: Vec<Change>) -> String {
+/// The same under `scope`. One that shares has its audience.
+fn scoped(scope: &str, names: (&str, &str, &str), mut changes: Vec<Change>) -> String {
+    if SHARED_WITH.contains(&names.2) {
+        changes.push(op("args/properties/audience", json!({ "type": "boolean" })));
+        changes.push(op("args/required", json!(["thread", "audience"])));
+    }
+    declared(scope, names, changes)
+}
+
+/// The one operation under another name and `scope`, with `changes` and
+/// nothing more.
+fn declared(
+    scope: &str,
+    (family, owner, name): (&str, &str, &str),
+    changes: Vec<Change>,
+) -> String {
     let mut value = planted(changes);
     let mut operation = value["operations"]["thread.rename"].take();
-    // Nobody but the thread's own family has a thread to name.
     operation["scope"] = json!(scope);
+    // Under a scope that seats nobody the thread it names is its caller's
+    // own, and no other kind.
+    let mut thread = value["$defs"]["ThreadRef"].take();
+    if !seats(scope) {
+        thread["x-rust"] = json!("prima::ThreadId");
+    }
     let file = json!({
         "family": family, "owner": owner, "operations": { name: operation },
-        "$defs": { "ThreadRef": value["$defs"]["ThreadRef"] }
+        "$defs": { "ThreadRef": thread }
     });
     load::read(&schema(), &tables(), &[(family.to_owned(), file)])
         .err()
@@ -281,15 +323,40 @@ fn of_operations() -> Vec<Planted> {
             "a shared thread under the caller's own scope",
             vec![
                 op("scope", json!("athanor")),
-                op(
-                    "args/properties/thread",
-                    json!({
-                        "type": "string", "maxLength": 40, "x-rust": "prima::SharedThreadId",
-                        "examples": ["sth_01a09fee-045b-770b-b745-a62792bb8798"]
-                    }),
-                ),
+                op("args/properties/thread", shared_thread()),
             ],
-            "an argument it requires names a shared thread: it needs scope: shared or thread",
+            UNSEATED,
+        ),
+        (
+            "one that may be left out",
+            vec![
+                op("scope", json!("athanor")),
+                op("args/properties/thread", shared_thread()),
+                op("args/required", json!([])),
+                op("resource", Value::Null),
+            ],
+            UNSEATED,
+        ),
+        (
+            "one in an object an argument holds",
+            vec![
+                op("scope", json!("athanor")),
+                title(member(&shared_thread())),
+            ],
+            UNSEATED,
+        ),
+        (
+            "one in a list",
+            vec![
+                op("scope", json!("none")),
+                title(list(&member(&shared_thread()))),
+            ],
+            UNSEATED,
+        ),
+        (
+            "one in a case",
+            vec![op("scope", json!("athanor")), title(case(&shared_thread()))],
+            UNSEATED,
         ),
         (
             "requestable by nobody",
@@ -427,7 +494,12 @@ fn of_operations() -> Vec<Planted> {
         (
             "two threads",
             vec![title(json!({ "$ref": "#/$defs/ThreadRef" }))],
-            "a call reaches one thread, and two arguments name one",
+            TWO_THREADS,
+        ),
+        (
+            "a second thread in what an argument holds",
+            vec![title(member(&shared_thread()))],
+            TWO_THREADS,
         ),
         (
             "an athanor",
@@ -562,7 +634,53 @@ fn of_streams() -> Vec<Planted> {
         (
             "two threads",
             vec![stream(place, json!({ "$ref": "#/$defs/ThreadRef" }))],
-            "a call reaches one thread, and two arguments name one",
+            TWO_THREADS,
+        ),
+        (
+            "a second thread in what its subject holds",
+            vec![stream(place, case(&shared_thread()))],
+            TWO_THREADS,
+        ),
+        (
+            "a shared thread under the caller's own scope",
+            vec![
+                stream("scope", json!("athanor")),
+                stream("subject/properties/thread", shared_thread()),
+            ],
+            UNSEATED,
+        ),
+        (
+            "one that may be left out",
+            vec![
+                stream("scope", json!("athanor")),
+                stream("subject/properties/thread", shared_thread()),
+                stream("subject/required", json!([])),
+            ],
+            UNSEATED,
+        ),
+        (
+            "one in an object its subject holds",
+            vec![
+                stream("scope", json!("athanor")),
+                stream(place, member(&shared_thread())),
+            ],
+            UNSEATED,
+        ),
+        (
+            "one in a list",
+            vec![
+                stream("scope", json!("athanor")),
+                stream(place, list(&member(&shared_thread()))),
+            ],
+            UNSEATED,
+        ),
+        (
+            "one in a case",
+            vec![
+                stream("scope", json!("athanor")),
+                stream(place, case(&shared_thread())),
+            ],
+            UNSEATED,
         ),
         (
             "an athanor",
@@ -617,6 +735,181 @@ fn what_contradicts_itself_is_refused() {
         let problems = problems(planted(changes));
         assert!(problems.lines().any(|it| it == said), "{why}: {problems}");
     }
+}
+
+/// What may be a shared thread is looked at under a scope that seats its
+/// caller, and under no other: of either type that may name one, wherever it
+/// is held, and whether or not a call must give it.
+#[test]
+fn a_shared_thread_is_named_where_its_caller_is_seated() {
+    let holds: [fn(&Value) -> Value; 3] = [member, list, case];
+    for scope in ["shared", "thread"] {
+        let by_an_operation = vec![
+            op("scope", json!(scope)),
+            op("args/properties/thread", shared_thread()),
+        ];
+        let by_a_stream = vec![
+            stream("scope", json!(scope)),
+            stream("subject/properties/thread", shared_thread()),
+        ];
+        for named in [by_an_operation, by_a_stream] {
+            assert_eq!(problems(planted(named)), "", "{scope}");
+        }
+    }
+    for scope in ["athanor", "home", "none"] {
+        for thread in [shared_thread(), either_thread()] {
+            // The one it names itself, and one beside its own.
+            let mut held = vec![thread.clone()];
+            held.extend(holds.map(|held| held(&thread)));
+            for held in held {
+                let refused = scoped(
+                    scope,
+                    ("thread", "aqua", "thread.rename"),
+                    vec![title(held.clone())],
+                );
+                let said = said_of(&refused, "thread.rename");
+                assert!(said.contains(&UNSEATED), "{scope} {held}: {refused}");
+            }
+            let of_a_stream = vec![
+                stream("scope", json!(scope)),
+                stream("subject/properties/thread", thread),
+            ];
+            let refused = problems(planted(of_a_stream));
+            let said = said_of(&refused, "thread.events");
+            assert!(said.contains(&UNSEATED), "{scope}: {refused}");
+        }
+    }
+    // Its caller's own thread is named under any of them.
+    let own = scoped("athanor", ("thread", "aqua", "thread.rename"), vec![]);
+    assert_eq!(own, "");
+}
+
+/// A call reaches one thread. A second is refused wherever it is held, under
+/// the scopes that seat its caller too: nobody looks at more than the one a
+/// call is of.
+#[test]
+fn a_second_thread_is_refused_wherever_it_is_held() {
+    let holds: [fn(&Value) -> Value; 3] = [member, list, case];
+    let deep = |held: &Value| member(&list(&case(held)));
+    let either = json!({ "$ref": "#/$defs/ThreadRef" });
+    let own = json!({
+        "type": "string", "maxLength": 40, "x-rust": "prima::ThreadId",
+        "examples": ["thr_01a09fee-045b-770b-b745-a62792bb8798"]
+    });
+    for thread in [shared_thread(), either, own] {
+        let mut second = vec![thread.clone(), deep(&thread)];
+        second.extend(holds.map(|held| held(&thread)));
+        for held in second {
+            let of_an_operation = problems(planted(vec![title(held.clone())]));
+            assert_eq!(
+                said_of(&of_an_operation, "thread.rename"),
+                [TWO_THREADS],
+                "{held}"
+            );
+            let place = "subject/properties/title";
+            let of_a_stream = problems(planted(vec![stream(place, held.clone())]));
+            assert_eq!(
+                said_of(&of_a_stream, "thread.events"),
+                [TWO_THREADS],
+                "{held}"
+            );
+        }
+    }
+    // One thread that a case names, and no other: a value is one case.
+    let one_of = json!({ "oneOf": [
+        {
+            "type": "object", "additionalProperties": false, "required": ["own"],
+            "properties": { "own": { "$ref": "#/$defs/ThreadRef" } }
+        },
+        {
+            "type": "object", "additionalProperties": false, "required": ["shared"],
+            "properties": { "shared": shared_thread() }
+        }
+    ] });
+    let cases = vec![
+        op("args/properties/thread", Value::Null),
+        op("args/required", json!([])),
+        op("resource", Value::Null),
+        title(one_of),
+    ];
+    let refused = problems(planted(cases));
+    assert!(!said_of(&refused, "thread.rename").contains(&TWO_THREADS));
+}
+
+/// The operations that share name an audience in the argument of that name,
+/// and nowhere else: a shared thread there is under the caller's own scope,
+/// and one in any other argument of theirs is refused as anybody's is. Each
+/// has the argument, and requires it.
+#[test]
+fn an_audience_is_named_by_the_argument_of_that_name_alone() {
+    let holds: [fn(&Value) -> Value; 3] = [member, list, case];
+    let no_audience =
+        "it says whom something is shared with: it needs the argument audience, and requires it";
+    let audience = |held: Value| op("args/properties/audience", held);
+    let required = || op("args/required", json!(["thread", "audience"]));
+    let says = |name: &str, changes: Vec<Change>| -> Vec<String> {
+        let refused = declared("athanor", ("share", "sanctum", name), changes);
+        let said = said_of(&refused, name);
+        said.into_iter().map(str::to_owned).collect()
+    };
+    let unseated = |said: &[String]| said.iter().any(|said| said == UNSEATED);
+    let two = |said: &[String]| said.iter().any(|said| said == TWO_THREADS);
+    let unnamed = |said: &[String]| said.iter().any(|said| said == no_audience);
+    for name in SHARED_WITH {
+        for held in holds {
+            let said = says(name, vec![audience(held(&shared_thread())), required()]);
+            assert!(
+                !unseated(&said) && !two(&said) && !unnamed(&said),
+                "{said:?}"
+            );
+            // The same in an argument of another name, with the audience or
+            // without it.
+            let extra = op("args/properties/extra", held(&shared_thread()));
+            let beside = vec![audience(case(&shared_thread())), required(), extra.clone()];
+            let said = says(name, beside);
+            assert!(unseated(&said) && !unnamed(&said), "{name}: {said:?}");
+            let said = says(name, vec![extra]);
+            assert!(unseated(&said) && unnamed(&said), "{name}: {said:?}");
+        }
+        // The thread the call itself is of is no audience.
+        let of = vec![
+            audience(case(&shared_thread())),
+            required(),
+            title(shared_thread()),
+        ];
+        assert!(unseated(&says(name, of)), "{name}");
+        // An audience that may be left out is none it can be held to.
+        let said = says(name, vec![audience(case(&shared_thread()))]);
+        assert!(unnamed(&said) && !unseated(&said), "{name}: {said:?}");
+        assert!(unnamed(&says(name, vec![])), "{name}");
+    }
+    // Nobody else's argument of that name is one.
+    let another = vec![audience(case(&shared_thread())), required()];
+    let said = says("share.revoke", another);
+    assert!(unseated(&said) && !unnamed(&said), "{said:?}");
+}
+
+/// The operations that name an audience are those of the catalog that hold
+/// what may be a shared thread under the caller's own scope, and they hold
+/// it in their audience alone: no name is listed for what it does not do,
+/// and no stream is among them.
+#[test]
+fn the_operations_that_name_an_audience_are_the_catalogs() {
+    let families = load::catalog(&load::root().unwrap()).unwrap();
+    let mut audiences = Vec::new();
+    for family in &families {
+        for op in &family.operations {
+            if !seats(&op.scope) && sits(family, &op.args, None) {
+                assert!(!sits(family, &op.args, Some(AUDIENCE)), "{}", op.name);
+                audiences.push(op.name.as_str());
+            }
+        }
+        for stream in &family.streams {
+            let seated = seats(&stream.scope) || !sits(family, &stream.subject, None);
+            assert!(seated, "{}", stream.name);
+        }
+    }
+    assert_eq!(audiences, SHARED_WITH);
 }
 
 /// An athanor's id is one without its type too: by what it is called, however
@@ -1024,9 +1317,10 @@ fn the_kernel_alone_reads_the_cards() {
     let mut cards = base();
     let mut events = cards["streams"]["thread.events"].take();
     events["scope"] = json!("athanor");
+    events["subject"]["properties"]["thread"] = own_thread_id();
     let mut file = json!({
         "family": "system", "owner": "sanctum", "streams": { "system.cards": events },
-        "$defs": cards["$defs"]
+        "$defs": { "Event": cards["$defs"]["Event"] }
     });
     let read =
         |file: &Value| load::read(&schema(), &tables(), &[("system".to_owned(), file.clone())]);
@@ -1048,10 +1342,12 @@ fn what_does_not_contradict_itself_is_not_refused() {
         op("reduces_authority", json!("by_card")),
     ];
     assert_eq!(named("system", "sanctum", "system.settle", settles), "");
+    // Under no scope the thread it names is of one kind, its caller's own.
     let nobodys = vec![
         op("caller", json!("anonymous")),
         op("scope", json!("none")),
         op("replay", json!("safe")),
+        op("args/properties/thread", own_thread_id()),
     ];
     let of_a_turn = vec![
         op("planes", json!(["turn"])),
@@ -1132,6 +1428,9 @@ fn every_rule_has_a_violation_planted() {
     let mut operations = said(of_operations());
     operations.insert("its answer holds a secret that is said once: it needs replay: never");
     operations.insert("system.settle is judged by its card: it needs reduces_authority: by_card");
+    operations.insert(
+        "it says whom something is shared with: it needs the argument audience, and requires it",
+    );
     assert_eq!(
         operations,
         OF_OPERATIONS.iter().map(|(why, _)| *why).collect()

@@ -66,18 +66,23 @@ impl Destination {
         }
     }
 
-    fn path(self, family: &Family) -> String {
+    /// Where the fragment of `family` is. Its types are in its owner's crate,
+    /// and an owner that has none is an error: they are nobody else's.
+    fn path(self, family: &Family) -> Result<String, String> {
         let folders = self.folders();
-        let owner = CRATES
-            .iter()
-            .position(|(owner, _)| *owner == family.owner)
-            .unwrap_or(0);
-        let (folder, suffix) = if self == Self::Rust {
-            &folders[owner]
+        let place = if self == Self::Rust {
+            let owner = CRATES.iter().position(|(owner, _)| *owner == family.owner);
+            owner.ok_or_else(|| {
+                format!(
+                    "{}.yaml: {} has no crate to hold its types",
+                    family.name, family.owner
+                )
+            })?
         } else {
-            &folders[0]
+            0
         };
-        format!("{folder}/{}{suffix}", family.name)
+        let (folder, suffix) = &folders[place];
+        Ok(format!("{folder}/{}{suffix}", family.name))
     }
 
     /// The fragment of `family`, or none when the family has nothing here.
@@ -102,7 +107,7 @@ pub fn all(families: &[Family]) -> Result<Fragments, String> {
     for family in families {
         for destination in DESTINATIONS {
             if let Some(text) = destination.fragment(family)? {
-                fragments.insert(destination.path(family), text);
+                fragments.insert(destination.path(family)?, text);
             }
         }
     }
@@ -231,6 +236,23 @@ mod tests {
             assert_eq!(of.len(), everywhere, "{}", family.name);
         }
         assert!(families.iter().any(|family| of(&family.name).len() == 5));
+    }
+
+    /// An owner without a crate has its types written nowhere, and never in
+    /// another owner's.
+    #[test]
+    fn an_owner_without_a_crate_is_an_error() {
+        let mut family = families().remove(0);
+        family.owner = "nobody".to_owned();
+        let file = format!("{}.yaml", family.name);
+        assert_eq!(
+            all(std::slice::from_ref(&family)).unwrap_err(),
+            format!("{file}: nobody has no crate to hold its types")
+        );
+        for destination in DESTINATIONS {
+            let path = destination.path(&family);
+            assert_eq!(path.is_err(), destination == Destination::Rust);
+        }
     }
 
     #[test]

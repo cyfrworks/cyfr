@@ -73,11 +73,7 @@ fn worktree(root: &Path) -> Result<Files, String> {
         ));
     }
     files.push((ADMISSION.to_owned(), String::new()));
-    // A tree that has no tables of its own is held to the generator's, and
-    // has none to compare.
-    if root.join(AUTHORITY).is_file() {
-        files.push((AUTHORITY.to_owned(), String::new()));
-    }
+    files.push((AUTHORITY.to_owned(), String::new()));
     for (name, text) in &mut files {
         *text =
             std::fs::read_to_string(root.join(&*name)).map_err(|why| format!("{name}: {why}"))?;
@@ -487,7 +483,8 @@ $defs:
     /// a change of one is said of the table it is in, and of the file.
     #[test]
     fn a_table_of_authority_decides_whole() {
-        let tables = load::TABLES;
+        let tables = load::tables(&load::root().unwrap()).unwrap();
+        let tables = tables.as_str();
         let with = |tables: &str| {
             let file = |name: &str, text: &str| (name.to_owned(), text.to_owned());
             let files = [
@@ -666,7 +663,7 @@ $defs:
             let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             std::fs::create_dir_all(this.0.join(CATALOG)).unwrap();
             std::fs::create_dir_all(this.0.join(load::SCHEMA).parent().unwrap()).unwrap();
-            for path in [load::SCHEMA, ADMISSION] {
+            for path in [load::SCHEMA, ADMISSION, AUTHORITY] {
                 std::fs::copy(here.join(path), this.0.join(path)).unwrap();
             }
             this.holds(RUN);
