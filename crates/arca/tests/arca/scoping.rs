@@ -152,6 +152,13 @@ fn a_change_keeps_to_its_owners_rows_whatever_its_pieces_say() {
             },
             "its owner's column",
         ),
+        (
+            Shape::Insert {
+                table,
+                columns: &["SCOPE_ID", "seq", "body"],
+            },
+            "its owner's column",
+        ),
         // Tables that are not its own.
         (
             Shape::Insert {
@@ -244,6 +251,9 @@ fn a_table_is_made_as_its_scope_asks() {
     let whole = "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
                  PRIMARY KEY (scope_id, n)) STRICT";
     assert_eq!(made(whole, ROWS), None);
+    let refuses = "CREATE TABLE made_rows (scope_id TEXT NOT NULL PRIMARY KEY, -- replace\n\
+                   n INTEGER UNIQUE ON CONFLICT ABORT) STRICT";
+    assert_eq!(made(refuses, ROWS), None);
     for (sql, tables, why) in [
         (whole, &[] as &[_], "made_: made_rows is declared by nobody"),
         ("", ROWS, "made_rows: no migration makes it"),
@@ -267,6 +277,18 @@ fn a_table_is_made_as_its_scope_asks() {
             "CREATE TABLE made_rows (scope_id INTEGER PRIMARY KEY) STRICT",
             ROWS,
             "its scope_id is not TEXT",
+        ),
+        (
+            "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, \
+             PRIMARY KEY (scope_id, n), UNIQUE (n) ON CONFLICT REPLACE) STRICT",
+            ROWS,
+            "made_rows: a row of it takes the place of another",
+        ),
+        (
+            "CREATE TABLE made_rows (scope_id TEXT NOT NULL PRIMARY KEY, \
+             n INTEGER UNIQUE on /* a word between */ conflict replace) STRICT",
+            ROWS,
+            "made_rows: a row of it takes the place of another",
         ),
         (
             "CREATE TABLE made_rows (scope_id TEXT NOT NULL, n INTEGER NOT NULL, up INTEGER, \
@@ -591,6 +613,8 @@ fn nothing_else_of_a_domain_below_is_read() {
         // SQLite says nothing of what these match.
         "SELECT h.n FROM own_high_rows h JOIN own_low_rows l USING (n, hidden)",
         "SELECT count(*) FROM own_high_rows NATURAL JOIN own_low_rows",
+        "SELECT h.n FROM own_high_rows h JOIN own_low_rows l \u{feff}USING (n, hidden)",
+        "SELECT count(*) FROM own_high_rows \u{feff}NATURAL JOIN own_low_rows",
         // A table that exports nothing, and tables of no tenant.
         "SELECT k.n FROM own_low_kept k",
         "SELECT count(*) FROM own_low_kept",

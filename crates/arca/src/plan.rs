@@ -257,11 +257,11 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
         }
         Shape::Insert { table, columns } => {
             let table = own(table)?;
-            let owner = owner(table.scope);
-            if columns.iter().any(|column| Some(*column) == owner) {
+            if columns.iter().any(|column| owns(table, column)) {
                 return Err("it names its owner's column, which Arca writes".to_owned());
             }
-            let scope = owner.map(|owner| (sql::name(owner), format!("{SCOPE}()")));
+            let scope = owner(table.scope);
+            let scope = scope.map(|owner| (sql::name(owner), format!("{SCOPE}()")));
             let given = columns
                 .iter()
                 .map(|column| (sql::name(column), format!(":{column}")));
@@ -281,10 +281,7 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
         } => {
             let table = own(table)?;
             let set = Text::read(set)?.assignments()?;
-            let owned = |(column, _): &(String, _)| {
-                owner(table.scope).is_some_and(|owner| column.eq_ignore_ascii_case(owner))
-            };
-            if set.iter().any(owned) {
+            if set.iter().any(|(column, _)| owns(table, column)) {
                 return Err("it sets its owner's column".to_owned());
             }
             let values = set.iter().map(|(_, value)| *value).collect::<Vec<_>>();
@@ -311,6 +308,12 @@ fn plan(db: &Db, real: &Real, domain: &DomainSpec, statement: &Statement) -> Res
             made(sql, change, reach)
         }
     }
+}
+
+/// Whether `column` is the one that says whose a row of `table` is, in any
+/// case: SQLite's names have none.
+fn owns(table: &Table, column: &str) -> bool {
+    owner(table.scope).is_some_and(|owner| column.eq_ignore_ascii_case(owner))
 }
 
 /// `condition`, of this scope's rows alone.
