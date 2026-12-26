@@ -12,6 +12,7 @@ compile_error!("opus's `testkit` feature is for tests: a release build must not 
 
 mod builds;
 mod core;
+mod entry;
 mod feeds;
 mod files;
 mod handlers;
@@ -25,10 +26,12 @@ mod purge;
 mod rows;
 mod runs;
 mod schedules;
+mod standing;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 mod toolservers;
+mod triggers;
 mod usage;
 mod watch;
 mod webhooks;
@@ -51,17 +54,20 @@ pub use runs::{
     Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent, RunState,
     RunView, Runs, Stopped, UncertainPost,
 };
-pub use schedules::Schedules;
+pub use schedules::{SCHEDULE_FIRED, ScheduleFired, Schedules};
 pub use toolservers::ToolServers;
 pub use usage::Usage;
-pub use webhooks::Webhooks;
+pub use webhooks::{Received, WEBHOOK_RECEIVED, WebhookReceived, Webhooks};
 
 /// Opus's tables, the records its commits owe and its own consumers, for
 /// `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>()
-    .emitting(&[RUN_ENDS])
+    .emitting(&[RUN_ENDS, SCHEDULE_FIRED, WEBHOOK_RECEIVED])
     .consuming(&[
         <runs::Settled as arca::Consumer>::SPEC,
+        <standing::Changes as arca::Consumer>::SPEC,
+        <entry::Removals as arca::Consumer>::SPEC,
+        <feeds::Results as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
     ]);
 
@@ -159,11 +165,18 @@ impl Opus {
 
     /// Starts what Opus does by itself: ending each attempt nobody holds
     /// any more, telling the worker service to end each run that was ended
-    /// here, once that end has committed, and telling the runs that wait at a
-    /// card what its person answered.
+    /// here, once that end has committed, telling the runs that wait at a
+    /// card what its person answered, and starting each schedule and each
+    /// feed at its time for as long as its standing acts.
     pub fn start(self: &Arc<Self>) {
         self.sanctum.tasks().run("opus.upkeep", self.upkeep());
+        self.sanctum.tasks().run("opus.triggers", self.triggers());
         self.sanctum.consumes(runs::Settled(self.as_ref().clone()));
+        self.sanctum
+            .consumes(standing::Changes(self.as_ref().clone()));
+        self.sanctum
+            .consumes(entry::Removals(self.as_ref().clone()));
+        self.sanctum.consumes(feeds::Results(self.as_ref().clone()));
         self.sanctum.consumes(purge::Purge(self.sanctum.clone()));
     }
 }

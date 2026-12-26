@@ -1241,6 +1241,8 @@ dependencies = [
  "serde_json",
  "static_assertions",
  "tokio",
+ "wit-component",
+ "wit-parser",
 ]
 
 [[package]]

@@ -32,6 +32,7 @@ arca::domain! {
         opus_slugs: Home,
         opus_deliveries: Athanor,
         opus_feeds: Athanor,
+        opus_feed_results: Athanor,
         opus_programs: Athanor,
         opus_sessions: Athanor,
         opus_attached: Home,
@@ -184,6 +185,96 @@ arca::statements! { OpusTables;
     SET_HOLD = update opus_holds set "held = :held, spent = :spent"
         where "root_id = :root_id AND kind = :kind AND held_by = :held_by";
     LET_GO = update opus_holds set "held = 0" where "root_id = :root_id AND held_by = :held_by";
+
+    // --- Triggers ---
+
+    // What is due by a time, after the last one looked at, and when the
+    // first after that time is.
+    DUE = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d
+        WHERE d.due_at <= :now AND (d.due_at > :due_at OR (d.due_at = :due_at AND d.standing_id > :standing_id))
+        ORDER BY d.due_at, d.standing_id LIMIT 64";
+    DUE_AFTER = query "SELECT min(d.due_at) AS due_at FROM opus_due d WHERE d.due_at > :now";
+    FIRST_DUE = query "SELECT min(d.due_at) AS due_at FROM opus_due d";
+    // What is due later than a time.
+    AHEAD = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d
+        WHERE d.due_at > :now AND d.standing_id > :standing_id ORDER BY d.standing_id LIMIT 64";
+    DUE_OF = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d WHERE d.standing_id = :standing_id";
+    ADD_DUE = insert opus_due (standing_id, athanor_id, kind, due_at);
+    DROP_DUE = delete opus_due where "standing_id = :standing_id";
+    SLUG = query "SELECT s.standing_id FROM opus_slugs s WHERE s.slug = :slug";
+    ADD_SLUG = insert opus_slugs (slug, athanor_id, standing_id);
+    DROP_SLUG = delete opus_slugs where "standing_id = :standing_id";
+    // The runs an athanor has open, by the home's own list alone.
+    OPEN_OF = query "SELECT l.run_id FROM opus_live l
+        WHERE l.athanor_id = :athanor_id AND l.ended IS NULL ORDER BY l.run_id";
+
+    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, d.due_at
+        FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
+        WHERE s.standing_id = :standing_id";
+    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, d.due_at
+        FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
+        WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
+    SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
+    ADD_SCHEDULE = insert opus_schedules (standing_id, title, due, starts, entry, call_key);
+    SET_SCHEDULE = update opus_schedules set "title = :title, due = :due, starts = :starts, entry = :entry"
+        where "standing_id = :standing_id";
+    DROP_SCHEDULE = delete opus_schedules where "standing_id = :standing_id";
+
+    WEBHOOK = query "SELECT w.standing_id, w.slug, w.title, w.sent, w.starts, s.standing_id AS taken
+        FROM own_opus_webhooks w LEFT JOIN opus_slugs s ON s.standing_id = w.standing_id
+        WHERE w.standing_id = :standing_id";
+    WEBHOOKS = query "SELECT w.standing_id, w.slug, w.title, w.sent, w.starts, s.standing_id AS taken
+        FROM own_opus_webhooks w LEFT JOIN opus_slugs s ON s.standing_id = w.standing_id
+        WHERE w.standing_id > :after ORDER BY w.standing_id LIMIT :most";
+    WEBHOOK_CALLED = query "SELECT w.standing_id FROM own_opus_webhooks w WHERE w.call_key = :call_key";
+    ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
+    DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
+
+    FEED = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+        FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
+        WHERE f.standing_id = :standing_id";
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+        FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
+        WHERE f.standing_id > :after ORDER BY f.standing_id LIMIT :most";
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, d.due_at
+        FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
+        WHERE f.name = :name";
+    // The last result of each, or of the one named, in the order they came.
+    RESULTS = query "SELECT f.standing_id, f.binding, f.result, f.revision, f.result_at
+        FROM own_opus_feeds f WHERE f.revision > :after AND (:name IS NULL OR f.name = :name)
+        ORDER BY f.revision LIMIT :most";
+    ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at);
+    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, result = NULL, revision = NULL, result_at = NULL"
+        where "standing_id = :standing_id";
+    KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
+        where "standing_id = :standing_id";
+    DROP_FEED = delete opus_feeds where "standing_id = :standing_id";
+    LAST_RESULT = query "SELECT coalesce(max(r.revision), 0) AS n FROM own_opus_feed_results r";
+    ADD_RESULT = insert opus_feed_results (revision);
+    FORGET_RESULTS = delete opus_feed_results where "revision < :revision";
+
+    // What starts an entry, whichever version of it.
+    STARTS_ENTRY = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.entry = :entry
+        UNION ALL SELECT w.standing_id FROM own_opus_webhooks w WHERE w.entry = :entry
+        UNION ALL SELECT f.standing_id FROM own_opus_feeds f WHERE f.entry = :entry
+        ORDER BY 1";
+
+    // Whether a time was fired, or passed over by one that was.
+    FIRED = query "SELECT count(*) AS n FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id AND f.due_at <= :due_at AND f.fired_at >= :due_at";
+    FIRED_AS = query "SELECT count(*) AS n FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id AND f.run_id = :run_id";
+    LAST_FIRE = query "SELECT f.fired_at AS at, f.run_id FROM own_opus_fires f
+        WHERE f.standing_id = :standing_id ORDER BY f.fired_at DESC, f.due_at DESC LIMIT 1";
+    ADD_FIRE = insert opus_fires (standing_id, due_at, fired_at, run_id);
+    FORGET_FIRES = delete opus_fires where "standing_id = :standing_id AND fired_at < :before";
+
+    DELIVERED = query "SELECT count(*) AS n FROM own_opus_deliveries d
+        WHERE d.standing_id = :standing_id AND d.delivery_id = :delivery_id";
+    LAST_DELIVERY = query "SELECT d.received_at AS at, d.run_id FROM own_opus_deliveries d
+        WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
+    ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
+    FORGET_DELIVERIES = delete opus_deliveries where "standing_id = :standing_id AND received_at < :before";
 
     // --- What the home's own lists have of a scope that is erased ---
 

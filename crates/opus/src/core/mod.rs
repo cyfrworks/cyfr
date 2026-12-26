@@ -5,8 +5,11 @@
 //! clock, no connection and nothing to wait for.
 
 pub(crate) mod budget;
+pub(crate) mod feed;
+pub(crate) mod fire;
 mod line;
 pub(crate) mod run;
+pub(crate) mod shape;
 mod url;
 
 pub(crate) use line::{Asked, Line, Standing, standing};
