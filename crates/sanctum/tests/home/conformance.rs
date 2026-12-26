@@ -25,15 +25,16 @@ use sanctum::Greeted;
 use sanctum::authority::{self, StandingKind};
 use sanctum::cards::Withdrawal;
 use sanctum::ops::{
-    AthanorErase, AthanorGet, AthanorHandlers, ChannelRevoke, ChannelUpdate, DecisionHandlers,
-    DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorHandlers, DoorList, DoorPromote,
-    InvitationCreate, InvitationHandlers, InvitationRevoke, KeyCreate, KeyHandlers, KeyList,
-    KeyRevoke, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting,
-    SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock, SettingsGet,
-    SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareHandlers, ShareList,
-    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadPair,
-    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultRevoke, VaultUpdate,
+    AthanorErase, AthanorGet, AthanorHandlers, ChannelList, ChannelRevoke, ChannelUpdate,
+    DecisionHandlers, DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorHandlers, DoorList,
+    DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke, KeyCreate, KeyHandlers,
+    KeyList, KeyRevoke, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle,
+    PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock,
+    SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareHandlers,
+    ShareList, ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers,
+    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
+    SystemBroaden, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultRevoke,
+    VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -364,6 +365,7 @@ fn answered() -> Vec<Bound> {
     bound! {
         AthanorErase: AthanorHandlers::erase / erase_repeat;
         AthanorGet: AthanorHandlers::get;
+        ChannelList: ChannelHandlers::list;
         ChannelPair: ChannelHandlers::pair;
         ChannelRevoke: ChannelHandlers::revoke;
         ChannelUpdate: ChannelHandlers::update;
@@ -461,9 +463,9 @@ fn args(name: &str, of: &Things) -> Value {
     let entry = |id: EntryId, name: String| a_key(&name, "api_key", &id.to_string(), 1);
     match name {
         "athanor.erase" => json!({ "account": of.gone }),
-        "athanor.get" | "key.list" | "pairing.waiting" | "session.end" | "session.list"
-        | "session.unlock" | "settings.get" | "share.list" | "system.answers" | "vault.intake"
-        | "vault.list" => json!({}),
+        "athanor.get" | "channel.list" | "key.list" | "pairing.waiting" | "session.end"
+        | "session.list" | "session.unlock" | "settings.get" | "share.list" | "system.answers"
+        | "vault.intake" | "vault.list" => json!({}),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
         "channel.update" => json!({ "channel": of.channel, "allow_once": true }),
@@ -1782,8 +1784,15 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
     let mut done = BTreeMap::new();
     for (decl, caller, args, card, other) in all {
         let name = decl.name.as_str();
-        // A denial is one of what a card's own answer decides.
-        let takes = decl.effect == Effect::Read || decl.reduces_authority != Reduces::No;
+        // A denial is one of what a card's own answer decides. Of those
+        // whose arguments decide, `args` has a device refused, which takes
+        // away, a chat let allow once and a credential renamed, which give.
+        let takes = match decl.reduces_authority {
+            _ if decl.effect == Effect::Read => true,
+            Reduces::Yes | Reduces::ByCard => true,
+            Reduces::ByArguments => name == "pairing.settle",
+            Reduces::No => false,
+        };
         if card.is_some() {
             let asks = home.asks(&me, name, raw(other)).await;
             let refused = asks.unwrap_err();
@@ -2220,6 +2229,7 @@ async fn what_is_anothers_is_refused_as_what_is_not_there() {
         for name in [
             "vault.list",
             "key.list",
+            "channel.list",
             "share.list",
             "system.answers",
             "session.list",

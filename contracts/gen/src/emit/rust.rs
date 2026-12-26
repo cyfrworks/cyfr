@@ -411,6 +411,7 @@ impl Writer<'_> {
         let reduces = match op.reduces_authority.as_str() {
             "false" => "No",
             "true" => "Yes",
+            "by_arguments" => "ByArguments",
             _ => "ByCard",
         };
         self.items.push(format!(

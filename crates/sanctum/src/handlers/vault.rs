@@ -160,6 +160,22 @@ fn own(rows: &Rows<'_, '_>, athanor: AthanorId, entry: EntryId) -> Result<EntryR
     rows.entry(entry)?.filter(there).ok_or(NO_ENTRY)
 }
 
+/// Whether `to` is narrower than where `entry` may be sent now, a credential
+/// `athanor` has. Anyone else's is narrowed no more than one that never was
+/// or has ended.
+pub(crate) fn narrows(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    to: &Destination,
+) -> Result<bool, Refusal> {
+    match own(rows, athanor, entry) {
+        Ok(row) => Ok(to.is_within(&row.destination) && !row.destination.is_within(to)),
+        Err(why) if why == NO_ENTRY => Ok(false),
+        Err(why) => Err(why),
+    }
+}
+
 /// The secret of `call`'s entry sealed again for `to` alone, as its next
 /// revision, or none where that is what it is bound to already. Anywhere it
 /// may not be sent now is refused: that is entering it again.
@@ -267,7 +283,7 @@ impl VaultHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<VaultUpdateAnswer, Refusal>> {
         Box::pin(async move {
             let (core, call) = (self.core.clone(), Arc::new(call));
-            let args = call.args();
+            let (args, lane) = (call.args(), call.lane());
             // An account is not renewed while its secret is sealed again.
             let turn = core.renewals.of(args.entry);
             let _turn = match &args.destination {
@@ -278,7 +294,7 @@ impl VaultHandlers for Sanctum {
                 Some(to) => narrowed(&core, &call, to.clone()).await?,
                 None => None,
             };
-            let updated = core.store.write(Lane::Normal, {
+            let updated = core.store.write(lane, {
                 let (core, call) = (core.clone(), call.clone());
                 move |tx| {
                     let athanor = call.enter(tx)?.athanor();

@@ -198,7 +198,7 @@ pub mod pairing {
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
-            reduces_authority: ::prima::op::Reduces::No,
+            reduces_authority: ::prima::op::Reduces::ByArguments,
             recorded: true,
             cli: false,
             mcp: false,

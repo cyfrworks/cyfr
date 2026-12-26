@@ -1575,7 +1575,7 @@ fn is_shown(text: &str, most: usize) -> bool {
 }
 
 /// `text` on one line, without what nobody would see in it.
-fn inert(text: &str) -> String {
+pub(crate) fn inert(text: &str) -> String {
     let shown = |c: char| match c {
         c if BREAKS.contains(&c) => Some(' '),
         c if is_unseen(c) => None,
@@ -1585,7 +1585,7 @@ fn inert(text: &str) -> String {
 }
 
 /// `text` as far as `most` characters go, and a sign where it goes on.
-fn shortened(text: &str, most: usize) -> String {
+pub(crate) fn shortened(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_owned();
     }

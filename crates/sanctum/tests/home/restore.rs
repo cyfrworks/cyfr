@@ -730,6 +730,58 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
     }
 }
 
+/// A chat that a restore suspended is listed for its person by its id, so
+/// that they give it back or end it, and for nobody else.
+#[tokio::test]
+async fn a_chat_that_a_restore_suspended_is_listed_for_its_person_alone() {
+    let (folder, _) = filled().await;
+    declare(&folder.0, declared());
+    restores(&folder.0, declared()).await.unwrap();
+    let home = home_with(Some(folder), Directory::holding(&[&alice(), &bob()]), &[]);
+    let me = home.alice().await;
+    let (other, _) = home.signs_in(&bob()).await.unwrap();
+
+    let listed = answer(home.chats(&me).await)["channels"]["channels"].clone();
+    let listed = listed.as_array().unwrap();
+    let said = |chat: &Value| {
+        let mut members: Vec<_> = chat.as_object().unwrap().keys().cloned().collect();
+        members.sort();
+        (
+            chat["chat"].as_str().map(str::to_owned),
+            [&chat["state"], &chat["reason"], &chat["platform"]].map(|it| it.clone()),
+            members.join(" "),
+        )
+    };
+    let suspended = [json!("suspended"), json!("restore"), json!("telegram")];
+    let named = "allow_once bot channel chat made_at platform reason state";
+    let unnamed = "allow_once bot channel made_at platform reason state";
+    assert_eq!(
+        listed.iter().map(said).collect::<Vec<_>>(),
+        [
+            (
+                Some("chat-7".to_owned()),
+                suspended.clone(),
+                named.to_owned()
+            ),
+            (None, suspended, unnamed.to_owned()),
+        ]
+    );
+    assert_eq!(
+        answer(home.chats(&other).await)["channels"]["channels"],
+        json!([])
+    );
+
+    // Each is listed by the id its row has, in the order they were made.
+    let (folder, _) = home.file.as_ref().unwrap();
+    let mut kept: Vec<_> = rows(&folder.0, "sanctum_channels")
+        .into_iter()
+        .map(|row| json!(row["standing_id"]))
+        .collect();
+    kept.sort_by_key(Value::to_string);
+    let ids: Vec<_> = listed.iter().map(|chat| chat["channel"].clone()).collect();
+    assert_eq!(ids, kept);
+}
+
 /// Whoever has nothing to look over is asked nothing. An administrator has
 /// whoever else is let in.
 #[tokio::test]

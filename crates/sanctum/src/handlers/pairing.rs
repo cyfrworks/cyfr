@@ -98,12 +98,7 @@ impl PairingHandlers for Sanctum {
         call: Admitted<PairingSettle>,
     ) -> BoxFuture<'_, Result<PairingSettleAnswer, Refusal>> {
         let core = self.core.clone();
-        // A refusal only takes away, and a depleted home takes it.
-        let lane = match call.args().verdict {
-            Verdict::Admit => Lane::Normal,
-            Verdict::Refuse => Lane::Control,
-        };
-        Box::pin(self.core.store.write(lane, move |tx| {
+        Box::pin(self.core.store.write(call.lane(), move |tx| {
             drop(call.enter(tx)?);
             let (device, verdict) = (call.args().device.clone(), call.args().verdict);
             let waiting = DeviceState::Waiting;

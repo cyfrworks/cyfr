@@ -527,7 +527,7 @@ impl Judge for Live {
             // a home whose storage is depleted still takes.
             let lane = match decl.reduces_authority {
                 Reduces::Yes => Lane::Control,
-                Reduces::No | Reduces::ByCard => Lane::Normal,
+                Reduces::No | Reduces::ByCard | Reduces::ByArguments => Lane::Normal,
             };
             let decided = core.store.write(lane, move |tx| {
                 Ok::<_, Refusal>(deck::fresh(&held, tx, &change, Arguments(&members)))

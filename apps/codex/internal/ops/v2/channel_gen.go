@@ -7,10 +7,17 @@
 
 package ops
 
+// ChannelList: The chats that reach your Aqua.
+const ChannelList = "channel.list"
+
 // ChannelRevoke: End a chat for good.
 const ChannelRevoke = "channel.revoke"
 
 func init() {
+	add(
+		ChannelList, "Chats", "The chats that reach your Aqua.", "safe", "",
+		argument("after", "text", false, "after"),
+	)
 	add(
 		ChannelRevoke, "End this chat", "End a chat for good.", "safe", "channel",
 		argument("channel", "text", true, "Chat"),

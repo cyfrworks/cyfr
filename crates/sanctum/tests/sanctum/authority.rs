@@ -807,15 +807,19 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 47] = [
+    let roster: [(&str, &str); 48] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
         ),
         ("athanor.get", "any athanor read external"),
+        ("channel.list", "any athanor read external"),
         ("channel.pair", "person athanor write external kernel fresh"),
         ("channel.revoke", "any athanor destructive external reduces"),
-        ("channel.update", "person athanor write external kernel"),
+        (
+            "channel.update",
+            "person athanor write external kernel by_arguments",
+        ),
         ("decision.list", "any athanor read external"),
         ("door.allow", "person home write external"),
         ("door.demote", "person home write external reduces"),
@@ -835,7 +839,10 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             "pairing.remove",
             "person athanor write external fresh reduces",
         ),
-        ("pairing.settle", "person athanor write external kernel"),
+        (
+            "pairing.settle",
+            "person athanor write external kernel by_arguments",
+        ),
         ("pairing.waiting", "person athanor read external"),
         (
             "session.end",
@@ -884,7 +891,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("vault.list", "any athanor read external"),
         ("vault.put", "person athanor write external kernel fresh"),
         ("vault.revoke", "any athanor destructive external reduces"),
-        ("vault.update", "person athanor write external"),
+        ("vault.update", "person athanor write external by_arguments"),
     ];
     let declared = own_operations();
     let declared: Vec<(&str, String)> = declared
@@ -903,6 +910,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
                 Reduces::No => None,
                 Reduces::Yes => Some("reduces".to_owned()),
                 Reduces::ByCard => Some("by_card".to_owned()),
+                Reduces::ByArguments => Some("by_arguments".to_owned()),
             });
             (decl.name.as_str(), said.join(" "))
         })

@@ -90,6 +90,11 @@ const ATHANOR_PREFIX: &str = "ath_";
 /// can say it again.
 const SAID_ONCE: [&str; 3] = ["channel.pair", "invitation.create", "key.create"];
 
+/// The operations whose arguments say whether a call only takes authority
+/// away: pausing a chat or having it go on, narrowing a credential or
+/// renaming it, refusing a device or letting it in.
+const BY_ARGUMENTS: [&str; 3] = ["channel.update", "pairing.settle", "vault.update"];
+
 /// Names of types that the generated Rust or TypeScript has of its own.
 const TAKEN_TYPES: [&str; 14] = [
     "Array",
@@ -118,7 +123,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 33] = [
+const OF_OPERATIONS: [Rule<Operation>; 34] = [
     (
         "cli needs mcp: the command line speaks nothing else",
         |_, op| op.cli && !op.mcp,
@@ -174,6 +179,11 @@ const OF_OPERATIONS: [Rule<Operation>; 33] = [
     (
         "reduces_authority: by_card is system.settle's alone",
         |_, op| op.reduces_authority == "by_card" && op.name != "system.settle",
+    ),
+    (
+        "reduces_authority: by_arguments is for an operation that is listed as one whose \
+         arguments say which way it goes",
+        |_, op| op.reduces_authority == "by_arguments" && !BY_ARGUMENTS.contains(&&*op.name),
     ),
     // Whether an answer takes authority away is its card's and its verdict's
     // to say, and never the same for every one.
