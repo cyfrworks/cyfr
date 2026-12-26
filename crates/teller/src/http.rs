@@ -400,7 +400,7 @@ pub(crate) type Wire = Box<dyn Duplex>;
 /// What the kernel holds of a request that its upstream has not taken. Left to
 /// itself it is megabytes for each, which are the teller's own memory. No more
 /// than about this goes out in the time an upstream takes to say it has it.
-const UNSENT_BYTES: u32 = 16 * 1024;
+const UNSENT_BYTES: u32 = 64 * 1024;
 
 /// A connection to `address`, which says at once what it is given.
 async fn dial(address: SocketAddr) -> io::Result<TcpStream> {

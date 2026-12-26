@@ -25,8 +25,8 @@ const SESSIONS: usize = 200;
 /// The most each crowd may have by itself, and the most all of them may, of the
 /// 128 MiB the teller is ended past (`deploy/v2/docker-compose.yml`).
 const MOST_OF_SESSIONS: u64 = 48 * MIB;
-const MOST_OF_ASKS: u64 = 64 * MIB;
-const MOST: u64 = 96 * MIB;
+const MOST_OF_ASKS: u64 = 80 * MIB;
+const MOST: u64 = 112 * MIB;
 const MIB: u64 = 1024 * 1024;
 
 /// One crowd is measured at a time.
