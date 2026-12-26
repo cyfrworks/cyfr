@@ -100,6 +100,8 @@ type life struct {
 	visits int
 	rests  bool
 	since  time.Time
+	// teller is how a teller of it ended last that failed, or nil.
+	teller error
 
 	// These are set before over is closed: how it ended, and what to say to
 	// whom it did not open for.
@@ -549,7 +551,7 @@ func (h *Home) later() {
 // keep keeps a teller beside the home until stop is closed, and answers once
 // it is gone. One that ends for being idle is started again cold, with no key
 // in its memory. lost is told of one that is not to be had any more.
-func (h *Home) keep(teller Program, stop <-chan struct{}, lost chan<- loss) {
+func (h *Home) keep(now *life, teller Program, stop <-chan struct{}, lost chan<- loss) {
 	log := h.node.Log.With("home", h.row.ID)
 	for {
 		began := time.Now()
@@ -567,8 +569,13 @@ func (h *Home) keep(teller Program, stop <-chan struct{}, lost chan<- loss) {
 		}
 		exit := teller.Exit()
 		if exit.Then() == control.Report {
-			lost <- loss{fmt.Errorf("its teller ended %s%s", exit, quoted(teller.Said())), control.Report}
+			lost <- loss{endedAs(teller), control.Report}
 			return
+		}
+		if exit != (control.Exit{}) {
+			h.mu.Lock()
+			now.teller = endedAs(teller)
+			h.mu.Unlock()
 		}
 		if exit != (control.Exit{}) || time.Since(began) < tellerAgainAfter {
 			log.Warn("a teller is started again", "ended", exit.String())
@@ -591,6 +598,11 @@ func (h *Home) keep(teller Program, stop <-chan struct{}, lost chan<- loss) {
 type loss struct {
 	why  error
 	then control.Then
+}
+
+// endedAs is how a teller has ended, by its own words.
+func endedAs(teller Program) error {
+	return fmt.Errorf("its teller ended %s%s", teller.Exit(), quoted(teller.Said()))
 }
 
 // quoted is what a program said last, after what is said of it.
@@ -622,7 +634,7 @@ func (h *Home) run(now *life) (end ending) {
 	}
 	var beside sync.WaitGroup
 	stop, lost := make(chan struct{}), make(chan loss, 1)
-	beside.Go(func() { h.keep(teller, stop, lost) })
+	beside.Go(func() { h.keep(now, teller, stop, lost) })
 	// It is there for as long as anything of the home is.
 	defer beside.Wait()
 	defer close(stop)
@@ -727,7 +739,7 @@ func (h *Home) run(now *life) (end ending) {
 		end.stood = time.Since(opened)
 	}
 	h.mu.Lock()
-	told := now.told
+	told, failed := now.told, now.teller
 	h.mu.Unlock()
 	exit := process.Exit()
 	if told && opened.IsZero() && exit.Signal == syscall.SIGTERM {
@@ -741,7 +753,7 @@ func (h *Home) run(now *life) (end ending) {
 			end.then = control.BackOff
 		}
 		if unkept != "" {
-			end.then = unkept
+			end.why, end.then = fmt.Errorf("%w; the home ended %s", broken, exit), unkept
 		}
 	case !told && opened.IsZero() && end.then == control.Wait:
 		// Whoever waited for it asks again, and would have it started each
@@ -753,6 +765,9 @@ func (h *Home) run(now *life) (end ending) {
 	if end.why != nil && opened.IsZero() {
 		// One that was open may say something of who was in it.
 		end.why = fmt.Errorf("%w%s", end.why, quoted(process.Said()))
+		if failed != nil {
+			end.why = fmt.Errorf("%w; %w", end.why, failed)
+		}
 	}
 	end.said.Reported = end.then == control.Report
 	return end

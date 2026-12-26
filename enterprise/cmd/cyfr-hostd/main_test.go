@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +39,21 @@ func TestMain(m *testing.M) {
 		os.Exit(run(os.Args[2:], os.Geteuid() != 0))
 	}
 	os.Exit(m.Run())
+}
+
+// hostd is a cyfr-hostd to be started as a process of its own, with what
+// follows its name.
+func hostd(t *testing.T, args ...string) *exec.Cmd {
+	t.Helper()
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(own, append([]string{"hostd"}, args...)...)
+	// One that is built to find races waits a second as it ends, for each
+	// command, where a moment is enough to say what it found.
+	cmd.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=20")
+	return cmd
 }
 
 func TestWhatItIsStartedWith(t *testing.T) {
@@ -119,12 +135,8 @@ func TestARootThatIsNotThisUsersAloneIsRefused(t *testing.T) {
 // Numbers that are no user's are refused before there is anything of theirs.
 func TestUsersThatWouldBeOthersLeaveNothingBehind(t *testing.T) {
 	root := filepath.Join(hosttest.Root(t, ""), "root")
-	own, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, first := range []string{"4294967296", "4294987296"} {
-		said, err := exec.Command(own, "hostd", "serve", "--root", root, "--directory", "https://accounts.example",
+		said, err := hostd(t, "serve", "--root", root, "--directory", "https://accounts.example",
 			"--listen", "127.0.0.1:0", "--first-user", first, "--last-user", "5000000000").CombinedOutput()
 		var ended *exec.ExitError
 		if !errors.As(err, &ended) || ended.ExitCode() != operator.Misused || !strings.Contains(string(said), "the homes' users") {
@@ -148,12 +160,8 @@ type daemon struct {
 // starts starts one, and answers once it serves, or with how it ended.
 func starts(t *testing.T, root string, more ...string) (*daemon, error) {
 	t.Helper()
-	own, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	program := filepath.Join(root, "fakehome")
-	cmd := exec.Command(own, append([]string{"hostd", "serve", "--root", root, "--cyfrd", program, "--cyfr-teller", program,
+	cmd := hostd(t, append([]string{"serve", "--root", root, "--cyfrd", program, "--cyfr-teller", program,
 		"--directory", "https://accounts.example", "--listen", "127.0.0.1:0"}, more...)...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -229,11 +237,7 @@ func rows(t *testing.T, root string) map[string]store.Home {
 // own, and is what that prints.
 func types(t *testing.T, root string, args ...string) (out, said string, exit int) {
 	t.Helper()
-	own, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(own, append(append([]string{"hostd"}, args...), "--root", root)...)
+	cmd := hostd(t, append(slices.Clone(args), "--root", root)...)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil && !errors.As(err, new(*exec.ExitError)) {

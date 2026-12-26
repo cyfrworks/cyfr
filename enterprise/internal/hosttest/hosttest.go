@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -277,6 +279,28 @@ func (n *Node) Eventually(what string, is func() bool) {
 func (n *Node) Closed(home Home) {
 	n.Helper()
 	n.Eventually(home.Host+" is closed", func() bool { return n.Rows()[home.ID].State == store.Closed })
+}
+
+// Running is the process of the home's that is in the group of the program,
+// or 0. It is found where homes have groups.
+func Running(id, program string) (pid int) {
+	all, _ := filepath.Glob("/proc/[0-9]*/cgroup")
+	for _, path := range all {
+		if text, err := os.ReadFile(path); err == nil && strings.HasSuffix(strings.TrimSpace(string(text)), "/homes/"+id+"/"+program) {
+			pid, _ = strconv.Atoi(filepath.Base(filepath.Dir(path)))
+		}
+	}
+	return pid
+}
+
+// Real has the homes be of the real programs, in the folder that
+// CYFR_PROGRAMS names, and is whether it names one.
+func Real(h *homes.Host) bool {
+	folder := os.Getenv("CYFR_PROGRAMS")
+	if folder != "" {
+		h.Cyfrd, h.CyfrTeller = filepath.Join(folder, "cyfrd"), filepath.Join(folder, "cyfr-teller")
+	}
+	return folder != ""
 }
 
 // Gone is whether there is no process of that number.

@@ -133,6 +133,9 @@ func TestAProcessInAGroupIsToldToEnd(t *testing.T) {
 		t.Error(err)
 	}
 	_ = beside.Wait()
+	if err := other.Wait(within(t, 5*time.Second)); err != nil {
+		t.Error(err)
+	}
 	if err := other.Remove(); err != nil {
 		t.Error(err)
 	}

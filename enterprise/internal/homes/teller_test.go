@@ -161,6 +161,43 @@ func TestAHomeWhoseTellerDoesNotStartBacksOff(t *testing.T) {
 	}, lives)
 }
 
+// A home that does not open for want of a teller cannot say why, and its
+// teller can.
+func TestATellerThatFailsIsQuotedWhereItsHomeDoesNotOpen(t *testing.T) {
+	fails := func(p *fake) {
+		p.said = "policy.json is not its own to read"
+		p.ends(1)
+	}
+	on(t, func(b bench) {
+		b.machine.tells = []func(*fake){fails}
+		if after := b.refused(); after != time.Second {
+			b.Errorf("told to come back after %s", after)
+		}
+		if err := b.node.Open(b.Context(), "one"); err == nil || !strings.Contains(err.Error(), "ended with 75") || !strings.Contains(err.Error(), "policy.json") {
+			b.Errorf("its operator is told %v", err)
+		}
+	}, func(p *fake) {
+		time.Sleep(5 * time.Second)
+		p.ends(75)
+	})
+	// Beside one that was open it is a fault of its own, and not the home's.
+	on(t, func(b bench) {
+		b.machine.tells = []func(*fake){func(p *fake) {
+			time.Sleep(time.Hour)
+			fails(p)
+		}, serves}
+		visit := b.enter()
+		time.Sleep(2 * time.Hour)
+		visit.Leave()
+		if err := b.node.Close(b.Context(), "one"); err != nil {
+			b.Error(err)
+		}
+		if log := b.log.String(); strings.Contains(log, "policy.json") || !strings.Contains(log, "a teller is started again") {
+			b.Errorf("the log says\n%s", log)
+		}
+	}, lives)
+}
+
 // The last a program wrote of itself may be of who was in it, once anybody
 // could be.
 func TestOnlyAHomeThatNeverOpenedIsQuoted(t *testing.T) {
