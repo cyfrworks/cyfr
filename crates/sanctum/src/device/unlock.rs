@@ -75,11 +75,6 @@ pub fn challenged(challenge: &Challenge) -> Value {
     object([("challenge", challenge.to_json())])
 }
 
-/// What a lock is answered, whether or not the session was still there.
-pub fn locked() -> Value {
-    object([("locked", Value::Bool(true))])
-}
-
 /// Why a ticket begins no session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unredeemed {

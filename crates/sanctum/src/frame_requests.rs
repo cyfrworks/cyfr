@@ -567,6 +567,7 @@ fn owed(core: &Core, tx: &arca::ReadTx<'_>, card: CardId) -> Result<Option<Call>
                     id: session.id,
                     going,
                 }),
+                device: None,
                 frame: None,
             }
         }
@@ -575,6 +576,7 @@ fn owed(core: &Core, tx: &arca::ReadTx<'_>, card: CardId) -> Result<Option<Call>
             person: whose(&rows, row.athanor)?,
             ingress: session.ingress,
             session: None,
+            device: None,
             frame: None,
         },
     };

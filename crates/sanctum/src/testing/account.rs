@@ -24,7 +24,7 @@ use crate::DirectoryTransport;
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
 
-fn seed(key: &str) -> [u8; 32] {
+pub(super) fn seed(key: &str) -> [u8; 32] {
     let keys = vectors("directory_wire").section("keys");
     let seed = b64::decode_url(text(&keys[key]["seed"])).unwrap();
     seed.try_into().unwrap()
@@ -37,7 +37,7 @@ pub struct Account {
     pub log: Vec<String>,
     passkey: p256::ecdsa::SigningKey,
     credential_id: Vec<u8>,
-    device: ed25519_dalek::SigningKey,
+    pub(super) device: ed25519_dalek::SigningKey,
 }
 
 fn passkey() -> (p256::ecdsa::SigningKey, Vec<u8>, [u8; 65]) {
@@ -52,7 +52,7 @@ fn entry(name: &str) -> String {
     text(&vectors("directory_wire").section("entries")[name]).to_owned()
 }
 
-fn hash_of(entry: &str) -> Digest {
+pub(super) fn hash_of(entry: &str) -> Digest {
     Entry::read(&json::read(entry.as_bytes()).unwrap())
         .unwrap()
         .hash()

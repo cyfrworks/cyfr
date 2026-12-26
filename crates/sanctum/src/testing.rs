@@ -60,6 +60,7 @@ use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription,
 mod account;
 mod cards;
 mod consumers;
+mod devices;
 mod flow;
 mod frames;
 mod reactions;
@@ -80,6 +81,8 @@ pub use cards::{
     Shown, allows_once, answers_kept, denies, disclosed, ends_at, gives_more, key_of, lets,
     lets_in, makes, renews, revokes,
 };
+pub use devices::connected;
+
 pub use consumers::{HEARING, entry_changed, sealed, shown_to, work_ended};
 pub use frames::{FrameEnd, closes, frames_end, known, shares_tincture, sits};
 pub use shares::{lend, let_in, resident, seat, unseat};
@@ -157,6 +160,7 @@ pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
         person,
         ingress: Ingress::Loopback,
         session: Some(session),
+        device: None,
         frame: None,
     };
     (caller, canceller)

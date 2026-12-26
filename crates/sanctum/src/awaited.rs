@@ -27,25 +27,6 @@ pub(crate) fn unanswered<A: Send + 'static>() -> BoxFuture<'static, Result<A, Re
     Box::pin(async { Err(NOT_HERE) })
 }
 
-/// The handlers of a family none of whose operations is answered.
-macro_rules! awaited {
-    ($($handlers:ident { $($method:ident: $taken:ident<$op:ident>,)+ })+) => {$(
-        impl $crate::ops::$handlers for $crate::Sanctum {$(
-            fn $method(
-                &self,
-                _call: $taken<$crate::ops::$op>,
-            ) -> ::prima::task::BoxFuture<
-                '_,
-                Result<<$crate::ops::$op as ::prima::Operation>::Answer, ::prima::Refusal>,
-            > {
-                $crate::awaited::unanswered()
-            }
-        )+}
-    )+};
-}
-
-pub(crate) use awaited;
-
 #[cfg(test)]
 mod tests {
     use prima::Catalog;
@@ -82,6 +63,14 @@ mod tests {
                 "key.create",
                 "key.list",
                 "key.revoke",
+                "pairing.readmit",
+                "pairing.remove",
+                "pairing.settle",
+                "pairing.waiting",
+                "session.end",
+                "session.list",
+                "session.lock",
+                "session.unlock",
                 "settings.get",
                 "settings.update",
                 "share.audience",

@@ -71,6 +71,81 @@ operations:
       sentence: It is signed out here, and can confirm nothing for you until you let it back in.
       labels: { device: Device }
 
+  # A person answers a device of theirs that asked to be let in: it signed
+  # with a key their account's log lists, and waits for them. One that is
+  # refused is removed, and asks no more until it is let back in.
+  pairing.settle:
+    summary: Let a device that waits in, or refuse it.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: device, kind: device }
+    args:
+      type: object
+      additionalProperties: false
+      required: [device, verdict]
+      properties:
+        device: { $ref: "#/$defs/DeviceKey" }
+        verdict: { type: string, enum: [admit, refuse] }
+    answers:
+      admitted:
+        type: object
+        additionalProperties: false
+        required: [device]
+        properties:
+          device: { $ref: "#/$defs/DeviceKey" }
+      refused:
+        type: object
+        additionalProperties: false
+        required: [device]
+        properties:
+          device: { $ref: "#/$defs/DeviceKey" }
+    words:
+      title: Answer a device that waits
+      labels: { device: Device, verdict: Answer }
+
+  pairing.waiting:
+    summary: Your devices that ask to be let in here.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    cli: false
+    mcp: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      waiting:
+        type: object
+        additionalProperties: false
+        required: [devices]
+        properties:
+          devices: { type: array, maxItems: 256, items: { $ref: "#/$defs/Waiting" } }
+    words:
+      title: Devices that wait
+
 $defs:
   # The id of the device's key, as the account's log names it.
-  DeviceKey: { type: string, minLength: 1, maxLength: 64 }
+  DeviceKey: { type: string, minLength: 1, maxLength: 71 }
+  Waiting:
+    type: object
+    additionalProperties: false
+    required: [at, device, name]
+    properties:
+      # When it asked.
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      device: { $ref: "#/$defs/DeviceKey" }
+      # What the device calls itself.
+      name: { type: string, minLength: 1, maxLength: 64 }

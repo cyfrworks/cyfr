@@ -21,6 +21,7 @@ use crate::awaited::awaits;
 use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
+use crate::devices;
 use crate::frames::{self, names};
 use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
@@ -577,6 +578,11 @@ impl Judge for Live {
             if row.is_none_or(|row| row.ended) {
                 return Err(ENDED);
             }
+        }
+        if let Some(device) = &basis.device
+            && !devices::stands(rows, device.kid, found.person)?
+        {
+            return Err(ENDED);
         }
         let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
         if now.athanor == found.athanor && now.standing == found.standing {

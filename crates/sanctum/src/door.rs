@@ -172,6 +172,7 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     person.rev += 1;
     rows.set_person(&person)?;
     crate::people::end_sessions(core, tx, id)?;
+    crate::devices::end_where(core, tx, id, |_| true)?;
     if let Some(mut athanor) = rows.athanor_of(id)? {
         if athanor.state == AthanorState::Live {
             athanor.state = AthanorState::Archived;

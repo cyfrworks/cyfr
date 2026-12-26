@@ -1,17 +1,148 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Sessions: signing out, and what a device unlocks and locks.
+//! Sessions: where a person is signed in, signing out, and what a device
+//! unlocks and locks.
 
-use crate::Admitted;
-use crate::awaited::awaited;
+use arca::Lane;
+use prima::json::{self, Document, Value, object};
+use prima::task::BoxFuture;
+use prima::{Class, Reason, Refusal};
+
+use crate::device::unlock::{Unlock, challenged, read_lock};
+use crate::devices::{begins, locks, proves};
+use crate::gate::malformed;
+use crate::ops::session::{Device, DeviceState as State, Session};
+use crate::ops::{
+    SessionEnd, SessionEndAnswer, SessionHandlers, SessionList, SessionListAnswer, SessionLock,
+    SessionLockAnswer, SessionUnlock, SessionUnlockAnswer,
+};
+use crate::people::end_session;
+use crate::rows::{DeviceRow, DeviceState};
+use crate::{Admitted, Sanctum};
 
 /// Those of them this home does not answer.
-pub(super) const AWAITED: &[&str] = &["session.end", "session.lock"];
+pub(super) const AWAITED: &[&str] = &[];
 
-awaited! {
-    SessionHandlers {
-        end: Admitted<SessionEnd>,
-        lock: Admitted<SessionLock>,
+/// The most sessions, and the most devices, one listing says.
+pub(super) const MAX_LISTED: usize = 256;
+
+const NO_SESSION: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("no_session"),
+    "You are not signed in by a session here.",
+);
+const UNSAID: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("answer_unwritable"),
+    "Something went wrong.",
+);
+
+/// The arguments of a call as the device's own protocol reads them.
+fn args(proof: Option<&Document>) -> Value {
+    match proof {
+        Some(proof) => object([("proof", proof.value().clone())]),
+        None => object([]),
+    }
+}
+
+/// What the device's own protocol answers, as the catalog declares it.
+fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
+    serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
+}
+
+/// A device that is let in, or was removed. One that waits is asked about
+/// elsewhere.
+fn listed(row: DeviceRow) -> Option<Device> {
+    let state = match row.state {
+        DeviceState::Waiting => return None,
+        DeviceState::Admitted => State::Admitted,
+        DeviceState::Removed => State::Removed,
+    };
+    Some(Device {
+        at: row.at,
+        device: row.kid.to_string(),
+        name: row.name,
+        state,
+    })
+}
+
+impl SessionHandlers for Sanctum {
+    fn end(&self, call: Admitted<SessionEnd>) -> BoxFuture<'_, Result<SessionEndAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            drop(call.enter(tx)?);
+            let session = call.session().ok_or(NO_SESSION)?;
+            let row = core.rows(tx).session(session.id())?.ok_or(NO_SESSION)?;
+            end_session(&core, tx, row)?;
+            Ok(SessionEndAnswer::Ended {})
+        }))
+    }
+
+    fn list(
+        &self,
+        call: Admitted<SessionList>,
+    ) -> BoxFuture<'_, Result<SessionListAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            drop(call.enter(tx)?);
+            let (rows, now) = (core.rows(tx), tx.now().0);
+            let here = call.session().map(|session| session.id());
+            let mut sessions = rows.sessions_of(call.person())?;
+            sessions.retain(|row| now < row.expires_at);
+            // The one that asks is said however many there are after it.
+            sessions.sort_by_key(|row| {
+                let others = Some(row.id) != here;
+                (others, std::cmp::Reverse((row.opened_at, row.id)))
+            });
+            sessions.truncate(MAX_LISTED);
+            sessions.sort_by_key(|row| std::cmp::Reverse((row.opened_at, row.id)));
+            let sessions = sessions.into_iter().map(|row| Session {
+                address: row.address,
+                device: row.device.map(|kid| kid.to_string()),
+                expires_at: row.expires_at,
+                here: Some(row.id) == here,
+                opened_at: row.opened_at,
+                session: row.id,
+            });
+            let mut devices = rows.devices_of(call.person())?;
+            devices.sort_by_key(|row| std::cmp::Reverse(row.at));
+            let devices = devices.into_iter().filter_map(listed);
+            Ok(SessionListAnswer::Listed {
+                devices: devices.take(MAX_LISTED).collect(),
+                sessions: sessions.collect(),
+            })
+        }))
+    }
+
+    fn lock(
+        &self,
+        call: Admitted<SessionLock>,
+    ) -> BoxFuture<'_, Result<SessionLockAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let proof = read_lock(&args(Some(&call.args().proof))).map_err(|_| malformed())?;
+            locks(&core, tx, &call, athanor, &proof)?;
+            Ok(SessionLockAnswer::Locked {})
+        }))
+    }
+
+    fn unlock(
+        &self,
+        call: Admitted<SessionUnlock>,
+    ) -> BoxFuture<'_, Result<SessionUnlockAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+            let (athanor, now) = (call.enter(tx)?.athanor(), tx.now().0);
+            let asked = Unlock::read(&args(call.args().proof.as_ref()));
+            match asked.map_err(|_| malformed())? {
+                Unlock::Begin => said(&challenged(&begins(&core, &call, athanor, now)?)),
+                Unlock::Prove(proof) => {
+                    let ticket = proves(&core, &call, &proof, now)?;
+                    said(&object([("ticketed", ticket)]))
+                }
+            }
+        }))
     }
 }

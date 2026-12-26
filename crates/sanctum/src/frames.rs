@@ -166,6 +166,7 @@ pub(crate) fn own<'x>(
     let basis = Basis {
         found,
         session: Some(session),
+        device: None,
         execution: None,
     };
     if let FrameBinding::Shared(thread) = row.binding {
@@ -535,6 +536,7 @@ impl Frames {
             person,
             ingress,
             session: Some(session.clone()),
+            device: None,
             frame: Some(frame),
         }))
     }

@@ -671,6 +671,7 @@ pub(crate) fn fresh(
     }
     // Nobody is asked, or asked again, for what cannot be done.
     let broadening = broadening(&rows, now, found, decl, asked)?;
+    let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         let row = current(&rows, row, now).map_err(read)?;
@@ -685,6 +686,7 @@ pub(crate) fn fresh(
     let athanor = athanor.ok_or(NO_SESSION)?;
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
     also.extend(broadening);
+    also.extend(naming);
     let shown =
         preview(home.clone(), athanor.name, decl, asked, also).map_err(|why| unshowable(&why))?;
     if !shows(&confirmation_facts(&shown)) {
@@ -1084,6 +1086,7 @@ fn named(
             let basis = Basis {
                 found: *found,
                 session: None,
+                device: None,
                 execution: None,
             };
             let grant = core.enter(tx, &basis)?;
