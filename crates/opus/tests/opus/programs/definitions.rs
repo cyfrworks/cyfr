@@ -352,6 +352,73 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
     assert_eq!(answers_kept(&home.sanctum, home.me).await, 0);
 }
 
+/// What a person signed for is one program by its name, and each credential
+/// with the field of it that is shown beside it, as it is made and as it is
+/// changed. Nothing else is given by that signature.
+#[tokio::test]
+async fn a_signature_is_for_one_program_and_for_each_field_it_shows() {
+    let home = Home::live().await;
+    let key = EntryId::mint(1, [1; 10]);
+    let entry = VaultEntry {
+        entry: key,
+        revision: 1,
+        name: "Database".to_owned(),
+        destination: destination(),
+        disclosable: true,
+        live: true,
+    };
+    store(&home.sanctum, home.me, CredentialKind::Bundle, entry).await;
+    let of = |name: &str, field: Option<&str>| {
+        let mut credential = json!({ "entry": key });
+        if let Some(field) = field {
+            credential["field"] = field.into();
+        }
+        json!({
+            "program": name, "way": "terminal", "command": "psql",
+            "environment": [{ "name": "PGPASSWORD", "is": { "credential": credential } }],
+            "folder": { "scratch": {} },
+        })
+    };
+    let signs = async |raw: RawCall, seen: bool| {
+        let asked = if seen {
+            home.update(raw).await
+        } else {
+            home.create(raw).await
+        };
+        let card = asked.unwrap_err().card().unwrap();
+        signs(&home.sanctum, &home.who, card).await;
+        card
+    };
+    let with = |card, args: &Value| RawCall {
+        confirmation: Some(card),
+        ..raw(args)
+    };
+    // One of several fields is named, or none of them is shown.
+    let whole = of("reports", None);
+    let card = signs(raw(&whole), false).await;
+    let no = home.create(with(card, &whole)).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "confirmation_not_signed"));
+    let password = of("reports", Some("password"));
+    let card = signs(raw(&password), false).await;
+    // The same signature makes no other program, and shows no other field.
+    for other in [of("exports", Some("password")), of("reports", Some("user"))] {
+        let no = home.create(with(card, &other)).await.unwrap_err();
+        assert_ne!(no.class(), Class::Internal, "{no}");
+    }
+    assert!(home.lists().await.is_empty());
+    assert_eq!(answers_kept(&home.sanctum, home.me).await, 0);
+    let card = signs(raw(&password), false).await;
+    home.create(with(card, &password)).await.unwrap();
+    assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
+    // A change is signed for as the whole of what is given from then on.
+    let mut changed = of("reports", Some("user"));
+    changed.as_object_mut().unwrap().remove("way");
+    changed["seen"] = 1.into();
+    let card = signs(raw(&changed), true).await;
+    home.update(with(card, &changed)).await.unwrap();
+    assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
+}
+
 /// A credential that ended since is given to nobody, and whoever opens the
 /// program is told to confirm it again.
 #[tokio::test]
