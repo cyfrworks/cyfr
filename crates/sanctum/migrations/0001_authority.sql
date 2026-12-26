@@ -38,8 +38,14 @@ CREATE TABLE sanctum_shared_threads (
     state TEXT NOT NULL CHECK (state IN ('open', 'closed', 'purging')),
     audience_rev INTEGER NOT NULL,
     security_rev INTEGER NOT NULL,
-    closed_at INTEGER
+    closed_at INTEGER,
+    -- The key of the creator's call that made it. None for a pair, which is
+    -- found by the two it is of.
+    made_under TEXT
 ) STRICT;
+
+CREATE UNIQUE INDEX sanctum_shared_threads_by_creator
+    ON sanctum_shared_threads (creator, made_under);
 
 CREATE TABLE sanctum_seats (
     shared_thread_id TEXT NOT NULL REFERENCES sanctum_shared_threads (shared_thread_id),

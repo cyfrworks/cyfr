@@ -32,7 +32,8 @@ impl Reactions {
 
     /// Where a consumer of `record` may work, in the transaction it was
     /// handed the record in: the athanor the record is of, while it is live
-    /// and the home lets its person in.
+    /// and the home lets its person in, or the seat of everyone who sits in
+    /// the shared thread it is of.
     pub fn enter<'x>(
         &self,
         tx: &WriteTx<'x>,
@@ -40,8 +41,13 @@ impl Reactions {
     ) -> Result<Entered<'x>, Refusal> {
         let id = match record.scope() {
             Some(ScopeId::Athanor(id)) => id,
-            // Nobody sits anywhere in a home that has no shared thread.
-            Some(ScopeId::Shared(_)) => return Ok(Entered::Seats(Vec::new())),
+            Some(ScopeId::Shared(thread)) => {
+                let sitting = self.core.judge.sitting(&self.core.rows(tx), thread)?;
+                let seats = sitting.into_iter().map(|(person, standing)| {
+                    SeatCheck::mint(&self.core.cap, tx, thread, person, standing)
+                });
+                return Ok(Entered::Seats(seats.collect()));
+            }
             None => return Ok(Entered::Nothing),
         };
         let rows = self.core.rows(tx);

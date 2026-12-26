@@ -22,6 +22,13 @@ export interface SharedThreadPairArgs {
 }
 export type SharedThreadPairAnswer = { paired: { thread: SharedThreadId } };
 
+/** Who sits in a shared thread you sit in. */
+export interface SharedThreadPeopleArgs {
+  after?: PersonId;
+  thread: SharedThreadId;
+}
+export type SharedThreadPeopleAnswer = { people: { more: boolean; people: Array<PersonId> } };
+
 /** Take a seat away in a shared thread, or leave it. */
 export interface SharedThreadRemoveArgs {
   person: PersonId;
@@ -48,6 +55,7 @@ export interface Operations {
   "shared_thread.add": { args: SharedThreadAddArgs; answer: SharedThreadAddAnswer };
   "shared_thread.create": { args: SharedThreadCreateArgs; answer: SharedThreadCreateAnswer };
   "shared_thread.pair": { args: SharedThreadPairArgs; answer: SharedThreadPairAnswer };
+  "shared_thread.people": { args: SharedThreadPeopleArgs; answer: SharedThreadPeopleAnswer };
   "shared_thread.remove": { args: SharedThreadRemoveArgs; answer: SharedThreadRemoveAnswer };
   "shared_thread.update": { args: SharedThreadUpdateArgs; answer: SharedThreadUpdateAnswer };
 }
@@ -83,6 +91,15 @@ export const operations = {
         "person": "Person"
       },
       "title": "Talk with someone"
+    }
+  },
+  "shared_thread.people": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "thread": "Thread"
+      },
+      "title": "People here"
     }
   },
   "shared_thread.remove": {

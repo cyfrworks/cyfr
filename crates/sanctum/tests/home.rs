@@ -367,7 +367,8 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
             .with::<Invoke>()
             .with::<Probe>()
             .with::<Start>()
-            .with::<Remove>(),
+            .with::<Remove>()
+            .with_stream::<threads::Said>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         custody: teller.custody(),

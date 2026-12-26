@@ -79,6 +79,12 @@ mod tests {
                 "invitation.revoke",
                 "settings.get",
                 "settings.update",
+                "shared_thread.add",
+                "shared_thread.create",
+                "shared_thread.pair",
+                "shared_thread.people",
+                "shared_thread.remove",
+                "shared_thread.update",
                 "system.settle",
                 "vault.intake",
                 "vault.put"

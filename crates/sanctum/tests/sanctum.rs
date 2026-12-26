@@ -12,6 +12,8 @@
 mod authority;
 #[path = "sanctum/rights.rs"]
 mod rights;
+#[path = "sanctum/threads.rs"]
+mod threads;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

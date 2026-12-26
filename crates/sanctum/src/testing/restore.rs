@@ -226,6 +226,7 @@ fn seated(rows: &RowsMut<'_, '_>, first: PersonId, other: &PersonRow) -> Kept<Fi
         audience_rev: 4,
         rev: 6,
         closed_at: None,
+        made_under: None,
     };
     let pair = SharedThreadRow {
         id: SharedThreadId::mint(2, [2; 10]),

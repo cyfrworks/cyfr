@@ -9,6 +9,8 @@
 //! person's rows only after reading again, in the handler's own
 //! transaction, that the right still stands.
 #![forbid(unsafe_code)]
+// The table of statements is read one statement to a level.
+#![recursion_limit = "1024"]
 #![expect(
     dead_code,
     unused_variables,
@@ -84,7 +86,7 @@ pub use ports::{
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
 pub use reactions::{Entered, Reactions};
-pub use shared_threads::{SharedThreads, Unseated};
+pub use shared_threads::{SHARED_THREADS, SharedThreads, Unseated};
 pub use shares::{SharedUse, Shares};
 pub use source::{Event, Items, Source};
 pub use standings::{Ceiling, StandingLive, Standings};
