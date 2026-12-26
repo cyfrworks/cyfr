@@ -97,6 +97,12 @@ impl Verifier for Curves {
     }
 }
 
+/// What a session's token or an API key is known by here: the digest that is
+/// kept of it, and compared with. This is where either is read as it is.
+pub(crate) fn known_by(token: &Secret<String>) -> Digest {
+    Digest::of(token.expose_secret().as_bytes())
+}
+
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -698,7 +704,7 @@ impl People {
             signer,
             address: answer.origin,
             ingress: answer.ingress,
-            token: Digest::of(token.expose_secret().as_bytes()),
+            token: known_by(&token),
             invitation,
             ids: [entropy::bytes()?, entropy::bytes()?, entropy::bytes()?],
         };
@@ -724,7 +730,7 @@ impl People {
         origin: &str,
         ingress: Ingress,
     ) -> Result<PersonCaller, Refusal> {
-        let given = Digest::of(token.expose_secret().as_bytes());
+        let given = known_by(token);
         let (core, origin) = (self.core.clone(), origin.to_owned());
         let found = self.core.store.read(move |tx| {
             let rows = core.rows(tx);
@@ -752,7 +758,7 @@ impl People {
     /// was admitted in it enters no transaction afterwards, and what it
     /// reads ends. A token that is no session's ends nothing.
     pub async fn sign_out(&self, token: &SessionToken, origin: &str) -> Result<(), Refusal> {
-        let given = Digest::of(token.expose_secret().as_bytes());
+        let given = known_by(token);
         let (core, origin) = (self.core.clone(), origin.to_owned());
         let ended = self.core.store.write(Lane::Control, move |tx| {
             let rows = core.rows_mut(tx);

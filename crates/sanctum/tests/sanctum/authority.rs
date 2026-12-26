@@ -745,13 +745,15 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 39] = [
+    let roster: [(&str, &str); 41] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
         ),
         ("athanor.get", "any athanor read external"),
         ("channel.pair", "person athanor write external kernel fresh"),
+        ("channel.revoke", "any athanor destructive external reduces"),
+        ("channel.update", "person athanor write external kernel"),
         ("decision.list", "any athanor read external"),
         ("door.allow", "person home write external"),
         ("door.demote", "person home write external reduces"),

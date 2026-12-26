@@ -44,6 +44,77 @@ operations:
       sentence: Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
       labels: { platform: Chat app, bot: Bot }
 
+  # What a chat may allow is widened by its person alone, in the kernel's own
+  # page: SECURITY.md §10 has them enable it for each chat.
+  channel.update:
+    summary: Set whether a chat may allow something once, and pause it or have it go on.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    cli: false
+    mcp: false
+    resource: { arg: channel, kind: channel }
+    args:
+      type: object
+      additionalProperties: false
+      required: [channel]
+      properties:
+        channel: { $ref: "#/$defs/StandingId" }
+        # Whether what a run or a turn asks leave for, a secret apart, may be
+        # allowed once from the chat.
+        allow_once: { type: boolean }
+        # A paused chat reaches nobody until its person has it go on.
+        paused: { type: boolean }
+    answers:
+      updated:
+        type: object
+        additionalProperties: false
+        required: [channel, allow_once, paused]
+        properties:
+          channel: { $ref: "#/$defs/StandingId" }
+          allow_once: { type: boolean }
+          paused: { type: boolean }
+    words:
+      title: Change this chat
+      labels: { channel: Chat, allow_once: May allow something once, paused: Paused }
+
+  channel.revoke:
+    summary: End a chat for good.
+    effect: destructive
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    cli: true
+    mcp: true
+    resource: { arg: channel, kind: channel }
+    args:
+      type: object
+      additionalProperties: false
+      required: [channel]
+      properties:
+        channel: { $ref: "#/$defs/StandingId" }
+    answers:
+      revoked:
+        type: object
+        additionalProperties: false
+        required: [channel]
+        properties:
+          channel: { $ref: "#/$defs/StandingId" }
+    words:
+      title: End this chat
+      labels: { channel: Chat }
+
 $defs:
   Platform: { type: string, enum: [telegram] }
   EntryId:

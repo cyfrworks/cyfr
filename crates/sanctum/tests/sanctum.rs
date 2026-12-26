@@ -12,6 +12,8 @@
 mod authority;
 #[path = "sanctum/rights.rs"]
 mod rights;
+#[path = "sanctum/standings.rs"]
+mod standings;
 #[path = "sanctum/threads.rs"]
 mod threads;
 

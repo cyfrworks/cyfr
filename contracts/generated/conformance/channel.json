@@ -152,6 +152,248 @@
           "why": "platform an object of its word"
         }
       ]
+    },
+    "channel.revoke": {
+      "answers": {
+        "revoked": {
+          "least": {
+            "revoked": {
+              "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+            }
+          },
+          "most": {
+            "revoked": {
+              "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "std_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "channel left out"
+        },
+        {
+          "args": {
+            "channel": null
+          },
+          "expect": "refused",
+          "why": "channel null"
+        },
+        {
+          "args": {
+            "channel": ""
+          },
+          "expect": "refused",
+          "why": "channel empty"
+        },
+        {
+          "args": {
+            "channel": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "channel one character past its most"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "channel its example drawn out past its most"
+        },
+        {
+          "args": {
+            "channel": "x"
+          },
+          "expect": "refused",
+          "why": "channel of another kind"
+        },
+        {
+          "args": {
+            "channel": 1
+          },
+          "expect": "refused",
+          "why": "channel a number"
+        }
+      ]
+    },
+    "channel.update": {
+      "answers": {
+        "updated": {
+          "least": {
+            "updated": {
+              "allow_once": false,
+              "channel": "std_01a09fee-045b-770b-b745-a62792bb8798",
+              "paused": false
+            }
+          },
+          "most": {
+            "updated": {
+              "allow_once": true,
+              "channel": "std_01a09fee-045b-770b-b745-a62792bb8798",
+              "paused": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "allow_once": true,
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798",
+            "paused": true
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            true,
+            "std_01a09fee-045b-770b-b745-a62792bb8798",
+            true
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "allow_once left out"
+        },
+        {
+          "args": {
+            "allow_once": null,
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "allow_once null"
+        },
+        {
+          "args": {
+            "allow_once": "true",
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "allow_once a text"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "channel left out"
+        },
+        {
+          "args": {
+            "channel": null
+          },
+          "expect": "refused",
+          "why": "channel null"
+        },
+        {
+          "args": {
+            "channel": ""
+          },
+          "expect": "refused",
+          "why": "channel empty"
+        },
+        {
+          "args": {
+            "channel": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "channel one character past its most"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "channel its example drawn out past its most"
+        },
+        {
+          "args": {
+            "channel": "x"
+          },
+          "expect": "refused",
+          "why": "channel of another kind"
+        },
+        {
+          "args": {
+            "channel": 1
+          },
+          "expect": "refused",
+          "why": "channel a number"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "paused left out"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798",
+            "paused": null
+          },
+          "expect": "refused",
+          "why": "paused null"
+        },
+        {
+          "args": {
+            "channel": "std_01a09fee-045b-770b-b745-a62792bb8798",
+            "paused": "true"
+          },
+          "expect": "refused",
+          "why": "paused a text"
+        }
+      ]
     }
   },
   "streams": {}

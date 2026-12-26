@@ -39,7 +39,7 @@ pub enum Caller {
     Anonymous(Ingress),
     /// A session or a device, with its person present.
     Person(PersonCaller),
-    /// What acts for a person who is not there: a paired chat.
+    /// What acts for a person who is not there: a key or a paired chat.
     Standing(StandingCaller),
     /// An open attempt of a run.
     Run(RunClaim),
@@ -147,10 +147,20 @@ impl Session {
     }
 }
 
+/// A key or a paired chat, as `Standings::key` or `Channels` found it.
 #[derive(Clone)]
 pub struct StandingCaller {
     pub(crate) standing: StandingId,
     pub(crate) person: PersonId,
+    pub(crate) ingress: Option<Ingress>,
+}
+
+impl StandingCaller {
+    /// Where a key was presented. None for a chat, whose messages the home
+    /// brings itself.
+    pub fn ingress(&self) -> Option<Ingress> {
+        self.ingress
+    }
 }
 
 /// An attempt of a run, as Opus says one calls. The Gate believes none of it
@@ -267,7 +277,7 @@ impl Caller {
         }
     }
 
-    /// The standing the caller acts by: a paired chat's own, or the one that
+    /// The standing the caller acts by: a key's or a chat's own, or the one that
     /// started the attempt or the step. None for what a person does, or
     /// started, themselves.
     pub fn standing(&self) -> Option<StandingId> {

@@ -9,7 +9,10 @@ use prima::chat::Platform;
 use prima::task::BoxFuture;
 
 use crate::channels;
-use crate::ops::{ChannelHandlers, ChannelPair, ChannelPairAnswer};
+use crate::ops::{
+    ChannelHandlers, ChannelPair, ChannelPairAnswer, ChannelRevoke, ChannelRevokeAnswer,
+    ChannelUpdate, ChannelUpdateAnswer,
+};
 use crate::{Admitted, Sanctum, ops};
 
 /// Those of them this home does not answer.
@@ -46,5 +49,44 @@ impl ChannelHandlers for Sanctum {
                 expires_at: paired.expires_at,
             })
         })
+    }
+
+    fn update(
+        &self,
+        call: Admitted<ChannelUpdate>,
+    ) -> BoxFuture<'_, Result<ChannelUpdateAnswer, Refusal>> {
+        let (id, allow_once, paused) = {
+            let args = call.args();
+            (args.channel, args.allow_once, args.paused)
+        };
+        // Pausing a chat and having it allow nothing only take away what it
+        // does, and a home whose storage is depleted still takes them.
+        let lane = if allow_once == Some(true) || paused == Some(false) {
+            Lane::Normal
+        } else {
+            Lane::Control
+        };
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(lane, move |tx| {
+            let athanor = call.enter(tx)?.athanor();
+            let kept = channels::update(&core, tx, athanor, id, allow_once, paused)?;
+            Ok(ChannelUpdateAnswer::Updated {
+                allow_once: kept.allow_once,
+                channel: id,
+                paused: kept.paused,
+            })
+        }))
+    }
+
+    fn revoke(
+        &self,
+        call: Admitted<ChannelRevoke>,
+    ) -> BoxFuture<'_, Result<ChannelRevokeAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
+            let (athanor, channel) = (call.enter(tx)?.athanor(), call.args().channel);
+            channels::revoke(&core, tx, athanor, channel)?;
+            Ok(ChannelRevokeAnswer::Revoked { channel })
+        }))
     }
 }
