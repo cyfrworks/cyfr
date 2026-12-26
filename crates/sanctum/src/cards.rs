@@ -443,17 +443,20 @@ impl Cards {
         };
         let found = call.found();
         if args.verdict == Verdict::Sign {
-            let signed = args.signed.clone().ok_or(UNSIGNED)?;
             let session = call.session().map(|session| session.id());
-            let session = session.ok_or(NO_SESSION)?;
+            // Whether its surface may sign this card at all is asked before
+            // anything of the card or of what was sent with the answer.
             let looked = self.core.store.read({
                 let core = core.clone();
                 move |tx| {
                     let rows = core.rows(tx);
-                    let row = deck::waiting(&rows, found.athanor, &settlement, tx.now().0);
-                    let address = rows.session(session)?.map(|row| row.address);
+                    let row = deck::waiting(&core, &rows, &found, &settlement, tx.now().0);
+                    let address = match session {
+                        Some(session) => rows.session(session)?.map(|row| row.address),
+                        None => None,
+                    };
                     let home = address.as_deref().and_then(Home::parse);
-                    Ok::<_, Refusal>((row, home.ok_or(NO_SESSION)?))
+                    Ok::<_, Refusal>((row, home))
                 }
             });
             let (row, home) = match looked.await? {
@@ -470,6 +473,8 @@ impl Cards {
                     return Err(why);
                 }
             };
+            let signed = args.signed.clone().ok_or(UNSIGNED)?;
+            let home = home.ok_or(NO_SESSION)?;
             if row.kind != CardKind::Fresh {
                 return Err(UNSIGNED);
             }

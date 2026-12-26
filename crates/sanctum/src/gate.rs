@@ -365,18 +365,36 @@ pub(crate) const NOWHERE: Refusal = Refusal::new(
 )
 .at(Stage::Where);
 
+/// A declaration says its rows are its caller's own, the home's or nobody's,
+/// and its arguments name a shared thread: nothing says whose seat would be
+/// read, so nothing is reached.
+const MISDECLARED: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("scope_misdeclared"),
+    "Something went wrong.",
+)
+.at(Stage::Where);
+
 impl Reach {
-    /// Naming no thread, a call reaches its caller's own.
+    /// Naming no thread, a call reaches its caller's own. A shared thread is
+    /// reached only by what is declared to reach one: it is never taken for
+    /// the caller's own rows, or for nobody's.
     fn of(scope: ScopeClass, thread: Option<ThreadRef>) -> Result<Self, Refusal> {
         match (scope, thread) {
-            (ScopeClass::Athanor, _) | (ScopeClass::Thread, None | Some(ThreadRef::Own(_))) => {
+            (ScopeClass::Athanor | ScopeClass::Thread, None | Some(ThreadRef::Own(_))) => {
                 Ok(Self::Own)
             }
             (ScopeClass::Thread | ScopeClass::Shared, Some(ThreadRef::Shared(thread))) => {
                 Ok(Self::Shared(thread))
             }
             (ScopeClass::Shared, None | Some(ThreadRef::Own(_))) => Err(NOWHERE),
-            (ScopeClass::Home | ScopeClass::None, _) => Ok(Self::Unscoped),
+            (ScopeClass::Home | ScopeClass::None, None | Some(ThreadRef::Own(_))) => {
+                Ok(Self::Unscoped)
+            }
+            (
+                ScopeClass::Athanor | ScopeClass::Home | ScopeClass::None,
+                Some(ThreadRef::Shared(_)),
+            ) => Err(MISDECLARED),
         }
     }
 }
@@ -1442,6 +1460,42 @@ impl Subscription {
             decl,
             items: items.until(ends.clone()),
             ends,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::ThreadId;
+
+    use super::*;
+
+    /// A shared thread is reached by what is declared to reach one, and is
+    /// never taken for the caller's own rows or for nobody's.
+    #[test]
+    fn a_call_reaches_what_its_declaration_says_and_no_shared_thread_besides() {
+        let own = Some(ThreadRef::Own(ThreadId::mint(1, [1; 10])));
+        let shared = SharedThreadId::mint(1, [2; 10]);
+        let there = Some(ThreadRef::Shared(shared));
+        let cases = [
+            (ScopeClass::Athanor, None, Ok(Reach::Own)),
+            (ScopeClass::Athanor, own, Ok(Reach::Own)),
+            (ScopeClass::Athanor, there, Err(MISDECLARED)),
+            (ScopeClass::Thread, None, Ok(Reach::Own)),
+            (ScopeClass::Thread, own, Ok(Reach::Own)),
+            (ScopeClass::Thread, there, Ok(Reach::Shared(shared))),
+            (ScopeClass::Shared, None, Err(NOWHERE)),
+            (ScopeClass::Shared, own, Err(NOWHERE)),
+            (ScopeClass::Shared, there, Ok(Reach::Shared(shared))),
+            (ScopeClass::Home, None, Ok(Reach::Unscoped)),
+            (ScopeClass::Home, own, Ok(Reach::Unscoped)),
+            (ScopeClass::Home, there, Err(MISDECLARED)),
+            (ScopeClass::None, None, Ok(Reach::Unscoped)),
+            (ScopeClass::None, own, Ok(Reach::Unscoped)),
+            (ScopeClass::None, there, Err(MISDECLARED)),
+        ];
+        for (scope, thread, expected) in cases {
+            assert_eq!(Reach::of(scope, thread), expected, "{scope:?} {thread:?}");
         }
     }
 }

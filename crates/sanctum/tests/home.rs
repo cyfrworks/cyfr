@@ -1468,6 +1468,10 @@ async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
     assert!(home.sanctum.cards().channel(channel).await.is_ok());
     let nothing = StandingId::mint(1, [9; 10]);
     assert!(home.sanctum.cards().channel(nothing).await.is_err());
+    // Nor for one whose person's athanor is not live, though it acted when
+    // that was read last.
+    testing::archive(&home.sanctum, person_of(&me)).await;
+    assert!(home.sanctum.cards().channel(channel).await.is_err());
 }
 
 #[tokio::test]

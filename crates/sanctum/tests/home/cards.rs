@@ -1120,4 +1120,15 @@ async fn a_key_denies_and_allows_nothing() {
     let outcome = home.says(&key, card, "allow_once").await;
     assert_eq!(why(outcome).1, "verdict_not_allowed_here");
     answer(home.says(&key, card, "deny").await);
+    // What it may not answer so is refused the same once the card is
+    // answered, and with a revision nobody was shown: how the card stands
+    // is said to nobody who could not have answered it.
+    let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
+    for revision in [shown.revision, shown.revision + 7] {
+        let args = json!({ "card": card, "revision": revision, "verdict": "allow_once" });
+        assert_eq!(why(home.settle(&key, raw(args)).await), not_here);
+    }
+    // What it may answer is told what became of the card.
+    let args = json!({ "card": card, "revision": shown.revision, "verdict": "deny" });
+    assert_eq!(why(home.settle(&key, raw(args)).await).1, "card_settled");
 }

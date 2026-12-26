@@ -175,18 +175,13 @@ async fn answered(depleted: bool) -> BTreeSet<Cell> {
                 // What has room nowhere is no answer there, and what only
                 // has none now says so.
                 let with_room = tables().settles(of, surface, verdict, so(once, false));
-                let refused = match (verdict, of, surface) {
-                    (_, _, _) if with_room => (Class::Unavailable, "storage_depleted"),
-                    // A signature is looked at before the verdict is: neither
-                    // a chat nor a key has a session to sign in, and only a
-                    // confirmation holds something to sign.
-                    (Verdict::Sign, _, Surface::Channel | Surface::Key) => {
-                        (Class::Forbidden, "confirmation_needs_session")
-                    }
-                    (Verdict::Sign, Asked::Line | Asked::LineSecret | Asked::Ask, _) => {
-                        (Class::InvalidArgument, "signature_missing")
-                    }
-                    _ => (Class::Forbidden, "verdict_not_allowed_here"),
+                // Whether the surface may give the verdict is asked before
+                // anything that came with it is looked at: a signature that
+                // goes with an answer nobody may give is never read.
+                let refused = if with_room {
+                    (Class::Unavailable, "storage_depleted")
+                } else {
+                    (Class::Forbidden, "verdict_not_allowed_here")
                 };
                 let refused = at(refused.0, refused.1, Stage::Handler);
                 let on = format!("{of:?} from {from:?}, {now:?}, {verdict:?}");

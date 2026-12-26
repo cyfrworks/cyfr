@@ -1671,16 +1671,37 @@ fn answered(row: &CardRow) -> Refusal {
     Refusal { message, ..SETTLED }
 }
 
-/// The card `athanor`'s person is about to answer: theirs, waiting, and the
-/// one they were shown. Anyone else's is not found, as one that never was.
+/// The card `found`'s person is about to answer: theirs, one their surface
+/// may give this verdict, waiting, and the one they were shown. Anyone
+/// else's is not found, as one that never was. What the surface may not
+/// answer so is refused before anything of how the card stands is said.
 pub(crate) fn waiting(
+    core: &Core,
     rows: &Rows<'_, '_>,
-    athanor: AthanorId,
+    found: &Found,
     settlement: &Settlement,
     now: u64,
 ) -> Result<CardRow, Refusal> {
     let row = rows.card(settlement.card)?;
-    let row = row.filter(|row| row.athanor == athanor).ok_or(NOT_FOUND)?;
+    let own = |row: &CardRow| row.athanor == found.athanor;
+    let row = row.filter(own).ok_or(NOT_FOUND)?;
+    let surface = Surface::of(rows, found.via)?;
+    let so = circumstances(core, &row, surface);
+    let (tables, card) = (authority::tables(), answered_as(&row));
+    if !tables.settles(card, surface.of, settlement.verdict, so) {
+        // What the surface may give and a depleted home does not take is
+        // refused as anything is that would take more on.
+        let room = authority::Circumstances {
+            depleted: false,
+            ..so
+        };
+        let taken = tables.settles(card, surface.of, settlement.verdict, room);
+        return Err(if taken {
+            StoreError::Depleted.into()
+        } else {
+            NOT_HERE
+        });
+    }
     if !waits(&row) {
         return Err(answered(&row));
     }
@@ -1711,27 +1732,10 @@ pub(crate) fn settle(
     if let Some(row) = rows.card(settlement.card)?.filter(own) {
         current(&rows, row, now)?;
     }
-    let mut row = match waiting(&rows, found.athanor, settlement, now) {
+    let mut row = match waiting(core, &rows, found, settlement, now) {
         Ok(row) => row,
         Err(why) => return Ok(Err(why)),
     };
-    let surface = Surface::of(&rows, found.via)?;
-    let so = circumstances(core, &row, surface);
-    let (tables, card) = (authority::tables(), answered_as(&row));
-    if !tables.settles(card, surface.of, settlement.verdict, so) {
-        // What the surface may give and a depleted home does not take is
-        // refused as anything is that would take more on.
-        let room = authority::Circumstances {
-            depleted: false,
-            ..so
-        };
-        let taken = tables.settles(card, surface.of, settlement.verdict, room);
-        return Ok(Err(if taken {
-            StoreError::Depleted.into()
-        } else {
-            NOT_HERE
-        }));
-    }
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
     match settlement.verdict {
@@ -1823,6 +1827,17 @@ pub(crate) fn withdraw(
     Ok(())
 }
 
+/// Whether a chat in `state` is carried: one that is paired and acts, and
+/// one that still waits to send its code. One that is suspended for
+/// anything else is carried nothing, whatever code it kept.
+fn carries(state: &StandingState, waits: bool) -> bool {
+    match state {
+        StandingState::Active => true,
+        StandingState::Suspended(reason) => waits && reason == standings::UNPAIRED,
+        StandingState::Revoked => false,
+    }
+}
+
 /// What a chat's own pairing allows: its bot's token, attached to one
 /// request to its platform.
 pub(crate) fn channel(
@@ -1838,19 +1853,18 @@ pub(crate) fn channel(
     );
     let row = rows.standing(standing)?.ok_or(ENDED)?;
     let channel = rows.channel(standing)?.ok_or(ENDED)?;
+    // Its person is let in, and their athanor live, as the rows have them
+    // now.
+    let person = rows.athanor(row.athanor)?.ok_or(ENDED)?.person;
+    whose(rows, person, None).map_err(|_| ENDED)?;
     let waits = channel
         .code
         .as_ref()
         .is_some_and(|code| now < code.expires_at);
-    let carried = match row.state {
-        StandingState::Active => true,
-        StandingState::Suspended(_) => waits,
-        StandingState::Revoked => false,
-    };
     let bot = rows.entry(channel.bot)?.filter(|entry| {
         entry.live() && entry.athanor == row.athanor && entry.kind == CredentialKind::Chat
     });
-    let (true, Some(bot)) = (carried, bot) else {
+    let (true, Some(bot)) = (carries(&row.state, waits), bot) else {
         return Err(ENDED);
     };
     let line = Digest::of(standing.to_string().as_bytes());
@@ -1863,6 +1877,18 @@ mod tests {
 
     use super::*;
     use crate::rows::EntryState;
+
+    #[test]
+    fn a_chat_is_carried_while_it_acts_or_waits_to_send_its_code() {
+        let suspended = |reason: &str| StandingState::Suspended(reason.to_owned());
+        assert!(carries(&StandingState::Active, false));
+        assert!(carries(&suspended("unpaired"), true));
+        assert!(!carries(&suspended("unpaired"), false));
+        for reason in ["paused", "person_denied", "athanor_archived", "restore"] {
+            assert!(!carries(&suspended(reason), true), "{reason}");
+        }
+        assert!(!carries(&StandingState::Revoked, true));
+    }
 
     fn offer(name: &str, provider: Option<&str>, preferred: bool, shared: bool) -> Offer {
         let entry = EntryRow {
