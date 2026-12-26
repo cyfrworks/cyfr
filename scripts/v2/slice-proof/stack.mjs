@@ -193,7 +193,7 @@ export async function stack({ kept = false } = {}) {
     await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner");
     await every([
       start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...NAMES.slice(1).flatMap((alias) => ["--network-alias", alias])], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
-      start("teller", `${teller}:${teller}`, [...own(4), "--memory", "64m", "--memory-swap", "64m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd),
+      start("teller", `${teller}:${teller}`, [...own(4), "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd),
       // Its status goes where its log does, on a descriptor of its own.
       start("cyfrd", `${cyfrd}:${cyfrd}`, ["--network", `container:${name}-locus`, ...given("built", "prism", "seed"), ...volume("home", "/home/cyfr"), ...volume("run-teller", "/run/teller"), ...volume("run-home", "/run/home")], "sh", "-c", "exec /built/cyfrd serve --description /run/home/description.json 5>&1"),
       // The daemon's own user, let in by the socket's group.

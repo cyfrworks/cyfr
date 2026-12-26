@@ -192,7 +192,7 @@ class Proof:
 
     def teller(self, role, *options, user=TELLER, home=HOME):
         # The run folder hands its group, the home's, to the socket in it.
-        memory = ["--memory", "64m", "--memory-swap", "64m"]
+        memory = ["--memory", "128m", "--memory-swap", "128m"]
         where = [*self.folder, *self.run_folder, "--network", f"{self.name}-net"]
         command = ["/bin/cyfr/cyfr-teller", "--dir", "/teller", "--socket", "/run/cyfr/teller.sock"]
         started = self.container(role, f"{user}:{user}", *memory, *where, *options)
