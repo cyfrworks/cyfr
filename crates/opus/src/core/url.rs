@@ -18,6 +18,12 @@ pub(crate) struct Url {
     pub(crate) target: String,
 }
 
+/// The host and port of the URL `text` as they are written there.
+pub(crate) fn authority(text: &str) -> &str {
+    let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or_default()
+}
+
 impl Url {
     /// The URL `text` spells: `http` or `https`, a host, perhaps a port,
     /// and no credential.

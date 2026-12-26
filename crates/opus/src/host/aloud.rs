@@ -7,13 +7,14 @@
 //! told what they could not have read, or that its person allowed these very
 //! words to these very people.
 
-use arca::{SharedTx, WriteTx};
+use arca::{Lane, SharedTx, WriteTx};
 use prima::digest::Digest;
 use prima::{Actor, CardId, Class, Generation, Reason, Refusal, RunId, SharedThreadId};
 use sanctum::cards::{Fact, LineKind};
-use sanctum::{Clearance, Cleared, Execution, Said};
+use sanctum::{Clearance, Cleared, Execution, Reader, Said};
 
-use super::{Asker, Guarded, Verdict, asks};
+use super::shown::words;
+use super::{Asker, Guarded, Looked, Unasked, Verdict, asks};
 use crate::core::Asked;
 use crate::runs::{RUN_ENDED, RUN_EVENTS};
 use crate::tables::OpusTables;
@@ -28,6 +29,14 @@ const DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("line_denied"),
     "Its person did not allow this to be said there.",
+);
+
+/// A run that was shown a credential does not say it where others read, and
+/// is not told where it would have.
+const TELLS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("aloud_tells"),
+    "This cannot be said there.",
 );
 
 const UNDECIDED: Refusal = Refusal::new(
@@ -89,16 +98,27 @@ impl Runs<'_> {
     {
         let store = self.opus.sanctum.store();
         let (mut events, mut ended) = (store.signal(RUN_EVENTS), store.signal(RUN_ENDED));
-        let mut asked = None;
+        let by = Reader::Attempt {
+            run: aloud.run,
+            attempt: aloud.attempt,
+        };
+        let (mut asked, mut looked) = (None, Looked::default());
         loop {
             let (opus, aloud, write) = (self.opus.clone(), aloud.clone(), write.clone());
-            let stands = self
-                .opus
-                .write(move |tx| opus.speaks(tx, &aloud, asked, &write));
-            asked = match stands.await? {
-                Stands::Said(done) => return Ok(Spoken::Said(done)),
-                Stands::Left(card) => return Ok(Spoken::Left(card)),
-                Stands::Asked(number) => Some(number),
+            let seen = looked.clone();
+            let stands = store.write(Lane::Normal, move |tx| {
+                opus.speaks(tx, &aloud, (asked, &seen), &write)
+            });
+            asked = match stands.await {
+                Ok(Stands::Said(done)) => return Ok(Spoken::Said(done)),
+                Ok(Stands::Left(card)) => return Ok(Spoken::Left(card)),
+                Ok(Stands::Asked(number)) => Some(number),
+                Err(Unasked::Failed(why)) => return Err(why),
+                Err(Unasked::Shows(text)) => {
+                    let found = self.opus.looks(by.clone(), text).await?;
+                    looked = found.ok_or(TELLS)?;
+                    continue;
+                }
             };
             // Whatever is settled or ended since the last look wakes this.
             let woken = tokio::select! {
@@ -118,9 +138,9 @@ impl Opus {
         &self,
         tx: &WriteTx<'x>,
         aloud: &Aloud,
-        asked: Option<u64>,
+        (asked, looked): (Option<u64>, &Looked),
         write: &impl Fn(&SharedTx<'_, 'x>, Cleared<'x>) -> Result<T, Refusal>,
-    ) -> Result<Stands<T>, Refusal> {
+    ) -> Result<Stands<T>, Unasked> {
         let (sanctum, id, fence) = (&self.sanctum, aloud.run, aloud.attempt);
         let live = rows::live(&tx.home::<OpusTables>(), id)?;
         let live = live.filter(|live| !live.ended && live.generation == fence);
@@ -133,6 +153,9 @@ impl Opus {
         let own = sanctum.enter_execution(tx, person, claim, standing)?;
         let rows = tx.athanor(&own);
         let run = rows::run(&rows, id)?.ok_or(OVER)?;
+        // What needs no card is held to the same: it is said to others.
+        let holder = rows::attempt(&rows, id, fence)?.holds_credential;
+        looked.holds(holder, || words(&aloud.words))?;
         let runnable = self.compendium.entries().runnable(&rows, &run.entry)?;
         let seat = sanctum.seat_execution(tx, person, claim, standing, aloud.thread)?;
         let shared = tx.shared(&seat);
@@ -156,7 +179,9 @@ impl Opus {
             let line = rows::line(&rows, id, number)?;
             match line.map(|line| line.state) {
                 Some(Asked::Open(_)) => return Ok(Stands::Asked(number)),
-                Some(Asked::Denied | Asked::Answered { allowed: false }) => return Err(DENIED),
+                Some(Asked::Denied | Asked::Answered { allowed: false }) => {
+                    return Err(DENIED.into());
+                }
                 Some(Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent)
                 | None => {}
             }
@@ -167,6 +192,7 @@ impl Opus {
             digest: aloud.digest,
             kind: LineKind::Aloud { widening },
             facts: aloud.words.clone(),
+            written: Vec::new(),
         };
         let by = Asker {
             sanctum,
@@ -175,13 +201,15 @@ impl Opus {
             person,
             fence,
             runnable: &runnable,
+            holder,
+            looked,
         };
         match asks(tx, &by, guarded)? {
-            Verdict::Refused(why) => Err(why),
+            Verdict::Refused(why) => Err(why.into()),
             Verdict::Asked(card) if !run.origin.is_watched() => Ok(Stands::Left(card)),
             Verdict::Asked(_) => Ok(Stands::Asked(number)),
             // The same answers decide a line and a clearance.
-            Verdict::Allowed(_) => Err(UNDECIDED),
+            Verdict::Allowed(_) => Err(UNDECIDED.into()),
         }
     }
 }

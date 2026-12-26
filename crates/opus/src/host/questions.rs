@@ -10,6 +10,7 @@ use prima::Class;
 use prima::json::{Members, Value, object};
 use sanctum::cards::LineKind;
 
+use super::shown::Stopped;
 use super::{Guarded, LOST, Of, Verdict, asks, by_number, denied};
 use crate::core::{self, Asked, Standing};
 use crate::locus::calls::{Request, read_question_ask, read_question_wait};
@@ -50,30 +51,11 @@ impl Opus {
             operation,
         } = request;
         let digest = core::question::digest(&action, &summary, &operation);
-        // What an attempt says that was shown a credential is masked before
-        // a card shows it, as it is before an event does.
         let at = of.clone();
-        let holder = match self.step(move |tx| Ok(at.live(tx, false)?.holder)).await {
-            Ok(holder) => holder,
-            Err(answer) => return answer,
-        };
-        let shown = if holder {
-            self.masked_texts(&of, vec![summary, operation]).await.ok()
-        } else {
-            Some(vec![summary, operation])
-        };
-        let shown: Option<[String; 2]> = shown.and_then(|shown| shown.try_into().ok());
-        let Some([summary, operation]) = shown else {
-            return none("unavailable");
-        };
-        self.answered(move |tx| {
-            let live = of.live(tx, false)?;
-            // Shown one since: what is asked was not masked of it.
-            if live.holder != holder {
-                return Ok(none("unavailable"));
-            }
-            let runnable = live.runnable(&of)?;
-            let line = rows::line(&live.rows, of.run, ask_no)?;
+        let answered = self.guarded(&of, move |tx, looked| {
+            let live = at.live(tx, false)?;
+            let runnable = live.runnable(&at)?;
+            let line = rows::line(&live.rows, at.run, ask_no)?;
             match core::standing(line.as_ref(), digest) {
                 Standing::Waiting => return Ok(pending()),
                 Standing::Allowed(_) | Standing::Spent => return Ok(said("allowed")),
@@ -94,23 +76,31 @@ impl Opus {
                 ask_no,
                 digest,
                 kind: LineKind::Ask {
-                    action,
-                    summary,
-                    payload: operation,
+                    action: action.clone(),
+                    summary: summary.clone(),
+                    payload: operation.clone(),
                 },
                 facts: Vec::new(),
+                written: Vec::new(),
             };
-            Ok(match asks(tx, &of.asker(&live, &runnable), guarded)? {
-                Verdict::Allowed(_) => said("allowed"),
-                Verdict::Asked(_) if live.run.origin.is_watched() => pending(),
-                // Nobody is there: the run ended, and its question stays.
-                Verdict::Asked(_) => by_number("asked", ask_no),
-                // It cannot be shown to anyone as it is written.
-                Verdict::Refused(why) if why.class == Class::InvalidArgument => none("invalid"),
-                Verdict::Refused(_) => said("denied"),
-            })
-        })
-        .await
+            Ok(
+                match asks(tx, &at.asker(&live, &runnable, looked), guarded)? {
+                    Verdict::Allowed(_) => said("allowed"),
+                    Verdict::Asked(_) if live.run.origin.is_watched() => pending(),
+                    // Nobody is there: the run ended, and its question stays.
+                    Verdict::Asked(_) => by_number("asked", ask_no),
+                    // It cannot be shown to anyone as it is written.
+                    Verdict::Refused(why) if why.class == Class::InvalidArgument => none("invalid"),
+                    Verdict::Refused(_) => said("denied"),
+                },
+            )
+        });
+        match answered.await {
+            Ok(answer) | Err(Stopped::Answered(answer)) => answer,
+            // It is as one that no card can show.
+            Err(Stopped::Tells) => none("invalid"),
+            Err(Stopped::Unlooked) => none("unavailable"),
+        }
     }
 
     /// Waits for the person's answer to the call under a number, as long

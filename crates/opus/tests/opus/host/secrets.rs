@@ -24,14 +24,17 @@ async fn holds_signer(home: &Home) {
     let attach = json!({ "in": "header", "name": "Authorization", "template": "Bearer {value}" });
     let declares = json!({
         "asks": ["send_it"],
-        "caps": { "egress": { "domains": ["api.service.test"] } },
+        "caps": {
+            "egress": { "domains": ["*.service.test"] },
+            "storage": { "paths": ["data/"], "actions": ["read", "write", "list", "delete"] },
+        },
         "dependencies": { "static": ["r:local.http:2.0.4"] },
         "needs": {
             "key": { "type": "api_key:service.test", "reason": "to sign", "fields": ["value"] },
             "account": { "type": "oauth:github.com", "reason": "to read", "fields": [] },
             "bearer": {
                 "type": "oauth:gitlab.com", "reason": "to send", "fields": ["token"],
-                "hosts": ["api.service.test"], "attach": attach,
+                "hosts": ["*.service.test"], "attach": attach,
             },
         },
     });
@@ -60,6 +63,13 @@ fn sealed(text: &str) -> Result<Answer, prima::Refusal> {
     })
 }
 
+/// A teller that is asked to look at `texts` before a card shows them, and
+/// finds nothing: it has each by itself, and all of them run together.
+pub(super) fn finds_nothing(custody: FakeCustody, texts: &[&str]) -> FakeCustody {
+    let looked = format!("{}\n{}", texts.join("\n"), texts.concat());
+    custody.answers_with(Ok(Answer::Masking), vec![looked.into_bytes()])
+}
+
 #[tokio::test]
 async fn a_secret_is_sealed_for_the_one_call_that_asked_and_passed_on_unopened() {
     let lines = vec![
@@ -67,9 +77,15 @@ async fn a_secret_is_sealed_for_the_one_call_that_asked_and_passed_on_unopened()
         LineAnswer::Allow,
         LineAnswer::Allow,
     ];
-    let custody = FakeCustody::default()
-        .answers(sealed("what-only-its-runner-opens"))
-        .answers(sealed("another"));
+    let custody = FakeCustody::default().answers(sealed("what-only-its-runner-opens"));
+    let another = [
+        "github.com",
+        "access_token",
+        "Need",
+        "account",
+        "GitHub.com",
+    ];
+    let custody = finds_nothing(custody, &another).answers(sealed("another"));
     let (home, mut worker) = home(lines, custody).await;
     holds_signer(&home).await;
     let (run, _, mut runner) = attached(&home, &mut worker, SIGNER, "api#go").await;
@@ -119,7 +135,7 @@ async fn a_secret_is_sealed_for_the_one_call_that_asked_and_passed_on_unopened()
         .await;
     assert_eq!(another, Reply::Plain(200, "another".to_owned()));
     let asked = home.custody.asked();
-    let [_, (Job::Disclose { values, .. }, _)] = asked.as_slice() else {
+    let [_, (Job::Mask { .. }, _), (Job::Disclose { values, .. }, _)] = asked.as_slice() else {
         panic!("another value is asked for")
     };
     assert_eq!(values[0].field, "access_token");
@@ -228,13 +244,13 @@ async fn a_run_that_was_shown_a_credential_starts_nothing_and_calls_nothing() {
 
 /// A home whose Gate decides by its own rows, with a teller at its socket,
 /// one credential code may see, and a run of the reagent that reads it.
-struct Shown {
-    home: Home,
-    teller: Teller,
-    run: RunId,
-    runner: Runner,
+pub(super) struct Shown {
+    pub home: Home,
+    pub teller: Teller,
+    pub run: RunId,
+    pub runner: Runner,
+    pub browser: sanctum::Caller,
     worker: Worker,
-    browser: sanctum::Caller,
 }
 
 /// The one credential there is.
@@ -276,7 +292,7 @@ async fn waits(home: &Home, run: RunId, runner: &mut Runner, ask_no: u64) -> Car
 
 impl Shown {
     async fn new() -> Self {
-        let (mut worker, teller) = (Worker::serve().await, Teller::serve());
+        let (worker, teller) = (Worker::serve().await, Teller::serve());
         let (hosts, custody) = (Hosts::default(), FakeCustody::default());
         let (home, browser) = Home::open_with(
             &worker.url,
@@ -287,6 +303,20 @@ impl Shown {
             teller.custody(),
         )
         .await;
+        Self::of(home, browser, worker, teller).await
+    }
+
+    /// The same of a home in `folder`, whose runs reach the files it keeps
+    /// there.
+    pub async fn within(folder: &std::path::Path) -> Self {
+        let (worker, teller) = (Worker::serve().await, Teller::serve());
+        let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+        let home = Home::within_with(folder, &worker.url, hosts, custody, teller.custody());
+        let (home, browser) = home.await;
+        Self::of(home.on_its_own_files(), browser, worker, teller).await
+    }
+
+    async fn of(home: Home, browser: sanctum::Caller, mut worker: Worker, teller: Teller) -> Self {
         holds_signer(&home).await;
         let destination = Destination {
             hosts: vec![HostPattern::parse("api.service.test").unwrap()],
@@ -508,39 +538,30 @@ async fn why_a_holder_failed_is_masked_as_what_it_returns_is() {
     }
 }
 
-/// A run that was shown nothing says what it says with no mask asked for, and
-/// one that was shown something asks its person in masked words.
+/// The teller looks once at what a holder asks its person, and what it finds
+/// nothing in goes to a card as it is.
 #[tokio::test]
-async fn what_a_holder_asks_leave_for_is_shown_masked() {
+async fn what_a_holder_asks_leave_for_is_looked_at_first() {
     let mut shown = Shown::new().await;
     let masks = |shown: &Shown| {
-        shown
-            .teller
-            .asked()
-            .iter()
-            .filter(|it| **it == "mask")
-            .count()
+        let asked = shown.teller.asked();
+        asked.iter().filter(|it| **it == "mask").count()
     };
+    // What it asked for before it held anything was looked at by nobody.
     assert_eq!(masks(&shown), 0);
     let ask = json!({
-        "action": "send_it", "ask_no": 2, "operation": format!("PUT /k {SECRET}"),
+        "action": "send_it", "ask_no": 2, "operation": "PUT /k",
         "summary": "send the key",
     });
-    let asked = shown
-        .runner
-        .call(Callback::QuestionAsk, &ask.to_string())
-        .await;
-    assert_eq!(asked.ok(), value(r#"{"pending":true}"#));
-    assert_eq!(masks(&shown), 2);
-    let RunState::Parked(card) = shown.home.run(shown.run).await.unwrap().state else {
-        panic!("it waits at a card")
-    };
-    assert_ne!(card, super::card());
-    // Away, nobody is asked.
-    shown.teller.goes_away(true);
-    let ask = ask.to_string().replace(r#""ask_no":2"#, r#""ask_no":3"#);
-    let asked = shown.runner.call(Callback::QuestionAsk, &ask).await;
-    assert_eq!(asked.ok(), value(r#"{"answer":{"none":"unavailable"}}"#));
+    let ask = ask.to_string();
+    for looked in [1, 1] {
+        // Asked again, it waits at the card it has.
+        let asked = shown.runner.call(Callback::QuestionAsk, &ask).await;
+        assert_eq!(asked.ok(), value(r#"{"pending":true}"#));
+        assert_eq!(masks(&shown), looked);
+    }
+    let state = shown.home.run(shown.run).await.unwrap().state;
+    assert!(matches!(state, RunState::Parked(_)));
 }
 
 /// What waits of a run goes with it, whichever way it ends.

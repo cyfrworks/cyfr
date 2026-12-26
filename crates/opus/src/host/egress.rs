@@ -262,12 +262,13 @@ impl Opus {
             return self.recheck_pin(of, ask_no, digest).await;
         }
         let (at, asked) = (of.clone(), url.clone());
-        let decided = self.step(move |tx| {
+        let written = core::authority(&request.url).to_owned();
+        let decided = self.guarded(&of, move |tx, looked| {
             let live = at.live(tx, false)?;
             let runnable = live.runnable(&at)?;
-            let from = match from {
+            let from = match &from {
                 None => None,
-                Some(from) => match rows::pinned(&live.rows, at.run, &from)? {
+                Some(from) => match rows::pinned(&live.rows, at.run, from)? {
                     Some(first) => Some(first),
                     // It was answered with no request of this run's.
                     None => return answered(Answer::refused("malformed")),
@@ -286,13 +287,14 @@ impl Opus {
                     host: asked.name().to_owned(),
                 },
                 facts: vec![fact("Address", &asked.host, true)],
+                written: vec![written.clone()],
             };
-            decide(tx, &at, &live, &runnable, guarded)
+            decide(tx, &at, &live, &runnable, looked, guarded)
         });
         let held = match decided.await {
             // The permission of a request that carries nothing is used here.
             Ok((_, held)) => held,
-            Err(answer) => return answer,
+            Err(stopped) => return stopped.answer(ask_no),
         };
         // A retry after a lost answer is answered the pin it was given.
         if let Some(pin) = held.filter(|pin| pin.expires_at > now_ms()) {
@@ -402,7 +404,8 @@ impl Opus {
         let (at, asked) = (of.clone(), url.clone());
         let (connection, verb) = (request.connection.clone(), request.method);
         let own: Vec<_> = request.headers.iter().map(|it| it.0.clone()).collect();
-        let decided = self.step(move |tx| {
+        let written = core::authority(&request.url).to_owned();
+        let decided = self.guarded(&of, move |tx, looked| {
             let live = at.live(tx, false)?;
             let runnable = live.runnable(&at)?;
             let need = runnable.needs.iter().find(|need| need.name == connection);
@@ -459,11 +462,12 @@ impl Opus {
                     fact("Credential", &need.name, false),
                     fact("Address", &asked.host, true),
                 ],
+                written: vec![written.clone()],
             };
             // The permission is used by the request it was given for, and the
             // request is one of the run's rate, which the keeper leaves to
             // the home to count.
-            let allowed = once(tx, &at, &live, &runnable, guarded)?;
+            let allowed = once(tx, &at, &live, &runnable, looked, guarded)?;
             let bucket = format!("http:{}", runnable.entry);
             if !rows::take(&live.rows, at.run, &bucket, &runnable.limits, now_ms())? {
                 let message = format!("The rate for {bucket} is spent.");
@@ -486,7 +490,7 @@ impl Opus {
                 allowed,
                 placement,
                 limits,
-            } = decided.await?;
+            } = decided.await.map_err(|stopped| stopped.answer(ask_no))?;
             // An account's token that is about to end is renewed first, which
             // sends nothing of the run's.
             let renewed = self.renewed(allowed).await;
