@@ -80,21 +80,6 @@ jobs:
           cargo run --locked --quiet -p contracts-gen -- check
           cargo run --locked --quiet -p workspace-check -- deps
 
-      - name: Lint every crate
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      - name: Compile every test
-        run: cargo test --locked --workspace --no-run
-
-      - name: Test every crate
-        run: cargo test --locked --workspace
-
-      - name: Compile what a release has
-        run: cargo check --locked --release -p cyfrd -p teller
-
-      - name: Check that no crate builds for a release with its test doubles
-        run: scripts/v2/release-guards.sh
-
       - name: Set out cargo-deny
         id: cargo-deny
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -110,6 +95,21 @@ jobs:
       # Not its advisories: one that is published reddens no change here.
       - name: Check that the teller is built of nothing it does not list
         run: cargo deny --manifest-path crates/teller/Cargo.toml --locked check bans licenses sources
+
+      - name: Lint every crate
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Compile every test
+        run: cargo test --locked --workspace --no-run
+
+      - name: Test every crate
+        run: cargo test --locked --workspace
+
+      - name: Compile what a release has
+        run: cargo check --locked --release -p cyfrd -p teller
+
+      - name: Check that no crate builds for a release with its test doubles
+        run: scripts/v2/release-guards.sh
 
   keeper:
     name: Carried, the keeper
