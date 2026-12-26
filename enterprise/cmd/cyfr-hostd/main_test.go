@@ -480,8 +480,12 @@ func TestARestoreHoldsEveryHome(t *testing.T) {
 	}
 	first, _ := creates(t, root, "first.example")
 	second, _ := creates(t, root, "second.example")
-	// Homes that nobody holds were not restored, by this command's word.
+	// Homes that nobody holds were not restored, by this command's word, which
+	// names them.
 	refuses(t, root, "no home is held", "node", "unbar")
+	for _, id := range []string{first, second} {
+		refuses(t, root, id, "node", "unbar")
+	}
 	if _, status := d.ask("first.example"); status != http.StatusOK {
 		t.Errorf("it answered %d", status)
 	}
@@ -689,6 +693,42 @@ func TestWhenAHomeIsDueOutlivesTheDaemon(t *testing.T) {
 		t.Errorf("it is due at %d, and not at %d", due, at)
 	}
 	d.ends(d.terminate)
+}
+
+// However fast a home says anew when it is due, whoever was told has that be
+// so, or later, though the daemon is killed at once.
+func TestWhatWasToldOfWhenAHomeIsDueIsSo(t *testing.T) {
+	t.Parallel()
+	root := daemons(t)
+	d := must(t, root)
+	creates(t, root, "home.example")
+	home, _ := d.ask("home.example")
+	began := time.Now().Add(time.Hour).UnixMilli()
+	const many = 25
+	for i := range many {
+		request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s/rest?next_wake=%d", d.address, began+int64(i)*60_000), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Host, request.Close = "home.example", true
+		got, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Body.Close()
+	}
+	var told []struct {
+		NextWake int64 `json:"next_wake"`
+	}
+	err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &told)
+	d.kill()
+	if err != nil || len(told) != 1 || told[0].NextWake < began {
+		t.Fatalf("it is listed as %+v, %v", told, err)
+	}
+	if is := rows(t, root)["home.example"].NextWake; is.V < told[0].NextWake {
+		t.Errorf("it is due at %d, and whoever asked was told %d", is.V, told[0].NextWake)
+	}
+	gone(t, home.PID) // As it is once nobody hears it.
 }
 
 // What a daemon cannot begin with is said, and is the end of it.

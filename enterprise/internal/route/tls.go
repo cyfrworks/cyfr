@@ -92,7 +92,7 @@ func (a *ACME) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, err
 	}
 	if held(state) {
 		// The CA is asked for nothing by that, and is proved nothing.
-		return a.had(name)
+		return a.had(name, hello)
 	}
 	certificate, err := a.current().GetCertificate(hello)
 	switch {
@@ -109,21 +109,42 @@ func (a *ACME) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, err
 func held(state store.State) bool { return state == store.Barred || state == store.Moving }
 
 // had is the certificate that a home which is held has from before, by which
-// whoever asks for it is told to come back.
-func (a *ACME) had(name string) (*tls.Certificate, error) {
-	// The key is first in it, and then the certificate and those above it.
-	text, err := os.ReadFile(filepath.Join(a.Folder, name))
-	if err != nil {
-		return nil, errHeld
+// whoever asks for it is told to come back. There may be two, as autocert
+// keeps them: by the name one of the kind that is usual, and after a plus one
+// for whoever takes no such. The one that the client takes is shown.
+func (a *ACME) had(name string, hello *tls.ClientHelloInfo) (had *tls.Certificate, err error) {
+	err = errHeld
+	for _, key := range []string{name, name + "+rsa"} {
+		one, failed := a.good(name, key)
+		if failed != nil {
+			continue
+		}
+		if hello.SupportsCertificate(one) == nil {
+			return one, nil
+		}
+		if had == nil {
+			had, err = one, nil
+		}
 	}
-	had, err := tls.X509KeyPair(text, text)
+	return had, err
+}
+
+// good is what is kept by the key, if that is a certificate for the name, and
+// is good now.
+func (a *ACME) good(name, key string) (*tls.Certificate, error) {
+	// The key is first in it, and then the certificate and those above it.
+	text, err := os.ReadFile(filepath.Join(a.Folder, key))
 	if err != nil {
 		return nil, err
 	}
-	if now := time.Now(); now.Before(had.Leaf.NotBefore) || now.After(had.Leaf.NotAfter) {
+	one, err := tls.X509KeyPair(text, text)
+	if err != nil {
+		return nil, err
+	}
+	if now := time.Now(); now.Before(one.Leaf.NotBefore) || now.After(one.Leaf.NotAfter) {
 		return nil, errHeld
 	}
-	return &had, nil
+	return &one, one.Leaf.VerifyHostname(name)
 }
 
 // orders fails unless a certificate may be asked for of the CA for the name.

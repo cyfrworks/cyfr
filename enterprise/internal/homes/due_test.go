@@ -135,6 +135,73 @@ func TestWhenAHomeIsDueIsWrittenDownOnceItCanBe(t *testing.T) {
 	}, next(time.Hour))
 }
 
+// Nobody is told when a home is due before that is written down: a node that
+// is killed then has it be due as it was, and whoever was told would wait.
+func TestWhenAHomeIsDueIsToldOnceItIsWrittenDown(t *testing.T) {
+	began := func() (at []int64) {
+		for minute := range int64(savesAhead + 5) {
+			at = append(at, time.Now().Add(time.Hour).UnixMilli()+60_000*minute)
+		}
+		return at
+	}
+	told := func(b bench, what string, want int64) {
+		b.Helper()
+		synctest.Wait()
+		is := b.home.listed().NextWake
+		if want == 0 && is != nil || want != 0 && (is == nil || *is != want) {
+			b.Errorf("%s: it is due at %v, and not at %d", what, is, want)
+		}
+	}
+	// One that says so many times at once has the last written down later.
+	on(t, func(b bench) {
+		visit := b.enter()
+		p, all := <-b.machine.started, began()
+		for _, at := range all {
+			p.lines <- control.Line{Kind: control.Idle, NextWake: &at}
+		}
+		told(b, "at once", all[savesAhead-1])
+		time.Sleep(saveEach - time.Millisecond)
+		told(b, "before that is written down", all[savesAhead-1])
+		time.Sleep(time.Millisecond)
+		told(b, "once it is", all[len(all)-1])
+		// What it says last as it closes is, with that.
+		for i := range all {
+			at := all[i] + 1
+			p.lines <- control.Line{Kind: control.Idle, NextWake: &at}
+		}
+		synctest.Wait()
+		visit.Leave()
+		if err := b.node.Close(b.Context(), "one"); err != nil {
+			b.Error(err)
+		}
+		told(b, "once it is closed", all[len(all)-1]+1)
+	}, func(p *fake) {
+		p.opens()
+		<-p.told
+		p.ends(0)
+	})
+	// Where it cannot be written down it is due as it was, until it is.
+	on(t, func(b bench) {
+		visit := b.enter()
+		p, all := <-b.machine.started, began()
+		p.lines <- control.Line{Kind: control.Idle, NextWake: &all[0]}
+		told(b, "at first", all[0])
+		b.rows.breaks("row due", "row not due")
+		p.lines <- control.Line{Kind: control.Idle, NextWake: &all[1]}
+		told(b, "where that failed", all[0])
+		p.lines <- control.Line{Kind: control.Idle}
+		told(b, "where that failed too", all[0])
+		b.rows.breaks()
+		time.Sleep(longestBackOff)
+		told(b, "once it could be", 0)
+		visit.Leave()
+	}, func(p *fake) {
+		p.opens()
+		<-p.told
+		p.ends(0)
+	})
+}
+
 // What is due may come while a home backs off, and does not open it before
 // that is over. One that is to be tried again is, though more is due later.
 func TestAHomeThatIsDueKeepsItsBackOff(t *testing.T) {

@@ -241,8 +241,8 @@ func (h *Home) recover(ctx context.Context) error {
 	}
 	if state := Restarted(h.state); state != h.state {
 		// Whatever ended it may have left its lease.
-		leased := time.Now().Add(leaseFor)
-		if err := h.node.Rows.Closed(h.row.ID, store.Said{Reported: h.reported, Leased: leased.UnixMilli()}); err != nil {
+		leased := h.leased.longer(time.Now())
+		if err := h.node.Rows.Closed(h.row.ID, store.Said{Reported: h.reported, Leased: leased.until}); err != nil {
 			return err
 		}
 		h.state, h.leased = state, leased
@@ -254,10 +254,8 @@ func (h *Home) recover(ctx context.Context) error {
 }
 
 func (n *Node) add(row store.Home) *Home {
-	home := &Home{node: n, row: row, state: row.State, reported: row.Reported, due: row.NextWake}
-	if row.Leased != 0 {
-		// No lease stands for longer from now on, whatever the clock was then.
-		home.leased = time.Now().Add(min(time.Until(time.UnixMilli(row.Leased)), leaseFor))
+	home := &Home{
+		node: n, row: row, state: row.State, reported: row.Reported, due: row.NextWake, leased: leaseOf(row.Leased, time.Now()),
 	}
 	n.all[row.ID] = home
 	n.given[row.UIDCyfrd], n.given[row.UIDTeller] = true, true

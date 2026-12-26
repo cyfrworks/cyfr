@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -448,11 +449,26 @@ func (a *authority) had(certificates *ACME, name string, left time.Duration) {
 	if err != nil {
 		a.Fatal(err)
 	}
+	a.keeps(certificates, name, name, left, key.Public(), &pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
+}
+
+// hadRSA is had, of the kind that whoever takes no other is shown, kept where
+// autocert keeps those.
+func (a *authority) hadRSA(certificates *ACME, name string, left time.Duration) {
+	a.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		a.Fatal(err)
+	}
+	a.keeps(certificates, name+"+rsa", name, left, key.Public(), &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+}
+
+func (a *authority) keeps(certificates *ACME, as, name string, left time.Duration, public any, key *pem.Block) {
+	a.Helper()
 	a.left = left
 	defer func() { a.left = 0 }()
-	text := append(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}),
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.leaf(key.Public(), name).Raw})...)
-	if err := errors.Join(os.MkdirAll(certificates.Folder, 0o700), os.WriteFile(filepath.Join(certificates.Folder, name), text, 0o600)); err != nil {
+	text := append(pem.EncodeToMemory(key), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.leaf(public, name).Raw})...)
+	if err := errors.Join(os.MkdirAll(certificates.Folder, 0o700), os.WriteFile(filepath.Join(certificates.Folder, as), text, 0o600)); err != nil {
 		a.Fatal(err)
 	}
 }
@@ -505,6 +521,65 @@ func TestTheCAIsAskedForNothingWhileAHomeIsHeld(t *testing.T) {
 	}
 	time.Sleep(50 * time.Millisecond) // In which it is made anew, if it is.
 	if orders := ca.ordered(); !slices.Equal(orders, []string{host, "home-02.example"}) {
+		t.Errorf("it was asked for %v", orders)
+	}
+}
+
+// A home may have two certificates, of which each client takes one, and is
+// shown it while the home is held as before. One of another name is none.
+func TestAHomeThatIsHeldIsShownTheCertificateThatTheClientTakes(t *testing.T) {
+	ca := newAuthority(t)
+	known := &names{all: map[string]store.State{host: store.Closed, "home-02.example": store.Closed}}
+	certificates := ca.certifies(known)
+	address, _ := ends(t, certificates, tells)
+	ca.asksAt = address
+	trusts := x509.NewCertPool()
+	trusts.AddCert(ca.root)
+	// shown is the kind of the certificate that a client is shown which takes
+	// one kind alone, or any.
+	shown := func(suites ...uint16) string {
+		conn, err := tls.Dial("tcp", address, &tls.Config{ServerName: host, RootCAs: trusts, MaxVersion: tls.VersionTLS12, CipherSuites: suites})
+		if err != nil {
+			return ""
+		}
+		defer conn.Close()
+		return conn.ConnectionState().PeerCertificates[0].PublicKeyAlgorithm.String()
+	}
+	const byRSA, byECDSA = tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+	// By whoever takes no other the CA makes one of that kind.
+	if kind := shown(byRSA); kind != "RSA" {
+		t.Fatalf("it is shown one of %q", kind)
+	}
+	for _, state := range []store.State{store.Barred, store.Moving} {
+		known.is(host, state)
+		if rsa, any, ecdsa := shown(byRSA), shown(byRSA, byECDSA), shown(byECDSA); rsa != "RSA" || any != "RSA" || ecdsa != "" {
+			t.Errorf("one that is %s is shown as %q, %q and %q", state, rsa, any, ecdsa)
+		}
+	}
+	ca.had(certificates, host, time.Hour)
+	if rsa, any, ecdsa := shown(byRSA), shown(byRSA, byECDSA), shown(byECDSA); rsa != "RSA" || any != "ECDSA" || ecdsa != "ECDSA" {
+		t.Errorf("one that has both is shown as %q, %q and %q", rsa, any, ecdsa)
+	}
+	ca.hadRSA(certificates, host, -time.Hour)
+	if rsa := shown(byRSA); rsa != "" {
+		t.Error("one that has ended is shown")
+	}
+	// Whatever is where its own is to be is not its own.
+	for _, key := range []string{host, host + "+rsa"} {
+		for _, one := range []string{host, host + "+rsa"} {
+			if err := os.RemoveAll(filepath.Join(certificates.Folder, one)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ca.had(certificates, "home-02.example", time.Hour)
+		if err := os.Rename(filepath.Join(certificates.Folder, "home-02.example"), filepath.Join(certificates.Folder, key)); err != nil {
+			t.Fatal(err)
+		}
+		if one, err := certificates.GetCertificate(&tls.ClientHelloInfo{ServerName: host}); err == nil {
+			t.Errorf("by %s it is shown one for %v", key, one.Leaf.DNSNames)
+		}
+	}
+	if orders := ca.ordered(); !slices.Equal(orders, []string{host}) {
 		t.Errorf("it was asked for %v", orders)
 	}
 }

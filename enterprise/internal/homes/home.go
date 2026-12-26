@@ -73,11 +73,11 @@ type Home struct {
 	// why is how it ended last, where that was not well, and leased how long
 	// its lease may stand that it did not give back then.
 	why    error
-	leased time.Time
+	leased lease
 
 	// again opens the home by itself: where it retries, at notBefore, and
-	// where something of its own is due, then. due is what the home said last,
-	// open or closed, and last when it was closed.
+	// where something of its own is due, then. due is that as it is written
+	// down, open or closed, and last when it was closed.
 	again   *time.Timer
 	retries bool
 	due     sql.Null[int64]
@@ -532,18 +532,19 @@ func (h *Home) ended(now *life) error {
 	leased := h.leased
 	switch {
 	case end.leased:
-		leased = time.Now().Add(leaseFor)
+		leased = leased.longer(time.Now())
 	case end.returned:
-		leased = time.Time{}
+		leased = lease{}
 	}
-	if end.said.Leased = 0; !leased.IsZero() {
-		end.said.Leased = leased.UnixMilli()
-	}
+	end.said.Leased = leased.until
 	err := h.to(Ended, func(store.State) error { return h.node.Rows.Closed(h.row.ID, end.said) })
 	if err != nil {
 		return err
 	}
 	h.life, h.last, h.why, h.leased = nil, time.Now(), end.why, leased
+	if end.said.NextWake != nil {
+		h.due = *end.said.NextWake
+	}
 	defer h.arrange()
 	switch end.then {
 	case control.Wait:
@@ -642,6 +643,38 @@ func quoted(said string) string {
 	return fmt.Sprintf(", and said %q", said)
 }
 
+// lease is how long a lease of a home's may stand that nobody gave back.
+type lease struct {
+	// until is that in Unix milliseconds, as the home's row has it, or 0. What
+	// is written down again is this number and no other: worked out anew each
+	// time it would be a little less each time.
+	until int64
+	// over is when that is by this process's own count of time, which nobody
+	// sets.
+	over time.Time
+}
+
+// leaseOf is the lease that a row has. None stands for longer from now on than
+// any does, whatever the clock was then.
+func leaseOf(until int64, now time.Time) lease {
+	if until == 0 {
+		return lease{}
+	}
+	return lease{until, now.Add(min(time.UnixMilli(until).Sub(now), leaseFor))}
+}
+
+// longer is the lease where another may have begun now, which is over no
+// sooner than this one.
+func (l lease) longer(now time.Time) lease {
+	over := now.Add(leaseFor)
+	// No part of a millisecond is taken off it.
+	until := over.Add(time.Millisecond - 1).UnixMilli()
+	if l.over.After(over) {
+		over = l.over
+	}
+	return lease{max(l.until, until), over}
+}
+
 // ending is how one life of a home ended.
 type ending struct {
 	then control.Then
@@ -716,12 +749,14 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 		quiet      = time.NewTimer(node.Quiet)
 		silent     <-chan time.Time
 		drained    <-chan time.Time
-		saves      <-chan time.Time
-		// saved is when the home has had as many written down as a second each
-		// would be.
+		// due is when the home said last that it is due, which is written down at
+		// once or as saves says, and nobody is told before it is. saved is when
+		// the home has had as many written down as a second each would be.
+		due   = h.dueAt()
+		saves <-chan time.Time
 		saved time.Time
 	)
-	save := func(due sql.Null[int64]) {
+	save := func() {
 		if saves = nil; !h.saves(due) {
 			saves = time.After(longestBackOff)
 		}
@@ -754,25 +789,22 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 				activation = line.Activation
 				go func() { answered <- process.Answers(ctx) }()
 			default:
-				due, changed := h.hears(now, line, &end.said)
-				if !changed {
+				h.hears(now, line, &end.said)
+				if end.said.NextWake == nil || *end.said.NextWake == due {
 					break
 				}
+				due = *end.said.NextWake
 				if now := time.Now(); saved.Before(now) {
 					saved = now
 				}
 				if saved = saved.Add(saveEach); time.Until(saved) <= savesAhead*saveEach {
-					save(due)
+					save()
 				} else if saved = saved.Add(-saveEach); saves == nil {
 					saves = time.After(saveEach)
 				}
-				h.isDue(due)
 			}
 		case <-saves:
-			h.mu.Lock()
-			due := h.due
-			h.mu.Unlock()
-			save(due)
+			save()
 		case err := <-answered:
 			var opens bool
 			if err == nil {
@@ -814,9 +846,7 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 	// What it said last is in the pipe still.
 	if lines != nil {
 		for line := range lines {
-			if due, changed := h.hears(now, line, &end.said); changed {
-				h.isDue(due) // It is written down with its end.
-			}
+			h.hears(now, line, &end.said)
 		}
 		if broken == nil {
 			broken = process.Unheard()
@@ -889,40 +919,41 @@ func (h *Home) expires(now *life) {
 	now.late = true
 }
 
-// hears takes what the home says of its work. It answers when the home is due
-// by that, and whether that is another time than it was. What it said last is
-// written down once it is closed, whatever was before.
-func (h *Home) hears(now *life, line control.Line, said *store.Said) (due sql.Null[int64], changed bool) {
+// hears takes what the home says of its work, and has in said what is to be
+// written down of that as it closes.
+func (h *Home) hears(now *life, line control.Line, said *store.Said) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now.rests, now.since = line.Kind == control.Idle, time.Now()
 	// No other line says when it is due, or that it is not.
 	if line.Kind != control.Idle && line.Kind != control.Exited {
-		return h.due, false
+		return
 	}
+	said.Generation, said.NextWake = line.Generation, new(sql.Null[int64])
 	if line.NextWake != nil {
-		due = sql.Null[int64]{V: *line.NextWake, Valid: true}
+		*said.NextWake = sql.Null[int64]{V: *line.NextWake, Valid: true}
 	}
-	said.Generation, said.NextWake = line.Generation, &due
-	return due, due != h.due
+}
+
+// dueAt is when the home is due, as it is written down.
+func (h *Home) dueAt() sql.Null[int64] {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.due
 }
 
 // saves writes down when the home is due, which it is by the next node if
-// this one ends before it closes.
+// this one ends before it closes, and has everybody know. Where that fails it
+// is due as it was.
 func (h *Home) saves(due sql.Null[int64]) bool {
 	if err := h.node.Rows.Due(h.row.ID, due); err != nil {
 		h.node.Log.Error("when a home is due is not written down", "home", h.row.ID, "why", err)
 		return false
 	}
-	return true
-}
-
-// isDue has everybody know when the home is due, which is written down first
-// where it can be.
-func (h *Home) isDue(due sql.Null[int64]) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.due = due
+	return true
 }
 
 // quiet is whether the home is quiet, and how long it has to be yet before

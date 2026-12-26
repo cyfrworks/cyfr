@@ -499,6 +499,59 @@ func TestALeaseThatMayStandIsNotForgotten(t *testing.T) {
 	})
 }
 
+// However often a node begins and the home refuses to open, the lease is over
+// when it was to be over at first, and no sooner by any part of a moment.
+func TestALeaseIsNoShorterEachTimeItIsWrittenDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(123_456 * time.Nanosecond) // Seldom is it a whole millisecond.
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, ends(75))
+		b.refused()
+		over := time.Now().Add(leaseFor)
+		if err := b.node.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+		until := b.rows.lease()
+		if time.UnixMilli(until).Before(over) || time.UnixMilli(until-1).After(over) {
+			t.Errorf("a lease that is over at %s is written down as over at %s", over, time.UnixMilli(until))
+		}
+		for i := range 200 {
+			time.Sleep(50*time.Millisecond + 1_777*time.Nanosecond)
+			b = with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Reported: i > 0, Leased: until}}, ends(78))
+			if err := b.node.Open(t.Context(), "one"); err == nil {
+				t.Error("it opened")
+			}
+			if is := b.rows.lease(); is != until {
+				t.Fatalf("after %d times it is %d ms from what it was", i+1, is-until)
+			}
+			if err := b.node.Remove(t.Context(), "one"); err == nil {
+				t.Fatalf("it was removed %s before that was over", time.Until(over))
+			}
+			if err := b.node.Stop(t.Context()); err != nil {
+				t.Error(err)
+			}
+		}
+		b = with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Leased: until}}, lives)
+		time.Sleep(time.Until(over) - time.Nanosecond)
+		if err := b.node.Remove(t.Context(), "one"); err == nil {
+			t.Error("it was removed a moment before that was over")
+		}
+		time.Sleep(time.Millisecond)
+		if err := b.node.Remove(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+	})
+	// Another that may have begun meanwhile makes it longer, and never shorter.
+	now := time.Now()
+	last := leaseOf(now.Add(time.Hour).UnixMilli(), now)
+	for range 3 {
+		next := last.longer(now)
+		if next.until < last.until || next.over.Before(last.over) {
+			t.Errorf("%+v is after %+v", next, last)
+		}
+		last, now = next, now.Add(-time.Minute) // Of a clock that is set back.
+	}
+}
+
 // Each home has an island that no other has, from before there is anything of
 // it until all of it is gone, and those that were made without get theirs.
 func TestEachHomeHasAnIslandOfItsOwn(t *testing.T) {
@@ -601,8 +654,12 @@ func TestWhereNoHomeIsBarredNoneIsDeclared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, state := range []store.State{store.Closed, store.Open, store.Moving} {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
-			if declared, _, err := b.node.Unbar(t.Context()); err == nil {
+			declared, skipped, err := b.node.Unbar(t.Context())
+			if err == nil {
 				t.Errorf("of one that is %s it is said that %v were declared", state, declared)
+			}
+			if !slices.Equal(skipped, []string{"one"}) {
+				t.Errorf("one that is %s is not named: %v", state, skipped)
 			}
 		}
 		for _, homes := range [][]store.Home{nil, {{ID: "one", Host: host, State: store.Removed}}} {

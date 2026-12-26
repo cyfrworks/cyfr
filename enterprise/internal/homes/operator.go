@@ -151,7 +151,7 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 	}
 	return home.put(ctx, []store.State{store.Closed, store.Removed}, func(ctx context.Context) error {
 		home.mu.Lock()
-		removed, leased := home.state == store.Removed, time.Until(home.leased)
+		removed, leased := home.state == store.Removed, time.Until(home.leased.over)
 		home.mu.Unlock()
 		if leased > 0 {
 			return fmt.Errorf("the home did not end well, and its lease may stand for another %s", leased.Round(time.Second)+time.Second)
@@ -218,7 +218,7 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, s
 			return !held
 		})
 		if there > 0 && len(all) == 0 {
-			return nil, nil, errors.New("no home is held for a restore, and none was declared: `cyfr-hostd node bar` holds them")
+			return nil, skipped, errors.New("no home is held for a restore, and none was declared: `cyfr-hostd node bar` holds them")
 		}
 	}
 	for _, home := range all {
