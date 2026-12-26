@@ -51,8 +51,9 @@ const MAX_INTERFACES: usize = 512;
 /// exports and includes.
 const MAX_ITEMS: usize = 4_096;
 /// Of all the copies there can be: of its items, and of its text, which is
-/// where every name and all docs are from.
-const MAX_COPIED_ITEMS: usize = MAX_WORLDS * MAX_ITEMS;
+/// where every name and all docs are from. A folder that has every package of
+/// WASI 0.2 beside its own is within both.
+const MAX_COPIED_ITEMS: usize = 2 * MAX_WORLDS * MAX_ITEMS;
 const MAX_COPIED_BYTES: usize = 32 * 1024 * 1024;
 /// The most a function takes. The reader holds each name to all before it.
 const MAX_ARGUMENTS: usize = 256;
@@ -375,17 +376,19 @@ impl Named {
 }
 
 /// Whether each list between parentheses in `text`, which are what functions
-/// take, is no longer than one may be. What its reader takes for a comment or
-/// a string is in none.
+/// take, is no longer than one may be. A comma within a type parts none of
+/// them, and one after the last begins no other. What its reader takes for a
+/// comment or a string is in none.
 fn lists_are_short(text: &str) -> bool {
     let mut rest = text.chars().peekable();
-    // In a list, as many commas as it has so far.
-    let mut list = None;
+    let (mut in_list, mut arguments) = (false, 0);
+    // Within the arguments of a type, and within one of the function's.
+    let (mut angles, mut in_one) = (0_usize, false);
     while let Some(next) = rest.next() {
         match next {
-            '(' => list = Some(0),
-            ')' => list = None,
-            ',' => list = list.map(|commas| commas + 1),
+            '(' => (in_list, arguments, angles, in_one) = (true, 0, 0, false),
+            ')' => in_list = false,
+            ',' if angles == 0 => in_one = false,
             '"' => {
                 while let Some(next) = rest.next().filter(|next| *next != '"') {
                     if next == '\\' {
@@ -408,9 +411,19 @@ fn lists_are_short(text: &str) -> bool {
                     }
                 }
             }
-            _ => {}
+            _ if next.is_whitespace() => {}
+            _ => {
+                match next {
+                    '<' => angles += 1,
+                    '>' => angles = angles.saturating_sub(1),
+                    _ => {}
+                }
+                if in_list && !in_one {
+                    (arguments, in_one) = (arguments + 1, true);
+                }
+            }
         }
-        if list.is_some_and(|commas| commas > MAX_ARGUMENTS) {
+        if arguments > MAX_ARGUMENTS {
             return false;
         }
     }
@@ -1219,7 +1232,8 @@ pub(crate) mod tests {
         }
         assert_eq!(folder(&apart).map(drop), Err(TOO_LARGE));
         // What there is room for is read.
-        let most = worlds(8, "include base;", &exports(200));
+        // Every package of WASI 0.2 comes to as many copies of as many items.
+        let most = worlds(8, "include base;", &exports(1_990));
         assert!(folder(&most).is_ok());
     }
 
@@ -1315,7 +1329,7 @@ pub(crate) mod tests {
         let list = |count: usize| vec!["a: u8"; count].join(", ");
         for (text, short) in [
             (format!("go: func({});", list(MAX_ARGUMENTS)), true),
-            (format!("go: func({});", list(MAX_ARGUMENTS + 2)), false),
+            (format!("go: func({});", list(MAX_ARGUMENTS + 1)), false),
             // Each by itself, and only what a function takes.
             (format!("go: func({0}); no: func({0});", list(200)), true),
             (
@@ -1342,6 +1356,28 @@ pub(crate) mod tests {
             list(20_000)
         );
         assert_eq!(folder(&wit(&text)).map(drop), Err(TOO_LARGE));
+    }
+
+    #[test]
+    fn what_a_function_takes_is_counted_whatever_each_is_made_of() {
+        for (count, ty, after, expected) in [
+            (256, "u8", "", Ok(())),
+            (256, "u8", ",", Ok(())),
+            (257, "u8", "", Err(TOO_LARGE)),
+            (257, "u8", ",", Err(TOO_LARGE)),
+            (129, "tuple<u8, u8>", "", Ok(())),
+            (90, "result<u8, tuple<u8, u8>>", "", Ok(())),
+            (257, "result<u8, tuple<u8, u8>>", "", Err(TOO_LARGE)),
+        ] {
+            let list: Vec<_> = (0..count).map(|n| format!("a{n}: {ty}")).collect();
+            let text = format!(
+                "package a:b;\nworld w {{ export go: func({}{after}); }}",
+                list.join(", ")
+            );
+            // Its reader takes each that is let through.
+            let read = folder(&wit(&text)).map(drop);
+            assert_eq!(read, expected, "{count} {ty}{after}");
+        }
     }
 
     /// A type written out doubles with each line, and so does every function
