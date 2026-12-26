@@ -28,6 +28,13 @@ pub(crate) fn athanors() -> [AthanorId; 3] {
     people().seated.map(athanor_of)
 }
 
+/// One of them, and its person.
+fn whose(athanor: AthanorId) -> (AthanorId, PersonId) {
+    let found = people().seated.into_iter();
+    let person = { found }.find(|it| athanor_of(*it) == athanor);
+    (athanor, person.expect("it is one of theirs"))
+}
+
 /// An Opus of a home that has them.
 struct Opened {
     opus: Arc<Opus>,
@@ -58,7 +65,8 @@ async fn opened() -> Opened {
 async fn has_them(store: &Store) {
     let written = store.write(Lane::Normal, |tx| {
         let home = tx.home();
-        athanors().into_iter().try_for_each(|it| counts(&home, it))
+        let mut people = people().seated.into_iter();
+        people.try_for_each(|it| counts(&home, athanor_of(it), it))
     });
     written.await.unwrap();
 }
@@ -218,12 +226,6 @@ async fn a_day_has_no_more_rows_of_a_role_than_it_has_counters() {
 /// is counted of it afterwards is not kept either. The others keep theirs.
 #[tokio::test]
 async fn an_erased_athanor_leaves_nothing_of_its_use() {
-    struct Names(String);
-    impl Record for Names {
-        fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-            Ok(Self(format!("{row:?}")))
-        }
-    }
     let clock = clock();
     let opening = opening_with_domains(&clock, &DOMAINS);
     let (store, cap) = (opening.store, Arc::new(opening.cap));
@@ -232,7 +234,7 @@ async fn an_erased_athanor_leaves_nothing_of_its_use() {
     let day = day_at(clock.now().0);
     let counted = async |of: AthanorId| {
         for work in [(HolderKind::Run, ""), (HolderKind::Program, "mcp_1")] {
-            uses(&store, of, day, work, 3).await.unwrap();
+            uses(&store, whose(of), day, work, 3).await.unwrap();
         }
     };
     for of in [gone, stays] {
@@ -261,25 +263,22 @@ async fn an_erased_athanor_leaves_nothing_of_its_use() {
     assert_eq!(used(&store).await, [vec![], vec![3, 3], vec![]]);
     let left = store.read(move |tx| {
         let home = tx.home::<OpusTables>();
-        let (nobody, most) = (Value::Text(""), stored(500));
+        let (stays, gone) = (stays.to_string(), gone.to_string());
         let all = [
-            ("athanor_id", nobody),
+            ("athanor_id", Value::Text(&stays)),
             ("first", stored(0)),
             ("last", stored(u64::MAX)),
-            ("most", most),
         ];
-        let mut left: Vec<Names> = home.many(USE_OF_EACH, all)?;
-        let role = [("role", Value::Text(RUNTIME.name()))];
-        left.extend(home.one::<Names>(READ_TO, role)?);
-        let gone = gone.to_string();
+        let of_others: Vec<Together> = home.many(USE_OF_OTHERS, all)?;
         let known: Option<Count> = home.one(HAS_ATHANOR, [("athanor_id", Value::Text(&gone))])?;
-        Ok::<_, StoreError>((left, known.map(|known| known.0)))
+        let role = [("role", Value::Text(RUNTIME.name()))];
+        let read: Option<Place> = home.one(READ_TO, role)?;
+        let known = known.map(|known| known.0);
+        Ok::<_, StoreError>((of_others.len(), known, read.is_some()))
     });
-    let (left, known) = left.await.unwrap();
-    // Two of who stays, and how far the role was read.
-    assert_eq!((left.len(), known), (3, Some(0)));
-    let gone = gone.to_string();
-    assert!(left.iter().all(|Names(row)| !row.contains(&gone)));
+    // Of anyone but who stays there is no counter left, and how far the role
+    // was read is nobody's.
+    assert_eq!(left.await.unwrap(), (0, Some(0), true));
 }
 
 /// The record of an athanor says it is there to be counted, and one of a
@@ -293,7 +292,10 @@ async fn an_athanor_is_counted_from_when_it_is_made() {
         kind: ATHANOR_MADE,
         source_id: String::new(),
         source_revision: Revision(1),
-        payload: serde_json::Value::Null,
+        payload: serde_json::to_value(AthanorMade {
+            person: people().seated[0],
+        })
+        .unwrap(),
     };
     let found = store.write(Lane::Normal, move |tx| {
         for of in [
@@ -365,7 +367,9 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
         (other, "mcp_2", 1),
     ] {
         let work = (HolderKind::Program, subject);
-        uses(&home.store, of, day, work, amount).await.unwrap();
+        uses(&home.store, whose(of), day, work, amount)
+            .await
+            .unwrap();
     }
     for (of, name, server) in [(me, "claude", "mcp_1"), (other, "theirs", "mcp_2")] {
         let row = format!(

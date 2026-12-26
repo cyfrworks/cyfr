@@ -26,8 +26,8 @@ use prima::json::MAX_SAFE_INTEGER;
 use prima::locus::pool::HolderKind;
 use prima::mac::Key;
 use prima::task::{Exit, Work};
-use prima::{AthanorId, Refusal, ScopeId};
-use sanctum::ATHANOR_MADE;
+use prima::{AthanorId, PersonId, Refusal, ScopeId};
+use sanctum::{ATHANOR_MADE, AthanorMade};
 
 use crate::Opus;
 use crate::core::usage::{
@@ -58,7 +58,7 @@ pub struct Usage<'o> {
     pub(crate) opus: &'o Opus,
 }
 
-/// Writes down each athanor the home makes, by its id alone: its work may be
+/// Writes down each athanor the home makes and whose it is: its work may be
 /// counted from then on. No row of it is entered.
 pub(crate) struct Counted;
 
@@ -73,7 +73,8 @@ impl Consumer for Counted {
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         if let Some(ScopeId::Athanor(made)) = record.scope() {
-            counts(&tx.home(), made)?;
+            let AthanorMade { person } = record.read()?;
+            counts(&tx.home(), made, person)?;
         }
         Ok(Reaction::Done)
     }
@@ -108,11 +109,20 @@ impl Record for Place {
     }
 }
 
-/// The work of `athanor`, which this home has, is counted.
-pub(crate) fn counts(home: &Home<'_, '_>, athanor: AthanorId) -> Result<(), StoreError> {
+/// The work of `athanor`, which this home has and which is `person`'s, is
+/// counted.
+pub(crate) fn counts(
+    home: &Home<'_, '_>,
+    athanor: AthanorId,
+    person: PersonId,
+) -> Result<(), StoreError> {
     if !has(home, athanor)? {
-        let athanor = athanor.to_string();
-        home.run(ADD_ATHANOR, [("athanor_id", Value::Text(&athanor))])?;
+        let (athanor, person) = (athanor.to_string(), person.to_string());
+        let row = [
+            ("athanor_id", Value::Text(&athanor)),
+            ("person_id", Value::Text(&person)),
+        ];
+        home.run(ADD_ATHANOR, row)?;
     }
     Ok(())
 }
@@ -357,8 +367,8 @@ pub(crate) struct Took {
     pub(crate) amount: u64,
 }
 
-/// How much of one kind of work of one athanor took on one day.
-struct Each(AthanorId, Took);
+/// How much of one kind of work of one person took on one day.
+struct Each(PersonId, Took);
 
 /// How much a day took in all, and of how many people.
 struct Together {
@@ -395,14 +405,14 @@ impl Record for Took {
 
 impl Record for Each {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let athanor = AthanorId::parse(row.text("athanor_id")?).map_err(|_| CORRUPT)?;
+        let person = PersonId::parse(row.text("person_id")?).map_err(|_| CORRUPT)?;
         let took = Took {
             day: natural(row, "day")?,
             kind: kind(row)?,
             program: None,
             amount: amount(row)?,
         };
-        Ok(Self(athanor, took))
+        Ok(Self(person, took))
     }
 }
 
@@ -456,7 +466,7 @@ pub(crate) fn of_each(
     home: &HomeRead<'_, '_, OpusTables>,
     me: ScopeId,
     days: Days,
-) -> Result<Vec<(AthanorId, Took)>, StoreError> {
+) -> Result<Vec<(PersonId, Took)>, StoreError> {
     let me = me.to_string();
     let of = [
         ("athanor_id", Value::Text(&me)),

@@ -309,14 +309,15 @@ arca::statements! { OpusTables;
     USE_OF_OTHERS = query "SELECT u.day, sum(u.amount) AS amount, count(DISTINCT u.athanor_id) AS people
         FROM opus_usage u WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
         GROUP BY u.day ORDER BY u.day DESC";
-    // The same by athanor and kind, for an administrator alone.
-    USE_OF_EACH = query "SELECT u.athanor_id, u.day, u.kind, sum(u.amount) AS amount
-        FROM opus_usage u WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
-        GROUP BY u.day, u.athanor_id, u.kind
-        ORDER BY u.day DESC, sum(u.amount) DESC, u.athanor_id, u.kind LIMIT :most";
+    // The same by person and kind, for an administrator alone.
+    USE_OF_EACH = query "SELECT a.person_id, u.day, u.kind, sum(u.amount) AS amount
+        FROM opus_usage u JOIN opus_usage_athanors a ON a.athanor_id = u.athanor_id
+        WHERE u.athanor_id <> :athanor_id AND u.day BETWEEN :first AND :last
+        GROUP BY u.day, a.person_id, u.kind
+        ORDER BY u.day DESC, sum(u.amount) DESC, a.person_id, u.kind LIMIT :most";
 
     HAS_ATHANOR = query "SELECT count(*) AS n FROM opus_usage_athanors a WHERE a.athanor_id = :athanor_id";
-    ADD_ATHANOR = insert opus_usage_athanors (athanor_id);
+    ADD_ATHANOR = insert opus_usage_athanors (athanor_id, person_id);
 
     READ_TO = query "SELECT r.boot, r.seen FROM opus_usage_reports r WHERE r.role = :role";
     ADD_REPORT = insert opus_usage_reports (role, boot, seen);

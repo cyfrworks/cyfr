@@ -29,8 +29,8 @@ use prima::task::BoxFuture;
 use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Secret, Seq};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{
-    Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept, athanor_of,
-    person,
+    Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept,
+    athanor_of, bob, person,
 };
 use sanctum::{
     Caller, Custody, Handlers, Outcome, RawCall, RawSubject, Sanctum, SignInAnswer, Subscribe,
@@ -292,13 +292,21 @@ impl Handlers for Servers {
 const ORIGIN: &str = "https://home.example";
 
 /// The first account that ever was, signed in to a home whose Gate decides by
-/// its own rows: the caller its browser is, who it is there, and their
-/// athanor. They administer it.
+/// its own rows (`signs_in`). They administer it.
 pub async fn signed_in(sanctum: &Sanctum) -> (Caller, PersonId, prima::AthanorId) {
+    signs_in(sanctum, &alice()).await
+}
+
+/// `account`, which the home lets in, signed in: the caller its browser is,
+/// who it is there, and their athanor.
+pub async fn signs_in(
+    sanctum: &Sanctum,
+    account: &Account,
+) -> (Caller, PersonId, prima::AthanorId) {
     let people = sanctum.people();
     let asked = people.challenge(ORIGIN).await.unwrap();
     let answer = SignInAnswer {
-        signed: alice().passkey_signs(&asked.request),
+        signed: account.passkey_signs(&asked.request),
         origin: ORIGIN.to_owned(),
         ingress: Ingress::Loopback,
     };
@@ -395,7 +403,7 @@ impl Home {
             handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
             fences: Arc::new(RunFences),
-            directory: Arc::new(Directory::holding(&[&alice()])),
+            directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);

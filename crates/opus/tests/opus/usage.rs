@@ -10,13 +10,15 @@ use compendium::Compendium;
 use compendium::ports::Facts;
 use compendium::testkit::FakeBuilds;
 use opus::Opus;
-use opus::ops::usage::UsedKind;
+use opus::ops::usage::{TheirsKind, UsedKind};
 use opus::ops::{UsageHandlers, UsageRead, UsageReadAnswer};
 use opus::testkit::Scripted;
-use opus::testkit::locus::pool::{Of, Pool, has};
+use opus::testkit::locus::pool::{Of, Pool, has, uses};
 use prima::locus::pool::HolderKind;
 use prima::{AthanorId, Catalog, HomeId, PersonId};
-use sanctum::testing::{AllowGate, NoQuota, Parts, athanor_of, people, person};
+use sanctum::testing::{
+    AllowGate, NoQuota, Parts, athanor_of, bob, channel, key_of, lets_in, people, person,
+};
 use sanctum::{Caller, RawCall, Sanctum};
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -49,7 +51,7 @@ impl Home {
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
         let opus = Scripted::default().opus(sanctum.clone(), Arc::new(compendium));
         for with in with {
-            has(&opus, athanor_of(*with)).await.unwrap();
+            has(&opus, *with).await.unwrap();
         }
         Self {
             this: sanctum.store().home(),
@@ -76,8 +78,13 @@ impl Home {
     }
 }
 
-/// `usage.read` by `who`, through the Gate. Nobody here is an administrator.
-async fn told(sanctum: &Sanctum, opus: &Arc<Opus>, who: &Caller, args: serde_json::Value) -> Told {
+/// `usage.read` by `who`, through the Gate.
+async fn reads(
+    sanctum: &Sanctum,
+    opus: &Arc<Opus>,
+    who: &Caller,
+    args: serde_json::Value,
+) -> UsageReadAnswer {
     let call = RawCall::new(to_raw_value(&args).unwrap().into());
     let first = opus.clone();
     let answered = sanctum.gate().answer::<UsageRead>(
@@ -86,12 +93,16 @@ async fn told(sanctum: &Sanctum, opus: &Arc<Opus>, who: &Caller, args: serde_jso
         |call| Box::pin(async move { UsageHandlers::read(&*first, call).await }),
         |_| unreachable!("a read has no key"),
     );
-    let answer = serde_json::from_str(answered.await.unwrap().get()).unwrap();
+    serde_json::from_str(answered.await.unwrap().get()).unwrap()
+}
+
+/// What `who`, who is no administrator, is told.
+async fn told(sanctum: &Sanctum, opus: &Arc<Opus>, who: &Caller, args: serde_json::Value) -> Told {
     let UsageReadAnswer::Usage {
         yours,
         others,
         people,
-    } = answer;
+    } = reads(sanctum, opus, who, args).await;
     assert!(people.is_none());
     let yours = yours.into_iter().map(|it| {
         let kind = match it.kind {
@@ -299,8 +310,13 @@ async fn whoever_signs_in_is_counted_from_then_on() {
     let work = || Of::one(this, home.athanor, today, HolderKind::Run);
     runtime.counts(work(), 1_000);
     runtime.read_by(&home.opus).await;
-    let told = async || told(&home.sanctum, &home.opus, &me, json!({})).await.0;
-    assert_eq!(told().await, []);
+    let told = async || {
+        let UsageReadAnswer::Usage { yours, .. } =
+            reads(&home.sanctum, &home.opus, &me, json!({})).await;
+        let yours = yours.into_iter().map(|it| (it.day, it.kind, it.amount));
+        yours.collect::<Vec<_>>()
+    };
+    assert!(told().await.is_empty());
     home.opus.start();
     let (stop, hears) = home.tasks.take("opus.usage").unwrap();
     // It hears of all there is as it is first looked at, and waits for more.
@@ -309,5 +325,73 @@ async fn whoever_signs_in_is_counted_from_then_on() {
     drop(stop);
     runtime.counts(work(), 2_000);
     runtime.read_by(&home.opus).await;
-    assert_eq!(told().await, [(today, "run", 2)]);
+    assert!(told().await == [(today, UsedKind::Run, 2)]);
+}
+
+/// Whoever administers the home, at their own browser, is told of everyone
+/// else by who they are, day and kind, and of no program's name. Nobody else
+/// is, and neither is what acts for the administrator.
+#[tokio::test]
+async fn an_administrator_is_told_of_each_person_and_nobody_else_is() {
+    let hosts = opus::testkit::Hosts::default();
+    let nowhere = "http://127.0.0.1:1";
+    let opened = support::Home::open_live(nowhere, nowhere, hosts, Default::default());
+    let (home, admin) = opened.await;
+    let sanctum = &home.sanctum;
+    lets_in(sanctum, &bob()).await;
+    let (theirs, them, their_athanor) = support::signs_in(sanctum, &bob()).await;
+    let today = home.clock.now().0 / (24 * 60 * 60 * 1_000);
+    for (of, day, kind, subject, amount) in [
+        ((home.athanor, home.me), today, HolderKind::Run, "", 100),
+        ((their_athanor, them), today, HolderKind::Run, "", 1),
+        (
+            (their_athanor, them),
+            today,
+            HolderKind::Program,
+            "mcp_1",
+            4,
+        ),
+        (
+            (their_athanor, them),
+            today,
+            HolderKind::Program,
+            "mcp_2",
+            5,
+        ),
+        (
+            (their_athanor, them),
+            today - 1,
+            HolderKind::Computer,
+            "",
+            6,
+        ),
+        (
+            (their_athanor, them),
+            today - 9,
+            HolderKind::Computer,
+            "",
+            7,
+        ),
+    ] {
+        let used = uses(sanctum.store(), of, day, (kind, subject), amount);
+        used.await.unwrap();
+    }
+    let people = async |who: &Caller| {
+        let UsageReadAnswer::Usage { people, .. } =
+            reads(sanctum, &home.opus, who, json!({})).await;
+        people.map(|people| {
+            let each = people.into_iter();
+            let each = each.map(|it| (it.person, it.day, it.kind, it.amount));
+            each.collect::<Vec<_>>()
+        })
+    };
+    let expected = [
+        (them, today, TheirsKind::Program, 9),
+        (them, today, TheirsKind::Run, 1),
+        (them, today - 1, TheirsKind::Computer, 6),
+    ];
+    assert!(people(&admin).await.is_some_and(|told| told == expected));
+    assert!(people(&theirs).await.is_none());
+    let key = key_of(sanctum, home.me).await;
+    assert!(people(&channel(key, home.me)).await.is_none());
 }

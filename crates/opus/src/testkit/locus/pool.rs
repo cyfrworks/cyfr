@@ -11,7 +11,8 @@ use prima::json::{self, Value, object};
 use prima::locus::envelope::{self, AUTH_HEADER};
 use prima::locus::pool::HolderKind;
 use prima::mac::{Key, Unverified};
-use prima::{AthanorId, HomeId, Secret};
+use prima::{AthanorId, HomeId, PersonId, Secret};
+use sanctum::testing::athanor_of;
 use tokio::io::BufReader;
 use tokio::net::TcpListener;
 
@@ -77,21 +78,23 @@ pub struct Pool {
     counted: Arc<Mutex<Counted>>,
 }
 
-/// The home of `opus` has `athanor`, as the record says that a home is owed of
-/// each one it makes: whom a test's Gate lets in is in no row.
-pub async fn has(opus: &Opus, athanor: AthanorId) -> Result<(), StoreError> {
+/// The home of `opus` has the athanor of `person`, as the record says that a
+/// home is owed of each one it makes: whom a test's Gate lets in is in no
+/// row.
+pub async fn has(opus: &Opus, person: PersonId) -> Result<(), StoreError> {
     let store = opus.sanctum.store();
     let written = store.write(Lane::Normal, move |tx| {
-        crate::usage::counts(&tx.home(), athanor)
+        crate::usage::counts(&tx.home(), athanor_of(person), person)
     });
     written.await
 }
 
-/// The work of `of` came to `amount` on `day`, in the rows of a home that has
-/// that athanor from now, as though the backends service had counted it.
+/// The work of `of`, which is `person`'s, came to `amount` on `day`, in the
+/// rows of a home that has that athanor from now, as though the backends
+/// service had counted it.
 pub async fn uses(
     store: &Store,
-    of: AthanorId,
+    (of, person): (AthanorId, PersonId),
     day: u64,
     (kind, subject): (HolderKind, &str),
     amount: u64,
@@ -104,7 +107,7 @@ pub async fn uses(
         amount,
     };
     let written = store.write(Lane::Normal, move |tx| {
-        crate::usage::counts(&tx.home(), of)?;
+        crate::usage::counts(&tx.home(), of, person)?;
         crate::usage::writes(&tx.home(), Role::Backends, "a", [used])
     });
     written.await
