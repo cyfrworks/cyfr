@@ -46,7 +46,7 @@ RUN npm run build
 
 # The users and their folders. The home's group is the teller's own, so that
 # the socket it makes in the folder they share is the home's to open.
-FROM busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS files
+FROM busybox:1.38-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS files
 RUN set -eu; \
     mkdir -p /root-of/etc /root-of/run /root-of/srv; \
     cd /root-of; \
