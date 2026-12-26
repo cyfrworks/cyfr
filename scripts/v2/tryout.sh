@@ -105,9 +105,12 @@ id=$(there "docker image inspect --format '{{.Id}}' $image")
 [[ $id =~ ^sha256:[0-9a-f]{64}$ && " $ids " == *" $id "* ]] || { echo "$TRYOUT_HOST has $id as $image, which is none of $ids" >&2; exit 1; }
 tar --create --directory "$root" --owner 0 --group 0 -- "${files[@]}" |
   there "$is_home && tar --extract --no-same-owner"
+# The settings hold the key of the home's Locus: the file they are written to
+# is its owner's alone from the moment it is there, and one left from a run
+# that was cut short is not written into.
 there "$is_home && set -e
-  sed 's|^CYFRD_IMAGE=.*|CYFRD_IMAGE=$image|' deploy/v2/.env >deploy/v2/.env.next
-  chmod 600 deploy/v2/.env.next
+  rm -f deploy/v2/.env.next
+  (umask 077 && sed 's|^CYFRD_IMAGE=.*|CYFRD_IMAGE=$image|' deploy/v2/.env >deploy/v2/.env.next)
   grep -qx 'CYFRD_IMAGE=$image' deploy/v2/.env.next
   mv deploy/v2/.env.next deploy/v2/.env
   docker compose --project-directory deploy/v2 up --detach --quiet-pull --remove-orphans

@@ -9,7 +9,9 @@
 // which card went to be signed. A secret is sealed before it is a call.
 
 import type { Card } from "./cards.ts";
-import { type Outcome, type Sync, refused } from "./sync.ts";
+import { type Outcome, type Sync, refused, sendable } from "./sync.ts";
+import { isObject } from "./wire/port.ts";
+import { isCardId } from "./wire/rejection.ts";
 
 /** The tab's own storage. */
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
@@ -40,6 +42,10 @@ export function pagesOf(directory: string, kernel: string): string {
 }
 
 const WAITING = "cyfr.waiting";
+/** A call's key as the home takes one: visible ASCII with no space, no longer than a key is. */
+const KEY = /^[\x21-\x7e]{1,128}$/;
+/** An operation's name as the home reads one (`prima::op`): `family.action`, lowercase words of letters, digits and `_`, in 64 bytes. */
+const NAME = /^(?=.{1,64}$)[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
 const HANDOFF = "cyfr.handoff";
 
 /** Why a card is not signed from a tab that did not ask for its change. */
@@ -88,7 +94,7 @@ export class Confirmations {
 
   /** Whether the call `card` was raised for is this tab's to make again. */
   holds(card: string): boolean {
-    return card in this.#waiting();
+    return this.#asked(card) !== undefined;
   }
 
   /** The session is over: no call it held is made in another. */
@@ -111,8 +117,8 @@ export class Confirmations {
    * and what it was answered, or to the settlement's answer alone.
    */
   async signed(card: string, revision: number, signed: string, framed = false): Promise<{ asked?: Asked; outcome: Outcome }> {
-    const asked = this.#waiting()[card];
-    if (!asked && !framed) return { outcome: { refusal: elsewhere() } };
+    const asked = this.#asked(card);
+    if (!isCardId(card) || (!asked && !framed)) return { outcome: { refusal: elsewhere() } };
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
     if ("refusal" in settled || !asked) return { outcome: settled };
     const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
@@ -126,8 +132,23 @@ export class Confirmations {
     return this.#sync.call("system.settle", { card: card.card, revision: card.revision, verdict }, crypto.randomUUID());
   }
 
+  /**
+   * The call kept for `card`: its own, under a card's id, and whole. What every object has (`toString`, `__proto__`)
+   * is no call, and neither is what the tab's storage holds there that could not be made again as one.
+   */
+  #asked(card: string): Asked | undefined {
+    const waiting: Record<string, unknown> = this.#waiting();
+    const kept = isCardId(card) && Object.hasOwn(waiting, card) ? waiting[card] : undefined;
+    if (!isObject(kept) || !isObject(kept.args)) return undefined;
+    const { op, args, idem } = kept;
+    const named = typeof op === "string" && NAME.test(op) && typeof idem === "string" && KEY.test(idem);
+    // It is made again naming its card, and has to be something the home takes then: a signature is spent by settling.
+    return named && sendable({ t: "call", id: Number.MAX_SAFE_INTEGER, op, args, idem, confirmation: card }) ? { op, args, idem } : undefined;
+  }
+
   #waiting(): Record<string, Asked> {
-    return held<Record<string, Asked>>(this.#store, WAITING) ?? {};
+    const kept = held<unknown>(this.#store, WAITING);
+    return isObject(kept) ? (kept as Record<string, Asked>) : {};
   }
 
   #keep(waiting: Record<string, Asked>): void {

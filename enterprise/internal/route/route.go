@@ -48,9 +48,10 @@ type router struct {
 
 // NewServer serves the listener that an operator's proxy on this machine
 // forwards to: what that says of the client is believed, and nothing the
-// client says.
-func NewServer(homes Homes, log *slog.Logger) *http.Server {
-	return &http.Server{
+// client says. With certificates it is everybody's who connects, by TLS, and
+// nobody is believed.
+func NewServer(homes Homes, log *slog.Logger, certificates Certificates) *http.Server {
+	server := &http.Server{
 		Handler: newRouter(homes, log, time.Second),
 		// net/http would answer `OPTIONS *` by itself, whoever it is for.
 		DisableGeneralOptionsHandler: true,
@@ -62,6 +63,20 @@ func NewServer(homes Homes, log *slog.Logger) *http.Server {
 		// What it would say by itself may have in it what went through.
 		ErrorLog: silent,
 	}
+	if certificates != nil {
+		server.TLSConfig = terminates(certificates)
+		server.Protocols = new(http.Protocols)
+		server.Protocols.SetHTTP1(true)
+	}
+	return server
+}
+
+// Serve serves the listener until the server is closed.
+func Serve(server *http.Server, listener net.Listener) error {
+	if server.TLSConfig != nil {
+		return server.ServeTLS(listener, "", "")
+	}
+	return server.Serve(listener)
 }
 
 // silent is where what net/http writes by itself goes.
@@ -110,6 +125,10 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	if !isOrigin(request) {
 		through.status = http.StatusBadRequest
 		http.Error(w, "This is no request a CYFR takes.", http.StatusBadRequest)
+		return
+	}
+	if !isNamed(request) {
+		through.status = refuse(w, homes.ErrUnknown)
 		return
 	}
 	visit, err := r.homes.Enter(request.Context(), hostname(request.Host))
@@ -206,12 +225,15 @@ func target(in *http.Request) *url.URL {
 
 // client is the address the operator's proxy says it was asked from: the
 // last it names, since those before are what it was told itself. Where it
-// names none, it is the proxy's own.
+// names none, it is the proxy's own. By TLS there is no proxy, and it is
+// that of whoever connected.
 func client(in *http.Request) string {
-	named := strings.Join(in.Header.Values("X-Forwarded-For"), ",")
-	last := strings.TrimSpace(named[strings.LastIndex(named, ",")+1:])
-	if at, err := netip.ParseAddr(last); err == nil {
-		return at.Unmap().WithZone("").String()
+	if in.TLS == nil {
+		named := strings.Join(in.Header.Values("X-Forwarded-For"), ",")
+		last := strings.TrimSpace(named[strings.LastIndex(named, ",")+1:])
+		if at, err := netip.ParseAddr(last); err == nil {
+			return at.Unmap().WithZone("").String()
+		}
 	}
 	if at, err := netip.ParseAddrPort(in.RemoteAddr); err == nil {
 		return at.Addr().Unmap().WithZone("").String()

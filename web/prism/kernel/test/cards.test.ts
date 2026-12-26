@@ -393,6 +393,12 @@ test("what is no card is not shown", () => {
     { ...line, title: { html: "<b>" } },
     { ...line, kind: "notice" },
     { ...line, kind: "constructor", verdicts: [] },
+    // A card is named by a card's id, and by nothing every object has.
+    { ...line, card: "toString" },
+    { ...line, card: "__proto__" },
+    { ...line, card: "card_1" },
+    { ...line, card: line.card.replace("-b745-", "-c745-") },
+    { ...line, card: 7 },
     { ...line, title: "" },
     { ...line, payload: { html: "<b>" } },
     // A kind is answered what its own row says, and nothing of another's.
@@ -415,6 +421,76 @@ test("what is no card is not shown", () => {
     assert.equal(readCard(item), undefined);
   }
   assert.equal(dialog.open, false);
+});
+
+test("a name every object has is no card of this tab's: nothing is held, signed or settled under one", async () => {
+  const { home, store, confirmations } = layered();
+  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  await settle();
+  assert.equal(confirmations.holds(CARD), true);
+  const sent = home.sent.length;
+  const none = ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf", "", "card_1", CARD.replace("-b745-", "-0745-"), CARD.replace("-b745-", "-c745-")];
+  const refused = async () => {
+    for (const name of none) {
+      assert.equal(confirmations.holds(name), false, name);
+      for (const framed of [false, true]) {
+        assert.deepEqual(await confirmations.signed(name, 1, "c2lnbmVk", framed), { outcome: { refusal: elsewhere() } }, name);
+      }
+    }
+    assert.equal(home.sent.length, sent);
+  };
+  await refused();
+
+  // Nor is one a call the tab's storage was made to hold under such a name.
+  const kept = '{"op":"key.create","args":{},"idem":"k2"}';
+  store.setItem("cyfr.waiting", `{${none.map((name) => `${JSON.stringify(name)}:${kept}`).join(",")}}`);
+  await refused();
+  // And storage that holds no calls at all holds none.
+  for (const held of ['"card"', "7", "[]", "null", "{"]) {
+    store.setItem("cyfr.waiting", held);
+    assert.equal(confirmations.holds(CARD), false, held);
+    assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, held);
+  }
+  assert.equal(home.sent.length, sent);
+});
+
+test("what the tab's storage holds under a card that is no call is not signed for: no signature is spent on it", async () => {
+  const { home, store, confirmations } = layered();
+  const sent = home.sent.length;
+  const call = { op: "vault.put", args: { entry: "e" }, idem: "k1" };
+  const none: unknown[] = [null, 7, {}, "vault.put", [], [call], true];
+  // A call with a part missing, or of another kind than a call's.
+  none.push({ op: call.op, args: call.args }, { op: call.op, idem: call.idem }, { args: call.args, idem: call.idem });
+  none.push({ ...call, op: 7 }, { ...call, idem: null }, { ...call, args: null }, { ...call, args: [] }, { ...call, args: "{}" });
+  // A call nobody could name or key, and one too large to be made again once its card is named beside it.
+  none.push({ ...call, op: "" }, { ...call, idem: "" }, { ...call, idem: "k".repeat(129) }, { ...call, idem: "k\tk" }, { ...call, idem: "cl\u00e9" });
+  // A key with a space in it, and a name that is no operation's: one word, a blank, a capital, three words, more than a name spans.
+  none.push({ ...call, idem: "k 1" }, { ...call, idem: " " });
+  for (const op of ["nothing", " ", "Vault.put", "a.b.c", `vault.${"p".repeat(59)}`, "vault.", ".put", "vault.9put", "vault.put\n", "v\u00e4ult.put"]) none.push({ ...call, op });
+  none.push({ ...call, args: { entry: "e".repeat(256 * 1024) } });
+  const most = (size: number) => ({ ...call, args: { entry: "e".repeat(size) } });
+  const frame = (kept: object) => JSON.stringify({ t: "call", id: Number.MAX_SAFE_INTEGER, ...kept, confirmation: CARD }).length;
+  // One byte past what a frame holds is too large, and the frame itself is not.
+  const room = 256 * 1024 - frame(most(0));
+  assert.equal(frame(most(room)), 256 * 1024);
+  none.push(most(room + 1));
+  for (const kept of none) {
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
+    assert.equal(confirmations.holds(CARD), false, JSON.stringify(kept));
+    assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, JSON.stringify(kept));
+  }
+  assert.equal(home.sent.length, sent);
+  // The call whole is held, and nothing else was in its way: the longest key, and the most a frame holds.
+  for (const kept of [{ ...call, idem: "k".repeat(128) }, { ...call, idem: "!~" }, { ...call, op: `vault.${"p".repeat(58)}` }, { ...call, op: "a1_b.c_2" }, most(room)]) {
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
+    assert.equal(confirmations.holds(CARD), true);
+  }
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: call }));
+  assert.equal(confirmations.holds(CARD), true);
+  void confirmations.signed(CARD, 3, "c2lnbmVk");
+  const settled = home.sent.at(-1) as Json;
+  assert.deepEqual([home.sent.length, settled.op], [sent + 1, "system.settle"]);
 });
 
 test("a change is signed on the account's pages, settled, and made again to the letter", async () => {

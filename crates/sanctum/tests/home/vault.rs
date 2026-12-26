@@ -349,6 +349,7 @@ async fn a_destination_is_narrowed_and_never_widened() {
     // A teller that refuses leaves it as it was.
     let refused = Answer::Refused {
         why: TellerRefusal::Busy,
+        sent: false,
     };
     let _ = home.teller.clone().answers(Ok(refused));
     let narrower = || json!({ "entry": KEY, "destination": to_paths(&["/v1/chat"]) });

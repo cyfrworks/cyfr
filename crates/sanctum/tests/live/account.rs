@@ -156,7 +156,8 @@ impl sanctum::ExecutionFences for AtWork {
 
 #[tokio::test]
 async fn a_home_connects_an_account_attaches_it_and_renews_it() {
-    let teller = Teller::start(&[]);
+    let authority = Authority::new();
+    let teller = Teller::start(&[&authority.root()]);
     let parts = Parts {
         custody: Custody::new(&teller.socket()),
         directory: Arc::new(Directory::holding(&[&alice()])),
@@ -185,23 +186,17 @@ async fn a_home_connects_an_account_attaches_it_and_renews_it() {
     let me = me.await.unwrap().into();
     let home = Signed { sanctum, me };
 
-    let provider = TcpListener::bind((own_address(), 0)).await.unwrap();
-    let address = provider.local_addr().unwrap();
-    let served = tokio::spawn(async move {
+    // The provider and what its tokens are for, at one address over TLS.
+    let (address, at) = free_address().await;
+    let mut provider = authority.serves(at, 4);
+    let served = tokio::task::spawn_blocking(move || {
         let says = [
             r#"{"access_token":"ya29.first","refresh_token":"1//r","expires_in":3600}"#,
             "you sent ya29.first.",
             r#"{"access_token":"ya29.second","expires_in":3600}"#,
             "you sent ya29.second.",
         ];
-        let mut asked = Vec::new();
-        for body in says {
-            let (mut stream, _) = provider.accept().await.unwrap();
-            asked.push(taken(&mut stream).await);
-            let answer = answer_of(body);
-            stream.write_all(answer.as_bytes()).await.unwrap();
-        }
-        asked
+        says.map(|body| provider.answers(&answer_of(body)))
     });
 
     // The client, sealed as the kernel's form seals it.
@@ -209,8 +204,9 @@ async fn a_home_connects_an_account_attaches_it_and_renews_it() {
         Box::pin(async move { home.intake(call).await })
     });
     let answered = answer(answered.await);
-    let exchange = format!("http://{UPSTREAM}:{}/token", address.port());
+    let exchange = format!("https://{UPSTREAM}:{}/token", address.port());
     let mut bound = binding(CredentialKind::OauthClient, address.port());
+    bound.destination.scheme = Scheme::Https;
     bound.home = home.sanctum.store().home();
     bound.athanor = serde_json::from_value(answered["intake"]["athanor"].clone()).unwrap();
     bound.entry = EntryId::parse(CLIENT).unwrap();
@@ -260,7 +256,7 @@ async fn a_home_connects_an_account_attaches_it_and_renews_it() {
     let sends = async |number| {
         let allowed = home.attaches(number, &bound.destination).await;
         let allowed = vault.renewed(allowed, &at).await.unwrap();
-        let request = request("http", address.port(), address, "{}");
+        let request = request("https", address.port(), address, "{}");
         let mut sent = sanctum::testing::custody::sends(home.sanctum.custody(), allowed, request)
             .await
             .unwrap();

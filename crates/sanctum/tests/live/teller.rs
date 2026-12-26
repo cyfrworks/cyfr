@@ -290,11 +290,16 @@ impl Authority {
         std::fs::read_to_string(self.0.0.join("root.crt")).unwrap()
     }
 
-    /// `UPSTREAM` at `address`, for one connection: OpenSSL's own server,
-    /// since no crate here may speak TLS.
-    pub fn serves(&self, address: std::net::SocketAddrV4) -> Secured {
+    /// `UPSTREAM` at `address`, for so many `connections` one after another:
+    /// OpenSSL's own server, since no crate here may speak TLS. It listens
+    /// once this is back.
+    pub fn serves(&self, address: std::net::SocketAddrV4, connections: usize) -> Secured {
+        // One more, for the connection that finds it listening and says
+        // nothing.
+        let accepted = (connections + 1).to_string();
         let child = Command::new("openssl")
-            .args(["s_server", "-quiet", "-naccept", "1", "-alpn", "http/1.1"])
+            .args(["s_server", "-quiet", "-alpn", "http/1.1"])
+            .args(["-naccept", &accepted])
             .args(["-cert", "host.crt", "-key", "host.key"])
             .args(["-accept", &address.to_string()])
             .current_dir(&self.0.0)
@@ -302,7 +307,16 @@ impl Authority {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn();
-        Secured(child.unwrap_or_else(|why| panic!("openssl did not run: {why}")))
+        let server = Secured(child.unwrap_or_else(|why| panic!("openssl did not run: {why}")));
+        let began = Instant::now();
+        while std::net::TcpStream::connect(address).is_err() {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "it never listened"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        server
     }
 }
 
@@ -310,24 +324,47 @@ impl Authority {
 pub struct Secured(Child);
 
 impl Secured {
-    /// Reads until what came ends with `last`, answers `answer` and says
-    /// what came.
-    pub fn answers(mut self, last: &str, answer: &str) -> String {
-        let (mut from, mut to) = (self.0.stdout.take().unwrap(), self.0.stdin.take().unwrap());
+    /// Reads the next connection's request whole, answers `answer` and
+    /// says what came. A request says how long its body is, or has none.
+    pub fn answers(&mut self, answer: &str) -> String {
+        let (from, to) = (
+            self.0.stdout.as_mut().unwrap(),
+            self.0.stdin.as_mut().unwrap(),
+        );
         let (mut came, mut byte) = (Vec::new(), [0]);
-        while !came.ends_with(last.as_bytes()) && from.read(&mut byte).unwrap() == 1 {
+        let mut left = None;
+        while left != Some(0) {
+            assert_eq!(from.read(&mut byte).unwrap(), 1, "it hung up");
             came.extend(byte);
+            left = match left {
+                Some(left) => Some(left - 1),
+                None if came.ends_with(b"\r\n\r\n") => {
+                    let head = std::str::from_utf8(&came).unwrap();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length: "));
+                    Some(length.map_or(0, |length| length.parse().unwrap()))
+                }
+                None => None,
+            };
         }
         to.write_all(answer.as_bytes()).unwrap();
         to.flush().unwrap();
-        // Until the other end has hung up.
-        let _ = from.read_to_end(&mut Vec::new());
         String::from_utf8(came).unwrap()
     }
 }
 
+/// It is through once the last of its connections has read its answer and
+/// hung up. One that still waits for a connection nobody makes is stopped.
 impl Drop for Secured {
     fn drop(&mut self) {
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(5) {
+            if matches!(self.0.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }

@@ -20,7 +20,7 @@ use prima::{
 };
 use sanctum::{Admitted, CARD_SETTLED, CardSettled, Entered, Repeat};
 
-use crate::locus::{LocusClient, attempt_id, execution_id, now_ms, random};
+use crate::locus::{Killed, LocusClient, attempt_id, execution_id, now_ms, random};
 use crate::ops::RunStart;
 use crate::tables::OpusTables;
 use crate::{Opus, rows};
@@ -479,11 +479,12 @@ impl Opus {
         }
     }
 
-    /// Ends every attempt an earlier opening gave out and left open.
+    /// Ends every attempt an earlier opening gave out and left open. It only
+    /// takes away, and a home whose disk is nearly full opens all the same.
     pub(crate) async fn orphans(&self) -> Result<(), Refusal> {
         let store = self.sanctum.store();
         let opening = store.activation().to_string();
-        let ended = store.write(Lane::Normal, move |tx| {
+        let ended = store.write(Lane::Control, move |tx| {
             let home = tx.home::<OpusTables>();
             if rows::orphan(&home, &opening, &OPENING_GONE)? > 0 {
                 home.signal(RUN_ENDED);
@@ -503,8 +504,9 @@ impl Opus {
             let (locus, store) = (locus.clone(), store.clone());
             let mut ended = store.signal(RUN_ENDED);
             Box::pin(async move {
+                let mut unreached = None;
                 loop {
-                    tend(&store, &locus).await;
+                    tend(&store, &locus, &mut unreached).await;
                     tokio::select! {
                         () = token.cancelled() => return prima::task::Exit::Done,
                         () = tokio::time::sleep(TEND_EVERY) => {}
@@ -523,9 +525,16 @@ impl Opus {
 /// One round of upkeep. An attempt past its time is ended in a transaction
 /// of the writer, and a worker service is told of an end only after the
 /// transaction that made it has committed: what is read as owed here is
-/// committed.
-async fn tend(store: &Store, locus: &LocusClient) {
-    let owed = store.write(Lane::Normal, |tx| {
+/// committed. An end stays owed until the service says it runs the run no
+/// more, and is asked for again at the next round. All of it only takes
+/// away, and is done though the disk is nearly full.
+///
+/// `unreached` is the run whose kill the service last said nothing to. A
+/// round ends there, so that a service that is gone costs one wait a round,
+/// and the next round begins after it, so that a run whose kill is never
+/// answered keeps no other waiting.
+async fn tend(store: &Store, locus: &LocusClient, unreached: &mut Option<RunId>) {
+    let owed = store.write(Lane::Control, |tx| {
         let home = tx.home::<OpusTables>();
         if rows::lapse(&home, tx.now().0, &EXPIRED)? > 0 {
             home.signal(RUN_ENDED);
@@ -533,21 +542,40 @@ async fn tend(store: &Store, locus: &LocusClient) {
         Ok::<_, Refusal>(rows::owed(&home)?)
     });
     // A process that no longer holds the home tells nobody anything.
-    let Ok(owed) = owed.await else {
+    let Ok(mut owed) = owed.await else {
         return;
     };
     if owed.is_empty() {
         return;
     }
+    // They are in the order of their ids.
+    let after = unreached.take();
+    let first = after.map_or(0, |after| owed.partition_point(|run| *run <= after));
+    let first = first % owed.len();
+    owed.rotate_left(first);
     let home = store.home();
-    for run in &owed {
-        // It is told once: a service that cannot be reached ends what it
-        // runs at its own deadline.
-        drop(locus.kill(&execution_id(home, *run)).await);
+    let mut told = Vec::new();
+    for run in owed {
+        match locus.kill(&execution_id(home, run)).await {
+            Killed::Ended => told.push(run),
+            // It is owed still, and asked for again at the next round. The
+            // next is asked for all the same: one the service never ends
+            // keeps no other waiting.
+            Killed::Owed => {}
+            // A service that says nothing may not be there for the next
+            // either: the next is the first to be asked for next time.
+            Killed::Unreached => {
+                *unreached = Some(run);
+                break;
+            }
+        }
     }
-    let told = store.write(Lane::Normal, move |tx| {
+    if told.is_empty() {
+        return;
+    }
+    let told = store.write(Lane::Control, move |tx| {
         let home = tx.home::<OpusTables>();
-        for run in owed {
+        for run in told {
             rows::told(&home, run)?;
         }
         Ok::<_, Refusal>(())
@@ -630,5 +658,374 @@ mod tests {
             let kept = kept.await.unwrap().unwrap();
             assert_eq!((kept.person, kept.standing), (me, began));
         }
+    }
+
+    /// A worker service's own start, as the one of these tests says it.
+    const BOOT: &str = "boot_test";
+
+    /// What a test's worker service answers a kill.
+    #[derive(Clone, Copy)]
+    enum Kill {
+        Done,
+        /// No runner of its boot holds or held the run.
+        NotHeld,
+        /// The header did not verify.
+        Refused,
+        /// The word of a run it does not hold, at the status of a request
+        /// it did not take for this home's.
+        Disowned,
+        /// Nothing that says.
+        Lost,
+        /// The connection is closed with no answer.
+        Drops,
+        /// The connection is held, and nothing is said on it.
+        Stalls,
+    }
+
+    /// A worker service that says its start and answers each kill as the
+    /// test last said, and keeps what it was asked: the callback, the start
+    /// its header names, and the run.
+    struct Service {
+        url: String,
+        asked: Arc<std::sync::Mutex<Vec<[String; 3]>>>,
+        /// Whether it says its start, and what it answers a kill.
+        answers: Arc<std::sync::Mutex<(bool, Kill)>>,
+        /// The run whose kill it answers otherwise, and how.
+        stuck: Arc<std::sync::Mutex<Option<(String, Kill)>>>,
+    }
+
+    impl Service {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test's worker service answers under no home's scope"
+        )]
+        async fn serve() -> Self {
+            use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let answers = Arc::new(std::sync::Mutex::new((true, Kill::Done)));
+            let stuck = Arc::new(std::sync::Mutex::new(None::<(String, Kill)>));
+            let (keeps, says, sticks) = (asked.clone(), answers.clone(), stuck.clone());
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let mut stream = BufReader::new(stream);
+                    let (mut length, mut boot) = (0, String::new());
+                    loop {
+                        let mut line = String::new();
+                        stream.read_line(&mut line).await.unwrap();
+                        let Some((name, value)) = line.trim_end().split_once(": ") else {
+                            if line.trim_end().is_empty() {
+                                break;
+                            }
+                            continue;
+                        };
+                        if name == "content-length" {
+                            length = value.parse().unwrap();
+                        }
+                        if name == prima::locus::envelope::AUTH_HEADER {
+                            let named = value.split(' ').find_map(|it| it.strip_prefix("boot="));
+                            boot = named.unwrap().to_owned();
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    stream.read_exact(&mut body).await.unwrap();
+                    let (op, args) = prima::locus::envelope::read_request(&body).unwrap();
+                    let run = args.get("execution_id").and_then(Value::as_text);
+                    let run = run.unwrap_or_default().to_owned();
+                    keeps.lock().unwrap().push([op.clone(), boot, run.clone()]);
+                    let (starts, mut kill) = *says.lock().unwrap();
+                    if let Some((_, other)) =
+                        sticks.lock().unwrap().as_ref().filter(|it| it.0 == run)
+                    {
+                        kill = *other;
+                    }
+                    match (op.as_str(), kill) {
+                        ("kill", Kill::Drops) => continue,
+                        ("kill", Kill::Stalls) => {
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_secs(60)).await;
+                                drop(stream);
+                            });
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let answer = Self::answer(&op, starts, kill);
+                    let answer = format!(
+                        "HTTP/1.1 {} X\r\ncontent-length: {}\r\n\r\n{}",
+                        answer.0,
+                        answer.1.len(),
+                        answer.1
+                    );
+                    let _ = stream.write_all(answer.as_bytes()).await;
+                }
+            });
+            Self {
+                url,
+                asked,
+                answers,
+                stuck,
+            }
+        }
+
+        fn answer(op: &str, starts: bool, kill: Kill) -> (u16, String) {
+            use prima::locus::envelope::{write_error, write_ok};
+            let refused = |status, why| (status, write_error(why, &json::Members::default()));
+            match (op, kill) {
+                ("status", _) if starts => {
+                    let status = format!(
+                        r#"{{"attempts":[],"boot":"{BOOT}","memory_bytes":null,"refusal":null,
+                        "runners":{{"busy":0,"fresh":1,"idle":0,"tainted":0}},"service":"wrk_test"}}"#
+                    );
+                    (200, write_ok(&json::read(status.as_bytes()).unwrap()))
+                }
+                ("status", _) => refused(500, "lost"),
+                (_, Kill::Done) => (200, write_ok(&Value::Bool(true))),
+                (_, Kill::NotHeld) => refused(200, "not_found"),
+                (_, Kill::Refused) => refused(401, "bad_mac"),
+                (_, Kill::Disowned) => refused(401, "not_found"),
+                (_, Kill::Lost | Kill::Drops | Kill::Stalls) => refused(503, "unavailable"),
+            }
+        }
+
+        /// What it was asked since the test last looked.
+        fn asked(&self) -> Vec<[String; 3]> {
+            std::mem::take(&mut *self.asked.lock().unwrap())
+        }
+
+        fn answers(&self, starts: bool, kill: Kill) {
+            *self.answers.lock().unwrap() = (starts, kill);
+        }
+
+        /// Answers the kill of `run` as `kill`, whatever it answers the rest.
+        fn sticks_at(&self, run: &str, kill: Kill) {
+            *self.stuck.lock().unwrap() = Some((run.to_owned(), kill));
+        }
+    }
+
+    /// A home on a clock the test holds, with an Opus on the Locus whose
+    /// worker service is at `worker`. This opening has started nothing.
+    fn opened(worker: &str) -> (Opus, arca::testkit::Clock) {
+        let clock = arca::testkit::clock();
+        let parts = Parts {
+            clock: clock.clone(),
+            catalog: crate::ops::declare(Catalog::default()),
+            ..Parts::default()
+        };
+        let parts = parts.with_domains(&[compendium::DOMAIN, crate::DOMAIN]);
+        let sanctum = Arc::new(AllowGate::default().sanctum(parts));
+        let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
+        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let endpoint = LocusEndpoint {
+            worker: worker.to_owned(),
+            service: "wrk_test".to_owned(),
+            host_api: "http://127.0.0.1:1".to_owned(),
+            root: Root::new(Secret::new([7; 32])),
+            egress: EgressPolicy::default(),
+        };
+        let opus = Hosts::default().opus(sanctum, Arc::new(compendium), endpoint);
+        (opus, clock)
+    }
+
+    /// The attempt of a run that an earlier opening gave out and left open.
+    async fn left_open(store: &Store, number: u8) -> RunId {
+        let run = RunId::mint(u64::from(number), [number; 10]);
+        let me = people().seated[0];
+        let given = store.write(Lane::Normal, move |tx| {
+            let until = tx.now().0 + CLAIM_MS;
+            let home = tx.home::<OpusTables>();
+            rows::assign(&home, run, "an earlier opening", (me, None), until)
+        });
+        given.await.unwrap();
+        run
+    }
+
+    /// The runs whose end the worker service is still to be told of.
+    async fn owed(store: &Store) -> Vec<RunId> {
+        let owed = store.write(Lane::Control, |tx| rows::owed(&tx.home::<OpusTables>()));
+        owed.await.unwrap()
+    }
+
+    /// What settles the last opening only takes away: a home that takes on
+    /// nothing more opens, ends what was left open, and has its worker
+    /// service end it.
+    #[tokio::test]
+    async fn a_home_whose_disk_is_nearly_full_settles_what_the_last_opening_left() {
+        let service = Service::serve().await;
+        let (opus, clock) = opened(&service.url);
+        let store = opus.sanctum.store().clone();
+        let run = left_open(&store, 1).await;
+        clock.leave_free(0);
+        arca::testkit::look_at_disk(&store);
+        assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+        let taken = store.write(Lane::Normal, |_| Ok::<_, Refusal>(()));
+        assert_eq!(taken.await.unwrap_err().class, Class::Unavailable);
+
+        opus.settle().await.unwrap();
+        let mut unreached = None;
+        let kept = store.write(Lane::Control, move |tx| {
+            rows::attempt(&tx.home::<OpusTables>(), run)
+        });
+        assert!(kept.await.unwrap().unwrap().ended);
+        assert_eq!(owed(&store).await, [run]);
+
+        tend(&store, &opus.locus, &mut unreached).await;
+        let killed = execution_id(store.home(), run);
+        assert_eq!(service.asked().last().unwrap()[2], killed);
+        assert_eq!(owed(&store).await, []);
+        assert_eq!(store.reserve(), arca::ReserveState::Depleted);
+    }
+
+    /// An opening that started nothing was told no start of its worker
+    /// service. It asks, and the run an earlier opening left is ended there;
+    /// until the service says it runs it no more, the end stays owed.
+    #[tokio::test]
+    async fn a_run_an_earlier_opening_left_is_owed_its_end_until_the_service_says_so() {
+        let service = Service::serve().await;
+        let (opus, _clock) = opened(&service.url);
+        let store = opus.sanctum.store().clone();
+        let both = [left_open(&store, 1).await, left_open(&store, 2).await];
+        opus.settle().await.unwrap();
+        assert_eq!(owed(&store).await, both);
+        assert!(service.asked().is_empty());
+        let mut unreached = None;
+
+        let of = |run: RunId| execution_id(store.home(), run);
+        let line = |op: &str, boot: &str, run: &str| [op, boot, run].map(str::to_owned);
+        let learns = line("status", "boot_unknown", "");
+        // The service is there and ends nothing: each is asked for under
+        // the start it says, and both are still owed. Neither is its word
+        // for a run it does not hold an end at another status than its own.
+        for unsettled in [Kill::Lost, Kill::Refused, Kill::Disowned] {
+            service.answers(true, unsettled);
+            tend(&store, &opus.locus, &mut unreached).await;
+            let asked = [
+                learns.clone(),
+                line("kill", BOOT, &of(both[0])),
+                learns.clone(),
+                line("kill", BOOT, &of(both[1])),
+            ];
+            assert_eq!(service.asked(), asked);
+            assert_eq!(owed(&store).await, both);
+        }
+        // It does not say its start: no kill is addressed to it.
+        service.answers(false, Kill::Done);
+        tend(&store, &opus.locus, &mut unreached).await;
+        assert_eq!(service.asked(), std::slice::from_ref(&learns));
+        assert_eq!(owed(&store).await, both);
+        assert_eq!(unreached, Some(both[0]));
+
+        // It holds neither any more, as one that started again does not. The
+        // one it said nothing of is the last it is asked for.
+        service.answers(true, Kill::NotHeld);
+        tend(&store, &opus.locus, &mut unreached).await;
+        let asked = [
+            learns,
+            line("kill", BOOT, &of(both[1])),
+            line("kill", BOOT, &of(both[0])),
+        ];
+        assert_eq!(service.asked(), asked);
+        assert_eq!(owed(&store).await, []);
+
+        // One it ends is owed no more, under the start it last said.
+        let third = left_open(&store, 3).await;
+        opus.settle().await.unwrap();
+        service.answers(true, Kill::Done);
+        tend(&store, &opus.locus, &mut unreached).await;
+        assert_eq!(service.asked(), [line("kill", BOOT, &of(third))]);
+        assert_eq!(owed(&store).await, []);
+        tend(&store, &opus.locus, &mut unreached).await;
+        assert!(service.asked().is_empty());
+    }
+
+    /// One run the service never ends keeps no other waiting: the next is
+    /// asked for in the same round and is owed no more, and the first is
+    /// asked for again at every round after.
+    #[tokio::test]
+    async fn a_run_the_service_does_not_end_keeps_no_other_waiting() {
+        for unsettled in [Kill::Lost, Kill::Disowned] {
+            let service = Service::serve().await;
+            let (opus, _clock) = opened(&service.url);
+            let store = opus.sanctum.store().clone();
+            let (first, second) = (left_open(&store, 1).await, left_open(&store, 2).await);
+            opus.settle().await.unwrap();
+            assert_eq!(owed(&store).await, [first, second]);
+            let mut unreached = None;
+
+            let of = |run: RunId| execution_id(store.home(), run);
+            service.sticks_at(&of(first), unsettled);
+            tend(&store, &opus.locus, &mut unreached).await;
+            let killed: Vec<String> = service
+                .asked()
+                .into_iter()
+                .filter(|asked| asked[0] == "kill")
+                .map(|asked| asked[2].clone())
+                .collect();
+            assert_eq!(killed, [of(first), of(second)]);
+            assert_eq!(owed(&store).await, [first]);
+
+            tend(&store, &opus.locus, &mut unreached).await;
+            let again = service.asked();
+            assert_eq!(again.last().unwrap()[2], of(first));
+            assert_eq!(owed(&store).await, [first]);
+        }
+    }
+
+    /// A run whose kill the service says nothing to, while it says its start
+    /// and ends the others, keeps no other waiting: the round ends at it, and
+    /// the next begins after it. It is asked for again once the rest were.
+    async fn the_next_is_ended_past_a_kill_that_is(unanswered: Kill) {
+        let service = Service::serve().await;
+        let (opus, _clock) = opened(&service.url);
+        let store = opus.sanctum.store().clone();
+        let runs = [
+            left_open(&store, 1).await,
+            left_open(&store, 2).await,
+            left_open(&store, 3).await,
+        ];
+        opus.settle().await.unwrap();
+        assert_eq!(owed(&store).await, runs);
+        let of = |run: RunId| execution_id(store.home(), run);
+        service.sticks_at(&of(runs[0]), unanswered);
+        let killed = |service: &Service| -> Vec<String> {
+            let asked = service.asked().into_iter();
+            let kills = asked.filter(|asked| asked[0] == "kill");
+            kills.map(|asked| asked[2].clone()).collect()
+        };
+
+        let mut unreached = None;
+        tend(&store, &opus.locus, &mut unreached).await;
+        assert_eq!(killed(&service), [of(runs[0])]);
+        assert_eq!(
+            (owed(&store).await, unreached),
+            (runs.to_vec(), Some(runs[0]))
+        );
+
+        // The others first, and both are ended. Then the one it says nothing
+        // to, which is still owed, and the first again the round after.
+        tend(&store, &opus.locus, &mut unreached).await;
+        assert_eq!(killed(&service), [of(runs[1]), of(runs[2]), of(runs[0])]);
+        assert_eq!(
+            (owed(&store).await, unreached),
+            (vec![runs[0]], Some(runs[0]))
+        );
+
+        // It answers at last.
+        service.sticks_at(&of(runs[0]), Kill::Done);
+        tend(&store, &opus.locus, &mut unreached).await;
+        assert_eq!(killed(&service), [of(runs[0])]);
+        assert_eq!((owed(&store).await, unreached), (vec![], None));
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_kill_is_cut_off_keeps_no_other_waiting() {
+        the_next_is_ended_past_a_kill_that_is(Kill::Drops).await;
+    }
+
+    /// Each kill it is left to wait for takes the five seconds a kill has.
+    #[tokio::test]
+    async fn a_run_whose_kill_is_never_answered_keeps_no_other_waiting() {
+        the_next_is_ended_past_a_kill_that_is(Kill::Stalls).await;
     }
 }

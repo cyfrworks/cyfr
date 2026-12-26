@@ -456,15 +456,23 @@ fn answer(status: &str, body: &str) -> String {
     format!("HTTP/1.1 {status}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}")
 }
 
+/// An address of this machine's that nobody listens at.
+async fn free_address() -> (SocketAddr, SocketAddrV4) {
+    let free = TcpListener::bind((own_address(), 0)).await.unwrap();
+    let address = free.local_addr().unwrap();
+    let SocketAddr::V4(at) = address else {
+        panic!("{address}")
+    };
+    (address, at)
+}
+
 #[tokio::test]
 async fn a_request_goes_out_over_tls_with_its_credential_and_comes_back_without() {
     const SECRET: &str = "sk-canary-0123456789";
     let authority = Authority::new();
     let rig = Rig::start(&[&authority.root()]).await;
-    // A port nobody has, for the server that is started below.
-    let free = TcpListener::bind((own_address(), 0)).await.unwrap();
-    let address = free.local_addr().unwrap();
-    drop(free);
+    // For the server that is started below.
+    let (address, at) = free_address().await;
     let mut https = binding(CredentialKind::ApiKey, address.port());
     https.destination.scheme = Scheme::Https;
     let held = rig
@@ -488,23 +496,11 @@ async fn a_request_goes_out_over_tls_with_its_credential_and_comes_back_without(
     let nobody = because(Class::Unavailable, "connect_failed");
     assert_eq!(refused(send(to(address)).await), nobody);
 
-    let SocketAddr::V4(at) = address else {
-        panic!("{address}")
-    };
-    let server = authority.serves(at);
+    let mut server = authority.serves(at, 1);
     let echo = answer("200 OK", &format!("you sent Bearer {SECRET}."));
-    let served = tokio::task::spawn_blocking(move || server.answers("ping", &echo));
-    // The server takes a moment to listen.
-    let began = std::time::Instant::now();
-    let mut sent = loop {
-        match send(request("https", at.port(), address, "ping")).await {
-            Err(why) if named(&why).1 == "connect_failed" => {
-                assert!(began.elapsed() < Duration::from_secs(10), "{why}");
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            sent => break sent.unwrap(),
-        }
-    };
+    let served = tokio::task::spawn_blocking(move || server.answers(&echo));
+    let sent = send(request("https", at.port(), address, "ping"));
+    let mut sent = sent.await.unwrap();
     assert_eq!(sent.status, 200);
     assert_eq!(read(&mut sent.body).await, "you sent Bearer [REDACTED].");
     let came = served.await.unwrap();
@@ -540,20 +536,23 @@ async fn taken(stream: &mut TcpStream) -> String {
 
 #[tokio::test]
 async fn an_account_is_connected_and_renewed_at_its_provider() {
-    let rig = Rig::start(&[]).await;
-    let provider = TcpListener::bind((own_address(), 0)).await.unwrap();
-    let address = provider.local_addr().unwrap();
+    let authority = Authority::new();
+    let rig = Rig::start(&[&authority.root()]).await;
+    // A token endpoint is asked over TLS and no other way.
+    let (address, at) = free_address().await;
     let oauth = |kind| {
         let mut binding = disclosable(binding(kind, address.port()));
+        binding.destination.scheme = Scheme::Https;
         binding.oauth = Some(OauthBinding {
-            token_endpoint: format!("http://{UPSTREAM}:{}/token", address.port()),
+            token_endpoint: format!("https://{UPSTREAM}:{}/token", address.port()),
             client_id: "client-1".to_owned(),
         });
         binding
     };
     let client = oauth(CredentialKind::OauthClient);
     let client = rig.hold(&client, r#"{"client_secret":"GOCSPX-1"}"#).await;
-    let served = tokio::spawn(async move {
+    let mut provider = authority.serves(at, 4);
+    let served = tokio::task::spawn_blocking(move || {
         let says = [
             (
                 "200 OK",
@@ -563,14 +562,7 @@ async fn an_account_is_connected_and_renewed_at_its_provider() {
             ("400 Bad Request", r#"{"error":"invalid_grant"}"#),
             ("503 Service Unavailable", ""),
         ];
-        let mut asked = Vec::new();
-        for (status, body) in says {
-            let (mut stream, _) = provider.accept().await.unwrap();
-            asked.push(taken(&mut stream).await);
-            let answer = answer(status, body);
-            stream.write_all(answer.as_bytes()).await.unwrap();
-        }
-        asked
+        says.map(|(status, body)| provider.answers(&answer(status, body)))
     });
 
     let account = oauth(CredentialKind::Oauth);
@@ -636,11 +628,14 @@ async fn an_account_is_connected_and_renewed_at_its_provider() {
     let mut masked = custody.mask(reader(), raw).await.unwrap();
     assert_eq!(read(&mut masked.masked).await, "ya29.first [REDACTED]");
 
-    // The provider says no, and then nothing of use.
+    // The provider says no, and then nothing of use: it may have taken the
+    // token it was asked with, and the teller says so however often it is
+    // asked.
     let no = because(Class::SetupRequired, "grant_refused");
     assert_eq!(refused(step(&kept, refresh()).await), no);
-    let failed = because(Class::Unavailable, "grant_failed");
-    assert_eq!(refused(step(&kept, refresh()).await), failed);
+    let unknown = because(Class::Uncertain, "send_uncertain");
+    assert_eq!(refused(step(&kept, refresh()).await), unknown);
+    assert_eq!(refused(step(&kept, refresh()).await), unknown);
     let asked = served.await.unwrap();
     assert!(asked[0].contains("code=4%2F0A") && asked[0].contains("code_verifier="));
     assert!(asked[1].contains("refresh_token=1%2F%2Fr"), "{}", asked[1]);
@@ -748,7 +743,8 @@ async fn a_bot_signs_in_over_a_socket_and_its_token_never_comes_back() {
     assert_eq!(exactly(&mut socket, 5).await, text("bye"));
     assert_eq!(socket.next().await, None);
 
-    // A platform that says the token back is hung up on.
+    // A platform that says the token back is hung up on. The message went
+    // out by then, so nobody is told more than that.
     let mut echoed = open(upgrade(address)).await.unwrap();
     echoed.inject().await.unwrap();
     let mut came = Vec::new();
@@ -758,7 +754,7 @@ async fn a_bot_signs_in_over_a_socket_and_its_token_never_comes_back() {
             Err(why) => break why,
         }
     };
-    assert_eq!(named(&why), (Class::Internal, "credential_echoed"));
+    assert_eq!(named(&why), (Class::Uncertain, "send_uncertain"));
     assert!(!String::from_utf8_lossy(&came).contains(TOKEN));
 
     let mut closed = open(upgrade(address)).await.unwrap();

@@ -3,6 +3,7 @@
 
 //! Starting work, and calling through `dyn`, without a runtime.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -40,7 +41,10 @@ pub enum Exit {
 #[derive(Default)]
 struct Shared {
     cancelled: bool,
-    waiting: Vec<Waker>,
+    /// Who waits, each under a number of its own until it stops waiting.
+    waiting: BTreeMap<u64, Waker>,
+    /// Past every number given.
+    next: u64,
     /// The tokens that are cancelled with this one, while anyone has them.
     with: Vec<Weak<Mutex<Shared>>>,
     /// Those that cancel this one. They are kept: nobody else may have one
@@ -64,7 +68,7 @@ fn cancel(shared: &Mutex<Shared>) {
             std::mem::take(&mut shared.with),
         )
     };
-    waiting.into_iter().for_each(Waker::wake);
+    waiting.into_values().for_each(Waker::wake);
     with.iter()
         .filter_map(Weak::upgrade)
         .for_each(|shared| cancel(&shared));
@@ -107,7 +111,10 @@ impl Token {
 
     /// Ready once the token is cancelled.
     pub fn cancelled(&self) -> Cancelled<'_> {
-        Cancelled(self)
+        Cancelled {
+            token: self,
+            place: None,
+        }
     }
 }
 
@@ -117,25 +124,47 @@ impl Canceller {
     }
 }
 
-/// `Token::cancelled`'s future.
-pub struct Cancelled<'a>(&'a Token);
+/// `Token::cancelled`'s future. Dropping it leaves nothing of it with the
+/// token, which may live as long as the home does.
+pub struct Cancelled<'a> {
+    token: &'a Token,
+    /// Its number among those waiting, once it has been polled.
+    place: Option<u64>,
+}
 
 impl Future for Cancelled<'_> {
     type Output = ();
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let mut shared = lock(&self.0.0);
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let mut shared = lock(&self.token.0);
         if shared.cancelled {
             return Poll::Ready(());
         }
-        if !shared
-            .waiting
-            .iter()
-            .any(|waker| waker.will_wake(cx.waker()))
-        {
-            shared.waiting.push(cx.waker().clone());
+        let place = self.place.unwrap_or(shared.next);
+        let held = shared.waiting.get(&place);
+        if held.is_some_and(|waker| waker.will_wake(cx.waker())) {
+            return Poll::Pending;
         }
+        let replaced = shared.waiting.insert(place, cx.waker().clone());
+        if replaced.is_none() {
+            shared.next += 1;
+        }
+        // A waker may be the last to hold a task, whose own waits end with
+        // it and take this lock.
+        drop(shared);
+        drop(replaced);
+        self.place = Some(place);
         Poll::Pending
+    }
+}
+
+impl Drop for Cancelled<'_> {
+    fn drop(&mut self) {
+        if let Some(place) = self.place {
+            // Let go of once the lock is, as in `poll`.
+            let waker = lock(&self.token.0).waiting.remove(&place);
+            drop(waker);
+        }
     }
 }
 
@@ -169,6 +198,50 @@ mod tests {
         assert_eq!(count.0.load(Ordering::Relaxed), 1);
         assert!(waiting.as_mut().poll(&mut cx).is_ready());
         assert!(token.clone().is_cancelled());
+    }
+
+    /// Whether `waiting` is ready, asked by a task whose wakes `count` counts.
+    fn ready(waiting: &mut Pin<Box<Cancelled<'_>>>, count: &Arc<Count>) -> bool {
+        let waker = Waker::from(count.clone());
+        let mut cx = Context::from_waker(&waker);
+        waiting.as_mut().poll(&mut cx).is_ready()
+    }
+
+    #[test]
+    fn who_stops_waiting_leaves_nothing_with_the_token() {
+        let (_canceller, home) = Token::new();
+        // And with a token made of it, which is another's to keep.
+        let either = home.or(&Token::default());
+        let count = || Arc::new(Count(AtomicUsize::new(0)));
+        for token in [&home, &either] {
+            let mut staying = Box::pin(token.cancelled());
+            assert!(!ready(&mut staying, &count()));
+            for _ in 0..1_000 {
+                let gone = count();
+                let mut waiting = Box::pin(token.cancelled());
+                assert!(!ready(&mut waiting, &gone));
+                drop(waiting);
+                assert_eq!(Arc::strong_count(&gone), 1);
+            }
+            assert_eq!(lock(&token.0).waiting.len(), 1);
+            drop(staying);
+            assert!(lock(&token.0).waiting.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_wait_is_woken_by_the_last_waker_it_was_polled_with() {
+        let (canceller, token) = Token::new();
+        let [first, last, other] = [(); 3].map(|()| Arc::new(Count(AtomicUsize::new(0))));
+        let (mut moved, mut stayed) = (Box::pin(token.cancelled()), Box::pin(token.cancelled()));
+        assert!(!ready(&mut moved, &first));
+        assert!(!ready(&mut stayed, &other));
+        assert!(!ready(&mut moved, &last));
+        assert_eq!(lock(&token.0).waiting.len(), 2);
+        canceller.cancel();
+        let woken = [&first, &last, &other].map(|count| count.0.load(Ordering::Relaxed));
+        assert_eq!(woken, [0, 1, 1]);
+        assert!(ready(&mut moved, &last));
     }
 
     #[test]

@@ -87,6 +87,14 @@ const TOO_MUCH_ASKED: Refusal = Refusal::new(
     Reason::new("scopes_too_long"),
     "This asks the provider for too much at once.",
 );
+/// The provider was asked and nothing it granted was kept. It may have taken
+/// the code or the refresh token it was asked with, and only its person's
+/// allowing the account again gives another.
+const RECONNECT: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("grant_unfinished"),
+    "The account's provider did not finish this. Connect the account again.",
+);
 pub(crate) const CLIENT_UNSAID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("client_incomplete"),
@@ -608,7 +616,7 @@ impl Vault {
             account,
             expires_at,
             scopes,
-        } = tokens(core.custody.exchange(entry, step).await?)?;
+        } = tokens(finished(core.custody.exchange(entry, step).await)?)?;
         let connected = core.store.write(Lane::Normal, {
             let core = core.clone();
             move |tx| {
@@ -692,7 +700,7 @@ impl Vault {
                 }
                 came_to => came_to,
             };
-            current = self.keep_renewed(tokens(came_to?)?).await?;
+            current = self.keep_renewed(tokens(finished(came_to)?)?).await?;
         }
         Ok(Allowed {
             credential: Some(Box::new(Attachable {
@@ -733,6 +741,16 @@ impl Vault {
         });
         kept.await
     }
+}
+
+/// What an exchange came to for whoever waits on it. One that may have
+/// reached the provider and brought nothing back is not asked again with
+/// what it was asked with: its person connects the account anew.
+fn finished<T>(came_to: Result<T, Refusal>) -> Result<T, Refusal> {
+    came_to.map_err(|why| match why.class {
+        Class::Uncertain => RECONNECT,
+        _ => why,
+    })
 }
 
 /// The account of `athanor` whose person is back with what hashes to

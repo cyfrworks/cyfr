@@ -413,6 +413,7 @@ async fn a_refused_grant_leaves_nothing_and_is_spent() {
     let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
     home.tells(Answer::Refused {
         why: TellerRefusal::GrantRefused,
+        sent: true,
     });
     let refused = home.back(&me, &state).await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "grant_refused");
@@ -519,6 +520,7 @@ async fn an_account_is_as_it_was_until_it_is_connected_again() {
     assert_eq!(home.whole(&me, ACCOUNT).await, before);
     home.tells(Answer::Refused {
         why: TellerRefusal::GrantFailed,
+        sent: false,
     });
     let failed = home.back(&me, &state).await.unwrap_err();
     assert_eq!(failed.reason.as_str(), "grant_failed");
@@ -735,6 +737,7 @@ async fn a_renewal_that_fails_changes_nothing_and_a_lost_one_is_asked_again() {
     let before = home.whole(&me, ACCOUNT).await;
     home.tells(Answer::Refused {
         why: TellerRefusal::GrantRefused,
+        sent: true,
     });
     let allowed = home.attaches(&me, 1).await;
     let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
@@ -749,7 +752,22 @@ async fn a_renewal_that_fails_changes_nothing_and_a_lost_one_is_asked_again() {
     lost();
     let allowed = home.attaches(&me, 2).await;
     let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
-    assert_eq!(refused.class, Class::Uncertain);
+    // Nobody can say whether the provider took the token it was asked with:
+    // its person is told to connect the account again.
+    let reconnect = (Class::SetupRequired, "grant_unfinished");
+    assert_eq!((refused.class, refused.reason.as_str()), reconnect);
+    assert_eq!(home.whole(&me, ACCOUNT).await, before);
+    // And so where the provider answered and granted nothing, which the
+    // teller says each time it is asked.
+    for _ in 0..2 {
+        home.tells(Answer::Refused {
+            why: TellerRefusal::GrantFailed,
+            sent: true,
+        });
+    }
+    let allowed = home.attaches(&me, 9).await;
+    let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+    assert_eq!((refused.class, refused.reason.as_str()), reconnect);
     assert_eq!(home.whole(&me, ACCOUNT).await, before);
     lost();
     home.tells(tokens("tokens 2", None, None));
@@ -757,7 +775,7 @@ async fn a_renewal_that_fails_changes_nothing_and_a_lost_one_is_asked_again() {
     let allowed = vault.renewed(allowed, &pins).await.unwrap();
     assert_eq!(home.sends(allowed).await.envelope.0, "tokens 2");
     let refreshes: Vec<_> = home.grants().split_off(2);
-    assert_eq!(refreshes.len(), 5);
+    assert_eq!(refreshes.len(), 7);
     assert!(refreshes.iter().all(|it| *it == refreshes[0]));
 }
 

@@ -113,7 +113,7 @@ impl Consumer for Purge {
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         if !record.passed_by_others(tx, &Self::SPEC)? {
-            return Ok(Reaction::Again);
+            return Ok(Reaction::Wait);
         }
         let rows = self.core.rows_mut(tx);
         match record.scope() {

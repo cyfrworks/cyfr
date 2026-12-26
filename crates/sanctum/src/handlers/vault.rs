@@ -175,7 +175,7 @@ async fn narrowed(
             let rows = core.rows(tx);
             let row = own(&rows, athanor, call.args().entry)?;
             if !to.is_within(&row.destination) {
-                return Err(refusal(TellerRefusal::BindingWidened));
+                return Err(refusal(TellerRefusal::BindingWidened, false));
             }
             if row.destination.is_within(&to) {
                 return Ok(None);

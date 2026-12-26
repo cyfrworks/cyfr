@@ -701,6 +701,7 @@ async fn an_allowed_line_sends_its_credential_once() {
         .answers_with(Ok(head), vec![b"one".to_vec(), b"two".to_vec()])
         .answers(Ok(Answer::Refused {
             why: TellerRefusal::DestinationMismatch,
+            sent: false,
         }));
     let sanctum = AllowGate::default().sanctum(Parts {
         custody: fake.custody(),

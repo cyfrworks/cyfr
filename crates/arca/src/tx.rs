@@ -373,7 +373,7 @@ impl<'x> WriteTx<'x> {
         self.told.borrow_mut().push(Box::new(tell));
     }
 
-    fn raise(&self, head: Head) {
+    pub(crate) fn raise(&self, head: Head) {
         self.raised.borrow_mut().push(head);
     }
 

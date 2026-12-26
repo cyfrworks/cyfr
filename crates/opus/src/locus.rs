@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ipnet::IpNet;
 use prima::locus::envelope::{self, AUTH_HEADER, MAX_BODY_BYTES};
 use prima::locus::worker::{
-    Callback, Dispatch, DispatchKind, Dispatched, Reported, Root, Start, kill_body,
+    Callback, Dispatch, DispatchKind, Dispatched, Refused, Reported, Root, Start, kill_body,
     read_dispatched, read_reported, status_body,
 };
 use prima::net::{self, Reach, Verdict};
@@ -100,6 +100,34 @@ const NO_ENTROPY: Refusal = Refusal::new(
     Reason::new("no_entropy"),
     "Something went wrong.",
 );
+
+/// What a worker service answers a kill of a run that no runner of its boot
+/// holds or held, and the status it answers it at. The same word at another
+/// status is of a request it did not read as one of this home's.
+const NOT_HELD: (u16, &str) = (200, "not_found");
+
+/// What became of a kill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Killed {
+    /// The service runs it no more: it ended the run, or holds none of the
+    /// name.
+    Ended,
+    /// The service answered, and nothing says the run is ended.
+    Owed,
+    /// The service said nothing that reads, of this run or of its own start.
+    Unreached,
+}
+
+/// What a kill's answer at `status` says of its run.
+fn killed(status: u16, body: &[u8]) -> Killed {
+    match read_dispatched(status, body) {
+        Dispatched::Done => Killed::Ended,
+        Dispatched::Refused(Refused::Named(why)) if (status, why.as_str()) == NOT_HELD => {
+            Killed::Ended
+        }
+        Dispatched::Refused(_) | Dispatched::Lost => Killed::Owed,
+    }
+}
 
 /// Unix milliseconds by the machine's clock, which both ends of a Locus
 /// wire hold a header's time to.
@@ -223,28 +251,64 @@ impl LocusClient {
         }
     }
 
-    /// Ends a run on the service, whatever its runner is doing.
-    pub(crate) async fn kill(&self, execution_id: &str) -> Dispatched {
-        let boot = {
+    /// Ends a run on the service, whatever its runner is doing. A home that
+    /// has started nothing since it opened was told no start of the service,
+    /// and asks for it: a run an earlier opening gave out is ended as one of
+    /// this opening is.
+    pub(crate) async fn kill(&self, execution_id: &str) -> Killed {
+        let known = {
             let boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
             boot.clone()
         };
-        let Some(boot) = boot else {
-            return Dispatched::Lost;
+        let boot = match known {
+            Some(boot) => boot,
+            None => match self.boot().await {
+                Ok(boot) => boot,
+                Err(_) => return Killed::Unreached,
+            },
         };
-        match self
+        let answer = match self
             .ask(Callback::Kill, &boot, &kill_body(execution_id))
             .await
         {
-            Some((status, body)) => read_dispatched(status, &body),
-            None => Dispatched::Lost,
+            Some((status, body)) => killed(status, &body),
+            None => Killed::Unreached,
+        };
+        // The service may have started again since it said its start: the
+        // next kill asks for it anew.
+        if answer != Killed::Ended {
+            let mut boot = self.boot.lock().unwrap_or_else(PoisonError::into_inner);
+            *boot = None;
         }
+        answer
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run is ended on its service by the two answers that say so, at the
+    /// status they are given at, and by no other.
+    #[test]
+    fn a_kill_is_ended_by_what_says_so_at_its_own_status() {
+        let ok = envelope::write_ok(&prima::json::Value::Bool(true));
+        let refused = |why: &str| envelope::write_error(why, &prima::json::Members::default());
+        assert_eq!(killed(200, ok.as_bytes()), Killed::Ended);
+        assert_eq!(killed(200, refused("not_found").as_bytes()), Killed::Ended);
+        for status in [401, 400, 404, 500, 503] {
+            let answer = refused("not_found");
+            assert_eq!(killed(status, answer.as_bytes()), Killed::Owed, "{status}");
+            assert_eq!(killed(status, ok.as_bytes()), Killed::Owed, "{status}");
+        }
+        for why in ["bad_mac", "replayed", "unknown_version", "malformed"] {
+            for status in [200, 401] {
+                let answer = refused(why);
+                assert_eq!(killed(status, answer.as_bytes()), Killed::Owed, "{why}");
+            }
+        }
+        assert_eq!(killed(200, b"{}"), Killed::Owed);
+    }
 
     #[test]
     fn an_attempt_s_id_names_its_run_and_its_fence_under_its_home() {

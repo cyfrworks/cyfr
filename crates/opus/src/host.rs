@@ -53,9 +53,9 @@ const MAX_EVENTS: u64 = 4_096;
 const CALL_WITHIN: Duration = Duration::from_secs(30);
 
 /// What the teller answered a request it was handed, or none when nobody
-/// can say whether the request was sent: the teller said so itself, or ran
-/// out of time, or said nothing within `within` or before whoever asked was
-/// `gone`. The request is let go of either way.
+/// can say whether the request was sent: the teller said so itself, or said
+/// nothing within `within` or before whoever asked was `gone`. The request is
+/// let go of either way.
 async fn handed_over(
     send: impl Future<Output = Result<sanctum::Attached, Refusal>>,
     within: Duration,
@@ -68,9 +68,9 @@ async fn handed_over(
     match sent {
         Ok(Ok(response)) => Some(Ok(response)),
         Err(_) => None,
-        // The teller's own deadline spans the whole send: one it ran past may
-        // have reached the other side first.
-        Ok(Err(why)) if matches!(why.class, Class::Uncertain | Class::Timeout) => None,
+        // Any other class is of a request that surely did not go out, that
+        // of one the teller ran out of time for too.
+        Ok(Err(why)) if why.class == Class::Uncertain => None,
         Ok(Err(why)) => Some(Err(NotSent {
             kind: "request_failed",
             message: why.message.into_owned(),
@@ -1262,24 +1262,22 @@ mod tests {
                 .await
                 .is_none()
         );
-        // Or that it ran out of time, with the request perhaps on its way.
-        let late = Refusal::new(Class::Timeout, Reason::new("send_timeout"), "Too long.");
-        assert!(
-            handed_over(async { Err(late) }, within, &there)
-                .await
-                .is_none()
-        );
-        // What it did not send is said to be not sent, and what it answered
-        // is its answer.
-        let refused = Refusal::new(Class::Unavailable, Reason::new("connect_failed"), "No.");
-        let not_sent = handed_over(async { Err(refused) }, within, &there).await;
-        assert!(matches!(
-            not_sent,
-            Some(Err(NotSent {
-                kind: "request_failed",
-                ..
-            }))
-        ));
+        // What it did not send is said to be not sent, where it ran out of
+        // time before it could too, and what it answered is its answer.
+        for (class, reason) in [
+            (Class::Unavailable, "connect_failed"),
+            (Class::Timeout, "send_timeout"),
+        ] {
+            let refused = Refusal::new(class, Reason::new(reason), "No.");
+            let not_sent = handed_over(async { Err(refused) }, within, &there).await;
+            assert!(matches!(
+                not_sent,
+                Some(Err(NotSent {
+                    kind: "request_failed",
+                    ..
+                }))
+            ));
+        }
         let answered = handed_over(async { Ok(response()) }, within, &there).await;
         assert!(matches!(
             answered,

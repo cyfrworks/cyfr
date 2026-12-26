@@ -1,0 +1,21 @@
+error[E0451]: fields `athanor`, `access`, `standing` and `_brand` of struct `AthanorGrant` are private
+ --> tests/ui/witness_put_together_by_hand.rs:9:20
+  |
+9 |     AthanorGrant { athanor, ..grant }
+  |                    ^^^^^^^    ^^^^^ fields `access`, `standing` and `_brand` are private
+  |                    |
+  |                    private field
+
+error[E0451]: fields `thread`, `person`, `standing` and `_brand` of struct `SeatCheck` are private
+  --> tests/ui/witness_put_together_by_hand.rs:13:17
+   |
+13 |     SeatCheck { person, ..seat }
+   |                 ^^^^^^    ^^^^ fields `thread`, `standing` and `_brand` are private
+   |                 |
+   |                 private field
+
+error[E0451]: field `opening` of struct `SecurityCap` is private
+  --> tests/ui/witness_put_together_by_hand.rs:17:21
+   |
+17 |     SecurityCap { ..of }
+   |                     ^^ field `opening` is private

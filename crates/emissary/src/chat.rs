@@ -628,7 +628,7 @@ impl Attached {
             .await
             .map_err(|why| {
                 match why.class {
-                    Class::Uncertain | Class::Timeout => BridgeError::Uncertain,
+                    Class::Uncertain => BridgeError::Uncertain,
                     // The token is not one for that address, or not for a chat.
                     Class::Forbidden => BridgeError::Unauthorized,
                     Class::InvalidArgument => BridgeError::Malformed,

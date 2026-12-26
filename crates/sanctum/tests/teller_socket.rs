@@ -433,7 +433,10 @@ async fn a_refusal_stops_a_request_in_the_middle_of_its_body() {
         let first = connection.read_frame().await;
         assert!(matches!(first, Some(Frame::Data(_))), "{first:?}");
         let why = TellerRefusal::DestinationMismatch;
-        connection.write_frame(Answer::Refused { why }.into()).await;
+        let sent = false;
+        connection
+            .write_frame(Answer::Refused { why, sent }.into())
+            .await;
         assert!(connection.exchange.done());
     });
 
@@ -600,7 +603,10 @@ async fn a_teller_that_is_not_there_is_asked_again_for_a_while_and_no_longer() {
     }
 
     // A teller that goes away as it is greeted, as one does that exits
-    // idle, and is there again a moment later.
+    // idle, and is there again a moment later. The clock runs from here on:
+    // one that stands still is moved on whenever both ends wait for the
+    // socket, past the time the teller is asked again for.
+    tokio::time::resume();
     let served = tokio::spawn(async move {
         for _ in 0..3 {
             teller.accept().await.job().await;
@@ -650,6 +656,59 @@ async fn a_teller_that_goes_away_unanswering_leaves_a_send_uncertain_and_is_not_
     served.await.unwrap();
 }
 
+/// Whatever the rule was, a request that may have gone out is one nobody
+/// can say the end of. One that did not is refused by its rule, and so is
+/// one that was the provider's to refuse: that is its answer.
+#[tokio::test]
+async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
+    const REFUSED: (Class, &str) = (Class::SetupRequired, "grant_refused");
+    let (teller, path) = Teller::bind();
+    let cases = [
+        (
+            TellerRefusal::Unmaskable,
+            UNCERTAIN,
+            (Class::Internal, "unmaskable"),
+        ),
+        (
+            TellerRefusal::TooLarge,
+            UNCERTAIN,
+            (Class::InvalidArgument, "too_large"),
+        ),
+        (
+            TellerRefusal::Timeout,
+            UNCERTAIN,
+            (Class::Timeout, "send_timeout"),
+        ),
+        (
+            TellerRefusal::GrantFailed,
+            UNCERTAIN,
+            (Class::Unavailable, "grant_failed"),
+        ),
+        (TellerRefusal::GrantRefused, REFUSED, REFUSED),
+    ];
+    let served = tokio::spawn(async move {
+        for (why, ..) in cases {
+            for sent in [true, false] {
+                let mut connection = teller.accept().await;
+                connection.job().await;
+                assert!(connection.request().await.is_empty());
+                connection
+                    .write_frame(Answer::Refused { why, sent }.into())
+                    .await;
+            }
+        }
+    });
+
+    for (_, once_sent, by_its_rule) in cases {
+        for expected in [once_sent, by_its_rule] {
+            let (sanctum, allowed) = allowed(&path).await;
+            let refused = jobs::sends(sanctum.custody(), allowed, request(Vec::new())).await;
+            assert_eq!(named(&refused.map(drop).unwrap_err()), expected);
+        }
+    }
+    served.await.unwrap();
+}
+
 /// What a response's body yields when the teller writes its head, one chunk
 /// and `last`, and hangs up: three askings of it.
 async fn cut_short(last: Vec<u8>) -> [Option<Result<Vec<u8>, Refusal>>; 3] {
@@ -674,12 +733,9 @@ async fn cut_short(last: Vec<u8>) -> [Option<Result<Vec<u8>, Refusal>>; 3] {
 async fn a_body_that_does_not_reach_its_end_fails_once_and_is_over() {
     let why = TellerRefusal::Timeout;
     let cases = [
-        // The teller hangs up, refuses, and breaks the wire.
+        // The teller hangs up, gives it up, and breaks the wire.
         (Vec::new(), UNCERTAIN),
-        (
-            written(Answer::Refused { why }),
-            (Class::Timeout, "send_timeout"),
-        ),
+        (written(Answer::Refused { why, sent: true }), UNCERTAIN),
         (written(head()), BROKEN),
     ];
     for (last, failure) in cases {
@@ -766,7 +822,7 @@ async fn a_secret_is_sealed_and_sealed_again_for_less() {
     assert_eq!(served.await.unwrap(), asked);
 
     let why = TellerRefusal::BindingWidened;
-    let (path, _served) = answering(Answer::Refused { why });
+    let (path, _served) = answering(Answer::Refused { why, sent: false });
     let custody = Custody::new(&path);
     let refused = jobs::rewrap(&custody, generation, kept, narrower).await;
     assert_eq!(
@@ -854,7 +910,8 @@ async fn a_body_is_verified_whole_under_its_standings_secret() {
         let mut lost = teller.accept().await;
         lost.job().await;
         let why = TellerRefusal::Internal;
-        lost.write_frame(Answer::Refused { why }.into()).await;
+        lost.write_frame(Answer::Refused { why, sent: false }.into())
+            .await;
         asked
     });
 
@@ -977,8 +1034,12 @@ async fn an_accounts_grant_is_begun_and_traded_and_renewed() {
     let account = kept.account;
     assert_eq!(grant, Grant::Refresh { account, address });
 
-    let why = TellerRefusal::GrantRefused;
-    let refused = step(GrantStep::Refresh { address }, Answer::Refused { why }).await;
+    let (why, sent) = (TellerRefusal::GrantRefused, true);
+    let refused = step(
+        GrantStep::Refresh { address },
+        Answer::Refused { why, sent },
+    )
+    .await;
     let refused = refused.0.unwrap_err();
     assert_eq!(named(&refused), (Class::SetupRequired, "grant_refused"));
 }
@@ -1280,7 +1341,7 @@ async fn a_mask_ends_from_either_side_and_never_as_if_it_were_whole() {
         let why = TellerRefusal::Internal;
         for last in [
             Vec::new(),
-            written(Answer::Refused { why }),
+            written(Answer::Refused { why, sent: false }),
             written(Flow::End),
         ] {
             let mut connection = teller.accept().await;
@@ -1296,7 +1357,8 @@ async fn a_mask_ends_from_either_side_and_never_as_if_it_were_whole() {
         let mut busy = teller.accept().await;
         busy.job().await;
         let why = TellerRefusal::Busy;
-        busy.write_frame(Answer::Refused { why }.into()).await;
+        busy.write_frame(Answer::Refused { why, sent: false }.into())
+            .await;
     });
 
     let (custody, _) = keeping(&path);
@@ -1517,12 +1579,16 @@ async fn a_socket_ends_from_either_side_and_is_told_of_once() {
         let mut never = teller.accept().await;
         never.job().await;
         let why = TellerRefusal::AddressRefused;
-        never.write_frame(Answer::Refused { why }.into()).await;
+        never
+            .write_frame(Answer::Refused { why, sent: false }.into())
+            .await;
         let mut echoed = teller.accept().await;
         echoed.opens().await;
         echoed.write_frame(Frame::Data(b"some".to_vec())).await;
         let why = TellerRefusal::CredentialEchoed;
-        echoed.write_frame(Answer::Refused { why }.into()).await;
+        echoed
+            .write_frame(Answer::Refused { why, sent: false }.into())
+            .await;
         // It goes away with the socket open.
         let mut gone = teller.accept().await;
         gone.opens().await;

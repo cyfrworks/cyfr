@@ -26,6 +26,7 @@ use crate::event::Head;
 use crate::holding;
 use crate::lease::Claim;
 use crate::open::{self, Terms};
+use crate::plan::Plans;
 use crate::queue::{Queue, Refused};
 use crate::reserve::{Change, Marks, Reserve};
 use crate::tx::{ReadTx, WriteTx};
@@ -253,6 +254,7 @@ pub(crate) struct Inner {
     pub(crate) opening: OpeningId,
     pub(crate) claim: Claim,
     pub(crate) machine: Arc<dyn Machine>,
+    pub(crate) plans: Arc<Plans>,
     pub(crate) heads: Arc<Heads>,
     pub(crate) depot: Arc<Depot>,
     pub(crate) reserve: Arc<Reserve>,

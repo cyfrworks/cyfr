@@ -40,6 +40,8 @@ points! {
     ReserveFreed,
     /// The commit of what a domain wrote.
     Write,
+    /// The commit that deletes the records nobody is owed any more.
+    Prune,
     /// The commit that holds room on the disk for what was charged.
     Charge,
     /// The commit that renews the lease or lets it go.
