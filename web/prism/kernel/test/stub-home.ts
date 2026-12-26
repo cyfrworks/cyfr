@@ -187,7 +187,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
   };
   const sockets = new Set<Socket>();
   const readings = new Set<Reading>();
-  const sessions = new Set<string>();
+  /** Each session's id, by the token its cookie carries. */
+  const sessions = new Map<string, string>();
+  /** The one every socket is of where whoever asks is signed in. */
+  const own = options.signedIn ? id("ses") : undefined;
   const challenges = new Set<string>();
   const tickets = new Set<string>();
   // The home's own state, which outlasts a socket and a page.
@@ -431,7 +434,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   // ── /sync ──────────────────────────────────────────────────
 
-  function sync(socket: Socket, session: boolean): void {
+  function sync(socket: Socket, session: string | undefined): void {
     sockets.add(socket);
     socket.onClose = () => {
       sockets.delete(socket);
@@ -447,7 +450,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
             socket.send({ t: "revoke", reason: "no_session" });
             return socket.close();
           }
-          return socket.send({ t: "ready", activation, session_expires: Date.now() + 3_600_000, app: manifest.app.hash });
+          return socket.send({ t: "ready", activation, session_id: session, session_expires: Date.now() + 3_600_000, app: manifest.app.hash });
         case "sub": {
           const reading: Reading = { socket, id: frame.id, stream: frame.stream, waiting: [] };
           if (frame.stream === "system.cards") {
@@ -486,11 +489,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
     probed(request, origin);
     const key = request.headers["sec-websocket-key"];
     const cookie = /(?:^|; )cyfr_session=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? "";
-    const here = request.headers.origin === origin || options.signedIn === true;
+    const here = request.headers.origin === origin || own !== undefined;
     if (new URL(request.url ?? "/", origin).pathname !== "/sync" || !key || !here) return void stream.destroy();
     const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
     stream.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    sync(new Socket(stream), options.signedIn === true || sessions.has(cookie));
+    sync(new Socket(stream), own ?? sessions.get(cookie));
   }
 
   // ── routes ─────────────────────────────────────────────────
@@ -560,7 +563,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       const answer = JSON.parse(new TextDecoder().decode(fromBase64Url(String(signed)) ?? utf8("{}")));
       if (!challenges.delete(answer.challenge)) return void response.writeHead(401, shared).end();
       const token = toBase64Url(randomBytes(32));
-      sessions.add(token);
+      sessions.set(token, id("ses"));
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` });
       return void response.end("{}");
     }
@@ -572,7 +575,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       const spent = request.headers.origin === origin && typed && tickets.delete(new URLSearchParams(form).get("ticket") ?? "");
       if (!spent) return void response.writeHead(403, shared).end();
       const token = toBase64Url(randomBytes(32));
-      sessions.add(token);
+      sessions.set(token, id("ses"));
       return void response.writeHead(204, { ...shared, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` }).end();
     }
     response.writeHead(404, shared).end();

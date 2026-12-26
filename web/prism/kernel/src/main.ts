@@ -39,7 +39,12 @@ void boot({
   },
   // The browser sends this page's own `Origin` with it, which is what the home's doors are held by. No script reads the cookie they set.
   post: (path, type, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body }).catch(() => undefined),
-  unlocking: location.pathname === "/auth/device/complete",
+  query() {
+    const query = new URLSearchParams(location.search);
+    history.replaceState(null, "", "/");
+    return query;
+  },
+  page: location.pathname,
   arrived() {
     if (location.pathname !== "/") history.replaceState(null, "", "/");
   },

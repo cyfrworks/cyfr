@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
-import { type Json, settle, wired } from "./fakes.ts";
+import { type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
 
 const confirm = {
   class: "confirmation_required",
@@ -22,8 +22,8 @@ test("a socket says hello, and nothing is asked before the home is ready", async
   home.last.heard.open();
   assert.deepEqual(home.sent, [{ t: "hello", v: 1 }]);
 
-  home.say({ t: "ready", activation: "act_1", session_expires: 1790000000000, app: "app1" });
-  assert.deepEqual(told.ready, [{ activation: "act_1", session_expires: 1790000000000, app: "app1" }]);
+  home.say({ t: "ready", activation: "act_1", session_id: SESSION, session_expires: 1790000000000, app: "app1" });
+  assert.deepEqual(told.ready, [{ activation: "act_1", session_id: SESSION, session_expires: 1790000000000, app: "app1" }]);
   assert.deepEqual(told.connected, [true]);
   assert.deepEqual(home.sent[1], { t: "call", id: 1, op: "message.send", args: { body: "hi" }, idem: "k1" });
 
@@ -162,14 +162,79 @@ test("what no frame holds is refused before it is kept, so nothing of it is ever
 
 test("credit is counted as the home counts it, and never past that", () => {
   const { sync, home, clock } = wired();
+  const heard: unknown[] = [];
   sync.start();
   home.greet();
-  const id = sync.sub("thread.events", { thread: "t" }, { ev() {}, end() {} }, CREDIT - 1) as number;
+  const on = { ev: (seq: unknown) => void heard.push(seq), end: (reason: string) => void heard.push(reason) };
+  const id = sync.sub("thread.events", { thread: "t" }, on, CREDIT - 1) as number;
+  // The home is told of the room there is, and not of what neither end counts.
   sync.credit(id, 5);
+  sync.credit(id, 5);
+  assert.deepEqual(home.sent.slice(2), [{ t: "credit", id, n: 1 }]);
   home.last.heard.close();
   clock.advance(250);
   home.greet();
   assert.equal(home.sent.at(-1)?.credit, CREDIT);
+
+  // A stream asked for with more than the most has the most, and what comes within it is read.
+  const all = sync.sub("thread.events", { thread: "u" }, on, 2 ** 32 - 1) as number;
+  assert.equal(home.sent.at(-1)?.credit, CREDIT);
+  for (let seq = 1; seq <= CREDIT + 1; seq++) home.say({ t: "ev", id: all, seq, data: {} });
+  assert.deepEqual([heard.length, heard.at(-2), heard.at(-1)], [CREDIT + 1, CREDIT, "gap"]);
+});
+
+test("a kernel told of another session carries nothing of the last one over: it ends first, and the home hears nothing of it", async () => {
+  const { sync, home, clock, told } = wired();
+  const ended: string[] = [];
+  const on = { ev() {}, end: (reason: string) => void ended.push(reason) };
+  sync.start();
+  home.greet();
+  sync.sub("system.cards", {}, on);
+  const thread = sync.sub("thread.events", { thread: "t" }, on, 4) as number;
+  const sent = sync.call("message.send", { body: "hi" }, "k1");
+  home.last.heard.close();
+  // What is asked while there is no socket was asked in the last session too.
+  const queued = sync.call("message.send", { body: "ho" }, "k2");
+  const late = sync.sub("memory.list", {}, on, 1) as number;
+
+  clock.advance(250);
+  home.greet("app2", "act_1", OTHER);
+  // The end is told before the next session's word, and by then the kernel is connected again.
+  assert.deepEqual([told.revoked, told.ready.map(({ session_id, app }) => [session_id, app]), told.connected], [["session_changed"], [[SESSION, "app1"], [OTHER, "app2"]], [true, false, true]]);
+  assert.deepEqual(ended, ["session_changed", "session_changed", "session_changed"]);
+  for (const outcome of [await sent, await queued] as Json[]) assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["unauthenticated", "session_changed", "surface"]);
+  for (const id of [thread, late]) {
+    sync.credit(id, 1);
+    sync.unsub(id);
+  }
+  assert.deepEqual(home.last.texts, ['{"t":"hello","v":1,"resume":"act_1"}']);
+  // Nor is it said when that socket is lost, and what the next session asks is asked again in it.
+  const again = sync.call("message.send", { body: "new" }, "k3");
+  home.last.heard.close();
+  clock.advance(500);
+  home.greet("app2", "act_1", OTHER);
+  assert.deepEqual(home.sent.slice(1).map(({ idem }) => idem), ["k3"]);
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: 1 });
+  assert.deepEqual([await again, told.revoked], [{ ok: 1 }, ["session_changed"]]);
+});
+
+test("a session's end asks nothing of the next one: what its hooks and streams do meanwhile is refused, and never sent", async () => {
+  const { sync, home, told } = wired();
+  sync.start();
+  home.greet();
+  const outcomes: Promise<unknown>[] = [];
+  const id = sync.sub("thread.events", { thread: "t" }, {
+    ev() {},
+    end() {
+      outcomes.push(sync.call("message.send", {}, "k1"));
+      assert.equal(sync.frame("frm_1", { t: "close" }), false);
+      sync.unsub(id);
+    },
+  }, 1) as number;
+  // The same socket names another session: it is held to the same.
+  home.say({ t: "ready", activation: "act_1", session_id: OTHER, session_expires: 1, app: "app1" });
+  assert.deepEqual([home.sent.slice(2), told.revoked, outcomes.length], [[], ["session_changed"], 1]);
+  assert.equal(((await outcomes[0]) as Json).refusal.reason, "no_session");
 });
 
 test("an answer that says both what was done and why not says nothing, and what the home leaves out is not made up", async () => {
@@ -297,6 +362,11 @@ test("a revoke ends every stream and call, and opens nothing again", async () =>
   home.last.heard.open();
   home.say({ t: "revoke", reason: "no_session" });
   assert.deepEqual(told.revoked, ["signed_out", "no_session"]);
+
+  // After a revoke there is no session to give way: another's ready ends nothing more.
+  sync.start();
+  home.greet("app1", "act_1", OTHER);
+  assert.deepEqual([told.revoked.length, told.ready.length], [2, 2]);
 });
 
 test("a ready that says nothing of a session is none, and one that says half of it is passed over", async () => {
@@ -305,10 +375,16 @@ test("a ready that says nothing of a session is none, and one that says half of 
   const answer = sync.call("message.send", { body: "hi" }, "k1");
   home.last.heard.open();
   for (const half of [
+    { session_id: SESSION },
     { session_expires: 1790000000000 },
     { app: "app1" },
-    { session_expires: null, app: null },
-    { session_expires: null, app: "app1" },
+    { session_expires: 1790000000000, app: "app1" },
+    { session_id: SESSION, app: "app1" },
+    { session_id: SESSION, session_expires: 1790000000000 },
+    { session_id: null, session_expires: null, app: null },
+    { session_id: SESSION, session_expires: null, app: "app1" },
+    { session_id: null, session_expires: 1790000000000, app: "app1" },
+    { session_id: "ses_1", session_expires: 1790000000000, app: "app1" },
   ]) {
     home.say({ t: "ready", activation: "act_1", ...half });
   }

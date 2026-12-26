@@ -12,9 +12,12 @@
 compile_error!("emissary's `testkit` feature is for tests: a release build must not enable it");
 
 mod asking;
+mod auth;
 mod chat;
+mod device;
 pub mod io;
 mod kernel;
+mod link;
 mod outbox;
 mod router;
 pub mod routes;
@@ -24,28 +27,29 @@ mod site;
 mod socket;
 pub mod sync;
 mod tables;
+mod telemetry;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
 use std::collections::BTreeMap;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use compendium::Compendium;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use opus::Opus;
-use prima::AcceptedIngress;
 use prima::chat::ChatBridge;
 use prima::task::{Canceller, Tasks, Token};
+use prima::{AcceptedIngress, FrameId, SessionId};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
 use asking::Holder;
 pub use shell::{InvalidBundle, ShellBundle};
-pub use site::Site;
+pub use site::{Outside, Site};
 pub use socket::MAX_SYNC_FRAME_BYTES;
 
 /// Emissary's table, for `Store::open`.
@@ -68,13 +72,19 @@ struct Home {
     compendium: Arc<Compendium>,
     opus: Arc<Opus>,
     site: Site,
+    outside: Outside,
     tasks: Arc<dyn Tasks>,
     /// Cancelled once the home takes nothing new.
     closing: (Canceller, Token),
     /// How many connections and sockets are open, and chats carried.
     open: watch::Sender<usize>,
-    /// How many sockets each session has, and each chat.
-    sockets: Mutex<BTreeMap<Holder, usize>>,
+    /// The sockets each session has, and each chat.
+    sockets: Mutex<BTreeMap<Holder, Vec<Weak<kernel::Socket>>>>,
+    /// The frames this opening knows to be shown, each with the session it
+    /// was opened in: whom a frame's word to the ones beside it may reach.
+    shown: Mutex<BTreeMap<FrameId, SessionId>>,
+    /// How much was asked, and how long it took.
+    counts: telemetry::Counts,
 }
 
 /// One connection, socket or chat, for as long as this is kept.
@@ -96,8 +106,12 @@ impl Home {
         Opened(self.clone())
     }
 
-    fn sockets(&self) -> MutexGuard<'_, BTreeMap<Holder, usize>> {
+    fn sockets(&self) -> MutexGuard<'_, BTreeMap<Holder, Vec<Weak<kernel::Socket>>>> {
         self.sockets.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn shown(&self) -> MutexGuard<'_, BTreeMap<FrameId, SessionId>> {
+        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -107,6 +121,8 @@ pub struct Emissary {
 }
 
 impl Emissary {
+    /// A home the link is off for, which looks names up as its machine
+    /// does.
     pub fn new(
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
@@ -115,15 +131,33 @@ impl Emissary {
         tasks: Arc<dyn Tasks>,
         site: Site,
     ) -> Self {
+        let outside = Outside::default();
+        Self::with(sanctum, compendium, opus, bridges, tasks, site, outside)
+    }
+
+    /// The same, told what `outside` says of the link and of where names
+    /// are found.
+    pub fn with(
+        sanctum: Arc<Sanctum>,
+        compendium: Arc<Compendium>,
+        opus: Arc<Opus>,
+        bridges: Vec<Box<dyn ChatBridge>>,
+        tasks: Arc<dyn Tasks>,
+        site: Site,
+        outside: Outside,
+    ) -> Self {
         let home = Arc::new(Home {
             sanctum,
             compendium,
             opus,
             site,
+            outside,
             tasks,
             closing: Token::new(),
             open: watch::Sender::new(0),
             sockets: Mutex::default(),
+            shown: Mutex::default(),
+            counts: telemetry::Counts::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));
         Self { home, chat }
@@ -155,6 +189,13 @@ impl Emissary {
             connection.as_mut().graceful_shutdown();
             let _ = connection.await;
         }
+    }
+
+    /// How many connections and sockets are open, and chats carried, as it
+    /// changes: whoever closes the home's listeners sees when the last of
+    /// what they accepted is gone.
+    pub fn open_connections(&self) -> watch::Receiver<usize> {
+        self.home.open.subscribe()
     }
 
     /// Carries every paired chat, until the home takes nothing new. `cyfrd`

@@ -8,14 +8,45 @@
 
 use arca::WallTime;
 use prima::json::Value;
-use prima::{Activation, CardId, FrameId, GateRejection, OpName, Seq};
+
+use prima::{Activation, CardId, FrameId, GateRejection, OpName, Seq, SessionId};
 use sanctum::{Outcome, RawCall, Session};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::kernel;
+
 /// The one version of this protocol.
 pub const VERSION: u64 = 1;
+
+/// The bounds either end counts on, as the wire names them.
+pub const LIMITS: [(&str, u64); 9] = [
+    ("frame_bytes", crate::socket::MAX_SYNC_FRAME_BYTES as u64),
+    ("streams", kernel::MAX_STREAMS as u64),
+    ("calls", kernel::MAX_CALLS as u64),
+    ("sockets", kernel::MAX_SOCKETS as u64),
+    ("credit", kernel::MAX_CREDIT as u64),
+    ("system_pending", crate::outbox::MAX_SYSTEM_PENDING as u64),
+    ("hello_ms", kernel::HELLO_WITHIN.as_millis() as u64),
+    ("ping_ms", kernel::PING_EVERY.as_millis() as u64),
+    ("unanswered_pings", kernel::MAX_UNANSWERED as u64),
+];
+
+/// Why a stream is over: there is no more of it, what follows its reader's
+/// place is sent again no more, it did not open, the right it was read by
+/// has ended, or its socket reads as many as one may.
+pub const ENDED: &str = "ended";
+pub const GAP: &str = "gap";
+pub const REFUSED: &str = "refused";
+pub const REVOKED: &str = "revoked";
+pub const TOO_MANY: &str = "too_many";
+
+/// Why there is no session: it was ended, it reached its own end, or there
+/// never was one.
+pub const SESSION_ENDED: &str = "ended";
+pub const SESSION_EXPIRED: &str = "expired";
+pub const NO_SESSION: &str = "no_session";
 
 /// What a kernel is told first, once it is known who it is of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -30,6 +61,9 @@ pub struct Ready {
 /// What a kernel is told besides that has a session: all of it, or none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OfSession {
+    /// Which session it is of. What a kernel began in another is not that
+    /// one's to go on with.
+    pub session_id: SessionId,
     /// When its session ends by itself.
     pub session_expires: WallTime,
     /// The bundle it loads the application from.
@@ -39,6 +73,7 @@ pub struct OfSession {
 impl Ready {
     pub fn of(activation: Activation, session: Option<&Session>, app: &str) -> Self {
         let session = session.map(|session| OfSession {
+            session_id: session.id(),
             session_expires: session.expires_at(),
             app: app.to_owned(),
         });
@@ -59,12 +94,7 @@ pub struct Call {
     pub op: String,
     pub args: Box<RawValue>,
     /// Its own key, the same when it asks again.
-    #[serde(
-        default,
-        deserialize_with = "prima::op::present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub idem: Option<String>,
+    pub idem: String,
     /// The card its person signed. The rest of the call is the one the card
     /// was raised for, to the letter.
     #[serde(
@@ -99,7 +129,7 @@ impl Call {
         let CallTag::Call = self.t;
         let raw = RawCall {
             args: self.args.into(),
-            idem: self.idem,
+            idem: Some(self.idem),
             confirmation: self.confirmation,
             frame,
         };
@@ -169,7 +199,7 @@ pub struct Hello {
     pub v: u64,
     /// The opening it was connected to before. It is told which one this is,
     /// and finds out by itself whether they are the same.
-    #[serde(rename = "resume")]
+    #[serde(default, rename = "resume", deserialize_with = "prima::op::present")]
     _resume: Option<Activation>,
 }
 
@@ -184,6 +214,7 @@ pub struct Sub {
     pub stream: String,
     pub args: Box<RawValue>,
     /// The last item it was sent before.
+    #[serde(default, deserialize_with = "prima::op::present")]
     pub cursor: Option<Place>,
     /// How many items it takes before it says so again. The streams of the
     /// first lane need none.
@@ -236,6 +267,14 @@ struct Kind {
     t: String,
 }
 
+/// A frame that says its kind and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bare {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
+}
+
 /// The kind of the object `text` is, or none when it is no object with one.
 fn kind(text: &str) -> Option<String> {
     let object = text.trim_ascii_start().starts_with('{');
@@ -253,7 +292,9 @@ impl Said {
             "unsub" => Self::Unsub(serde_json::from_str(text).ok()?),
             "credit" => Self::Credit(serde_json::from_str(text).ok()?),
             "frame" => Self::Frame(serde_json::from_str(text).ok()?),
-            "pong" => Self::Pong,
+            "pong" => serde_json::from_str::<Bare>(text)
+                .map(|_| Self::Pong)
+                .ok()?,
             _ => return None,
         })
     }
@@ -274,9 +315,34 @@ pub struct Invoke {
     pub args: Box<RawValue>,
 }
 
+/// Something an app asks its person to have done as them: one operation,
+/// with exactly these arguments.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
+    /// The frame's own number for it.
+    pub id: u64,
+    pub operation: String,
+    pub args: Box<RawValue>,
+}
+
+/// What a frame says to the others that are open on what it is open on. It
+/// is passed on and kept nowhere.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tell {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
+    pub value: Box<RawValue>,
+}
+
 /// What a frame's message asks.
 pub enum FromFrame {
     Invoke(Invoke),
+    Request(Request),
+    Tell(Tell),
     /// Its kernel closed it.
     Close,
 }
@@ -285,8 +351,19 @@ impl FromFrame {
     pub fn read(msg: &RawValue) -> Option<Self> {
         match kind(msg.get())?.as_str() {
             "invoke" => serde_json::from_str(msg.get()).ok().map(Self::Invoke),
+            "request" => serde_json::from_str(msg.get()).ok().map(Self::Request),
+            "tell" => serde_json::from_str(msg.get()).ok().map(Self::Tell),
             "close" => Some(Self::Close),
             _ => None,
+        }
+    }
+
+    /// The frame's own number for what it asks, if it waits for an answer.
+    pub fn id(&self) -> Option<u64> {
+        match self {
+            Self::Invoke(asked) => Some(asked.id),
+            Self::Request(asked) => Some(asked.id),
+            Self::Tell(_) | Self::Close => None,
         }
     }
 }
@@ -331,7 +408,8 @@ pub fn revoke(reason: &str) -> String {
 
 pub const PING: &str = r#"{"t":"ping"}"#;
 
-/// What a frame hears of the run its message `id` started.
+/// What a frame hears: of the run its message `id` started, of what became
+/// of what that message asked for, and what another frame told.
 #[derive(Serialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 enum ToFrame<'a> {
@@ -345,6 +423,9 @@ enum ToFrame<'a> {
         ok: Option<&'a RawValue>,
         #[serde(skip_serializing_if = "Option::is_none")]
         refusal: Option<&'a GateRejection>,
+    },
+    Told {
+        value: &'a RawValue,
     },
 }
 
@@ -375,6 +456,33 @@ pub fn frame_result(frame: FrameId, id: u64, came: &Result<Value, GateRejection>
     let returned = came.as_ref().ok().map(raw);
     let (ok, refusal) = (returned.as_deref(), came.as_ref().err());
     to_frame(frame, &ToFrame::Result { id, ok, refusal })
+}
+
+/// What became of what a frame asked its person for: that it was approved
+/// and done, or that it was not approved. What the operation answered is
+/// its person's, and is never said here.
+pub fn frame_decided(frame: FrameId, id: u64, approved: bool) -> String {
+    let decided = if approved {
+        r#"{"approved":{}}"#
+    } else {
+        r#"{"cancelled":{}}"#
+    };
+    let decided = RawValue::from_string(decided.to_owned());
+    let decided = decided.unwrap_or_else(|_| RawValue::NULL.to_owned());
+    let ok = Some(&*decided);
+    to_frame(
+        frame,
+        &ToFrame::Result {
+            id,
+            ok,
+            refusal: None,
+        },
+    )
+}
+
+/// What another frame told the ones open beside it.
+pub fn frame_told(frame: FrameId, value: &RawValue) -> String {
+    to_frame(frame, &ToFrame::Told { value })
 }
 
 impl Ready {
@@ -430,11 +538,11 @@ mod tests {
         let (me, _) = sanctum::testing::signed_in(sanctum::testing::people().seated[0]);
         let activation = Activation::mint(1, [1; 10]);
         let session = me.session().unwrap();
-        let expires = session.expires_at().0;
+        let (id, expires) = (session.id(), session.expires_at().0);
         assert_eq!(
             Ready::of(activation, Some(session), "abc").write(),
             format!(
-                r#"{{"t":"ready","activation":"{activation}","session_expires":{expires},"app":"abc"}}"#
+                r#"{{"t":"ready","activation":"{activation}","session_id":"{id}","session_expires":{expires},"app":"abc"}}"#
             )
         );
         assert_eq!(
@@ -456,6 +564,7 @@ mod tests {
         for case in &homes {
             let reads = &case["reads"];
             let session = reads["app"].as_str().map(|app| OfSession {
+                session_id: SessionId::parse(text(&reads["session_id"])).unwrap(),
                 session_expires: WallTime(integer(&reads["session_expires"])),
                 app: app.to_owned(),
             });
@@ -470,19 +579,177 @@ mod tests {
         assert_eq!((homes.len(), chats.count()), (3, 1));
     }
 
+    /// What the wire says a frame of a kernel's reads as.
+    fn reads(said: &Said) -> serde_json::Value {
+        use serde_json::json;
+        match said {
+            Said::Hello(hello) => json!({ "v": hello.v, "resume": hello._resume }),
+            Said::Sub(sub) => json!({
+                "id": sub.id, "stream": sub.stream, "args": sub.args.get(),
+                "cursor": sub.cursor.map(|place| place.0), "credit": sub.credit,
+            }),
+            Said::Unsub(unsub) => json!({ "id": unsub.id }),
+            Said::Credit(credit) => json!({ "id": credit.id, "n": credit.n }),
+            Said::Call(call) => json!({
+                "id": call.id, "op": call.op, "args": call.args.get(), "idem": call.idem,
+                "confirmation": call.confirmation,
+            }),
+            Said::Frame(framed) => json!({
+                "frame_id": framed.frame_id, "msg": framed.msg.get(),
+            }),
+            Said::Pong => json!({}),
+        }
+    }
+
+    fn kind_of(frame: &str) -> String {
+        kind(frame).unwrap_or_else(|| panic!("{frame}"))
+    }
+
+    #[test]
+    fn the_bounds_and_the_words_of_the_wire_are_the_homes_own() {
+        let vectors = own_vectors("sync_wire");
+        vectors.assert_sections(
+            &[
+                "version",
+                "limits",
+                "frames",
+                "lanes",
+                "ends",
+                "revokes",
+                "closes",
+                "kernel",
+                "kernel_read",
+                "kernel_refused",
+                "home",
+                "order",
+                "exchanges",
+            ],
+            // What a kernel makes of a frame of a home's that is none.
+            &["home_refused", "rets_refused"],
+        );
+        assert_eq!(integer(vectors.section("version")), VERSION);
+        let mut limits = vectors.section("limits").as_object().unwrap().clone();
+        // How long a kernel hears nothing before it takes its socket for
+        // gone is the kernel's own to count.
+        assert!(limits.remove("silence_ms").is_some());
+        let own: serde_json::Map<_, _> = LIMITS
+            .iter()
+            .map(|(name, most)| ((*name).to_owned(), (*most).into()))
+            .collect();
+        assert_eq!(limits, own);
+        assert_eq!(
+            vectors.texts("lanes"),
+            ["system", "interactive", "bulk"],
+            "the order `Outbox` writes them in"
+        );
+        assert_eq!(
+            vectors.texts("ends"),
+            [ENDED, GAP, REFUSED, REVOKED, TOO_MANY]
+        );
+        assert_eq!(
+            vectors.texts("revokes"),
+            [SESSION_ENDED, SESSION_EXPIRED, NO_SESSION]
+        );
+        // Every kind either end sends is one a case shows.
+        let kinds = vectors.section("frames");
+        for (side, cases) in [("kernel", "kernel"), ("home", "home")] {
+            let shown: std::collections::BTreeSet<_> = vectors
+                .cases(cases)
+                .iter()
+                .map(|case| kind_of(text(&case["frame"])))
+                .collect();
+            let listed: std::collections::BTreeSet<_> = kinds[side]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|kind| text(kind).to_owned())
+                .collect();
+            assert_eq!(shown, listed, "{side}");
+        }
+    }
+
+    #[test]
+    fn a_kernels_frame_reads_as_the_wire_says_and_what_is_none_does_not() {
+        let vectors = own_vectors("sync_wire");
+        for case in vectors.cases("kernel") {
+            let said = Said::read(text(&case["frame"]));
+            let said = said.unwrap_or_else(|| panic!("{}", case["why"]));
+            assert_eq!(reads(&said), case["reads"], "{}", case["why"]);
+        }
+        for case in vectors.cases("kernel_read") {
+            let read = |member: &str| Said::read(text(&case[member])).map(|said| reads(&said));
+            assert!(read("frame").is_some(), "{}", case["why"]);
+            assert_eq!(read("frame"), read("as"), "{}", case["why"]);
+        }
+        for case in vectors.cases("kernel_refused") {
+            assert!(
+                Said::read(text(&case["frame"])).is_none(),
+                "{}",
+                case["why"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_home_writes_each_frame_as_the_wire_has_it() {
+        let vectors = own_vectors("sync_wire");
+        let raw = |text: &str| RawValue::from_string(text.to_owned()).unwrap();
+        let value = |text: &str| prima::json::read(text.as_bytes()).unwrap();
+        for case in vectors.cases("home") {
+            let (frame, reads) = (text(&case["frame"]), &case["reads"]);
+            let id = || integer(&reads["id"]);
+            let written = match kind_of(frame).as_str() {
+                // `a_ready_is_written_as_the_wire_has_it`.
+                "ready" => continue,
+                "ev" => ev(
+                    id(),
+                    Seq(integer(&reads["seq"])),
+                    &raw(text(&reads["data"])),
+                ),
+                "end" => end(id(), text(&reads["reason"])),
+                "revoke" => revoke(text(&reads["reason"])),
+                "ping" => PING.to_owned(),
+                "ret" => {
+                    let outcome = match reads["ok"].as_str() {
+                        Some(answer) => Ok(raw(answer).into()),
+                        None => Err(serde_json::from_value(reads["refusal"].clone()).unwrap()),
+                    };
+                    Ret::of(id(), outcome).write()
+                }
+                "frame" => {
+                    let frame = FrameId::parse(text(&reads["frame_id"])).unwrap();
+                    let msg: serde_json::Value = serde_json::from_str(text(&reads["msg"])).unwrap();
+                    let id = integer(&msg["id"]);
+                    match text(&msg["t"]) {
+                        "event" => frame_event(frame, id, &value(&msg["event"].to_string())),
+                        "result" => {
+                            let came = Ok(value(&msg["ok"].to_string()));
+                            frame_result(frame, id, &came)
+                        }
+                        other => panic!("{other}"),
+                    }
+                }
+                other => panic!("{other}"),
+            };
+            assert_eq!(written, frame, "{}", case["why"]);
+        }
+    }
+
     #[test]
     fn a_frame_that_is_no_call_does_not_read() {
         for text in [
-            r#"{"t":"sub","id":1,"op":"a.b","args":{}}"#,
-            r#"{"id":1,"op":"a.b","args":{}}"#,
-            r#"{"t":"call","id":1,"op":"a.b","args":{},"card":"x"}"#,
-            r#"{"t":"call","id":1,"op":"a.b","args":{},"confirmation":"ent_1"}"#,
-            r#"{"t":"call","id":1,"op":"a.b","args":{},"confirmation":null}"#,
-            r#"["call",1,"a.b",{}]"#,
+            r#"{"t":"sub","id":1,"op":"a.b","args":{},"idem":"k"}"#,
+            r#"{"id":1,"op":"a.b","args":{},"idem":"k"}"#,
+            r#"{"t":"call","id":1,"op":"a.b","args":{}}"#,
+            r#"{"t":"call","id":1,"op":"a.b","args":{},"idem":null}"#,
+            r#"{"t":"call","id":1,"op":"a.b","args":{},"idem":"k","card":"x"}"#,
+            r#"{"t":"call","id":1,"op":"a.b","args":{},"idem":"k","confirmation":"ent_1"}"#,
+            r#"{"t":"call","id":1,"op":"a.b","args":{},"idem":"k","confirmation":null}"#,
+            r#"["call",1,"a.b",{},"k"]"#,
         ] {
             assert!(serde_json::from_str::<Call>(text).is_err(), "{text}");
         }
-        let nameless = r#"{"t":"call","id":1,"op":"nothing","args":{}}"#;
+        let nameless = r#"{"t":"call","id":1,"op":"nothing","args":{},"idem":"k"}"#;
         let call: Call = serde_json::from_str(nameless).unwrap();
         assert_eq!(format!("{call:?}"), "call 1 of 2 bytes");
         assert!(call.into_raw(None).is_none());
@@ -620,9 +887,45 @@ mod tests {
             r#"{"t":"invoke","id":1,"ref":"r:a.b:1","args":{}}"#,
             r#"{"t":"invoke","id":1,"ref":"r:a.b:1","fn":"f","args":{},"frame":"x"}"#,
             r#"{"t":"request","id":1}"#,
+            r#"{"t":"request","id":1,"operation":"a.b","args":{},"confirmation":"card_1"}"#,
+            r#"{"t":"tell"}"#,
+            r#"{"t":"tell","value":1,"to":"frm_1"}"#,
             "null",
         ] {
             assert!(read(text).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_frame_asks_its_person_and_tells_its_neighbours() {
+        let read = |text: &str| FromFrame::read(&RawValue::from_string(text.to_owned()).unwrap());
+        let asked = r#"{"t":"request","id":4,"operation":"message.send","args":{"body":"Hi"}}"#;
+        let Some(FromFrame::Request(asked)) = read(asked) else {
+            panic!("its person is asked")
+        };
+        assert_eq!((asked.id, &*asked.operation), (4, "message.send"));
+        assert_eq!(asked.args.get(), r#"{"body":"Hi"}"#);
+        let Some(told) = read(r#"{"t":"tell","value":{"cursor":[1,2]}}"#) else {
+            panic!("the others are told")
+        };
+        assert_eq!(told.id(), None);
+        let FromFrame::Tell(told) = told else {
+            panic!("the others are told")
+        };
+        let frame = FrameId::mint(1, [2; 10]);
+        let msg = |msg: &str| format!(r#"{{"t":"frame","frame_id":"{frame}","msg":{msg}}}"#);
+        assert_eq!(
+            frame_told(frame, &told.value),
+            msg(r#"{"t":"told","value":{"cursor":[1,2]}}"#)
+        );
+        // What its person decided, and nothing of what was done.
+        assert_eq!(
+            frame_decided(frame, 4, true),
+            msg(r#"{"t":"result","id":4,"ok":{"approved":{}}}"#)
+        );
+        assert_eq!(
+            frame_decided(frame, 4, false),
+            msg(r#"{"t":"result","id":4,"ok":{"cancelled":{}}}"#)
+        );
     }
 }

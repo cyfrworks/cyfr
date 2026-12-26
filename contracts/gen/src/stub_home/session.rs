@@ -271,11 +271,15 @@ impl<'h> Session<'h> {
         }
         self.is_ready = true;
         let opening = self.home.opening();
-        let (expires, app) = match self.caller {
-            Caller::Person => (Some(opening.session_expires), Some(opening.app)),
-            _ => (None, None),
+        let (session, expires, app) = match self.caller {
+            Caller::Person => (
+                Some(opening.session_id),
+                Some(opening.session_expires),
+                Some(opening.app),
+            ),
+            _ => (None, None, None),
         };
-        let ready = Ready::of(opening.activation, expires, app);
+        let ready = Ready::of(opening.activation, session, expires, app);
         self.say(SYSTEM, &FromHome::Ready(ready));
     }
 

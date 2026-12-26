@@ -13,15 +13,16 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use arca::{Store, WallTime};
+use compendium::ops::{FrameOpen, FrameOpenAnswer};
 use hyper::body::Bytes;
 use prima::op::Lane;
 use prima::task::{Canceller, Token};
-use prima::{Class, Reason, Refusal, Stage, StreamName};
-use sanctum::{Caller, Event, RawSubject, Session, Subscription};
+use prima::{Class, Operation as _, Reason, Refusal, Seq, Stage, StreamName};
+use sanctum::{Caller, Event, Outcome, RawSubject, Session, Subscription, Tracked};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{sleep, timeout};
@@ -29,25 +30,25 @@ use tokio::time::{sleep, timeout};
 use crate::asking::{Asking, Holder};
 use crate::outbox::{Outbox, Saying};
 use crate::socket::{self, Broken, Closing, Incoming, Reader};
-use crate::sync::{self, Call, Hello, Ready, Ret, Said, Sub};
+use crate::sync::{self, Call, ENDED, GAP, Hello, REVOKED, Ready, Ret, Said, Sub};
 use crate::{Home, router};
 
 /// How long a socket may be open before its kernel says hello.
-const HELLO_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const HELLO_WITHIN: Duration = Duration::from_secs(10);
 /// How long nothing is said before the kernel is asked whether it is there,
 /// and how often it may leave that unanswered.
-const PING_EVERY: Duration = Duration::from_secs(5);
-const MAX_UNANSWERED: u32 = 3;
+pub(crate) const PING_EVERY: Duration = Duration::from_secs(5);
+pub(crate) const MAX_UNANSWERED: u32 = 3;
 /// How long the other side may take to take one thing that is said.
 const WRITE_WITHIN: Duration = Duration::from_secs(20);
 
 /// The most of each at once (`emissary.md` §4.11).
-const MAX_STREAMS: usize = 64;
+pub(crate) const MAX_STREAMS: usize = 64;
 pub(crate) const MAX_SOCKETS: usize = 8;
-const MAX_CALLS: usize = 64;
+pub(crate) const MAX_CALLS: usize = 64;
 const MAX_INVOKES: usize = 16;
 /// The most items a stream may be asked for ahead.
-const MAX_CREDIT: u32 = 1_024;
+pub(crate) const MAX_CREDIT: u32 = 1_024;
 
 pub(crate) const BUSY: Refusal = Refusal::new(
     Class::RateLimited,
@@ -103,32 +104,34 @@ pub(crate) struct Socket {
     unanswered: AtomicU32,
 }
 
-/// One of the sockets of a session or a chat, for as long as this is kept.
+/// One of the sockets of a session or a chat, for as long as this is kept:
+/// whoever has something to say to all of them finds it by its holder.
 struct Seat {
-    home: Arc<Home>,
+    socket: Weak<Socket>,
     holder: Holder,
 }
 
 impl Seat {
-    fn take(home: &Arc<Home>, holder: Holder) -> Option<Self> {
-        let mut sockets = home.sockets();
+    fn take(socket: &Arc<Socket>, holder: Holder) -> Option<Self> {
+        let mut sockets = socket.home.sockets();
         let held = sockets.entry(holder).or_default();
-        (*held < MAX_SOCKETS).then(|| {
-            *held += 1;
-            Self {
-                home: home.clone(),
-                holder,
-            }
+        (held.len() < MAX_SOCKETS).then(|| {
+            let socket = Arc::downgrade(socket);
+            held.push(socket.clone());
+            Self { socket, holder }
         })
     }
 }
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        let mut sockets = self.home.sockets();
+        let Some(socket) = self.socket.upgrade() else {
+            return;
+        };
+        let mut sockets = socket.home.sockets();
         if let Some(held) = sockets.get_mut(&self.holder) {
-            *held -= 1;
-            if *held == 0 {
+            held.retain(|it| !it.ptr_eq(&self.socket));
+            if held.is_empty() {
                 sockets.remove(&self.holder);
             }
         }
@@ -136,7 +139,7 @@ impl Drop for Seat {
 }
 
 /// Ready once the home's clock is at `at`, and never for none.
-async fn reached(store: &Store, at: Option<WallTime>) {
+pub(crate) async fn reached(store: &Store, at: Option<WallTime>) {
     // The clock may be set while this waits.
     const LOOK_AGAIN: Duration = Duration::from_secs(60);
     let Some(at) = at else {
@@ -152,9 +155,15 @@ async fn reached(store: &Store, at: Option<WallTime>) {
 }
 
 /// Carries a socket until either end closes it. `early` is what came over it
-/// before it was one.
-pub(crate) async fn carry<S>(home: Arc<Home>, stream: S, early: Bytes, asking: Asking)
-where
+/// before it was one, and `tracked` what ends it once the installation it
+/// came through the link by may hold it no more.
+pub(crate) async fn carry<S>(
+    home: Arc<Home>,
+    stream: S,
+    early: Bytes,
+    asking: Asking,
+    mut tracked: Option<Tracked>,
+) where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     let (read, mut write) = tokio::io::split(stream);
@@ -182,11 +191,23 @@ where
         closing.cancelled().await;
         socket.out.close(None, Closing::GoingAway);
     };
+    // An installation the home lists no more holds nothing: its kernel is
+    // told that there is no session for it here.
+    let dropped = async {
+        match tracked.as_mut() {
+            Some(tracked) => tracked.ended().await,
+            None => std::future::pending().await,
+        }
+        socket
+            .out
+            .close(Some(sync::revoke(sync::SESSION_ENDED)), Closing::Done);
+    };
     let mut says = pin!(socket.says(&mut write));
     tokio::select! {
         () = &mut says => {}
         () = hears => says.await,
         () = closes => says.await,
+        () = dropped => says.await,
     }
     over.cancel();
 }
@@ -246,14 +267,14 @@ impl Socket {
             // can tell this from a proxy that carries no socket.
             Ok(None) => {
                 self.out
-                    .close(Some(sync::revoke("no_session")), Closing::Done);
+                    .close(Some(sync::revoke(sync::NO_SESSION)), Closing::Done);
                 return Closing::Done;
             }
             // The home could not say, or it was tried too often from there.
             // The kernel asks again.
             Err(_) => return Closing::Overrun,
         };
-        let Some(_seat) = Seat::take(&self.home, holder) else {
+        let Some(_seat) = Seat::take(self, holder) else {
             return Closing::Overrun;
         };
         let app = self.home.site.shell.as_ref().map(|shell| shell.app_hash());
@@ -310,8 +331,8 @@ impl Socket {
         let expires = reached(store, session.map(|it| it.expires_at()));
         let reason = tokio::select! {
             () = self.gone.cancelled() => return,
-            () = over.cancelled() => "ended",
-            () = expires => "expired",
+            () = over.cancelled() => sync::SESSION_ENDED,
+            () = expires => sync::SESSION_EXPIRED,
         };
         self.out.close(Some(sync::revoke(reason)), Closing::Done);
     }
@@ -348,11 +369,27 @@ impl Socket {
         let (socket, caller) = (self.clone(), caller.clone());
         let work = async move {
             let gate = socket.home.sanctum.gate();
+            let opens = name == FrameOpen::NAME;
             let outcome = gate.dispatch(&caller, name, raw).await;
+            if opens {
+                socket.shows(&caller, &outcome);
+            }
             socket.out.say(Lane::System, Ret::of(id, outcome).write());
             drop(one);
         };
         self.home.tasks.effect("sync.call", Box::pin(work));
+    }
+
+    /// Takes into account the frame a call of this socket's session opened:
+    /// what another frame tells the ones beside it reaches it from then on.
+    fn shows(&self, caller: &Caller, outcome: &Outcome) {
+        let (Some(session), Ok(answered)) = (caller.session(), outcome) else {
+            return;
+        };
+        let opened = serde_json::from_str(answered.answer.get());
+        if let Ok(FrameOpenAnswer::Opened { frame, .. }) = opened {
+            router::shown(&self.home, frame, session.id());
+        }
     }
 
     fn reads(self: &Arc<Self>, caller: &Caller, sub: Sub) -> Result<(), Closing> {
@@ -361,7 +398,7 @@ impl Socket {
             Ok(())
         };
         let Some(name) = StreamName::parse(&sub.stream) else {
-            return refused("refused");
+            return refused(sync::REFUSED);
         };
         let (over, ended) = Token::new();
         let credits = Arc::new(Credits::of(sub.credit));
@@ -372,7 +409,7 @@ impl Socket {
                 return Err(Closing::Protocol);
             }
             if streams.len() >= MAX_STREAMS {
-                return refused("too_many");
+                return refused(sync::TOO_MANY);
             }
             let open = Open {
                 over,
@@ -406,19 +443,30 @@ impl Socket {
         over: Token,
     ) {
         let (id, after) = (sub.id, sub.cursor.map(|place| place.0));
+        let subject = RawSubject(sub.args.into());
         let gate = self.home.sanctum.gate();
-        let opened = gate.subscribe(&caller, name, RawSubject(sub.args.into()), after);
+        let opened = gate.subscribe(&caller, name.clone(), subject.clone(), after);
         let opened = tokio::select! {
             () = over.cancelled() => return,
             opened = opened => opened,
         };
         let (lane, reason) = match opened {
             // Past what is sent again: its reader starts from what is so now.
-            Err(why) if why.class == Class::Stale => (Lane::Interactive, "gap"),
-            Err(_) => (Lane::Interactive, "refused"),
+            Err(why) if why.class == Class::Stale => (Lane::Interactive, GAP),
+            Err(_) => (Lane::Interactive, sync::REFUSED),
             Ok(mut opened) => {
-                let reason = self.items(id, &mut opened, &credits, &over).await;
-                (opened.decl.lane, reason)
+                let (reason, last) = self.items(id, &mut opened, &credits, &over, after).await;
+                let lane = opened.decl.lane;
+                drop(opened);
+                // A stream that has no more for a reader who fell behind
+                // what is sent again is asked for once more, from where the
+                // reader is: its owner says whether that is still kept.
+                let behind = async {
+                    let again = gate.subscribe(&caller, name, subject, last).await;
+                    again.is_err_and(|why| why.class == Class::Stale)
+                };
+                let fell_behind = reason == ENDED && last.is_some() && behind.await;
+                (lane, if fell_behind { GAP } else { reason })
             }
         };
         let mut streams = self.streams();
@@ -434,41 +482,45 @@ impl Socket {
     }
 
     /// Says each item of `opened` as it comes, against the credit its reader
-    /// gave, and answers why there are no more. One of the first lane needs
-    /// no credit.
+    /// gave, and answers why there are no more and the place of the last
+    /// its reader has, which had `after` before. One of the first lane
+    /// needs no credit.
     async fn items(
         &self,
         id: u64,
         opened: &mut Subscription,
         credits: &Credits,
         over: &Token,
-    ) -> &'static str {
+        after: Option<Seq>,
+    ) -> (&'static str, Option<Seq>) {
         let (lane, ends) = (opened.decl.lane, opened.ends.clone());
         let store = self.home.sanctum.store();
         let mut expired = pin!(reached(store, ends.at));
+        let mut last = after;
         loop {
             // Room first, and only then an item: none waits here unsaid.
             if lane != Lane::System {
                 tokio::select! {
                     biased;
-                    () = over.cancelled() => return REVOKED,
-                    () = ends.revoked.cancelled() => return REVOKED,
-                    () = &mut expired => return REVOKED,
+                    () = over.cancelled() => return (REVOKED, last),
+                    () = ends.revoked.cancelled() => return (REVOKED, last),
+                    () = &mut expired => return (REVOKED, last),
                     () = credits.take() => {}
                 }
             }
             let item = tokio::select! {
                 biased;
-                () = over.cancelled() => return REVOKED,
-                () = ends.revoked.cancelled() => return REVOKED,
-                () = &mut expired => return REVOKED,
+                () = over.cancelled() => return (REVOKED, last),
+                () = ends.revoked.cancelled() => return (REVOKED, last),
+                () = &mut expired => return (REVOKED, last),
                 item = opened.items.next() => item,
             };
             let Some(Event { seq, data }) = item else {
                 let expired = ends.at.is_some_and(|at| store.now() >= at);
                 let ended = ends.revoked.is_cancelled() || expired;
-                return if ended { REVOKED } else { "ended" };
+                return (if ended { REVOKED } else { ENDED }, last);
             };
+            last = Some(seq);
             // Held while it is said, so that it is not said of a stream its
             // reader has just let go.
             let streams = self.streams();
@@ -479,9 +531,6 @@ impl Socket {
         }
     }
 }
-
-/// The right a stream was read by has ended, or its session has.
-const REVOKED: &str = "revoked";
 
 fn ended(why: Broken) -> Closing {
     match why {

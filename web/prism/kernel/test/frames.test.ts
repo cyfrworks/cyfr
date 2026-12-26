@@ -163,6 +163,30 @@ test("a frame's verbs are the kernel's to answer, and its close ends it", async 
   assert.deepEqual(told.at(-1), { t: "frame_verb", frame_id: FRAME, verb: "close", args: {} });
 });
 
+test("a frame and the home tell each other values, which nothing answers", async () => {
+  const { frames, sent, load } = managed();
+  const { port, heard } = load();
+  const values = [null, 0, "said", [1, { a: [] }], { t: "close" }];
+  for (const value of values) port.postMessage({ t: "tell", value });
+  // One that says no value, or more than one, is none.
+  for (const none of [{ t: "tell" }, { t: "tell", value: undefined }, { t: "tell", id: 1, value: 1 }, { t: "told", value: 1 }]) port.postMessage(none);
+  await settle();
+  assert.deepEqual(sent, values.map((value) => [FRAME, { t: "tell", value }]));
+  // The one with a number is refused by it, as any message with one that is no frame's to say.
+  assert.deepEqual(heard.splice(0).map(({ id, refusal }) => [id, refusal.reason]), [[1, "malformed"]]);
+
+  for (const value of values) frames.deliver(FRAME, { t: "told", value });
+  for (const none of [{ t: "told" }, { t: "told", id: 1, value: 1 }, { t: "tell", value: 1 }]) frames.deliver(FRAME, none);
+  await settle();
+  assert.deepEqual(heard.splice(0), values.map((value) => ({ t: "told", value })));
+
+  // It waits for nothing: when the socket is lost there is nothing of it to answer.
+  frames.lost();
+  await settle();
+  assert.deepEqual(heard, []);
+  port.close();
+});
+
 test("the home ends a frame, and is not told what it said itself", () => {
   const { frames, stage, sent, load } = managed();
   load();
@@ -174,9 +198,10 @@ test("the home ends a frame, and is not told what it said itself", () => {
 test("a call that could not be sent is answered so", async () => {
   const { load } = managed(false);
   const { port, heard } = load();
+  port.postMessage({ t: "tell", value: 1 });
   port.postMessage({ t: "invoke", id: 4, ref: "r:local.http:2.0.4", fn: "api#fetch", args: {} });
   await settle();
-  assert.deepEqual([heard[0]?.t, heard[0]?.id, heard[0]?.refusal.class], ["result", 4, "unavailable"]);
+  assert.deepEqual([heard.length, heard[0]?.t, heard[0]?.id, heard[0]?.refusal.class], [1, "result", 4, "unavailable"]);
   port.close();
 });
 

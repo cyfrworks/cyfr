@@ -3,7 +3,7 @@
 
 //! Who may reach the home through the link: the installations it lists, the
 //! ones it refused and may yet be let in, and what the link service is told
-//! over its control channel (`tests/fixtures/link.json`).
+//! over its control channel (`prima::link`).
 //!
 //! A peer is an installation of the CYFR application, known by the tunnel
 //! key it made for this home. How far it reaches is read from the home's

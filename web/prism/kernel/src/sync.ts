@@ -11,7 +11,7 @@
 
 import { utf8 } from "./bytes.ts";
 import { count, isObject, place } from "./wire/port.ts";
-import { type Call, type Rejection, readRejection } from "./wire/rejection.ts";
+import { type Call, type Rejection, readRejection, uuidv7 } from "./wire/rejection.ts";
 
 export type Socket = { send(text: string): void; close(): void };
 /** What a socket tells whoever opened it. */
@@ -21,11 +21,11 @@ export type Dial = (heard: Heard) => Socket;
 export type Clock = { after(ms: number, run: () => void): unknown; cancel(timer: unknown): void };
 
 /** What a session's kernel is told first. `app` is the bundle the application loads from. */
-export type Ready = { activation: string; session_expires: number; app: string };
+export type Ready = { activation: string; session_id: string; session_expires: number; app: string };
 
 export interface Hooks {
   ready(ready: Ready): void;
-  /** The session is over, or there is none. */
+  /** The session is over, or there is none. As `session_changed` it gave way to another, which `ready` tells of next. */
   revoke(reason: string): void;
   connected(is: boolean): void;
   frame(frameId: string, msg: unknown): void;
@@ -58,8 +58,8 @@ interface Stream {
 export const FRAME_BYTES = 256 * 1024;
 /** How long nothing may come in before the socket is taken for gone. */
 export const SILENCE_MS = 10_000;
-/** The most credit a stream has at once: what the home counts it in. */
-export const CREDIT = 0xffff_ffff;
+/** The most credit a stream has at once. What the home is given past it, it does not count. */
+export const CREDIT = 1024;
 const FIRST_RETRY_MS = 250;
 const LAST_RETRY_MS = 8_000;
 
@@ -67,6 +67,8 @@ const LAST_RETRY_MS = 8_000;
 export function refused(cls: Rejection["class"] & string, reason: string, message: string): Rejection {
   return { class: cls, reason, message, stage: "surface" } as Rejection;
 }
+
+const sessionId = new RegExp(`^ses_${uuidv7}$`);
 
 // JSON writes half of a surrogate pair as an escape of its own, and the home reads no such text.
 const HALF = /(?:^|[^\\])(?:\\\\)*\\ud[89a-f]/;
@@ -89,6 +91,8 @@ export class Sync {
   #ready = false;
   #stopped = true;
   #activation: string | undefined;
+  /** The session the home named last: what is asked and read here is its own. */
+  #session: string | undefined;
   #next = 1;
   #retry = FIRST_RETRY_MS;
   #silence: unknown;
@@ -116,13 +120,19 @@ export class Sync {
   stop(reason: string): void {
     this.#stopped = true;
     this.#drop();
+    this.#end(reason);
+  }
+
+  /** Ends what the session began. */
+  #end(reason: string): void {
+    this.#session = undefined;
     for (const [id, stream] of [...this.#streams]) {
       this.#streams.delete(id);
       stream.on.end(reason);
     }
     for (const [id, { done }] of [...this.#calls]) {
       this.#calls.delete(id);
-      done({ refusal: refused("unauthenticated", reason, "You are signed out.") });
+      done({ refusal: refused("unauthenticated", reason, "The session this was asked in is over.") });
     }
   }
 
@@ -151,7 +161,7 @@ export class Sync {
     const id = this.#next++;
     if (!written({ t: "sub", id, stream, args, cursor: "18446744073709551615", credit: CREDIT })) return undefined;
     const held: Stream = { stream, args, on };
-    if (credit !== undefined) held.credit = credit;
+    if (credit !== undefined) held.credit = Math.min(credit, CREDIT);
     if (cursor !== undefined) held.cursor = cursor;
     this.#streams.set(id, held);
     if (this.#ready) this.#subscribe(id, held);
@@ -162,11 +172,13 @@ export class Sync {
     if (this.#streams.delete(id) && this.#ready) this.#send({ t: "unsub", id });
   }
 
-  credit(id: number, n: number): void {
+  /** Room for `more` items of a stream, up to the most it has: the home is told of no more than is counted here. */
+  credit(id: number, more: number): void {
     const stream = this.#streams.get(id);
     if (stream?.credit === undefined) return;
-    stream.credit = Math.min(stream.credit + n, CREDIT);
-    if (this.#ready) this.#send({ t: "credit", id, n });
+    const n = Math.min(more, CREDIT - stream.credit);
+    stream.credit += n;
+    if (this.#ready && n > 0) this.#send({ t: "credit", id, n });
   }
 
   /** Carries a frame's message to the home. False when it was not sent. */
@@ -248,11 +260,20 @@ export class Sync {
     const id = typeof frame.id === "number" ? frame.id : -1;
     switch (frame.t) {
       case "ready": {
-        const { activation, session_expires, app } = frame;
+        const { activation, session_id, session_expires, app } = frame;
         if (typeof activation !== "string") return;
-        // A home says neither to whoever carries a chat. Here there is a session, or there is nobody.
-        if (!("session_expires" in frame) && !("app" in frame)) return this.#revoked("no_session");
-        if (typeof session_expires !== "number" || typeof app !== "string") return;
+        // A home says none of these to whoever carries a chat. Here there is a session, or there is nobody.
+        if (!["session_id", "session_expires", "app"].some((name) => name in frame)) return this.#revoked("no_session");
+        if (typeof session_id !== "string" || !sessionId.test(session_id) || typeof session_expires !== "number" || typeof app !== "string") return;
+        if (this.#session !== undefined && this.#session !== session_id) {
+          // Another session's: what the last one began ends before anything is asked in this one.
+          this.#stopped = true;
+          this.#ready = false;
+          this.#hooks.revoke("session_changed");
+          this.#end("session_changed");
+          this.#stopped = false;
+        }
+        this.#session = session_id;
         this.#activation = activation;
         this.#ready = true;
         // Only a socket that held is a reason to come back quickly after the next one is lost.
@@ -262,7 +283,7 @@ export class Sync {
         for (const [held, stream] of streams) if (stream.credit === undefined) this.#subscribe(held, stream);
         for (const asked of this.#calls.values()) this.#ask(asked);
         for (const [held, stream] of streams) if (stream.credit !== undefined) this.#subscribe(held, stream);
-        this.#hooks.ready({ activation, session_expires, app });
+        this.#hooks.ready({ activation, session_id, session_expires, app });
         return;
       }
       case "ping":
