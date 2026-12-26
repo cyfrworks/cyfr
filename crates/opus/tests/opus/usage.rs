@@ -17,7 +17,7 @@ use opus::testkit::locus::pool::{Of, Pool, has, uses};
 use prima::locus::pool::HolderKind;
 use prima::{AthanorId, Catalog, HomeId, PersonId};
 use sanctum::testing::{
-    AllowGate, NoQuota, Parts, athanor_of, bob, channel, key_of, lets_in, people, person,
+    AllowGate, NoQuota, Parts, athanor_of, bob, channel, chat_of, lets_in, people, person,
 };
 use sanctum::{Caller, RawCall, Sanctum};
 use serde_json::json;
@@ -392,6 +392,6 @@ async fn an_administrator_is_told_of_each_person_and_nobody_else_is() {
     ];
     assert!(people(&admin).await.is_some_and(|told| told == expected));
     assert!(people(&theirs).await.is_none());
-    let key = key_of(sanctum, home.me).await;
-    assert!(people(&channel(key, home.me)).await.is_none());
+    let chat = chat_of(sanctum, home.me).await;
+    assert!(people(&channel(chat, home.me)).await.is_none());
 }

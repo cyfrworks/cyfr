@@ -406,28 +406,14 @@ fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for()
         let name = decl.name.to_string();
         let family = name.split_once('.').unwrap().0;
         assert!(FAMILIES.contains(&family), "{name}");
-        // Every one is offered in a shell and to an agent too, but what is
-        // signed for, and whatever is about programs: those are their
-        // person's own calls, and no key's.
-        let is_own = decl.fresh.is_some() || family == "program";
-        assert_eq!((decl.cli, decl.mcp), (!is_own, !is_own), "{name}");
         assert!(!decl.kernel_only && !decl.requestable, "{name}");
-        let class = if is_own {
-            CallerClass::Person
-        } else {
-            CallerClass::Any
-        };
-        assert_eq!(decl.caller, class, "{name}");
+        // Each is a person's own call, and nothing that acts for them while
+        // they are away makes it by name.
+        assert_eq!(decl.caller, CallerClass::Person, "{name}");
         assert!(decl.scope != ScopeClass::Home, "{name}");
-        // A chat starts none of them by name, and a key each whose effect it
-        // was made with.
-        let may = |standing, effects: &[Effect]| tables().may_call(standing, effects, decl);
-        let chats = tables().effects(StandingKind::Channel);
-        assert!(!may(StandingKind::Channel, &chats), "{name}");
-        if !is_own {
-            assert!(may(StandingKind::Key, &[decl.effect]), "{name}");
+        for standing in StandingKind::ALL {
+            assert!(!tables().may_call(standing, decl), "{name}");
         }
-        assert!(!may(StandingKind::Key, &[]), "{name}");
     }
     assert_eq!(
         named(&|decl| decl.fresh.is_some()),
