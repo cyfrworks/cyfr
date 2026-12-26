@@ -43,7 +43,7 @@ use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use feeds::Feeds;
-pub use files::Files;
+pub use files::{Files, OFFER_CHANGED};
 pub use locus::{EgressPolicy, LocusClient, LocusEndpoint};
 pub use ports::{PackMount, PackSource};
 pub use programs::Programs;
@@ -62,6 +62,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::OpusTables>(
     .emitting(&[RUN_ENDS])
     .consuming(&[
         <runs::Settled as arca::Consumer>::SPEC,
+        <files::LostSeats as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,
     ]);
 
@@ -159,11 +160,15 @@ impl Opus {
 
     /// Starts what Opus does by itself: ending each attempt nobody holds
     /// any more, telling the worker service to end each run that was ended
-    /// here, once that end has committed, and telling the runs that wait at a
-    /// card what its person answered.
+    /// here, once that end has committed, telling the runs that wait at a
+    /// card what its person answered, and ending the offers whose time came
+    /// or whose people parted.
     pub fn start(self: &Arc<Self>) {
         self.sanctum.tasks().run("opus.upkeep", self.upkeep());
+        self.sanctum.tasks().run("opus.files", self.sweeps());
         self.sanctum.consumes(runs::Settled(self.as_ref().clone()));
+        self.sanctum
+            .consumes(files::LostSeats(self.sanctum.clone()));
         self.sanctum.consumes(purge::Purge(self.sanctum.clone()));
     }
 }

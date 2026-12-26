@@ -3,6 +3,18 @@
 
 -- A person's file tree, under `data/`, and what is offered of it.
 
+-- What an athanor has of its files as a whole: the last revision it gave
+-- one, which it gives no other, and the execution its person's transfers go
+-- on as while they are away. That is open for as long as `opus_file_sweeps`
+-- has something of it. An athanor has one row.
+CREATE TABLE opus_file_trees (
+    athanor_id TEXT    NOT NULL,
+    run_id     TEXT    NOT NULL,
+    generation INTEGER NOT NULL,
+    revision   INTEGER NOT NULL,
+    PRIMARY KEY (athanor_id, run_id)
+) STRICT;
+
 -- `folder` is everything before the name, and ends in `/`.
 CREATE TABLE opus_files (
     athanor_id TEXT    NOT NULL,
@@ -16,9 +28,11 @@ CREATE TABLE opus_files (
     PRIMARY KEY (athanor_id, path)
 ) STRICT;
 
+CREATE INDEX opus_files_in_a_folder ON opus_files (athanor_id, folder, path);
+
 -- One file of an offer, in the thread both of its people sit in. `digest` is
--- of the copy made as it was offered, which `holder` holds until the offer
--- ends.
+-- of the copy made as it was offered, and `snapshot` is that copy, which
+-- `holder` holds until the offer ends.
 CREATE TABLE opus_file_offers (
     shared_thread_id TEXT    NOT NULL,
     offer_id         TEXT    NOT NULL,
@@ -38,8 +52,10 @@ CREATE TABLE opus_file_offers (
 ) STRICT;
 
 -- One file a person accepted, from when it is theirs until it is in its
--- place. `custody` is the copy they hold meanwhile. `chosen` is the path it
--- goes to and `issued` whether a write of it may have been made there.
+-- place. `custody` is the copy they hold meanwhile. `place` is the number of
+-- the folder it goes to (`core::files::landing`), written down before
+-- anything is put there. `completer` is who puts it there, until
+-- `completer_until` alone.
 CREATE TABLE opus_file_receipts (
     athanor_id      TEXT    NOT NULL,
     offer_id        TEXT    NOT NULL,
@@ -51,23 +67,27 @@ CREATE TABLE opus_file_receipts (
     custody         TEXT,
     holder          TEXT,
     state           TEXT    NOT NULL CHECK (state IN ('received', 'published', 'completed')),
-    chosen          TEXT,
-    issued          INTEGER NOT NULL CHECK (issued IN (0, 1)),
+    place           INTEGER,
     completer       TEXT,
     completer_until INTEGER,
     PRIMARY KEY (athanor_id, offer_id, n)
 ) STRICT;
 
--- The offers that are open and the receipts that are not completed, for the
--- sweep, which has entered nobody's rows. `scope_id` is the thread's or the
+-- The offers that are open and the acceptances that are not completed, for
+-- the sweep, which has entered nobody's rows. It says whom to enter as, by
+-- which execution of theirs, and when. `scope_id` is the thread's or the
 -- recipient's athanor's, and a row goes with it (`opus.purge`).
 CREATE TABLE opus_file_sweeps (
-    kind     TEXT    NOT NULL CHECK (kind IN ('offer', 'receipt')),
-    scope_id TEXT    NOT NULL,
-    offer_id TEXT    NOT NULL,
-    person_id TEXT   NOT NULL,
-    due_at   INTEGER NOT NULL,
+    kind       TEXT    NOT NULL CHECK (kind IN ('offer', 'receipt')),
+    offer_id   TEXT    NOT NULL,
+    scope_id   TEXT    NOT NULL,
+    person_id  TEXT    NOT NULL,
+    run_id     TEXT    NOT NULL,
+    generation INTEGER NOT NULL,
+    due_at     INTEGER NOT NULL,
     PRIMARY KEY (kind, offer_id)
 ) STRICT;
 
 CREATE INDEX opus_file_sweeps_of_a_scope ON opus_file_sweeps (scope_id);
+CREATE INDEX opus_file_sweeps_of_a_run ON opus_file_sweeps (run_id);
+CREATE INDEX opus_file_sweeps_due ON opus_file_sweeps (due_at);

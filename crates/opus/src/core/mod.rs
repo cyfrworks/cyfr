@@ -5,6 +5,7 @@
 //! clock, no connection and nothing to wait for.
 
 pub(crate) mod budget;
+pub(crate) mod files;
 mod line;
 pub(crate) mod run;
 mod url;

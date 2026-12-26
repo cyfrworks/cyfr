@@ -13,6 +13,8 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "opus/files.rs"]
+mod files;
 #[path = "opus/host.rs"]
 mod host;
 #[path = "opus/scripted.rs"]

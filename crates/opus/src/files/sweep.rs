@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What is done of transfers with nobody there: an offer whose time came is
+//! ended, and an accepted file that whoever accepted it left on its way is
+//! put in its place.
+//!
+//! The home's own list says which there are, and as whom to enter
+//! (`opus_file_sweeps`). Everything else is read once they are entered.
+
+use std::time::Duration;
+
+use arca::{HomeTx, Lane, Record, Row, StoreError, Value};
+use prima::task::{Exit, Work};
+use prima::{Class, Generation, OfferId, PersonId, Reason, Refusal, RunId, ScopeId};
+
+use super::offers::ends;
+use super::receipts::{CLAIM_MS, NOT_YOURS};
+use super::{CORRUPT, Files, Transfers, id, natural, stored};
+use crate::Opus;
+use crate::core::files::OfferState;
+use crate::tables::{ADD_SWEEP, DROP_SWEEP, DUE_SWEEPS, OpusTables, PUT_OFF};
+
+/// How often the list is looked at.
+const SWEEP_EVERY: Duration = Duration::from_secs(30);
+/// How long what could not be done is left before it is tried again: its
+/// person may be let in again, sit there again, or have made room.
+const AGAIN_MS: u64 = 10 * 60 * 1_000;
+
+/// How much of the list is taken at a time.
+const AT_ONCE: usize = 64;
+
+const NOT_ITS_PLACE: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("transfer_misplaced"),
+    "Something went wrong.",
+);
+
+/// What is waited for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// The end of an open offer.
+    Offer,
+    /// The files of an acceptance.
+    Receipt,
+}
+
+impl Kind {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Offer => "offer",
+            Self::Receipt => "receipt",
+        }
+    }
+}
+
+struct Due {
+    kind: Kind,
+    offer: OfferId,
+    scope: ScopeId,
+    whose: Transfers,
+}
+
+impl Record for Due {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let kinds = [Kind::Offer, Kind::Receipt];
+        let kind = row.text("kind")?;
+        Ok(Self {
+            kind: kinds
+                .into_iter()
+                .find(|it| it.name() == kind)
+                .ok_or(CORRUPT)?,
+            offer: id(row, "offer_id", OfferId::parse)?,
+            scope: id(row, "scope_id", ScopeId::parse)?,
+            whose: Transfers {
+                person: id(row, "person_id", PersonId::parse)?,
+                run: id(row, "run_id", RunId::parse)?,
+                attempt: Generation::new(natural(row, "generation")?).ok_or(CORRUPT)?,
+            },
+        })
+    }
+}
+
+/// Has the sweep see to the `kind` of `offer` at `due_at`, as `whose` own. In
+/// `scope` is what it is about.
+pub(super) fn awaits(
+    home: &HomeTx<'_, '_, OpusTables>,
+    (kind, offer): (Kind, OfferId),
+    scope: ScopeId,
+    whose: &Transfers,
+    due_at: u64,
+) -> Result<(), StoreError> {
+    let (offer, scope) = (offer.to_string(), scope.to_string());
+    let (person, run) = (whose.person.to_string(), whose.run.to_string());
+    let row = [
+        ("kind", Value::Text(kind.name())),
+        ("offer_id", Value::Text(&offer)),
+        ("scope_id", Value::Text(&scope)),
+        ("person_id", Value::Text(&person)),
+        ("run_id", Value::Text(&run)),
+        ("generation", stored(whose.attempt.get())),
+        ("due_at", stored(due_at)),
+    ];
+    home.run(ADD_SWEEP, row).map(drop)
+}
+
+/// There is nothing left to see to.
+pub(super) fn settled(
+    home: &HomeTx<'_, '_, OpusTables>,
+    kind: Kind,
+    offer: OfferId,
+) -> Result<(), StoreError> {
+    let offer = offer.to_string();
+    let which = [
+        ("kind", Value::Text(kind.name())),
+        ("offer_id", Value::Text(&offer)),
+    ];
+    home.run(DROP_SWEEP, which).map(drop)
+}
+
+impl Opus {
+    /// Sees to every transfer whose time has come, now and every so often,
+    /// until its token is cancelled.
+    pub(crate) fn sweeps(&self) -> Work {
+        let opus = self.clone();
+        Box::new(move |token| {
+            let opus = opus.clone();
+            Box::pin(async move {
+                loop {
+                    let swept = opus.files().sweep().await;
+                    // Another process has the home, and sees to it.
+                    if swept.is_err_and(|why| why.class == Class::NotOwner) {
+                        return Exit::Done;
+                    }
+                    let waits = tokio::time::timeout(SWEEP_EVERY, token.cancelled());
+                    if waits.await.is_ok() {
+                        return Exit::Done;
+                    }
+                }
+            })
+        })
+    }
+}
+
+impl Files<'_> {
+    /// Sees to everything that is due. What cannot be done is left for a
+    /// while, and keeps nothing else waiting.
+    pub(super) async fn sweep(&self) -> Result<(), Refusal> {
+        let store = self.opus.sanctum.store();
+        loop {
+            let due = store.read(|tx| {
+                let which = [
+                    ("due_at", stored(tx.now().0)),
+                    ("most", stored(AT_ONCE as u64)),
+                ];
+                Ok::<Vec<Due>, Refusal>(tx.home::<OpusTables>().many(DUE_SWEEPS, which)?)
+            });
+            let due = due.await?;
+            let more = due.len() == AT_ONCE;
+            for due in due {
+                let done = match due.kind {
+                    Kind::Offer => self.expires(&due).await,
+                    Kind::Receipt => self.land(due.whose, due.offer).await,
+                };
+                if let Err(why) = done {
+                    // Whoever is at it is given the time they have.
+                    let again = if why == NOT_YOURS { CLAIM_MS } else { AGAIN_MS };
+                    self.put_off(due.kind, due.offer, again).await?;
+                }
+            }
+            if !more {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Ends an offer whose time came, by its sender's own seat.
+    async fn expires(&self, due: &Due) -> Result<(), Refusal> {
+        let ScopeId::Shared(thread) = due.scope else {
+            return Err(NOT_ITS_PLACE);
+        };
+        let (whose, offer) = (due.whose, due.offer);
+        let sanctum = self.opus.sanctum.clone();
+        let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let as_sender = whose.execution();
+            let seat = sanctum.seat_execution(tx, whose.person, as_sender, None, thread)?;
+            // It is open: whatever ends one takes it off the list.
+            ends(tx, &tx.shared(&seat), offer, OfferState::Ended)
+        });
+        ended.await
+    }
+
+    /// Leaves what could not be done for a while.
+    async fn put_off(&self, kind: Kind, offer: OfferId, again: u64) -> Result<(), Refusal> {
+        let put_off = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let offer = offer.to_string();
+            let until = [
+                ("due_at", stored(tx.now().0 + again)),
+                ("kind", Value::Text(kind.name())),
+                ("offer_id", Value::Text(&offer)),
+            ];
+            tx.home::<OpusTables>().run(PUT_OFF, until)?;
+            Ok(())
+        });
+        put_off.await
+    }
+}
