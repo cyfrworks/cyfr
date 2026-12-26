@@ -10,6 +10,7 @@ use std::path::Path;
 
 use syn::buffer::{Cursor, TokenBuffer};
 use syn::ext::IdentExt;
+use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{
@@ -241,8 +242,7 @@ impl Reader<'_> {
         self.pairs.insert(format!("{first}::{second}"));
     }
 
-    /// What a macro is given is no syntax to `syn`, and its words are words
-    /// all the same.
+    /// Keep the words and adjacent path names in a macro's input.
     fn tokens(&mut self, text: &str) {
         let letter = |it: char| it.is_alphanumeric() || it == '_';
         let words = text.split(|it| !letter(it)).filter(|it| !it.is_empty());
@@ -256,6 +256,25 @@ impl Reader<'_> {
                 let first = after.split(|it| !letter(it)).next().unwrap_or_default();
                 self.pair(last, first);
             }
+        }
+    }
+
+    /// Macro input may mix Rust paths with other tokens. Parse candidate
+    /// paths so generic arguments and qualified types follow Rust's syntax.
+    fn token_paths(&mut self, tokens: Cursor<'_>) {
+        let scan = |input: ParseStream<'_>| {
+            while !input.is_empty() {
+                if (input.peek(Token![<]) || input.peek(Ident::peek_any) && input.peek2(Token![::]))
+                    && let Ok(path) = input.fork().parse::<ExprPath>()
+                {
+                    self.visit_expr_path(&path);
+                }
+                input.parse::<proc_macro2::TokenTree>()?;
+            }
+            Ok(())
+        };
+        if let Err(why) = scan.parse2(tokens.token_stream()) {
+            self.error.get_or_insert_with(|| why.to_string());
         }
     }
 
@@ -380,6 +399,7 @@ impl Reader<'_> {
 
     /// Macros can hold source syntax that the AST visitor cannot see.
     fn token_forms(&mut self, mut tokens: Cursor<'_>, in_macro_rules: bool) {
+        self.token_paths(tokens);
         while let Some((_, rest)) = tokens.token_tree() {
             if in_macro_rules
                 && let Some((dollar, tail)) = tokens.punct()
@@ -905,6 +925,26 @@ mod tests {
             assert!(pairs.contains("AcceptedIngress::seal"), "{text}: {pairs:?}");
         }
         let apart = one("apart", "fn f(a: AcceptedIngress) { key.seal(a) }");
+        assert!(!apart.pairs.contains("AcceptedIngress::seal"));
+    }
+
+    #[test]
+    fn macro_arguments_keep_qualified_and_generic_path_pairs() {
+        for text in [
+            "fn f() { vec![<prima::AcceptedIngress<()>>::seal(way, peer, ())] }",
+            "fn f() { vec![<prima::AcceptedIngress::<Vec<()>>>::seal(way, peer, ())] }",
+            "fn f() { vec![prima::AcceptedIngress::<Vec<()>>::seal(way, peer, ())] }",
+            "use prima::AcceptedIngress as A; fn f() { vec![<A<()>>::seal(way, peer, ())] }",
+            "type A<T> = prima::AcceptedIngress<T>; fn f() { outer!(vec![<A<()> as Maker>::seal(x)]) }",
+        ] {
+            let pairs = one("macro-path-pairs", text).pairs;
+            assert!(pairs.contains("AcceptedIngress::seal"), "{text}: {pairs:?}");
+        }
+        let apart = one(
+            "macro-unrelated-type",
+            "fn f() { vec![<Other<prima::AcceptedIngress<()>>>::seal(x)] }",
+        );
+        assert!(apart.pairs.contains("Other::seal"));
         assert!(!apart.pairs.contains("AcceptedIngress::seal"));
     }
 
