@@ -22,7 +22,7 @@ use crate::core::session::Over;
 use crate::locus::backends::Code;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::{Asked, Undone};
-use crate::locus::brain::command::{Command, Post};
+use crate::locus::brain::command::{Command, Post, Tool};
 use crate::locus::brain::event::Event;
 use crate::locus::brain::session::{NotWritten, Session, Waits};
 use crate::locus::brain::value::Id;
@@ -130,6 +130,8 @@ pub(super) struct Mind {
     pub(super) standing: Option<StandingId>,
     /// What it was started with, as it says of its session now.
     pub(super) start: BrainStart,
+    /// the tools of that as its driver has them,
+    pub(super) tools: Vec<Tool>,
     /// and how it began.
     pub(super) began: Option<BrainBegan>,
     /// Whose it is.
@@ -154,12 +156,18 @@ pub(super) struct Mind {
 }
 
 impl Mind {
-    pub(super) fn new(live: Holds, standing: Option<StandingId>, start: BrainStart) -> Self {
+    pub(super) fn new(
+        live: Holds,
+        standing: Option<StandingId>,
+        start: BrainStart,
+        tools: Vec<Tool>,
+    ) -> Self {
         Self {
             live,
             thread: start.thread,
             standing,
             start,
+            tools,
             began: None,
             generation: Generation::FIRST,
             since: Instant::now(),
@@ -194,6 +202,17 @@ impl Mind {
     /// wait for the next.
     pub(super) fn is_at_rest(&self) -> bool {
         self.over.is_none() && self.sending.is_none() && self.session.over().is_some()
+    }
+
+    /// What the program has running while it waits, in words a person reads.
+    pub(super) fn background(&self) -> Vec<String> {
+        let on = self.session.background().iter();
+        on.map(|it| it.as_str().to_owned()).collect()
+    }
+
+    /// Whether the program began something by itself that no turn has yet.
+    pub(super) fn has_woken(&self) -> bool {
+        self.session.woke()
     }
 
     /// An id of the home's own for the next command.
@@ -270,7 +289,7 @@ impl Mind {
                 match self.session.read(&line, now) {
                     Ok(Some(Event::Ending(why))) => Over::driver(why.word()),
                     Ok(Some(event)) => return self.takes(event, line.len()),
-                    Ok(None) => Over::exited(None),
+                    Ok(None) => Over::driver(self.session.exited().word()),
                     Err(end) => Over::driver(end.word()),
                 }
             }
@@ -339,7 +358,7 @@ impl Mind {
             _ => return None,
         };
         if let BrainSaid::Calls(call) = &said
-            && !self.start.tools.iter().any(|tool| tool.name == call.tool)
+            && !self.tools.iter().any(|it| it.name.as_str() == call.tool)
         {
             self.breaks(opus, Over::driver("out_of_turn")).await;
             return None;

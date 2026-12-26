@@ -10,7 +10,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::{Value, json};
 
 use super::super::locus::backends::{Does, FakeBackends, Heard, Plays};
-use crate::locus::brain::VERSION;
+use crate::locus::brain::command::post_uuid;
+use crate::locus::brain::event::{Event, Hello};
+use crate::locus::brain::reason::reason;
+use crate::locus::brain::value::Id;
+use crate::locus::brain::{MAX_DETAIL_BYTES, VERSION};
 
 /// What a test has a driver do with something it is told: its lines, or none
 /// where it does as it always does. A line of the program's own needs no
@@ -78,6 +82,22 @@ impl FakeBrain {
         told
     }
 
+    /// The refusal of what it was told as `id`: the driver's own `kind` of
+    /// failure, and the program's `words` for it.
+    pub fn refuses(id: &Value, kind: &str, words: &str) -> Value {
+        json!({ "t": "refused", "id": id, "reason": reason(kind, words, MAX_DETAIL_BYTES) })
+    }
+
+    /// What the answer to the post `post` used of the model `model`: what it
+    /// read, wrote, read of a cache and wrote there.
+    pub fn uses(post: &str, model: &str, [read, wrote, cached, kept]: [u64; 4]) -> Value {
+        let result = Id::new(post).as_ref().map(post_uuid);
+        json!({ "t": "usage", "result": result, "accounting": "complete", "models": [{
+            "model": model, "input_tokens": read, "output_tokens": wrote,
+            "cache_read_tokens": cached, "cache_write_tokens": kept,
+        }] })
+    }
+
     /// The program says `lines` by itself, in the process `session` at the
     /// work `work`.
     pub fn says(backends: &FakeBackends, session: &str, work: &str, lines: Vec<Value>) {
@@ -134,8 +154,14 @@ impl Plays for Process {
     fn hears(&mut self, heard: Heard<'_>) -> Vec<Does> {
         let line = match heard {
             Heard::Started(_) => {
-                let hello = json!({ "t": "hello", "v": VERSION, "driver": "fake", "boot": "b" });
-                return vec![Does::line(&hello.to_string())];
+                let hello = Id::new("fake").zip(Id::new("boot")).map(|(driver, boot)| {
+                    Event::Hello(Hello {
+                        version: VERSION,
+                        driver,
+                        boot,
+                    })
+                });
+                return hello.iter().map(|it| Does::line(&it.line())).collect();
             }
             Heard::Line(line) => line,
             Heard::Bytes(_) | Heard::Resized(_) => return Vec::new(),

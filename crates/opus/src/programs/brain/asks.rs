@@ -5,11 +5,9 @@
 //! stands, to update itself, and to forget a session of its own. Each is a
 //! process of its own beside whatever else runs of it.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use prima::{Class, Generation, Operation, PersonId, Reason, Refusal, StandingId};
-use sanctum::Admitted;
+use prima::{Class, Generation, Reason, Refusal};
 use tokio::time::{Instant, sleep_until};
 
 use super::{BROKEN, BrainAnswer, BrainModels, BrainStatus, BrainUpdated, UNFIT, words};
@@ -23,8 +21,8 @@ use crate::ops::program::Way;
 use crate::programs::held::Holds;
 use crate::programs::output::{Line, Written};
 use crate::programs::rows::Session as Row;
-use crate::programs::sessions::{Enter, Wants, entering, over};
-use crate::programs::{NOT_KNOWN, Programs};
+use crate::programs::sessions::{Enter, Wants, over};
+use crate::programs::{NOT_KNOWN, ProgramUser, Programs};
 
 /// How long a program may take to start and to answer, beyond what its
 /// driver gives it.
@@ -35,28 +33,6 @@ const SILENT: Refusal = Refusal::new(
     Reason::new("brain_silent"),
     "The program did not answer in time.",
 );
-
-/// Who asks, and what of theirs they ask by.
-struct Asker {
-    enter: Enter,
-    person: PersonId,
-    standing: Option<StandingId>,
-}
-
-impl Asker {
-    fn of<O>(op: &Arc<Admitted<O>>) -> Self
-    where
-        O: Operation<Args: Sync>,
-    {
-        let (person, standing) = (op.person(), op.standing());
-        let op = op.clone();
-        Self {
-            enter: entering(move |tx| op.enter(tx)),
-            person,
-            standing,
-        }
-    }
-}
 
 /// The answer of an event, or the program's own refusal.
 fn answer<T>(
@@ -70,14 +46,14 @@ fn answer<T>(
 }
 
 impl Programs<'_> {
-    /// The models and the access choices the program `name` of whoever makes
-    /// the call has.
-    pub async fn models<O: Operation<Args: Sync>>(
+    /// The models and the access choices the program `name` of the person
+    /// `by` has.
+    pub async fn models(
         &self,
-        op: &Arc<Admitted<O>>,
+        by: &ProgramUser,
         name: &str,
     ) -> Result<BrainAnswer<BrainModels>, Refusal> {
-        let event = self.asks(Asker::of(op), name, Command::Models).await?;
+        let event = self.asks(by, name, Command::Models).await?;
         answer(event, |event| match event {
             Event::Models(listing) => Some(listing.into()),
             _ => None,
@@ -86,12 +62,12 @@ impl Programs<'_> {
 
     /// How the program `name` stands: whether it is there, its version, and
     /// whether it is signed in.
-    pub async fn status<O: Operation<Args: Sync>>(
+    pub async fn status(
         &self,
-        op: &Arc<Admitted<O>>,
+        by: &ProgramUser,
         name: &str,
     ) -> Result<BrainAnswer<BrainStatus>, Refusal> {
-        let event = self.asks(Asker::of(op), name, Command::Status).await?;
+        let event = self.asks(by, name, Command::Status).await?;
         answer(event, |event| match event {
             Event::Status(status) => Some(status.into()),
             _ => None,
@@ -101,14 +77,13 @@ impl Programs<'_> {
     /// Runs the program's own updater, or its vendor's installer where it is
     /// missing. Those of it that rest are ended, so that the next turn has
     /// what is there now. One of class `uncertain` may have been done.
-    pub async fn updates<O: Operation<Args: Sync>>(
+    pub async fn updates(
         &self,
-        op: &Arc<Admitted<O>>,
+        by: &ProgramUser,
         name: &str,
     ) -> Result<BrainAnswer<BrainUpdated>, Refusal> {
-        let asker = Asker::of(op);
-        let server = self.opus.thinks(name, &asker.enter).await?.server;
-        let event = self.asks(asker, name, Command::Update).await;
+        let server = self.opus.thinks(name, &by.enter).await?.server;
+        let event = self.asks(by, name, Command::Update).await;
         self.opus.held.rests.clears(self.opus, &server).await;
         answer(event?, |event| match event {
             Event::Updated { did, .. } => Some(did.into()),
@@ -118,15 +93,15 @@ impl Programs<'_> {
 
     /// Has the program remove `session`, one of its own, by its own
     /// documented way. One of class `uncertain` may have been done.
-    pub async fn forgets<O: Operation<Args: Sync>>(
+    pub async fn forgets(
         &self,
-        op: &Arc<Admitted<O>>,
+        by: &ProgramUser,
         name: &str,
         session: &str,
     ) -> Result<BrainAnswer<()>, Refusal> {
         let session = words::id(session).ok_or(UNFIT)?;
         let forget = |id| Command::Forget(Forget { id, session });
-        let event = self.asks(Asker::of(op), name, forget).await?;
+        let event = self.asks(by, name, forget).await?;
         answer(event, |event| {
             matches!(event, Event::Forgot(_)).then_some(())
         })
@@ -136,7 +111,7 @@ impl Programs<'_> {
     /// answers what it said to it.
     async fn asks(
         &self,
-        asker: Asker,
+        by: &ProgramUser,
         name: &str,
         command: impl FnOnce(Id) -> Command,
     ) -> Result<Event, Refusal> {
@@ -145,7 +120,7 @@ impl Programs<'_> {
         let within = command.answered_within_ms().unwrap_or(0) + BEYOND_MS;
         let until = Instant::now() + Duration::from_millis(within);
         let mut exchange = Exchange::of(command).map_err(|_| UNFIT)?;
-        self.opus.thinks(name, &asker.enter).await?;
+        self.opus.thinks(name, &by.enter).await?;
         let wants = Wants {
             program: name.to_owned(),
             way: Way::Brain,
@@ -153,10 +128,10 @@ impl Programs<'_> {
             argv: Vec::new(),
             size: None,
             call_key: None,
-            person: asker.person,
-            standing: asker.standing,
+            person: by.person,
+            standing: by.standing,
         };
-        let live = self.opus.opens(wants, asker.enter.clone()).await?;
+        let live = self.opus.opens(wants, by.enter.clone()).await?;
         let live = Holds::new(live, &self.opus.held);
         let mut written = Written::of(self.opus, &live);
         let mut was_told = false;
@@ -176,7 +151,7 @@ impl Programs<'_> {
             match exchange.read(&line) {
                 Ok(Some(Told::Write(line))) => {
                     was_told = true;
-                    if let Err(why) = self.tells(&live, line, &asker.enter).await {
+                    if let Err(why) = self.tells(&live, line, &by.enter).await {
                         break (Over::CLOSED, why);
                     }
                 }

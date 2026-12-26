@@ -16,6 +16,7 @@
 //! row, and a folder that is to go is one the service has and no row keeps.
 
 mod brain;
+mod browser;
 mod controller;
 mod definitions;
 mod environment;
@@ -26,6 +27,7 @@ pub(crate) mod rows;
 mod server;
 mod sessions;
 mod terminal;
+mod user;
 
 use prima::{Class, Reason, Refusal};
 
@@ -39,10 +41,15 @@ pub use brain::{
     BrainRefused, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart, BrainStatus,
     BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse, BrainWoke,
 };
+pub use browser::{
+    Browser, BrowserAct, BrowserAsk, BrowserFailed, BrowserFile, BrowserHears, BrowserLeft,
+    BrowserOver, BrowserPage, BrowserPerson, BrowserSaid, BrowserTabBy, BrowserTabs,
+};
 pub(crate) use held::Held;
 pub use sessions::{PROGRAMS_CHANGED, SESSION_ENDED, SESSION_ENDS};
 pub(crate) use sessions::{ends_under, entering, holds, written_down};
 pub use terminal::Acted;
+pub use user::ProgramUser;
 
 /// The programs of the home's people.
 pub struct Programs<'o> {

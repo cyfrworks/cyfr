@@ -252,6 +252,7 @@ impl Held {
         self.known().is_over = true;
         self.owes.notify_one();
         self.folders.notify_one();
+        self.rests.looks_again();
     }
 
     /// The service at its start `boot` is there no more: it is greeted anew,

@@ -50,13 +50,16 @@ pub(in crate::programs) struct Rests {
     /// Told whenever there is another,
     more: Notify,
     /// and whenever one wakes.
-    wakes: Notify,
+    is_awake: Notify,
     woken: Mutex<VecDeque<BrainWoke>>,
 }
 
 impl Rests {
     pub(super) fn keeps(&self, mind: Mind) {
         let key = (mind.live.server.clone(), mind.thread);
+        if mind.has_woken() {
+            self.wakes(&mind);
+        }
         let (takes, taken) = Token::new();
         let rest = Arc::new(Rest {
             mind: tokio::sync::Mutex::new(Some(mind)),
@@ -66,7 +69,17 @@ impl Rests {
         });
         // One of the same thread that is there still is let go of, and ends.
         drop(lock(&self.all).insert(key, rest));
-        self.more.notify_one();
+        self.looks_again();
+    }
+
+    /// Has it be told that `mind` woke.
+    fn wakes(&self, mind: &Mind) {
+        lock(&self.woken).push_back(BrainWoke {
+            person: mind.live.person,
+            program: mind.start.program.clone(),
+            thread: mind.thread,
+        });
+        self.is_awake.notify_one();
     }
 
     /// That of the thread `thread`, for whoever goes on with it.
@@ -98,13 +111,19 @@ impl Rests {
             if let Some(woke) = lock(&self.woken).pop_front() {
                 return woke;
             }
-            self.wakes.notified().await;
+            self.is_awake.notified().await;
         }
     }
 
-    /// Listens to each that rests, for good.
+    /// Has whoever listens look again at which there are.
+    pub(in crate::programs) fn looks_again(&self) {
+        self.more.notify_one();
+    }
+
+    /// Listens to each that rests, for as long as this opening of the home
+    /// speaks for its programs.
     pub(in crate::programs) async fn listens(&self, opus: &Opus) {
-        loop {
+        while !opus.held.is_over() {
             let resting: Vec<_> = {
                 let all = lock(&self.all);
                 all.iter()
@@ -146,13 +165,7 @@ impl Rests {
                         let is_woken = matches!(event, Event::Woke);
                         mind.keeps(opus, event).await;
                         if is_woken {
-                            let woke = BrainWoke {
-                                person: mind.live.person,
-                                program: mind.start.program.clone(),
-                                thread: mind.thread,
-                            };
-                            lock(&self.woken).push_back(woke);
-                            self.wakes.notify_one();
+                            self.wakes(mind);
                         }
                     }
                     Came::Answered(..) => {}
