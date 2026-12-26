@@ -99,8 +99,9 @@ fn has(folder: &Path, person: PersonId, many: u32) {
         ),
         (
             "sanctum_vault_entries",
-            "entry_id, athanor_id, name, kind, destination, disclosable, preferred, state, revision",
-            format!("'e{athanor}' || i, '{athanor}', '', 'api_key', '', 0, 0, 'revoked', 1"),
+            "entry_id, athanor_id, name, kind, destination, disclosable, preferred, state, revision,
+             entered",
+            format!("'e{athanor}' || i, '{athanor}', '', 'api_key', '', 0, 0, 'revoked', 1, 1"),
         ),
         (
             "sanctum_vault_envelopes",

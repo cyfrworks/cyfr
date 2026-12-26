@@ -145,10 +145,11 @@ pub async fn store(sanctum: &Sanctum, owner: PersonId, kind: CredentialKind, ent
                 EntryState::Suspended
             },
             revision: entry.revision,
+            entered: entry.entered,
             oauth: None,
             sign_in_url: None,
             scopes: Vec::new(),
-            expires_at: None,
+            expires_at: entry.expires_at,
             grant: None,
         };
         rows.add_entry(&row)?;

@@ -332,6 +332,8 @@ impl Shown {
             destination,
             disclosable: true,
             live: true,
+            entered: 1,
+            expires_at: None,
         };
         store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
         let (run, runner) = reads(&home, &mut worker, &browser, "run_one").await;

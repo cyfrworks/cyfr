@@ -205,6 +205,8 @@ fn lendable() -> VaultEntry {
         destination: serde_json::from_value(to(&["/v1"])).unwrap(),
         disclosable: false,
         live: true,
+        entered: 1,
+        expires_at: None,
     }
 }
 

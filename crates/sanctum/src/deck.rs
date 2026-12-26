@@ -47,6 +47,7 @@ use crate::rows::{
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
+use crate::vault::{VaultEntry, known};
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -2390,6 +2391,38 @@ pub(crate) fn tool_server(
     attaching(core, rows, line, &entry)
 }
 
+/// Each credential the environment of `program` holds, with the line its
+/// field is shown under. None is where any may not be shown now.
+fn environment<'p>(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    program: &'p Program,
+) -> Result<Vec<(String, EntryRow, &'p str)>, Refusal> {
+    let caller = Defined::Program(&program.server).caller(&program.definition);
+    let each = program
+        .environment
+        .iter()
+        .map(|EntryField { entry, field }| {
+            let line = secret_line(*entry, field);
+            let entry = given(core, rows, athanor, (&caller, &line), *entry, read)?;
+            Ok((line, entry, field.as_str()))
+        });
+    each.collect()
+}
+
+/// What the environment of `program` holds, if all of it may be shown now.
+pub(crate) fn program_may(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    program: &Program,
+) -> Result<Vec<VaultEntry>, Refusal> {
+    let each = environment(core, rows, athanor, program)?.into_iter();
+    let known = each.map(|(_, entry, _)| known(entry).ok_or(NOT_CONFIRMED));
+    known.collect()
+}
+
 /// Leave to disclose the environment of `program` to its session `to`, each
 /// value written down as disclosed. None is where any may not be.
 pub(crate) fn program_session(
@@ -2403,16 +2436,11 @@ pub(crate) fn program_session(
     if (to.athanor, &to.server) != (athanor, &program.server) {
         return Err(NOT_CONFIRMED);
     }
-    let caller = Defined::Program(&program.server).caller(&program.definition);
-    let mut held = Vec::with_capacity(program.environment.len());
-    for EntryField { entry, field } in &program.environment {
-        let line = secret_line(*entry, field);
-        let entry = given(core, &rows, athanor, (&caller, &line), *entry, read)?;
-        held.push((line, attachable(core, &rows, &entry)?, field));
-    }
     let to = Reader::Session(to.clone());
-    let disclosed = held.into_iter().map(|(line, held, field)| {
-        let recorded = Disclosure::recorded(&rows, held, field.clone(), to.clone(), now)?;
+    let held = environment(core, &rows, athanor, program)?;
+    let disclosed = held.into_iter().map(|(line, entry, field)| {
+        let held = attachable(core, &rows, &entry)?;
+        let recorded = Disclosure::recorded(&rows, held, field.to_owned(), to.clone(), now)?;
         Ok(Allowed {
             line: Digest::of(line.as_bytes()),
             credential: None,
@@ -2543,6 +2571,7 @@ mod tests {
             preferred,
             state: EntryState::Live,
             revision: 1,
+            entered: 1,
             oauth: None,
             sign_in_url: None,
             scopes: Vec::new(),

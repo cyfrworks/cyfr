@@ -113,6 +113,7 @@ fn new_entry(at: u8, athanor: AthanorId, name: &str, state: EntryState) -> Entry
         preferred: false,
         state,
         revision: 1,
+        entered: 1,
         oauth: None,
         sign_in_url: None,
         scopes: Vec::new(),

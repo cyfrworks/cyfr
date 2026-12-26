@@ -164,12 +164,12 @@ arca::statements! { SanctumTables;
     ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash);
     SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, paired_by = :paired_by, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
 
-    ENTRY = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE entry_id = :entry_id";
-    ENTRIES = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE athanor_id = :athanor_id ORDER BY name, entry_id";
-    ENTRY_OF_GRANT = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE grant_hash = :grant_hash";
-    CLIENTS = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE kind = 'oauth_client' AND state = 'live' ORDER BY preferred DESC, entry_id";
-    ADD_ENTRY = insert sanctum_vault_entries (entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at);
-    SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, oauth = :oauth, sign_in_url = :sign_in_url, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_asked = :grant_asked, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
+    ENTRY = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE entry_id = :entry_id";
+    ENTRIES = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE athanor_id = :athanor_id ORDER BY name, entry_id";
+    ENTRY_OF_GRANT = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE grant_hash = :grant_hash";
+    CLIENTS = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE kind = 'oauth_client' AND state = 'live' ORDER BY preferred DESC, entry_id";
+    ADD_ENTRY = insert sanctum_vault_entries (entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at);
+    SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, entered = :entered, oauth = :oauth, sign_in_url = :sign_in_url, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_asked = :grant_asked, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
 
     DROP_ENTRY = delete sanctum_vault_entries where "entry_id = :entry_id";
 
@@ -791,6 +791,7 @@ impl Record for EntryRow {
             preferred: read.flag("preferred")?,
             state: read.parsed("state", entry_state_of)?,
             revision: read.number("revision")?,
+            entered: read.number("entered")?,
             oauth: read.maybe_parsed("oauth", |text| serde_json::from_str(text))?,
             sign_in_url: read.maybe_text("sign_in_url")?.map(str::to_owned),
             scopes: read
@@ -843,6 +844,7 @@ fn entry(row: &EntryRow) -> Kept<Binds> {
         ("preferred", flag(row.preferred)),
         ("state", text(entry_state_word(row.state))),
         ("revision", number(row.revision)),
+        ("entered", number(row.entered)),
         ("oauth", maybe(oauth, text)),
         ("sign_in_url", maybe(row.sign_in_url.as_ref(), text)),
         ("scopes", maybe(scopes, text)),

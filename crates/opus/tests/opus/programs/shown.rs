@@ -50,6 +50,8 @@ impl Home {
             destination: definitions::destination(),
             disclosable: true,
             live: true,
+            entered: 1,
+            expires_at: None,
         };
         sanctum::testing::store(&home.sanctum, home.me, kind, entry).await;
         home.signs_for(&shown(program), false).await;

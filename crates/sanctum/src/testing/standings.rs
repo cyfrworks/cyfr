@@ -267,6 +267,7 @@ pub async fn stores(
                 EntryState::Suspended
             },
             revision: 1,
+            entered: 1,
             oauth: None,
             sign_in_url: None,
             scopes: Vec::new(),

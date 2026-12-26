@@ -159,6 +159,9 @@ CREATE TABLE sanctum_vault_entries (
     preferred INTEGER NOT NULL CHECK (preferred IN (0, 1)),
     state TEXT NOT NULL CHECK (state IN ('live', 'suspended', 'revoked', 'authorizing')),
     revision INTEGER NOT NULL,
+    -- The revision its person last entered it as, or authorized or narrowed
+    -- it as. Those after are the home's renewing an account's tokens.
+    entered INTEGER NOT NULL,
     oauth TEXT,
     sign_in_url TEXT,
     scopes TEXT,

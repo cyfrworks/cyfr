@@ -140,6 +140,13 @@ pub struct VaultEntry {
     /// Whether it may be attached now. One that a restore suspended waits
     /// for its person to give it back.
     pub live: bool,
+    /// The revision its person last entered it as, or authorized or narrowed
+    /// it as. From one of these to the next it is the same credential,
+    /// however often the home renewed its tokens.
+    pub entered: u64,
+    /// Until when the token of an account is good, in Unix milliseconds. None
+    /// for one whose provider does not say, and for anything else.
+    pub expires_at: Option<u64>,
 }
 
 pub struct Vault {
@@ -246,6 +253,8 @@ pub(crate) fn known(row: EntryRow) -> Option<VaultEntry> {
         destination: row.destination,
         disclosable: row.disclosable,
         live,
+        entered: row.entered,
+        expires_at: row.expires_at,
     })
 }
 

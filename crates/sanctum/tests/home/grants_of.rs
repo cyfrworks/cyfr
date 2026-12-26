@@ -224,6 +224,8 @@ impl Two {
             destination: serde_json::from_value(said["destination"].take()).unwrap(),
             disclosable,
             live: true,
+            entered: 1,
+            expires_at: None,
         };
         testing::store(&self.home.sanctum, self.him(), kind, entry).await;
     }

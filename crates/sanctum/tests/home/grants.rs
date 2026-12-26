@@ -273,6 +273,8 @@ async fn an_account_is_authorized_connected_and_attached() {
         destination: bound.destination.clone(),
         disclosable: false,
         live: true,
+        entered: 1,
+        expires_at: Some(ends),
     };
     assert_eq!(connected, entry);
     assert_eq!(pins.asked(), [("id.example".to_owned(), 443)]);
@@ -834,4 +836,51 @@ async fn a_tests_gates_connect_nothing() {
     let refuses = testing::RefuseGate(told.clone()).sanctum(Parts::default());
     let connected = refuses.vault().connect(&caller, came(), &pins).await;
     assert_eq!(connected, Err(told));
+}
+
+/// What the home renews of an account is the one its person authorized.
+/// Authorized again, or narrowed, it is another, and called something else it
+/// is not.
+#[tokio::test]
+async fn an_account_says_when_its_person_last_authorized_it() {
+    let home = home();
+    let ends = home.now() + 30_000;
+    let me = home.connected(Some(ends)).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let stands = async || {
+        let known = home.known(&me, ACCOUNT).await.1.unwrap();
+        (known.revision, known.entered, known.expires_at)
+    };
+    assert_eq!(stands().await, (1, 1, Some(ends)));
+    let hour = ends + 60 * MINUTE_MS;
+    home.tells(tokens("tokens 2", Some(hour), None));
+    let renewed = vault.renewed(home.attaches(&me, 1).await, &pins).await;
+    assert!(renewed.is_ok());
+    assert_eq!(stands().await, (2, 1, Some(hour)));
+
+    let state = home.sent(&me, an_account(ACCOUNT, 3)).await;
+    home.tells(tokens("tokens 3", None, None));
+    let connected = home.back(&me, &state).await.unwrap();
+    assert_eq!((connected.revision, connected.entered), (3, 3));
+    assert_eq!(stands().await, (3, 3, None));
+
+    answer(
+        home.update(&me, json!({ "entry": ACCOUNT, "name": "Work" }))
+            .await,
+    );
+    assert_eq!(stands().await, (3, 3, None));
+    let mut to = an_account(ACCOUNT, 1)["destination"].take();
+    to["paths"] = json!(["/v1"]);
+    home.seals();
+    answer(
+        home.update(&me, json!({ "entry": ACCOUNT, "destination": to }))
+            .await,
+    );
+    assert_eq!(stands().await, (4, 4, None));
+
+    // A key that is entered again is, too.
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 2)).await;
+    let known = home.known(&me, KEY).await.1.unwrap();
+    assert_eq!((known.revision, known.entered), (2, 2));
 }

@@ -51,6 +51,8 @@ async fn made(folder: &Path) {
         },
         disclosable: false,
         live: true,
+        entered: 1,
+        expires_at: None,
     };
     store(&home.sanctum, home.me, CredentialKind::ApiKey, key).await;
     home.closes().await;

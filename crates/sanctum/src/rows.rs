@@ -362,6 +362,9 @@ pub(crate) struct EntryRow {
     pub(crate) preferred: bool,
     pub(crate) state: EntryState,
     pub(crate) revision: u64,
+    /// The revision its person last entered it as, or authorized or narrowed
+    /// it as. Those after are the home's renewing an account's tokens.
+    pub(crate) entered: u64,
     /// For an account and a client: the client's own name at the provider,
     /// and where tokens are traded.
     pub(crate) oauth: Option<OauthBinding>,

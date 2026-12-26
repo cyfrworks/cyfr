@@ -110,6 +110,29 @@ impl Asking for Allow {
         })
     }
 
+    fn program_may(
+        &self,
+        core: &Core,
+        _rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal> {
+        let held = program.environment.iter().map(|EntryField { entry, .. }| {
+            let binding = attachable(core, athanor, *entry, CredentialKind::ApiKey, None).binding;
+            VaultEntry {
+                entry: *entry,
+                revision: binding.revision,
+                name: entry.to_string(),
+                destination: binding.destination,
+                disclosable: true,
+                live: true,
+                entered: binding.revision,
+                expires_at: None,
+            }
+        });
+        Ok(held.collect())
+    }
+
     fn program_session(
         &self,
         core: &Core,
@@ -194,6 +217,16 @@ impl Asking for Refuse {
         _method: Method,
         _line: Digest,
     ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn program_may(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _program: &Program,
+    ) -> Result<Vec<VaultEntry>, Refusal> {
         Err(self.why.clone())
     }
 
@@ -285,10 +318,25 @@ pub async fn makes(
 /// Has a stored credential go to its next revision with nobody asked, as an
 /// account's does when its tokens are renewed.
 pub async fn renews(sanctum: &Sanctum, entry: EntryId) {
+    goes_on(sanctum, entry, false).await;
+}
+
+/// Has the person of a stored credential enter it anew, or authorize the
+/// account it is again.
+pub async fn enters_anew(sanctum: &Sanctum, entry: EntryId) {
+    goes_on(sanctum, entry, true).await;
+}
+
+/// Has a stored credential go to its next revision, by its person where they
+/// enter it.
+async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
     let renewed = kept(sanctum, move |rows, _| {
         let mut row = rows.entry(entry)?.expect("the credential is stored");
         let sealed = rows.envelope(entry, row.revision)?;
         row.revision += 1;
+        if is_entered {
+            row.entered = row.revision;
+        }
         rows.set_entry(&row)?;
         let mut sealed = sealed.expect("its secret is sealed");
         sealed.binding.revision = row.revision;
