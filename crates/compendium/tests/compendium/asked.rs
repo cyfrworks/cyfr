@@ -35,7 +35,7 @@ use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use crate::registry::{AT, OF, credential, head, published, takes};
-use crate::seed::{EMPTY_WIT, component, release};
+use crate::seed::{EMPTY_WIT, component, release, tincture};
 use crate::support::{Home, entry, me};
 
 /// The step of a turn that a test holds open, and the builds Compendium runs.
@@ -58,7 +58,7 @@ fn another() -> EntryId {
 }
 
 /// Every entry a test touches.
-const ENTRIES: [&str; 9] = [
+const ENTRIES: [&str; 12] = [
     "r:local.kept",
     "r:local.other",
     "r:local.made",
@@ -68,6 +68,9 @@ const ENTRIES: [&str; 9] = [
     "r:alice.sky",
     "r:alice.sea",
     "r:alice.weather",
+    "t:local.page",
+    "t:local.mine",
+    "t:local.yours",
 ];
 
 fn manifest(name: &str, version: &str) -> String {
@@ -105,8 +108,8 @@ struct Turned {
 }
 
 impl Turned {
-    /// Two reagents at two versions each, two sources, two forks, and a
-    /// credential for each of two registries.
+    /// Two reagents and a tincture at several versions, two sources, two
+    /// forks, and a credential for each of two registries.
     async fn new() -> Self {
         let (custody, open) = (FakeCustody::default(), testing::Fences::default());
         let parts = Parts {
@@ -129,6 +132,12 @@ impl Turned {
             for version in ["1.0.0", "1.1.0", "1.2.0"] {
                 turned.ships("asked", name, version).await;
             }
+        }
+        for version in ["1.0.0", "1.1.0"] {
+            let named = entry(&format!("t:local.page:{version}"));
+            let shipped = Shipped::read(&tincture("page", version), &named).unwrap();
+            let filled = turned.home.fill(athanor_of(me()), &[shipped]).await;
+            filled.unwrap();
         }
         for name in ["made", "more"] {
             turned.writes_manifest(name, 0, "1.0.0").await;
@@ -460,11 +469,12 @@ fn at_home() -> Vec<Done> {
         },
         Done {
             named: "entry.fork",
-            call: json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.mine" }),
-            undone: vec![removes("r:local.mine")],
+            // Of a tincture, whose source is another than any there is.
+            call: json!({ "entry": "t:local.page:1.0.0", "into": "t:local.mine" }),
+            undone: vec![removes("t:local.mine")],
             next: Vec::new(),
-            version: json!({ "entry": "r:local.kept:1.1.0", "into": "r:local.mine" }),
-            other: json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.yours" }),
+            version: json!({ "entry": "t:local.page:1.1.0", "into": "t:local.mine" }),
+            other: json!({ "entry": "t:local.page:1.0.0", "into": "t:local.yours" }),
         },
         Done {
             named: "source.write",
@@ -725,7 +735,7 @@ async fn what_a_person_does_themselves_raises_no_card() {
         home.does(done.named, done.call).await;
         home.home.tasks.settle().await;
     }
-    home.does("entry.remove", json!({ "entry": "r:local.mine" }))
+    home.does("entry.remove", json!({ "entry": "t:local.mine" }))
         .await;
     let publishes = home.publishes("r:alice.sky:1.0.0").await;
     drop(takes(home.custody.clone().answers(Ok(head(404, &[]))), 4));

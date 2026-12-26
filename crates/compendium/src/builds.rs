@@ -649,8 +649,7 @@ impl Builds {
     }
 
     /// Orders a build of an entry's source as it stands, and answers before
-    /// it runs. Room for a copy of it is found before anyone is asked, and
-    /// nothing is put there until they said yes.
+    /// it runs.
     pub async fn compile(&self, op: Admitted<BuildCompile>) -> Result<Acted<BuildView>, Refusal> {
         let (op, core) = (Arc::new(op), self.core.clone());
         let entry = op.args().entry.clone();
@@ -674,25 +673,12 @@ impl Builds {
         }
         let scope = tree.files.scope;
         let copy = crate::bundle::write(&files);
-        let copy = core.fits(sources::payer(scope)?, copy).await?;
-        let planned = Arc::new(Planned {
+        let copy = core.stage(scope, sources::payer(scope)?, copy).await?;
+        let planned = Planned {
             plan,
             tree,
             libraries,
-        });
-        let asks = planned.about()?;
-        let cards = core.sanctum.cards();
-        let asked = cards.asks(&op, {
-            let (op, planned, asks) = (op.clone(), planned.clone(), asks.clone());
-            move |tx| {
-                planned.stands(tx, &tx.athanor(&op.enter(tx)?))?;
-                Ok(Some(asks))
-            }
-        });
-        if let Some(card) = asked.await? {
-            return Ok(Acted::Asked(card));
-        }
-        let copy = core.put(scope, copy).await?;
+        };
         let build = RunId::mint(self.core.store().now().0, random()?);
         let order = Order {
             build,
@@ -709,7 +695,7 @@ impl Builds {
         let queued = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             planned.stands(tx, &rows)?;
-            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
+            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, planned.about()?)? {
                 return Ok(Acted::Asked(card));
             }
             end_lapsed(tx, &rows)?;
