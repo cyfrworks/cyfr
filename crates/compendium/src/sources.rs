@@ -7,19 +7,19 @@
 
 use std::sync::Arc;
 
-use arca::{
-    BlobRef, Charge, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError,
-    Value,
-};
+use arca::{BlobRef, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
+use prima::digest::Digest;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, Revision, ScopeId, b64};
 use sanctum::Admitted;
+use sanctum::asking::{About, Leave};
 
-use crate::Core;
+use crate::asking::{Acted, about, fact, pieces};
 use crate::bundle::{self, Bounds, Files, is_path};
 use crate::ops::source::Content;
 use crate::ops::{SourceWrite, SourceWriteArgs};
 use crate::rows::{CORRUPT, Columns, NOT_FOUND, number, text_or_null};
 use crate::tables::{ADD_SOURCE, DROP_SOURCE, SET_SOURCE, SOURCE};
+use crate::{Core, Put};
 
 /// The most a source comes to: what the builds service takes of one order.
 pub(crate) const TREE_BOUNDS: Bounds = Bounds {
@@ -63,7 +63,7 @@ pub(crate) struct Tree {
 
 struct TreeRow {
     revision: u64,
-    digest: prima::digest::Digest,
+    digest: Digest,
     bytes: u64,
 }
 
@@ -99,19 +99,6 @@ pub(crate) fn payer(scope: ScopeId) -> Result<AthanorId, Refusal> {
     }
 }
 
-/// `files` where a row can take them.
-pub(crate) struct Staged {
-    staged: StagedBlob,
-    charge: Charge,
-}
-
-pub(crate) async fn stage(core: &Core, scope: ScopeId, files: &Files) -> Result<Staged, Refusal> {
-    let (staged, charge) = core
-        .stage(scope, payer(scope)?, bundle::write(files))
-        .await?;
-    Ok(Staged { staged, charge })
-}
-
 fn holder(entry: &EntryRef, revision: Revision) -> HolderId {
     HolderId(format!("source:{entry}:{}", revision.0))
 }
@@ -120,11 +107,11 @@ fn holder(entry: &EntryRef, revision: Revision) -> HolderId {
 pub(crate) fn add(
     rows: &impl ScopedTx,
     entry: &EntryRef,
-    tree: Staged,
+    (staged, charge): Put,
     from: Option<&EntryRef>,
 ) -> Result<Revision, Refusal> {
     let (revision, name) = (Revision(1), entry.to_string());
-    let (holder, blob) = (holder(entry, revision), tree.staged.blob());
+    let (holder, blob) = (holder(entry, revision), staged.blob());
     let (digest, from) = (blob.digest.to_string(), from.map(EntryRef::to_string));
     rows.run(
         ADD_SOURCE,
@@ -137,7 +124,7 @@ pub(crate) fn add(
             ("forked_from", text_or_null(from.as_deref())),
         ],
     )?;
-    rows.publish_blob(tree.staged, holder, tree.charge)?;
+    rows.publish_blob(staged, holder, charge)?;
     Ok(revision)
 }
 
@@ -146,10 +133,10 @@ fn set(
     rows: &impl ScopedTx,
     entry: &EntryRef,
     before: Revision,
-    tree: Staged,
+    (staged, charge): Put,
 ) -> Result<Revision, Refusal> {
     let (revision, name) = (Revision(before.0 + 1), entry.to_string());
-    let (next, blob) = (holder(entry, revision), tree.staged.blob());
+    let (next, blob) = (holder(entry, revision), staged.blob());
     let digest = blob.digest.to_string();
     rows.release_blob(holder(entry, before))?;
     rows.run(
@@ -162,7 +149,7 @@ fn set(
             ("files_bytes", Value::Integer(number(blob.size)?)),
         ],
     )?;
-    rows.publish_blob(tree.staged, next, tree.charge)?;
+    rows.publish_blob(staged, next, charge)?;
     Ok(revision)
 }
 
@@ -231,8 +218,9 @@ impl Sources {
     }
 
     /// Writes a file of a source or removes one, at the revision the caller
-    /// read.
-    pub async fn write(&self, op: Admitted<SourceWrite>) -> Result<SourceWritten, Refusal> {
+    /// read. Room for it is found before anyone is asked, and nothing is put
+    /// there until they said yes.
+    pub async fn write(&self, op: Admitted<SourceWrite>) -> Result<Acted<SourceWritten>, Refusal> {
         let op = Arc::new(op);
         let entry = op.args().entry.clone();
         if entry.version().is_some() {
@@ -248,42 +236,91 @@ impl Sources {
         });
         let (scope, tree) = read.await?;
         let at = Revision(op.args().at);
-        let stands = tree.as_ref().map_or(Revision(0), |it| it.revision);
+        let stands = revision(tree.as_ref());
         let before = match &tree {
             Some(tree) => Self::files(&self.core, &tree.files).await?,
             None => Files::new(),
         };
-        let (path, goes) = (&op.args().path, content.is_none());
-        let is_there = before.contains_key(path);
+        let path = &op.args().path;
+        let asks = writing(&entry, path, content.as_deref(), tree.as_ref())?;
+        let removes_nothing = content.is_none() && !before.contains_key(path);
         let files = edited(before.clone(), path, content)?;
-        // The write that was made last, asked again: it changes nothing.
-        let repeats = stands.0 == at.0 + 1 && files == before;
-        if repeats || stands != at {
-            return Ok(if repeats {
+        let same = files == before;
+        if stands != at {
+            // The write that was made last, asked again: it changes nothing.
+            return Ok(Acted::Done(if stands.0 == at.0 + 1 && same {
                 SourceWritten::Written(stands)
             } else {
                 SourceWritten::Changed(stands)
-            });
+            }));
         }
-        if goes && !is_there {
+        if removes_nothing {
             return Err(NO_FILE);
         }
-        let staged = stage(&self.core, scope, &files).await?;
+        // Nor does one of what the file holds already.
+        if same {
+            return Ok(Acted::Done(SourceWritten::Written(stands)));
+        }
+        let core = self.core.clone();
+        let fits = core.fits(payer(scope)?, bundle::write(&files)).await?;
+        let cards = core.sanctum.cards();
+        let asked = cards.asks(&op, {
+            let (op, entry) = (op.clone(), entry.clone());
+            let (tree, asks) = (tree.clone(), asks.clone());
+            move |tx| {
+                let stands = find(&tx.athanor(&op.enter(tx)?), &entry)?;
+                Ok((stands == tree).then_some(asks))
+            }
+        });
+        if let Some(card) = asked.await? {
+            return Ok(Acted::Asked(card));
+        }
+        let staged = core.put(scope, fits).await?;
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let stands = find(&rows, &entry)?.map_or(Revision(0), |it| it.revision);
-            if stands != at {
-                return Ok(SourceWritten::Changed(stands));
+            let stands = find(&rows, &entry)?;
+            if stands != tree {
+                let stands = revision(stands.as_ref());
+                return Ok(Acted::Done(SourceWritten::Changed(stands)));
             }
-            let revision = if at == Revision(0) {
+            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
+                return Ok(Acted::Asked(card));
+            }
+            let revision = if tree.is_none() {
                 add(&rows, &entry, staged, None)?
             } else {
                 set(&rows, &entry, at, staged)?
             };
-            Ok::<_, Refusal>(SourceWritten::Written(revision))
+            Ok::<_, Refusal>(Acted::Done(SourceWritten::Written(revision)))
         });
         written.await
     }
+}
+
+/// What a source is at, which is 0 where there is none.
+fn revision(tree: Option<&Tree>) -> Revision {
+    tree.map_or(Revision(0), |tree| tree.revision)
+}
+
+/// What a turn's person is asked before the file at `path` of `entry`'s
+/// source holds `content`, or is removed: never what it is to hold.
+fn writing(
+    entry: &EntryRef,
+    path: &str,
+    content: Option<&[u8]>,
+    tree: Option<&Tree>,
+) -> Result<About, Refusal> {
+    let at = tree.map(|tree| (tree.revision.0, tree.files.digest));
+    let said = (path, content.map(Digest::of), at);
+    let facts = match content {
+        Some(content) => {
+            let mut facts = pieces("File", path);
+            facts.push(fact("Size", format!("{} bytes", content.len())));
+            facts
+        }
+        None => pieces("Removes", path),
+    };
+    about(entry, None, said, facts)
 }
 
 /// The source of `entry`, or the refusal of one that is not there.

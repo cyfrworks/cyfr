@@ -216,7 +216,8 @@ impl Live {
         };
         let call = self.admitted::<EntryActivate>(args).await;
         let activated = EntryHandlers::activate(&*self.compendium, call).await;
-        let EntryActivateAnswer::Activated { .. } = activated.unwrap();
+        let activated = activated.unwrap();
+        assert!(matches!(activated, EntryActivateAnswer::Activated { .. }));
     }
 
     async fn removes(&self, named: &str) {

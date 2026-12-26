@@ -230,8 +230,7 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
     // One of its person's own is made from it, and there is no source that
     // says so.
     let made = fork(&home, "r:local.forked", "r:local.mine").await.unwrap();
-    let EntryForkAnswer::Forked { source, .. } = made;
-    assert_eq!(source, None);
+    assert!(matches!(made, EntryForkAnswer::Forked { source: None, .. }));
     home.heard().await;
 
     // The next release ships a newer version of each.
@@ -451,8 +450,7 @@ async fn a_fork_is_its_persons_own_and_a_tinctures_can_be_changed() {
     let made = fork(&home, "r:local.http:2.0.4", "r:local.web")
         .await
         .unwrap();
-    let EntryForkAnswer::Forked { source, .. } = made;
-    assert_eq!(source, None);
+    assert!(matches!(made, EntryForkAnswer::Forked { source: None, .. }));
     let artifacts = home.read(athanor_of(me()), |compendium, rows| {
         let entries = compendium.entries();
         let of = |named| entries.runnable(rows, &entry(named)).map(|it| it.artifact);
@@ -478,6 +476,9 @@ async fn a_source_is_written_at_the_revision_that_was_read() {
     }
     let behind = home.write("r:local.mine", 2, &[("a.txt", "three")]);
     assert!(behind.await.unwrap() == SourceWriteAnswer::Changed { revision: 3 });
+    // What a file holds already is not written again.
+    let same = home.write("r:local.mine", 3, &[("a.txt", "two")]);
+    assert!(same.await.unwrap() == written(3));
     // A file goes, once; one that never was does not.
     let more = home.write("r:local.mine", 3, &[("c.txt", "")]);
     assert!(more.await.unwrap() == written(4));

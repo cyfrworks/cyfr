@@ -17,11 +17,11 @@ use compendium::ops::{
     LayoutChanges, LayoutPut, RegistryDefaults, RegistrySet, SourceWrite,
 };
 use compendium::ports::Facts;
-use prima::op::{CallerClass, Effect, ScopeClass};
+use prima::op::{CallerClass, Effect, ScopeClass, TurnApproval};
 use prima::testkit::contracts_json;
 use prima::{
-    Catalog, Class, GateRejection, Generation, Ingress, Operation, PersonId, Plane, Refusal, RunId,
-    Stage, Stream, TurnId,
+    Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
+    Refusal, RunId, Stage, Stream, TurnId,
 };
 use sanctum::authority::{CallerKind, StandingKind, tables};
 use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person};
@@ -283,17 +283,24 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     assert_eq!(examples.iter().sum::<usize>(), declared.len());
 }
 
-/// contracts.md §4.6 and compendium.md §3.1, §5: how many there are, which
-/// a command line has, and what a key has to be made with to reach out.
+/// contracts.md §4.6 and compendium.md §3.1, §5: how many there are, whose
+/// they are, what a turn's person is asked about first, and what reaches out
+/// of the home.
 #[test]
-fn the_six_families_keep_to_their_ceiling_and_to_what_leaves_the_home() {
+fn the_six_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() {
     let catalog = compendium::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
     assert_eq!(operations.len(), 16);
-    let mut out = BTreeSet::new();
+    let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
+        let picked = operations.iter().filter(|decl| picked(decl));
+        picked.map(|decl| decl.name.to_string()).collect()
+    };
+    let these = |names: &[&str]| -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    };
     let written: Value = serde_json::from_str(sanctum::authority::WRITTEN).unwrap();
     let administered = written["administered"].as_array().unwrap();
-    for decl in operations {
+    for decl in &operations {
         let name = decl.name.to_string();
         let family = name.split_once('.').unwrap().0;
         assert!(FAMILIES.contains(&family), "{name}");
@@ -303,41 +310,48 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_leaves_the_home() {
             .any(|held| held == &name || held == family);
         assert_eq!(at_home, name == "registry.defaults", "{name}");
         assert_eq!(decl.scope == ScopeClass::Home, at_home, "{name}");
-        let in_a_shell = !["layout", "frame"].contains(&family) && !at_home;
-        assert_eq!((decl.cli, decl.mcp), (in_a_shell, in_a_shell), "{name}");
         assert!(!decl.kernel_only && !decl.requestable, "{name}");
-        if decl.effect == Effect::External {
-            out.insert(name.clone());
-            // A registry's credential is its person's own call's: no run and
-            // no turn is offered what would use one.
-            assert_eq!(decl.planes, [Plane::External], "{name}");
+        assert!(decl.fresh.is_none(), "{name}");
+        // Each is a person's own call or their turn's: no chat calls one,
+        // and no run is offered any.
+        assert_eq!(decl.caller, CallerClass::Person, "{name}");
+        for standing in StandingKind::ALL {
+            assert!(!tables().may_call(standing, decl), "{name}");
         }
-        let may = |standing, effects: &[Effect]| tables().may_call(standing, effects, decl);
-        assert!(
-            !may(
-                StandingKind::Channel,
-                &tables().effects(StandingKind::Channel)
-            ),
-            "{name}"
-        );
-        let inside = [
-            Effect::Read,
-            Effect::Write,
-            Effect::Execute,
-            Effect::Destructive,
-        ];
-        let reaches_out = decl.effect == Effect::External;
-        assert_eq!(
-            may(StandingKind::Key, &inside),
-            !at_home && !reaches_out,
-            "{name}"
-        );
-        assert_eq!(
-            may(StandingKind::Key, &[Effect::External]),
-            reaches_out,
-            "{name}"
-        );
+        assert!(!decl.planes.contains(&Plane::Run), "{name}");
+        // Whether its person is asked is said of each a turn is offered, and
+        // of no other.
+        let of_a_turn = decl.planes.contains(&Plane::Turn);
+        assert_eq!(decl.turn_approval.is_some(), of_a_turn, "{name}");
     }
-    let registry = ["entry.publish", "entry.pull"].map(str::to_owned);
-    assert_eq!(out, registry.into());
+    let asks = |how| move |decl: &OpDecl| decl.turn_approval == Some(how);
+    assert_eq!(
+        named(&asks(TurnApproval::Scoped)),
+        these(&[
+            "build.compile",
+            "entry.activate",
+            "entry.fork",
+            "entry.pull",
+            "source.write",
+        ])
+    );
+    assert_eq!(
+        named(&asks(TurnApproval::OnceOnly)),
+        these(&["entry.publish", "entry.remove"])
+    );
+    // Beside what reads, how its person's own screen is arranged.
+    assert_eq!(
+        named(&asks(TurnApproval::None)),
+        these(&[
+            "build.toolchains",
+            "build.validate",
+            "entry.inspect",
+            "entry.search",
+            "layout.put",
+        ])
+    );
+    assert_eq!(
+        named(&|decl| decl.effect == Effect::External),
+        these(&["entry.publish", "entry.pull"])
+    );
 }
