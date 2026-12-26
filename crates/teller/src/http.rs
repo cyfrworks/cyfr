@@ -23,7 +23,7 @@ use hyper::{HeaderMap, Request, Response, StatusCode};
 use prima::Secret;
 use prima::mask::Forms;
 use prima::net::FRAMING_HEADERS;
-use prima::teller::{MAX_DATA_BYTES, TellerRefusal};
+use prima::teller::{MAX_DATA_BYTES, MAX_FRAME_BYTES, TellerRefusal};
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpSocket, TcpStream};
@@ -38,8 +38,9 @@ use zeroize::Zeroizing;
 
 use crate::request::Ready;
 
-/// The request's body on its way from the home to the upstream. It holds no
-/// more than the home may have in flight.
+/// The request's body on its way from the home to the upstream. A piece of it
+/// is passed on once it is written, so that no more of it is held anywhere in
+/// this process than the home may have in flight.
 #[derive(Clone)]
 pub(crate) struct Upload(Arc<Shared>);
 
@@ -116,6 +117,25 @@ impl Upload {
     }
 }
 
+/// A piece of the body that the client has and has not written yet.
+struct Piece {
+    bytes: Vec<u8>,
+    of: Upload,
+}
+
+impl AsRef<[u8]> for Piece {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl Drop for Piece {
+    fn drop(&mut self) {
+        self.of.state().passed += self.bytes.len();
+        self.of.0.passed.notify_one();
+    }
+}
+
 /// The body as the client reads it, which sends its length before it. One that
 /// ends before it is that long is no body, and the connection ends with it.
 impl Body for Upload {
@@ -129,11 +149,11 @@ impl Body for Upload {
         let mut state = self.state();
         let next = state.held.len().min(MAX_DATA_BYTES);
         if next > 0 {
-            let bytes: Vec<u8> = state.held.drain(..next).collect();
-            state.passed += next;
-            drop(state);
-            self.0.passed.notify_one();
-            Poll::Ready(Some(Ok(Frame::data(bytes.into()))))
+            let piece = Piece {
+                bytes: state.held.drain(..next).collect(),
+                of: self.clone(),
+            };
+            Poll::Ready(Some(Ok(Frame::data(Bytes::from_owner(piece)))))
         } else if state.ended {
             Poll::Ready(None)
         } else {
@@ -411,9 +431,10 @@ async fn connect(ready: &Ready, tls: &Arc<ClientConfig>) -> Result<Wire, TellerR
     }
 }
 
-/// The most of a connection that HTTP's own reading and writing hold, each. A
-/// head longer than that could not be told to the home either.
-const HELD_BYTES: usize = 32 * 1024;
+/// The most of an answer's head that is read. The home is told of it in one
+/// frame, and not of what framed its body nor of a credential it has: with
+/// those it may be longer than that.
+const MAX_HEAD_BYTES: usize = 2 * MAX_FRAME_BYTES;
 
 type Speaks<B> = (http1::SendRequest<B>, http1::Connection<Io<Wire>, B>);
 
@@ -423,7 +444,7 @@ where
     B: Body<Data = Bytes, Error = Infallible> + 'static,
 {
     let mut speaks = http1::Builder::new();
-    let speaks = speaks.max_buf_size(HELD_BYTES).handshake(Io(stream));
+    let speaks = speaks.max_buf_size(MAX_HEAD_BYTES).handshake(Io(stream));
     speaks.await.map_err(|_| TellerRefusal::ConnectFailed)
 }
 
@@ -536,11 +557,79 @@ impl<S: AsyncWrite + Unpin> hyper::rt::Write for Io<S> {
         Pin::new(&mut self.0).poll_write(cx, bytes)
     }
 
+    /// What the client is to write it keeps as it was given that, and copies
+    /// none of it.
+    fn is_write_vectored(&self) -> bool {
+        self.0.is_write_vectored()
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        pieces: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write_vectored(cx, pieces)
+    }
+
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.0).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::policy::Policy;
+
+    /// What an upstream does not take is not passed on, however ready the
+    /// client is to have it: the home is told of no more than was written, and
+    /// has no credit for another piece.
+    #[tokio::test]
+    async fn a_piece_is_passed_on_once_it_is_written() {
+        let whole = vec![b'x'; 2 * MAX_DATA_BYTES];
+        let upload = Upload::of(whole.len() as u64);
+        upload.push(&whole);
+        upload.end();
+        let mask = Forms::of_credentials(&["sk-1"]);
+        let (mut upstream, ours) = tokio::io::duplex(1024);
+        let sending = Sending {
+            ready: Ready {
+                name: None,
+                address: SocketAddr::from(([127, 0, 0, 1], 0)),
+                method: hyper::Method::POST,
+                target: hyper::Uri::from_static("/"),
+                headers: HeaderMap::new(),
+            },
+            upload: upload.clone(),
+            mask: &mask,
+            tls: Policy::nothing_more().tls(),
+            response_bytes: 1024,
+            goes_out: || Ok(()),
+        };
+        let (tell, _heard) = mpsc::channel(1);
+        let talks = sending.talk(Box::new(ours), &tell);
+        let looks = async {
+            let soon = Duration::from_millis(50);
+            assert!(timeout(soon, upload.passed()).await.is_err());
+            // Its head, and one piece and some of the next.
+            let mut taken = vec![0; MAX_DATA_BYTES + 2048];
+            tokio::io::AsyncReadExt::read_exact(&mut upstream, &mut taken)
+                .await
+                .unwrap();
+            assert_eq!(upload.passed().await, MAX_DATA_BYTES);
+            assert!(timeout(soon, upload.passed()).await.is_err());
+        };
+        tokio::select! {
+            _ = talks => panic!("nobody answered"),
+            () = looks => {}
+        }
     }
 }

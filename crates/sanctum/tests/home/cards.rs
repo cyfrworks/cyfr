@@ -504,7 +504,7 @@ async fn a_yes_that_is_used_up_is_no_no() {
 
 /// An answer that is taken back allows nothing from that commit on: neither
 /// the call it was given for, if that was not made yet, nor what was allowed
-/// once of the same.
+/// once of the same, whatever the clock says of its time by then or later.
 #[tokio::test]
 async fn an_answer_that_is_taken_back_allows_nothing_more_of_any_kind() {
     let (home, me) = home_that_asks().await;
@@ -538,6 +538,16 @@ async fn an_answer_that_is_taken_back_allows_nothing_more_of_any_kind() {
         denies(&home.sanctum, id_of(&stands[0]), None).await;
         answer(home.forget(&me, id_of(&stands[0])).await);
         assert!(is_allowed(&home.checks(line(5, "code")).await), "{on}");
+
+        // Its time was up as that was taken back, by a clock that was fast.
+        home.asked_and(&me, line(7, "code"), "allow_once").await;
+        home.asked_and(&me, line(8, "code"), "allow_always").await;
+        home.clock.advance_ms(2 * MINUTE_MS);
+        let stands = home.stands(&me).await;
+        answer(home.forget(&me, id_of(&stands[0])).await);
+        home.clock.set_back_ms(1);
+        let late = home.checks(line(7, "code")).await;
+        assert_eq!(refused(late), "line_denied", "{on}");
     }
 }
 

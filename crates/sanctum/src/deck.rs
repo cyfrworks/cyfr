@@ -339,7 +339,14 @@ fn lapsed(row: &CardRow, now: u64) -> bool {
 /// allowed for good lets nothing on by itself: the standing answer it left
 /// does, for as long as that stands.
 pub(crate) fn allows_once(row: &CardRow, now: u64) -> bool {
-    row.state == CardState::Settled && row.verdict == Some(Verdict::AllowOnce) && !lapsed(row, now)
+    is_unspent(row) && !lapsed(row, now)
+}
+
+/// Whether what `row` allowed once was not done, though it may be too late for
+/// that by now: with the clock set back it is not. Whatever takes a yes back
+/// ends each of these (`lapse`).
+fn is_unspent(row: &CardRow) -> bool {
+    row.state == CardState::Settled && row.verdict == Some(Verdict::AllowOnce)
 }
 
 /// Whether what `by` asked about under `number` was allowed, and the card lets
@@ -1500,7 +1507,6 @@ pub(crate) fn forgets(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
     entry: &EntryRef,
-    now: u64,
 ) -> Result<(), Refusal> {
     let entry = entry.unversioned().to_string();
     let is_of_it = |line: &str| entry_of(line) == Some(entry.as_str());
@@ -1516,7 +1522,7 @@ pub(crate) fn forgets(
         }
     }
     for mut row in rows.cards_allowed(athanor)? {
-        if allows_once(&row, now) && row.line.as_deref().is_some_and(is_of_it) {
+        if is_unspent(&row) && row.line.as_deref().is_some_and(is_of_it) {
             lapse(rows, &mut row)?;
         }
     }
@@ -1549,7 +1555,7 @@ pub(crate) fn forget(
         line && (answer.caller.is_none() || row.manifest == answer.caller)
     };
     let given = rows.cards_allowed(athanor)?.into_iter();
-    for mut row in given.filter(|row| allows_once(row, now) && same(row)) {
+    for mut row in given.filter(|row| is_unspent(row) && same(row)) {
         lapse(rows, &mut row)?;
     }
     Ok(())

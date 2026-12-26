@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::AthanorRead;
+use arca::testkit::Clock;
 use compendium::Shipped;
 use compendium::ops::{
     BuildCompile, BuildHandlers, EntryActivate, EntryFork, EntryHandlers, EntryInspect,
@@ -102,6 +103,7 @@ fn builds() -> FakeBuilds {
 /// A person at home, and their Aqua at work in one step of a turn.
 struct Turned {
     home: Home,
+    clock: Clock,
     me: Caller,
     turn: Caller,
     custody: FakeCustody,
@@ -112,7 +114,9 @@ impl Turned {
     /// forks, and a credential for each of two registries.
     async fn new() -> Self {
         let (custody, open) = (FakeCustody::default(), testing::Fences::default());
+        let clock = arca::testkit::clock();
         let parts = Parts {
+            clock: clock.clone(),
             custody: custody.unkept(),
             fences: Arc::new(Fences(open.clone())),
             ..Home::parts()
@@ -126,6 +130,7 @@ impl Turned {
             me: caller,
             turn: Caller::Turn(TurnClaim::new(turn, fence, me(), None)),
             custody,
+            clock,
             home,
         };
         for name in ["kept", "other"] {
@@ -642,8 +647,17 @@ async fn nothing_that_was_allowed_of_an_entry_outlives_it() {
 /// So was what they allowed once and nobody did yet. What is made by the name
 /// of the one that was removed is asked about, though it is the same to the
 /// byte, and what they allowed of another entry is still theirs to have done.
+/// So it is where the time to use it was up by then, and is not any more once
+/// a clock that was fast is set back.
 #[tokio::test]
 async fn a_yes_nobody_used_yet_ends_with_the_entry_it_was_of() {
+    for is_late in [false, true] {
+        a_yes_ends_with_its_entry(is_late).await;
+    }
+}
+
+async fn a_yes_ends_with_its_entry(is_late: bool) {
+    const USED_WITHIN_MS: u64 = 120_000;
     let home = Turned::new().await;
     let removes = |entry: &str| ("entry.remove", json!({ "entry": entry }));
     let writes = |entry: &str| {
@@ -660,13 +674,19 @@ async fn a_yes_nobody_used_yet_ends_with_the_entry_it_was_of() {
         cards.push(card);
     }
 
+    if is_late {
+        home.clock.advance_ms(USED_WITHIN_MS + 1);
+    }
     let (named, args) = removes("r:local.made");
     home.does(named, args).await;
     home.writes_manifest("made", 0, "1.0.0").await;
+    if is_late {
+        home.clock.set_back_ms(2);
+    }
     let there = home.stands().await;
     for ((named, args), card) in of_it.iter().zip(&cards) {
-        assert_ne!(home.asked(named, args).await, *card, "{named}");
-        assert_eq!(home.stands().await, there, "{named}");
+        assert_ne!(home.asked(named, args).await, *card, "{named}, {is_late}");
+        assert_eq!(home.stands().await, there, "{named}, {is_late}");
     }
     home.goes(of_another.0, &of_another.1).await;
 }

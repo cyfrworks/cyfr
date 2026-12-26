@@ -1575,6 +1575,8 @@ mod tests {
         for case in vectors.cases("exchanges") {
             let mut exchange = Exchange::new();
             let mut refused = None;
+            // How long a send's body is, as its job says it and as it comes.
+            let (mut length, mut came, mut ended) = (None, 0, false);
             for step in case["frames"].as_array().unwrap() {
                 let from = match text(&step["from"]) {
                     "home" => End::Home,
@@ -1593,6 +1595,25 @@ mod tests {
                     refused = Some(why.name());
                     break;
                 }
+                if from == End::Teller {
+                    continue;
+                }
+                if let Frame::Data(bytes) = &frame {
+                    came += bytes.len() as u64;
+                } else if let Frame::Control(control) = &frame {
+                    if let Control::Job(Job::Send { limits, .. }) = &**control {
+                        length = Some(limits.request_bytes);
+                    }
+                    ended |= **control == Control::Flow(Flow::End);
+                }
+            }
+            if let Some(length) = length {
+                assert!(came <= length, "{}: {came} of {length}", case["why"]);
+                assert!(
+                    !ended || came == length,
+                    "{}: {came} of {length}",
+                    case["why"]
+                );
             }
             assert_eq!(refused, case["refused"].as_str(), "{}", case["why"]);
             assert_eq!(exchange.done(), case["done"] == true, "{}", case["why"]);

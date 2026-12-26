@@ -872,7 +872,7 @@ impl Cards {
         owner: &AthanorGrant<'x>,
         entry: &EntryRef,
     ) -> Result<(), Refusal> {
-        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry, tx.now().0)
+        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry)
     }
 
     /// What the environment of `program` of `owner`'s holds of their vault, if

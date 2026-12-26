@@ -30,8 +30,8 @@ use std::time::Duration;
 
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow,
-    Frame, FrameKind, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, Placement, Sealed,
-    TellerRefusal, VERSION,
+    Frame, FrameKind, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, Opening, Owed,
+    Placement, Sealed, TellerRefusal, VERSION,
 };
 use prima::{Activation, Generation, HomeId};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -618,6 +618,43 @@ fn a_bot_token_goes_out_in_the_path() {
         let sent = server.did.await.unwrap();
         let first = format!("POST /bot{TOKEN}/sendMessage HTTP/1.1\r\n");
         assert!(sent.head.starts_with(&first), "{}", sent.head);
+    });
+}
+
+/// The home is told of a head as long as a frame may be, in that frame, and
+/// what framed the body is not of it. One that is longer cannot be told.
+#[test]
+fn a_head_is_told_that_is_as_long_as_a_frame() {
+    run(async {
+        let head = |length: usize| Answer::Head {
+            status: 200,
+            headers: vec![("x-long".to_owned(), "a".repeat(length))],
+        };
+        let of_none = Frame::from(head(0)).write().unwrap().len() - FRAME_HEAD_BYTES;
+        let most = MAX_FRAME_BYTES - of_none;
+        for (length, is_told) in [(35_000, true), (most, true), (most + 1, false)] {
+            let authority = Authority::new();
+            let long = "a".repeat(length);
+            let text = format!(
+                "HTTP/1.1 200 OK\r\nx-long: {long}\r\nconnection: close\r\n\
+                 keep-alive: timeout=5, max=1000\r\ntransfer-encoding: chunked\r\n\r\n\
+                 2\r\nok\r\n0\r\n\r\n"
+            );
+            let server = answering(&authority, "api.openai.com", &text).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let reply = rig.send(rig.job().await, b"{}").await;
+            if is_told {
+                assert_eq!(reply.end, Heard::Whole, "{length}");
+                let Answer::Head { status, headers } = head(length) else {
+                    unreachable!()
+                };
+                assert!(reply.head == Some((status, headers)), "{length}");
+                assert_eq!(reply.body, b"ok");
+            } else {
+                assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::TooLarge));
+                assert_eq!(reply.head, None);
+            }
+        }
     });
 }
 
