@@ -96,6 +96,11 @@ impl Url {
             .map_or(target.as_str(), |(path, _)| path)
     }
 
+    /// The query as written, for one that has any.
+    pub(crate) fn query(&self) -> Option<&str> {
+        self.target.split_once('?').map(|(_, query)| query)
+    }
+
     fn default_port(&self) -> bool {
         self.port == if self.scheme == "https" { 443 } else { 80 }
     }

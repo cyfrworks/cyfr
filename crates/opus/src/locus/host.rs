@@ -40,7 +40,8 @@ pub(crate) struct Call {
     pub(crate) gone: Token,
 }
 
-/// Why an attached request was not sent, as its guest is told.
+/// Why an attached request was not sent, or what came of it is not passed
+/// on, as its guest is told.
 pub(crate) struct NotSent {
     pub(crate) kind: &'static str,
     pub(crate) message: String,

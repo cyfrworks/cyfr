@@ -17,7 +17,7 @@ use prima::locus::host_api::{
 };
 use prima::net::{self, Blocked, Verdict};
 use prima::task::{BoxFuture, Token};
-use prima::teller::{RequestHead, SendLimits};
+use prima::teller::{Placement, RequestHead, SendLimits};
 use prima::{Class, Reason, Refusal, b64};
 use sanctum::Attach;
 use sanctum::cards::{Allowed, Fact, LineKind, To};
@@ -65,7 +65,7 @@ async fn handed_over(
 /// What an attached request is admitted with.
 struct Admitted {
     allowed: Allowed,
-    placement: prima::teller::Placement,
+    placement: Placement,
     limits: prima::locus::authority::Limits,
 }
 
@@ -105,6 +105,41 @@ fn method_name(method: Method) -> &'static str {
         Method::Delete => "DELETE",
         Method::Options => "OPTIONS",
     }
+}
+
+/// Why a guest's request is refused that says itself what its connection's
+/// credential is placed in, if it does.
+fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Option<Answer> {
+    match placement {
+        Placement::Header { name, .. } => {
+            let own = headers.iter().any(|own| own.eq_ignore_ascii_case(name));
+            let message =
+                format!("Its connection sets the header {name}, and the request may not.");
+            own.then(|| Answer::guest("credential_header_refused", &message))
+        }
+        Placement::Query { name, .. } => {
+            let own = url
+                .query()
+                .is_some_and(|query| core::egress::fills(query, name));
+            let message =
+                format!("Its connection sets the parameter {name}, and the request may not.");
+            own.then(|| Answer::guest("invalid_request", &message))
+        }
+        // The path is the credential's whole: the teller sends no other.
+        Placement::Path { .. } => None,
+    }
+}
+
+/// `response`, unless it is a part of one: a credential that is echoed in it
+/// could be cut in two, and the teller finds no half.
+fn whole(response: sanctum::Attached) -> Result<sanctum::Attached, NotSent> {
+    if core::egress::is_a_part(response.status, &response.headers) {
+        return Err(NotSent {
+            kind: "http_error",
+            message: "The other side answered with a part, which is not passed on.".to_owned(),
+        });
+    }
+    Ok(response)
 }
 
 /// What a run is told that was started to use one credential of its person's,
@@ -332,7 +367,7 @@ impl Opus {
     /// sent by the teller with the key in the place its manifest names.
     /// Nothing is looked up before its person has allowed it, and nothing is
     /// sent for a runner that is `gone`.
-    async fn attached_fetch(&self, of: Of, request: AttachedRequest, gone: &Token) -> Answer {
+    async fn attached_fetch(&self, of: Of, mut request: AttachedRequest, gone: &Token) -> Answer {
         let call_id = request.call_id.clone();
         let named = |answer: Answer| answer.with("call_id", call_id.as_str().into());
         for (name, _) in &request.headers {
@@ -345,6 +380,9 @@ impl Opus {
                 return named(Answer::guest("invalid_request", &message));
             }
         }
+        // An answer that is asked for whole is one the teller can mask.
+        let headers = &mut request.headers;
+        headers.retain(|(name, _)| !core::egress::asks_for_a_part(name));
         let Some(url) = Url::parse(&request.url) else {
             return named(Answer::refused("malformed"));
         };
@@ -363,6 +401,7 @@ impl Opus {
         let digest = Digest::of(bound.as_bytes());
         let (at, asked) = (of.clone(), url.clone());
         let (connection, verb) = (request.connection.clone(), request.method);
+        let own: Vec<_> = request.headers.iter().map(|it| it.0.clone()).collect();
         let decided = self.step(move |tx| {
             let live = at.live(tx, false)?;
             let runnable = live.runnable(&at)?;
@@ -374,6 +413,9 @@ impl Opus {
             };
             if live.run.connection.is_some() {
                 return answered(Answer::guest("connection_not_granted", NAMED));
+            }
+            if let Some(refused) = fills_it_itself(&placement, &own, &asked) {
+                return answered(refused);
             }
             // Where the key may go is what its manifest names and nothing
             // more.
@@ -517,6 +559,7 @@ impl Opus {
         match handed_over(send, within, gone).await {
             Some(sent) => {
                 self.came(&of, post, Known::Answered).await;
+                let sent = sent.and_then(whole);
                 Answer::Frames {
                     call_id,
                     sent,

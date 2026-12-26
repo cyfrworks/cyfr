@@ -6,6 +6,8 @@
 
 #[path = "host/aloud.rs"]
 mod aloud;
+#[path = "host/attached_fetch.rs"]
+mod attached_fetch;
 #[path = "host/children.rs"]
 mod children;
 #[path = "host/crash.rs"]
