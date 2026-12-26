@@ -29,8 +29,8 @@ pub use words::*;
 use self::mind::{Came, Mind, invalid};
 use super::held::Holds;
 use super::rows::{self, Program};
-use super::sessions::{Enter, TOO_MANY, Wants, entering, over};
-use super::{BROKEN, NO_PROGRAM, Programs};
+use super::sessions::{Enter, TOO_MANY, Wants, over};
+use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
 use crate::Opus;
 use crate::core::program::Driver;
 use crate::core::session::Over;
@@ -101,16 +101,15 @@ impl Programs<'_> {
     /// The program is given nothing to answer yet. Where its driver ended,
     /// the refusal says why, and nothing is known that was not before.
     pub async fn brain(&self, turn: &TurnClaim, start: BrainStart) -> Result<Brain, Refusal> {
-        let caller = Caller::Turn(*turn);
-        let (Some(execution), Some(person)) = (caller.execution(), caller.person()) else {
+        let Some(Execution::Turn { turn: step, .. }) = Caller::Turn(*turn).execution() else {
             return Err(BROKEN);
         };
-        let Execution::Turn { turn, .. } = execution else {
-            return Err(BROKEN);
-        };
-        let (opus, standing) = (self.opus, caller.standing());
-        let sanctum = opus.sanctum.clone();
-        let enter = entering(move |tx| sanctum.enter_execution(tx, person, execution, standing));
+        let ProgramUser {
+            enter,
+            person,
+            standing,
+        } = self.of_turn(turn)?;
+        let (opus, turn) = (self.opus, step);
         let tools = start.offers().ok_or(UNFIT)?;
         let program = opus.thinks(&start.program, &enter).await?;
         let driver = Driver::of(&program.definition.command).ok_or(NO_BRAIN)?;

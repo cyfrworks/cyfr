@@ -11,7 +11,7 @@ use opus::testkit::programs::brain::FakeBrain;
 use opus::{
     Brain, BrainAnswer, BrainAsks, BrainBlock, BrainCall, BrainFailure, BrainLeft, BrainNo,
     BrainPost, BrainPosted, BrainReply, BrainSaid, BrainSession, BrainStart, BrainStop, BrainTool,
-    BrainUpdated,
+    BrainUpdated, ProgramUser,
 };
 use prima::json::Members;
 use prima::{Generation, ThreadId, TurnId};
@@ -131,7 +131,7 @@ impl Home {
 
     /// A call of the person's that asks a program something: any of theirs
     /// will do.
-    async fn asking(&self) -> Arc<Admitted<ProgramList>> {
+    async fn asking(&self) -> ProgramUser {
         let asked = Arc::new(std::sync::Mutex::new(None));
         let kept = asked.clone();
         let answered = self.sanctum.gate().answer::<ProgramList>(
@@ -148,8 +148,8 @@ impl Home {
             sanctum::unrepeatable,
         );
         answered.await.unwrap();
-        let mut asked = asked.lock().unwrap();
-        asked.take().unwrap()
+        let asked: Option<Arc<Admitted<ProgramList>>> = asked.lock().unwrap().take();
+        ProgramUser::of_call(&asked.unwrap())
     }
 }
 

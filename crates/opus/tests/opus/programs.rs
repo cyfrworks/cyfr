@@ -6,6 +6,8 @@
 
 #[path = "programs/brain.rs"]
 mod brain;
+#[path = "programs/browser.rs"]
+mod browser;
 #[path = "programs/definitions.rs"]
 mod definitions;
 #[path = "programs/server.rs"]
