@@ -697,7 +697,7 @@ async fn a_replaced_revision_is_kept_only_for_who_was_shown_it() {
     answer(home.signs(&me, &alice(), first).await);
     home.seals();
     let put = || RawCall {
-        idem: Some("the first".to_owned()),
+        idem: Some("the-first".to_owned()),
         ..with(first, a_key("OpenAI", "api_key", KEY, 1))
     };
     let stored = answer(home.put(&me, put()).await);
