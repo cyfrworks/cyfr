@@ -1080,6 +1080,35 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     assert_eq!(left["sessions"].as_array().unwrap().len(), 1);
 }
 
+/// However many sessions there are, the one that asks is among those said.
+#[tokio::test]
+async fn a_listing_holds_the_last_sessions_and_the_one_that_asks() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    let device = device_of(&home.lets_device_in(&me, &alice).await);
+    home.clock.advance_ms(1);
+    let first = home.unlocks(&device, &alice).await;
+    home.clock.advance_ms(1);
+    for _ in 0..63 {
+        drop(home.unlocks(&device, &alice).await);
+    }
+    let sessions = async |caller: &Caller| {
+        let listed = home.listed(caller).await;
+        let sessions = listed["sessions"].as_array().unwrap().clone();
+        let last = sessions.last().unwrap().clone();
+        (
+            sessions.len(),
+            last["session"].clone(),
+            last["here"].clone(),
+        )
+    };
+    let id = |caller: &Caller| json!(caller.session().unwrap().id());
+    assert_eq!(sessions(&me).await, (64, id(&me), json!(true)));
+    let of_first = (64, id(&first.caller), json!(true));
+    assert_eq!(sessions(&first.caller).await, of_first);
+}
+
 #[tokio::test]
 async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
     // The first account a home meets is its administrator's, by a device as

@@ -26,7 +26,7 @@ operations:
       title: Sign out
 
   # The person's sessions that go on, the newest first, and the devices they
-  # let in or removed here. A device that waits is in `pairing.waiting`. No
+  # let in or removed here, the last of each that one frame holds. A device that waits is in `pairing.waiting`. No
   # part of a session's token is said.
   session.list:
     summary: Where you are signed in, and your devices here.
@@ -48,8 +48,8 @@ operations:
         additionalProperties: false
         required: [devices, sessions]
         properties:
-          devices: { type: array, maxItems: 256, items: { $ref: "#/$defs/Device" } }
-          sessions: { type: array, maxItems: 256, items: { $ref: "#/$defs/Session" } }
+          devices: { type: array, maxItems: 64, items: { $ref: "#/$defs/Device" } }
+          sessions: { type: array, maxItems: 64, items: { $ref: "#/$defs/Session" } }
     words:
       title: Where you are signed in
 
@@ -127,7 +127,7 @@ $defs:
     properties:
       protocol: { type: string, minLength: 1, maxLength: 32 }
       purpose: { type: string, enum: [unlock] }
-      home: { type: string, minLength: 1, maxLength: 2048 }
+      home: { type: string, minLength: 1, maxLength: 300 }
       athanor: { type: string, minLength: 1, maxLength: 128 }
       client_id: { type: string, minLength: 1, maxLength: 128 }
       device_key: { type: string, minLength: 43, maxLength: 43 }
@@ -152,7 +152,7 @@ $defs:
     required: [address, expires_at, here, opened_at, session]
     properties:
       # Where the browser reached this CYFR.
-      address: { type: string, minLength: 1, maxLength: 2048 }
+      address: { type: string, minLength: 1, maxLength: 300 }
       # The device that unlocked it.
       device: { $ref: "#/$defs/DeviceKey" }
       expires_at: { $ref: "#/$defs/Time" }

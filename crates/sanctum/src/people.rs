@@ -23,6 +23,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId};
 
 use crate::Core;
+use crate::device::unlock::Ticket;
 use crate::devices;
 use crate::entropy;
 use crate::frames::end_of_session;
@@ -103,6 +104,12 @@ impl Verifier for Curves {
 /// kept of it, and compared with. This is where either is read as it is.
 pub(crate) fn known_by(token: &Secret<String>) -> Digest {
     Digest::of(token.expose_secret().as_bytes())
+}
+
+/// The same of a ticket a device's browser posts (`device::unlock`), or none
+/// for what is no ticket.
+pub(crate) fn ticket_known_by(ticket: &Secret<String>) -> Option<Digest> {
+    Ticket::digest_of(ticket.expose_secret())
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {

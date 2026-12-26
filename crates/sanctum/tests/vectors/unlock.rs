@@ -151,19 +151,20 @@ fn a_ticket_begins_its_session_until_its_time() {
     let posted = answer.get("ticket").unwrap().as_text().unwrap();
     assert_eq!(prima::b64::decode_url(posted), Some(vec![7; TICKET_BYTES]));
     assert_eq!(Ticket::digest_of(posted), Some(ticket.digest()));
-    assert_eq!(ticket.redeem(posted, 1_000), Ok(&session));
+    let digest = ticket.digest();
+    assert_eq!(ticket.redeem(&digest, 1_000), Ok(&session));
     let last = 1_000 + TICKET_LIFETIME_MS - 1;
-    assert_eq!(ticket.redeem(posted, last), Ok(&session));
-    assert_eq!(ticket.redeem(posted, last + 1), Err(Unredeemed::Expired));
+    assert_eq!(ticket.redeem(&digest, last), Ok(&session));
+    assert_eq!(ticket.redeem(&digest, last + 1), Err(Unredeemed::Expired));
     let other = prima::b64::encode_url(&[8; TICKET_BYTES]);
+    let wrong = Ticket::digest_of(&other).unwrap();
+    let unknown = Err(Unredeemed::UnknownTicket);
+    assert_eq!(ticket.redeem(&wrong, 1_000), unknown);
+    assert_eq!(ticket.redeem(&wrong, last + 1), unknown);
     let short = prima::b64::encode_url(&[7; TICKET_BYTES - 1]);
     let padded = format!("{posted}=");
-    for wrong in [other.as_str(), &short, &padded, ""] {
-        assert_eq!(
-            ticket.redeem(wrong, 1_000),
-            Err(Unredeemed::UnknownTicket),
-            "{wrong}"
-        );
+    for none in [&*short, &padded, ""] {
+        assert_eq!(Ticket::digest_of(none), None, "{none}");
     }
     assert!(!format!("{ticket:?} {answer:?}").contains(posted));
     assert_eq!(TICKET_LIFETIME_MS, LIFETIME_MS);

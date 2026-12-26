@@ -59,7 +59,7 @@
                       "state": "removed"
                     }
                   ],
-                  256
+                  64
                 ]
               },
               "sessions": {
@@ -69,7 +69,7 @@
                       "address": {
                         "$repeat": [
                           "a",
-                          2048
+                          300
                         ]
                       },
                       "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -79,7 +79,7 @@
                       "session": "ses_01a09fee-045b-770b-b745-a62792bb8798"
                     }
                   ],
-                  256
+                  64
                 ]
               }
             }
@@ -219,7 +219,7 @@
               "home": {
                 "$repeat": [
                   "a",
-                  2048
+                  300
                 ]
               },
               "nonce": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

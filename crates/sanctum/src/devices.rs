@@ -36,7 +36,7 @@ use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
 use crate::people::{
     Arrival, Curves, Drawn, NewSession, draw, end_session, end_sessions_where, held_of, keep,
-    known_by, reading, sign_in_at,
+    known_by, reading, sign_in_at, ticket_known_by,
 };
 use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
 use crate::tables::{Rows, RowsMut};
@@ -295,8 +295,8 @@ impl Unlocking {
         steps.tickets.push(ticketed);
     }
 
-    /// What `posted` is the ticket of, which is one no more.
-    fn redeemed(&self, posted: &str, now: u64) -> Option<Ticketed> {
+    /// What the ticket of this digest is of, which is a ticket no more.
+    fn redeemed(&self, posted: &Digest, now: u64) -> Option<Ticketed> {
         let mut steps = lock(&self.0);
         // Every one is compared, so that how long it takes says nothing of
         // which one it was.
@@ -975,12 +975,12 @@ impl Devices {
         ingress: Ingress,
     ) -> Result<NewSession, Refusal> {
         let home = Home::parse(origin).ok_or(NOT_UNLOCKED)?;
-        let posted = Secret::new(ticket.expose_secret().clone());
+        let posted = ticket_known_by(ticket).ok_or(NOT_UNLOCKED)?;
         let Drawn { said, hash } = draw()?;
         let core = self.core.clone();
         let opened = self.core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
-            let found = core.unlocking.redeemed(posted.expose_secret(), now.0);
+            let found = core.unlocking.redeemed(&posted, now.0);
             let ticketed = found.ok_or(NOT_UNLOCKED)?;
             let Ticketed {
                 session,

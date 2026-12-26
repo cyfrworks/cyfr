@@ -124,9 +124,8 @@ impl Ticket {
         self.digest
     }
 
-    /// The session `posted` begins at `now`.
-    pub fn redeem(&self, posted: &str, now: u64) -> Result<&Id, Unredeemed> {
-        let digest = Self::digest_of(posted).ok_or(Unredeemed::UnknownTicket)?;
+    /// The session the posted ticket of this `digest` begins at `now`.
+    pub fn redeem(&self, digest: &Digest, now: u64) -> Result<&Id, Unredeemed> {
         if !eq_ct(digest.as_bytes(), self.digest.as_bytes()) {
             return Err(Unredeemed::UnknownTicket);
         }

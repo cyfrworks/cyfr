@@ -288,7 +288,7 @@ pub mod session {
                 0,
                 9007199254740991,
             )?;
-            ::prima::op::check_text("home", &self.home, 1, 2048)?;
+            ::prima::op::check_text("home", &self.home, 1, 300)?;
             ::prima::op::check_text("nonce", &self.nonce, 43, 43)?;
             ::prima::op::check_text("protocol", &self.protocol, 1, 32)?;
             ::prima::op::check_written("session_id", &self.session_id, 40, 40)?;
@@ -357,7 +357,7 @@ pub mod session {
     }
     impl ::prima::op::Bounded for Session {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("address", &self.address, 1, 2048)?;
+            ::prima::op::check_text("address", &self.address, 1, 300)?;
             if let Some(value) = &self.device {
                 ::prima::op::check_text("device", value, 1, 71)?;
             }

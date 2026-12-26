@@ -132,7 +132,7 @@ operations:
         additionalProperties: false
         required: [devices]
         properties:
-          devices: { type: array, maxItems: 256, items: { $ref: "#/$defs/Waiting" } }
+          devices: { type: array, maxItems: 64, items: { $ref: "#/$defs/Waiting" } }
     words:
       title: Devices that wait
 

@@ -25,7 +25,7 @@ use crate::{Admitted, Sanctum};
 pub(super) const AWAITED: &[&str] = &[];
 
 /// The most sessions, and the most devices, one listing says.
-pub(super) const MAX_LISTED: usize = 256;
+pub(super) const MAX_LISTED: usize = 64;
 
 const NO_SESSION: Refusal = Refusal::new(
     Class::Conflict,
