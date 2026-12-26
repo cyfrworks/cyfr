@@ -4,7 +4,7 @@
 //! Every statement a home will run, made and judged once as it opens. A
 //! statement that is not here is not run.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::Statement as Prepared;
 
@@ -39,8 +39,18 @@ pub(crate) struct Owed {
     pub(crate) pass: String,
     /// Keeps the record `?2` for a person.
     pub(crate) park: String,
-    /// Whether it is through with the record `?2`, and well.
-    pub(crate) through: String,
+    /// The last record it passed, or 0.
+    pub(crate) place: String,
+    /// Whether it gave up on the record `?2`.
+    pub(crate) gave_up: String,
+    /// Every record it gave up on.
+    pub(crate) parked: String,
+}
+
+impl Owed {
+    fn hears(&self, kind: &str) -> bool {
+        self.spec.subscribes.iter().any(|it| it.name() == kind)
+    }
 }
 
 /// Deletes some of what a scope left in one table.
@@ -49,12 +59,26 @@ pub(crate) struct Purge {
     pub(crate) table: Table,
     /// At most `?1` rows, of those no row of the table itself refers to.
     pub(crate) sql: String,
+    /// Whether the scope has any there.
+    pub(crate) left: String,
+}
+
+/// Deletes the records that nobody is owed any more.
+#[derive(Debug, Default)]
+pub(crate) struct Prune {
+    /// Every kind there is a record of, whoever hears it.
+    pub(crate) kinds: String,
+    /// Up to `?4` of the kind `?1`, no later than the record `?2` and no
+    /// younger than `?3`, first those that came first. One that any consumer
+    /// gave up on stays.
+    pub(crate) sql: String,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Plans {
     statements: HashMap<(&'static str, &'static str), Plan>,
     owed: Vec<Owed>,
+    pub(crate) prune: Prune,
     /// Each domain's tables, a table before those it refers to.
     purges: HashMap<&'static str, Vec<Purge>>,
     /// The kinds of record this home's domains said they emit.
@@ -84,6 +108,7 @@ impl Plans {
             let kinds = domain.emits.iter().map(|kind| kind.name());
             plans.emits.extend(kinds);
         }
+        plans.prune = prune(db, &plans.owed).map_err(|why| Problem::new("outbox", why))?;
         plans.blobs = referring(domains);
         for sql in plans.blobs.all() {
             db.judge(Mode::Own, sql, |_| ())
@@ -111,6 +136,18 @@ impl Plans {
 
     pub(crate) fn consumers(&self) -> impl Iterator<Item = &Owed> {
         self.owed.iter()
+    }
+
+    /// The consumers of `kind`.
+    pub(crate) fn hearing(&self, kind: &str) -> impl Iterator<Item = &Owed> {
+        self.owed.iter().filter(move |owed| owed.hears(kind))
+    }
+
+    /// The other consumers of any kind `spec` hears.
+    pub(crate) fn beside(&self, spec: &ConsumerSpec) -> impl Iterator<Item = &Owed> {
+        let shares = |owed: &&Owed| spec.subscribes.iter().any(|kind| owed.hears(kind.name()));
+        let others = self.owed.iter().filter(|owed| owed.spec.name != spec.name);
+        others.filter(shares)
     }
 
     pub(crate) fn purge(&self, domain: &'static str) -> Option<&[Purge]> {
@@ -416,16 +453,52 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
              ON CONFLICT (consumer) DO UPDATE SET seq = max(seq, excluded.seq)"
         ),
         park: format!("INSERT INTO main.{parked} (consumer, seq, at) VALUES (?1, ?2, ?3)"),
-        through: format!(
-            "SELECT {cursor} >= ?2 AND NOT EXISTS \
-             (SELECT 1 FROM main.{parked} WHERE consumer = ?1 AND seq = ?2)"
+        place: format!("SELECT {cursor}"),
+        gave_up: format!(
+            "SELECT EXISTS (SELECT 1 FROM main.{parked} WHERE consumer = ?1 AND seq = ?2)"
+        ),
+        parked: format!(
+            "SELECT given.seq, had.scope_id, had.kind, given.at FROM main.{parked} AS given \
+             JOIN main.outbox AS had ON had.seq = given.seq \
+             WHERE given.consumer = ?1 ORDER BY given.seq"
         ),
     };
-    for sql in [&owed.next, &owed.pass, &owed.park, &owed.through] {
+    let all = [&owed.next, &owed.pass, &owed.park, &owed.place];
+    for sql in all.into_iter().chain([&owed.gave_up, &owed.parked]) {
         db.judge(Mode::Own, sql, |_| ())
             .map_err(|why| why.to_string())?;
     }
     Ok(owed)
+}
+
+/// What deletes the records that every one of `consumers` is through with.
+fn prune(db: &Db, consumers: &[Owed]) -> Result<Prune, String> {
+    let parked: BTreeSet<_> = consumers.iter().map(|owed| owed.spec.parked).collect();
+    let parked = parked.iter().map(|table| {
+        format!(
+            " AND seq NOT IN (SELECT seq FROM main.{})",
+            sql::name(table)
+        )
+    });
+    // Whether one is old enough is asked of the first few alone: those after
+    // them are younger, and may be many.
+    let prune = Prune {
+        kinds: "WITH RECURSIVE kinds (kind) AS (SELECT min(kind) FROM main.outbox UNION ALL \
+                SELECT (SELECT min(kind) FROM main.outbox WHERE kind > kinds.kind) FROM kinds \
+                WHERE kinds.kind IS NOT NULL) SELECT kind FROM kinds WHERE kind IS NOT NULL"
+            .to_owned(),
+        sql: format!(
+            "DELETE FROM main.outbox WHERE seq IN (SELECT seq FROM (SELECT seq, at \
+             FROM main.outbox WHERE kind = ?1 AND seq <= ?2{} ORDER BY seq LIMIT ?4) \
+             WHERE at <= ?3)",
+            parked.collect::<String>()
+        ),
+    };
+    for sql in [&prune.kinds, &prune.sql] {
+        db.judge(Mode::Own, sql, |_| ())
+            .map_err(|why| why.to_string())?;
+    }
+    Ok(prune)
 }
 
 /// How to delete a scope's rows of every tenant's table of `domain`, a row
@@ -457,10 +530,20 @@ fn purges(db: &Db, domain: &DomainSpec) -> Result<Vec<Purge>, Problem> {
             return Err(Problem::new(left[0].0.name, why));
         };
         let (table, owner, key, references) = left.remove(free);
-        let sql = purge(table, owner, &key, &references);
-        db.judge(Mode::Change(domain.prefix), &sql, |_| ())
-            .map_err(|why| Problem::new(table.name, why))?;
-        purges.push(Purge { table: *table, sql });
+        let purge = Purge {
+            table: *table,
+            sql: purge(table, owner, &key, &references),
+            left: format!(
+                "SELECT EXISTS (SELECT 1 FROM main.{} WHERE {} = {SCOPE}())",
+                sql::name(table.name),
+                sql::name(owner)
+            ),
+        };
+        for sql in [&purge.sql, &purge.left] {
+            db.judge(Mode::Change(domain.prefix), sql, |_| ())
+                .map_err(|why| Problem::new(table.name, why))?;
+        }
+        purges.push(purge);
     }
     Ok(purges)
 }

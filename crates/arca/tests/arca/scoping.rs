@@ -706,6 +706,39 @@ async fn a_purge_deletes_rows_that_refer_to_their_own_primary_key() {
     }
 }
 
+/// Two rows that refer to each other are never such that no other refers to
+/// one. What cannot be deleted is not said to be gone.
+#[tokio::test]
+async fn a_purge_that_leaves_a_ring_of_rows_is_not_done() {
+    let opening = home(&testkit::clock()).await;
+    let cap = opening.cap;
+    let purged = opening.store.write(Lane::Control, move |tx| {
+        let grant = testkit::athanor(tx, ids().0);
+        let rows = tx.athanor(&grant);
+        let answers = |seq, answers| {
+            let row = [
+                ("seq", Value::Integer(seq)),
+                ("answers", answers),
+                ("body", Value::Text("a note")),
+            ];
+            rows.run(ADD, row)
+        };
+        answers(1, Value::Null)?;
+        answers(2, Value::Integer(1))?;
+        answers(3, Value::Integer(2))?;
+        let gone = PurgeCap::mint(&cap, tx, athanor_scope());
+        let purge = tx.purge(&gone);
+        let turned = [("seq", Value::Integer(1)), ("answers", Value::Integer(2))];
+        rows.run(ANSWER, turned)?;
+        // The one outside the ring goes, and there may be more after it.
+        let first = purge.rows::<NoteTables>(1);
+        Ok::<_, StoreError>((first, purge.rows::<NoteTables>(10), notes(&rows)?))
+    });
+    let (first, then, left) = purged.await.unwrap();
+    assert_eq!(first, Ok(arca::Purged::More));
+    assert_eq!((then, left), (Err(StoreError::Internal), vec![1, 2]));
+}
+
 /// A column the collector asks what refers to a blob. One it could not ask
 /// would lose what it holds.
 #[test]

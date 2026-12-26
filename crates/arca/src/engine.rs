@@ -22,10 +22,10 @@ use crate::db::{Db, defect, failed};
 use crate::disk::Lock;
 use crate::domain::{Statement, TableScope};
 use crate::error::StoreError;
-use crate::event::{Head, OutboxRecord};
+use crate::event::{Head, OutboxRecord, RECORDS_KEPT};
 use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
-use crate::plan::{Plan, Plans};
+use crate::plan::{Plan, Plans, Purge};
 use crate::points::Point;
 use crate::reserve::Reserve;
 use crate::schema::{ARCA, RELEASE, number};
@@ -60,6 +60,13 @@ const PANIC_MS: u64 = 60_000;
 
 /// How long the journal grows before it is folded into the file.
 const LONG_JOURNAL: u64 = 4 * 1024 * 1024;
+
+/// How often the writer looks for records to delete, by what it is asked for
+/// meanwhile: whoever keeps the lease does so more often.
+const PRUNE_MS: u64 = 60_000;
+
+/// How many records one transaction deletes.
+const PRUNED: usize = 256;
 
 /// The folder a home is in, as its writer has it.
 pub(crate) struct Folder {
@@ -126,6 +133,9 @@ pub(crate) struct Engine {
     /// whether a fold of that is already waiting its turn.
     pub(crate) wrote: Cell<bool>,
     pub(crate) folding: Cell<bool>,
+    /// When since the machine started it next deletes what records nobody is
+    /// owed.
+    pub(crate) prunes_at: Cell<u64>,
     /// Why the transaction that is open can come to nothing any more.
     pub(crate) broken: RefCell<Option<StoreError>>,
     /// When the lease that the open transaction began under is taken for
@@ -575,8 +585,60 @@ impl Engine {
         })
     }
 
+    /// Whether it is time to delete records again, and nobody was told so yet.
+    /// A home that is gone with its process keeps them all.
+    pub(crate) fn owes_a_prune(&self) -> bool {
+        let now = self.machine.boot_ms();
+        let owes = self.folder.is_some() && now >= self.prunes_at.get();
+        if owes {
+            self.prunes_at.set(now + PRUNE_MS);
+        }
+        owes
+    }
+
+    /// Deletes some of the records that nobody is owed any more. It goes on
+    /// behind whatever was asked for meanwhile, and what is not deleted now is
+    /// the next time.
+    pub(crate) fn prune(&self) {
+        let pruned = self.transact(Point::Prune, Lane::Normal, |tx| self.prune_some(tx.now()));
+        if pruned == Ok(PRUNED) {
+            self.prunes_at.set(0);
+        }
+    }
+
+    /// Deletes up to `PRUNED` records that every consumer of their kind has
+    /// passed, that none has parked and that are older than `RECORDS_KEPT`,
+    /// and says how many. One of a kind that nobody hears is owed to nobody.
+    pub(crate) fn prune_some(&self, now: WallTime) -> Result<usize, StoreError> {
+        let kept = u64::try_from(RECORDS_KEPT.as_millis()).unwrap_or(u64::MAX);
+        let Some(before) = now.0.checked_sub(kept) else {
+            return Ok(0);
+        };
+        let prune = &self.plans.prune;
+        let kinds = self.own("outbox", |db| {
+            db.rows(&prune.kinds, [], |row| row.get::<_, String>(0))
+        })?;
+        let mut pruned = 0;
+        for kind in kinds {
+            let mut passed = i64::MAX;
+            for owed in self.plans.hearing(&kind) {
+                let place = self.own(owed.spec.cursors, |db| {
+                    db.row(&owed.place, [owed.spec.name], |row| row.get(0))
+                })?;
+                passed = passed.min(place.unwrap_or(0));
+            }
+            pruned += self.own("outbox", |db| {
+                let most = (PRUNED - pruned) as i64;
+                db.run(&prune.sql, params![kind, passed, number(before)?, most])
+            })?;
+        }
+        Ok(pruned)
+    }
+
     /// Deletes up to `limit` of the rows `scope` has in `domain`'s tables,
-    /// and lets go of the blobs that nothing refers to without them.
+    /// and lets go of the blobs that nothing refers to without them. It fails
+    /// where some are left that cannot go first, as each refers to another of
+    /// them: they are not gone, and no later round deletes them.
     pub(crate) fn purge(
         &self,
         domain: &'static str,
@@ -605,7 +667,7 @@ impl Engine {
                 });
                 let gone = gone.map_err(|why| self.broke(purge.table.name, &why))?;
                 if gone == 0 {
-                    break;
+                    break self.gone(domain, purge, &whose)?;
                 }
                 left -= i64::try_from(gone).unwrap_or(left);
             }
@@ -614,6 +676,22 @@ impl Engine {
             return Ok(Purged::More);
         }
         Ok(Purged::Done)
+    }
+
+    /// Fails if the scope `whose` has a row left in the table of `purge`.
+    fn gone(&self, domain: &'static str, purge: &Purge, whose: &str) -> Result<(), StoreError> {
+        let left = self.db.under(Mode::Change(domain), Some(whose), |conn| {
+            let mut left = conn.prepare_cached(&purge.left)?;
+            left.query_row([], |row| row.get::<_, bool>(0))
+        });
+        match left {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(defect(
+                purge.table.name,
+                "rows of it that refer to each other in a ring are left",
+            )),
+            Err(why) => Err(self.broke(purge.table.name, &why)),
+        }
     }
 
     /// Takes the restore `id` for done.
