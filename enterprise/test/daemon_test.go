@@ -91,13 +91,19 @@ func (n node) refused(home hosttest.Home) int {
 
 func (n node) plant(home hosttest.Home, fault string) {
 	n.T.Helper()
-	path := filepath.Join(home.Folder, "home", "fault")
+	n.plantIn(home, "home", fault, n.Rows()[home.ID].UIDCyfrd)
+}
+
+// plantIn has the program whose folder that is misbehave. The fault is its
+// user's to take away, where it is to do so once.
+func (n node) plantIn(home hosttest.Home, folder, fault string, uid int) {
+	n.T.Helper()
+	path := filepath.Join(home.Folder, folder, "fault")
 	if err := os.WriteFile(path, []byte(fault), 0o644); err != nil {
 		n.T.Fatal(err)
 	}
-	// It is the home's to take away, where it is to do so once.
-	if row := n.Rows()[home.ID]; os.Geteuid() == 0 {
-		if err := os.Chown(path, row.UIDCyfrd, row.UIDCyfrd); err != nil {
+	if os.Geteuid() == 0 {
+		if err := os.Chown(path, uid, uid); err != nil {
 			n.T.Fatal(err)
 		}
 	}
@@ -294,14 +300,15 @@ func TestAHomeThatIsQuietIsDrainedAndOpensAgainWhenAskedFor(t *testing.T) {
 	if row := n.Rows()[home.ID]; row.State != store.Open {
 		t.Errorf("a home at work is %s", row.State)
 	}
-	n.ask(home.Host, "/rest?next_wake=1789305249602")
+	due := time.Now().Add(time.Hour).UnixMilli()
+	n.ask(home.Host, fmt.Sprintf("/rest?next_wake=%d", due))
 	n.Closed(home)
 	if !hosttest.Gone(first.PID) {
 		t.Error("it is closed, and its process is there")
 	}
 	want := store.Home{
-		ID: home.ID, Host: home.Host, State: store.Closed, UIDCyfrd: 20_000, UIDTeller: 20_001, Folder: home.Folder,
-		NextWake: sql.Null[int64]{V: 1789305249602, Valid: true}, Activation: first.Activation, Generation: 1,
+		ID: home.ID, Host: home.Host, State: store.Closed, Folder: home.Folder,
+		NextWake: sql.Null[int64]{V: due, Valid: true}, Activation: first.Activation, Generation: 1,
 	}
 	row := n.Rows()[home.ID]
 	if want.UIDCyfrd, want.UIDTeller = row.UIDCyfrd, row.UIDCyfrd+1; row != want {
@@ -480,8 +487,8 @@ func TestNobodyWaitsToTellAHomeThatIsGone(t *testing.T) {
 	n.plant(home, "hoard")
 	before := runtime.NumGoroutine()
 	n.refused(home)
-	if hosttest.Gone(n.heir(home)) {
-		t.Error("its heir was gone, and held nothing")
+	if hosttest.Gone(n.heir(home)) != n.Grouped {
+		t.Error("its heir is not as it is to be where it has, or has not, a group to be found by")
 	}
 	n.Eventually("no goroutine is left", func() bool { return runtime.NumGoroutine() <= before })
 }
@@ -552,7 +559,7 @@ func TestAHomeThatEndsIsDoneWithAsTheContractHasIt(t *testing.T) {
 				if again := n.refused(home); again != 60 {
 					t.Errorf("%s: told to come back after %d s", end.Why, again)
 				}
-				if log := n.Log.String(); !strings.Contains(log, fmt.Sprintf(`"home":%q,"why":"it ended with %d"`, home.ID, end.Code)) {
+				if log := n.Log.String(); !strings.Contains(log, fmt.Sprintf(`"home":%q,"why":"it ended with %d, and said \"fakehome: %s: as it was told\""`, home.ID, end.Code, end.Why)) {
 					t.Errorf("%s: the operator is not told", end.Why)
 				}
 				if err := n.Open(t.Context(), home.ID); err != nil {
@@ -692,35 +699,15 @@ func (o *once) Closed(id string, said store.Said) error {
 // could be written when it ended and however soon this one stops.
 func TestAHomeThatRefusedIsItsOperatorsForTheNextNodeToo(t *testing.T) {
 	t.Parallel()
-	var config homes.Config
-	n := start(t, 2, func(c *homes.Config, _ *homes.Host) {
-		config = *c
-		c.Rows = &once{Rows: c.Rows, failed: map[string]bool{}}
-	})
+	n := start(t, 2, func(c *homes.Config, _ *homes.Host) { c.Rows = &once{Rows: c.Rows, failed: map[string]bool{}} })
 	for i, why := range []string{"claim_lost", "rolled_back"} { // 76 and 78
 		n.plant(n.Homes[i], "end "+why)
 		n.refused(n.Homes[i])
 	}
 	n.Halt()
 
-	rows, err := store.New(filepath.Join(n.Root, "hostd.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	all, err := rows.Homes()
-	if err != nil || len(all) != 2 {
-		t.Fatalf("%v, %v", all, err)
-	}
-	config.Rows = rows
-	next, err := homes.New(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, home := range n.Homes {
-		if row := all[i]; row.State != store.Closed || !row.Reported {
-			t.Errorf("%s is written down as %+v", home.Host, row)
-		}
+	next := n.Again(nil)
+	for _, home := range n.Homes {
 		n.unplant(home)
 		var refused *homes.Refused
 		if _, err := next.Enter(t.Context(), home.Host); !errors.As(err, &refused) || refused.After != time.Minute {
@@ -729,9 +716,6 @@ func TestAHomeThatRefusedIsItsOperatorsForTheNextNodeToo(t *testing.T) {
 		if err := next.Open(t.Context(), home.ID); err != nil {
 			t.Error(err)
 		}
-	}
-	if err := next.Stop(t.Context()); err != nil {
-		t.Error(err)
 	}
 }
 
@@ -804,14 +788,14 @@ func TestAHomeThatMisbehavesIsEndedAndLeavesNothing(t *testing.T) {
 				_ = n.close(home)
 			}
 			n.Closed(home)
-			if log := n.Log.String(); one.why != "" && !strings.Contains(log, one.why) || one.why == "" && strings.Contains(log, "WARN") {
+			found := one.fault == "child" || one.fault == "heir" && n.Grouped
+			if log := n.Log.String(); !found && !strings.Contains(log, one.why) || found && strings.Contains(log, "WARN") {
 				t.Errorf("it wrote down\n%s", log)
 			}
-			if one.fault == "child" {
+			if found {
 				// Killed with the home, and reaped by whoever has it then.
 				n.Eventually("what it left behind is gone", func() bool { return hosttest.Gone(left) })
-			}
-			if one.fault == "heir" && hosttest.Gone(left) {
+			} else if one.fault == "heir" && hosttest.Gone(left) {
 				t.Error("its heir was gone, and held nothing")
 			}
 			// It is as good as new.

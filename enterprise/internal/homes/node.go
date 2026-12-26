@@ -9,11 +9,14 @@ package homes
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,24 +27,57 @@ import (
 // Rows are the homes as they are written down: hostd.db.
 type Rows interface {
 	Homes() ([]store.Home, error)
+	// LastUser is the first of the two users that were given last.
+	LastUser() (int, error)
 	Add(store.Home) error
+	Due(id string, at sql.Null[int64]) error
+	Settle(id string, island int64) error
 	Move(id string, to store.State) error
 	Opened(id, activation string) error
 	Closed(id string, said store.Said) error
 	Release(id string) error
+	Remove(id string) error
 }
 
 // Machine is where the homes' folders and processes are.
 type Machine interface {
-	// Make makes the folders of a new home, and Unmake takes them away.
-	Make(store.Home) error
-	Unmake(store.Home) error
-	// Start starts the home's process.
+	// Make makes all there is of a new home but its row, and Unmake takes it
+	// away with what is in it.
+	Make(context.Context, store.Home) error
+	Unmake(context.Context, store.Home) error
+	// Clear ends what an earlier node left running of the home, which has as
+	// long as any home that drains to end by itself.
+	Clear(context.Context, store.Home) error
+	// Teller starts the home's teller, and Start its cyfrd.
+	Teller(store.Home) (Program, error)
 	Start(store.Home) (Process, error)
+	// SetupLink and Declare have the home's cyfrd, while it is closed, make a
+	// link that sets it up, and declare its restore, whose id is answered.
+	SetupLink(context.Context, store.Home) (string, error)
+	Declare(context.Context, store.Home) (string, error)
+	// Usage is how many bytes the home's folders have on the disk, and Part
+	// where they are.
+	Usage(store.Home) (int64, error)
+	Part(context.Context, store.Home) (Part, error)
 }
 
-// Process is the one process of a home, from its start until it is gone.
+// Program is a process of a home's, from its start until it is gone.
+type Program interface {
+	// Terminate asks it to end by itself, and Kill does not ask.
+	Terminate()
+	Kill()
+	// Ended is closed once it is gone. From then on Exit is how, and Said the
+	// last it wrote of itself, which is for its operator to read.
+	// Left is why something it started may be there still, or nil.
+	Ended() <-chan struct{}
+	Exit() control.Exit
+	Said() string
+	Left() error
+}
+
+// Process is a home's cyfrd.
 type Process interface {
+	Program
 	// Lines are what the home says. It is closed once the home says nothing
 	// any more, which is a moment after it ended at the latest.
 	Lines() <-chan control.Line
@@ -51,12 +87,6 @@ type Process interface {
 	// Answers returns nil once the home answers at its socket.
 	Answers(context.Context) error
 	Dial(context.Context) (net.Conn, error)
-	// Terminate asks it to drain and end, and Kill does not ask.
-	Terminate()
-	Kill()
-	// Ended is closed once it is gone, and Exit is how from then on.
-	Ended() <-chan struct{}
-	Exit() control.Exit
 }
 
 // Config is what a node is.
@@ -69,6 +99,9 @@ type Config struct {
 	// whether the machine has another use for one.
 	Users Users
 	Known func(id int) bool
+	// Islands is how many homes may have a Locus, each on an island of its own,
+	// which is the number of one of so many. None has one where it is 0.
+	Islands int
 	// MostOpen is how many homes may have a process at once.
 	MostOpen int
 	// WakeWithin is how long a home has from its start until it is open, and
@@ -78,6 +111,12 @@ type Config struct {
 	// Quiet is how long an open home rests, with nobody connected to it,
 	// before it is drained.
 	Quiet time.Duration
+	// Barred is a machine on which a restore is under way: every home is held
+	// for its own to be declared, whatever its row says.
+	Barred bool
+	// Alone is a node that serves nobody, of an operator's command while no
+	// other runs: no home opens by itself, or for a request.
+	Alone bool
 	Log   *slog.Logger
 }
 
@@ -106,43 +145,118 @@ type Node struct {
 	// A place for each home that has a process.
 	places chan struct{}
 
-	// stopped is closed as the node stops.
-	stopped chan struct{}
+	// ending is over as the node stops, and with it all that an operator has
+	// it do: work is that, which the node has ended with.
+	ending context.Context
+	end    context.CancelFunc
+	work   sync.WaitGroup
+	// making is whoever makes a home, one at a time, which may take a while
+	// that nobody else waits for.
+	making chan struct{}
 
 	mu     sync.RWMutex
 	all    map[string]*Home // by id
 	byHost map[string]*Home
 	given  map[int]bool // the users that are some home's
+	last   int          // the first of the two that were given last
 }
 
-// New is the node its rows tell of. A home that was running when they were
-// written is closed.
-func New(config Config) (*Node, error) {
+// New is the node its rows tell of. Whatever an earlier one left running of a
+// home is ended first, whatever its row says, and what was running then is
+// closed, and due when it said last that it is. A home that is held stays so.
+func New(ctx context.Context, config Config) (*Node, error) {
 	if err := config.Users.Check(); err != nil {
 		return nil, err
 	}
 	n := &Node{
-		Config: config, places: make(chan struct{}, config.MostOpen), stopped: make(chan struct{}),
+		Config: config, places: make(chan struct{}, config.MostOpen), making: make(chan struct{}, 1),
 		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{},
 	}
+	n.ending, n.end = context.WithCancel(context.Background())
 	rows, err := n.Rows.Homes()
 	if err != nil {
 		return nil, err
 	}
+	if n.last, err = n.Rows.LastUser(); err != nil {
+		return nil, err
+	}
+	if err := n.settles(rows); err != nil {
+		return nil, err
+	}
 	for _, row := range rows {
-		if state := Restarted(row.State); state != row.State {
-			if err := n.Rows.Move(row.ID, state); err != nil {
-				return nil, err
-			}
-			row.State = state
-		}
 		n.add(row)
+	}
+	err = each(slices.Collect(maps.Values(n.all)), func(home *Home) error { return home.recover(ctx) })
+	if err != nil {
+		return nil, err
+	}
+	for _, home := range n.all {
+		home.mu.Lock()
+		home.arrange()
+		home.mu.Unlock()
 	}
 	return n, nil
 }
 
-func (n *Node) add(row store.Home) {
-	home := &Home{node: n, row: row, state: row.State, reported: row.Reported}
+// settles has every home there is have an island, where the node gives its
+// homes a Locus and has one left: those that were made by one that did not.
+func (n *Node) settles(rows []store.Home) error {
+	taken := map[int64]bool{}
+	for _, row := range rows {
+		taken[row.Island.V] = taken[row.Island.V] || row.Island.Valid
+	}
+	for i := range rows {
+		if n.Islands == 0 || rows[i].Island.Valid || rows[i].State == store.Removed {
+			continue
+		}
+		island, err := n.island(taken)
+		if err != nil {
+			n.Log.Error("a home has no Locus", "home", rows[i].ID, "why", err)
+			continue
+		}
+		if err := n.Rows.Settle(rows[i].ID, island); err != nil {
+			return err
+		}
+		rows[i].Island, taken[island] = sql.Null[int64]{V: island, Valid: true}, true
+	}
+	return nil
+}
+
+// island is the lowest that no home has.
+func (n *Node) island(taken map[int64]bool) (int64, error) {
+	for island := range int64(n.Islands) {
+		if !taken[island] {
+			return island, nil
+		}
+	}
+	return 0, fmt.Errorf("there is room for the Loci of %d homes, and none is left", n.Islands)
+}
+
+// recover has the home be what a node may begin with.
+func (h *Home) recover(ctx context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.node.Machine.Clear(ctx, h.row); err != nil {
+		return err
+	}
+	if state := Restarted(h.state); state != h.state {
+		// Whatever ended it may have left its lease.
+		leased := h.leased.longer(time.Now())
+		if err := h.node.Rows.Closed(h.row.ID, store.Said{Reported: h.reported, Leased: leased.until}); err != nil {
+			return err
+		}
+		h.state, h.leased = state, leased
+	}
+	if h.node.Barred && h.state == store.Closed {
+		return h.to(RestoreBegun, h.written)
+	}
+	return nil
+}
+
+func (n *Node) add(row store.Home) *Home {
+	home := &Home{
+		node: n, row: row, state: row.State, reported: row.Reported, due: row.NextWake, leased: leaseOf(row.Leased, time.Now()),
+	}
 	n.all[row.ID] = home
 	n.given[row.UIDCyfrd], n.given[row.UIDTeller] = true, true
 	// A home that was removed keeps its users for as long as it has a row, and
@@ -150,41 +264,163 @@ func (n *Node) add(row store.Home) {
 	if row.State != store.Removed {
 		n.byHost[row.Host] = home
 	}
+	return home
 }
 
-// Create makes a new home at host, closed, and answers its id.
-func (n *Node) Create(host string) (string, error) {
-	if !isName(host) {
-		return "", fmt.Errorf("%q is not the name of a host, in lower case and with no port", host)
-	}
+// errStopping is of what is asked of a node that ends.
+var errStopping = errors.New("the node is stopping")
+
+// works has the node not end before done is called, for something an operator
+// has it do, which is over by the context it is answered: that ends with ctx,
+// and as the node stops.
+func (n *Node) works(ctx context.Context) (_ context.Context, done func(), err error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.stops() {
-		return "", errors.New("the node is stopping")
+		return nil, nil, errStopping
 	}
-	cyfrd, teller, err := n.Users.next(n.given, n.Known)
+	n.work.Add(1)
+	ctx, end := context.WithCancelCause(ctx)
+	unhook := context.AfterFunc(n.ending, func() { end(errStopping) })
+	return ctx, func() {
+		unhook()
+		end(nil)
+		n.work.Done()
+	}, nil
+}
+
+// cleanWithin is how long what was made of a home that is none after all has
+// to be taken away again.
+const cleanWithin = 10 * time.Second
+
+// errRestoring is of a machine that a restore is under way on.
+var errRestoring = errors.New("a restore is under way on this machine (" + RestoreBar + "), and no home is made before it is over")
+
+// Create makes a new home at host, closed, and answers its id. Its row is
+// there before anything else of it, as that of a home that was removed:
+// whatever becomes of this process, all there is of the home is found by that
+// and is nobody else's, its users among it. What is not made whole is taken
+// away again, now or by Remove.
+func (n *Node) Create(ctx context.Context, host string) (string, error) {
+	if !IsName(host) {
+		return "", fmt.Errorf("%q is not the name of a host, in lower case and with no port", host)
+	}
+	if n.Barred {
+		return "", errRestoring
+	}
+	ctx, done, err := n.works(ctx)
 	if err != nil {
 		return "", err
 	}
-	id := newID()
-	row := store.Home{
-		ID: id, Host: host, State: store.Closed, UIDCyfrd: cyfrd, UIDTeller: teller,
-		Folder: filepath.Join(n.Root, "homes", id),
+	defer done()
+	select {
+	case n.making <- struct{}{}:
+	case <-ctx.Done():
+		return "", context.Cause(ctx)
 	}
-	for _, home := range n.all {
-		if home.row.Host == host {
-			return "", fmt.Errorf("%s: %w", host, store.ErrTaken)
+	defer func() { <-n.making }()
+	if left := n.leftAt(host); left != "" {
+		if err := n.Remove(ctx, left); err != nil {
+			return "", fmt.Errorf("what is left of the last home at %s: %w", host, err)
 		}
 	}
-	// A home there is a row of has its folders.
-	if err := n.Machine.Make(row); err != nil {
+	home, err := n.begins(host)
+	if err != nil {
 		return "", err
 	}
-	if err := n.Rows.Add(row); err != nil {
-		return "", errors.Join(err, n.Machine.Unmake(row))
+	defer home.back()
+	err = n.Machine.Make(ctx, home.row)
+	if err == nil {
+		err = n.Rows.Move(home.row.ID, store.Closed)
 	}
-	n.add(row)
-	return id, nil
+	if err != nil {
+		within, done := context.WithTimeout(context.WithoutCancel(ctx), cleanWithin)
+		defer done()
+		if left := n.discard(within, home); left != nil {
+			err = fmt.Errorf("%w; not all that was made of it is gone, and `cyfr-hostd home remove %s` takes it away: %w", err, home.row.ID, left)
+		}
+		return "", err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	home.mu.Lock()
+	defer home.mu.Unlock()
+	home.state = store.Closed
+	n.byHost[host] = home
+	return home.row.ID, nil
+}
+
+// leftAt is the home that was at host and is not all gone, or nothing.
+func (n *Node) leftAt(host string) string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	for id, home := range n.all {
+		if home.row.Host == host && home.listed().State == store.Removed {
+			return id
+		}
+	}
+	return ""
+}
+
+// begins is a new home at host that there is nothing of but its row, and that
+// whoever makes it has aside.
+func (n *Node) begins(host string) (*Home, error) {
+	row, err := n.gives(host)
+	if err != nil {
+		return nil, err
+	}
+	if err := n.Rows.Add(row); err != nil {
+		return nil, err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.last = row.UIDCyfrd
+	home := n.add(row)
+	home.aside = make(chan struct{})
+	return home, nil
+}
+
+// gives is the row of a new home at host, whose users and whose island no
+// other has. They are its own for as long as nobody else makes one.
+func (n *Node) gives(host string) (row store.Home, err error) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	taken := map[int64]bool{}
+	for _, home := range n.all {
+		if home.row.Host == host {
+			return row, fmt.Errorf("%s: %w", host, store.ErrTaken)
+		}
+		if home.row.Island.Valid {
+			taken[home.row.Island.V] = true
+		}
+	}
+	id := newID()
+	row = store.Home{ID: id, Host: host, State: store.Removed, Folder: filepath.Join(n.Root, "homes", id)}
+	if row.UIDCyfrd, row.UIDTeller, err = n.Users.next(n.last, n.given, n.Known); err != nil {
+		return row, err
+	}
+	if n.Islands > 0 {
+		row.Island.Valid = true
+		row.Island.V, err = n.island(taken)
+	}
+	return row, err
+}
+
+// discard takes away all there is of a home that is removed, and its row
+// last. What it had may be another's then.
+func (n *Node) discard(ctx context.Context, home *Home) error {
+	if err := n.Machine.Unmake(ctx, home.row); err != nil {
+		return err
+	}
+	if err := n.Rows.Remove(home.row.ID); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.all, home.row.ID)
+	delete(n.given, home.row.UIDCyfrd)
+	delete(n.given, home.row.UIDTeller)
+	return nil
 }
 
 // Enter is a connection to the home at host. A home that is closed is woken
@@ -203,6 +439,18 @@ func (n *Node) Enter(ctx context.Context, host string) (Visit, error) {
 		return Visit{Home: home.row.ID}, err
 	}
 	return visit, nil
+}
+
+// Named is the home of this node that the name leads to, and the state it is
+// in, if it leads to one.
+func (n *Node) Named(host string) (id string, state store.State, is bool) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	home := n.byHost[host]
+	if home == nil {
+		return "", "", false
+	}
+	return home.row.ID, home.listed().State, true
 }
 
 func (n *Node) home(id string) (*Home, error) {
@@ -236,33 +484,38 @@ func (n *Node) Close(ctx context.Context, id string) error {
 }
 
 // stops is whether the node opens no home any more.
-func (n *Node) stops() bool {
-	select {
-	case <-n.stopped:
-		return true
-	default:
-		return false
-	}
-}
+func (n *Node) stops() bool { return n.ending.Err() != nil }
 
-// Stop closes every home at once, and opens none any more. No home is left
+// Stop closes every home at once, and opens none any more. What an operator
+// has it do is over with that, and nothing of either is left. No home is left
 // for what cannot be written down of it: the next node reads whatever was
 // running as closed.
 func (n *Node) Stop(ctx context.Context) error {
 	n.mu.Lock()
-	if !n.stops() {
-		close(n.stopped)
-	}
-	homes := make([]*Home, 0, len(n.all))
-	for _, home := range n.all {
-		homes = append(homes, home)
-	}
+	n.end()
+	homes := slices.Collect(maps.Values(n.all))
 	n.mu.Unlock()
+	worked := make(chan struct{})
+	go func() {
+		n.work.Wait()
+		close(worked)
+	}()
+	err := each(homes, func(home *Home) error { return home.close(ctx, true) })
+	select {
+	case <-worked:
+		return err
+	case <-ctx.Done():
+		return errors.Join(err, fmt.Errorf("what an operator has the node do is not over: %w", ctx.Err()))
+	}
+}
+
+// each does something with every home at once, and is every error of it.
+func each(homes []*Home, do func(*Home) error) error {
 	failed := make([]error, len(homes))
 	var all sync.WaitGroup
 	for i, home := range homes {
 		all.Go(func() {
-			if err := home.close(ctx, true); err != nil {
+			if err := do(home); err != nil {
 				failed[i] = fmt.Errorf("%s: %w", home.row.ID, err)
 			}
 		})
@@ -271,11 +524,22 @@ func (n *Node) Stop(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
+// shut is why the node opens no home, whoever asks.
+func (n *Node) shut() *Refused {
+	if n.Alone {
+		return &Refused{"no cyfr-hostd serves the homes now", later}
+	}
+	if n.stops() {
+		return &Refused{"the node is stopping", soon}
+	}
+	return nil
+}
+
 // place takes a place for one more home that has a process, if the node
 // opens homes and has one left. The home gives it back.
 func (n *Node) place() *Refused {
-	if n.stops() {
-		return &Refused{"the node is stopping", soon}
+	if refused := n.shut(); refused != nil {
+		return refused
 	}
 	select {
 	case n.places <- struct{}{}:

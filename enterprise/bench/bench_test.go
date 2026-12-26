@@ -2,9 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package bench measures a node of twenty homes that all wake at once, and
-// rest again. It says how long a request for a closed home takes to its first
-// byte and what an open home has of memory to itself, and holds the node to
-// leaving nothing behind:
+// close again. It says how long it is from the first byte of a request for a
+// closed home to the first byte of its answer, and what an open home has of
+// memory to itself, and holds the node to leaving nothing behind:
 //
 //	CYFR_BENCH_DIR=/srv/bench go test -v ./bench/
 //
@@ -12,8 +12,10 @@
 // homes are where the system has what is temporary, which may be memory: then
 // no wake waits for a disk, and that is said.
 //
-// The numbers are of fake homes, so of cyfr-hostd's own part, and are said
-// and not held to a ceiling.
+// The homes are fake ones, and the numbers so of cyfr-hostd's own part. With
+// CYFR_PROGRAMS, a folder of the real cyfrd and cyfr-teller, they are of
+// both: test/boot.sh measures those, as root, and they are held to the
+// ceilings below.
 package bench
 
 import (
@@ -21,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -49,100 +52,164 @@ const (
 	quiet  = 100 * time.Millisecond
 )
 
-// visit asks the home once, by a connection of its own, and is how long it
-// took.
-func visit(t *testing.T, n *hosttest.Node, home hosttest.Home) (time.Duration, fakehome.Answer) {
+// The ceilings of the real programs. A home alone is to be woken in the time
+// a person takes for none, 95 times in 100, where it takes 26 ms on the
+// machine this was written on. Half of all homes have so many MB of memory
+// at the most, where they have 2.7 and 0.4 there. A program that comes to
+// need more has its ceiling raised with it.
+const wokenWithin = 150 * time.Millisecond
+
+var mostMB = map[string]float64{"cyfrd": 8, "teller": 2}
+
+// bench is a node that is measured.
+type bench struct {
+	*testing.T
+	*hosttest.Node
+	// real is whether its homes are the real programs'. Those do not say yet
+	// that they rest, and are closed by their operator.
+	real bool
+}
+
+func starts(t *testing.T, homesOf int, quiet time.Duration) bench {
 	t.Helper()
-	began := time.Now()
-	got, text, err := n.Ask(http.MethodGet, home.Host, "/", nil)
-	took := time.Since(began)
+	b := bench{T: t}
+	b.Node = hosttest.StartIn(t, os.Getenv("CYFR_BENCH_DIR"), homesOf, func(c *homes.Config, h *homes.Host) {
+		if b.real = hosttest.Real(h); !b.real {
+			c.Quiet = quiet
+		}
+	})
+	return b
+}
+
+// visit asks the home once, by a connection of its own, and is how long that
+// took to its first byte and, of a fake one, what it is.
+func (b bench) visit(home hosttest.Home) (time.Duration, fakehome.Answer) {
+	b.T.Helper()
+	took, got, text, err := b.Times(home.Host, "/")
 	var answer fakehome.Answer
-	if err != nil || got.StatusCode != http.StatusOK {
-		t.Errorf("%s: %v, %v", home.Host, got, err)
-	} else if err := json.Unmarshal(text, &answer); err != nil || answer.Home != home.ID {
-		t.Errorf("%s was answered by %s, %v", home.Host, text, err)
+	switch {
+	case err != nil || got.StatusCode >= 500 || got.StatusCode == http.StatusMisdirectedRequest:
+		b.T.Errorf("%s: %v, %v", home.Host, got, err)
+	case b.real:
+	default:
+		if err := json.Unmarshal(text, &answer); err != nil || answer.Home != home.ID {
+			b.T.Errorf("%s was answered by %s, %v", home.Host, text, err)
+		}
 	}
 	return took, answer
 }
 
-func TestTwentyHomesWakeAtOnceAndRest(t *testing.T) {
-	dir := os.Getenv("CYFR_BENCH_DIR")
-	n := hosttest.StartIn(t, dir, count, func(c *homes.Config, _ *homes.Host) { c.Quiet = quiet })
-	on := filesystem(t, n.Root)
+// closes has every home be closed, and is how long that took.
+func (b bench) closes(all []hosttest.Home) time.Duration {
+	b.T.Helper()
+	began := time.Now()
+	if b.real {
+		var closing sync.WaitGroup
+		for _, home := range all {
+			closing.Go(func() {
+				if err := b.Close(b.T.Context(), home.ID); err != nil {
+					b.T.Error(err)
+				}
+			})
+		}
+		closing.Wait()
+	}
+	for _, home := range all {
+		b.Closed(home)
+	}
+	return time.Since(began)
+}
+
+// what is what is measured.
+func (b bench) what() string {
+	if b.real {
+		return "cyfrd, each beside its cyfr-teller"
+	}
+	return "this test's own program, each beside another"
+}
+
+func TestTwentyHomesWakeAtOnceAndClose(t *testing.T) {
+	b := starts(t, count, quiet)
+	on := filesystem(t, b.Root)
 	var (
 		mu         sync.Mutex
 		cold, warm []time.Duration
-		pids       []int
 		closing    []time.Duration
 	)
 	for round := range rounds {
 		var all sync.WaitGroup
-		for _, home := range n.Homes {
+		for _, home := range b.Homes {
 			all.Go(func() {
-				woke, answer := visit(t, n, home)
-				again, _ := visit(t, n, home)
-				if answer.Generation != int64(round+1) {
-					t.Errorf("%s was opened %d times by round %d", home.Host, answer.Generation, round+1)
-				}
+				woke, _ := b.visit(home)
+				again, _ := b.visit(home)
 				mu.Lock()
 				defer mu.Unlock()
-				cold, warm, pids = append(cold, woke), append(warm, again), append(pids, answer.PID)
+				cold, warm = append(cold, woke), append(warm, again)
 			})
 		}
 		all.Wait()
-		began := time.Now()
-		for _, home := range n.Homes {
-			n.Closed(home)
-		}
-		closing = append(closing, time.Since(began))
-		for id, row := range n.Rows() {
+		closing = append(closing, b.closes(b.Homes))
+		for id, row := range b.Rows() {
+			// Each was opened once in each round.
 			if row.State != store.Closed || row.Generation != int64(round+1) {
 				t.Errorf("%s is written down as %+v", id, row)
 			}
 		}
 	}
-	n.Halt()
-	left := slices.DeleteFunc(pids, hosttest.Gone)
-	if len(left) != 0 {
-		t.Errorf("%d processes are there still", len(left))
-	}
-	t.Logf("%d homes, %d times, all at once, on %s:", count, rounds, on)
+	b.Halt() // Which fails where a socket is left.
+	t.Logf("%d homes of %s, %d times, all at once, on %s:", count, b.what(), rounds, on)
 	t.Logf("woken    p50 %s, p95 %s, most %s", at(cold, 50), at(cold, 95), at(cold, 100))
 	t.Logf("open     p50 %s, p95 %s, most %s", at(warm, 50), at(warm, 95), at(warm, 100))
-	t.Logf("all closed after %s at the most, %s of which they rest", at(closing, 100), quiet)
-	t.Logf("left behind: %d processes, 0 sockets", len(left))
+	t.Logf("all closed after %s at the most", at(closing, 100))
 
 	// One alone, as most are woken.
-	one := hosttest.StartIn(t, dir, 1, func(c *homes.Config, _ *homes.Host) { c.Quiet = quiet })
+	one := starts(t, 1, quiet)
 	var alone []time.Duration
 	for range count {
-		woke, _ := visit(t, one, one.Homes[0])
+		woke, _ := one.visit(one.Homes[0])
 		alone = append(alone, woke)
-		one.Closed(one.Homes[0])
+		one.closes(one.Homes)
 	}
 	t.Logf("one alone, %d times: woken p50 %s, p95 %s, most %s", count, at(alone, 50), at(alone, 95), at(alone, 100))
+	if is := at(alone, 95); b.real && is > wokenWithin {
+		t.Errorf("one alone is woken in %s, and is to be in %s", is, wokenWithin)
+	}
 }
 
-// Twenty that stay open, each a process of its own.
+// Twenty that stay open, each two processes of its own.
 func TestWhatAnOpenHomeHasOfMemory(t *testing.T) {
-	n := hosttest.StartIn(t, os.Getenv("CYFR_BENCH_DIR"), count, nil)
-	var private []int
-	for _, home := range n.Homes {
-		_, answer := visit(t, n, home)
-		kb, err := privateKB(answer.PID)
-		if errors.Is(err, fs.ErrPermission) {
-			// As root without CAP_SYS_PTRACE, of a home that is another user's.
-			t.Logf("private memory is not this test's to read, and is not said: %v", err)
-			return
+	b := starts(t, count, homes.Quiet)
+	private := map[string][]int{}
+	for _, home := range b.Homes {
+		_, answer := b.visit(home)
+		pids := map[string]int{"cyfrd": answer.PID}
+		if b.Grouped {
+			for _, program := range []string{"cyfrd", "teller"} {
+				pids[program] = hosttest.Running(home.ID, program)
+			}
 		}
-		if err != nil || kb == 0 {
-			t.Fatalf("%s has %d kB to itself, %v", home.Host, kb, err)
+		for program, pid := range pids {
+			kb, err := privateKB(pid)
+			if errors.Is(err, fs.ErrPermission) {
+				// As root without CAP_SYS_PTRACE, of a home that is another user's.
+				t.Logf("private memory is not this test's to read, and is not said: %v", err)
+				return
+			}
+			if err != nil || kb == 0 {
+				t.Fatalf("the %s of %s has %d kB to itself, %v", program, home.Host, kb, err)
+			}
+			private[program] = append(private[program], kb)
 		}
-		private = append(private, kb)
 	}
-	slices.Sort(private)
-	t.Logf("%d open homes, each this test's own program: private memory p50 %.1f MB, most %.1f MB",
-		count, float64(private[count/2])/1024, float64(private[count-1])/1024)
+	for _, program := range slices.Sorted(maps.Keys(private)) {
+		all := private[program]
+		slices.Sort(all)
+		if is := float64(all[count/2]) / 1024; b.real && is > mostMB[program] {
+			t.Errorf("a %s has %.1f MB to itself, and is to have %.1f at the most", program, is, mostMB[program])
+		}
+		t.Logf("%d open homes of %s: private memory of a %s p50 %.1f MB, p95 %.1f MB, most %.1f MB", count, b.what(), program,
+			float64(all[count/2])/1024, float64(all[count*95/100-1])/1024, float64(all[count-1])/1024)
+	}
 }
 
 // privateKB is what the process has in memory that no other has too.

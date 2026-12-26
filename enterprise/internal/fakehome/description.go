@@ -31,6 +31,8 @@ type description struct {
 	ListenerFD, StatusFD   int    // 0 where it is told of none
 	Connections            int
 	PeerConnections        int
+	// Locus is where its runs are, if it has one.
+	Locus string
 	// Opens is whether a home opens that is told so, where all it names is
 	// there: this release opens none whose blobs are in a bucket.
 	Opens bool
@@ -334,7 +336,7 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	may(top, "private_hosts", hosts)
 	if value, there := may(top, "locus", anything); there {
 		m := object("locus.", value)
-		need(m, "worker", inTheClear)
+		d.Locus = need(m, "worker", inTheClear)
 		need(m, "service", text)
 		need(m, "host_api", inTheClear)
 		at := need(m, "host_bind", bind)
