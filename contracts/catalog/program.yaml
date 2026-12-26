@@ -91,15 +91,15 @@ operations:
     summary: Your programs, and the sessions they have open.
     effect: read
     planes: [external, turn]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: false
     recorded: false
-    cli: true
-    mcp: true
+    cli: false
+    mcp: false
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
       programs:
@@ -118,15 +118,15 @@ operations:
     summary: Remove a program, with the folder it kept.
     effect: destructive
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: safe
     reduces_authority: true
     recorded: true
-    cli: true
-    mcp: true
+    cli: false
+    mcp: false
     resource: { arg: program, kind: program }
     args:
       type: object
@@ -154,15 +154,15 @@ operations:
     summary: Open a program's terminal, type there, or close it.
     effect: execute
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
     requestable: false
     replay: keyed
     reduces_authority: false
     recorded: true
-    cli: true
-    mcp: true
+    cli: false
+    mcp: false
     resource: { arg: program, kind: program }
     args:
       type: object
@@ -206,7 +206,7 @@ streams:
     kind: bytes
     replay_window: { items: 0 }
     planes: [external]
-    caller: any
+    caller: person
     scope: athanor
     kernel_only: false
 
