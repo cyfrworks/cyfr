@@ -1541,7 +1541,7 @@ if rows.get("go-keeper", "").split(",") != on["pull_request"]["paths"]:
 # A named Go row reproduces a step of a pull-request workflow: the row is
 # `cd FOLDER && COMMAND`, the workflow's pull_request paths name FOLDER or
 # a folder above it as `FOLDER/**` and negate nothing, but in test.yml the
-# three that are V2's own (V2_OWN), and one of its steps
+# two that are V2's own (V2_OWN), and one of its steps
 # runs from FOLDER a script whose first line is the same test. The step
 # runs always and its failure fails the run: neither it nor its job carries
 # an if or continue-on-error, nor does a job its job needs carry an if.
@@ -1551,7 +1551,7 @@ def unconditional(jobs, name):
     return "if" not in job and all(unconditional(jobs, n) for n in ([needs] if isinstance(needs, str) else needs))
 # What V2 checks in workflows of its own, spelled exactly: none is a folder a
 # row runs from, or above one.
-V2_OWN = {"!apps/codex/internal/ops/v2/**", "!scripts/v2/**", "!.github/workflows/v2-*.yml"}
+V2_OWN = {"!scripts/v2/**", "!.github/workflows/v2-*.yml"}
 def proven(check, workflow, same):
     folder, _, command = commands.get(check, "").partition(" && ")
     folder = folder.removeprefix("cd ")
@@ -1632,7 +1632,7 @@ go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/code
 go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'"$'\n' "- 'apps/codex/**'"$'\n'"      - '!apps/codex/**'"$'\n'
 # V2's exclusions are test.yml's alone, and there any other is refused: one
 # of V1's folders, and one that is wider than V2's.
-go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'"$'\n' "- 'apps/codex/**'"$'\n'"      - '!apps/codex/internal/ops/v2/**'"$'\n'
+go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'"$'\n' "- 'apps/codex/**'"$'\n'"      - '!scripts/v2/**'"$'\n'
 for planted in '!apps/locus/keeper/**' '!apps/codex/internal/ops/**' '!scripts/**' '!scripts/v?/**'; do
   go_mutant test.yml "test.yml's pull_request paths do not cover apps/locus/keeper" "- '!scripts/v2/**'"$'\n' "- '!scripts/v2/**'"$'\n'"      - '$planted'"$'\n'
 done
