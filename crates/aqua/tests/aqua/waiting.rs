@@ -312,6 +312,112 @@ async fn a_yes_that_is_quicker_goes_on_with_a_turn_nobody_watches_too() {
     assert_eq!(turns_of(&home, thread).await, [id]);
 }
 
+/// The build `turn` ordered ends, and whoever hears of it is told.
+async fn is_built(home: &Home, id: TurnId) {
+    let built = compendium::BuildEnded {
+        build: prima::RunId::mint(1, [3; 10]),
+        entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
+        by: prima::Actor::Turn { id, person: me() },
+        built: true,
+    };
+    let source = "build-1".to_owned();
+    owes(home, compendium::BUILD_ENDED, source, json!(built)).await;
+    hears(home, "aqua.work").await;
+}
+
+/// What the brain that was asked last was told.
+fn told_last(home: &Home) -> String {
+    prima::json::write(&home.runs.started().last().unwrap().input)
+}
+
+/// A build ends and its person says more while a turn goes on, and then
+/// they stop it: they stopped what went on there, and none of it begins a
+/// turn. It is told to the turn that answers what they say next.
+#[tokio::test]
+async fn what_was_said_before_her_stop_begins_nothing_and_is_told_with_what_she_says_next() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("Both.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = home.say("k1", "Build it").await;
+    let id = turn(&home, thread).await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    is_built(&home, id).await;
+    home.say("k2", "And tidy up").await;
+    assert!(home.begun().is_none());
+
+    let stopped = home.stop(me(), thread).await.unwrap();
+    assert!(matches!(stopped, ThreadStopAnswer::Stopped { .. }));
+    assert_eq!(carried.await, Exit::Done);
+    assert!(home.begun().is_none());
+    assert_eq!(turns_of(&home, thread).await, [id]);
+
+    home.say("k3", "Go on").await;
+    home.carry().await;
+    let told = told_last(&home);
+    for part in ["t:local.clock:1.0.0 is built.", "And tidy up", "Go on"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    let read = said(&home, thread).await;
+    assert_eq!(read[read.len() - 2..], ["aqua: Both.", "Answered"]);
+    assert_eq!(turns_of(&home, thread).await.len(), 2);
+}
+
+/// The same with an older turn she had said yes to, which goes on once the
+/// thread is free and ends: what her stop held back begins nothing then
+/// either.
+#[tokio::test]
+async fn what_her_stop_held_back_stays_so_when_an_older_turn_she_said_yes_to_ends() {
+    let script = Scripted::default()
+        .then(keeps_a_note())
+        .then(Ok(RunState::Running))
+        .then(ended(&says("Watered.")))
+        .then(ended(&says("All of it.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "Water the plants").await;
+    asks_first(&home, card(5));
+    fires(&home, schedule, thread, 1).await;
+    home.carry().await;
+    let first = turn(&home, thread).await;
+    let asks = |key: &'static str, body: &'static str| {
+        let said = json!({ "body": body, "thread": thread });
+        let (home, me) = (&home, person(me()));
+        async move { home.send(&me, key, said).await.unwrap() }
+    };
+    asks("k1", "Build it").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let turns = turns_of(&home, thread).await;
+    let second = *turns.iter().find(|it| **it != first).unwrap();
+    is_built(&home, second).await;
+    asks("k2", "And tidy up").await;
+    settles(&home, card(5), true).await;
+    assert!(home.begun().is_none());
+
+    keeps(&home);
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, Exit::Done);
+    assert_eq!(home.fence(me(), first).await, Some(2));
+    home.carry().await;
+    // The older one has ended, and nothing else began.
+    let read = said(&home, thread).await;
+    assert!(read.contains(&"aqua: Watered.".to_owned()), "{read:?}");
+    assert_eq!(turns_of(&home, thread).await.len(), 2);
+    assert!(home.begun().is_none());
+
+    asks("k3", "Go on").await;
+    home.carry().await;
+    let told = told_last(&home);
+    for part in ["t:local.clock:1.0.0 is built.", "And tidy up", "Go on"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert_eq!(turns_of(&home, thread).await.len(), 3);
+}
+
 /// A turn that waits for its person with nobody to ask has not ended: it
 /// goes on as the same turn. So nobody is told that it ended before it has
 /// for good, who would take back what it asks after.
@@ -522,5 +628,52 @@ mod of_the_homes_own {
         assert_eq!(home.tools_asked(), ["file.write"; 4]);
         assert_eq!(last(&home, &me, thread).await, "Answered");
         assert!(matches!(ended().await, Delivery::Passed(_)));
+    }
+
+    /// She says yes as soon as she is asked, and stops the turn before the
+    /// call that asked has been answered: her yes waits for a call that
+    /// never says it was asked. Nothing is kept of it once no call is being
+    /// made.
+    #[tokio::test]
+    async fn nothing_is_kept_of_a_yes_whose_call_was_stopped_before_its_answer() {
+        use aqua::ops::ThreadStop;
+        let script = Scripted::default()
+            .then(writes_a_file("notes/one.md"))
+            .then(writes_a_file("notes/two.md"))
+            .then(writes_a_file("notes/three.md"));
+        let (home, _teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        writes_files(&home, &me).await;
+        let athanor = testing::athanor_kept(&home.sanctum, me.person().unwrap()).await;
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        for nth in 1..=3 {
+            let thread = say(&home, &me, &format!("Write the list {nth}")).await;
+            let (sanctum, aqua, her) = (home.sanctum.clone(), home.aqua.clone(), me.clone());
+            let cards = asked.clone();
+            home.before_the_answer(Box::new(move || {
+                Box::pin(async move {
+                    let (card, _) = card_of(&sanctum, &her).await.expect("she is asked");
+                    cards.lock().unwrap().push(card);
+                    allows(&sanctum, &aqua, &her).await;
+                    let stop = raw(&json!({ "thread": thread }), &format!("stop-{nth}"));
+                    let stop = sanctum.gate().admit::<ThreadStop>(&her, stop).await;
+                    ThreadHandlers::stop(&*aqua, stop.unwrap()).await.unwrap();
+                })
+            }));
+            assert_eq!(home.carried().unwrap().await, Exit::Done);
+            assert_eq!(last(&home, &me, thread).await, "Stopped");
+            let cards = asked.lock().unwrap().clone();
+            assert_eq!(cards.len(), nth);
+            let kept = home.sanctum.store().read(move |tx| {
+                use arca::Tx as _;
+                let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor));
+                let mut kept = Vec::new();
+                for card in cards {
+                    kept.push(aqua::testkit::settled_early(&rows, card)?);
+                }
+                Ok::<_, Refusal>(kept)
+            });
+            assert!(!kept.await.unwrap().contains(&true));
+        }
     }
 }

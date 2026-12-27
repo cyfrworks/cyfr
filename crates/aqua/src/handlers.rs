@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use aqua_core::NewMessage;
-use arca::{Lane, ScopedRead, StoreError, WriteTx};
+use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::task::BoxFuture;
 use prima::{Actor, Class, Reason, Refusal, ScopeId, Seq, ThreadRef};
 use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
@@ -83,17 +83,20 @@ fn receive(
             }
             return Ok((sent(&posted(&rows, id)?), None));
         }
-        // They sit there now, or they ask nothing beside it.
-        (Some(ThreadRef::Shared(thread)), true) => Some(call.seat(tx, thread)?),
+        (Some(ThreadRef::Shared(thread)), true) => {
+            // They sit there now, or they ask nothing beside it.
+            drop(call.seat(tx, thread)?);
+            Some(thread)
+        }
         (Some(ThreadRef::Own(_)) | None, true) => return Err(NOT_ASIDE),
         (Some(ThreadRef::Own(_)) | None, false) => None,
     };
     let rows = tx.athanor(&call.enter(tx)?);
-    let (id, first) = match &beside {
+    let (id, first) = match beside {
         None => (Messages::post(&rows, call, message)?, true),
-        Some(seat) => {
+        Some(_) => {
             let thread = ThreadRef::Own(Threads::daily(&rows)?);
-            messages::say(&rows, thread, call, Some(seat.thread()), &message)?
+            messages::say(&rows, thread, call, beside, &message)?
         }
     };
     // What a repeated call attaches is there already, or was never taken.
@@ -101,11 +104,6 @@ fn receive(
         messages::attach(&rows, id, files)?;
     }
     let said = posted(&rows, id)?;
-    // The call reaches the shared thread, which says where it went when it
-    // is made again.
-    if let (Some(seat), Some(key)) = (&beside, call.key()) {
-        messages::keep_aside(&tx.shared(seat), key, &said)?;
-    }
     let turn = match said.thread {
         ThreadRef::Own(thread) => engine.turns(tx, &rows).answer(thread)?,
         ThreadRef::Shared(_) => None,
@@ -179,20 +177,21 @@ impl MessageHandlers for Aqua {
         call: Repeat<MessageSend>,
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         Box::pin(self.engine.store().read(move |tx| {
-            // The rows the call reached, by the right and the seat it had.
-            let (rows, key) = (call.read(tx)?, call.key());
-            if let Some(said) = messages::sent(&rows, key.person(), key.key())? {
-                return Ok(sent(&said));
-            }
-            // What was said aside is kept among its person's own, and the
-            // shared thread it was said beside says where.
-            let kept = messages::aside(&rows, key.person(), key.key())?;
-            let kept = kept.ok_or(Repeat::<MessageSend>::unanswerable())?;
-            Ok(MessageSendAnswer::Sent {
-                message: kept.message,
-                seq: kept.seq.0,
-                thread: kept.thread,
-            })
+            // The rows the call reached, if its right stands and, where it
+            // reached a shared thread, its person sits there still.
+            let (rows, key, args) = (call.read(tx)?, call.key(), call.args());
+            let said = match (args.thread, args.aside.unwrap_or(false)) {
+                // What was said aside is kept among its person's own, and
+                // was said beside that very thread.
+                (Some(ThreadRef::Shared(thread)), true) => {
+                    let own = tx.read_athanor(&call.enter(tx)?);
+                    let said = messages::sent(&own, key.person(), key.key())?;
+                    said.filter(|said| said.beside == Some(thread))
+                }
+                _ => messages::sent(&rows, key.person(), key.key())?,
+            };
+            let said = said.ok_or(Repeat::<MessageSend>::unanswerable())?;
+            Ok(sent(&said))
         }))
     }
 }
@@ -296,7 +295,8 @@ impl ThreadHandlers for Aqua {
                 let Some((turn, next)) = engine.turns(tx, &rows).stop(thread)? else {
                     return Ok(ThreadStopAnswer::Idle {});
                 };
-                // What waited for the thread to be free goes on.
+                // A turn its person had said yes to, and that waited for the
+                // thread to be free, goes on.
                 engine.starts_after(tx, next.into_iter().collect());
                 Ok(ThreadStopAnswer::Stopped { turn })
             });

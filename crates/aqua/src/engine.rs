@@ -556,11 +556,17 @@ impl Engine {
             return Ok(None);
         };
         if !mind.noted {
-            // Only what the program has is its to answer still.
+            // Only what the program has is its to answer still. What nobody
+            // knows it to have of this step stays named until the step says
+            // so: an opening that comes before that is not to post it.
             let began = mind.brain.began();
-            let (of, session, held) = (open.clone(), began.session.clone(), began.held.clone());
+            let mut posts = began.held.clone();
+            if began.uncertain.contains(&open.idem) {
+                posts.push(open.idem.clone());
+            }
+            let (of, session) = (open.clone(), began.session.clone());
             let noted = self.write(turn, move |_, _, turns| {
-                turns.note_session(&of, &session, held)
+                turns.note_session(&of, &session, posts)
             });
             if noted.await?.is_none() {
                 return Ok(None);
@@ -626,7 +632,7 @@ impl Engine {
             mind.began = None;
             mind.at = Some(Thinking {
                 seq: open.seq,
-                hearing: Hearing::default(),
+                hearing: Hearing::of(turn.turn),
                 came: None,
             });
         }

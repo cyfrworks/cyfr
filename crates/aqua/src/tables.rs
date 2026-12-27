@@ -36,7 +36,6 @@ arca::domain! {
         aqua_crew_revisions: Athanor,
         aqua_notes: Athanor,
         aqua_cards: Either,
-        aqua_asides: Either,
         aqua_attachments: Either,
         aqua_outbox_cursors: Home,
         aqua_parked: Home,
@@ -67,9 +66,6 @@ arca::statements! { AquaTables;
         WHERE m.person_id = :person AND m.idem = :idem";
     LAST_MESSAGES = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread ORDER BY m.seq DESC LIMIT :limit";
-    ADD_ASIDE = insert aqua_asides (person_id, idem, message_id, thread_id, seq);
-    ASIDE = query "SELECT a.* FROM own_aqua_asides a
-        WHERE a.person_id = :person AND a.idem = :idem";
     MESSAGES_AFTER = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread AND m.seq > :after ORDER BY m.seq LIMIT :limit";
 
@@ -86,13 +82,13 @@ arca::statements! { AquaTables;
     ADD_TURN = insert aqua_turns (
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
         standing_id, beside, read_scopes, ended, brain_session, brain_posts, crew_revisions,
-        settled_call, settled_allowed, at
+        settled_call, settled_allowed, stopped_at, at
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
             brain_posts = :brain_posts, settled_call = :settled_call,
-            settled_allowed = :settled_allowed, at = :at"
+            settled_allowed = :settled_allowed, stopped_at = :stopped_at, at = :at"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
@@ -103,6 +99,9 @@ arca::statements! { AquaTables;
     SETTLED_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
         ORDER BY t.asked LIMIT 1";
+    STOPPED_TURN = query "SELECT t.* FROM own_aqua_turns t
+        WHERE t.thread_id = :thread AND t.stopped_at IS NOT NULL
+        ORDER BY t.stopped_at DESC LIMIT 1";
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes FROM own_aqua_turns t
         WHERE t.turn_id = :turn AND t.live = 1";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
@@ -147,7 +146,7 @@ arca::statements! { AquaTables;
     ADD_SETTLED = insert aqua_settled (card_id, allowed, at);
     SETTLED = query "SELECT s.* FROM own_aqua_settled s WHERE s.card_id = :card";
     DROP_SETTLED = delete aqua_settled where "card_id = :card";
-    DROP_ALL_SETTLED = delete aqua_settled where "at <= :at";
+    DROP_ALL_SETTLED = delete aqua_settled where "at >= 0";
 
     CREW = query "SELECT c.name, c.kind, c.revision, c.retired, c.shipped, c.offered,
             r.text, r.tools, r.brain, r.digest, r.size, r.content
@@ -402,6 +401,8 @@ pub(crate) struct TurnRow {
     pub(crate) crew: Pinned,
     /// The call a card it ended at was settled for, and how.
     pub(crate) settled: Option<(String, bool)>,
+    /// The place in its thread at which its person stopped it.
+    pub(crate) stopped_at: Option<Seq>,
     /// When it began, or was last taken up.
     pub(crate) since: u64,
 }
@@ -426,6 +427,7 @@ impl Record for TurnRow {
             posts: read_json(row, "brain_posts")?,
             crew: read_json(row, "crew_revisions")?,
             settled: call.zip(allowed),
+            stopped_at: unless_null(row, "stopped_at", || number(row, "stopped_at"))?.map(Seq),
             since: number(row, "at")?,
         })
     }
@@ -601,23 +603,6 @@ pub(crate) struct SettledRow(pub(crate) bool);
 impl Record for SettledRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         flag(row, "allowed").map(Self)
-    }
-}
-
-/// Where what was said aside was kept.
-pub(crate) struct AsideRow {
-    pub(crate) message: MessageId,
-    pub(crate) thread: ThreadRef,
-    pub(crate) seq: Seq,
-}
-
-impl Record for AsideRow {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self {
-            message: parsed(row, "message_id")?,
-            thread: parsed(row, "thread_id")?,
-            seq: Seq(number(row, "seq")?),
-        })
     }
 }
 

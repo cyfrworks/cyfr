@@ -184,6 +184,9 @@ pub(crate) struct Steps {
     asked: AtomicUsize,
     /// The one that asks after so many others is held up there.
     holds_up: Mutex<BTreeMap<usize, HeldUp>>,
+    /// The one that asks after so many others is told that the home cannot
+    /// do this just now.
+    refuses: Mutex<Vec<usize>>,
 }
 
 /// Where a transaction is held up: it says that it is there, and goes on
@@ -193,6 +196,12 @@ type HeldUp = (oneshot::Sender<()>, mpsc::Receiver<()>);
 impl Steps {
     pub(crate) fn asked(&self) -> usize {
         self.asked.load(Ordering::Relaxed)
+    }
+
+    /// Refuses the transaction that asks after `others`, as a store does
+    /// that is busy.
+    pub(crate) fn refuses(&self, others: usize) {
+        self.refuses.lock().unwrap().push(others);
     }
 
     /// Holds up the transaction that asks after `others`.
@@ -209,6 +218,9 @@ impl Steps {
 impl ExecutionFences for Steps {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         let others = self.asked.fetch_add(1, Ordering::Relaxed);
+        if self.refuses.lock().unwrap().contains(&others) {
+            return Err(arca::StoreError::Unavailable.into());
+        }
         let held_up = self.holds_up.lock().unwrap().remove(&others);
         if let Some((is_there, goes_on)) = held_up {
             is_there.send(()).unwrap();

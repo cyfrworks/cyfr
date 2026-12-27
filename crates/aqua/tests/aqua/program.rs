@@ -361,3 +361,132 @@ async fn a_post_its_program_has_is_never_posted_again_by_the_home_that_opens() {
     assert_eq!(started.len(), 2);
     assert_eq!(started[1]["pending"].as_array().unwrap().len(), 1);
 }
+
+/// A driver whose program takes what it is posted and is slow to answer.
+/// Started again, it holds no post: nobody knows whether it has the first.
+fn takes_and_says_nothing() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    |told| match told["t"].as_str() {
+        Some("post") => Some(vec![json!({ "t": "accepted", "id": told["id"] })]),
+        _ => None,
+    }
+}
+
+/// A home that was closed on a turn whose program took what it was asked,
+/// and the program.
+async fn closed_on_a_post() -> (Home, FakeBrain, FakeBackends, prima::ThreadId) {
+    let (home, program, service) = thinking(takes_and_says_nothing()).await;
+    let thread = home.say("k1", "Are you there?").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 1).await;
+    drop(carried);
+    (home, program, service, thread)
+}
+
+/// The home that opens names the post to the process that goes on with the
+/// session, which does not have it: nobody knows whether the program was
+/// told. That opening is cut short before it has said so. The one after it
+/// names the post again, and does not post it.
+#[tokio::test]
+async fn a_post_nobody_knows_of_is_not_posted_by_the_opening_after_one_that_was_cut_short() {
+    // How often the opening that takes the turn over asks for its step,
+    // until the program's session is ended behind it.
+    let asks = {
+        let (home, _program, _service, _) = closed_on_a_post().await;
+        aqua::testkit::recovers(&home.aqua).await;
+        let before = home.steps.asked();
+        home.carry().await;
+        home.steps.asked() - before
+    };
+    // The last of those that leaves the turn going on when the home cannot
+    // do it is the one that writes that nobody knows: the opening is cut
+    // short there.
+    let mut cut = None;
+    for back in 1..=asks {
+        let (home, program, service, thread) = closed_on_a_post().await;
+        aqua::testkit::recovers(&home.aqua).await;
+        let refused = home.steps.asked() + asks - back;
+        home.steps.refuses(refused);
+        let mut carried = home.carried().unwrap();
+        while home.steps.asked() <= refused {
+            let left = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(carried.as_mut().poll(cx).is_ready())
+            });
+            if left.await {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_micros(100)).await;
+        }
+        drop(carried);
+        if last(&home, thread).await == "Working" {
+            cut = Some((home, program, service, thread));
+            break;
+        }
+    }
+    let (home, program, _service, thread) = cut.expect("an opening is cut short");
+
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+    let started = program.heard("start");
+    assert_eq!(started.len(), 3);
+    for start in &started[1..] {
+        assert_eq!(start["pending"].as_array().unwrap().len(), 1);
+    }
+    assert_eq!(program.heard("post").len(), 1);
+}
+
+/// A driver whose program is slow to answer the first it is posted. The
+/// process that goes on with its session has that post, and answers it
+/// before anything else.
+fn answers_the_older_first() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let (first, goes_on) = (Mutex::new(Value::Null), Mutex::new(false));
+    move |told| match told["t"].as_str() {
+        Some("start") if !told["session"].is_null() => {
+            *goes_on.lock().unwrap() = true;
+            let held = [first.lock().unwrap().clone()];
+            Some(vec![json!({
+                "t": "started", "session": told["session"], "fresh": false, "held": held,
+            })])
+        }
+        Some("work") if *goes_on.lock().unwrap() => {
+            let first = first.lock().unwrap().clone();
+            Some(vec![
+                json!({ "t": "accepted", "id": told["id"] }),
+                json!({ "t": "said", "message": "m1", "text": "About the first." }),
+                json!({ "t": "idle", "answered": [first], "stop": "end_turn" }),
+            ])
+        }
+        Some("post") if first.lock().unwrap().is_null() => {
+            *first.lock().unwrap() = told["id"].clone();
+            Some(vec![json!({ "t": "accepted", "id": told["id"] })])
+        }
+        _ => None,
+    }
+}
+
+/// Its program took the first question, and its person stopped the turn
+/// with a second one waiting. The process that goes on with the session
+/// answers the first before anything else: that is no answer to what she
+/// asks next.
+#[tokio::test]
+async fn what_a_program_answers_to_a_stopped_turn_is_no_answer_to_the_next() {
+    let (home, program, _service) = thinking(answers_the_older_first()).await;
+    let thread = home.say("k1", "One.").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 1).await;
+    home.say("k2", "Two.").await;
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, prima::task::Exit::Done);
+    assert!(home.begun().is_none());
+
+    home.say("k3", "Three.").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[said.len() - 2..], ["aqua: Three.", "Answered"]);
+    assert!(!said.contains(&"aqua: About the first."), "{said:?}");
+    // It was named the post it had, and posted the third alone.
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 2);
+    assert_eq!(texts(&posts[1]["content"]), ["Three."]);
+}

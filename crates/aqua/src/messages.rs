@@ -16,8 +16,8 @@ use sanctum::{Admitted, CallKey};
 
 use crate::ops::MessageSend;
 use crate::tables::{
-    ADD_ASIDE, ADD_ATTACHMENT, ADD_MESSAGE, ASIDE, ATTACHMENTS, AsideRow, AttachmentRow, Author,
-    EVENTS, LAST_MESSAGES, MESSAGE, MessageRow, SENT, integer, json, maybe,
+    ADD_ATTACHMENT, ADD_MESSAGE, ATTACHMENTS, AttachmentRow, Author, EVENTS, LAST_MESSAGES,
+    MESSAGE, MessageRow, SENT, integer, json, maybe,
 };
 use crate::threads::{self, NO_THREAD, Threads};
 
@@ -213,41 +213,6 @@ pub(crate) fn say(
     }
     let id = add(rows, thread, &By::Caller(op, beside), message)?;
     Ok((id, true))
-}
-
-/// Where what `person` said aside under `key` was kept, if these rows, a
-/// shared thread's, say.
-pub(crate) fn aside(
-    rows: &impl ScopedRead,
-    person: PersonId,
-    key: &str,
-) -> Result<Option<AsideRow>, Refusal> {
-    let person = person.to_string();
-    let of = [("person", Value::Text(&person)), ("idem", Value::Text(key))];
-    Ok(rows.one(ASIDE, of)?)
-}
-
-/// Writes in the shared thread `rows` are of where `said`, which its person
-/// said aside under `key`, was kept among their own.
-pub(crate) fn keep_aside(
-    rows: &impl ScopedTx,
-    key: &CallKey,
-    said: &MessageRow,
-) -> Result<(), Refusal> {
-    if aside(rows, key.person(), key.key())?.is_some() {
-        return Ok(());
-    }
-    let (person, message) = (key.person().to_string(), said.id.to_string());
-    let thread = said.thread.to_string();
-    let row = [
-        ("person_id", Value::Text(&person)),
-        ("idem", Value::Text(key.key())),
-        ("message_id", Value::Text(&message)),
-        ("thread_id", Value::Text(&thread)),
-        ("seq", integer(said.seq.0)),
-    ];
-    rows.run(ADD_ASIDE, row)?;
-    Ok(())
 }
 
 /// What the home says in `thread` under `key`, once however often it is

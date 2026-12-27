@@ -77,6 +77,10 @@ ALTER TABLE aqua_turns ADD COLUMN crew_revisions TEXT NOT NULL DEFAULT '[0,0,0]'
 -- The call a card it ended at was settled for, and how, until it goes on.
 ALTER TABLE aqua_turns ADD COLUMN settled_call TEXT;
 ALTER TABLE aqua_turns ADD COLUMN settled_allowed INTEGER;
+-- The place in its thread at which its person stopped it. What was said up
+-- to there begins no turn: it is told to the turn that answers what they
+-- say next.
+ALTER TABLE aqua_turns ADD COLUMN stopped_at INTEGER;
 
 -- What a turn decided, each committed before it is done.
 CREATE TABLE aqua_steps_next (
@@ -177,8 +181,9 @@ CREATE TABLE aqua_crew_revisions (
     CHECK ((digest IS NULL) <> (text IS NULL))
 ) STRICT, WITHOUT ROWID;
 
--- A note keeps its number for good. One that was thrown away keeps nothing
--- else, so that no later note is ever taken for it.
+-- A note keeps its number for good, so that no later note is ever taken for
+-- it. One that was thrown away has no body and nothing it was written from
+-- any more. Who kept it, in which turn, under which key and when stay.
 CREATE TABLE aqua_notes (
     athanor_id TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -219,19 +224,6 @@ CREATE TABLE aqua_cards (
     PRIMARY KEY (scope_id, thread_id, card),
     UNIQUE (scope_id, thread_id, seq),
     CHECK ((acted IS NULL) = (acted_by IS NULL))
-) STRICT, WITHOUT ROWID;
-
--- Where what somebody said beside a shared thread, to their own Aqua alone,
--- was kept: the call that said it reaches the shared thread, and is answered
--- by this when it is made again. Nothing of what was said is here.
-CREATE TABLE aqua_asides (
-    scope_id TEXT NOT NULL,
-    person_id TEXT NOT NULL,
-    idem TEXT NOT NULL,
-    message_id TEXT NOT NULL,
-    thread_id TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    PRIMARY KEY (scope_id, person_id, idem)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE aqua_attachments (

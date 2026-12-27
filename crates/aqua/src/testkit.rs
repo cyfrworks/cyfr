@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Delivery, Lane, ReadTx, ScopedRead, Store, StoreError, WriteTx};
 use prima::task::BoxFuture;
-use prima::{MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadId, ThreadRef, TurnId};
+use prima::{
+    CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
+};
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 
@@ -48,6 +50,15 @@ pub fn sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet
     let mut said = crate::messages::latest(rows, thread, 1_000)?;
     said.reverse();
     Ok(said.into_iter().map(|it| it.source_scopes).collect())
+}
+
+/// Whether how `card` was settled is kept for a call that has not said yet
+/// that it waits there.
+pub fn settled_early(rows: &impl ScopedRead, card: CardId) -> Result<bool, Refusal> {
+    let id = card.to_string();
+    let kept: Option<crate::tables::SettledRow> =
+        rows.one(crate::tables::SETTLED, [("card", arca::Value::Text(&id))])?;
+    Ok(kept.is_some())
 }
 
 /// What each card of `thread` was written from, in the order they were

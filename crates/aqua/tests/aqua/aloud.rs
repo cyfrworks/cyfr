@@ -488,3 +488,47 @@ async fn nothing_said_beside_reads_as_another_s_line() {
     let bob = seated.bob.person().unwrap();
     assert!(told.contains(&format!(r#"\"by\":\"{bob}\""#)), "{told}");
 }
+
+/// What her turn writes of a page's state beside the thread is the thread's
+/// too. Whoever is told what stands there has read the thread, and nothing
+/// her turn drew on.
+#[tokio::test]
+async fn what_stands_in_a_shared_page_s_state_is_read_as_the_threads() {
+    let writes = |n: u64| {
+        let state =
+            json!({ "key": "board", "value": { "n": n }, "at_revision": 0, "beside": true });
+        calls("write_frame_state", &state.to_string())
+    };
+    let script = Scripted::default()
+        .then(ended(&writes(1)))
+        .then(ended(&says("Done.")))
+        .then(ended(&writes(2)))
+        .then(ended(&says("Seen.")));
+    let seated = seated(script).await;
+    seated.asks("Put it there").await;
+    seated.answers("allow_once").await;
+    seated.home.carry().await;
+    assert!(seated.told().contains("written"), "{}", seated.told());
+
+    // He writes the key as it was before she did, and is told what stands.
+    let aside = json!({ "body": "Change it", "thread": seated.thread, "aside": true });
+    let sent = seated.home.send(&seated.bob, "b1", aside).await.unwrap();
+    let MessageSendAnswer::Sent {
+        thread: ThreadRef::Own(his),
+        ..
+    } = sent
+    else {
+        panic!("it is said to his own Aqua")
+    };
+    seated.home.carry().await;
+    if seated.card_of(&seated.bob).await.is_some() {
+        seated.answers_as(&seated.bob, "allow_once").await;
+        seated.home.carry().await;
+    }
+    assert!(seated.told().contains("conflict"), "{}", seated.told());
+    let bob = seated.bob.person().unwrap();
+    let own = testing::athanor_kept(&seated.home.sanctum, bob).await;
+    let drawn = seated.drew_on(&seated.bob, his).await;
+    let read = [ScopeId::Athanor(own), ScopeId::Shared(seated.thread)];
+    assert_eq!(drawn, ScopeSet::from_iter(read));
+}
