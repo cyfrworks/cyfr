@@ -31,6 +31,7 @@ mod door;
 mod entropy;
 mod events;
 mod flow;
+mod follow;
 mod frame_requests;
 mod frames;
 mod gate;
@@ -78,10 +79,11 @@ pub use custody::{
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
 pub use events::{
-    ATHANOR_PURGING, SEAT_CHANGED, SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged,
-    StandingChange, StandingChanged,
+    ATHANOR_FOLLOW, ATHANOR_PURGING, SEAT_CHANGED, SHARED_THREAD_PURGING, STANDING_CHANGED,
+    SeatChanged, StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
+pub use follow::{Following, Unfollowed, has_no_room};
 use frame_requests::FrameCalls;
 pub use frame_requests::Requested;
 pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
@@ -114,6 +116,7 @@ pub use vault::{Vault, VaultEntry};
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTables>()
     .emitting(&[
         ATHANOR_MADE,
+        ATHANOR_FOLLOW,
         CARD_SETTLED,
         ATHANOR_PURGING,
         SHARED_THREAD_PURGING,
@@ -415,6 +418,12 @@ impl Sanctum {
     /// what became of it is not known.
     pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
         Box::pin(async { Ok(()) })
+    }
+
+    /// Owes every live athanor the record that has it follow the release this
+    /// home opens with, once in an opening and before anyone is let in.
+    pub async fn owes_follow(&self) -> Result<Following, Unfollowed> {
+        follow::owes(&self.core).await
     }
 
     /// Starts Sanctum's own consumer of the records it is owed, and takes up

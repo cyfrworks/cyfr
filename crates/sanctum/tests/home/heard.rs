@@ -4,14 +4,19 @@
 //! What Sanctum's commits say to others: the records its consumers are owed,
 //! where one of them may work, and that the chats have changed.
 
+use std::time::Duration;
+
 use arca::testkit::delivered;
 use arca::{
     Consumer, ConsumerSpec, Delivered, Domain, Migration, OutboxRecord, Reaction, RecordKind,
     SearchIndex, Statement, Statements, Table, TableScope, WriteTx,
 };
-use prima::{AthanorId, Revision, ScopeId, SharedThreadId};
+use prima::{AthanorId, Revision, ScopeId, Seq, SharedThreadId};
 use sanctum::testing::{archive, deny, stop};
-use sanctum::{ATHANOR_MADE, AthanorMade, CARD_SETTLED, CHANNELS, CardSettled, Entered};
+use sanctum::{
+    ATHANOR_FOLLOW, ATHANOR_MADE, AthanorMade, CARD_SETTLED, CHANNELS, CardSettled, Entered,
+    Unfollowed,
+};
 
 use super::*;
 
@@ -292,4 +297,155 @@ async fn a_call_says_which_standing_started_what_makes_it() {
         assert!(matches!(call.actor(), Actor::Turn { id, .. } if id == turn));
         assert_eq!(call.standing(), standing);
     }
+}
+
+/// Someone no other test's home is said to have.
+fn numbered(number: u64) -> PersonId {
+    PersonId::mint(1, testing::numbered(number))
+}
+
+/// One opening after another of the home in one folder.
+fn opens(folder: &Folder, clock: &Clock) -> (Sanctum, arca::LeaseKeeper) {
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let opening = opening_in(&folder.0, None, &parts.domains(), clock);
+    let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
+    let base = Foundation::new(opening.store, opening.cap);
+    (base.open(parts.ports()), opening.lease)
+}
+
+/// The place, the scope, the source and the opening of each record that has
+/// an athanor follow a release.
+fn follows(folder: &Folder) -> Vec<[String; 4]> {
+    let sql = format!(
+        "SELECT seq, scope_id, source_id, source_revision FROM outbox WHERE kind = '{}' \
+         ORDER BY seq",
+        ATHANOR_FOLLOW.name()
+    );
+    let rows = arca::testkit::read_by_hand(&folder.0, &sql).into_iter();
+    rows.map(|row| [0, 1, 2, 3].map(|at| row[at].1.clone()))
+        .collect()
+}
+
+/// However many the home has, and however often it was opened. One that is
+/// archived is owed nothing until it is live again.
+#[tokio::test]
+async fn every_live_athanor_is_owed_a_record_of_its_own_at_each_opening() {
+    const MANY: u64 = 230;
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (sanctum, lease) = opens(&folder, &clock);
+    for number in 0..MANY {
+        testing::resident(&sanctum, numbered(number)).await;
+    }
+    archive(&sanctum, numbered(7)).await;
+    let live = |but: Option<u64>| {
+        let live = (0..MANY).filter(move |number| Some(*number) != but);
+        let live = live.map(|number| testing::athanor_of(numbered(number)).to_string());
+        live.collect::<BTreeSet<_>>()
+    };
+    let mut earlier = 0;
+    let mut owed = async |sanctum: &Sanctum, but| {
+        let opening = sanctum.store().generation().get().to_string();
+        sanctum.owes_follow().await.unwrap();
+        let records = follows(&folder).split_off(earlier);
+        earlier += records.len();
+        let mut found = BTreeSet::new();
+        for [_, scope, source, revision] in &records {
+            assert_eq!((scope, revision), (source, &opening));
+            found.insert(source.clone());
+        }
+        assert_eq!((found.len(), found), (records.len(), live(but)));
+    };
+    owed(&sanctum, Some(7)).await;
+    drop(sanctum);
+    lease.release().await.unwrap();
+    let (sanctum, lease) = opens(&folder, &clock);
+    owed(&sanctum, Some(7)).await;
+    drop(sanctum);
+    lease.release().await.unwrap();
+    let opens_it = "UPDATE sanctum_athanors SET state = 'live', archived_at = NULL";
+    arca::testkit::by_hand(&folder.0, opens_it);
+    let (sanctum, _lease) = opens(&folder, &clock);
+    owed(&sanctum, None).await;
+}
+
+/// What each record of a consumer comes to for the opening that waits for it.
+#[tokio::test(start_paused = true)]
+async fn an_opening_waits_for_its_own_records_and_ends_with_one_that_is_given_up_on() {
+    use arca::StoreError;
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (sanctum, _lease) = opens(&folder, &clock);
+    // Nobody is here yet, and nobody is waited for.
+    let owed = sanctum.owes_follow().await.unwrap();
+    let passed = Ok(Delivery::Passed(Seq(1)));
+    assert_eq!(owed.goes_on("one", passed).await, Ok(false));
+
+    for number in [1, 2] {
+        testing::resident(&sanctum, numbered(number)).await;
+    }
+    let owed = sanctum.owes_follow().await.unwrap();
+    let records = follows(&folder);
+    let [first, last] = [0, 1].map(|at| Seq(records[at][0].parse().unwrap()));
+    let earlier = Seq(first.0 - 1);
+    let began = tokio::time::Instant::now();
+    for (delivered, goes_on) in [
+        (Ok(Delivery::Passed(earlier)), true),
+        (Ok(Delivery::Passed(first)), true),
+        (Ok(Delivery::More(last)), true),
+        (Ok(Delivery::Passed(last)), false),
+        // It is of something else, or of an opening before this.
+        (Ok(Delivery::Parked(earlier)), true),
+        (Ok(Delivery::Idle), false),
+        // Whoever frees room has to be let in.
+        (Err(StoreError::Depleted), false),
+    ] {
+        assert_eq!(
+            owed.goes_on("one", delivered.clone()).await,
+            Ok(goes_on),
+            "{delivered:?}"
+        );
+    }
+    assert_eq!(began.elapsed(), Duration::ZERO);
+    // One that failed is tried again a while later, and later each time.
+    let mut waited = Duration::ZERO;
+    for times in [1, 5] {
+        let began = tokio::time::Instant::now();
+        let failed = Ok(Delivery::Failed(first, times));
+        assert_eq!(owed.goes_on("one", failed).await, Ok(true));
+        assert!(began.elapsed() > waited);
+        waited = began.elapsed();
+    }
+    for (seq, [_, scope, ..]) in [first, last].into_iter().zip(&records) {
+        let gave_up = owed.goes_on("one", Ok(Delivery::Parked(seq))).await;
+        let athanor = AthanorId::parse(scope).unwrap();
+        let consumer = "one";
+        assert_eq!(gave_up, Err(Unfollowed::GaveUp { consumer, athanor }));
+    }
+    let lost = owed.goes_on("one", Err(StoreError::NotOwner)).await;
+    let not_owned = Refusal::from(StoreError::NotOwner);
+    assert_eq!(lost, Err(Unfollowed::Failed(not_owned)));
+}
+
+#[tokio::test]
+async fn a_home_whose_disk_is_full_owes_nobody_a_release() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (sanctum, lease) = opens(&folder, &clock);
+    testing::resident(&sanctum, numbered(1)).await;
+    drop(sanctum);
+    lease.release().await.unwrap();
+    clock.leave_free(0);
+    let (sanctum, lease) = opens(&folder, &clock);
+    let owed = sanctum.owes_follow().await.unwrap();
+    let full = Err(arca::StoreError::Depleted);
+    assert_eq!(owed.goes_on("one", full).await, Ok(false));
+    assert!(follows(&folder).is_empty());
+    drop(sanctum);
+    lease.release().await.unwrap();
+    // Once there is room again, the next opening does.
+    clock.leave_free(1 << 40);
+    let (sanctum, _lease) = opens(&folder, &clock);
+    sanctum.owes_follow().await.unwrap();
+    assert_eq!(follows(&folder).len(), 1);
 }
