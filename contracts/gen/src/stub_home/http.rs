@@ -19,7 +19,7 @@ use crate::written::is_id;
 
 /// The most a request's head and its body span.
 const MAX_HEAD_BYTES: u64 = 64 * 1024;
-const MAX_BODY_BYTES: usize = 1024 * 1024;
+pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// How long a connection may say nothing.
 const IDLE: Duration = Duration::from_secs(60);
 /// How many times over a kernel is asked whether it is there may pass with no

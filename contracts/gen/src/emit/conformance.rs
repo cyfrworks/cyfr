@@ -5,8 +5,13 @@
 //! call that is well formed, one that breaks each rule its schema states,
 //! those its family wrote by hand, and each answer at its least and its most.
 //!
+//! What breaks a shape that several places name is told where it is met first,
+//! and of each of the others that it holds that shape and no text.
+//!
 //! A long text is written `{"$repeat": [text, times]}`, and a list of one
 //! item many times `{"$repeat": [[item], times]}`.
+
+use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
@@ -101,6 +106,9 @@ impl Edge {
     }
 }
 
+/// The shapes of one call that were told of, by their names.
+type Told<'f> = BTreeSet<&'f str>;
+
 fn cases(family: &Family, args: &Object, by_hand: &[Case]) -> Vec<Value> {
     let whole = [
         Edge::new("well formed", object(family, args, Size::Least), true),
@@ -115,7 +123,7 @@ fn cases(family: &Family, args: &Object, by_hand: &[Case]) -> Vec<Value> {
         .map(|case| Edge::new(&*case.why, case.args.clone(), case.accepted));
     whole
         .into_iter()
-        .chain(of_object(family, args))
+        .chain(of_object(family, args, &mut Told::new()))
         .chain(by_hand)
         .map(|edge| {
             let expect = if edge.accepted { "accepted" } else { "refused" };
@@ -125,7 +133,7 @@ fn cases(family: &Family, args: &Object, by_hand: &[Case]) -> Vec<Value> {
 }
 
 /// What breaks one rule of an object, and what of each member does.
-fn of_object(family: &Family, object: &Object) -> Vec<Edge> {
+fn of_object<'f>(family: &'f Family, object: &'f Object, told: &mut Told<'f>) -> Vec<Edge> {
     let least = self::object(family, object, Size::Least);
     let places = object.fields.iter();
     let places: Vec<Value> = places
@@ -154,7 +162,7 @@ fn of_object(family: &Family, object: &Object) -> Vec<Edge> {
             false,
         ));
         edges.extend(
-            edges_of(family, &field.kind)
+            edges_of(family, &field.kind, told)
                 .into_iter()
                 .map(|edge| edge.within(name, |value| with(&least, name, value))),
         );
@@ -177,9 +185,15 @@ fn without(args: &Value, name: &str) -> Value {
 }
 
 /// Values at and past the bounds of `kind`, and of whatever it holds.
-fn edges_of(family: &Family, kind: &Type) -> Vec<Edge> {
+fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<Edge> {
     let refused = |why: &str, value: Value| Edge::new(why, value, false);
-    match family.resolved(kind) {
+    let is = family.resolved(kind);
+    if let (Type::Ref(name), Type::Object(_) | Type::OneOf(_)) = (kind, is)
+        && !told.insert(name)
+    {
+        return vec![refused("a text", json!("x"))];
+    }
+    match is {
         Type::Text {
             min,
             max,
@@ -213,12 +227,17 @@ fn edges_of(family: &Family, kind: &Type) -> Vec<Edge> {
             refused("none of its words", json!("x_other")),
             refused("an object of its word", json!({ &values[0]: null })),
         ],
-        Type::Integer { min, max, .. } => vec![
-            refused("one below its least", json!(min - 1)),
-            refused("one past its most", json!(max + 1)),
-            refused("a fraction", json!(*min as f64 + 0.5)),
-            refused("a text", json!(min.to_string())),
-        ],
+        Type::Integer { min, max, .. } => {
+            // Of so large a number as some may be, no half is written.
+            let half = *min as f64 + 0.5;
+            let half = if half.fract() == 0.0 { 0.5 } else { half };
+            vec![
+                refused("one below its least", json!(min - 1)),
+                refused("one past its most", json!(max + 1)),
+                refused("a fraction", json!(half)),
+                refused("a text", json!(min.to_string())),
+            ]
+        }
         Type::Boolean => vec![refused("a text", json!("true"))],
         Type::List { items, min, max } => {
             let item = sample(family, items, Size::Least);
@@ -232,7 +251,7 @@ fn edges_of(family: &Family, kind: &Type) -> Vec<Edge> {
             ];
             // One item of the least there may be is wrong.
             let others = to_usize(min.saturating_sub(1));
-            edges.extend(edges_of(family, items).into_iter().map(|edge| {
+            edges.extend(edges_of(family, items, told).into_iter().map(|edge| {
                 edge.within("with an item", |value| {
                     let mut listed = vec![item.clone(); others];
                     listed.push(value);
@@ -242,7 +261,7 @@ fn edges_of(family: &Family, kind: &Type) -> Vec<Edge> {
             edges
         }
         Type::Object(object) => {
-            let mut edges = of_object(family, object);
+            let mut edges = of_object(family, object, told);
             edges.push(refused("a text", json!("x")));
             edges
         }
@@ -260,7 +279,7 @@ fn edges_of(family: &Family, kind: &Type) -> Vec<Edge> {
             for (name, kind) in cases {
                 edges.push(refused("a case by its name alone", json!(name)));
                 edges.extend(
-                    edges_of(family, kind)
+                    edges_of(family, kind, told)
                         .into_iter()
                         .map(|edge| edge.within(name, |value| json!({ name: value }))),
                 );

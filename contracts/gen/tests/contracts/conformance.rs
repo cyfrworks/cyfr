@@ -17,7 +17,7 @@ use contracts_gen::stub_home::session::{FRAME_BYTES, fits};
 use contracts_gen::stub_home::sync::{Call, FromHome, FromKernel, Place, Sub, Unsub};
 use contracts_gen::stub_home::websocket::Incoming;
 use contracts_gen::stub_home::{
-    CLASSES, Caller, Heard, Made, Rejection, STAGES, StubHome, spelled,
+    CLASSES, Caller, Heard, MAX_BODY_BYTES, Made, Rejection, STAGES, StubHome, spelled,
 };
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -230,6 +230,10 @@ fn every_example_is_the_same_call_on_every_surface() {
                         if on == "/sync" && args.len() + 256 > FRAME_BYTES {
                             continue;
                         }
+                        // And what is more than HTTP takes is no call at all.
+                        if on == "HTTP" && args.len() > MAX_BODY_BYTES {
+                            continue;
+                        }
                         let (heard, waited, came) =
                             through(home, surface.as_mut(), &op.name, &args);
                         *calls.entry(on).or_default() += 1;
@@ -431,6 +435,13 @@ fn every_answer_is_the_same_on_every_surface() {
                     for surface in &mut surfaces {
                         let (.., came) = through(home, surface.as_mut(), &op.name, &args);
                         let on = surface.name();
+                        // One that no frame holds is told to be so, and is
+                        // whole wherever there is none.
+                        if on == "/sync" && !fits(&whole) {
+                            let why = came.unwrap_err();
+                            assert_eq!(why.reason, "answer_too_large", "{} {answer}", op.name);
+                            continue;
+                        }
                         assert_eq!(came, Ok(whole.clone()), "{} {answer}, {on}", op.name);
                     }
                 }
