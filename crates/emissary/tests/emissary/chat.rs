@@ -13,7 +13,7 @@ use emissary::Emissary;
 use opus::testkit::Scripted;
 use prima::chat::{
     BridgeCx, BridgeError, BridgeRequest, ChatBridge, Credential, Delivered, Inbound, InboundSink,
-    Outbound, Platform, Press, Pushed, RawPush, Said, Signed, Transport,
+    Need, Outbound, Platform, Press, Pushed, RawPush, Said, Signed, Transport,
 };
 use prima::dest::Method;
 use prima::task::BoxFuture;
@@ -95,6 +95,10 @@ impl ChatBridge for Platforms {
             Platform::WhatsApp => Transport::Webhook(SIGNED),
             Platform::Telegram | Platform::Slack | Platform::Discord => Transport::Poll,
         }
+    }
+
+    fn needs(&self) -> Vec<Need> {
+        Vec::new()
     }
 
     fn run<'a>(

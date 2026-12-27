@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use prima::chat::{Button, ChatVerdict, Inbound, Press, Said};
 use prima::testkit::chat::{Transcript, names};
 use prima::{CardId, StandingId};
+use serde_json::json;
 
 use super::*;
 
@@ -14,7 +15,7 @@ const TRANSCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/transcripts");
 const ROBIN: (&str, &str) = ("D0MADEUP03", "U0MADEUP02");
 
 fn bridge() -> Slack {
-    Slack::new(API.to_owned()).unwrap()
+    Slack::new(Base::parse(API.to_owned()).unwrap())
 }
 
 fn transcript(name: &str) -> Transcript {
@@ -415,5 +416,27 @@ fn it_is_a_bridge_the_gateway_can_hold() {
     assert_eq!(bridge.transport(), Transport::Socket);
     let push = RawPush { body: vec![] };
     assert_eq!(bridge.parse_push(&push), Err(BridgeError::Malformed));
-    assert!(Slack::new("http://slack.com/".to_owned()).is_err());
+}
+
+#[test]
+fn it_needs_each_token_where_it_sends_that() {
+    let needs = bridge().needs();
+    let needs = needs.iter().map(|Need { with, to }| {
+        let to = serde_json::to_value(to).unwrap();
+        (
+            *with,
+            to["hosts"][0].clone(),
+            to["methods"].clone(),
+            to["paths"].clone(),
+        )
+    });
+    let to = |with, path: &str| {
+        let [host, methods, paths] = [json!("slack.com"), json!(["POST"]), json!([path])];
+        (with, host, methods, paths)
+    };
+    let expected = [
+        to(Credential::Bot, "/api/chat.postMessage"),
+        to(Credential::Opener, "/api/apps.connections.open"),
+    ];
+    assert!(needs.eq(expected));
 }

@@ -16,11 +16,13 @@ use arca::{
     AthanorRead, Delivery, DomainSpec, Lane, Quota, ReadTx, ScopedRead, StandingRev, WallTime,
     WriteTx,
 };
+use prima::chat::Platform;
 use prima::confirm::Preview;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
+use prima::net::FRAMING_HEADERS;
 use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
@@ -49,7 +51,7 @@ use crate::gate::{
 };
 use crate::live::Live;
 use crate::ports::{
-    DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
@@ -1197,6 +1199,9 @@ pub struct Parts {
     pub tools: Arc<dyn ToolProxy>,
     pub directory: Arc<dyn DirectoryTransport>,
     pub custody: Custody,
+    /// Every platform has a bridge, which needs nothing of a token until a
+    /// test says what.
+    pub chats: Chats,
     pub tasks: Arc<dyn Tasks>,
 }
 
@@ -1212,6 +1217,7 @@ impl Default for Parts {
             tools: Arc::new(Nothing),
             directory: Arc::new(Nothing),
             custody: FakeCustody::default().custody(),
+            chats: Platform::ALL.map(|platform| (platform, Vec::new())).into(),
             tasks: Arc::new(Inline::default()),
         }
     }
@@ -1242,6 +1248,7 @@ impl Parts {
             handlers: self.handlers,
             directory: self.directory,
             custody: self.custody,
+            chats: self.chats,
             tasks: self.tasks,
         }
     }
@@ -1851,6 +1858,11 @@ impl Wire {
     }
 
     fn answer(&mut self, answer: Answer) -> Result<Answer, WireRefusal> {
+        if let Answer::Head { headers, .. } = &answer {
+            let framing = |name: &String| FRAMING_HEADERS.contains(&&*name.to_ascii_lowercase());
+            let framing = headers.iter().find(|(name, _)| framing(name));
+            assert!(framing.is_none(), "the teller hands on no {framing:?}");
+        }
         match self.cross(End::Teller, answer.into())? {
             Frame::Control(control) => match *control {
                 prima::teller::Control::Answer(answer) => Ok(answer),

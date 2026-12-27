@@ -64,7 +64,8 @@ impl HostPattern {
         }
     }
 
-    fn is_within(&self, other: &Self) -> bool {
+    /// Whether every name this covers, `other` covers too.
+    pub fn is_within(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Exact(name), _) => other.covers(name),
             (Self::Below(base), Self::Below(wider)) => base == wider || other.covers(base),
@@ -103,6 +104,21 @@ pub enum Method {
     Patch,
     Delete,
     Options,
+}
+
+impl Method {
+    /// As a request and a destination spell it.
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Head => "HEAD",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+            Self::Options => "OPTIONS",
+        }
+    }
 }
 
 /// A path prefix that matches whole segments: `/v1` covers `/v1` and
@@ -395,5 +411,13 @@ mod tests {
         let destination: Destination = serde_json::from_str(json).unwrap();
         assert_eq!(serde_json::to_string(&destination).unwrap(), json);
         assert!(serde_json::from_str::<Destination>(&json.replace("443", "443,\"x\":1")).is_err());
+    }
+
+    #[test]
+    fn a_method_s_word_is_the_one_it_is_written_as() {
+        use Method::{Delete, Get, Head, Options, Patch, Post, Put};
+        for method in [Get, Head, Post, Put, Patch, Delete, Options] {
+            assert_eq!(serde_json::to_value(method).unwrap(), method.word());
+        }
     }
 }

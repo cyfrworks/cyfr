@@ -80,6 +80,10 @@ pub mod toolserver {
                 ("server", "Server"),
                 ("tool", "Tool"),
             ],
+            summary: "Use a tool of a server you connected.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"arguments\":{\"description\":\"With\",\"type\":\"object\"},\"declared\":{\"description\":\"Declared\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"server\":{\"description\":\"Server\",\"maxLength\":40,\"minLength\":1,\"type\":\"string\"},\"tool\":{\"description\":\"Tool\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"arguments\",\"server\",\"tool\"],\"type\":\"object\"}",
+            ),
             title: "Use this tool",
             sentence: None,
         };
@@ -156,6 +160,8 @@ pub mod toolserver {
                 kind: "toolserver",
             }),
             labels: &[("at", "At"), ("server", "Called"), ("tools", "Tools")],
+            summary: "Connect a server whose tools your Aqua and your reagents may use.",
+            args_schema: None,
             title: "Connect this server",
             sentence: Some(
                 "What it offers can be used for you, and what is sent to it leaves this CYFR.",
@@ -220,6 +226,8 @@ pub mod toolserver {
                 kind: "toolserver",
             }),
             labels: &[("server", "Server")],
+            summary: "Disconnect a tool server.",
+            args_schema: None,
             title: "Disconnect this server",
             sentence: None,
         };
@@ -325,6 +333,10 @@ pub mod toolserver {
             recorded: false,
             resource: None,
             labels: &[("after", "After"), ("server", "Server"), ("tool", "Tool")],
+            summary: "The tool servers you connected, what one of them offers, or one of its tools.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"server\":{\"description\":\"Server\",\"maxLength\":40,\"minLength\":1,\"type\":\"string\"},\"tool\":{\"description\":\"Tool\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+            ),
             title: "Tool servers",
             sentence: None,
         };
@@ -412,6 +424,8 @@ pub mod toolserver {
                 ("server", "Called"),
                 ("tools", "Tools"),
             ],
+            summary: "Change how a tool server of yours is reached, or what it may offer.",
+            args_schema: None,
             title: "Change this server",
             sentence: Some(
                 "What it offers can be used for you, and what is sent to it leaves this CYFR.",

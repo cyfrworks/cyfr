@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The five kinds of fragment, one of each for every family that has it.
+//! The five kinds of fragment, one of each for every family that has it, and
+//! the schema that one of them holds of what a turn calls.
 
 mod conformance;
 mod roster;
 mod rust;
+pub mod schema;
 mod typescript;
 
 use crate::model::Family;

@@ -13,7 +13,7 @@ mod wire;
 
 use prima::chat::{
     Base, BridgeCx, BridgeError, BridgeRequest, ChatBridge, Credential, Delivered, InboundSink,
-    InvalidBase, Outbound, Platform, Pushed, RawPush, Signed, Transport, pieces,
+    Need, Outbound, Platform, Pushed, RawPush, Signed, Transport, pieces,
 };
 use prima::dest::Method;
 use prima::json;
@@ -39,8 +39,8 @@ pub struct WhatsApp {
 impl WhatsApp {
     /// The Graph API at `base`: `https://graph.facebook.com/`, or a server
     /// of one's own that speaks it.
-    pub fn new(base: String) -> Result<Self, InvalidBase> {
-        Base::parse(base).map(|base| Self { base })
+    pub const fn new(base: Base) -> Self {
+        Self { base }
     }
 }
 
@@ -51,6 +51,16 @@ impl ChatBridge for WhatsApp {
 
     fn transport(&self) -> Transport {
         Transport::Webhook(SIGNED)
+    }
+
+    /// Every number has a path of its own, and one stands here for them all.
+    fn needs(&self) -> Vec<Need> {
+        // Which number it sends from comes with a chat, and is not known
+        // before there is one.
+        vec![Need {
+            with: Credential::Bot,
+            to: self.base.takes(Method::Post, Some(VERSION)),
+        }]
     }
 
     /// There is nothing to ask for: Meta posts it.

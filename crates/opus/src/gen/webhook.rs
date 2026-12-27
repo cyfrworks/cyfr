@@ -64,6 +64,8 @@ pub mod webhook {
                 ("starts", "Starts"),
                 ("title", "Called"),
             ],
+            summary: "Let another service start something by sending to an address of its own.",
+            args_schema: None,
             title: "Make a webhook",
             sentence: Some(
                 "Whoever can sign with this credential can start this under your name, until you end it.",
@@ -130,6 +132,10 @@ pub mod webhook {
                 kind: "webhook",
             }),
             labels: &[("webhook", "Webhook")],
+            summary: "End a webhook for good.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"webhook\":{\"description\":\"Webhook\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"webhook\"],\"type\":\"object\"}",
+            ),
             title: "End this webhook",
             sentence: Some(
                 "Its address takes nothing more, and what it started that still runs is stopped.",
@@ -205,6 +211,10 @@ pub mod webhook {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            summary: "What other services start for you by sending to an address.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+            ),
             title: "Webhooks",
             sentence: None,
         };

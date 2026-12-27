@@ -321,6 +321,12 @@ pub struct OpDecl {
     /// What each argument a person is shown is called to them, by its name.
     /// One that is not here is shown to nobody.
     pub labels: &'static [(&'static str, &'static str)],
+    /// What it does, in the words of its catalog file: what a turn's brain is
+    /// told of it.
+    pub summary: &'static str,
+    /// What it takes, as a JSON Schema that names no other: what a turn's
+    /// brain is told of its arguments. None for what no turn calls.
+    pub args_schema: Option<&'static str>,
     /// What a person is told the operation is, on a card and beside one,
     /// and what it means for them.
     pub title: &'static str,
@@ -714,6 +720,8 @@ mod tests {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "",
+            args_schema: None,
             title: "Act",
             sentence: None,
         }

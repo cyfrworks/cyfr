@@ -83,8 +83,15 @@ fn written(description: &Description, told: &Value) -> Value {
             whole[name] = path.to_str().into();
         }
     }
-    if let Some(address) = &description.telegram_api {
-        whole["telegram_api"] = address.as_str().into();
+    for (name, address) in [
+        ("telegram_api", &description.telegram_api),
+        ("discord_api", &description.discord_api),
+        ("discord_gateway", &description.discord_gateway),
+        ("whatsapp_api", &description.whatsapp_api),
+    ] {
+        if let Some(address) = address {
+            whole[name] = address.as_str().into();
+        }
     }
     if let Some(number) = description.status_fd {
         whole["status_fd"] = number.into();
@@ -194,6 +201,8 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         "blobs",
         "directory",
         "directory_roots",
+        "discord_api",
+        "discord_gateway",
         "folder",
         "home_id",
         "limits",
@@ -207,6 +216,7 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         "teller",
         "trusted_proxies",
         "version",
+        "whatsapp_api",
     ];
     assert!(told_of.into_iter().eq(members));
 

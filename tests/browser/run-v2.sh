@@ -16,6 +16,9 @@
 # Playwright image ships is given each cookie a home set and no other
 # (home-facts.mjs): it opens that home's application, a browser without it is
 # offered sign-in, no script reads it, and the other home does not know it.
+# Last, whoever was invited does what the proofs have the account's pages do
+# (account-facts.mjs): a change signed for in its own tab, an account service
+# that answers nobody, and their account closed for good.
 #
 # What a frame may do in these homes is not measured here: Prism's own
 # isolation tests and the frame proofs do.
@@ -32,15 +35,18 @@ source "$(cd "$(dirname "$0")" && pwd)/../release-boot/release.sh"
 source "$ROOT/tests/browser/harness.sh"
 OUT="${BROWSER_OUT:-$WORK/out}"
 
+PROOF_PID=""
 cleanup() {
   local code=$? cell
+  [ -z "$PROOF_PID" ] || kill "$PROOF_PID" 2>/dev/null || true
+  stop_proof_container
   if [ "$code" -ne 0 ]; then
     for cell in ${SERVER_CELLS[@]+"${SERVER_CELLS[@]}"}; do
       echo "----- the last lines of $cell/boot.log -----" >&2
       tail -n 30 "$cell/boot.log" | redact_log "$cell" >&2 || echo "(the log could not be redacted, so it is not printed)" >&2
     done
   fi
-  rm -f "$OUT/cookies.json"
+  rm -f "$OUT"/{cookies,sign-in}.json "$OUT"/ask-* "$OUT"/answer-*
   ( server_stop ) || [ "$code" -ne 0 ] || code=1
   if [ "${RELEASE_BOOT_KEEP:-}" = 1 ]; then echo "kept $WORK"; else rm -rf "${WORK:?}"; fi
   exit "$code"
@@ -82,6 +88,14 @@ echo "a setup link, an invitation and an account alone: three sessions, each the
 step "each cookie in $PLAYWRIGHT_IMAGE"
 (umask 077 && printf '{"cyfr.test":["%s","%s"],"other.test":["%s"]}' "${cookies[owner]}" "${cookies[guest]}" "${cookies[elsewhere]}" >"$OUT/cookies.json")
 playwright_run browser home-facts.mjs /out/cookies.json
+
+step "the account's pages, as the proofs drive them"
+(umask 077 && server_fixture "$CELL" account guest sign_in >"$OUT/sign-in.json")
+playwright_run browser account-facts.mjs cyfr.test /out/sign-in.json /out &
+PROOF_PID=$!
+answer_ask() { browser_account_service "$1" || fail "nobody here does what the pages asked for"; }
+proof_await answer_ask
+[ "$PROOF_STATUS" = 0 ] || fail "the account's pages are not driven as the proofs drive them"
 
 server_stop
 for cell in "$CELL" "$OTHER"; do

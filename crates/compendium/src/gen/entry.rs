@@ -67,6 +67,10 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("changes", "Changed defaults"), ("entry", "Entry")],
+            summary: "Choose the version of a reagent or a tincture that runs.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"changes\":{\"description\":\"Changed defaults\",\"type\":\"object\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+            ),
             title: "Use this version",
             sentence: None,
         };
@@ -140,6 +144,10 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "From"), ("into", "Yours")],
+            summary: "Make a reagent or a tincture of your own from one you have.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"From\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"into\":{\"description\":\"Yours\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\",\"into\"],\"type\":\"object\"}",
+            ),
             title: "Make your own",
             sentence: None,
         };
@@ -326,6 +334,10 @@ pub mod entry {
                 ("functions", "Functions"),
                 ("log", "Build"),
             ],
+            summary: "One reagent or tincture, its versions, its source and its last build.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+            ),
             title: "Entry",
             sentence: None,
         };
@@ -435,6 +447,10 @@ pub mod entry {
                 ("public", "Public"),
                 ("registry", "Registry"),
             ],
+            summary: "Make a version you built public in a registry.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"public\":{\"description\":\"Public\",\"type\":\"boolean\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"},\"signature\":{\"maxLength\":65536,\"minLength\":2,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+            ),
             title: "Publish this",
             sentence: Some(
                 "Anyone can get it from the registry, and what they got cannot be taken back.",
@@ -514,6 +530,10 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry"), ("registry", "Registry")],
+            summary: "Get a version of a reagent or a tincture from a registry.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+            ),
             title: "Get this",
             sentence: Some("It is stored and does not run until you choose it."),
         };
@@ -577,6 +597,10 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            summary: "Remove a reagent or a tincture and every version of it.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+            ),
             title: "Remove this",
             sentence: Some(
                 "Its versions, its source and what it kept are gone for good.",
@@ -659,6 +683,10 @@ pub mod entry {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "The reagents and tinctures you have.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"kind\":{\"enum\":[\"reagent\",\"tincture\"],\"type\":\"string\"},\"text\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+            ),
             title: "Entries",
             sentence: None,
         };

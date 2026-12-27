@@ -97,6 +97,8 @@ pub mod frame {
                 kind: "entry",
             }),
             labels: &[("entry", "Tincture"), ("subject", "On"), ("thread", "Thread")],
+            summary: "Open a tincture.",
+            args_schema: None,
             title: "Open",
             sentence: None,
         };
@@ -173,6 +175,8 @@ pub mod frame {
                 kind: "entry",
             }),
             labels: &[("at", "As seen"), ("canvas", "Canvas"), ("thread", "Thread")],
+            summary: "Draw a shared thread with one of your canvases.",
+            args_schema: None,
             title: "Use this canvas",
             sentence: Some(
                 "Everyone in this thread sees it drawn with your canvas from then on.",
@@ -242,6 +246,8 @@ pub mod frame {
                 kind: "frame",
             }),
             labels: &[],
+            summary: "Keep how you like a canvas.",
+            args_schema: None,
             title: "Keep this",
             sentence: None,
         };
@@ -341,6 +347,8 @@ pub mod frame {
                 kind: "frame",
             }),
             labels: &[],
+            summary: "Keep something an open page works with.",
+            args_schema: None,
             title: "Keep this",
             sentence: None,
         };

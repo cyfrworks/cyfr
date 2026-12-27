@@ -84,7 +84,7 @@ pub use events::{
     SeatChanged, StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
-pub use follow::{Following, Unfollowed, disk_has_no_room, has_no_room};
+pub use follow::{Bringing, Followed, Following, Unfollowed};
 use frame_requests::FrameCalls;
 pub use frame_requests::Requested;
 pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
@@ -99,7 +99,7 @@ pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, NewSession, People, SessionToken, SignInAnswer,
 };
 pub use ports::{
-    DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
@@ -144,6 +144,7 @@ struct Core {
     tools: Arc<dyn ToolProxy>,
     directory: Arc<dyn DirectoryTransport>,
     custody: Custody,
+    chats: ports::Chats,
     /// The accounts whose tokens are being changed now.
     renewals: grants::Renewals,
     at_work: gate::AtWork,
@@ -260,6 +261,7 @@ impl Sanctum {
             tools: ports.tools,
             directory: ports.directory,
             custody: ports.custody,
+            chats: ports.chats,
             renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
             nobodys: AtomicU64::new(0),

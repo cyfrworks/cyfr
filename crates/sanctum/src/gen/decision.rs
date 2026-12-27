@@ -106,6 +106,8 @@ pub mod decision {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "What was asked of this CYFR as you, and what came of it.",
+            args_schema: None,
             title: "Decisions",
             sentence: None,
         };

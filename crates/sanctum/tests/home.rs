@@ -161,6 +161,8 @@ const fn declared(
         recorded: true,
         resource,
         labels: &[],
+        summary: "",
+        args_schema: None,
         title: "Act",
         sentence: None,
     }
@@ -416,6 +418,20 @@ fn home_of(folder: Option<Folder>) -> Home {
 /// The same, reading its accounts from `directory` and with the tables of
 /// `domains` beside Sanctum's own.
 fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec]) -> Home {
+    home_of_parts(folder, directory, |parts| parts.with_domains(domains))
+}
+
+/// The same with bridges that send a chat's tokens where `chats` says.
+fn home_that_carries(chats: sanctum::Chats) -> Home {
+    let directory = Directory::holding(&[&alice(), &bob()]);
+    home_of_parts(None, directory, |parts| Parts { chats, ..parts })
+}
+
+fn home_of_parts(
+    folder: Option<Folder>,
+    directory: Directory,
+    more: impl FnOnce(Parts) -> Parts,
+) -> Home {
     let (clock, open) = (arca::testkit::clock(), Open::default());
     let served = Served::default();
     let directory = Arc::new(directory);
@@ -444,8 +460,8 @@ fn home_with(folder: Option<Folder>, directory: Directory, domains: &[DomainSpec
         fences: Arc::new(open.clone()),
         tools: Arc::new(served.clone()),
         ..Parts::default()
-    }
-    .with_domains(domains);
+    };
+    let parts = more(parts);
     let (sanctum, file) = match folder {
         None => (LiveGate.sanctum(parts), None),
         Some(folder) => {

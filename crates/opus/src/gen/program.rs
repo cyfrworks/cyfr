@@ -92,6 +92,8 @@ pub mod program {
                 ("program", "Called"),
                 ("way", "Used as"),
             ],
+            summary: "Add a program that runs for you, apart from this CYFR.",
+            args_schema: None,
             title: "Add this program",
             sentence: Some(
                 "It runs whatever it was written to do, with what you give it here.",
@@ -156,6 +158,8 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
+            summary: "Remove a program, with the folder it kept.",
+            args_schema: None,
             title: "Remove this program",
             sentence: Some(
                 "Its sessions end, and what it kept in its folder is gone, its sign-in too.",
@@ -213,6 +217,10 @@ pub mod program {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "Your programs, and the sessions they have open.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}",
+            ),
             title: "Your programs",
             sentence: None,
         };
@@ -278,6 +286,8 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("act", "Do"), ("program", "Program")],
+            summary: "Open a program's terminal, type there, or close it.",
+            args_schema: None,
             title: "Program",
             sentence: None,
         };
@@ -382,6 +392,8 @@ pub mod program {
                 ("program", "Called"),
                 ("seen", "Changed from"),
             ],
+            summary: "Change what a program of yours runs and what it is given.",
+            args_schema: None,
             title: "Change this program",
             sentence: Some(
                 "It runs whatever it was written to do, with what you give it here.",

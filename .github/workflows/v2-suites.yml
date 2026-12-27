@@ -6,7 +6,8 @@ name: V2 suites
 # The checks that take longer than a pull request waits for, each defined
 # here once. v2-kernel-fortress.yml calls it with those a change needs, and
 # v2-full.yml with every one, on both architectures. A job runs when its word
-# is in `suites`:
+# is one of `suites`, whole: a word that is part of another starts nothing of
+# that one's.
 #
 #   workspace   every crate, and a release's own build of them
 #   enterprise  the hosting daemon, with the race detector and then as root
@@ -46,7 +47,7 @@ env:
 jobs:
   workspace:
     name: The whole workspace
-    if: contains(inputs.suites, 'workspace')
+    if: contains(format(' {0} ', inputs.suites), ' workspace ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     # The linker main's cache was built with (v2-fast-product.yml): with
@@ -68,7 +69,8 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
       # What main last built of this lockfile with this release of Rust.
-      - name: Set out Cargo's cache
+      - &cargo-cache
+        name: Set out Cargo's cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -116,7 +118,7 @@ jobs:
 
   enterprise:
     name: The hosting daemon
-    if: contains(inputs.suites, 'enterprise')
+    if: contains(format(' {0} ', inputs.suites), ' enterprise ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     defaults:
@@ -144,7 +146,7 @@ jobs:
 
   keeper:
     name: Carried, the keeper
-    if: contains(inputs.suites, 'keeper')
+    if: contains(format(' {0} ', inputs.suites), ' keeper ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     defaults:
@@ -172,7 +174,7 @@ jobs:
 
   runner:
     name: Carried, the runner
-    if: contains(inputs.suites, 'runner')
+    if: contains(format(' {0} ', inputs.suites), ' runner ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -194,7 +196,7 @@ jobs:
 
   codex:
     name: Carried, the command line
-    if: contains(inputs.suites, 'codex')
+    if: contains(format(' {0} ', inputs.suites), ' codex ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     defaults:
@@ -217,7 +219,7 @@ jobs:
 
   hostd:
     name: The hosting daemon's stand-in
-    if: contains(inputs.suites, 'hostd')
+    if: contains(format(' {0} ', inputs.suites), ' hostd ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     steps:
@@ -234,7 +236,7 @@ jobs:
 
   harness:
     name: What the release proofs stand on
-    if: contains(inputs.suites, 'harness')
+    if: contains(format(' {0} ', inputs.suites), ' harness ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     steps:
@@ -251,7 +253,7 @@ jobs:
 
   stack:
     name: A home's image, and its two users
-    if: contains(inputs.suites, 'stack')
+    if: contains(format(' {0} ', inputs.suites), ' stack ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -263,12 +265,32 @@ jobs:
           image: cyfrd
           write: 'false'
 
+      - name: Test that it holds what a release does, and nothing else
+        run: python3 -I tests/release-boot/test_seams.py --image cyfrd:ci
+
       - name: Test it as it is deployed, and in three browsers
         run: scripts/v2/stack-smoke.sh --image cyfrd:ci --browsers
 
+      # What the release proofs write a home with before it is opened, which is
+      # in no image.
+      - *rust
+      - *cargo-cache
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Test the image's programs as the release proofs start them
+        run: tests/release-boot/boot-v2.sh
+        env:
+          RELEASE_BOOT_IMAGE: cyfrd:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+
   custody:
     name: A secret's custody, with two users
-    if: contains(inputs.suites, 'stack')
+    if: contains(format(' {0} ', inputs.suites), ' stack ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     steps:
@@ -280,7 +302,7 @@ jobs:
 
   rings:
     name: Prism's rings, in three browsers
-    if: contains(inputs.suites, 'prism-rings')
+    if: contains(format(' {0} ', inputs.suites), ' prism-rings ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     steps:
@@ -291,7 +313,7 @@ jobs:
 
   locus:
     name: Carried, the Locus image
-    if: contains(inputs.suites, 'locus')
+    if: contains(format(' {0} ', inputs.suites), ' locus ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     steps:
@@ -326,7 +348,7 @@ jobs:
 
   slice:
     name: The slice, whole
-    if: contains(inputs.suites, 'slice')
+    if: contains(format(' {0} ', inputs.suites), ' slice ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
@@ -350,3 +372,7 @@ jobs:
 
       - name: Test the slice
         run: node scripts/v2/slice-proof/proof.mjs
+
+      # Of the programs and the Locus the slice built.
+      - name: Test a home of the release proofs with a Locus beside it
+        run: tests/release-boot/locus-v2.sh

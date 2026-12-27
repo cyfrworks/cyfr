@@ -264,12 +264,62 @@ async fn a_home_answers_every_name_of_the_catalog() {
     assert_eq!(BTreeSet::from_iter(opened), streams);
 }
 
+/// One for each chat platform there is, which sends a chat's tokens where the
+/// platform is, or where the description says it is.
+#[test]
+fn a_home_has_a_bridge_to_every_chat_platform_and_each_where_it_is_told_to_be() {
+    let hosts = |more: &[(&str, &str)]| {
+        let mut whole = least();
+        for (member, value) in more {
+            whole[*member] = (*value).into();
+        }
+        let mut description = described(&whole).ok().unwrap();
+        let prepared = Prepared::of(&mut description).ok().unwrap();
+        let bridges = prepared.bridges.iter();
+        let bridges = bridges.map(|it| {
+            let needs = it.needs().into_iter().flat_map(|need| need.to.hosts);
+            let hosts: Vec<_> = needs.map(|host| host.to_string()).collect();
+            (it.platform(), hosts.join(" "))
+        });
+        bridges.collect::<Vec<_>>()
+    };
+    let expected = |telegram: &str, discord: &str, whatsapp: &str| {
+        let hosts = [telegram, "slack.com slack.com", discord, whatsapp];
+        let platforms = prima::chat::Platform::ALL.into_iter();
+        platforms.zip(hosts.map(str::to_owned)).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        hosts(&[]),
+        expected(
+            "api.telegram.org",
+            "discord.com gateway.discord.gg *.discord.gg",
+            "graph.facebook.com"
+        )
+    );
+    assert_eq!(
+        hosts(&[
+            ("telegram_api", "https://bots.example/"),
+            ("discord_api", "https://discord.example/"),
+            ("discord_gateway", "https://gateway.example/"),
+            ("whatsapp_api", "https://graph.example/"),
+        ]),
+        expected(
+            "bots.example",
+            "discord.example gateway.example *.discord.gg",
+            "graph.example"
+        )
+    );
+}
+
 #[tokio::test]
 async fn what_a_description_names_and_is_not_there_opens_nothing() {
     for (member, value) in [
         ("prism", "/nowhere/prism"),
         ("seed", "/nowhere/seed"),
         ("telegram_api", "http://api.telegram.org/"),
+        ("discord_api", "https://discord.com"),
+        ("discord_gateway", "wss://gateway.discord.gg/"),
+        ("whatsapp_api", "https://graph.facebook.com/v27.0/"),
         ("blobs", r#"{"path": "/nowhere/blobs"}"#),
         (
             "blobs",
@@ -335,4 +385,29 @@ impl Home {
     pub(crate) fn begins(&self, work: BoxFuture<'static, ()>) {
         self.scopes.domains.effect("call", work);
     }
+}
+
+/// Whoever started the home reads that a part of its release waits, however
+/// many have it, and what for. Of one that everybody has, nothing is said.
+#[test]
+fn a_release_that_waits_for_room_is_told_of() {
+    let followed = |brought, full, unstored| Followed {
+        brought,
+        full,
+        unstored,
+    };
+    // A disk that was full before anybody was owed it.
+    let told = is_short(("entries", followed(0, 0, 3))).unwrap();
+    assert_eq!(
+        told,
+        "this release's entries are in 0 of 3 athanors; 0 have no room left, and the disk has \
+         none for 3: the next start tries again"
+    );
+    let told = is_short(("Aqua", followed(4, 1, 0))).unwrap();
+    assert!(
+        told.starts_with("this release's Aqua are in 4 of 5 athanors; 1 have"),
+        "{told}"
+    );
+    assert_eq!(is_short(("Aqua", followed(4, 0, 0))), None);
+    assert_eq!(is_short(("Aqua", Followed::default())), None);
 }

@@ -57,6 +57,10 @@ pub mod layout {
             recorded: true,
             resource: None,
             labels: &[],
+            summary: "Arrange your screen.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"document\":{\"type\":\"object\"}},\"required\":[\"at\",\"document\"],\"type\":\"object\"}",
+            ),
             title: "Arrange your screen",
             sentence: None,
         };

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use prima::chat::{BridgeResponse, Button, ChatVerdict, Inbound, Press, Said, Sender};
+use prima::dest::{Destination, Scheme, Target};
 use prima::testkit::chat::{Played, Transcript, done, names};
 use prima::{CardId, StandingId};
 use serde_json::{Value as Json, json};
@@ -18,7 +19,8 @@ const ROBIN: &str = "1300000000000000003";
 const RESUMES_AT: &str = "wss://gateway-made-up-1.discord.gg";
 
 fn bridge() -> Discord {
-    Discord::new(API.to_owned(), GATEWAY.to_owned()).unwrap()
+    let base = |at: &str| Base::parse(at.to_owned()).unwrap();
+    Discord::new(base(API), base(GATEWAY))
 }
 
 fn transcript(name: &str) -> Transcript {
@@ -447,8 +449,6 @@ fn it_is_a_bridge_the_gateway_can_hold() {
     assert_eq!(held.transport(), Transport::Socket);
     let push = RawPush { body: vec![] };
     assert_eq!(held.parse_push(&push), Err(BridgeError::Malformed));
-    let plain = "http://gateway.discord.gg/".to_owned();
-    assert!(Discord::new(API.to_owned(), plain).is_err());
 }
 
 /// The token a press is answered with lets whoever has it speak for the bot
@@ -526,4 +526,68 @@ fn an_answer_that_is_slow_holds_up_no_beat() {
     );
     assert_eq!(played.took().len(), 1);
     played.is_over();
+}
+
+/// Its API, its Gateway, and whichever name below it a session is come back to
+/// at.
+#[test]
+fn it_needs_a_token_that_may_go_wherever_a_session_is_come_back_to() {
+    let needs = bridge().needs();
+    assert!(needs.iter().all(|need| need.with == Credential::Bot));
+    let [says, opens] = [0, 1].map(|nth| serde_json::to_value(&needs[nth].to).unwrap());
+    assert_eq!(
+        (&says["hosts"], &says["methods"], &says["paths"]),
+        (
+            &json!(["discord.com"]),
+            &json!(["POST"]),
+            &json!(["/api/v10"])
+        )
+    );
+    // It says something in a channel, and answers a press where that is
+    // answered: neither is known as a chat is paired.
+    let mut bound = says.clone();
+    let mut bound = |path: &str| -> Destination {
+        bound["paths"] = json!([path]);
+        serde_json::from_value(bound.clone()).unwrap()
+    };
+    let channel = format!("/api/v10/channels/{CHAT}/messages");
+    for path in [&*channel, "/api/v10/interactions/1/token/callback"] {
+        let sent = Target {
+            scheme: Scheme::Https,
+            host: "discord.com",
+            port: 443,
+            method: Method::Post,
+            path,
+        };
+        assert!(needs[0].to.covers(&sent), "{path}");
+    }
+    assert!(needs[0].to.is_within(&bound("/api/v10")));
+    for path in [
+        "/api/v10/channels/0/messages",
+        "/api/v10/channels",
+        "/api/v9",
+    ] {
+        assert!(!needs[0].to.is_within(&bound(path)), "{path}");
+    }
+    assert_eq!(
+        (&opens["hosts"], &opens["methods"], &opens["paths"]),
+        (
+            &json!(["gateway.discord.gg", "*.discord.gg"]),
+            &json!(["GET"]),
+            &json!(["/"])
+        )
+    );
+    for host in [
+        "gateway.discord.gg",
+        RESUMES_AT.strip_prefix("wss://").unwrap(),
+    ] {
+        let target = Target {
+            scheme: Scheme::Https,
+            host,
+            port: 443,
+            method: Method::Get,
+            path: "/",
+        };
+        assert!(needs[1].to.covers(&target), "{host}");
+    }
 }

@@ -91,13 +91,10 @@ pub(super) fn address(url: &str, near: &Base) -> Option<(String, u16, Uri)> {
 }
 
 /// Whether a platform's answer opens the socket that was asked for with
-/// `key`, and agrees to nothing beside.
+/// `key`, and agrees to nothing beside. That it is a socket at all is held by
+/// whoever asked the platform: the teller does not hand on what says so.
 fn opens(status: u16, headers: &HeaderMap, key: &str) -> bool {
-    let is = |name: &HeaderName, wanted: &str| {
-        only(headers, name).is_ok_and(|it| it.is_some_and(|it| it.eq_ignore_ascii_case(wanted)))
-    };
     status == StatusCode::SWITCHING_PROTOCOLS.as_u16()
-        && is(&UPGRADE, "websocket")
         && only(headers, &SEC_WEBSOCKET_ACCEPT) == Ok(Some(&accept_of(key)))
         && !headers.contains_key(SEC_WEBSOCKET_EXTENSIONS)
         && !headers.contains_key(SEC_WEBSOCKET_PROTOCOL)
@@ -214,7 +211,10 @@ impl Open {
                 }
             }
         };
-        if !opens(response.status().as_u16(), response.headers(), &key) {
+        let headers = response.headers();
+        let is_socket = only(headers, &UPGRADE)
+            .is_ok_and(|it| it.is_some_and(|it| it.eq_ignore_ascii_case("websocket")));
+        if !is_socket || !opens(response.status().as_u16(), headers, &key) {
             return Err(BridgeError::Unavailable);
         }
         if is_driven {
