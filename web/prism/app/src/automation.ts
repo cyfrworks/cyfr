@@ -241,9 +241,13 @@ function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement
       void act({ write: { session, base64: toBase64(new TextEncoder().encode(`${typed.value}\r`)) } });
       typed.value = "";
     });
+    let begun = "";
     const write = (text: string) => {
       // The last of it is what is looked at: a program may write for days.
-      shown.textContent = `${shown.textContent}${plain(text)}`.slice(-200_000);
+      const whole = begun + text;
+      // What moves the cursor, or ends a line, may come in two pieces: its beginning waits for the rest.
+      begun = /(?:\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]{0,4096})?|\r)$/.exec(whole)?.[0] ?? "";
+      shown.textContent = `${shown.textContent}${plain(whole.slice(0, whole.length - begun.length))}`.slice(-200_000);
       shown.scrollTop = shown.scrollHeight;
     };
     const stop = kernel.follow("program.output", { program, session }, {
