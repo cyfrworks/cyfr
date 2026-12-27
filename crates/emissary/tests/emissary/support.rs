@@ -15,8 +15,8 @@ use std::net::IpAddr;
 
 use arca::{Head, Lane, ScopedTx};
 use compendium::ops::{
-    BuildToolchains, EntrySearch, FrameHandlers, FrameOpen, FrameState, LayoutChanges, LayoutPut,
-    RegistrySet, SourceWrite,
+    BuildToolchains, EntrySearch, FrameHandlers, FrameOpen, FramePrefs, FramePut, FrameState,
+    LayoutChanges, LayoutPut, RegistrySet, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
@@ -419,6 +419,8 @@ impl Handlers for Roster {
                 "channel.update" => answers!(ChannelUpdate, of.sanctum, ChannelHandlers::update),
                 "channel.revoke" => answers!(ChannelRevoke, of.sanctum, ChannelHandlers::revoke),
                 "frame.open" => answers!(FrameOpen, of.compendium, FrameHandlers::open),
+                "frame.prefs" => answers!(FramePrefs, of.compendium, FrameHandlers::prefs),
+                "frame.put" => answers!(FramePut, of.compendium, FrameHandlers::put),
                 "invitation.create" => {
                     answers!(InvitationCreate, of.sanctum, InvitationHandlers::create)
                 }
@@ -951,10 +953,19 @@ impl House {
 
     /// Who `cookie` is of.
     pub async fn person(&self, cookie: &str) -> PersonId {
+        self.signed_in(cookie).await.person()
+    }
+
+    /// The session `cookie` is of.
+    pub async fn session(&self, cookie: &str) -> sanctum::Session {
+        self.signed_in(cookie).await.session().unwrap().clone()
+    }
+
+    async fn signed_in(&self, cookie: &str) -> sanctum::PersonCaller {
         let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
         let people = self.sanctum.people();
         let caller = people.session(&token, ORIGIN, Ingress::Loopback).await;
-        caller.unwrap().person()
+        caller.unwrap()
     }
 
     /// A run of whoever `cookie` is of asks to reach `host`, which raises the

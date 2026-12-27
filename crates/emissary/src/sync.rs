@@ -7,9 +7,10 @@
 //! cursors, and what passes between a home and an open tincture's frame.
 
 use arca::WallTime;
-use prima::json::Value;
+use prima::confirm::Reference;
+use prima::json::{Value, object};
 
-use prima::{Activation, CardId, FrameId, GateRejection, OpName, Seq, SessionId};
+use prima::{Activation, CardId, FrameId, GateRejection, OpName, PersonId, Seq, SessionId};
 use sanctum::{Outcome, RawCall, Session};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -338,11 +339,73 @@ pub struct Tell {
     pub value: Box<RawValue>,
 }
 
+/// A stream a frame reads from here on, under the number it asks with. Null
+/// is of nothing in particular.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reads {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
+    pub id: u64,
+    pub stream: String,
+    pub subject: Option<String>,
+}
+
+/// A stream a frame reads no more.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Leaves {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
+    pub id: u64,
+}
+
+/// One key of what a frame's page keeps, at the revision the page read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Put {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
+    pub id: u64,
+    pub key: String,
+    /// Null removes the key.
+    pub value: Box<RawValue>,
+    pub base: u64,
+    /// Whether the page means its person's Aqua to hear of it. No Aqua hears
+    /// of a page's state yet: it is kept as any other is.
+    #[serde(rename = "send")]
+    _send: bool,
+}
+
+/// How its person likes a canvas, at the revision the page holds.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Likes {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
+    pub id: u64,
+    pub document: Box<RawValue>,
+    pub base: u64,
+}
+
+/// Something a page may ask by the SDK, and nobody does for it here: what
+/// the manifest declares under a name, what a canvas does with its thread's
+/// cards, and a link one of those holds.
+#[derive(Deserialize)]
+pub struct Unserved {
+    pub id: u64,
+}
+
 /// What a frame's message asks.
 pub enum FromFrame {
     Invoke(Invoke),
     Request(Request),
     Tell(Tell),
+    Reads(Reads),
+    Leaves(Leaves),
+    Put(Put),
+    Likes(Likes),
+    Unserved(Unserved),
     /// Its kernel closed it.
     Close,
 }
@@ -353,6 +416,13 @@ impl FromFrame {
             "invoke" => serde_json::from_str(msg.get()).ok().map(Self::Invoke),
             "request" => serde_json::from_str(msg.get()).ok().map(Self::Request),
             "tell" => serde_json::from_str(msg.get()).ok().map(Self::Tell),
+            "sub" => serde_json::from_str(msg.get()).ok().map(Self::Reads),
+            "unsub" => serde_json::from_str(msg.get()).ok().map(Self::Leaves),
+            "put" => serde_json::from_str(msg.get()).ok().map(Self::Put),
+            "prefs" => serde_json::from_str(msg.get()).ok().map(Self::Likes),
+            "action" | "card" | "open_link" => {
+                serde_json::from_str(msg.get()).ok().map(Self::Unserved)
+            }
             "close" => Some(Self::Close),
             _ => None,
         }
@@ -363,7 +433,11 @@ impl FromFrame {
         match self {
             Self::Invoke(asked) => Some(asked.id),
             Self::Request(asked) => Some(asked.id),
-            Self::Tell(_) | Self::Close => None,
+            Self::Reads(asked) => Some(asked.id),
+            Self::Put(asked) => Some(asked.id),
+            Self::Likes(asked) => Some(asked.id),
+            Self::Unserved(asked) => Some(asked.id),
+            Self::Leaves(_) | Self::Tell(_) | Self::Close => None,
         }
     }
 }
@@ -408,8 +482,9 @@ pub fn revoke(reason: &str) -> String {
 
 pub const PING: &str = r#"{"t":"ping"}"#;
 
-/// What a frame hears: of the run its message `id` started, of what became
-/// of what that message asked for, and what another frame told.
+/// What a frame hears: of the run or the stream its message `id` began, of
+/// what became of what that message asked for, and what another frame told.
+/// Its kernel alone hears that it is closed.
 #[derive(Serialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 enum ToFrame<'a> {
@@ -426,7 +501,11 @@ enum ToFrame<'a> {
     },
     Told {
         value: &'a RawValue,
+        from: PersonId,
+        at: &'a str,
+        revision: u64,
     },
+    Closed,
 }
 
 fn to_frame(frame_id: FrameId, msg: &ToFrame<'_>) -> String {
@@ -480,9 +559,73 @@ pub fn frame_decided(frame: FrameId, id: u64, approved: bool) -> String {
     )
 }
 
-/// What another frame told the ones open beside it.
-pub fn frame_told(frame: FrameId, value: &RawValue) -> String {
-    to_frame(frame, &ToFrame::Told { value })
+/// The person of a frame is asked for what its message `id` wants done.
+/// `request` names the card, and is nothing by which it is answered.
+pub fn frame_requested(frame: FrameId, id: u64, request: Reference) -> String {
+    let event = object([("requested", (*request.to_string()).into())]);
+    frame_event(frame, id, &event)
+}
+
+/// What becomes of a stream a frame reads, each as one event of the message
+/// that asked for it.
+pub enum Streamed<'a> {
+    /// It is read from here on, and what there is of it follows.
+    Subscribed,
+    Item {
+        stream: &'a str,
+        data: Value,
+    },
+    /// That was all there is of it by now.
+    Snapshot {
+        at: &'a str,
+        revision: u64,
+    },
+    /// What was heard of it is not how it stands: all there is follows.
+    Resync,
+}
+
+pub fn frame_streamed(frame: FrameId, id: u64, streamed: Streamed<'_>) -> String {
+    let event = match streamed {
+        Streamed::Subscribed => object([("type", "subscribed".into())]),
+        Streamed::Item { stream, data } => object([
+            ("type", "event".into()),
+            ("stream", stream.into()),
+            ("subject", Value::Null),
+            ("id", Value::Null),
+            ("data", data),
+        ]),
+        Streamed::Snapshot { at, revision } => object([
+            ("type", "snapshot".into()),
+            ("at", at.into()),
+            ("revision", revision.into()),
+        ]),
+        Streamed::Resync => object([("type", "resync".into())]),
+    };
+    frame_event(frame, id, &event)
+}
+
+/// What another frame told the ones open beside it: whose frame it was, and
+/// when. `revision` rises with each that is told in this opening.
+pub fn frame_told(
+    frame: FrameId,
+    value: &RawValue,
+    from: PersonId,
+    at: &str,
+    revision: u64,
+) -> String {
+    let told = ToFrame::Told {
+        value,
+        from,
+        at,
+        revision,
+    };
+    to_frame(frame, &told)
+}
+
+/// The frame has ended, by whatever its right stood on: its kernel takes it
+/// away.
+pub fn frame_closed(frame: FrameId) -> String {
+    to_frame(frame, &ToFrame::Closed)
 }
 
 impl Ready {
@@ -914,10 +1057,22 @@ mod tests {
         };
         let frame = FrameId::mint(1, [2; 10]);
         let msg = |msg: &str| format!(r#"{{"t":"frame","frame_id":"{frame}","msg":{msg}}}"#);
+        let from = PersonId::mint(1, [3; 10]);
         assert_eq!(
-            frame_told(frame, &told.value),
-            msg(r#"{"t":"told","value":{"cursor":[1,2]}}"#)
+            frame_told(frame, &told.value, from, "2026-12-10T09:32:00.000Z", 7),
+            msg(&format!(
+                r#"{{"t":"told","value":{{"cursor":[1,2]}},"from":"{from}","at":"2026-12-10T09:32:00.000Z","revision":7}}"#
+            ))
         );
+        // That its person is asked, by a name nobody answers a card by.
+        let request = Reference::of("card_1");
+        assert_eq!(
+            frame_requested(frame, 4, request),
+            msg(&format!(
+                r#"{{"t":"event","id":4,"event":{{"requested":"{request}"}}}}"#
+            ))
+        );
+        assert_eq!(frame_closed(frame), msg(r#"{"t":"closed"}"#));
         // What its person decided, and nothing of what was done.
         assert_eq!(
             frame_decided(frame, 4, true),
@@ -927,5 +1082,79 @@ mod tests {
             frame_decided(frame, 4, false),
             msg(r#"{"t":"result","id":4,"ok":{"cancelled":{}}}"#)
         );
+    }
+    #[test]
+    fn a_page_asks_in_the_words_of_the_sdk_and_in_no_others() {
+        let read = |text: &str| FromFrame::read(&RawValue::from_string(text.to_owned()).unwrap());
+        for (text, id) in [
+            (
+                r#"{"t":"sub","id":1,"stream":"frame.state","subject":null}"#,
+                Some(1),
+            ),
+            (
+                r#"{"t":"sub","id":2,"stream":"feed.results","subject":"btc"}"#,
+                Some(2),
+            ),
+            (r#"{"t":"unsub","id":2}"#, None),
+            (
+                r#"{"t":"put","id":3,"key":"a","value":null,"base":0,"send":false}"#,
+                Some(3),
+            ),
+            (r#"{"t":"prefs","id":4,"document":{},"base":1}"#, Some(4)),
+            (
+                r#"{"t":"action","id":5,"name":"refresh","args":{}}"#,
+                Some(5),
+            ),
+            (
+                r#"{"t":"card","id":6,"acts":[{"card":"1","act":"dismiss"}]}"#,
+                Some(6),
+            ),
+            (
+                r#"{"t":"open_link","id":7,"card":"1","revision":1,"url":"https://a.example/"}"#,
+                Some(7),
+            ),
+        ] {
+            let read = read(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(read.id(), id, "{text}");
+        }
+        for text in [
+            r#"{"t":"sub","id":1,"stream":"frame.state","subject":null,"cursor":1}"#,
+            r#"{"t":"sub","stream":"frame.state","subject":null}"#,
+            r#"{"t":"unsub"}"#,
+            r#"{"t":"put","id":3,"key":"a","value":1,"base":-1,"send":false}"#,
+            r#"{"t":"put","id":3,"key":"a","value":1,"base":0}"#,
+            r#"{"t":"put","id":3,"key":"a","value":1,"base":0,"send":false,"thread":"thr_1"}"#,
+            r#"{"t":"prefs","id":4,"document":{},"base":1,"entry":"t:local.a"}"#,
+            r#"{"t":"card","acts":[]}"#,
+        ] {
+            assert!(read(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_page_hears_of_a_stream_as_the_sdk_reads_it() {
+        let frame = FrameId::mint(1, [2; 10]);
+        let msg = |event: &str| {
+            let event = format!(r#"{{"t":"event","id":1,"event":{event}}}"#);
+            format!(r#"{{"t":"frame","frame_id":"{frame}","msg":{event}}}"#)
+        };
+        let says = |streamed| frame_streamed(frame, 1, streamed);
+        assert_eq!(says(Streamed::Subscribed), msg(r#"{"type":"subscribed"}"#));
+        let item = Streamed::Item {
+            stream: "frame.state",
+            data: object([("key", "a".into())]),
+        };
+        assert_eq!(
+            says(item),
+            msg(
+                r#"{"data":{"key":"a"},"id":null,"stream":"frame.state","subject":null,"type":"event"}"#
+            )
+        );
+        let at = "2026-12-10T09:31:00.500Z";
+        assert_eq!(
+            says(Streamed::Snapshot { at, revision: 15 }),
+            msg(r#"{"at":"2026-12-10T09:31:00.500Z","revision":15,"type":"snapshot"}"#)
+        );
+        assert_eq!(says(Streamed::Resync), msg(r#"{"type":"resync"}"#));
     }
 }

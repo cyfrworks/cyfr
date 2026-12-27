@@ -7,25 +7,35 @@
 //! The socket's session proves only that this kernel may carry the frames it
 //! opened. Every message is judged by the frame's own row: a call is made as
 //! that frame's, and the Gate lets it run a reagent its release names and do
-//! nothing else. What an app asks its person for is raised as one card of
-//! Sanctum's, and the app hears what they decided and never what was done.
-//! What a frame tells the others open beside it is passed on and kept
-//! nowhere, and only so much of it so often. Whoever has no session has opened no frame, and carries none.
+//! nothing else. What its page keeps, and how its person likes a canvas, is
+//! read and written as that person's, of what the row says the frame is of
+//! and never of what the message does. What an app asks its person for is
+//! raised as one card of Sanctum's, and the app hears what they decided and
+//! never what was done. What a frame tells the others open beside it is
+//! passed on and kept nowhere, and only so much of it so often. What the SDK
+//! lets a page ask and nobody does here is refused, and never left
+//! unanswered. Whoever has no session has opened no frame, and carries none.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use arca::WallTime;
+use compendium::ops::{FramePrefs, FramePrefsAnswer, FramePut, FramePutAnswer, FramePutArgs};
+use compendium::{Ask, Binding, FRAME_STATE, Kept};
 use opus::ops::{RunStart, RunStartAnswer};
 use opus::{RUN_ENDED, RUN_EVENTS, RunState};
+use prima::confirm::Reference;
 use prima::digest::Digest;
-use prima::json::Value;
+use prima::json::{self, Members, Value, object};
 use prima::op::Lane;
+use prima::task::{Canceller, Token};
 use prima::{
-    Class, EntryRef, FrameId, GateRejection, OpName, Operation as _, PersonId, Reason, Refusal,
-    RunId, Seq, SessionId, ShareId,
+    Class, EntryRef, FrameId, GateRejection, OpName, Operation, PersonId, Reason, Refusal,
+    Revision, RunId, Seq, SessionId, ShareId, ThreadRef,
 };
-use sanctum::{FRAMES, FrameBinding, FrameContext, RawCall, Requested, Session};
+use sanctum::{Caller, FRAMES, FrameBinding, FrameContext, RawCall, Requested, Session};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -33,7 +43,7 @@ use crate::Home;
 use crate::asking::Holder;
 use crate::kernel::{BUSY, MAX_INVOKES, NOT_OFFERED, Socket};
 use crate::serve::surface;
-use crate::sync::{self, Framed, FromFrame, Invoke, Request, Tell};
+use crate::sync::{self, Framed, FromFrame, Invoke, Likes, Put, Reads, Request, Streamed, Tell};
 
 pub(crate) const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
@@ -41,6 +51,16 @@ pub(crate) const UNREADABLE: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
+const UNDECLARED: Refusal = surface(
+    Class::Forbidden,
+    "undeclared",
+    "This tincture does not say that it reads this.",
+);
+const NO_STREAM: Refusal = surface(
+    Class::NotFound,
+    "stream_not_offered",
+    "There is no such stream here.",
+);
 const NO_FRAME: Refusal = surface(
     Class::NotFound,
     "frame_not_found",
@@ -61,20 +81,54 @@ struct Start<'a> {
 
 /// One message of a frame's. One that is none was dropped by the kernel, and
 /// is dropped here.
-pub(crate) fn heard(socket: &Arc<Socket>, session: Option<&Session>, framed: &Framed) {
+pub(crate) fn heard(socket: &Arc<Socket>, caller: &Caller, framed: &Framed) {
     let (frame, tasks) = (framed.frame_id, &socket.home.tasks);
     let Some(msg) = FromFrame::read(&framed.msg) else {
         return;
     };
-    let Some(session) = session.cloned() else {
+    let (Some(session), Some(person)) = (caller.session().cloned(), caller.person()) else {
         if let Some(id) = msg.id() {
             says(socket, frame, id, &Err(NO_FRAME.into()));
         }
         return;
     };
+    let caller = caller.clone();
+    // A frame outlasts the socket it was opened over: from here on it is of
+    // the one it speaks over.
+    let is_its = socket.home.shown().get(&frame) == Some(&session.id());
+    if is_its && !matches!(msg, FromFrame::Close) {
+        socket.carried.insert(frame);
+    }
     let held = socket.clone();
     let asked = msg.id();
     let work: prima::task::BoxFuture<'static, ()> = match msg {
+        FromFrame::Unserved(asked) => {
+            return says(socket, frame, asked.id, &Err(NOT_OFFERED.into()));
+        }
+        FromFrame::Leaves(left) => return socket.reading.ends(frame, left.id),
+        FromFrame::Reads(asked) => {
+            // One that is open waits for nothing: it takes no place of what
+            // its frame asks.
+            let Some(over) = socket.reading.begins(frame, asked.id) else {
+                return says(socket, frame, asked.id, &Err(BUSY.into()));
+            };
+            let work = async move {
+                let id = asked.id;
+                if let Some(why) = reads(&held, &session, (frame, asked), &over).await {
+                    held.reading.ends(frame, id);
+                    says(&held, frame, id, &Err(why.into()));
+                }
+            };
+            return tasks.effect("sync.frame", Box::pin(work));
+        }
+        FromFrame::Put(asked) => Box::pin(async move {
+            let came = put(&held, (&caller, &session), frame, &asked).await;
+            says(&held, frame, asked.id, &came);
+        }),
+        FromFrame::Likes(asked) => Box::pin(async move {
+            let came = likes(&held, (&caller, &session), frame, &asked).await;
+            says(&held, frame, asked.id, &came);
+        }),
         FromFrame::Close => Box::pin(async move { close(&held, &session, frame).await }),
         FromFrame::Invoke(asked) => Box::pin(async move {
             if let Some(came) = invoke(&held, &session, frame, &asked).await {
@@ -94,7 +148,7 @@ pub(crate) fn heard(socket: &Arc<Socket>, session: Option<&Session>, framed: &Fr
                 return;
             };
             let work = async move {
-                tell(&held, &session, frame, &told).await;
+                tell(&held, (person, &session), frame, &told).await;
                 drop(one);
             };
             return tasks.effect("sync.frame", Box::pin(work));
@@ -250,6 +304,9 @@ async fn request(
         Err(why) => return Some(refused(why)),
     };
     shown(&socket.home, frame, session.id());
+    let request = Reference::of(&card.to_string());
+    let said = sync::frame_requested(frame, asked.id, request);
+    socket.out.say(Lane::Interactive, said);
     let outcome = tokio::select! {
         () = socket.gone.cancelled() => return None,
         outcome = frames.outcome(session, frame, card) => outcome,
@@ -259,6 +316,328 @@ async fn request(
         Ok(Requested::Cancelled) => sync::frame_decided(frame, asked.id, false),
         Ok(Requested::Refused(why)) | Err(why) => refused(why),
     })
+}
+
+/// The most streams one frame reads at once, and all of one socket's do.
+const MAX_READ_A_FRAME: usize = 8;
+const MAX_READ: usize = 64;
+
+/// The streams the frames of one socket read, each by its frame's number.
+#[derive(Default)]
+pub(crate) struct Reading(Mutex<BTreeMap<(FrameId, u64), Canceller>>);
+
+impl Reading {
+    fn held(&self) -> MutexGuard<'_, BTreeMap<(FrameId, u64), Canceller>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What is cancelled once `frame` reads no more under `id`, or none for
+    /// a number it reads under already and where it reads as many as it may.
+    fn begins(&self, frame: FrameId, id: u64) -> Option<Token> {
+        let mut held = self.held();
+        let of_frame = held.range((frame, 0)..=(frame, u64::MAX)).count();
+        let has_room = held.len() < MAX_READ && of_frame < MAX_READ_A_FRAME;
+        if !has_room || held.contains_key(&(frame, id)) {
+            return None;
+        }
+        let (over, ended) = Token::new();
+        held.insert((frame, id), over);
+        Some(ended)
+    }
+
+    fn ends(&self, frame: FrameId, id: u64) {
+        if let Some(over) = self.held().remove(&(frame, id)) {
+            over.cancel();
+        }
+    }
+
+    /// Whatever `frame` reads is over.
+    fn ends_all(&self, frame: FrameId) {
+        self.held().retain(|(of, _), over| {
+            if *of == frame {
+                over.cancel();
+            }
+            *of != frame
+        });
+    }
+}
+
+/// The one stream every frame has: what its binding keeps.
+const STATE: &str = "frame.state";
+
+/// What one look at what a frame's binding keeps found.
+struct Look {
+    kept: Vec<Kept>,
+    upto: Revision,
+    at: WallTime,
+}
+
+/// Tells a frame what its binding keeps, first all of it and then each
+/// change, until it wants no more of it. Each look is one of the frame's
+/// own: its session, its person's seat or the share it visits by, and the
+/// tincture itself are all still there, or it is over. It answers why there
+/// is no more, where its frame is to be told.
+async fn reads(
+    socket: &Socket,
+    session: &Session,
+    (frame, asked): (FrameId, Reads),
+    over: &Token,
+) -> Option<Refusal> {
+    let store = socket.home.sanctum.store();
+    let mut changed = store.signal(FRAME_STATE);
+    let mut closed = store.signal(FRAMES);
+    let says = |streamed: Streamed<'_>| {
+        let said = sync::frame_streamed(frame, asked.id, streamed);
+        socket.out.say(Lane::Interactive, said);
+    };
+    let (mut after, mut began) = (None, false);
+    loop {
+        // What happens from here on is heard below.
+        changed.borrow_and_update();
+        closed.borrow_and_update();
+        let (home, session, name) = (socket.home.clone(), session.clone(), asked.stream.clone());
+        let is_whole = after.is_none();
+        let of_nothing = asked.subject.is_none();
+        let looked = store.read(move |tx| {
+            let (open, rows) = home.sanctum.frames().keeps(tx, &session, frame)?;
+            let frames = home.compendium.frames();
+            let policy = frames.policy(tx, frame).map_err(|why| match why.class {
+                Class::NotFound => NO_FRAME,
+                _ => why,
+            })?;
+            if !policy.allows(&Ask::Stream(&name)) {
+                return Err(UNDECLARED);
+            }
+            if name != STATE || !of_nothing {
+                return Err(NO_STREAM);
+            }
+            let binding = Binding::of(&open);
+            Ok(Look {
+                kept: frames.state(&rows, &binding, after.unwrap_or_default())?,
+                upto: frames.revision(&rows, &binding)?,
+                at: tx.now(),
+            })
+        });
+        let look = match looked.await {
+            // What went meanwhile is not known any more: it is read anew.
+            Err(why) if why.class == Class::Stale && !is_whole => {
+                after = None;
+                says(Streamed::Resync);
+                continue;
+            }
+            Err(why) => return Some(why),
+            Ok(look) => look,
+        };
+        if over.is_cancelled() {
+            return None;
+        }
+        if is_whole && !std::mem::replace(&mut began, true) {
+            says(Streamed::Subscribed);
+        }
+        for kept in look.kept {
+            tokio::select! {
+                () = over.cancelled() => return None,
+                () = socket.out.room(Lane::Interactive) => {}
+            }
+            says(Streamed::Item {
+                stream: STATE,
+                data: item(&kept, is_whole),
+            });
+        }
+        if is_whole {
+            let at = opus::utc(look.at.0);
+            says(Streamed::Snapshot {
+                at: &at,
+                revision: look.upto.0,
+            });
+        }
+        after = Some(look.upto);
+        tokio::select! {
+            () = over.cancelled() => return None,
+            () = socket.gone.cancelled() => return None,
+            _ = changed.changed() => {}
+            _ = closed.changed() => {}
+        }
+    }
+}
+
+/// One key as a page hears of it. `refresh` is of one that was there when
+/// the page began to read.
+fn item(kept: &Kept, refresh: bool) -> Value {
+    let kind = if kept.value.is_some() {
+        "set"
+    } else {
+        "removed"
+    };
+    let mut item = Members::from([
+        ("kind".to_owned(), kind.into()),
+        ("key".to_owned(), kept.key.as_str().into()),
+        (
+            "value".to_owned(),
+            kept.value.clone().unwrap_or(Value::Null),
+        ),
+        ("revision".to_owned(), kept.revision.0.into()),
+        ("at".to_owned(), (*opus::utc(kept.at.0)).into()),
+    ]);
+    if refresh {
+        item.insert("refresh".to_owned(), Value::Bool(true));
+    }
+    Value::Object(item)
+}
+
+/// The thread a frame of `session` draws, if it draws one, as a call on it
+/// names it.
+async fn draws(
+    socket: &Socket,
+    session: &Session,
+    frame: FrameId,
+) -> Result<Option<ThreadRef>, Refusal> {
+    let (home, session) = (socket.home.clone(), session.clone());
+    let read = socket.home.sanctum.store().read(move |tx| {
+        let (open, _) = home.sanctum.frames().keeps(tx, &session, frame)?;
+        Ok::<_, Refusal>(match open.binding() {
+            FrameBinding::Tincture => None,
+            FrameBinding::Thread(thread) => Some(ThreadRef::Own(thread)),
+            FrameBinding::Shared(thread) => Some(ThreadRef::Shared(thread)),
+        })
+    });
+    read.await
+}
+
+/// Makes `call` as the person whose kernel carries the frame.
+/// What it reaches was written by whoever serves the frame, and nothing of
+/// it by the page but what it keeps.
+async fn done<O: Operation>(
+    socket: &Socket,
+    caller: &Caller,
+    call: &impl Serialize,
+) -> Result<O::Answer, GateRejection>
+where
+    O::Answer: DeserializeOwned,
+{
+    let gate = socket.home.sanctum.gate();
+    let answer = gate.dispatch(caller, O::NAME, RawCall::of(call)?).await?;
+    Ok(serde_json::from_str(answer.get()).map_err(|_| UNREADABLE)?)
+}
+
+/// One outcome, which is all its page is told.
+fn outcome<const N: usize>(name: &str, of: [(&str, Option<Value>); N]) -> Value {
+    let said = of
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_owned(), value?)));
+    object([(name, Value::Object(said.collect()))])
+}
+
+/// Keeps one key of what the frame's binding keeps, as its person.
+async fn put(
+    socket: &Socket,
+    (caller, session): (&Caller, &Session),
+    frame: FrameId,
+    asked: &Put,
+) -> Result<Value, GateRejection> {
+    let call = FramePutArgs {
+        at: asked.base,
+        frame,
+        key: asked.key.clone(),
+        thread: draws(socket, session, frame).await?,
+        value: Some(asked.value.get().to_owned()).filter(|value| value != "null"),
+    };
+    Ok(match done::<FramePut>(socket, caller, &call).await? {
+        FramePutAnswer::Written { revision } => {
+            outcome("saved", [("revision", Some(revision.into()))])
+        }
+        FramePutAnswer::Changed { revision, value } => {
+            let there = value.map(|text| json::read(text.as_bytes()).map_err(|_| UNREADABLE));
+            outcome(
+                "refused",
+                [
+                    ("reason", Some("stale".into())),
+                    ("revision", Some(revision.into())),
+                    ("value", there.transpose()?),
+                ],
+            )
+        }
+    })
+}
+
+/// Keeps how the frame's person likes the canvas it shows.
+async fn likes(
+    socket: &Socket,
+    (caller, session): (&Caller, &Session),
+    frame: FrameId,
+    asked: &Likes,
+) -> Result<Value, GateRejection> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        at: u64,
+        document: &'a RawValue,
+        frame: FrameId,
+    }
+    // The frame is this session's own, whatever the message names.
+    draws(socket, session, frame).await?;
+    let call = Args {
+        at: asked.base,
+        document: &asked.document,
+        frame,
+    };
+    let (name, now) = match done::<FramePrefs>(socket, caller, &call).await? {
+        FramePrefsAnswer::Written(now) => ("saved", now),
+        FramePrefsAnswer::Changed(now) => ("stale", now),
+    };
+    let document = Some(now.document.value().clone());
+    let revision = Some(now.revision.into());
+    Ok(outcome(
+        name,
+        [("document", document), ("revision", revision)],
+    ))
+}
+
+/// The frames whose kernel is at the other end of one socket: those opened
+/// over it, and those that speak over it.
+#[derive(Default)]
+pub(crate) struct Carried(Mutex<BTreeSet<FrameId>>);
+
+impl Carried {
+    fn held(&self) -> MutexGuard<'_, BTreeSet<FrameId>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn insert(&self, frame: FrameId) {
+        let mut held = self.held();
+        if held.len() < MAX_SHOWN {
+            held.insert(frame);
+        }
+    }
+}
+
+/// Tells a kernel of each of its frames that ends by itself: its seat was
+/// taken away, its share ended, or what it shows was replaced or removed.
+/// One its kernel closed is known there, and so is a session that ended.
+pub(crate) async fn watches(socket: Arc<Socket>, session: Session) {
+    let store = socket.home.sanctum.store();
+    let mut closed = store.signal(FRAMES);
+    loop {
+        // What happens from here on is heard below.
+        closed.borrow_and_update();
+        let mine: Vec<FrameId> = socket.carried.held().iter().copied().collect();
+        if !mine.is_empty() {
+            let (home, session) = (socket.home.clone(), session.clone());
+            let gone = store.read(move |tx| home.sanctum.frames().over(tx, &session, &mine));
+            for frame in gone.await.unwrap_or_default() {
+                // Whoever closed it meanwhile was told by nobody but itself.
+                // What it still reads or waits for ends by itself, and says
+                // so.
+                if socket.carried.held().remove(&frame) {
+                    socket.home.shown().remove(&frame);
+                    socket.out.say(Lane::Interactive, sync::frame_closed(frame));
+                }
+            }
+        }
+        tokio::select! {
+            () = socket.gone.cancelled() => return,
+            _ = closed.changed() => {}
+        }
+    }
 }
 
 /// Takes into account that the frame `frame` is shown in `session`.
@@ -315,7 +694,12 @@ impl Beside {
 /// read from its own row first: one that has ended, or whose person sits
 /// there no more, hears nothing. Nothing of it is kept, and a kernel that
 /// has fallen behind is not told.
-async fn tell(socket: &Socket, session: &Session, frame: FrameId, told: &Tell) {
+async fn tell(
+    socket: &Socket,
+    (person, session): (PersonId, &Session),
+    frame: FrameId,
+    told: &Tell,
+) {
     let home = &socket.home;
     let others: Vec<FrameId> = home.shown().keys().copied().collect();
     let (held, of) = (home.clone(), session.clone());
@@ -339,10 +723,12 @@ async fn tell(socket: &Socket, session: &Session, frame: FrameId, told: &Tell) {
     let Ok((hear, gone)) = read.await else {
         return;
     };
+    let now = home.sanctum.store().now();
+    let (at, revision) = (opus::utc(now.0), home.tells(now));
     shown(home, frame, session.id());
     home.shown().retain(|frame, _| !gone.contains(frame));
     for (other, of) in hear {
-        let said = sync::frame_told(other, &told.value);
+        let said = sync::frame_told(other, &told.value, person, &at, revision);
         let kernels = home.sockets().get(&Holder::Session(of)).cloned();
         for kernel in kernels.into_iter().flatten().filter_map(|it| it.upgrade()) {
             kernel.out.say_if_room(Lane::Interactive, said.clone());
@@ -355,6 +741,9 @@ async fn tell(socket: &Socket, session: &Session, frame: FrameId, told: &Tell) {
 /// asked, over whichever socket, finds it closed (`FRAMES`).
 async fn close(socket: &Socket, session: &Session, frame: FrameId) {
     let (sanctum, session) = (socket.home.sanctum.clone(), session.clone());
+    // Its kernel let it go: it is told nothing more of it.
+    socket.carried.held().remove(&frame);
+    socket.reading.ends_all(frame);
     let store = socket.home.sanctum.store();
     let ended = store.write(arca::Lane::Normal, move |tx| {
         sanctum.frames().revoke(tx, &session, frame)

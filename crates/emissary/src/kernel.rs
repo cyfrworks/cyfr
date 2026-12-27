@@ -108,6 +108,10 @@ pub(crate) struct Socket {
     pub(crate) places: router::Places,
     /// What its frames tell the ones beside them, and how often.
     pub(crate) telling: router::Telling,
+    /// The streams its frames read.
+    pub(crate) reading: router::Reading,
+    /// The frames its kernel shows.
+    pub(crate) carried: router::Carried,
     /// How many pings there has been no word since.
     unanswered: AtomicU32,
 }
@@ -187,6 +191,8 @@ pub(crate) async fn carry<S>(
         leaves: Arc::new(Semaphore::new(1)),
         places: router::Places::default(),
         telling: router::Telling::default(),
+        reading: router::Reading::default(),
+        carried: router::Carried::default(),
         unanswered: AtomicU32::new(0),
     });
     // Whichever ends first, the last thing said is written, and nothing after
@@ -296,6 +302,10 @@ impl Socket {
         self.out.say(Lane::System, ready.write());
         let ends = self.clone().ends(caller.session().cloned(), let_go);
         self.home.tasks.effect("sync.session", Box::pin(ends));
+        if let Some(session) = caller.session().cloned() {
+            let watches = router::watches(self.clone(), session);
+            self.home.tasks.effect("sync.frames", Box::pin(watches));
+        }
 
         loop {
             let said = match reader.next().await {
@@ -368,7 +378,7 @@ impl Socket {
                     open.credits.add(credit.n);
                 }
             }
-            Some(Said::Frame(framed)) => router::heard(self, caller.session(), &framed),
+            Some(Said::Frame(framed)) => router::heard(self, caller, &framed),
             Some(Said::Pong) => {}
         }
         Ok(())
@@ -413,6 +423,7 @@ impl Socket {
         };
         let opened = serde_json::from_str(answered.answer.get());
         if let Ok(FrameOpenAnswer::Opened { frame, .. }) = opened {
+            self.carried.insert(frame);
             router::shown(&self.home, frame, session.id());
         }
     }
