@@ -70,5 +70,5 @@
     }}
   ],
   "redrawn": ["cards_stream", "operation_contract", "tincture_wire"],
-  "beside": ["residue-canary.go"]
+  "beside": ["canvas_assets", "residue-canary.go"]
 }

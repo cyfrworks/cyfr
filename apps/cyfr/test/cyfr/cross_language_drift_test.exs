@@ -900,6 +900,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
   # The files under tests/fixtures that are no vector file.
   @not_vectors %{
+    "canvas_assets" =>
+      "the models, textures and pictures a canvas takes and refuses, with an index of what a " <>
+        "home finds in each: files that crates/canvas/src/inspect/fixtures.rs makes, not " <>
+        "sections two sides read",
     "residue-canary.go" =>
       "the residue probe the image suites build and run inside the image " <>
         "(tests/locus-backends-image/residue.py, tests/builder-image/stack.py): a program, " <>
