@@ -6,28 +6,26 @@
 package account
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"maps"
 	"strings"
 	"testing"
 )
 
-// carrying is the vectors' confirm request carrying the record its subject
-// digests (tests/fixtures/confirmation.json's) and a title.
+// carrying is the vectors' confirm request carrying a record, which its
+// subject digests, and a title.
 func carrying(t *testing.T) map[string]any {
 	t.Helper()
-	var signIn struct {
-		Requests map[string]struct {
-			Request map[string]any `json:"request"`
-		} `json:"requests"`
+	record := map[string]any{"operation": "vault.create", "preview": map[string]any{"athanor": "Household", "resource": "github"}}
+	raw, err := JCS(record)
+	if err != nil {
+		t.Fatal(err)
 	}
-	fixture(t, "sign_in.json", &signIn)
-	var confirmation struct {
-		Record map[string]any `json:"record"`
-	}
-	fixture(t, "confirmation.json", &confirmation)
-	request := maps.Clone(signIn.Requests["confirm"].Request)
-	request["record"], request["title"] = confirmation.Record, "Add the credential"
+	sum := sha256.Sum256(raw)
+	request := maps.Clone(readFragmentVectors(t).Requests["confirm"].Request)
+	request["subject"], request["record"], request["title"] = "sha256:"+hex.EncodeToString(sum[:]), record, "Add the credential"
 	return request
 }
 
@@ -85,22 +83,7 @@ func TestConfirmRequest_CarriesItsRecordAndTitle(t *testing.T) {
 // Each request's fragment is reproduced and read back to the request, and
 // each text that is no fragment is refused with its reason.
 func TestFragment_RequestsAndRefusals(t *testing.T) {
-	var v struct {
-		Requests map[string]struct {
-			Request map[string]any `json:"request"`
-		} `json:"requests"`
-		Fragments struct {
-			Requests map[string]string `json:"requests"`
-			Parse    []struct {
-				Name, Error, Fragment string
-				Repeat                *struct {
-					Char   string
-					Length int
-				}
-			} `json:"parse"`
-		} `json:"fragments"`
-	}
-	fixture(t, "sign_in.json", &v)
+	v := readFragmentVectors(t)
 	if len(v.Fragments.Requests) == 0 || len(v.Fragments.Parse) == 0 {
 		t.Fatal("the vectors name no fragment")
 	}

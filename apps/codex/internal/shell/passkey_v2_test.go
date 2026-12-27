@@ -6,9 +6,11 @@
 package shell
 
 import (
+	"context"
 	"crypto/sha256"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cyfr/codex/internal/account"
@@ -61,4 +63,26 @@ func approvalDigest(ref string, key account.Key) string {
 	raw, _ := account.JCS(normalJSON(waitingPasskey(ref, key)))
 	sum := sha256.Sum256(raw)
 	return account.B64(sum[:])
+}
+
+// oneStepConfirms is a confirmation asked for in one step, by the address
+// the vector gives (query, value): a card says of no change that it is one
+// step, so its page is the ordinary one, which shows the change and asks.
+func oneStepConfirms(t *testing.T, one struct{ Query, Value, Title string }) {
+	var asked []string
+	home, app, _ := appAt(t, func(c *Config) {
+		c.Prove = func(_ context.Context, reason string) error { asked = append(asked, reason); return nil }
+	})
+	if _, err := app.shell.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	home.mu.Lock()
+	home.pending["cnr_1"] = map[string]any{"operation": "programs.create", "words": map[string]any{"title": "Add the program"},
+		"preview": map[string]any{"resource": "antigravity", "athanor": "Household", "known": true}}
+	home.mu.Unlock()
+	page := at(app, "/confirm?ref=cnr_1&"+one.Query+"="+one.Value)
+	if strings.Contains(page, "<title>"+one.Title+"</title>") || strings.Contains(page, `<form id="one"`) ||
+		!strings.Contains(page, "<h1>Add the program antigravity?</h1>") || len(asked) != 0 {
+		t.Fatalf("a card's page asked for in one step, the prompt asked %q:\n%s", asked, page)
+	}
 }

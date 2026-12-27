@@ -500,25 +500,15 @@ func TestConfirm_TheOneStepOnADeviceWithNoSystemPromptIsTheOrdinaryPage(t *testi
 	}
 }
 
-// A change CYFR ships, which this device's own press asked for, is
-// confirmed in one step: the page Prism opened shows nothing and sends its
-// own Confirm, the system's prompt names the change in the change's own
-// words, and the window closes at once, keeping the title the app hides it
-// by (tests/fixtures/device_unlock.json, exchange.shell.confirm.one_step).
-// Only the CYFR's stored record makes it one: a record it does not say so
-// of, or one this device cannot read, is the ordinary page.
-func TestHeld_AChangeCYFRShipsIsConfirmedByTheSystemsPromptAlone(t *testing.T) {
-	var v struct {
-		Exchange struct {
-			Shell struct {
-				Confirm struct {
-					OneStep struct{ Query, Value, Title string } `json:"one_step"`
-				} `json:"confirm"`
-			} `json:"shell"`
-		} `json:"exchange"`
-	}
-	fixture(t, "device_unlock.json", &v)
-	one := v.Exchange.Shell.Confirm.OneStep
+// oneStepConfirms is a change CYFR ships, which this device's own press
+// asked for, confirmed in one step, by the address the vector gives
+// (query, value) and under the title it gives: the page Prism opened shows
+// nothing and sends its own Confirm, the system's prompt names the change
+// in the change's own words, and the window closes at once, keeping the
+// title the app hides it by. Only the CYFR's stored record makes it one: a
+// record it does not say so of, or one this device cannot read, is the
+// ordinary page.
+func oneStepConfirms(t *testing.T, one struct{ Query, Value, Title string }) {
 	var asked []string
 	home, app, _ := appAt(t, func(c *Config) {
 		c.Prove = func(_ context.Context, reason string) error { asked = append(asked, reason); return nil }

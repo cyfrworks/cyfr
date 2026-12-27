@@ -997,3 +997,25 @@ func TestStyle_IsTheOneGiven(t *testing.T) {
 		t.Fatalf("a sign-in names an origin of a CYFR's: %s", w.Header().Get("Content-Security-Policy"))
 	}
 }
+
+// A confirmation's one step is asked for by the address the vector gives
+// and shown under the title it gives (tests/fixtures/device_unlock.json,
+// exchange.shell.confirm.one_step); what a CYFR makes of it is
+// oneStepConfirms.
+func TestHeld_AChangeCYFRShipsIsConfirmedByTheSystemsPromptAlone(t *testing.T) {
+	var v struct {
+		Exchange struct {
+			Shell struct {
+				Confirm struct {
+					OneStep struct{ Query, Value, Title string } `json:"one_step"`
+				} `json:"confirm"`
+			} `json:"shell"`
+		} `json:"exchange"`
+	}
+	fixture(t, "device_unlock.json", &v)
+	one := v.Exchange.Shell.Confirm.OneStep
+	if one.Title != oneTitle || one.Query != "one" || one.Value != "1" {
+		t.Fatalf("the vector's one step is %+v", one)
+	}
+	oneStepConfirms(t, one)
+}

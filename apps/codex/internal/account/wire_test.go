@@ -402,3 +402,28 @@ func TestDirectory_ReadsEveryPage(t *testing.T) {
 		t.Fatalf("read %+v %v, asked %v", s, err, asked)
 	}
 }
+
+// fragmentVectors are the vectors' requests, each beside the fragment that
+// carries it, and the texts that are no fragment, each with why.
+type fragmentVectors struct {
+	Requests map[string]struct {
+		Request map[string]any `json:"request"`
+	} `json:"requests"`
+	Fragments struct {
+		Requests map[string]string `json:"requests"`
+		Parse    []struct {
+			Name, Error, Fragment string
+			Repeat                *struct {
+				Char   string
+				Length int
+			}
+		} `json:"parse"`
+	} `json:"fragments"`
+}
+
+func readFragmentVectors(t *testing.T) fragmentVectors {
+	t.Helper()
+	var v fragmentVectors
+	fixture(t, "sign_in.json", &v)
+	return v
+}
