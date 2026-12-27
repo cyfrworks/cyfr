@@ -12,7 +12,9 @@ use prima::entry::EntryKind;
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
 use prima::{Class, FrameId, PersonId, Reason, Refusal, Revision, Seq, ShareId, ThreadRef, b64};
-use sanctum::{Admitted, CallKey, Event, FrameBinding, Grant, NewFrame, Repeat, Source};
+use sanctum::{
+    Admitted, CallKey, Event, FrameBinding, FrameContext, Grant, NewFrame, Repeat, Source,
+};
 
 use crate::activation::Follows;
 use crate::asking::Acted;
@@ -654,7 +656,7 @@ impl LayoutHandlers for Compendium {
 /// What `frame.open` answers of a frame that is open in `tx`: the page it
 /// loads under this home's own address, and what that page is told as it
 /// begins. `own` is its person's own athanor.
-fn opened<'x>(
+pub(crate) fn opened<'x>(
     core: &Core,
     tx: &impl HomeRows<'x>,
     own: &AthanorGrant<'x>,
@@ -685,7 +687,7 @@ fn opened<'x>(
             title: told.thread.unwrap_or_default(),
         }),
     };
-    let prefs = declared(&policy, open.binding())
+    let prefs = declared(&policy, &open)
         .map(|schema| kept_prefs(&rows, policy.entry())?.told(schema))
         .transpose()?;
     let person = OfCanvasPerson { name: told.person };
@@ -702,11 +704,12 @@ fn opened<'x>(
     })
 }
 
-/// The fields of what a frame's canvas keeps for its person. A shared
-/// thread's keeps none, whatever it declares: what someone likes is read in
-/// no page that others gave the thread.
-fn declared(policy: &FramePolicy, binding: FrameBinding) -> Option<&Schema> {
-    let own = !matches!(binding, FrameBinding::Shared(_));
+/// The fields of what the canvas of the frame `open` keeps for its person. A
+/// shared thread's keeps none, whatever it declares, and neither does one of
+/// somebody else's: what someone likes is read in no page that others gave
+/// the thread or shared with them.
+fn declared<'p>(policy: &'p FramePolicy, open: &FrameContext<'_>) -> Option<&'p Schema> {
+    let own = open.share().is_none() && !matches!(open.binding(), FrameBinding::Shared(_));
     policy
         .canvas()
         .filter(|_| own)
@@ -954,7 +957,7 @@ impl FrameHandlers for Compendium {
                     _ => why,
                 })?;
                 let policy = FramePolicy::of(&served.manifest).ok_or(NO_FRAME)?;
-                let schema = declared(&policy, open.binding()).ok_or(NO_PREFS)?;
+                let schema = declared(&policy, &open).ok_or(NO_PREFS)?;
                 let stands = kept_prefs(&rows, policy.entry())?;
                 let next = schema.laid(&stands.value()?, args.document.value())?;
                 if stands.revision != args.at {

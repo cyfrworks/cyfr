@@ -50,6 +50,9 @@ pub(crate) struct Version {
     pub(crate) digest: Digest,
     /// A reagent's WIT, by path, and its functions document.
     pub(crate) wit: Option<Files>,
+    /// Of the WIT as a row keeps it: what a reagent says of itself is as much
+    /// of the version as what it does.
+    pub(crate) wit_digest: Option<Digest>,
     pub(crate) functions: Option<Value>,
 }
 
@@ -75,6 +78,7 @@ impl Version {
             digest: Digest::of(&artifact),
             manifest,
             artifact,
+            wit_digest: wit.as_ref().map(wit_digest),
             wit,
             functions,
         })
@@ -101,6 +105,11 @@ pub(crate) fn wit_text(files: &Files) -> String {
         )
     };
     json::write(&Value::Object(files.iter().map(member).collect()))
+}
+
+/// Of the text a row keeps of `files`.
+pub(crate) fn wit_digest(files: &Files) -> Digest {
+    Digest::of(wit_text(files).as_bytes())
 }
 
 /// The files such a text has, or none when it is not one.

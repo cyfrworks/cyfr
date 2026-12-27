@@ -492,7 +492,7 @@ fn rows(folder: &Folder, of: &str) -> usize {
 /// that changed what it shipped before opens nothing, and says what it is.
 #[tokio::test]
 async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_changed() {
-    let (folder, seed, other) = (a_folder("home"), a_folder("seed"), a_folder("other"));
+    let (folder, seed) = (a_folder("home"), a_folder("seed"));
     peopled(&folder).await;
     let shipped = releases(&seed, &[]);
     let written = |folder: &Folder| {
@@ -506,17 +506,32 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
     let (opened, _) = opens(&folder, &shipped).await;
     assert_eq!((opened, written(&folder)), (Ok(()), first));
 
-    let page = "entries/local/t/kanban/1.4.1/index.html";
-    let changed = releases(&other, &[(page, "<!-- one more -->")]);
-    let owed = rows(&folder, "outbox");
-    let (opened, begun) = opens(&folder, &changed).await;
-    let stop = opened.unwrap_err();
-    assert_eq!(stop.code(), 78);
-    assert!(stop.to_string().contains("t:local.kanban:1.4.1"), "{stop}");
-    // Nothing is at work, nobody is listened for, and nothing was written.
-    let at_work = |name: &&String| name.starts_with("listeners.") || name.starts_with("domains.");
-    assert_eq!(begun.iter().find(at_work), None);
-    assert_eq!((written(&folder), rows(&folder, "outbox")), (first, owed));
+    // A tincture's page, and what a reagent says of itself.
+    for (version, path, more) in [
+        (
+            "t:local.kanban:1.4.1",
+            "entries/local/t/kanban/1.4.1/index.html",
+            "<!-- one more -->",
+        ),
+        (
+            "r:local.files:1.0.3",
+            "entries/local/r/files/1.0.3/wit/files.wit",
+            "// One more.\n",
+        ),
+    ] {
+        let other = a_folder("other");
+        let changed = releases(&other, &[(path, more)]);
+        let owed = rows(&folder, "outbox");
+        let (opened, begun) = opens(&folder, &changed).await;
+        let stop = opened.unwrap_err();
+        assert_eq!(stop.code(), 78);
+        assert!(stop.to_string().contains(version), "{stop}");
+        // Nothing is at work, nobody is listened for, and nothing was written.
+        let at_work =
+            |name: &&String| name.starts_with("listeners.") || name.starts_with("domains.");
+        assert_eq!(begun.iter().find(at_work), None);
+        assert_eq!((written(&folder), rows(&folder, "outbox")), (first, owed));
+    }
     // As it was shipped, it opens again.
     assert_eq!(opens(&folder, &shipped).await.0, Ok(()));
 }

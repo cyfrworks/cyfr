@@ -29,7 +29,9 @@ use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_BINDING, DROP_ENTRY, DROP_PREFS, DROP_VERSIONS, FORKS};
 use crate::tincture::rules::FramePolicy;
-use crate::version::{Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_files};
+use crate::version::{
+    Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
+};
 use crate::{builds, registry};
 
 pub(crate) const NO_VERSION: Refusal = Refusal::new(
@@ -552,11 +554,13 @@ fn forked(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Version, Re
     let manifest = json::write(&json::Value::Object(members));
     let functions = held.functions.as_deref();
     let functions = functions.map(|text| json::read(text.as_bytes()));
+    let wit = held.wit.as_deref().and_then(wit_files);
     Ok(Version {
         manifest: Manifest::read(&named, manifest.as_bytes())?,
         digest: Digest::of(&artifact),
         artifact,
-        wit: held.wit.as_deref().and_then(wit_files),
+        wit_digest: wit.as_ref().map(wit_digest),
+        wit,
         functions: functions.transpose().map_err(|_| CORRUPT)?,
     })
 }

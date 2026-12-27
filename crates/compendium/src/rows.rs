@@ -234,6 +234,7 @@ pub(crate) fn origin(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Option<
 pub(crate) struct Digests {
     manifest: Digest,
     artifact: Digest,
+    wit: Option<Digest>,
 }
 
 impl Digests {
@@ -241,6 +242,7 @@ impl Digests {
         Self {
             manifest: version.manifest.digest,
             artifact: version.digest,
+            wit: version.wit_digest,
         }
     }
 }
@@ -250,6 +252,10 @@ impl Record for Digests {
         Ok(Self {
             manifest: row.digest("manifest_digest")?,
             artifact: row.digest("artifact_digest")?,
+            wit: row
+                .maybe("wit_digest")?
+                .map(|text| Digest::parse(&text).map_err(|_| CORRUPT))
+                .transpose()?,
         })
     }
 }
@@ -312,12 +318,18 @@ pub(crate) fn seeds(
     let named = entry.to_string();
     let at = ("entry", Value::Text(&named));
     if home.one::<Digests>(SHIPPED, [at])?.is_none() {
-        let Digests { manifest, artifact } = Digests::of(version);
+        let Digests {
+            manifest,
+            artifact,
+            wit,
+        } = Digests::of(version);
         let (manifest, artifact) = (manifest.to_string(), artifact.to_string());
+        let wit = wit.map(|it| it.to_string());
         let row = [
             at,
             ("manifest_digest", Value::Text(&manifest)),
             ("artifact_digest", Value::Text(&artifact)),
+            ("wit_digest", text_or_null(wit.as_deref())),
         ];
         home.run(ADD_SHIPPED, row)?;
     }
@@ -368,6 +380,7 @@ pub(crate) fn store(
         version.manifest.digest.to_string(),
         version.digest.to_string(),
     );
+    let wit_digest = version.wit_digest.map(|it| it.to_string());
     rows.run(
         ADD_VERSION,
         [
@@ -382,6 +395,7 @@ pub(crate) fn store(
                 Value::Integer(number(version.artifact.len() as u64)?),
             ),
             ("wit", text_or_null(wit.as_deref())),
+            ("wit_digest", text_or_null(wit_digest.as_deref())),
             ("functions", text_or_null(functions.as_deref())),
             ("provenance", Value::Text(&from)),
             ("stored_at", Value::Integer(number(rows.now().0)?)),

@@ -913,7 +913,7 @@ async fn a_move_has_the_disks_room_for_both_its_copies_or_does_not_begin() {
     let store = placed.store();
     let blobs = unlimited(store);
     let payer = ids().0;
-    let no_room = (Class::Unavailable, Reason::new("store_unavailable"));
+    let no_room = (Class::Unavailable, Reason::new("storage_depleted"));
     placed.clock.leave_free(MARK + 4);
     assert_eq!(reason(blobs.charge(payer, 8).await), no_room);
     // Nothing is held for one that was refused.

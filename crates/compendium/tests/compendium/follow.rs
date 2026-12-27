@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use arca::testkit::{Clock, clock, opening_in, read_by_hand};
+use arca::testkit::{Clock, MARK, clock, opening_in, read_by_hand};
 use arca::{LeaseKeeper, Quota};
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryFork, EntryForkArgs, EntryHandlers, EntryRemove,
@@ -27,7 +27,7 @@ use sanctum::testing::{
 use sanctum::{Admitted, Caller, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
 
-use crate::seed::{release, signs_in, tincture};
+use crate::seed::{holding, release, signs_in, tincture};
 use crate::support::{done, entry};
 
 /// What each person may store, and who asked what that is.
@@ -575,4 +575,79 @@ async fn a_shipped_version_with_other_bytes_opens_no_home_that_had_it() {
         .followed(&[ships_as("other", "r:local.c:1.0.0")])
         .await;
     open.closes().await;
+}
+
+/// What a reagent says of itself in its WIT is of the version as its bytes
+/// are, whoever has it: one of the files a release ships, and one it adds.
+#[tokio::test]
+async fn a_shipped_reagent_that_says_something_else_of_itself_opens_no_home_that_had_it() {
+    let named = "r:local.files:1.0.3";
+    let at = "entries/local/r/files/1.0.3";
+    let copied = |more: &[(&str, &str)]| {
+        let from = compendium::testkit::seed_folder().join(at);
+        let mut files = Vec::new();
+        let mut folders = vec![from.clone()];
+        while let Some(folder) = folders.pop() {
+            for item in std::fs::read_dir(folder).unwrap() {
+                let path = item.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let name = path.strip_prefix(&from).unwrap().to_str().unwrap();
+                files.push((name.to_owned(), std::fs::read(&path).unwrap()));
+            }
+        }
+        for (path, text) in more {
+            match files.iter_mut().find(|(name, _)| name == path) {
+                Some((_, bytes)) => bytes.extend_from_slice(text.as_bytes()),
+                None => files.push(((*path).to_owned(), text.as_bytes().to_vec())),
+            }
+        }
+        let files: Vec<_> = files.iter().map(|(name, it)| (&**name, &**it)).collect();
+        Shipped::read(&holding("r/files/1.0.3", &files), &entry(named)).unwrap()
+    };
+    let shipped = copied(&[]);
+    let place = Place::made(std::slice::from_ref(&shipped)).await;
+    for more in [
+        ("wit/files.wit", "// Another word on it.\n"),
+        ("wit/more.wit", "package local:files@1.0.0;\n"),
+    ] {
+        let changed = copied(&[more]);
+        // It runs the same bytes under the same manifest.
+        assert_eq!(changed.artifact(), shipped.artifact());
+        assert_eq!(changed.manifest(), shipped.manifest());
+        let before = place.written();
+        let open = place.opens(&[changed]);
+        let why = open.follows().await.unwrap_err();
+        assert_eq!(why, Unfollowed::Changed(entry(named)), "{more:?}");
+        open.closes().await;
+        assert_eq!(place.written(), before, "{more:?}");
+    }
+    let (open, _) = place.followed(&[shipped]).await;
+    open.closes().await;
+}
+
+/// With a byte more free than is kept so, the home takes on more, and has no
+/// room for what a release ships. It opens as it is, however often, and is
+/// brought the release once there is room.
+#[tokio::test(start_paused = true)]
+async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
+    let place = Place::made(&ships(&["r:local.a:1.0.0"])).await;
+    let next = ships(&["r:local.a:1.1.0", "r:local.b:1.0.0"]);
+    for (free, runs, has) in [
+        (MARK + 1, "1.0.0", None),
+        (MARK + 1, "1.0.0", None),
+        (1 << 40, "1.1.0", version("1.0.0")),
+    ] {
+        let open = place.opens(&next);
+        let hers = open.athanor(&open.alice().await).await;
+        place.1.leave_free(free);
+        assert_eq!(open.follows().await, Ok(0));
+        assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
+        assert_eq!(open.runs(hers, "r:local.a").await, version(runs));
+        assert_eq!(open.runs(hers, "r:local.b").await, has);
+        place.1.leave_free(1 << 40);
+        open.closes().await;
+    }
 }

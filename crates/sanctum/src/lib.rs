@@ -83,7 +83,7 @@ pub use events::{
     SeatChanged, StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
-pub use follow::{Following, Unfollowed, has_no_room};
+pub use follow::{Following, Unfollowed, disk_has_no_room, has_no_room};
 use frame_requests::FrameCalls;
 pub use frame_requests::Requested;
 pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};

@@ -15,7 +15,7 @@ use aqua::ports::Packs;
 use aqua::seed::{Seeder, Shipped};
 use aqua::testkit::{Stands, changes_file, changes_rules, retires_file, stands, written};
 use aqua::{Crew, RULES, SOUL, SeedFile, Seeding};
-use arca::testkit::{Clock, clock, opening_in, read_by_hand};
+use arca::testkit::{Clock, MARK, clock, opening_in, read_by_hand};
 use arca::{AthanorTx, Lane, LeaseKeeper, Quota};
 use opus::PackSource as _;
 use opus::testkit::Scripted;
@@ -133,21 +133,16 @@ fn seeder(home: &Home, shipped: Shipped) -> Seeder {
 /// and a home does that opens with a newer release.
 async fn brings(home: &Home, release: &Release) {
     let seeder = seeder(home, release.read().unwrap());
-    let seeding = seeder.stage(athanor_of(me())).await.unwrap().unwrap();
+    let lacks = lacks(home, release).await.unwrap_or_default();
+    let seeding = seeder.stage(athanor_of(me()), lacks).await.unwrap();
     writes(home, move |rows| Crew::seed(rows, seeding)).await;
 }
 
-/// Whether `me` has all that `release` ships as it would be brought to them.
-async fn is_held(home: &Home, release: &Release) -> bool {
-    let shipped = release.read().unwrap();
-    writes(home, move |rows| {
-        let files = shipped.files().iter();
-        let files: Vec<_> = files
-            .map(|(path, bytes)| (path.as_str(), Digest::of(bytes)))
-            .collect();
-        Crew::is_held(rows, shipped.soul(), shipped.rules(), &files)
-    })
-    .await
+/// The files of `release` that `me` still needs the bytes of, or none where
+/// they have all that it ships as it would be brought to them.
+async fn lacks(home: &Home, release: &Release) -> Option<Vec<String>> {
+    let seeder = seeder(home, release.read().unwrap());
+    writes(home, move |rows| seeder.lacks(rows)).await
 }
 
 /// Brings `me` `release`, which `changes` something there or finds all of it
@@ -155,12 +150,12 @@ async fn is_held(home: &Home, release: &Release) -> bool {
 /// writes nothing.
 async fn follows(home: &Home, release: &Release, changes: bool) -> BTreeMap<String, Vec<u8>> {
     let before = writes(home, |rows| written(rows)).await;
-    assert_eq!(is_held(home, release).await, !changes);
+    assert_eq!(lacks(home, release).await.is_some(), changes);
     brings(home, release).await;
     let after = writes(home, |rows| written(rows)).await;
     assert_eq!(after != before, changes);
     for _ in 0..2 {
-        assert!(is_held(home, release).await);
+        assert_eq!(lacks(home, release).await, None);
         brings(home, release).await;
         assert_eq!(writes(home, |rows| written(rows)).await, after);
     }
@@ -336,13 +331,20 @@ fn nothing_outside_of_the_release_is_read() {
 struct Ships(OnceLock<Seeder>, AtomicUsize);
 
 impl AthanorSeeder for Ships {
-    fn stage(&self, athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>> {
-        self.1.fetch_add(1, Ordering::Relaxed);
-        self.0.get().expect("the home is made").stage(athanor)
+    fn lacks(&self, rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
+        self.0.get().expect("the home is made").lacks(rows)
     }
 
-    fn is_held(&self, rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
-        self.0.get().expect("the home is made").is_held(rows)
+    fn stage(
+        &self,
+        athanor: AthanorId,
+        lacks: Vec<String>,
+    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0
+            .get()
+            .expect("the home is made")
+            .stage(athanor, lacks)
     }
 }
 
@@ -393,8 +395,9 @@ async fn a_new_athanor_holds_the_whole_release_and_its_programs_find_the_scrolls
 async fn a_program_s_session_is_handed_every_scroll_of_the_release() {
     let (home, _program, service) = thinking(|_| None).await;
     let shipped = Shipped::read(&seed_folder()).unwrap();
-    let seeding = seeder(&home, shipped.clone()).stage(athanor_of(me())).await;
-    let seeding = seeding.unwrap().unwrap();
+    let all = shipped.files().keys().cloned().collect();
+    let seeder = seeder(&home, shipped.clone());
+    let seeding = seeder.stage(athanor_of(me()), all).await.unwrap();
     writes(&home, move |rows| Crew::seed(rows, seeding)).await;
 
     home.say("k1", "Hello.").await;
@@ -632,8 +635,10 @@ async fn a_release_is_held_beside_what_its_person_changed() {
 #[tokio::test]
 async fn a_release_whose_transaction_does_not_commit_brings_nothing() {
     let home = home(Scripted::default());
-    let seeder = seeder(&home, Release::of("v1").read().unwrap());
-    let seeding = seeder.stage(athanor_of(me())).await.unwrap().unwrap();
+    let release = Release::of("v1");
+    let lacks = lacks(&home, &release).await.unwrap();
+    let seeder = seeder(&home, release.read().unwrap());
+    let seeding = seeder.stage(athanor_of(me()), lacks).await.unwrap();
     let undone = home.sanctum.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
         Crew::seed(&rows, seeding)?;
@@ -793,4 +798,74 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
     assert_eq!(opens_anew(&home).await, Ok(0));
     assert_eq!(home.sanctum.store().parked().await, Ok(parked));
     assert_eq!(packs(&home).await[WEB], b"v2");
+}
+
+/// The six bytes that `Release::of` ships of files are all a person may store
+/// but one: what a release changes costs them what is new of it, and what it
+/// leaves as it was or drops costs them nothing.
+#[tokio::test]
+async fn a_release_costs_a_person_the_bytes_that_are_new_and_no_others() {
+    let place = Place::new();
+    let planner = format!("scrolls/{PLANNER}");
+    let soul = b"---\ntitle: Aqua\n---\nAnother.";
+    let steps = [
+        // It drops a scroll.
+        (no_web("v1"), 0, vec![RECORD, PLANNER]),
+        // The soul alone is another.
+        (no_web("v1").with("aqua.md", soul), 0, vec![RECORD, PLANNER]),
+        // The scroll is back as it was.
+        (Release::of("v1"), 0, vec![RECORD, PLANNER, WEB]),
+        // One file is another, of the one byte there is room for. The older
+        // one is kept beside it.
+        (
+            Release::of("v1").with(&planner, b"x"),
+            0,
+            vec![RECORD, PLANNER, WEB],
+        ),
+        // There is no room for the next, and the scroll it drops stays too.
+        (
+            no_web("v1").with(&planner, b"y"),
+            1,
+            vec![RECORD, PLANNER, WEB],
+        ),
+    ];
+    let (home, _, lease) = place.opens(&Release::of("v1"), Arc::new(NoQuota));
+    testing::resident(&home.sanctum, me()).await;
+    assert_eq!(opens_anew(&home).await, Ok(0));
+    drop(home);
+    lease.release().await.unwrap();
+    let stored = "SELECT sum(size) FROM blobs WHERE state = 'live'";
+    assert_eq!(read_by_hand(&place.0, stored)[0][0].1, "6");
+    for (nth, (release, full, finds)) in steps.into_iter().enumerate() {
+        let (home, _, lease) = place.opens(&release, Arc::new(Ceiling(Ok(7))));
+        assert_eq!(opens_anew(&home).await, Ok(full), "{nth}");
+        assert_eq!(paths(&packs(&home).await), finds, "{nth}");
+        assert_eq!(home.sanctum.store().parked().await, Ok(Vec::new()), "{nth}");
+        drop(home);
+        lease.release().await.unwrap();
+    }
+}
+
+/// With a byte more free than is kept so, the home takes on more, and has no
+/// room for what a release ships. It opens as it is, however often, and is
+/// brought the release once there is room.
+#[tokio::test(start_paused = true)]
+async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
+    let place = Place::new();
+    let (home, _, lease) = place.opens(&Release::of("v1"), Arc::new(NoQuota));
+    testing::resident(&home.sanctum, me()).await;
+    assert_eq!(opens_anew(&home).await, Ok(0));
+    drop(home);
+    lease.release().await.unwrap();
+    for (free, finds) in [(MARK + 1, b"v1"), (MARK + 1, b"v1"), (1 << 40, b"v2")] {
+        let (home, ships, lease) = place.opens(&Release::of("v2"), Arc::new(NoQuota));
+        place.1.leave_free(free);
+        assert_eq!(opens_anew(&home).await, Ok(0));
+        assert_eq!(ships.1.load(Ordering::Relaxed), 1);
+        assert_eq!(home.sanctum.store().parked().await, Ok(Vec::new()));
+        assert_eq!(packs(&home).await[WEB], finds);
+        place.1.leave_free(1 << 40);
+        drop(home);
+        lease.release().await.unwrap();
+    }
 }

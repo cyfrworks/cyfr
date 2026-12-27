@@ -79,6 +79,13 @@ pub fn has_no_room(why: &Refusal) -> bool {
     why.reason == Reason::new("storage_quota_reached")
 }
 
+/// Whether `why` is that the disk has no room left above what is kept free.
+/// Nobody it is for could make any, and a home that is shut lets in nobody who
+/// could: it opens as it is, and what it lacks waits for the next opening too.
+pub fn disk_has_no_room(why: &Refusal) -> bool {
+    why.reason == Refusal::from(StoreError::Depleted).reason
+}
+
 /// Owes every live athanor the record, a page of the home's people in one
 /// commit. It is done once in an opening: a record is told from another
 /// opening's by the generation. A home whose disk is full owes none that it

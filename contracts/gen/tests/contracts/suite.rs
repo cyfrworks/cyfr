@@ -17,8 +17,8 @@ use crate::support::{As, files, read, text};
 pub const GOLDEN: &str = "contracts/gen/tests/golden";
 
 /// The tables of authority with the golden family in them, which is no
-/// home's: what of it is signed for, and what of it a chat may call and
-/// read.
+/// home's: what of it is signed for, what of it a chat may call and read, and
+/// what of it the kernel alone reads.
 pub fn golden_tables() -> Value {
     let mut tables = read(load::AUTHORITY);
     let place = |table: &Value, member: &str, word: &str| -> usize {
@@ -40,6 +40,8 @@ pub fn golden_tables() -> Value {
         let held = tables["ceilings"][chat][kind].as_array_mut().unwrap();
         held.extend(names.iter().map(|name| json!(name)));
     }
+    let alone = tables["kernel_only"]["streams"].as_array_mut().unwrap();
+    alone.push(json!("note.sound"));
     tables
 }
 

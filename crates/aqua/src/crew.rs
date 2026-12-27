@@ -84,6 +84,12 @@ const UNREADABLE: Refusal = Refusal::new(
     Reason::new("crew_unreadable"),
     "Something went wrong.",
 );
+/// A row was to take bytes that nobody had staged for it.
+pub(crate) const NOT_STAGED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("aqua_seed_not_staged"),
+    "What is to be stored is not there yet.",
+);
 
 fn default_brain() -> Brain {
     Brain::Model(Model {
@@ -103,10 +109,14 @@ pub struct Crewed {
 }
 
 /// What a release brings to an athanor: the soul, the rules and the files
-/// of its scrolls, each staged before the transaction that writes it.
+/// of its scrolls.
 pub struct Seeding {
     pub soul: String,
     pub rules: String,
+    /// The digest of every file it ships, by its path.
+    pub ships: BTreeMap<String, Digest>,
+    /// Those the athanor lacks (`Crew::lacks`), each staged before the
+    /// transaction that writes it.
     pub files: Vec<SeedFile>,
 }
 
@@ -508,23 +518,25 @@ impl Crew {
     /// until one does again. What its person changed is kept, and the new one
     /// is offered beside it. What this release brought before is left alone.
     pub fn seed(rows: &AthanorTx<'_, '_>, seeding: Seeding) -> Result<(), Refusal> {
-        let Seeding { soul, rules, files } = seeding;
+        let Seeding {
+            soul,
+            rules,
+            ships,
+            files,
+        } = seeding;
+        let shipped = shipping(&soul, &rules, &ships)?;
         let told = [(SOUL, &soul), (RULES, &rules)];
         let told = told.map(|(name, text)| (name.to_owned(), Content::told(text)));
-        let mut ships = BTreeMap::from(told);
+        let mut brought = BTreeMap::from(told);
         for file in files {
             let name = format!("{FILES}{}", file.path);
-            ships.insert(name, Content::File(file.staged, file.charge));
-        }
-        let mut shipped = BTreeMap::new();
-        for (name, content) in &ships {
-            shipped.insert(name.clone(), content.digest()?.to_string());
+            brought.insert(name, Content::File(file.staged, file.charge));
         }
         let stands = held(rows)?;
         for (name, change) in changed(&stands, &shipped) {
             match change {
                 Change::Brings { stands, shipped } => {
-                    let content = ships.remove(name).ok_or(UNREADABLE)?;
+                    let content = brought.remove(name).ok_or(NOT_STAGED)?;
                     let set = Set {
                         // Another release brings back what one had dropped.
                         retired: stands.is_some_and(|row| row.retired && !row.dropped),
@@ -541,21 +553,27 @@ impl Crew {
         Ok(())
     }
 
-    /// Whether `Crew::seed` would write nothing: the athanor has all of this,
-    /// and nothing an earlier release brought is still to be retired.
-    pub fn is_held(
+    /// The files of a release whose bytes `Crew::seed` takes from what is
+    /// staged, by their paths. What stands as it was shipped, and what is
+    /// retired or comes back as it was, needs none. None is where it would
+    /// write nothing at all: the athanor has all of this, and nothing an
+    /// earlier release brought is still to be retired.
+    pub fn lacks(
         rows: &impl ScopedRead,
         soul: &str,
         rules: &str,
-        files: &[(&str, Digest)],
-    ) -> Result<bool, Refusal> {
-        let mut shipped = BTreeMap::new();
-        for (name, text) in [(SOUL, soul), (RULES, rules)] {
-            shipped.insert(name.to_owned(), Content::told(text).digest()?.to_string());
+        files: &BTreeMap<String, Digest>,
+    ) -> Result<Option<Vec<String>>, Refusal> {
+        let (stands, shipped) = (held(rows)?, shipping(soul, rules, files)?);
+        let changes = changed(&stands, &shipped);
+        if changes.is_empty() {
+            return Ok(None);
         }
-        let files = files.iter();
-        shipped.extend(files.map(|(path, digest)| (format!("{FILES}{path}"), digest.to_string())));
-        Ok(changed(&held(rows)?, &shipped).is_empty())
+        let brings = changes.iter().filter_map(|(name, change)| match change {
+            Change::Brings { .. } => name.strip_prefix(FILES).map(str::to_owned),
+            Change::Restores | Change::Drops => None,
+        });
+        Ok(Some(brings.collect()))
     }
 
     /// Every file of the person's scrolls and packs, by its path.
@@ -639,6 +657,22 @@ fn held(rows: &impl ScopedRead) -> Result<BTreeMap<String, CrewRow>, Refusal> {
     }
     let named = found.into_iter().map(|row| (row.name.clone(), row));
     Ok(named.collect())
+}
+
+/// The digest of each thing a release ships, by the name it goes by in an
+/// athanor.
+fn shipping(
+    soul: &str,
+    rules: &str,
+    files: &BTreeMap<String, Digest>,
+) -> Result<BTreeMap<String, String>, Refusal> {
+    let mut shipped = BTreeMap::new();
+    for (name, text) in [(SOUL, soul), (RULES, rules)] {
+        shipped.insert(name.to_owned(), Content::told(text).digest()?.to_string());
+    }
+    let files = files.iter();
+    shipped.extend(files.map(|(path, digest)| (format!("{FILES}{path}"), digest.to_string())));
+    Ok(shipped)
 }
 
 fn kind_of(name: &str) -> &'static str {

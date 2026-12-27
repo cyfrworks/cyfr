@@ -481,6 +481,39 @@ async fn a_call_carries_its_key_and_its_confirmation_beside_its_arguments() {
     }
 }
 
+/// A call is taken by the bytes it comes to, whatever its arguments may each
+/// be: a message that is within every bound of its own goes through up to the
+/// last byte of 1 MiB, and one character more has all of it refused.
+#[tokio::test]
+async fn a_message_of_more_bytes_than_a_call_may_be_is_refused_whole() {
+    const CALL_BYTES: usize = 1024 * 1024;
+    let house = House::new();
+    let cookie = house.alice().await;
+    let file = json!({ "name": "a", "media_type": "image/png", "base64": "A".repeat(458_752) });
+    let args = |body: &str| json!({ "body": body, "attachments": [file, file] });
+    let empty = args("").to_string().len();
+    // Four bytes each, and what is left of them one by one.
+    let (wide, rest) = ((CALL_BYTES - empty) / 4, (CALL_BYTES - empty) % 4);
+    let body = "\u{1f30a}".repeat(wide) + &"x".repeat(rest);
+    assert!(body.chars().count() < 32_768);
+    let sends = async |key: &str, body: &str| {
+        let ask = Ask::post("/api/v2/call/message.send", &args(body));
+        let ask = ask.header("cookie", &cookie);
+        house.page(ask.header("idempotency-key", key)).await
+    };
+    assert_eq!(args(&body).to_string().len(), CALL_BYTES);
+    let whole = sends("k1", &body).await;
+    assert_eq!(whole.status, 200, "{whole:?}");
+    assert_eq!(*house.thread.sent.lock().unwrap(), [&*body]);
+    let longest = "\u{1f30a}".repeat(32_768);
+    for (key, over) in [("k2", &*format!("{body}x")), ("k3", &longest)] {
+        let refused_whole = sends(key, over).await;
+        let why = refused("invalid_argument", "body_too_large");
+        assert_eq!((refused_whole.status, refused_whole.why()), (400, why));
+    }
+    assert_eq!(house.thread.sent.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn a_path_that_is_none_and_a_verb_it_does_not_take_are_told_apart() {
     let house = House::new();

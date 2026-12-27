@@ -28,6 +28,7 @@ CREATE TABLE compendium_versions (
     artifact_holder TEXT    NOT NULL,
     artifact_bytes  INTEGER NOT NULL,
     wit             TEXT,
+    wit_digest      TEXT,
     functions       TEXT,
     provenance      TEXT    NOT NULL,
     stored_at       INTEGER NOT NULL,
@@ -60,12 +61,14 @@ CREATE TABLE compendium_seeded (
 
 -- What each version that any athanor was given of a release came to, by the
 -- reference that names it: a later release that ships other bytes under the
--- same version is found by these before anyone's rows are looked at. It does
--- not say whose they are.
+-- same version is found by these before anyone's rows are looked at. What a
+-- reagent says of itself in its WIT is one of them. It does not say whose they
+-- are.
 CREATE TABLE compendium_shipped (
     entry           TEXT NOT NULL PRIMARY KEY,
     manifest_digest TEXT NOT NULL,
-    artifact_digest TEXT NOT NULL
+    artifact_digest TEXT NOT NULL,
+    wit_digest      TEXT
 ) STRICT;
 
 -- A source tree its person edits. `forked_from` is the version it began as.

@@ -19,7 +19,9 @@ use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::task::{BoxFuture, Canceller, Exit, Token};
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeId};
-use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Entered, Following, Unfollowed, has_no_room};
+use sanctum::{
+    ATHANOR_FOLLOW, ATHANOR_MADE, Entered, Following, Unfollowed, disk_has_no_room, has_no_room,
+};
 
 use crate::activation::Active;
 use crate::bundle::Files;
@@ -497,6 +499,7 @@ impl Consumer for Fill {
                 });
                 return Ok(Reaction::Done);
             }
+            Some(Err(why)) if follows && disk_has_no_room(&why) => return Ok(Reaction::Done),
             Some(staged) => staged?,
             None => {
                 let wanted = if follows {

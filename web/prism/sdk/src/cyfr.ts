@@ -30,7 +30,7 @@ export interface Canvas {
 }
 
 export interface Thread {
-  kind: "daily" | "workspace" | "shared";
+  kind: "daily" | "workspace" | "crew" | "shared";
   id: string;
   title: string;
 }

@@ -18,9 +18,10 @@ use aqua::ops::{
 use aqua::ports::{Capture, Fences, Packs};
 use aqua::testkit::{delivers, recovers};
 use aqua::{SeedFile, Seeding};
-use arca::{Delivery, Lane, OutboxRecord, ScopedTx as _};
+use arca::{AthanorTx, Delivery, Lane, OutboxRecord, ScopedTx as _};
 use opus::testkit::Scripted;
 use opus::{PackSource as _, RunState};
+use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::{
     AthanorId, CardId, Class, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
@@ -228,7 +229,15 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
 struct Ships(&'static str, &'static [u8]);
 
 impl AthanorSeeder for Ships {
-    fn stage(&self, athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>> {
+    fn lacks(&self, _rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
+        unreachable!("this test stages by hand")
+    }
+
+    fn stage(
+        &self,
+        athanor: AthanorId,
+        _lacks: Vec<String>,
+    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
         unreachable!("{athanor}: this test stages by hand")
     }
 }
@@ -239,11 +248,13 @@ async fn shipped(home: &Home, Ships(soul, bytes): Ships) -> Seeding {
     let own = athanor_of(me());
     let charge = blobs.charge(own, bytes.len() as u64).await.unwrap();
     let staged = blobs.stage(ScopeId::Athanor(own), &charge, bytes.to_vec());
+    let path = "cyfr/skills/web/SKILL.md".to_owned();
     Seeding {
         soul: soul.to_owned(),
         rules: "Be kind.".to_owned(),
+        ships: [(path.clone(), Digest::of(bytes))].into(),
         files: vec![SeedFile {
-            path: "cyfr/skills/web/SKILL.md".to_owned(),
+            path,
             staged: staged.await.unwrap(),
             charge,
         }],
@@ -955,12 +966,16 @@ async fn everything_of_an_athanor_that_is_erased_is_deleted_and_nothing_of_anoth
 }
 
 impl AthanorSeeder for Home {
-    fn stage(&self, _athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>> {
-        Box::pin(async {
-            Ok(Some(
-                shipped(self, Ships("You are Aqua, as shipped.", b"web")).await,
-            ))
-        })
+    fn lacks(&self, _rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
+        Ok(Some(Vec::new()))
+    }
+
+    fn stage(
+        &self,
+        _athanor: AthanorId,
+        _lacks: Vec<String>,
+    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
+        Box::pin(async { Ok(shipped(self, Ships("You are Aqua, as shipped.", b"web")).await) })
     }
 }
 
@@ -969,8 +984,19 @@ impl AthanorSeeder for Home {
 struct Later(std::sync::OnceLock<Arc<Home>>);
 
 impl AthanorSeeder for Later {
-    fn stage(&self, athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>> {
-        self.0.get().expect("the home is made").stage(athanor)
+    fn lacks(&self, rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
+        self.0.get().expect("the home is made").lacks(rows)
+    }
+
+    fn stage(
+        &self,
+        athanor: AthanorId,
+        lacks: Vec<String>,
+    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
+        self.0
+            .get()
+            .expect("the home is made")
+            .stage(athanor, lacks)
     }
 }
 

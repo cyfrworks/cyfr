@@ -1073,6 +1073,7 @@ fn what_the_kernel_alone_sends_is_declared_so() {
         ("share", "share.audience"),
         ("share", "share.create"),
         ("system", "system.answers"),
+        ("system", "system.card"),
         ("system", "system.forget"),
         ("system", "system.settle"),
         ("vault", "vault.authorize"),
@@ -1095,6 +1096,20 @@ fn what_the_kernel_alone_sends_is_declared_so() {
     assert_eq!(named("channel", "sanctum", "channel.revoke", vec![]), "");
     let issued = vec![op("fresh", json!("credential_issuance"))];
     assert_eq!(named("webhook", "opus", "webhook.create", issued), "");
+    // What the tables do not keep to it is not declared to be the kernel's:
+    // one of no list, one of another verb of a family that lets people in, and
+    // one that is signed for and is anyone's to send.
+    let others = "kernel_only: true, and contracts/authority.json has others send this too";
+    for (family, owner, name) in [
+        ("system", "sanctum", "system.peek"),
+        ("channel", "sanctum", "channel.rename"),
+        ("webhook", "opus", "webhook.create"),
+    ] {
+        let mut declared = vec![op("kernel_only", json!(true))];
+        declared.extend(authority().row_of(name).map(|row| op("fresh", json!(row))));
+        let refused = named(family, owner, name, declared);
+        assert_eq!(said_of(&refused, name), [others], "{name}");
+    }
 }
 
 /// Every change of SECURITY.md §6.2 that has an operation's name is signed
@@ -1141,8 +1156,12 @@ fn what_is_signed_for_names_its_row() {
         ("webhook", "opus", "webhook.create", "credential_issuance"),
     ];
     for (family, owner, name, row) in signed {
+        let tables = authority();
+        let kernels = tables.signed().find(|(_, it)| it.name == name);
+        let kernels = kernels.unwrap().1.kernel_only;
         let with = |fresh: Option<&Value>| {
-            let mut changes = vec![op("replay", json!("never")), op("kernel_only", json!(true))];
+            let kernels = op("kernel_only", json!(kernels));
+            let mut changes = vec![op("replay", json!("never")), kernels];
             changes.extend(fresh.map(|row| op("fresh", row.clone())));
             named(family, owner, name, changes)
         };
@@ -1453,6 +1472,16 @@ fn the_kernel_alone_reads_the_cards() {
     assert!(refused.contains(said), "{refused}");
     file["streams"]["system.cards"]["kernel_only"] = json!(true);
     assert!(read(&file).is_ok());
+    // And nothing the tables do not say it reads alone.
+    file["streams"]["system.others"] = file["streams"]["system.cards"].take();
+    file["streams"]
+        .as_object_mut()
+        .unwrap()
+        .remove("system.cards");
+    let refused = read(&file).err().unwrap_or_default();
+    let said = "system.others: kernel_only: true, and contracts/authority.json has others read \
+                this too";
+    assert!(refused.contains(said), "{refused}");
 }
 
 /// What may be: each is a pair the tables could be thought to refuse.
@@ -1581,6 +1610,7 @@ fn every_rule_has_a_violation_planted() {
         [
             NO_STANDINGS,
             "the kernel alone sends this: it needs kernel_only: true",
+            "kernel_only: true, and contracts/authority.json has others send this too",
             "this is signed for: fresh needs its row of the confirmation table",
             "fresh names a row, and contracts/authority.json signs this for under none",
             "it is the home's own to administer: it needs scope: home",
@@ -1591,6 +1621,7 @@ fn every_rule_has_a_violation_planted() {
         [
             NO_STANDINGS,
             "the kernel alone reads this: it needs kernel_only: true",
+            "kernel_only: true, and contracts/authority.json has others read this too",
             "it is the home's own to administer: it needs scope: home",
         ]
     );

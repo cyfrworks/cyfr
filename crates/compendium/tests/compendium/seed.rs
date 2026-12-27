@@ -310,7 +310,7 @@ pub fn tincture(name: &str, version: &str) -> Folder {
 }
 
 /// A seed folder with `files` in the local entry's folder `at`.
-fn holding(at: &str, files: &[(&str, &[u8])]) -> Folder {
+pub fn holding(at: &str, files: &[(&str, &[u8])]) -> Folder {
     static MADE: AtomicU64 = AtomicU64::new(0);
     let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
     let root = std::env::temp_dir().join(format!("cyfr-seed-{process}-{made}"));

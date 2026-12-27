@@ -36,6 +36,11 @@ fn nobodys() -> ThreadId {
     ThreadId::mint(1, [8; 10])
 }
 
+/// One that is with somebody of their crew.
+fn crews() -> ThreadId {
+    ThreadId::mint(1, [7; 10])
+}
+
 /// A home whose Gate decides by its own rows, and somebody signed in to it
 /// who holds the canvas and the weather.
 pub struct Live {
@@ -67,6 +72,7 @@ impl Live {
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
         let threads = EveryThread {
             but: Some(nobodys()),
+            crews: Some(crews()),
         };
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
         let compendium = Arc::new(compendium.drawing(Arc::new(threads)));
@@ -532,13 +538,15 @@ async fn a_page_is_told_what_it_is_opened_on() {
     let prefs = serde_json::json!({ "document": { "widgets": {}, "canvas": {} }, "revision": 0 });
     let own = ThreadId::mint(1, [1; 10]);
     let canvas = serde_json::json!({ "person": { "name": me }, "prefs": prefs });
-    assert_eq!(
-        told("t:local.canvas", Some(ThreadRef::Own(own)), None).await,
-        serde_json::json!({
-            "canvas": canvas, "subject": null,
-            "thread": { "kind": "workspace", "id": own, "title": "Move the blog" },
-        })
-    );
+    for (thread, kind) in [(own, "workspace"), (crews(), "crew")] {
+        assert_eq!(
+            told("t:local.canvas", Some(ThreadRef::Own(thread)), None).await,
+            serde_json::json!({
+                "canvas": canvas, "subject": null,
+                "thread": { "kind": kind, "id": thread, "title": "Move the blog" },
+            })
+        );
+    }
     // One that is not theirs, or never was, is opened by nobody.
     let refused = home.open("t:local.canvas", Some(ThreadRef::Own(nobodys())));
     let refused = refused.await.unwrap_err();

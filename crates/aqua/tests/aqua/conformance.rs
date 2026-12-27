@@ -388,10 +388,13 @@ fn the_five_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_cal
 }
 
 /// What does not fit a frame of `/sync` goes whole in the body of one call,
-/// and that spans 1 MiB at most: a message with all that may be attached to
-/// it does, under the longest names and with the longest body.
+/// and that spans 1 MiB at most. A message is bounded by its characters and a
+/// call by its bytes: with all that may be attached to it the longest body
+/// fits where a character is one byte, and where each is four it is within
+/// every bound of its own and over the call's. That one is refused whole, as
+/// Emissary's test of a call's bytes shows, and a shorter body fits.
 #[test]
-fn the_largest_message_that_may_be_sent_fits_the_body_of_one_call() {
+fn the_largest_message_fits_the_body_of_one_call_by_its_bytes_and_not_its_characters() {
     const CALL_BYTES: usize = 1024 * 1024;
     const FRAME_BYTES: usize = 256 * 1024;
     let calls = examples("message.send", "operations")["calls"].as_array();
@@ -406,4 +409,23 @@ fn the_largest_message_that_may_be_sent_fits_the_body_of_one_call() {
     assert_eq!(args.body.len(), 32_768);
     let bytes = most.get().len();
     assert!(FRAME_BYTES < bytes && bytes <= CALL_BYTES, "{bytes}");
+
+    // The same with every text of as many characters, and each of four bytes.
+    const WIDE: &str = "\u{1f30a}";
+    let files = files.iter().map(|file| {
+        let [name, media_type] = [&file.name, &file.media_type].map(|it| WIDE.repeat(it.len()));
+        json!({ "name": name, "media_type": media_type, "base64": file.base64 })
+    });
+    let files = Value::Array(files.collect());
+    let sent = |characters: usize| {
+        let body = WIDE.repeat(characters);
+        let sent = raw(&json!({ "body": body, "attachments": files }));
+        let args: MessageSendArgs = serde_json::from_str(sent.get()).unwrap();
+        assert!(args.check().is_ok());
+        sent.get().len()
+    };
+    let longest = args.body.len();
+    assert!(sent(longest) > CALL_BYTES);
+    let fits = (CALL_BYTES - sent(1)) / WIDE.len() + 1;
+    assert!(fits < longest && sent(fits) <= CALL_BYTES && sent(fits + 1) > CALL_BYTES);
 }

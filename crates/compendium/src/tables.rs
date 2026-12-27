@@ -44,7 +44,7 @@ arca::statements! { CompendiumTables;
     VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
             v.wit, v.functions, v.provenance
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
-    DIGESTS = query "SELECT v.manifest_digest, v.artifact_digest, v.provenance
+    DIGESTS = query "SELECT v.manifest_digest, v.artifact_digest, v.wit_digest, v.provenance
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     ACTIVE_VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
             v.wit, v.functions, v.provenance
@@ -68,7 +68,8 @@ arca::statements! { CompendiumTables;
     TOUCH_ENTRY = update compendium_entries set "revision = revision + 1" where "entry = :entry";
     DROP_ENTRY = delete compendium_entries where "entry = :entry";
     ADD_VERSION = insert compendium_versions (entry, version, manifest, manifest_digest,
-        artifact_digest, artifact_holder, artifact_bytes, wit, functions, provenance, stored_at);
+        artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, provenance,
+        stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
     ACTIVATION = query "SELECT a.version, a.follows, a.changes, a.revision
@@ -81,9 +82,9 @@ arca::statements! { CompendiumTables;
 
     SEEDED = query "SELECT count(*) AS n FROM own_compendium_seeded s WHERE s.entry = :entry";
     ADD_SEEDED = insert compendium_seeded (entry);
-    SHIPPED = query "SELECT s.manifest_digest, s.artifact_digest
+    SHIPPED = query "SELECT s.manifest_digest, s.artifact_digest, s.wit_digest
         FROM compendium_shipped s WHERE s.entry = :entry";
-    ADD_SHIPPED = insert compendium_shipped (entry, manifest_digest, artifact_digest);
+    ADD_SHIPPED = insert compendium_shipped (entry, manifest_digest, artifact_digest, wit_digest);
 
     SOURCE = query "SELECT s.revision, s.files_digest, s.files_bytes, s.forked_from
         FROM own_compendium_sources s WHERE s.entry = :entry";

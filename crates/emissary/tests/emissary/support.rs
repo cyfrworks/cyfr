@@ -120,6 +120,9 @@ pub struct SendArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadRef>,
     pub body: String,
+    /// What is attached to it, which nobody here looks into.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<Value>>,
 }
 
 #[derive(Deserialize, Serialize)]

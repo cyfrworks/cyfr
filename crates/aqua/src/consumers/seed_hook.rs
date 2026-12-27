@@ -9,22 +9,26 @@ use arca::AthanorTx;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Refusal};
 
+#[cfg(feature = "testkit")]
+use crate::crew::NOT_STAGED;
 use crate::crew::Seeding;
 
 /// Brings what an athanor is given of Aqua: the soul, the rules and the files
 /// of its scrolls.
 pub trait AthanorSeeder: Send + Sync + 'static {
-    /// What `athanor` is to be given, read and staged outside any
-    /// transaction: bytes are on the disk before a row takes them. None is
-    /// nothing to bring.
-    fn stage(&self, athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>>;
+    /// Which files of this release `rows` still need the bytes of, by their
+    /// paths, told by their digests: nothing is staged to find out. None is
+    /// where they hold all of it, and nothing it dropped.
+    fn lacks(&self, rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal>;
 
-    /// Whether `rows` hold all this release ships and nothing it dropped, by
-    /// their digests: nothing is staged to find out. What is not known is
-    /// staged.
-    fn is_held(&self, _rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
-        Ok(false)
-    }
+    /// What `athanor` is to be given, with the bytes of those it `lacks` and
+    /// of no other: they are staged outside any transaction, to be on the disk
+    /// before a row takes them, and cost nothing where there are none.
+    fn stage(
+        &self,
+        athanor: AthanorId,
+        lacks: Vec<String>,
+    ) -> BoxFuture<'_, Result<Seeding, Refusal>>;
 }
 
 /// Brings nothing, for a test that fills no athanor.
@@ -33,7 +37,15 @@ pub struct NoSeed;
 
 #[cfg(feature = "testkit")]
 impl AthanorSeeder for NoSeed {
-    fn stage(&self, _athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>> {
-        Box::pin(async { Ok(None) })
+    fn lacks(&self, _rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
+        Ok(None)
+    }
+
+    fn stage(
+        &self,
+        _athanor: AthanorId,
+        _lacks: Vec<String>,
+    ) -> BoxFuture<'_, Result<Seeding, Refusal>> {
+        Box::pin(async { Err(NOT_STAGED) })
     }
 }

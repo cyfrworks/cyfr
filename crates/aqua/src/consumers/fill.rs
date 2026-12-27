@@ -16,20 +16,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Consumer, ConsumerSpec, Delivered, Delivery, Reaction, Store, StoreError, WriteTx};
 use prima::task::{BoxFuture, Canceller, Exit, Token};
-use prima::{AthanorId, Class, Reason, Refusal};
-use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Entered, Following, Sanctum, Unfollowed, has_no_room};
+use prima::{AthanorId, Refusal};
+use sanctum::{
+    ATHANOR_FOLLOW, ATHANOR_MADE, Entered, Following, Sanctum, Unfollowed, disk_has_no_room,
+    has_no_room,
+};
 
 use super::seed_hook::AthanorSeeder;
 use crate::Aqua;
-use crate::crew::{Crew, Seeding};
+use crate::crew::{Crew, NOT_STAGED, Seeding};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
-
-/// Rows were to take bytes that nobody had staged for them.
-const NOT_STAGED: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("aqua_seed_not_staged"),
-    "What is to be stored is not there yet.",
-);
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
@@ -52,14 +48,14 @@ impl Aqua {
 }
 
 /// What came of staging for an athanor.
-type Staged = (AthanorId, Result<Option<Seeding>, Refusal>);
+type Staged = (AthanorId, Result<Seeding, Refusal>);
 
 pub(crate) struct Fill {
     sanctum: Arc<Sanctum>,
     /// Who brings what is shipped.
     seeder: Arc<dyn AthanorSeeder>,
-    /// The athanor whose bytes are asked for.
-    wanted: Mutex<Option<AthanorId>>,
+    /// The athanor whose bytes are asked for, and of which files.
+    wanted: Mutex<Option<(AthanorId, Vec<String>)>>,
     /// What is there for the next reaction, and for no later one.
     ready: Mutex<Option<Staged>>,
     /// Stops the handing out of records.
@@ -123,10 +119,11 @@ impl Fill {
 
     /// Has what a reaction asked for staged, and says whether one did.
     async fn stages(&self) -> bool {
-        let Some(athanor) = lock(&self.wanted).take() else {
+        let wanted = lock(&self.wanted).take();
+        let Some((athanor, lacks)) = wanted else {
             return false;
         };
-        let staged = self.seeder.stage(athanor).await;
+        let staged = self.seeder.stage(athanor, lacks).await;
         *lock(&self.ready) = Some((athanor, staged));
         true
     }
@@ -167,18 +164,16 @@ impl Consumer for Fill {
                     full.fetch_add(1, Ordering::Relaxed);
                 });
             }
-            Some(staged) => {
-                if let Some(seeding) = staged? {
-                    Crew::seed(&rows, seeding)?;
-                }
-            }
-            None if follows && self.seeder.is_held(&rows)? => {}
+            Some(Err(why)) if follows && disk_has_no_room(&why) => {}
+            Some(staged) => Crew::seed(&rows, staged?)?,
             None => {
-                *lock(&self.wanted) = Some(grant.athanor());
-                if let Some(stop) = lock(&self.stop).take() {
-                    stop.cancel();
+                if let Some(lacks) = self.seeder.lacks(&rows)? {
+                    *lock(&self.wanted) = Some((grant.athanor(), lacks));
+                    if let Some(stop) = lock(&self.stop).take() {
+                        stop.cancel();
+                    }
+                    return Err(NOT_STAGED);
                 }
-                return Err(NOT_STAGED);
             }
         }
         Ok(Reaction::Done)

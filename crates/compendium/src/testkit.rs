@@ -198,6 +198,8 @@ impl Shelf {
 pub struct EveryThread {
     /// The one nobody has.
     pub but: Option<ThreadId>,
+    /// The one that is with somebody of their crew.
+    pub crews: Option<ThreadId>,
 }
 
 impl OwnThreads for EveryThread {
@@ -207,7 +209,11 @@ impl OwnThreads for EveryThread {
         thread: ThreadId,
     ) -> Result<Option<ThreadFacts>, Refusal> {
         Ok((self.but != Some(thread)).then(|| ThreadFacts {
-            kind: ThreadKind::Workspace,
+            kind: if self.crews == Some(thread) {
+                ThreadKind::Crew
+            } else {
+                ThreadKind::Workspace
+            },
             title: "Move the blog".to_owned(),
         }))
     }
