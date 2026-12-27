@@ -20,6 +20,8 @@ mod builds;
 mod doubles;
 #[path = "compendium/entries.rs"]
 mod entries;
+#[path = "compendium/follow.rs"]
+mod follow;
 #[path = "compendium/frames.rs"]
 mod frames;
 #[path = "compendium/properties.rs"]

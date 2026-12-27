@@ -7,27 +7,31 @@
 //! A shipped version is read whole and checked before anything is stored, as
 //! a stranger's is. Nothing of it is run.
 
-use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use arca::{AthanorTx, Charge, Consumer, ConsumerSpec, Delivered, Reaction, StagedBlob, WriteTx};
+use arca::{
+    AthanorGrant, AthanorTx, Consumer, ConsumerSpec, Delivered, Delivery, Reaction, ScopedRead,
+    StoreError, Value, WriteTx,
+};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::task::{BoxFuture, Canceller, Exit, Token};
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeId};
-use sanctum::{ATHANOR_MADE, Entered};
+use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Entered, Following, Unfollowed, has_no_room};
 
 use crate::activation::Active;
 use crate::bundle::Files;
 use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
 use crate::entries::Entries;
 use crate::manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, is_page_path};
-use crate::rows::{self, Activated};
-use crate::tables::CompendiumTables;
+use crate::rows::{self, Activated, Digests};
+use crate::sources;
+use crate::tables::{CompendiumTables, SHIPPED as SHIPPED_AS};
 use crate::tincture::rules::content_type;
 use crate::version::{Content, Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId};
-use crate::{Core, lock};
+use crate::{Core, Put, lock};
 
 /// The seed entries this release loads into an athanor: each the seed folder
 /// holds.
@@ -54,6 +58,12 @@ const MISSING: Refusal = Refusal::new(
     "A shipped entry could not be read.",
 );
 const TOO_LARGE: Refusal = crate::bundle::TOO_LARGE;
+/// A row was to take bytes that nobody had staged for it.
+const NOT_STAGED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("seed_not_staged"),
+    "What is to be stored is not there yet.",
+);
 
 /// One shipped version, read and checked, and stored nowhere yet.
 #[derive(Clone)]
@@ -179,8 +189,46 @@ fn below(
 }
 
 /// Shipped versions whose bytes are where one athanor's rows can take them.
+#[derive(Default)]
 pub struct Filling {
-    shipped: Vec<(Shipped, StagedBlob, Charge)>,
+    shipped: Vec<(Shipped, Put)>,
+}
+
+/// What a shipped version comes to in an athanor that follows its release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Met {
+    /// No release gave it the entry, and it has nothing of that name.
+    New,
+    /// It has the entry as a release gave it, and not this version.
+    Another,
+    /// It has this very version.
+    Held,
+    /// Its person removed the entry, or has one of their own by its name.
+    Theirs,
+}
+
+impl Met {
+    fn by(rows: &impl ScopedRead, Shipped(version): &Shipped) -> Result<Self, Refusal> {
+        let entry = &version.manifest.entry;
+        let origin = rows::origin(rows, entry)?;
+        if !rows::is_seeded(rows, entry)? {
+            let is_named = origin.is_some() || sources::find(rows, entry)?.is_some();
+            return Ok(if is_named { Self::Theirs } else { Self::New });
+        }
+        if origin != Some(Origin::Seed) {
+            return Ok(Self::Theirs);
+        }
+        match rows::digests(rows, entry)? {
+            None => Ok(Self::Another),
+            Some((_, from)) if from != Origin::Seed => Ok(Self::Theirs),
+            Some((held, _)) if held == Digests::of(version) => Ok(Self::Held),
+            Some(_) => Err(rows::CHANGED),
+        }
+    }
+
+    const fn needs_its_bytes(self) -> bool {
+        matches!(self, Self::New | Self::Another)
+    }
 }
 
 pub struct Seed {
@@ -199,100 +247,181 @@ impl Seed {
         let mut staged = Vec::new();
         for one in shipped {
             let bytes = one.0.artifact.clone();
-            let (blob, charge) = self.core.stage(scope, athanor, bytes).await?;
-            staged.push((one.clone(), blob, charge));
+            let put = self.core.stage(scope, athanor, bytes).await?;
+            staged.push((one.clone(), put));
         }
         Ok(Filling { shipped: staged })
     }
 
-    /// Stores each version of `filling` in the athanor of `tx`, and has it
+    /// Stores each version of `filling` in the athanor of `grant`, and has it
     /// run where the athanor runs none of that entry: the version a person
     /// runs is never changed under them. A version stored before with other
     /// bytes, or given twice with other bytes, refuses the whole fill. Every
     /// row of it is written in the transaction `tx` is of: one that does not
     /// commit leaves none.
-    pub fn fill(
+    pub fn fill<'x>(
         &self,
-        tx: &AthanorTx<'_, '_>,
+        tx: &WriteTx<'x>,
+        grant: &AthanorGrant<'x>,
         filling: Filling,
     ) -> Result<Vec<VersionId>, Refusal> {
-        self.each(tx, filling, |version| {
-            if rows::activated(tx, &version.entry)?.is_none() {
-                let shipped = version.entry.version().unwrap_or_default();
-                let next = Activated {
-                    active: Active::shipped(shipped),
-                    changes: None,
-                };
-                rows::activate(tx, version, None, &next)?;
-            }
-            Ok(())
-        })
-    }
-
-    /// Stores each version of `filling` as `fill` does, and has it run where
-    /// what ran was left as an earlier release shipped it. Where its person
-    /// chose a version, changed a default or made an entry of their own from
-    /// it, the newer one is held for them and nothing else changes. A version
-    /// of that name they made or got themselves stays as it is, and the rest
-    /// of the release is stored all the same.
-    pub fn follow(
-        &self,
-        tx: &AthanorTx<'_, '_>,
-        mut filling: Filling,
-    ) -> Result<Vec<VersionId>, Refusal> {
-        let mut theirs = Vec::new();
-        for (Shipped(version), ..) in &filling.shipped {
-            let held = rows::find(tx, &version.manifest.entry)?;
-            let own = held.is_some_and(|it| it.provenance.origin() != Origin::Seed);
-            theirs.push(own);
-        }
-        let mut theirs = theirs.into_iter();
-        filling.shipped.retain(|_| theirs.next() != Some(true));
-        self.each(tx, filling, |version| {
-            Entries::follow(tx, version).map(drop)
-        })
-    }
-
-    fn each(
-        &self,
-        tx: &AthanorTx<'_, '_>,
-        filling: Filling,
-        then: impl Fn(&Manifest) -> Result<(), Refusal>,
-    ) -> Result<Vec<VersionId>, Refusal> {
+        let rows = tx.athanor(grant);
         let mut stored = Vec::new();
-        for (Shipped(version), blob, charge) in filling.shipped {
-            rows::store(tx, &version, (blob, charge), &Provenance::Seed {})?;
-            then(&version.manifest)?;
-            stored.extend(VersionId::of(&version.manifest.entry));
+        for (one, put) in filling.shipped {
+            stored.extend(gives(tx, &rows, &one, put)?);
+            if rows::activated(&rows, one.entry())?.is_none() {
+                runs(&rows, &one)?;
+            }
         }
         Ok(stored)
     }
+
+    /// Those of `shipped` whose bytes `follow` takes from what is staged. What
+    /// an athanor has already, what its person removed and what they have of
+    /// their own by that name is none of them, and costs them nothing.
+    pub fn lacks(
+        &self,
+        rows: &impl ScopedRead,
+        shipped: &[Shipped],
+    ) -> Result<Vec<Shipped>, Refusal> {
+        let mut lacks = Vec::new();
+        for one in shipped {
+            if Met::by(rows, one)?.needs_its_bytes() {
+                lacks.push(one.clone());
+            }
+        }
+        Ok(lacks)
+    }
+
+    /// Has the athanor of `grant` follow the release that ships `shipped`,
+    /// with `filling` the bytes of those it lacks (`lacks`), and answers what
+    /// it stored. An entry no release gave it before runs from now on. A newer
+    /// version runs where what ran was left as an earlier release shipped it.
+    /// Where its person chose a version, changed a default or made an entry of
+    /// their own from it, the newer one is held for them and nothing else
+    /// changes. An entry they removed does not come back, and one of that name
+    /// they made or got themselves stays as it is.
+    pub fn follow<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        grant: &AthanorGrant<'x>,
+        shipped: &[Shipped],
+        filling: Filling,
+    ) -> Result<Vec<VersionId>, Refusal> {
+        let rows = tx.athanor(grant);
+        let mut staged = filling.shipped;
+        let mut stored = Vec::new();
+        for one in shipped {
+            let met = Met::by(&rows, one)?;
+            if met.needs_its_bytes() {
+                let at = staged.iter().position(|(it, _)| it.entry() == one.entry());
+                let (_, put) = staged.swap_remove(at.ok_or(NOT_STAGED)?);
+                stored.extend(gives(tx, &rows, one, put)?);
+            }
+            match met {
+                Met::New => runs(&rows, one)?,
+                Met::Another | Met::Held => drop(Entries::follow(&rows, &one.0.manifest)?),
+                Met::Theirs => {}
+            }
+        }
+        Ok(stored)
+    }
+
+    /// Has Sanctum owe every live athanor the release this home opens with.
+    /// One that ships a version with other bytes than a release before it did
+    /// is owed to nobody: a version that is stored never changes, so there is
+    /// nothing that could follow it. It is told by what each version came to,
+    /// before anything is written and whoever has it. A home that is given no
+    /// release has none to follow.
+    pub async fn owes(&self) -> Result<Following, Unfollowed> {
+        if self.core.shipped.is_empty() {
+            return Ok(Following::default());
+        }
+        let core = self.core.clone();
+        let is_unchanged = self.core.store().read(move |tx| {
+            let home = tx.home::<CompendiumTables>();
+            for Shipped(version) in &core.shipped {
+                let entry = &version.manifest.entry;
+                let named = entry.to_string();
+                let before = home.one::<Digests>(SHIPPED_AS, [("entry", Value::Text(&named))])?;
+                if before.is_some_and(|it| it != Digests::of(version)) {
+                    return Err(Unfollowed::Changed(entry.clone()));
+                }
+            }
+            Ok(())
+        });
+        is_unchanged.await?;
+        self.core.sanctum.owes_follow().await
+    }
+
+    /// Has every athanor that is owed one of `owed` follow the release, each
+    /// in a commit of its own, and answers once `compendium.fill` has passed
+    /// them all: how many of them had no room for what is new. It runs before
+    /// the consumer itself is started, which goes on from there.
+    pub async fn brings(&self, owed: &Following) -> Result<usize, Unfollowed> {
+        let fill = Fill::new(&self.core);
+        while owed.goes_on(Fill::SPEC.name, fill.next().await).await? {}
+        Ok(fill.full.load(Ordering::Relaxed))
+    }
 }
 
-/// Fills each athanor with what the release ships, as it is made. The rows
-/// and this consumer's place are one commit.
+/// Stores `one`, whose bytes are `put`, as what a release gave the athanor of
+/// `rows`.
+fn gives(
+    tx: &WriteTx<'_>,
+    rows: &AthanorTx<'_, '_>,
+    Shipped(version): &Shipped,
+    put: Put,
+) -> Result<Option<VersionId>, Refusal> {
+    rows::store(rows, version, put, &Provenance::Seed {})?;
+    rows::seeds(rows, &tx.home(), version)?;
+    Ok(VersionId::of(&version.manifest.entry))
+}
+
+/// Has `one` run where nothing of its entry did.
+fn runs(rows: &AthanorTx<'_, '_>, one: &Shipped) -> Result<(), Refusal> {
+    let next = Activated {
+        active: Active::shipped(one.entry().version().unwrap_or_default()),
+        changes: None,
+    };
+    rows::activate(rows, &one.0.manifest, None, &next)
+}
+
+/// Gives each athanor what the release ships: all of it as the athanor is
+/// made, and what is new of it at each opening. The rows and this consumer's
+/// place are one commit.
 ///
 /// A reaction writes rows and waits for nothing, and bytes are staged before
-/// a row can take them. So one that finds none staged asks for them and has
-/// its record come again: `run` stops handing records out, stages them, and
-/// goes on.
+/// a row can take them. So one that finds none staged asks for them and
+/// refuses its record, which comes again: `run` stops handing records out,
+/// stages them, and goes on. A record that is refused so often for want of
+/// bytes that cannot be staged is given up on as any other is. One that needs
+/// none asks for none.
 pub(crate) struct Fill {
     core: Arc<Core>,
-    /// The athanor whose bytes are asked for.
-    wanted: Mutex<Option<AthanorId>>,
-    ready: Mutex<HashMap<AthanorId, Result<Filling, Refusal>>>,
+    /// The athanor whose bytes are asked for, and of what.
+    wanted: Mutex<Option<(AthanorId, Vec<Shipped>)>>,
+    /// What came of it, for the next reaction and no later one.
+    ready: Mutex<Option<(AthanorId, Result<Filling, Refusal>)>>,
     /// Stops the handing out of records.
     stop: Mutex<Option<Canceller>>,
+    /// How many athanors were left as they are, with no room for what is new.
+    full: Arc<AtomicUsize>,
 }
 
 impl Fill {
-    pub(crate) fn start(core: &Arc<Core>) {
-        let fill = Arc::new(Self {
+    fn new(core: &Arc<Core>) -> Arc<Self> {
+        Arc::new(Self {
             core: core.clone(),
             wanted: Mutex::default(),
             ready: Mutex::default(),
             stop: Mutex::default(),
-        });
+            full: Arc::default(),
+        })
+    }
+
+    pub(crate) fn start(core: &Arc<Core>) {
+        let fill = Self::new(core);
         let work = move |token: Token| -> BoxFuture<'static, Exit> {
             let fill = fill.clone();
             Box::pin(async move {
@@ -305,20 +434,39 @@ impl Fill {
     }
 
     async fn run(self: Arc<Self>, token: &Token) {
-        let seed = Seed::new(self.core.clone());
         loop {
             let (stop, stopped) = Token::new();
             *lock(&self.stop) = Some(stop);
             let either = token.or(&stopped);
             self.core.store().consume(self.clone(), either).await;
-            let wanted = lock(&self.wanted).take();
-            // It ended by itself: the home is closing.
-            let Some(athanor) = wanted.filter(|_| !token.is_cancelled()) else {
+            // It ended by itself where nothing is asked for: the home is
+            // closing.
+            if token.is_cancelled() || !self.stages().await {
                 return;
-            };
-            let filling = seed.stage(athanor, &self.core.shipped).await;
-            lock(&self.ready).insert(athanor, filling);
+            }
         }
+    }
+
+    /// Hands it the next record it is owed, with whatever that asks to have
+    /// staged.
+    async fn next(self: &Arc<Self>) -> Result<Delivery, StoreError> {
+        loop {
+            match self.core.store().deliver(self).await? {
+                Delivery::Failed(..) if self.stages().await => {}
+                delivery => return Ok(delivery),
+            }
+        }
+    }
+
+    /// Has what a reaction asked for staged, and says whether one did.
+    async fn stages(&self) -> bool {
+        let wanted = lock(&self.wanted).take();
+        let Some((athanor, shipped)) = wanted else {
+            return false;
+        };
+        let filling = Seed::new(self.core.clone()).stage(athanor, &shipped).await;
+        *lock(&self.ready) = Some((athanor, filling));
+        true
     }
 }
 
@@ -326,7 +474,7 @@ impl Consumer for Fill {
     type Domain = CompendiumTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "compendium.fill",
-        subscribes: &[ATHANOR_MADE],
+        subscribes: &[ATHANOR_MADE, ATHANOR_FOLLOW],
         cursors: "compendium_outbox_cursors",
         parked: "compendium_parked",
     };
@@ -336,16 +484,41 @@ impl Consumer for Fill {
         let Entered::Athanor(grant) = entered else {
             return Ok(Reaction::Done);
         };
-        let ready = lock(&self.ready).remove(&grant.athanor());
-        let Some(filling) = ready else {
-            *lock(&self.wanted) = Some(grant.athanor());
-            if let Some(stop) = lock(&self.stop).take() {
-                stop.cancel();
+        let (seed, shipped) = (Seed::new(self.core.clone()), &self.core.shipped);
+        let follows = record.is(ATHANOR_FOLLOW);
+        let ready = lock(&self.ready).take();
+        let ready = ready.filter(|(athanor, _)| *athanor == grant.athanor());
+        let filling = match ready.map(|(_, staged)| staged) {
+            // Whoever is full keeps what they have, and nobody waits for them.
+            Some(Err(why)) if follows && has_no_room(&why) => {
+                let full = self.full.clone();
+                tx.after_commit(move || {
+                    full.fetch_add(1, Ordering::Relaxed);
+                });
+                return Ok(Reaction::Done);
             }
-            return Ok(Reaction::More);
+            Some(staged) => staged?,
+            None => {
+                let wanted = if follows {
+                    seed.lacks(&tx.athanor(&grant), shipped)?
+                } else {
+                    shipped.clone()
+                };
+                if !wanted.is_empty() {
+                    *lock(&self.wanted) = Some((grant.athanor(), wanted));
+                    if let Some(stop) = lock(&self.stop).take() {
+                        stop.cancel();
+                    }
+                    return Err(NOT_STAGED);
+                }
+                Filling::default()
+            }
         };
-        // What could not be staged fails the record, which is owed again.
-        Seed::new(self.core.clone()).fill(&tx.athanor(&grant), filling?)?;
+        if follows {
+            seed.follow(tx, &grant, shipped, filling)?;
+        } else {
+            seed.fill(tx, &grant, filling)?;
+        }
         Ok(Reaction::Done)
     }
 }

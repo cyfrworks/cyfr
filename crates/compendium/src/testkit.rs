@@ -253,7 +253,7 @@ pub async fn fill(
     let of = compendium.clone();
     let filled = compendium.core.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
-        of.seed().fill(&tx.athanor(&grant), filling)
+        of.seed().fill(tx, &grant, filling)
     });
     filled.await
 }

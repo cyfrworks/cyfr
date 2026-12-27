@@ -148,6 +148,7 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
             let stored = store.write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&athanor(tx, of));
                 rows::store(&rows, &version, (staged, charge), &Provenance::Seed {})?;
+                rows::seeds(&rows, &tx.home(), &version)?;
                 let named = &version.manifest.entry;
                 let entry = named.unversioned().to_string();
                 let runs = [
@@ -204,6 +205,7 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                 versions += rows::versions(&rows, entry)?.len();
                 held += usize::from(rows::origin(&rows, entry)?.is_some());
                 held += usize::from(rows::activated(&rows, entry)?.is_some());
+                held += usize::from(rows::is_seeded(&rows, entry)?);
             }
             let scope = ScopeId::Athanor(of).to_string();
             let frames = [
@@ -217,7 +219,7 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
         let ordered: Vec<There> = tx.home::<CompendiumTables>().many(ORDERS, ())?;
         Ok::<_, Refusal>((left, ordered.len()))
     });
-    let expected = (vec![(0, 0, 0), (count, 2 * count, count)], count);
+    let expected = (vec![(0, 0, 0), (count, 3 * count, count)], count);
     assert_eq!(left.await.unwrap(), expected);
     store.collect().await.unwrap();
     for (of, artifact) in artifacts {

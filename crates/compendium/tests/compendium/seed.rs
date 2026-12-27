@@ -569,7 +569,7 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     let undone = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor(14));
         let rows = tx.athanor(&grant);
-        compendium.seed().fill(&rows, filling)?;
+        compendium.seed().fill(tx, &grant, filling)?;
         // Within the transaction it is all there.
         assert!(compendium.entries().runnable(&rows, &entry(HTTP)).is_ok());
         let undone = prima::Reason::new("undone");

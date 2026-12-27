@@ -49,6 +49,25 @@ CREATE TABLE compendium_activations (
         REFERENCES compendium_versions (athanor_id, entry, version)
 ) STRICT;
 
+-- Every entry a release ever gave the athanor. An entry that is removed goes
+-- with all its versions, and its row here stays: what its person removed is
+-- told by it from what they never had.
+CREATE TABLE compendium_seeded (
+    athanor_id TEXT NOT NULL,
+    entry      TEXT NOT NULL,
+    PRIMARY KEY (athanor_id, entry)
+) STRICT;
+
+-- What each version that any athanor was given of a release came to, by the
+-- reference that names it: a later release that ships other bytes under the
+-- same version is found by these before anyone's rows are looked at. It does
+-- not say whose they are.
+CREATE TABLE compendium_shipped (
+    entry           TEXT NOT NULL PRIMARY KEY,
+    manifest_digest TEXT NOT NULL,
+    artifact_digest TEXT NOT NULL
+) STRICT;
+
 -- A source tree its person edits. `forked_from` is the version it began as.
 CREATE TABLE compendium_sources (
     athanor_id   TEXT    NOT NULL,

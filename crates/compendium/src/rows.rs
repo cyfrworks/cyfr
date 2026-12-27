@@ -5,7 +5,8 @@
 //! rows say.
 
 use arca::{
-    BlobRef, Charge, HolderId, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError, Value,
+    BlobRef, Charge, HolderId, HomeTx, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError,
+    Value,
 };
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal, Revision};
@@ -14,8 +15,9 @@ use crate::activation::{Active, Follows};
 use crate::events::{ENTRY_ACTIVATED, ENTRY_PUBLISHED, EntryActivated, owe};
 use crate::manifest::Manifest;
 use crate::tables::{
-    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_ENTRY, ADD_VERSION, ENTRIES, ENTRY,
-    SET_ACTIVATION, TOUCH_ENTRY, VERSION, VERSIONS,
+    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED, ADD_VERSION,
+    CompendiumTables, DIGESTS, ENTRIES, ENTRY, SEEDED, SET_ACTIVATION, SHIPPED, TOUCH_ENTRY,
+    VERSION, VERSIONS,
 };
 use crate::version::{Origin, Provenance, Version, wit_text};
 
@@ -227,14 +229,99 @@ pub(crate) fn origin(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Option<
     Ok(found.map(|row| row.0))
 }
 
+/// What tells a version from every other of its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Digests {
+    manifest: Digest,
+    artifact: Digest,
+}
+
+impl Digests {
+    pub(crate) const fn of(version: &Version) -> Self {
+        Self {
+            manifest: version.manifest.digest,
+            artifact: version.digest,
+        }
+    }
+}
+
+impl Record for Digests {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            manifest: row.digest("manifest_digest")?,
+            artifact: row.digest("artifact_digest")?,
+        })
+    }
+}
+
+struct HeldAs(Digests, Origin);
+
+impl Record for HeldAs {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(Digests::read(row)?, provenance(row)?.origin()))
+    }
+}
+
+/// What the version `entry` names came to as it was stored, and who from.
+/// Nothing of the version itself is read.
+pub(crate) fn digests(
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+) -> Result<Option<(Digests, Origin)>, Refusal> {
+    let name = entry.unversioned().to_string();
+    let version = entry.version().unwrap_or_default();
+    let at = [
+        ("entry", Value::Text(&name)),
+        ("version", Value::Text(version)),
+    ];
+    let held: Option<HeldAs> = rows.one(DIGESTS, at)?;
+    Ok(held.map(|HeldAs(digests, origin)| (digests, origin)))
+}
+
 /// Whether `rows` hold this very version, or none of its name. One of its
 /// name that is another is refused, whoever it came from.
 pub(crate) fn holds(rows: &impl ScopedRead, version: &Version) -> Result<bool, Refusal> {
-    let Some(held) = find(rows, &version.manifest.entry)? else {
-        return Ok(false);
-    };
-    let same = held.manifest.digest == version.manifest.digest && held.artifact == version.digest;
-    same.then_some(true).ok_or(CHANGED)
+    match digests(rows, &version.manifest.entry)? {
+        None => Ok(false),
+        Some((held, _)) if held == Digests::of(version) => Ok(true),
+        Some(_) => Err(CHANGED),
+    }
+}
+
+/// Whether a release ever gave the athanor of `rows` the entry, whatever
+/// became of it since.
+pub(crate) fn is_seeded(rows: &impl ScopedRead, entry: &EntryRef) -> Result<bool, Refusal> {
+    let name = entry.unversioned().to_string();
+    let seeded: Option<Count> = rows.one(SEEDED, [("entry", Value::Text(&name))])?;
+    Ok(seeded.is_some_and(|it| it.0 > 0))
+}
+
+/// Writes down that a release gave the athanor of `rows` the entry of
+/// `version`, and the home what this version came to as it was first given:
+/// what every later release is held to (`Seed::owes`).
+pub(crate) fn seeds(
+    rows: &impl ScopedTx,
+    home: &HomeTx<'_, '_, CompendiumTables>,
+    version: &Version,
+) -> Result<(), Refusal> {
+    let entry = &version.manifest.entry;
+    if !is_seeded(rows, entry)? {
+        let name = entry.unversioned().to_string();
+        rows.run(ADD_SEEDED, [("entry", Value::Text(&name))])?;
+    }
+    let named = entry.to_string();
+    let at = ("entry", Value::Text(&named));
+    if home.one::<Digests>(SHIPPED, [at])?.is_none() {
+        let Digests { manifest, artifact } = Digests::of(version);
+        let (manifest, artifact) = (manifest.to_string(), artifact.to_string());
+        let row = [
+            at,
+            ("manifest_digest", Value::Text(&manifest)),
+            ("artifact_digest", Value::Text(&artifact)),
+        ];
+        home.run(ADD_SHIPPED, row)?;
+    }
+    Ok(())
 }
 
 /// What keeps the artifact of the version `entry` names.

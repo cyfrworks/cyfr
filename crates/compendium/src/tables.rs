@@ -14,6 +14,8 @@ arca::domain! {
         compendium_entries: Athanor,
         compendium_versions: Athanor,
         compendium_activations: Athanor,
+        compendium_seeded: Athanor,
+        compendium_shipped: Home,
         compendium_sources: Athanor,
         compendium_builds: Athanor,
         compendium_orders: Home,
@@ -41,6 +43,8 @@ arca::statements! { CompendiumTables;
     // An entry's versions, by the one named or by the one that runs.
     VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
             v.wit, v.functions, v.provenance
+        FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
+    DIGESTS = query "SELECT v.manifest_digest, v.artifact_digest, v.provenance
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     ACTIVE_VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
             v.wit, v.functions, v.provenance
@@ -74,6 +78,12 @@ arca::statements! { CompendiumTables;
         set "version = :version, follows = :follows, changes = :changes, revision = :revision"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
+
+    SEEDED = query "SELECT count(*) AS n FROM own_compendium_seeded s WHERE s.entry = :entry";
+    ADD_SEEDED = insert compendium_seeded (entry);
+    SHIPPED = query "SELECT s.manifest_digest, s.artifact_digest
+        FROM compendium_shipped s WHERE s.entry = :entry";
+    ADD_SHIPPED = insert compendium_shipped (entry, manifest_digest, artifact_digest);
 
     SOURCE = query "SELECT s.revision, s.files_digest, s.files_bytes, s.forked_from
         FROM own_compendium_sources s WHERE s.entry = :entry";

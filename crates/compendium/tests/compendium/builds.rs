@@ -797,7 +797,7 @@ async fn a_version_of_ones_own_does_not_stop_a_release() {
         let (filling, compendium) = (filling.unwrap(), home.compendium.clone());
         let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
             let grant = arca::testkit::athanor(tx, athanor);
-            compendium.seed().follow(&tx.athanor(&grant), filling)
+            compendium.seed().follow(tx, &grant, &shipped, filling)
         });
         followed.await
     };

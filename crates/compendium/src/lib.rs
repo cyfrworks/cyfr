@@ -100,7 +100,7 @@ pub(crate) struct Core {
     sanctum: Arc<Sanctum>,
     builds: Arc<dyn BuildRunner>,
     blobs: Blobs,
-    /// What every athanor is filled with as it is made.
+    /// What every athanor is filled with as it is made, and follows after.
     shipped: Vec<Shipped>,
     names: Arc<dyn registry::Names>,
     /// Who keeps people's own threads.
@@ -176,7 +176,8 @@ pub struct Compendium {
 }
 
 impl Compendium {
-    /// `shipped` is what every athanor made from here on is filled with.
+    /// `shipped` is what every athanor made from here on is filled with, and
+    /// what those there are follow.
     pub fn new(
         sanctum: Arc<Sanctum>,
         builds: Arc<dyn BuildRunner>,
@@ -244,9 +245,9 @@ impl Compendium {
         Box::pin(async { Ok(()) })
     }
 
-    /// Starts what Compendium does by itself: it fills each athanor as it is
-    /// made, deletes what an erased one left, and goes on with the builds the
-    /// last opening did not end.
+    /// Starts what Compendium does by itself: it gives each athanor what the
+    /// release ships, deletes what an erased one left, and goes on with the
+    /// builds the last opening did not end.
     pub fn start(&self) {
         seed::Fill::start(&self.core);
         self.core.sanctum.consumes(purge::Purge::new(&self.core));

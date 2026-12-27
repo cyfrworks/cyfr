@@ -236,7 +236,7 @@ impl Live {
         let staged = compendium.seed().stage(athanor, &ships).await.unwrap();
         let followed = self.sanctum.store().write(Lane::Normal, move |tx| {
             let grant = arca::testkit::athanor(tx, athanor);
-            compendium.seed().follow(&tx.athanor(&grant), staged)
+            compendium.seed().follow(tx, &grant, &ships, staged)
         });
         assert_eq!(followed.await.unwrap().len(), 1);
     }

@@ -36,6 +36,6 @@ prima = { workspace = true, features = ["testkit"] }
 proptest.workspace = true
 sanctum = { workspace = true, features = ["testkit"] }
 static_assertions.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }
 trybuild.workspace = true
 wit-component = { workspace = true, features = ["dummy-module"] }

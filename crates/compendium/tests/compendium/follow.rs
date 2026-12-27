@@ -1,0 +1,578 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A home in a file that one release after another opens, and what becomes of
+//! the entries in its athanors.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use arca::testkit::{Clock, clock, opening_in, read_by_hand};
+use arca::{LeaseKeeper, Quota};
+use compendium::ops::{
+    EntryActivate, EntryActivateArgs, EntryFork, EntryForkArgs, EntryHandlers, EntryRemove,
+    EntryRemoveArgs,
+};
+use compendium::ports::{Facts, Fences};
+use compendium::testkit::FakeBuilds;
+use compendium::{Compendium, Shipped};
+use prima::entry::EntryKind;
+use prima::limits::CapacityCeiling;
+use prima::task::BoxFuture;
+use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal};
+use sanctum::testing::{
+    Directory, Parts, alice, archive, athanor_kept, athanor_of, deny, people, resident,
+};
+use sanctum::{Admitted, Caller, Foundation, Sanctum, Unfollowed};
+use serde::Serialize;
+
+use crate::seed::{release, signs_in, tincture};
+use crate::support::{done, entry};
+
+/// What each person may store, and who asked what that is.
+struct Ceiling {
+    /// What is answered of the person it is said of, and nothing of anybody
+    /// else.
+    of: Mutex<Option<(AthanorId, Result<u64, Refusal>)>>,
+    asked: AtomicUsize,
+}
+
+impl Quota for Ceiling {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let of = self.of.lock().unwrap().clone();
+        let of = of.filter(|(athanor, _)| *athanor == payer);
+        Box::pin(async move {
+            Ok(match of {
+                None => CapacityCeiling::Unlimited,
+                Some((_, ceiling)) => CapacityCeiling::At(ceiling?),
+            })
+        })
+    }
+}
+
+/// The folder of a home, gone when its test is.
+struct Place(PathBuf, Clock);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+/// One opening of the home there.
+struct Open {
+    sanctum: Arc<Sanctum>,
+    compendium: Arc<Compendium>,
+    ceiling: Arc<Ceiling>,
+    lease: LeaseKeeper,
+}
+
+impl Place {
+    fn new() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        Self(folder.join(format!("follow-{process}-{made}")), clock())
+    }
+
+    fn opens(&self, shipped: &[Shipped]) -> Open {
+        let parts = Parts {
+            entries: Arc::new(Facts),
+            fences: Arc::new(Fences),
+            directory: Arc::new(Directory::holding(&[&alice()])),
+            catalog: compendium::ops::declare(sanctum::ops::declare(prima::Catalog::default())),
+            ..Parts::default()
+        };
+        let parts = parts.with_domains(&[compendium::DOMAIN]);
+        let opening = opening_in(&self.0, None, &parts.domains(), &self.1);
+        let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
+        let base = Foundation::new(opening.store, opening.cap);
+        let sanctum = Arc::new(base.open(parts.ports()));
+        let ceiling = Arc::new(Ceiling {
+            of: Mutex::default(),
+            asked: AtomicUsize::new(0),
+        });
+        let builds = Arc::new(FakeBuilds::default());
+        let shipped = shipped.to_vec();
+        let compendium = Compendium::new(sanctum.clone(), builds, ceiling.clone(), shipped);
+        Open {
+            sanctum,
+            compendium: Arc::new(compendium),
+            ceiling,
+            lease: opening.lease,
+        }
+    }
+
+    /// The home as `shipped` opens it, which every athanor follows, with
+    /// `alice` at it.
+    async fn followed(&self, shipped: &[Shipped]) -> (Open, Caller) {
+        let open = self.opens(shipped);
+        assert_eq!(open.follows().await, Ok(0));
+        let alice = open.alice().await;
+        (open, alice)
+    }
+
+    /// A home made by the release that ships `shipped`, with `alice` in it.
+    async fn made(shipped: &[Shipped]) -> Self {
+        let place = Self::new();
+        let open = place.opens(shipped);
+        open.alice().await;
+        assert_eq!(open.follows().await, Ok(0));
+        open.closes().await;
+        place
+    }
+
+    /// The one number `sql` answers with.
+    fn count(&self, sql: &str) -> u64 {
+        read_by_hand(&self.0, sql)[0][0].1.parse().unwrap()
+    }
+
+    /// All that a follow could write of entries, and every blob there is.
+    fn written(&self) -> Vec<Vec<Vec<(String, String)>>> {
+        let tables = [
+            "compendium_entries",
+            "compendium_versions",
+            "compendium_activations",
+            "compendium_seeded",
+            "compendium_shipped",
+            "blobs",
+        ];
+        let sorted = |table| {
+            let mut rows = read_by_hand(&self.0, &format!("SELECT * FROM {table}"));
+            rows.sort();
+            rows
+        };
+        tables.map(sorted).to_vec()
+    }
+}
+
+impl Open {
+    /// What a home does of it as it opens: how many had no room.
+    async fn follows(&self) -> Result<usize, Unfollowed> {
+        let owed = self.compendium.seed().owes().await?;
+        self.compendium.seed().brings(&owed).await
+    }
+
+    async fn closes(self) {
+        drop((self.sanctum, self.compendium));
+        self.lease.release().await.unwrap();
+    }
+
+    async fn alice(&self) -> Caller {
+        signs_in(&self.sanctum, &alice()).await
+    }
+
+    fn ceiling_of(&self, athanor: AthanorId, ceiling: Result<u64, Refusal>) {
+        *self.ceiling.of.lock().unwrap() = Some((athanor, ceiling));
+    }
+
+    async fn athanor(&self, of: &Caller) -> AthanorId {
+        athanor_kept(&self.sanctum, of.person().unwrap()).await
+    }
+
+    async fn admit<O: Operation<Args: Serialize>>(
+        &self,
+        by: &Caller,
+        args: O::Args,
+    ) -> Admitted<O> {
+        let raw = sanctum::RawCall::of(&args).unwrap();
+        let admitted = self.sanctum.gate().admit(by, raw).await;
+        admitted.unwrap_or_else(|why| panic!("{}: {why}", O::NAME))
+    }
+
+    async fn removes(&self, by: &Caller, named: &str) {
+        let entry = entry(named);
+        let call = self.admit::<EntryRemove>(by, EntryRemoveArgs { entry });
+        let removed = EntryHandlers::remove(&*self.compendium, call.await).await;
+        drop(removed.unwrap());
+    }
+
+    async fn forks(&self, by: &Caller, from: &str, into: &str) {
+        let (entry, into) = (entry(from), entry(into));
+        let call = self.admit::<EntryFork>(by, EntryForkArgs { entry, into });
+        done(self.compendium.entries().fork(call.await).await.unwrap());
+    }
+
+    async fn activates(&self, by: &Caller, named: &str) {
+        let (entry, changes) = (entry(named), None);
+        let call = self.admit::<EntryActivate>(by, EntryActivateArgs { entry, changes });
+        let activated = self.compendium.entries().activate(call.await).await;
+        done(activated.unwrap());
+    }
+
+    /// The version of `named` that `athanor` runs, where its bytes are there
+    /// to be run.
+    async fn runs(&self, athanor: AthanorId, named: &str) -> Option<String> {
+        let (compendium, named) = (self.compendium.clone(), entry(named));
+        let read = self.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            compendium.entries().runnable(&rows, &named)
+        });
+        let runnable = read.await.ok()?;
+        let entries = self.compendium.entries();
+        let bytes = entries.artifact(&runnable.artifact).await;
+        assert!(!bytes.unwrap().is_empty());
+        runnable.entry.version().map(str::to_owned)
+    }
+}
+
+/// `named` at its version, as the release `of` ships it.
+fn ships_as(of: &str, named: &str) -> Shipped {
+    let named = entry(named);
+    let (name, version) = (named.name(), named.version().unwrap());
+    let root = match named.kind {
+        EntryKind::Reagent => release(of, name, version, ""),
+        EntryKind::Tincture => tincture(name, version),
+    };
+    Shipped::read(&root, &named).unwrap()
+}
+
+fn ships(named: &[&str]) -> Vec<Shipped> {
+    named.iter().map(|it| ships_as("one", it)).collect()
+}
+
+fn someone() -> PersonId {
+    people().seated[1]
+}
+
+const UNAVAILABLE: Refusal = Refusal::new(Class::Unavailable, Reason::new("why"), "No.");
+
+fn version(version: &str) -> Option<String> {
+    Some(version.to_owned())
+}
+
+#[tokio::test]
+async fn an_entry_that_is_new_in_a_release_arrives_and_runs_and_follows_the_next() {
+    let place = Place::made(&ships(&["r:local.old:1.0.0"])).await;
+    let shipped = ships(&["r:local.old:1.0.0", "r:local.new:1.0.0"]);
+    let (open, alice) = place.followed(&shipped).await;
+    let hers = open.athanor(&alice).await;
+    assert_eq!(open.runs(hers, "r:local.new").await, version("1.0.0"));
+    open.closes().await;
+
+    let shipped = ships(&["r:local.old:1.0.0", "r:local.new:1.1.0"]);
+    let (open, _) = place.followed(&shipped).await;
+    assert_eq!(open.runs(hers, "r:local.new").await, version("1.1.0"));
+    assert_eq!(open.runs(hers, "r:local.old").await, version("1.0.0"));
+    open.closes().await;
+}
+
+/// Nor does a newer version of it, nor is anything staged or charged for it,
+/// nor does one of their own that has its name since.
+#[tokio::test]
+async fn an_entry_its_person_removed_does_not_come_back_and_costs_nothing() {
+    let all = [
+        "r:local.gone:1.0.0",
+        "r:local.mine:1.0.0",
+        "r:local.kept:1.0.0",
+    ];
+    let place = Place::made(&ships(&all)).await;
+    let (open, alice) = place.followed(&ships(&all)).await;
+    let hers = open.athanor(&alice).await;
+    open.removes(&alice, "r:local.gone").await;
+    open.removes(&alice, "r:local.mine").await;
+    open.forks(&alice, "r:local.kept", "r:local.mine").await;
+    // What was let go of is collected as the home goes on.
+    open.sanctum.store().collect().await.unwrap();
+    open.closes().await;
+
+    let before = place.written();
+    for later in ["1.0.0", "2.0.0"] {
+        let [gone, mine] = ["gone", "mine"].map(|name| format!("r:local.{name}:{later}"));
+        let (open, _) = place.followed(&ships(&[&gone, &mine, all[2]])).await;
+        assert_eq!(open.ceiling.asked.load(Ordering::Relaxed), 0);
+        assert_eq!(open.runs(hers, "r:local.gone").await, None);
+        // Hers, which she runs none of yet.
+        assert_eq!(open.runs(hers, "r:local.mine").await, None);
+        let mine = open.runs(hers, "r:local.mine:1.0.0").await;
+        assert_eq!(mine, version("1.0.0"));
+        open.closes().await;
+        assert_eq!(place.written(), before, "{later}");
+    }
+}
+
+#[tokio::test]
+async fn an_entry_of_ones_own_stays_where_a_release_ships_one_of_its_name() {
+    let place = Place::made(&ships(&["r:local.base:1.0.0"])).await;
+    let (open, alice) = place.followed(&ships(&["r:local.base:1.0.0"])).await;
+    let hers = open.athanor(&alice).await;
+    resident(&open.sanctum, someone()).await;
+    let theirs = athanor_of(someone());
+    open.forks(&alice, "r:local.base", "r:local.same").await;
+    // Of this one she has a source and no version yet.
+    let content = compendium::ops::source::Content::Text("x".to_owned());
+    let args = compendium::ops::SourceWriteArgs {
+        entry: entry("r:local.source"),
+        at: 0,
+        path: "a.txt".to_owned(),
+        remove: None,
+        content: Some(content),
+    };
+    let call = open
+        .admit::<compendium::ops::SourceWrite>(&alice, args)
+        .await;
+    done(open.compendium.sources().write(call).await.unwrap());
+    open.closes().await;
+
+    let before = place.written();
+    let named = [
+        "r:local.base:1.0.0",
+        "r:local.same:1.0.0",
+        "r:local.source:1.0.0",
+    ];
+    let (open, _) = place.followed(&ships(&named)).await;
+    assert_eq!(open.runs(hers, "r:local.source").await, None);
+    let origins = "SELECT origin FROM compendium_entries WHERE entry = 'r:local.same' \
+                   ORDER BY origin";
+    let origins = read_by_hand(&place.0, origins);
+    // Hers is hers, and whoever has none of that name is given the release's.
+    assert_eq!([&*origins[0][0].1, &*origins[1][0].1], ["forked", "seed"]);
+    for named in ["r:local.base", "r:local.same", "r:local.source"] {
+        assert_eq!(open.runs(theirs, named).await, version("1.0.0"), "{named}");
+    }
+    open.closes().await;
+    let of_hers = |rows: &[Vec<(String, String)>]| {
+        let hers = hers.to_string();
+        let hers = rows.iter().filter(|row| row.iter().any(|it| it.1 == hers));
+        hers.cloned().collect::<Vec<_>>()
+    };
+    let after = place.written();
+    // Of everything but the bytes of the rest of the home.
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(of_hers(before), of_hers(after));
+    }
+}
+
+/// Pinned, or the base of one of their own: it is held for them, and what
+/// they run is what they ran.
+#[tokio::test]
+async fn a_version_its_person_chose_or_forked_runs_on_and_the_next_is_held_for_them() {
+    let names = ["left", "chosen", "forked"];
+    let [first, next] = ["1.0.0", "1.1.0"].map(|version| {
+        let named = names.map(|name| format!("r:local.{name}:{version}"));
+        ships(&named.each_ref().map(String::as_str))
+    });
+    let place = Place::made(&first).await;
+    let (open, alice) = place.followed(&first).await;
+    let hers = open.athanor(&alice).await;
+    open.activates(&alice, "r:local.chosen:1.0.0").await;
+    open.forks(&alice, "r:local.forked", "r:local.mine").await;
+    open.closes().await;
+    let (open, _) = place.followed(&next).await;
+    for (name, runs) in [("left", "1.1.0"), ("chosen", "1.0.0"), ("forked", "1.0.0")] {
+        let named = format!("r:local.{name}");
+        assert_eq!(open.runs(hers, &named).await, version(runs), "{name}");
+        let next = format!("{named}:1.1.0");
+        assert_eq!(open.runs(hers, &next).await, version("1.1.0"), "{name}");
+    }
+    open.closes().await;
+}
+
+#[tokio::test]
+async fn an_opening_that_ships_nothing_new_writes_a_record_and_nothing_else() {
+    let shipped = ships(&["r:local.a:1.0.0", "r:local.b:1.0.0", "t:local.c:1.0.0"]);
+    let place = Place::made(&shipped).await;
+    let follows = "SELECT count(*) FROM outbox WHERE kind = 'sanctum.athanor.follow'";
+    let all = "SELECT count(*) FROM outbox";
+    let bytes = |folder: &Path| {
+        let mut files = Vec::new();
+        let mut folders = vec![folder.join("blobs")];
+        while let Some(folder) = folders.pop() {
+            for item in std::fs::read_dir(folder).unwrap() {
+                let item = item.unwrap();
+                if item.file_type().unwrap().is_dir() {
+                    folders.push(item.path());
+                } else {
+                    let written = item.metadata().unwrap().modified().unwrap();
+                    files.push((item.path(), written));
+                }
+            }
+        }
+        files.sort();
+        files
+    };
+    let (before, blobs) = (place.written(), bytes(&place.0));
+    // The two reagents are the same bytes.
+    assert_eq!(blobs.len(), shipped.len() - 1);
+    let (owed, records) = (place.count(follows), place.count(all));
+    for nth in 1..=3 {
+        let open = place.opens(&shipped);
+        assert_eq!(open.follows().await, Ok(0));
+        assert_eq!(open.ceiling.asked.load(Ordering::Relaxed), 0);
+        open.closes().await;
+        assert_eq!(place.count(follows), owed + nth);
+        assert_eq!(place.count(all), records + nth);
+        assert_eq!(
+            (place.written(), bytes(&place.0)),
+            (before.clone(), blobs.clone())
+        );
+    }
+}
+
+/// Whoever the release could not be brought to ends the opening, by the name
+/// of who gave up on whom. What was given up on then keeps the next from
+/// nothing, and the next brings them all they were not given.
+#[tokio::test(start_paused = true)]
+async fn an_athanor_that_was_given_up_on_shuts_that_opening_and_catches_up_at_the_next() {
+    let shipped = ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"]);
+    let place = Place::new();
+    let open = place.opens(&shipped);
+    let hers = open.athanor(&open.alice().await).await;
+    resident(&open.sanctum, someone()).await;
+    let theirs = athanor_of(someone());
+    open.ceiling_of(hers, Err(UNAVAILABLE));
+    let gave_up = Unfollowed::GaveUp {
+        consumer: "compendium.fill",
+        athanor: hers,
+    };
+    assert_eq!(open.follows().await, Err(gave_up.clone()));
+    assert_eq!(
+        gave_up.to_string(),
+        format!("compendium.fill could not bring this release to {hers}")
+    );
+    // What she was owed as her athanor was made, and what this opening owed.
+    let parked = open.sanctum.store().parked().await.unwrap();
+    let kinds: Vec<_> = parked.iter().map(|it| &*it.kind).collect();
+    assert_eq!(kinds, ["sanctum.athanor.made", "sanctum.athanor.follow"]);
+    assert_eq!(open.runs(hers, "r:local.a").await, None);
+    open.closes().await;
+
+    for _ in 0..2 {
+        let open = place.opens(&shipped);
+        assert_eq!(open.follows().await, Ok(0));
+        assert_eq!(open.sanctum.store().parked().await.unwrap(), parked);
+        for athanor in [hers, theirs] {
+            for named in ["r:local.a", "r:local.b"] {
+                assert_eq!(open.runs(athanor, named).await, version("1.0.0"));
+            }
+        }
+        open.closes().await;
+    }
+}
+
+/// Theirs is left whole, nobody waits for them, and they are brought it once
+/// they have room.
+#[tokio::test]
+async fn a_person_who_is_full_keeps_what_runs_and_shuts_the_home_to_nobody() {
+    let first = ships(&["r:local.a:1.0.0"]);
+    let next = ships(&["r:local.a:1.1.0", "r:local.b:1.0.0"]);
+    let place = Place::made(&first).await;
+    let open = place.opens(&first);
+    let hers = open.athanor(&open.alice().await).await;
+    resident(&open.sanctum, someone()).await;
+    let theirs = athanor_of(someone());
+    assert_eq!(open.follows().await, Ok(0));
+    open.closes().await;
+
+    let sizes =
+        format!("SELECT sum(size) FROM blobs WHERE charged_to = '{hers}' AND state = 'live'");
+    let has = place.count(&sizes);
+    let of_hers = format!("SELECT * FROM compendium_versions WHERE athanor_id = '{hers}'");
+    let before = read_by_hand(&place.0, &of_hers);
+    let open = place.opens(&next);
+    // There is room for the first of the two, and not for both.
+    let a = u64::try_from(
+        std::fs::read(
+            release("one", "a", "1.1.0", "").join("entries/local/r/a/1.1.0/reagent.wasm"),
+        )
+        .unwrap()
+        .len(),
+    )
+    .unwrap();
+    open.ceiling_of(hers, Ok(has + a));
+    assert_eq!(open.follows().await, Ok(1));
+    assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
+    assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
+    assert_eq!(open.runs(hers, "r:local.b").await, None);
+    assert_eq!(open.runs(theirs, "r:local.a").await, version("1.1.0"));
+    assert_eq!(open.runs(theirs, "r:local.b").await, version("1.0.0"));
+    open.closes().await;
+    assert_eq!(read_by_hand(&place.0, &of_hers), before);
+
+    let (open, _) = place.followed(&next).await;
+    assert_eq!(open.runs(hers, "r:local.a").await, version("1.1.0"));
+    assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
+    open.closes().await;
+}
+
+/// One nobody may enter is passed over, and one whose file is put back is as
+/// old as that is. Neither is written down anywhere to be behind.
+#[tokio::test]
+async fn an_athanor_that_was_passed_over_or_put_back_catches_up_at_the_next_opening() {
+    let [first, next] = ["1.0.0", "1.1.0"].map(|it| ships(&[&format!("r:local.a:{it}")]));
+    let place = Place::made(&first).await;
+    let open = place.opens(&first);
+    let caller = open.alice().await;
+    let hers = open.athanor(&caller).await;
+    open.closes().await;
+    let file = place.0.join("home.db");
+    let backup = std::fs::read(&file).unwrap();
+
+    let (open, _) = place.followed(&next).await;
+    assert_eq!(open.runs(hers, "r:local.a").await, version("1.1.0"));
+    open.closes().await;
+    std::fs::write(&file, backup).unwrap();
+
+    // Put back, and nobody is let in: it is as it was.
+    let open = place.opens(&next);
+    deny(&open.sanctum, caller.person().unwrap()).await;
+    assert_eq!(open.follows().await, Ok(0));
+    assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
+    open.closes().await;
+    let admits = "UPDATE sanctum_people SET state = 'admitted'";
+    arca::testkit::by_hand(&place.0, admits);
+    let (open, _) = place.followed(&next).await;
+    assert_eq!(open.runs(hers, "r:local.a").await, version("1.1.0"));
+    open.closes().await;
+}
+
+#[tokio::test]
+async fn an_athanor_that_is_archived_is_left_as_it_was() {
+    let [first, next] = ["1.0.0", "1.1.0"].map(|it| ships(&[&format!("r:local.a:{it}")]));
+    let place = Place::made(&first).await;
+    let (open, alice) = place.followed(&first).await;
+    let hers = open.athanor(&alice).await;
+    archive(&open.sanctum, alice.person().unwrap()).await;
+    open.closes().await;
+    let before = place.written();
+    let follows = "SELECT count(*) FROM outbox WHERE kind = 'sanctum.athanor.follow'";
+    let owed = place.count(follows);
+    let open = place.opens(&next);
+    assert_eq!(open.follows().await, Ok(0));
+    assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
+    open.closes().await;
+    assert_eq!((place.count(follows), place.written()), (owed, before));
+}
+
+/// It is told by its name and version before anything is owed or staged,
+/// whether or not anybody has it still. As it was shipped, it opens again.
+#[tokio::test]
+async fn a_shipped_version_with_other_bytes_opens_no_home_that_had_it() {
+    let named = "r:local.a:1.0.0";
+    let place = Place::made(&ships(&[named, "r:local.b:1.0.0"])).await;
+    let changed = [ships_as("other", named), ships_as("one", "r:local.c:1.0.0")];
+    let records = "SELECT count(*) FROM outbox";
+    let is_refused = async || {
+        let (before, owed) = (place.written(), place.count(records));
+        let open = place.opens(&changed);
+        let why = open.follows().await.unwrap_err();
+        assert_eq!(why, Unfollowed::Changed(entry(named)));
+        assert!(why.to_string().contains(named), "{why}");
+        assert_eq!(open.ceiling.asked.load(Ordering::Relaxed), 0);
+        assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
+        open.closes().await;
+        assert_eq!((place.written(), place.count(records)), (before, owed));
+    };
+    is_refused().await;
+    let (open, alice) = place.followed(&ships(&[named])).await;
+    open.removes(&alice, "r:local.a").await;
+    open.closes().await;
+    is_refused().await;
+    // A version nobody was ever given is held to nothing.
+    let (open, _) = place
+        .followed(&[ships_as("other", "r:local.c:1.0.0")])
+        .await;
+    open.closes().await;
+}
