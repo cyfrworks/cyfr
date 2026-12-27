@@ -260,6 +260,10 @@ fn what_locus_and_the_home_answer_each_other_on_is_no_runs_to_reach() {
     assert_eq!(own(&whole)[2..], last);
     whole["locus"]["backends"] = role("http://127.0.0.3:4400");
     assert_eq!(own(&whole)[2..], last[..1]);
+    for bracketed in ["http://[fd00::3]", "http://[fd00::3]:4400/"] {
+        whole["locus"]["backends"] = role(bracketed);
+        assert_eq!(own(&whole)[3..], ["fd00::3/128"], "{bracketed}");
+    }
 }
 
 /// A tunnel's secret is spelled as the link service has it.
@@ -273,15 +277,17 @@ fn a_tunnel_has_the_secret_that_the_link_service_proves_itself_with() {
             "secret": secret,
         })
     };
-    for secret in vectors.cases("secrets") {
-        whole["listeners"]["tunnel"] = tunnel(&secret["text"]);
+    for case in vectors.cases("secrets") {
+        whole["listeners"]["tunnel"] = tunnel(&case["text"]);
         let told = described(&whole).unwrap_or_else(|why| panic!("{why}"));
         assert_eq!(written(&told, &whole), whole);
     }
-    for secret in vectors.cases("secret_refusals") {
-        whole["listeners"]["tunnel"] = tunnel(&secret["text"]);
+    for case in vectors.cases("secret_refusals") {
+        whole["listeners"]["tunnel"] = tunnel(&case["text"]);
         let named = "the description: listeners.tunnel.secret ";
-        assert!(why(&whole, None).starts_with(named), "{}", secret["why"]);
+        let is_named = why(&whole, None).starts_with(named);
+        let what = text_of(&case["why"]);
+        assert!(is_named, "{what}");
     }
 }
 

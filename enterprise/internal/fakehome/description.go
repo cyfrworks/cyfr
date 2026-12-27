@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -185,12 +184,14 @@ func address(pathToo bool) func(any) (string, bool) {
 	}
 }
 
-// inTheClear is the base address of a service of the island's: http, a host
-// and perhaps a port, and nothing after them but a slash.
+// clear is the base address of a service of the island's: http, a host or an
+// IPv6 address and perhaps a port, nobody it is asked as, and nothing after
+// them but a slash. crates/prima/src/locus/envelope.rs has the same.
+var clear = regexp.MustCompile(`^http://([A-Za-z0-9._-]+|\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*\])(:[0-9]+)?/?$`)
+
 func inTheClear(value any) (string, bool) {
 	said, _ := text(value)
-	at, err := url.Parse(said)
-	return said, err == nil && at.Host != "" && strings.TrimSuffix(said, "/") == "http://"+at.Host
+	return said, clear.MatchString(said)
 }
 
 func key(value any) (string, bool) {

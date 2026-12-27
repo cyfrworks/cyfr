@@ -243,9 +243,9 @@ fn socket_address(value: Value) -> Option<SocketAddr> {
 }
 
 /// The base address of a service of the island's, which is reached in the
-/// clear.
+/// clear: a host and perhaps a port, and nobody it is asked as.
 fn in_the_clear(value: Value) -> Option<String> {
-    let url = text(value)?;
+    let url = text(value).filter(|url| !url.contains('@'))?;
     envelope::base_url(&url)?
         .starts_with("http://")
         .then_some(url)
@@ -732,7 +732,8 @@ fn served(locus: &LocusEndpoint) -> impl Iterator<Item = IpAddr> {
         let authority = url.trim_start_matches("http://").trim_end_matches('/');
         let at = authority.parse::<SocketAddr>().map(|at| at.ip());
         // It may name no port.
-        at.or_else(|_| authority.parse()).ok()
+        at.or_else(|_| authority.trim_matches(['[', ']']).parse())
+            .ok()
     })
 }
 
