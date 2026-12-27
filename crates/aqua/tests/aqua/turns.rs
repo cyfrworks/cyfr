@@ -439,8 +439,13 @@ pub(crate) fn in_a_word(event: Event<ThreadEvent>) -> (u64, String) {
         ThreadEvent::Message(it) => match it.author {
             Author::Person(_) => format!("person: {}", it.body),
             Author::Aqua(_) => format!("aqua: {}", it.body),
+            Author::Home(_) => format!("home: {}", it.body),
         },
         ThreadEvent::Turn(TurnChange { state, .. }) => format!("{state:?}"),
+        ThreadEvent::Card(card) => match card.acted {
+            None => format!("card: {}", card.kind),
+            Some(acted) => format!("card: {} {}", card.kind, acted.act),
+        },
     };
     (event.seq.0, said)
 }
@@ -547,7 +552,7 @@ async fn turn(home: &Home, thread: ThreadId) -> TurnId {
 }
 
 #[tokio::test]
-async fn only_the_step_a_turn_is_at_may_call() {
+async fn only_whoever_carries_a_turn_calls_as_it() {
     let home = home(Scripted::default().then(Ok(RunState::Running)));
     let thread = home.say("k1", "Hi").await;
     let id = turn(&home, thread).await;
@@ -555,14 +560,14 @@ async fn only_the_step_a_turn_is_at_may_call() {
         let claim = TurnClaim::new(id, Generation::new(fence).unwrap(), who, None);
         home.fetches(&Caller::Turn(claim)).await
     };
-    // One it was at before, one it has not come to, and another person.
-    for (who, fence) in [(me(), 1), (me(), 3), (people().seated[1], 2)] {
+    // One who has not taken it over, and another person.
+    for (who, fence) in [(me(), 2), (me(), 3), (people().seated[1], 1)] {
         assert_eq!(calls(who, fence).await, Err(Class::Stale));
     }
-    assert_eq!(calls(me(), 2).await, Ok(()));
+    assert_eq!(calls(me(), 1).await, Ok(()));
     home.stop(me(), thread).await.unwrap();
+    assert_eq!(calls(me(), 1).await, Err(Class::Stale));
     assert_eq!(calls(me(), 2).await, Err(Class::Stale));
-    assert_eq!(calls(me(), 3).await, Err(Class::Stale));
 }
 
 #[tokio::test]
@@ -882,7 +887,7 @@ async fn a_stop_ends_what_is_being_started_and_the_turn_opens_nothing_after() {
         let goes_on = home.holds_up(start);
         let mut carried = home.carried().unwrap();
         assert_eq!(until_it_waits(&mut carried).await, None);
-        assert_eq!(home.fence(me(), id).await, Some(2));
+        assert_eq!(home.fence(me(), id).await, Some(1));
         // Whether whoever carries it on is still there or not.
         let carried = there.then_some(carried);
 
@@ -1047,7 +1052,7 @@ async fn a_turn_does_nothing_more_once_the_home_let_its_person_go() {
     home.answers(0, &reads_a_page()).await;
     // Its brain asked for a page, and nobody got it or wrote that down.
     assert_eq!(home.runs.started().len(), 1);
-    assert_eq!(home.fence(me(), turn).await, Some(2));
+    assert_eq!(home.fence(me(), turn).await, Some(1));
 }
 
 #[tokio::test]
@@ -1250,7 +1255,7 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         ScopeId::Shared(people().thread),
     ];
     let script = Scripted::default()
-        .then(ended(&calls("thread-stop", "{}")))
+        .then(ended(&calls("note-list", "{}")))
         .then(ended(&says("It says hello.")));
     let home = home(script);
     home.owners.says.lock().unwrap().push_back(Answered {
@@ -1266,7 +1271,7 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         Capture::turn(tx, &grant, turn)
     });
     let captured = captured.await.unwrap().unwrap();
-    assert_eq!(captured.text, "Called thread.stop. Answered.");
+    assert_eq!(captured.text, "Called note.list. Answered.");
     let own = ScopeId::Athanor(athanor_of(me()));
     let read = ScopeSet::from_iter([own, lent, shared]);
     assert_eq!(captured.source_scopes, read);

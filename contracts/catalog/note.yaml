@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: note
+owner: aqua
+
+operations:
+  note.add:
+    summary: Keep a note, for you and your Aqua to come back to.
+    effect: write
+    planes: [external, turn]
+    turn_approval: none
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 8192 }
+    answers:
+      added:
+        type: object
+        additionalProperties: false
+        required: [note]
+        properties:
+          note: { $ref: "#/$defs/NoteName" }
+    words:
+      title: Keep a note
+      labels: { body: Note }
+
+  note.list:
+    summary: Your notes, the newest first.
+    effect: read
+    planes: [external, turn]
+    turn_approval: none
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Those kept before this one.
+        before: { $ref: "#/$defs/NoteName" }
+    answers:
+      notes:
+        type: object
+        additionalProperties: false
+        required: [notes]
+        properties:
+          notes:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Note" }
+          # There are more, kept before this one.
+          next: { $ref: "#/$defs/NoteName" }
+    words:
+      title: Notes
+      labels: { before: Before }
+
+  note.remove:
+    summary: Throw a note away.
+    effect: destructive
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: note, kind: note }
+    args:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note: { $ref: "#/$defs/NoteName" }
+    answers:
+      removed: { type: object, additionalProperties: false, properties: {} }
+      # There was no such note.
+      absent: { type: object, additionalProperties: false, properties: {} }
+    words:
+      title: Throw this note away
+      labels: { note: Note }
+
+$defs:
+  # A note's number among its person's, as digits.
+  NoteName: { type: string, minLength: 1, maxLength: 16 }
+  Note:
+    type: object
+    additionalProperties: false
+    required: [note, body, by, at]
+    properties:
+      note: { $ref: "#/$defs/NoteName" }
+      body: { type: string, maxLength: 8192 }
+      # Who wrote it: you, or your Aqua in a turn.
+      by: { type: string, enum: [person, aqua] }
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }

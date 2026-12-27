@@ -9,6 +9,18 @@ pub mod message {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct MessageSendArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub aside: Option<bool>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub attachments: Option<Vec<Attachment>>,
         pub body: String,
         #[serde(
             default,
@@ -25,6 +37,12 @@ pub mod message {
     }
     impl ::prima::op::Bounded for MessageSendArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.attachments {
+                ::prima::op::check_len("attachments", value.len(), 0, 4)?;
+                for item in value {
+                    ::prima::op::Bounded::check(item)?;
+                }
+            }
             ::prima::op::check_text("body", &self.body, 1, 32768)?;
             if let Some(value) = &self.thread {
                 ::prima::op::check_written("thread", value, 40, 40)?;
@@ -61,7 +79,12 @@ pub mod message {
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             resource: None,
-            labels: &[("body", "Message"), ("thread", "Thread")],
+            labels: &[
+                ("aside", "To your Aqua alone"),
+                ("attachments", "Attached"),
+                ("body", "Message"),
+                ("thread", "Thread"),
+            ],
             title: "Send a message",
             sentence: None,
         };
@@ -72,6 +95,27 @@ pub mod message {
         }
     }
     impl ::prima::op::Keyed for MessageSend {}
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Attachment {
+        pub base64: String,
+        pub media_type: String,
+        pub name: String,
+    }
+    ::prima::object_only!(Attachment);
+    impl ::std::fmt::Debug for Attachment {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Attachment")
+        }
+    }
+    impl ::prima::op::Bounded for Attachment {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("base64", &self.base64, 1, 917504)?;
+            ::prima::op::check_text("media_type", &self.media_type, 1, 127)?;
+            ::prima::op::check_text("name", &self.name, 1, 255)?;
+            Ok(())
+        }
+    }
     /// What answers for `message`. `cyfrd` binds each method to its name.
     pub trait MessageHandlers: Send + Sync + 'static {
         /// Say something in a thread. In your own, your Aqua answers.

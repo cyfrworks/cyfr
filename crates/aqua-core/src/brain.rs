@@ -40,15 +40,22 @@ pub fn asked(request: &BrainRequest, model: &str, system: &str, tools: &[Tool]) 
 
 /// An operation's name as a provider takes a tool's: no dot, and a hyphen no
 /// catalog name has.
-fn to_model(operation: &str) -> String {
+pub fn to_model(operation: &str) -> String {
     operation.replace('.', "-")
+}
+
+/// The operation a brain named by a tool's name.
+pub fn from_model(tool: &str) -> String {
+    tool.replacen('-', ".", 1)
 }
 
 fn told(transcript: &Transcript) -> Vec<Told> {
     let mut messages = Vec::new();
     for message in &transcript.0 {
         let (role, content) = match message {
-            Message::Person { body, .. } => (Role::User, vec![Block::Text(body.clone())]),
+            Message::Person { body, .. } | Message::Note { body } => {
+                (Role::User, vec![Block::Text(body.clone())])
+            }
             Message::Aqua { body, calls } => {
                 let said = (!body.is_empty()).then(|| Block::Text(body.clone()));
                 let calls = calls.iter().map(call);
@@ -80,7 +87,7 @@ fn call(call: &ToolCall) -> Block {
 fn result(transcript: &Transcript, id: &CallId, outcome: &ToolOutcome) -> Block {
     let mut calls = transcript.0.iter().flat_map(|message| match message {
         Message::Aqua { calls, .. } => calls.as_slice(),
-        Message::Person { .. } | Message::Tool { .. } => &[],
+        Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
     });
     let name = calls
         .find(|call| call.id == *id)
@@ -131,7 +138,7 @@ fn said(response: Response) -> Vec<TurnEvent> {
             AnswerBlock::Text(piece) => text.push_str(&piece),
             AnswerBlock::ToolCall(call) => calls.push(TurnEvent::BrainToolCall(ToolCall {
                 id: CallId(call.id),
-                operation: call.name.replacen('-', ".", 1),
+                operation: from_model(&call.name),
                 args: call.arguments,
                 provider: call.provider_data,
             })),
@@ -147,6 +154,7 @@ fn said(response: Response) -> Vec<TurnEvent> {
     }
     // What it said before it asked is no reply yet.
     calls.insert(0, TurnEvent::BrainDelta(Delta(text)));
+    calls.push(TurnEvent::BrainDone(BrainEnd::Asked));
     calls
 }
 
@@ -233,7 +241,8 @@ mod tests {
             calls[..],
             [
                 TurnEvent::BrainDelta(before),
-                TurnEvent::BrainToolCall(call)
+                TurnEvent::BrainToolCall(call),
+                TurnEvent::BrainDone(BrainEnd::Asked)
             ]
         );
         let done = |end| [TurnEvent::BrainDone(end)];

@@ -3,13 +3,12 @@
 
 use std::fmt;
 
-use prima::json::{self, Document, Value};
-use prima::{
-    CardId, Class, MessageId, Reason, Refusal, Revision, RunId, ScopeSet, SharedThreadId, ThreadRef,
-};
+use prima::json::{self, Document, Members, Value};
+use prima::{CardId, Class, MessageId, Reason, Refusal, Revision, ScopeSet, SharedThreadId};
 use serde::{Deserialize, Serialize};
 
 use crate::Widening;
+use crate::parse::{Parsed, parse};
 
 /// A thread turns run in. A shared thread is none of these: no turn runs in
 /// one.
@@ -39,7 +38,7 @@ pub enum EndReason {
     Answered,
     Stopped,
     /// It waits for its person at a card, and nobody is watching. Settling
-    /// the card starts another turn.
+    /// the card carries it on from what was said.
     Waiting,
     Budget,
     Timeout,
@@ -63,8 +62,9 @@ macro_rules! names_unsaid {
 }
 names_unsaid!(CallId, Delta, StateKey);
 
-/// The operations a brain is offered, by name. It is an offer: the Gate
-/// decides every call.
+/// What a brain is offered, by name: operations of the catalog and what a
+/// turn does itself (`crate::parse`). It is an offer: the Gate decides
+/// every call.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ToolList(pub Vec<String>);
@@ -137,6 +137,17 @@ impl ToolOutcome {
         // What was just written reads.
         Document::parse(&text).map_or(Self::Uncertain, Self::Done)
     }
+
+    /// One answer of one member, as an operation's are.
+    fn named(answer: &str, members: impl IntoIterator<Item = (&'static str, Value)>) -> Self {
+        let mut inner = Members::new();
+        for (name, value) in members {
+            inner.insert(name.to_owned(), value);
+        }
+        let mut outer = Members::new();
+        outer.insert(answer.to_owned(), Value::Object(inner));
+        Self::of(Value::Object(outer))
+    }
 }
 
 /// How much is left of what one turn may spend.
@@ -161,14 +172,47 @@ impl Transcript {
         let (next, _) = questions.nth(1)?;
         Some(Self(self.0[next..].to_vec()))
     }
+
+    /// The calls of the last answer that asked for any, each with whether
+    /// what it came to is here.
+    fn last_calls(&self) -> impl Iterator<Item = (&ToolCall, bool)> {
+        let at = self.0.iter().rposition(
+            |message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()),
+        );
+        let (asked, after) = at.map_or((&[][..], &[][..]), |at| match &self.0[at] {
+            Message::Aqua { calls, .. } => (calls.as_slice(), &self.0[at + 1..]),
+            Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => {
+                (&[][..], &[][..])
+            }
+        });
+        asked.iter().map(move |call| {
+            let came = after
+                .iter()
+                .any(|message| matches!(message, Message::Tool { call: of, .. } if *of == call.id));
+            (call, came)
+        })
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Message {
-    Person { id: MessageId, body: String },
-    Aqua { body: String, calls: Vec<ToolCall> },
-    Tool { call: CallId, outcome: ToolOutcome },
+    Person {
+        id: MessageId,
+        body: String,
+    },
+    /// What the home says: a schedule's note, or what a card was settled as.
+    Note {
+        body: String,
+    },
+    Aqua {
+        body: String,
+        calls: Vec<ToolCall>,
+    },
+    Tool {
+        call: CallId,
+        outcome: ToolOutcome,
+    },
 }
 
 /// Whose it is and never what it says.
@@ -176,6 +220,7 @@ impl fmt::Debug for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Person { id, body } => write!(f, "{id} of {} bytes", body.len()),
+            Self::Note { body } => write!(f, "a note of {} bytes", body.len()),
             Self::Aqua { body, calls } => {
                 write!(
                     f,
@@ -214,9 +259,12 @@ pub struct HeldWrite {
 pub struct TurnState {
     pub phase: Phase,
     pub thread_kind: OwnThreadKind,
-    /// The shared thread its question was asked beside. It reaches that one
-    /// and no other.
+    /// The shared thread its question was asked beside. It writes into that
+    /// one and no other.
     pub beside: Option<SharedThreadId>,
+    /// Whether its person is there to be asked. One nobody watches does not
+    /// wait at a card: it ends, and the card waits.
+    pub watched: bool,
     pub offered: ToolList,
     /// Everything it drew on. It only grows.
     pub read_scopes: ScopeSet,
@@ -226,6 +274,9 @@ pub struct TurnState {
     pub transcript: Transcript,
     /// What the brain has said so far of the answer it is giving.
     pub saying: Delta,
+    /// Whether the brain is still asking for calls: what they come to is
+    /// told once it is through.
+    pub answering: bool,
 }
 
 /// A piece of what the brain is saying. An answer that ends the turn is
@@ -241,6 +292,8 @@ pub struct Delta(pub String);
 pub enum BrainEnd {
     /// It said this, and is done.
     Said(String),
+    /// It asked for its calls, and waits for what they come to.
+    Asked,
     /// It could not answer.
     Failed(Refusal),
 }
@@ -249,6 +302,7 @@ impl fmt::Debug for BrainEnd {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Said(body) => write!(f, "an answer of {} bytes", body.len()),
+            Self::Asked => f.write_str("calls"),
             Self::Failed(why) => write!(f, "{why:?}"),
         }
     }
@@ -262,7 +316,7 @@ pub enum Settlement {
     Denied,
 }
 
-/// What a schedule says when it fires.
+/// What a schedule or a webhook says when it fires.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleNote {
@@ -282,6 +336,8 @@ pub enum StopReason {
     Person,
     /// The right it was admitted under is gone.
     StandingEnded,
+    /// Its person sits no more in the thread it was asked beside.
+    SeatLost,
     /// Nobody carries it on: the home was closed on it.
     Abandoned,
 }
@@ -294,13 +350,16 @@ pub enum TimerId {
     Brain,
 }
 
-/// What a step came to before the home was closed on it.
+/// A step that was committed before the home was closed on its turn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StepRecord {
     pub decision: Decision,
-    /// None when nothing says whether it happened.
+    /// What it came to, or none when nothing says whether it happened.
     pub outcome: Option<ToolOutcome>,
+    /// Whether doing it again under its key does it once all the same: a
+    /// read, or what its owner knows again by that key.
+    pub repeatable: bool,
 }
 
 /// Something that happened to a turn.
@@ -310,7 +369,7 @@ pub enum TurnEvent {
     UserMessage(Message),
     BrainDelta(Delta),
     /// One call the brain asked for. An answer that asks for several gives
-    /// one event for each.
+    /// one event for each, and `BrainDone(BrainEnd::Asked)` after the last.
     BrainToolCall(ToolCall),
     BrainDone(BrainEnd),
     ToolResult {
@@ -323,6 +382,8 @@ pub enum TurnEvent {
         call: CallId,
         card: CardId,
     },
+    /// Of a card this turn waits at, or of the one it ended at: that one
+    /// carries it on from where it was.
     CardSettled {
         call: CallId,
         outcome: Settlement,
@@ -360,11 +421,19 @@ pub struct BrainRequest {
 }
 
 /// What a turn waits for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitFor {
     Card(CardId),
-    Run(RunId),
+}
+
+/// Where a turn writes: its own thread, or the one it was asked beside. It
+/// names no other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Own,
+    Beside(SharedThreadId),
 }
 
 /// A thread card to place: content with acts of its own, which carries no
@@ -372,9 +441,12 @@ pub enum WaitFor {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardSpec {
-    /// The turn's own thread, or the one it was asked beside.
-    pub thread: ThreadRef,
+    /// The call that asked for it.
+    pub call: CallId,
+    pub place: Place,
     pub kind: String,
+    /// What its person may do with it, by name.
+    pub acts: Vec<String>,
     pub content: Document,
 }
 
@@ -382,8 +454,8 @@ impl fmt::Debug for CardSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "a card in {} of {} bytes",
-            self.thread,
+            "a card in {:?} of {} bytes",
+            self.place,
             self.content.bytes()
         )
     }
@@ -392,7 +464,7 @@ impl fmt::Debug for CardSpec {
 /// The page whose state a write is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct FrameTarget(pub ThreadRef);
+pub struct FrameTarget(pub Place);
 
 /// One key of a page's state.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -409,25 +481,91 @@ pub enum Decision {
     PostMessage(NewMessage),
     /// Where others read, as the person's Aqua.
     SayAloud {
+        /// The call that asked for it.
+        call: CallId,
         thread: SharedThreadId,
         line: NewMessage,
     },
     PlaceCard(CardSpec),
     WriteFrameState {
+        /// The call that asked for it.
+        call: CallId,
         target: FrameTarget,
         key: StateKey,
         value: Document,
         /// The revision the brain read. A write of another is a conflict.
         at_revision: Revision,
     },
-    /// Ask the person whether a held write may be made after all.
+    /// Ask the person whether the held write may be made after all.
     RequestScopeCard(Widening),
     Wait(WaitFor),
     EndTurn(EndReason),
 }
 
+impl Decision {
+    /// The call that asked for it, of what a call asks for.
+    pub fn call(&self) -> Option<&CallId> {
+        match self {
+            Self::CallTool(call) => Some(&call.id),
+            Self::SayAloud { call, .. } | Self::WriteFrameState { call, .. } => Some(call),
+            Self::PlaceCard(spec) => Some(&spec.call),
+            Self::CallBrain(_)
+            | Self::PostMessage(_)
+            | Self::RequestScopeCard(_)
+            | Self::Wait(_)
+            | Self::EndTurn(_) => None,
+        }
+    }
+
+    /// Whether it writes where others read.
+    fn is_aloud(&self) -> bool {
+        match self {
+            Self::SayAloud { .. } => true,
+            Self::PlaceCard(spec) => matches!(spec.place, Place::Beside(_)),
+            Self::WriteFrameState { target, .. } => matches!(target.0, Place::Beside(_)),
+            Self::CallBrain(_)
+            | Self::CallTool(_)
+            | Self::PostMessage(_)
+            | Self::RequestScopeCard(_)
+            | Self::Wait(_)
+            | Self::EndTurn(_) => false,
+        }
+    }
+}
+
 /// The most characters one message holds.
 pub const MAX_MESSAGE_CHARS: usize = 32_768;
+
+const NOT_OFFERED: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("tool_not_offered"),
+    "There is no such tool here.",
+);
+const NOT_BESIDE: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("no_thread_beside"),
+    "This was not asked beside a shared thread, so nothing of it goes into one.",
+);
+const DENIED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("denied_by_person"),
+    "Your person said no to this.",
+);
+const HELD_ALREADY: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("write_already_held"),
+    "Something else waits for your person's yes. Do this again once that is decided.",
+);
+const DROPPED: Refusal = Refusal::new(
+    Class::Cancelled,
+    Reason::new("turn_ended_first"),
+    "This was not done: what asked for it ended first.",
+);
+const SAID_NOTHING: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("brain_said_nothing"),
+    "The brain gave no answer.",
+);
 
 /// Where the turn is after `event`, and what to do about it.
 ///
@@ -444,7 +582,7 @@ impl TurnState {
     pub fn summary(&self) -> String {
         let made = self.transcript.0.iter().flat_map(|message| match message {
             Message::Aqua { calls, .. } => calls.as_slice(),
-            Message::Person { .. } | Message::Tool { .. } => &[],
+            Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
         });
         let mut made: Vec<_> = made.map(|call| call.operation.as_str()).collect();
         made.sort_unstable();
@@ -470,33 +608,61 @@ impl TurnState {
         if let Phase::Ended(_) = self.phase {
             return Vec::new();
         }
+        let (idle, asked) = (self.phase == Phase::Idle, self.phase == Phase::AwaitBrain);
         match event {
             TurnEvent::Stop(_) => self.end(EndReason::Stopped),
-            TurnEvent::Timeout(_) => self.end(EndReason::Timeout),
-            TurnEvent::UserMessage(message) if self.phase == Phase::Idle => {
+            TurnEvent::Timeout(TimerId::Turn) => self.end(EndReason::Timeout),
+            TurnEvent::Timeout(TimerId::Brain) if asked => self.end(EndReason::Timeout),
+            TurnEvent::UserMessage(message) if idle => {
                 self.transcript.0.push(message);
                 self.ask()
             }
-            TurnEvent::BrainDelta(Delta(piece)) if self.phase == Phase::AwaitBrain => {
+            TurnEvent::ScheduleFired(note) if idle => {
+                self.transcript.0.push(Message::Note { body: note.body });
+                self.ask()
+            }
+            TurnEvent::CardSettled { call, outcome } if idle => self.goes_on_from(&call, outcome),
+            TurnEvent::BrainDelta(Delta(piece)) if asked => {
                 self.saying.0.push_str(&piece);
                 Vec::new()
             }
-            TurnEvent::BrainToolCall(call) if self.still_calling() => self.call(call),
-            TurnEvent::BrainDone(end) if self.phase == Phase::AwaitBrain => self.answered(end),
-            TurnEvent::ToolResult { call, result, read } => self.result(call, result, &read),
-            TurnEvent::UserMessage(_)
+            TurnEvent::BrainToolCall(call) if asked || self.answering => self.call(call),
+            TurnEvent::BrainDone(end) if asked => self.answered(end),
+            TurnEvent::BrainDone(end) if self.answering => self.asked_all(end),
+            TurnEvent::ToolResult { call, result, read } => self.result(&call, result, &read),
+            TurnEvent::CardRaised { call, card } => self.raised(&call, card),
+            TurnEvent::CardSettled { call, outcome } => self.settled(&call, outcome),
+            TurnEvent::WriteHeld { call, widening } => self.holds(&call, widening),
+            TurnEvent::FrameStateWritten { call, revision } => {
+                let written = [("revision", Value::from(revision.0))];
+                self.result(
+                    &call,
+                    ToolOutcome::named("written", written),
+                    &ScopeSet::new(),
+                )
+            }
+            TurnEvent::FrameStateConflict {
+                call,
+                current,
+                revision,
+            } => {
+                let stands = [
+                    ("current", current.value().clone()),
+                    ("revision", Value::from(revision.0)),
+                ];
+                self.result(
+                    &call,
+                    ToolOutcome::named("conflict", stands),
+                    &ScopeSet::new(),
+                )
+            }
+            TurnEvent::Recovered(steps) => self.recovered(steps),
+            TurnEvent::Timeout(TimerId::Brain)
+            | TurnEvent::UserMessage(_)
+            | TurnEvent::ScheduleFired(_)
             | TurnEvent::BrainDelta(_)
             | TurnEvent::BrainToolCall(_)
-            | TurnEvent::BrainDone(_)
-            // Nothing this turn decides raises a card, holds a write or
-            // writes a page, so none of these is an answer to it.
-            | TurnEvent::CardRaised { .. }
-            | TurnEvent::CardSettled { .. }
-            | TurnEvent::WriteHeld { .. }
-            | TurnEvent::FrameStateWritten { .. }
-            | TurnEvent::FrameStateConflict { .. }
-            | TurnEvent::ScheduleFired(_)
-            | TurnEvent::Recovered(_) => Vec::new(),
+            | TurnEvent::BrainDone(_) => Vec::new(),
         }
     }
 
@@ -505,6 +671,7 @@ impl TurnState {
         self.pending.clear();
         self.held = None;
         self.saying = Delta::default();
+        self.answering = false;
         vec![Decision::EndTurn(why)]
     }
 
@@ -515,18 +682,87 @@ impl TurnState {
         };
         self.budget.brain_calls = left;
         self.phase = Phase::AwaitBrain;
-        vec![Decision::CallBrain(BrainRequest {
-            transcript: self.transcript.clone(),
-            tools: self.offered.clone(),
-        })]
+        vec![self.request()]
     }
 
-    /// Whether the brain may still ask for a call: its answer has not come,
-    /// or is one whose calls are all out.
-    fn still_calling(&self) -> bool {
-        self.phase == Phase::AwaitBrain
-            || self.phase == Phase::AwaitTool
-                && matches!(self.transcript.0.last(), Some(Message::Aqua { .. }))
+    fn request(&self) -> Decision {
+        Decision::CallBrain(BrainRequest {
+            transcript: self.transcript.clone(),
+            tools: self.offered.clone(),
+        })
+    }
+
+    /// What the call `call` that is out asks for, as it was decided.
+    pub fn decides(&self, call: &CallId) -> Option<Decision> {
+        let out = self.pending.iter().find(|it| it.call.id == *call)?;
+        self.decision(&out.call).ok()
+    }
+
+    /// The brain is to be asked as it was when the turn last asked it.
+    pub fn asks(&self) -> Option<Decision> {
+        (self.phase == Phase::AwaitBrain).then(|| self.request())
+    }
+
+    /// Where the turn is with what is out: at a card while a call waits at
+    /// one, at its calls while any is out or the brain may still ask for
+    /// one, and else at the brain, which is told what they came to.
+    fn goes_on(&mut self) -> Vec<Decision> {
+        let at_card = self.held.is_some() || self.pending.iter().any(|it| it.card.is_some());
+        if at_card {
+            self.phase = Phase::AwaitCard;
+        } else if !self.pending.is_empty() || self.answering {
+            self.phase = Phase::AwaitTool;
+        } else {
+            return self.ask();
+        }
+        Vec::new()
+    }
+
+    /// What `call` asks for, or why it is none: it does not read, the brain
+    /// was not offered it, or it reaches where this turn does not.
+    fn decision(&self, call: &ToolCall) -> Result<Decision, Refusal> {
+        let parsed = parse(call)?;
+        if !self.offered.0.contains(&call.operation) {
+            return Err(NOT_OFFERED);
+        }
+        let id = || call.id.clone();
+        let place = |beside: bool| match (beside, self.beside) {
+            (false, _) => Ok(Place::Own),
+            (true, Some(thread)) => Ok(Place::Beside(thread)),
+            (true, None) => Err(NOT_BESIDE),
+        };
+        Ok(match parsed {
+            Parsed::Operation => Decision::CallTool(call.clone()),
+            Parsed::Say { line } => Decision::SayAloud {
+                call: id(),
+                thread: self.beside.ok_or(NOT_BESIDE)?,
+                line,
+            },
+            Parsed::Place {
+                beside,
+                kind,
+                acts,
+                content,
+            } => Decision::PlaceCard(CardSpec {
+                call: id(),
+                place: place(beside)?,
+                kind,
+                acts,
+                content,
+            }),
+            Parsed::Write {
+                beside,
+                key,
+                value,
+                at_revision,
+            } => Decision::WriteFrameState {
+                call: id(),
+                target: FrameTarget(place(beside)?),
+                key,
+                value,
+                at_revision,
+            },
+        })
     }
 
     fn call(&mut self, call: ToolCall) -> Vec<Decision> {
@@ -535,12 +771,18 @@ impl TurnState {
         };
         if self.phase == Phase::AwaitBrain {
             self.phase = Phase::AwaitTool;
+            self.answering = true;
             self.transcript.0.push(Message::Aqua {
                 body: std::mem::take(&mut self.saying).0,
                 calls: Vec::new(),
             });
         }
-        let Some(Message::Aqua { calls, .. }) = self.transcript.0.last_mut() else {
+        // The answer that is being given is the last there is.
+        let answer = self.transcript.0.iter_mut().rev().find_map(|it| match it {
+            Message::Aqua { calls, .. } => Some(calls),
+            Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => None,
+        });
+        let Some(calls) = answer else {
             return Vec::new();
         };
         // Two calls of one name could not be told apart by their results.
@@ -549,17 +791,31 @@ impl TurnState {
         }
         self.budget.tool_calls = left;
         calls.push(call.clone());
-        self.pending.push(PendingCall {
-            call: call.clone(),
-            card: None,
-        });
-        vec![Decision::CallTool(call)]
+        match self.decision(&call) {
+            Ok(decision) => {
+                self.pending.push(PendingCall { call, card: None });
+                vec![decision]
+            }
+            // What cannot be done is told with what the others came to.
+            Err(why) => {
+                self.transcript.0.push(Message::Tool {
+                    call: call.id,
+                    outcome: ToolOutcome::Refused(why),
+                });
+                Vec::new()
+            }
+        }
     }
 
     fn answered(&mut self, end: BrainEnd) -> Vec<Decision> {
         let body = match end {
             BrainEnd::Said(body) => body,
             BrainEnd::Failed(why) => return self.end(EndReason::Failed(why)),
+            // It asked for nothing: what it said meanwhile is all there is.
+            BrainEnd::Asked if self.saying.0.trim().is_empty() => {
+                return self.end(EndReason::Failed(SAID_NOTHING));
+            }
+            BrainEnd::Asked => std::mem::take(&mut self.saying).0,
         };
         let mut decided: Vec<Decision> = pieces(&body)
             .map(|piece| {
@@ -576,18 +832,200 @@ impl TurnState {
         decided
     }
 
-    fn result(&mut self, call: CallId, outcome: ToolOutcome, read: &ScopeSet) -> Vec<Decision> {
-        let Some(at) = self.pending.iter().position(|it| it.call.id == call) else {
+    /// The brain is through asking for calls.
+    fn asked_all(&mut self, end: BrainEnd) -> Vec<Decision> {
+        self.answering = false;
+        match end {
+            BrainEnd::Failed(why) => self.end(EndReason::Failed(why)),
+            BrainEnd::Said(_) | BrainEnd::Asked => self.goes_on(),
+        }
+    }
+
+    fn result(&mut self, call: &CallId, outcome: ToolOutcome, read: &ScopeSet) -> Vec<Decision> {
+        let Some(at) = self.pending.iter().position(|it| it.call.id == *call) else {
             return Vec::new();
         };
         self.pending.remove(at);
-        self.read_scopes.absorb(read);
-        self.transcript.0.push(Message::Tool { call, outcome });
-        if self.pending.is_empty() {
-            self.ask()
-        } else {
-            Vec::new()
+        if self.held.as_ref().is_some_and(|held| held.call == *call) {
+            self.held = None;
         }
+        self.read_scopes.absorb(read);
+        self.transcript.0.push(Message::Tool {
+            call: call.clone(),
+            outcome,
+        });
+        self.goes_on()
+    }
+
+    /// The call waits at `card`, if its person is there to be asked. If
+    /// nobody is, the turn ends and the card waits for them.
+    fn raised(&mut self, call: &CallId, card: CardId) -> Vec<Decision> {
+        let Some(waiting) = self.pending.iter_mut().find(|it| it.call.id == *call) else {
+            return Vec::new();
+        };
+        waiting.card = Some(card);
+        if !self.watched {
+            return self.end(EndReason::Waiting);
+        }
+        self.phase = Phase::AwaitCard;
+        vec![Decision::Wait(WaitFor::Card(card))]
+    }
+
+    /// A card was settled: what waited at it is tried again as it was, and
+    /// checked again where it is done, or the brain is told no.
+    fn settled(&mut self, call: &CallId, outcome: Settlement) -> Vec<Decision> {
+        let is_held = self.held.as_ref().is_some_and(|held| held.call == *call);
+        let waits = |it: &&mut PendingCall| it.call.id == *call && (it.card.is_some() || is_held);
+        let Some(waiting) = self.pending.iter_mut().find(waits) else {
+            return Vec::new();
+        };
+        if outcome == Settlement::Denied {
+            return self.result(call, ToolOutcome::Refused(DENIED), &ScopeSet::new());
+        }
+        waiting.card = None;
+        let asked = waiting.call.clone();
+        let again = match self.held.take_if(|_| is_held) {
+            Some(held) => Ok(*held.write),
+            None => self.decision(&asked),
+        };
+        match again {
+            Ok(decision) => {
+                let mut decided = vec![decision];
+                decided.extend(self.goes_on());
+                decided
+            }
+            Err(why) => self.result(call, ToolOutcome::Refused(why), &ScopeSet::new()),
+        }
+    }
+
+    /// A write where others read was refused for now: its person is asked.
+    /// One such write waits at a time.
+    fn holds(&mut self, call: &CallId, widening: Widening) -> Vec<Decision> {
+        let Some(waiting) = self.pending.iter().find(|it| it.call.id == *call) else {
+            return Vec::new();
+        };
+        // Nothing else is held: no other write is refused so.
+        let Some(write) = self.decision(&waiting.call).ok().filter(Decision::is_aloud) else {
+            return Vec::new();
+        };
+        match &self.held {
+            // It is asked about already.
+            Some(held) if held.call == *call => return Vec::new(),
+            Some(_) => {
+                return self.result(call, ToolOutcome::Refused(HELD_ALREADY), &ScopeSet::new());
+            }
+            None => {}
+        }
+        self.held = Some(HeldWrite {
+            call: call.clone(),
+            write: Box::new(write),
+            widening: widening.clone(),
+        });
+        self.phase = Phase::AwaitCard;
+        vec![Decision::RequestScopeCard(widening)]
+    }
+
+    /// A turn that ended at a card nobody watched goes on from what was
+    /// said, now that the card is settled: the call that waited is made
+    /// again, or the brain is told no. Whatever else was out then was not
+    /// done.
+    fn goes_on_from(&mut self, call: &CallId, outcome: Settlement) -> Vec<Decision> {
+        let left: Vec<ToolCall> = self
+            .transcript
+            .last_calls()
+            .filter(|(_, came)| !came)
+            .map(|(call, _)| call.clone())
+            .collect();
+        let mut again = None;
+        for asked in left {
+            let dropped = if asked.id != *call {
+                Some(DROPPED)
+            } else if outcome == Settlement::Denied {
+                Some(DENIED)
+            } else {
+                match self.decision(&asked) {
+                    Ok(decision) => {
+                        again = Some((asked.clone(), decision));
+                        None
+                    }
+                    Err(why) => Some(why),
+                }
+            };
+            if let Some(why) = dropped {
+                self.transcript.0.push(Message::Tool {
+                    call: asked.id,
+                    outcome: ToolOutcome::Refused(why),
+                });
+            }
+        }
+        match again {
+            Some((call, decision)) => {
+                self.pending.push(PendingCall { call, card: None });
+                self.phase = Phase::AwaitTool;
+                vec![decision]
+            }
+            None => self.ask(),
+        }
+    }
+
+    /// The home opened again on this turn. What a step came to and the turn
+    /// has not heard is told to it. A step nothing is known of is done again
+    /// under its key where that does it once, and is told as uncertain where
+    /// it does not: it is never repeated silently.
+    fn recovered(&mut self, steps: Vec<StepRecord>) -> Vec<Decision> {
+        let mut decided = Vec::new();
+        for step in steps {
+            if let Phase::Ended(_) = self.phase {
+                break;
+            }
+            let call = step.decision.call().cloned();
+            // What waits for its person is not out: it is done again by
+            // their yes and by nothing else.
+            let is_out = |state: &Self, call: &CallId| {
+                let is_held = state.held.as_ref().is_some_and(|held| held.call == *call);
+                let mut out = state.pending.iter();
+                !is_held && out.any(|it| it.call.id == *call && it.card.is_none())
+            };
+            match (step.outcome, call) {
+                (Some(outcome), Some(call)) => {
+                    decided.extend(self.result(&call, outcome, &ScopeSet::new()));
+                }
+                (None, Some(call)) if !is_out(self, &call) => {}
+                (None, Some(_)) if step.repeatable => decided.push(step.decision),
+                (None, Some(call)) => {
+                    decided.extend(self.result(&call, ToolOutcome::Uncertain, &ScopeSet::new()));
+                }
+                (None, None) => match step.decision {
+                    Decision::CallBrain(_) if self.phase == Phase::AwaitBrain => {
+                        decided.push(self.request());
+                    }
+                    Decision::RequestScopeCard(widening)
+                        if self.held.as_ref().is_some_and(|it| it.widening == widening) =>
+                    {
+                        decided.push(Decision::RequestScopeCard(widening));
+                    }
+                    Decision::CallBrain(_)
+                    | Decision::RequestScopeCard(_)
+                    | Decision::CallTool(_)
+                    | Decision::PostMessage(_)
+                    | Decision::SayAloud { .. }
+                    | Decision::PlaceCard(_)
+                    | Decision::WriteFrameState { .. }
+                    | Decision::Wait(_)
+                    | Decision::EndTurn(_) => {}
+                },
+                (Some(_), None) => {}
+            }
+        }
+        // Only the last asking of the brain is still owed.
+        let asks = |it: &Decision| matches!(it, Decision::CallBrain(_));
+        let last = decided.iter().rposition(asks);
+        let mut at = 0;
+        decided.retain(|it| {
+            at += 1;
+            !asks(it) || Some(at - 1) == last
+        });
+        decided
     }
 }
 
@@ -603,435 +1041,4 @@ fn pieces(body: &str) -> impl Iterator<Item = &str> {
         rest = after;
         Some(piece)
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use prima::AthanorId;
-    use prima::testkit::{read_back, stored};
-
-    use super::*;
-
-    const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
-
-    fn person(body: &str) -> Message {
-        Message::Person {
-            id: MessageId::mint(1, [1; 10]),
-            body: body.to_owned(),
-        }
-    }
-
-    fn call(id: &str) -> ToolCall {
-        ToolCall {
-            id: CallId(id.to_owned()),
-            operation: "run.start".to_owned(),
-            args: r#"{"entry":"r:local.http"}"#.to_owned(),
-            provider: None,
-        }
-    }
-
-    fn scope(n: u8) -> ScopeSet {
-        ScopeSet::from_iter([prima::ScopeId::Athanor(AthanorId::mint(1, [n; 10]))])
-    }
-
-    fn came(id: &str, read: ScopeSet) -> TurnEvent {
-        TurnEvent::ToolResult {
-            call: CallId(id.to_owned()),
-            result: ToolOutcome::of(Value::from("a page")),
-            read,
-        }
-    }
-
-    fn said(body: &str) -> TurnEvent {
-        TurnEvent::BrainDone(BrainEnd::Said(body.to_owned()))
-    }
-
-    const STOP: TurnEvent = TurnEvent::Stop(StopReason::Person);
-
-    fn idle() -> TurnState {
-        TurnState {
-            phase: Phase::Idle,
-            thread_kind: OwnThreadKind::Daily,
-            beside: None,
-            offered: ToolList(vec!["run.start".to_owned()]),
-            read_scopes: scope(1),
-            pending: vec![],
-            held: None,
-            budget: TurnBudget {
-                brain_calls: 3,
-                tool_calls: 3,
-            },
-            transcript: Transcript::default(),
-            saying: Delta::default(),
-        }
-    }
-
-    /// Where `state` is after `events`, and everything they decided.
-    fn after(
-        mut state: TurnState,
-        events: impl IntoIterator<Item = TurnEvent>,
-    ) -> (TurnState, Vec<Decision>) {
-        let mut all = Vec::new();
-        for event in events {
-            let (next, decided) = step(&state, event);
-            state = next;
-            all.extend(decided);
-        }
-        (state, all)
-    }
-
-    fn asked() -> TurnState {
-        after(idle(), [TurnEvent::UserMessage(person("Hi"))]).0
-    }
-
-    fn post(body: &str) -> Decision {
-        Decision::PostMessage(NewMessage {
-            body: body.to_owned(),
-        })
-    }
-
-    #[test]
-    fn a_message_asks_the_brain_and_its_answer_ends_the_turn() {
-        let (state, decided) = step(&idle(), TurnEvent::UserMessage(person("Hi")));
-        let request = BrainRequest {
-            transcript: Transcript(vec![person("Hi")]),
-            tools: idle().offered,
-        };
-        assert_eq!(decided, [Decision::CallBrain(request)]);
-        assert_eq!(
-            (&state.phase, state.budget.brain_calls),
-            (&Phase::AwaitBrain, 2)
-        );
-
-        let (state, decided) = step(&state, said("Hello."));
-        let ends = Decision::EndTurn(EndReason::Answered);
-        assert_eq!(decided, [post("Hello."), ends]);
-        assert_eq!(state.phase, Phase::Ended(EndReason::Answered));
-    }
-
-    #[test]
-    fn a_call_is_made_and_what_it_came_to_goes_back_to_the_brain() {
-        let (state, decided) = after(
-            asked(),
-            [
-                TurnEvent::BrainDelta(Delta("I will look.".to_owned())),
-                TurnEvent::BrainToolCall(call("c1")),
-            ],
-        );
-        assert_eq!(decided, [Decision::CallTool(call("c1"))]);
-        assert_eq!(state.phase, Phase::AwaitTool);
-
-        let (state, decided) = step(&state, came("c1", scope(2)));
-        let [Decision::CallBrain(request)] = &decided[..] else {
-            panic!("{decided:?}")
-        };
-        let told = [
-            person("Hi"),
-            Message::Aqua {
-                body: "I will look.".to_owned(),
-                calls: vec![call("c1")],
-            },
-            Message::Tool {
-                call: CallId("c1".to_owned()),
-                outcome: ToolOutcome::of(Value::from("a page")),
-            },
-        ];
-        assert_eq!(request.transcript.0, told);
-        assert_eq!((&state.phase, state.pending.len()), (&Phase::AwaitBrain, 0));
-        // What it read is what it may only say to those who could.
-        let mut read = scope(1);
-        read.absorb(&scope(2));
-        assert_eq!(state.read_scopes, read);
-    }
-
-    #[test]
-    fn the_brain_is_asked_once_every_call_of_its_answer_came_back() {
-        let calls = ["c1", "c2", "c2"].map(|id| TurnEvent::BrainToolCall(call(id)));
-        let (state, decided) = after(asked(), calls);
-        assert_eq!(decided.len(), 2);
-        // One nobody asked for is no result of this turn's.
-        let (state, decided) = after(state, [came("c9", scope(9)), came("c2", scope(1))]);
-        assert_eq!((&state.phase, decided.len()), (&Phase::AwaitTool, 0));
-        assert_eq!(state.read_scopes, scope(1));
-        // Its answer is over: it asks for nothing more until it is told.
-        let late = step(&state, TurnEvent::BrainToolCall(call("c3")));
-        assert_eq!(late, (state.clone(), vec![]));
-        let (state, decided) = step(&state, came("c1", scope(1)));
-        assert_eq!(state.phase, Phase::AwaitBrain);
-        assert!(matches!(decided[..], [Decision::CallBrain(_)]));
-    }
-
-    #[test]
-    fn a_stop_that_is_first_leaves_nothing_of_a_late_answer() {
-        let (stopped, decided) = step(&asked(), STOP);
-        assert_eq!(decided, [Decision::EndTurn(EndReason::Stopped)]);
-        assert_eq!(stopped.phase, Phase::Ended(EndReason::Stopped));
-        for late in [
-            said("Hello."),
-            TurnEvent::BrainToolCall(call("c1")),
-            TurnEvent::BrainDelta(Delta("Hel".to_owned())),
-            STOP,
-        ] {
-            assert_eq!(step(&stopped, late), (stopped.clone(), vec![]));
-        }
-    }
-
-    #[test]
-    fn an_answer_that_is_first_stands_after_a_late_stop() {
-        let (answered, decided) = step(&asked(), said("Hello."));
-        assert_eq!(decided[0], post("Hello."));
-        assert_eq!(step(&answered, STOP), (answered.clone(), vec![]));
-        assert_eq!(answered.phase, Phase::Ended(EndReason::Answered));
-        let last = Message::Aqua {
-            body: "Hello.".to_owned(),
-            calls: vec![],
-        };
-        assert_eq!(answered.transcript.0.last(), Some(&last));
-    }
-
-    #[test]
-    fn a_stop_while_a_call_is_out_ends_the_turn_and_its_result_is_dropped() {
-        let (state, _) = step(&asked(), TurnEvent::BrainToolCall(call("c1")));
-        let (stopped, decided) = step(&state, STOP);
-        assert_eq!(decided, [Decision::EndTurn(EndReason::Stopped)]);
-        assert_eq!(stopped.pending, []);
-        assert_eq!(
-            step(&stopped, came("c1", scope(2))),
-            (stopped.clone(), vec![])
-        );
-    }
-
-    #[test]
-    fn a_turn_ends_with_what_it_may_spend() {
-        let poor = |brain_calls, tool_calls| TurnState {
-            budget: TurnBudget {
-                brain_calls,
-                tool_calls,
-            },
-            ..idle()
-        };
-        let hi = || TurnEvent::UserMessage(person("Hi"));
-        let calls = || TurnEvent::BrainToolCall(call("c1"));
-        let cases = [
-            (poor(0, 1), vec![hi()]),
-            (poor(1, 0), vec![hi(), calls()]),
-            (poor(1, 1), vec![hi(), calls(), came("c1", scope(1))]),
-        ];
-        for (state, events) in cases {
-            let (state, decided) = after(state, events);
-            assert_eq!(state.phase, Phase::Ended(EndReason::Budget));
-            assert_eq!(decided.last(), Some(&Decision::EndTurn(EndReason::Budget)));
-        }
-    }
-
-    #[test]
-    fn a_brain_that_fails_or_is_too_slow_ends_the_turn_and_says_nothing() {
-        let failed = TurnEvent::BrainDone(BrainEnd::Failed(WHY));
-        for (event, why) in [
-            (failed, EndReason::Failed(WHY)),
-            (TurnEvent::Timeout(TimerId::Brain), EndReason::Timeout),
-        ] {
-            let (state, decided) = step(&asked(), event);
-            assert_eq!(decided, [Decision::EndTurn(why.clone())]);
-            assert_eq!(state.phase, Phase::Ended(why));
-        }
-    }
-
-    #[test]
-    fn no_end_is_ever_undone_and_no_event_is_a_defect() {
-        let events = || {
-            [
-                TurnEvent::UserMessage(person("Ho")),
-                TurnEvent::BrainDelta(Delta("Hel".to_owned())),
-                TurnEvent::BrainToolCall(call("c1")),
-                came("c1", scope(2)),
-                said("Hello."),
-                TurnEvent::ScheduleFired(ScheduleNote {
-                    schedule: "s".to_owned(),
-                    body: "b".to_owned(),
-                }),
-                TurnEvent::Recovered(vec![]),
-                TurnEvent::Timeout(TimerId::Turn),
-                STOP,
-            ]
-        };
-        // Every order of three of them.
-        for a in events() {
-            for b in events() {
-                for c in events() {
-                    let mut state = idle();
-                    for event in [a.clone(), b.clone(), c] {
-                        let (next, decided) = step(&state, event);
-                        assert!(
-                            state
-                                .read_scopes
-                                .iter()
-                                .all(|it| next.read_scopes.contains(it))
-                        );
-                        if let Phase::Ended(_) = state.phase {
-                            assert_eq!((&next, decided.len()), (&state, 0));
-                        }
-                        state = next;
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn an_answer_longer_than_a_message_is_several() {
-        let long = "é".repeat(MAX_MESSAGE_CHARS) + "!";
-        let (_, decided) = step(&asked(), said(&long));
-        let posted: Vec<_> = decided
-            .iter()
-            .filter_map(|decision| match decision {
-                Decision::PostMessage(message) => Some(message.body.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(posted.concat(), long);
-        assert_eq!(posted[1], "!");
-    }
-
-    #[test]
-    fn a_result_too_long_to_keep_is_its_beginning() {
-        let long = Value::Text("é".repeat(MAX_RESULT_BYTES));
-        let ToolOutcome::Done(kept) = ToolOutcome::of(long) else {
-            panic!("it was done")
-        };
-        assert!(kept.bytes() < MAX_RESULT_BYTES + 100, "{}", kept.bytes());
-        assert!(kept.value().as_text().unwrap().ends_with("too long]"));
-    }
-
-    #[test]
-    fn a_transcript_is_shortened_a_question_at_a_time() {
-        let answer = |body: &str| Message::Aqua {
-            body: body.to_owned(),
-            calls: vec![],
-        };
-        let whole = [
-            answer("0"),
-            person("a"),
-            answer("1"),
-            person("b"),
-            answer("2"),
-        ];
-        let shorter = Transcript(whole.to_vec()).shorter().unwrap();
-        assert_eq!(shorter.0, whole[3..]);
-        assert_eq!(shorter.shorter(), None);
-        assert_eq!(Transcript::default().shorter(), None);
-    }
-
-    #[test]
-    fn arguments_that_are_no_object_are_none() {
-        for args in ["", "{", "[1]", "null"] {
-            let malformed = ToolCall {
-                args: args.to_owned(),
-                ..call("c1")
-            };
-            let why = malformed.document().unwrap_err();
-            assert_eq!(why.class, Class::InvalidArgument, "{args}");
-        }
-        assert!(call("c1").document().is_ok());
-    }
-
-    #[test]
-    fn a_turn_says_what_it_did_and_how_it_ended() {
-        let call = TurnEvent::BrainToolCall(call("c1"));
-        let (state, _) = after(asked(), [call, came("c1", scope(1)), said("Hello.")]);
-        assert_eq!(state.summary(), "Called run.start. Answered.");
-        assert_eq!(step(&asked(), STOP).0.summary(), "Was stopped.");
-    }
-
-    #[test]
-    fn a_state_is_stored_and_read_back() {
-        let (state, _) = after(
-            asked(),
-            [
-                TurnEvent::BrainToolCall(call("c1")),
-                TurnEvent::BrainToolCall(call("c2")),
-                came("c1", scope(2)),
-            ],
-        );
-        let text = stored(&state);
-        assert_eq!(read_back::<TurnState>(&text), state);
-        let (ended, _) = step(&state, STOP);
-        let text = stored(&ended);
-        assert!(text.contains(r#""phase":{"ended":"stopped"}"#), "{text}");
-    }
-
-    #[test]
-    fn nothing_a_brain_wrote_is_printed() {
-        const WRITTEN: &str = "hunter2";
-        let text = || WRITTEN.to_owned();
-        let id = || CallId(text());
-        let call = ToolCall {
-            id: id(),
-            operation: text(),
-            args: text(),
-            provider: Some(text()),
-        };
-        let answer = Document::parse(r#"{"hunter2":"hunter2"}"#).unwrap();
-        let state = TurnState {
-            saying: Delta(text()),
-            pending: vec![PendingCall {
-                call: call.clone(),
-                card: None,
-            }],
-            transcript: Transcript(vec![
-                Message::Aqua {
-                    body: text(),
-                    calls: vec![call.clone()],
-                },
-                Message::Tool {
-                    call: id(),
-                    outcome: ToolOutcome::Done(answer.clone()),
-                },
-            ]),
-            ..idle()
-        };
-        let events = [
-            TurnEvent::BrainDelta(Delta(text())),
-            TurnEvent::BrainToolCall(call.clone()),
-            TurnEvent::BrainDone(BrainEnd::Said(text())),
-            TurnEvent::ToolResult {
-                call: id(),
-                result: ToolOutcome::Done(answer.clone()),
-                read: scope(1),
-            },
-            TurnEvent::CardSettled {
-                call: id(),
-                outcome: Settlement::Allowed,
-            },
-        ];
-        let thread = ThreadRef::Own(prima::ThreadId::mint(1, [1; 10]));
-        let decisions = [
-            Decision::CallTool(call),
-            Decision::CallBrain(BrainRequest {
-                transcript: state.transcript.clone(),
-                tools: idle().offered,
-            }),
-            Decision::PostMessage(NewMessage { body: text() }),
-            Decision::PlaceCard(CardSpec {
-                thread,
-                kind: text(),
-                content: answer.clone(),
-            }),
-            Decision::WriteFrameState {
-                target: FrameTarget(thread),
-                key: StateKey(text()),
-                value: answer,
-                at_revision: Revision(1),
-            },
-        ];
-        for printed in [
-            format!("{state:?}{state:#?}"),
-            format!("{:?}", state.transcript),
-            format!("{events:?}{events:#?}"),
-            format!("{decisions:?}{decisions:#?}"),
-        ] {
-            // Nor is it here, when it is.
-            assert!(!printed.contains(WRITTEN));
-        }
-    }
 }

@@ -13,10 +13,12 @@ use prima::{MessageId, PersonId, Refusal, ScopeId, Seq, ThreadId, ThreadRef};
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 
-use crate::ops::thread::{Author, PostedMessage, ThreadEvent};
+pub use crate::consumers::NoSeed;
+use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
-    MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
-    ThreadStopAnswer,
+    MessageHandlers, MessageSend, MessageSendAnswer, ThreadCreate, ThreadCreateAnswer,
+    ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
+    ThreadUpdate, ThreadUpdateAnswer,
 };
 
 /// Where a thread's rows would be: in its person's scope, or in one of its
@@ -28,8 +30,11 @@ struct Kept {
     threads: BTreeMap<Place, Vec<ThreadEvent>>,
     /// How many messages there are in all of them.
     posted: u64,
+    /// The threads each person made, by their scope.
+    made: BTreeMap<ScopeId, Vec<Thread>>,
     /// What each keyed call was answered.
     sent: BTreeMap<CallKey, MessageSendAnswer>,
+    created: BTreeMap<CallKey, ThreadId>,
     replies: VecDeque<String>,
 }
 
@@ -76,6 +81,7 @@ impl ScriptedThreads {
         let events = kept.threads.entry(place).or_default();
         events.push(ThreadEvent::Message(PostedMessage {
             at: 0,
+            attachments: None,
             author,
             body,
             id,
@@ -90,7 +96,14 @@ impl ScriptedThreads {
         call: &Admitted<MessageSend>,
     ) -> Result<MessageSendAnswer, Refusal> {
         let (person, args) = (call.person(), call.args());
-        let thread = args.thread.unwrap_or(ThreadRef::Own(daily(person)));
+        let thread = match (args.thread, args.aside.unwrap_or(false)) {
+            // To their own Aqua, beside a thread they sit in.
+            (Some(ThreadRef::Shared(shared)), true) => {
+                drop(call.seat(tx, shared)?);
+                ThreadRef::Own(daily(person))
+            }
+            (thread, _) => thread.unwrap_or(ThreadRef::Own(daily(person))),
+        };
         let scope = match thread {
             ThreadRef::Own(_) => tx.athanor(&call.enter(tx)?).scope(),
             ThreadRef::Shared(shared) => tx.shared(&call.seat(tx, shared)?).scope(),
@@ -149,6 +162,98 @@ impl MessageHandlers for ScriptedThreads {
 }
 
 impl ThreadHandlers for ScriptedThreads {
+    fn create(
+        &self,
+        call: Admitted<ThreadCreate>,
+    ) -> BoxFuture<'_, Result<ThreadCreateAnswer, Refusal>> {
+        let threads = self.clone();
+        let created = move |tx: &WriteTx<'_>| {
+            let scope = tx.athanor(&call.enter(tx)?).scope();
+            let mut kept = threads.kept();
+            let made = kept.made.values().map(Vec::len).sum::<usize>() as u64;
+            let id = ThreadId::mint(2, numbered(made));
+            let args = call.args();
+            let thread = Thread {
+                archived: false,
+                at: 0,
+                day: None,
+                id,
+                kind: match args.member {
+                    None => ThreadKind::Workspace,
+                    Some(_) => ThreadKind::Crew,
+                },
+                member: args.member.clone(),
+                title: args.title.clone(),
+            };
+            kept.made.entry(scope).or_default().push(thread);
+            if let Some(key) = call.key() {
+                kept.created.insert(key.clone(), id);
+            }
+            Ok(ThreadCreateAnswer::Created { thread: id })
+        };
+        Box::pin(self.store.write(Lane::Normal, created))
+    }
+
+    fn create_repeat(
+        &self,
+        call: Repeat<ThreadCreate>,
+    ) -> BoxFuture<'_, Result<ThreadCreateAnswer, Refusal>> {
+        let threads = self.clone();
+        let answered = move |tx: &ReadTx<'_>| {
+            drop(call.read(tx)?);
+            let made = threads.kept().created.get(call.key()).copied();
+            let thread = made.ok_or(Repeat::<ThreadCreate>::unanswerable())?;
+            Ok(ThreadCreateAnswer::Created { thread })
+        };
+        Box::pin(self.store.read(answered))
+    }
+
+    fn list(&self, call: Admitted<ThreadList>) -> BoxFuture<'_, Result<ThreadListAnswer, Refusal>> {
+        let threads = self.clone();
+        let listed = move |tx: &ReadTx<'_>| {
+            let scope = tx.athanor(&call.enter(tx)?).scope();
+            let archived = call.args().archived.unwrap_or(false);
+            let made = threads.kept().made.get(&scope).cloned().unwrap_or_default();
+            let mut found: Vec<_> = made
+                .into_iter()
+                .filter(|it| it.archived == archived)
+                .collect();
+            found.reverse();
+            Ok(ThreadListAnswer::Threads {
+                next: None,
+                threads: found,
+            })
+        };
+        Box::pin(self.store.read(listed))
+    }
+
+    fn update(
+        &self,
+        call: Admitted<ThreadUpdate>,
+    ) -> BoxFuture<'_, Result<ThreadUpdateAnswer, Refusal>> {
+        let threads = self.clone();
+        let updated = move |tx: &WriteTx<'_>| {
+            let scope = tx.athanor(&call.enter(tx)?).scope();
+            let args = call.args();
+            let mut kept = threads.kept();
+            let made = kept.made.entry(scope).or_default();
+            let thread = made.iter_mut().find(|it| it.id == args.thread);
+            let thread = thread.ok_or(Refusal::new(
+                prima::Class::NotFound,
+                prima::Reason::new("thread_not_found"),
+                "There is no such thread.",
+            ))?;
+            if let Some(title) = &args.title {
+                thread.title.clone_from(title);
+            }
+            thread.archived = args.archived.unwrap_or(thread.archived);
+            Ok(ThreadUpdateAnswer::Updated {
+                thread: thread.clone(),
+            })
+        };
+        Box::pin(self.store.write(Lane::Normal, updated))
+    }
+
     fn stop(&self, call: Admitted<ThreadStop>) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
         // Every answer lands with its message, so nothing is ever going on.
         let stopped = move |tx: &WriteTx<'_>| {

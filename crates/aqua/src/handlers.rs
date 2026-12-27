@@ -3,23 +3,49 @@
 
 //! What answers for the operations and streams Aqua owns.
 
-use aqua_core::NewMessage;
-use arca::{Lane, ScopedRead, StoreError, Value, WriteTx};
-use prima::task::BoxFuture;
-use prima::{MessageId, Refusal, Seq, ThreadRef};
-use sanctum::{Admitted, Event, Grant, Repeat, Source};
+use std::sync::Arc;
 
+use aqua_core::NewMessage;
+use arca::{Lane, ScopedRead, StoreError, WriteTx};
+use prima::task::BoxFuture;
+use prima::{Actor, Class, Reason, Refusal, ScopeId, Seq, ThreadRef};
+use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
+
+use crate::cards::{Cards, Used};
+use crate::crew::Crew;
 use crate::engine::Engine;
 use crate::hand::Doing;
-use crate::messages::{self, Messages};
-use crate::ops::thread::ThreadEvent;
+use crate::messages::{self, Attaching, By, Messages};
+use crate::notes::{self, NoteBy, Notes};
+use crate::ops::note::{Note, NoteBy as Wrote};
+use crate::ops::thread::{Thread, ThreadEvent, ThreadKind as Kind};
 use crate::ops::{
-    MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
-    ThreadStopAnswer,
+    CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
+    CrewSetAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd, NoteAddAnswer,
+    NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate,
+    ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop,
+    ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
-use crate::tables::{MESSAGE, MessageRow};
+use crate::tables::{MessageRow, ThreadKind, ThreadRow};
+use crate::threads::{self, NewThread, ThreadChange, Threads};
 use crate::turns::Begun;
 use crate::{Aqua, events};
+
+const NOT_ASIDE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("aside_needs_a_shared_thread"),
+    "What is said to your Aqua alone is said beside a shared thread.",
+);
+const NOT_BASE64: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("attachment_malformed"),
+    "An attached file does not read.",
+);
+const NO_NOTE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("note_name_malformed"),
+    "A note is named by its number.",
+);
 
 fn sent(message: &MessageRow) -> MessageSendAnswer {
     MessageSendAnswer::Sent {
@@ -30,29 +56,53 @@ fn sent(message: &MessageRow) -> MessageSendAnswer {
 }
 
 /// The message `id`, which `rows` holds.
-fn posted(rows: &impl ScopedRead, id: MessageId) -> Result<MessageRow, Refusal> {
-    let id = id.to_string();
-    let found = rows.one(MESSAGE, [("message", Value::Text(&id))])?;
-    Ok(found.ok_or(StoreError::Internal)?)
+fn posted(rows: &impl ScopedRead, id: prima::MessageId) -> Result<MessageRow, Refusal> {
+    Ok(messages::get(rows, id)?.ok_or(StoreError::Internal)?)
 }
 
 /// Posts what `call` says and, in a thread of its person's own, begins the
-/// turn that answers it. Nobody's Aqua answers in a shared one.
+/// turn that answers it. Nobody's Aqua answers in a shared one. What is
+/// said aside goes to its person's own Aqua, beside the shared thread it
+/// names, and is read by nobody else.
 fn receive(
     engine: &Engine,
     tx: &WriteTx<'_>,
     call: &Admitted<MessageSend>,
+    files: Vec<Attaching>,
 ) -> Result<(MessageSendAnswer, Option<Begun>), Refusal> {
+    let args = call.args();
     let message = NewMessage {
-        body: call.args().body.clone(),
+        body: args.body.clone(),
     };
-    if let Some(at @ ThreadRef::Shared(thread)) = call.args().thread {
-        let rows = tx.shared(&call.seat(tx, thread)?);
-        let id = messages::say(&rows, at, call, &message)?;
-        return Ok((sent(&posted(&rows, id)?), None));
-    }
+    let beside = match (args.thread, args.aside.unwrap_or(false)) {
+        (Some(at @ ThreadRef::Shared(thread)), false) => {
+            let rows = tx.shared(&call.seat(tx, thread)?);
+            let (id, first) = messages::say(&rows, at, call, None, &message)?;
+            if first {
+                messages::attach(&rows, id, files)?;
+            }
+            return Ok((sent(&posted(&rows, id)?), None));
+        }
+        (Some(ThreadRef::Shared(thread)), true) => {
+            // They sit there now, or they ask nothing beside it.
+            drop(call.seat(tx, thread)?);
+            Some(thread)
+        }
+        (Some(ThreadRef::Own(_)) | None, true) => return Err(NOT_ASIDE),
+        (Some(ThreadRef::Own(_)) | None, false) => None,
+    };
     let rows = tx.athanor(&call.enter(tx)?);
-    let id = Messages::post(&rows, call, message)?;
+    let (id, first) = match beside {
+        None => (Messages::post(&rows, call, message)?, true),
+        Some(_) => {
+            let thread = ThreadRef::Own(Threads::daily(&rows)?);
+            messages::say(&rows, thread, call, beside, &message)?
+        }
+    };
+    // What a repeated call attaches is there already, or was never taken.
+    if first && messages::attached(&rows, id)?.is_empty() {
+        messages::attach(&rows, id, files)?;
+    }
     let said = posted(&rows, id)?;
     let turn = match said.thread {
         ThreadRef::Own(thread) => engine.turns(tx, &rows).begin(thread)?,
@@ -61,14 +111,59 @@ fn receive(
     Ok((sent(&said), turn))
 }
 
+impl Aqua {
+    /// Stages what `call` attaches, charged to its person, before the
+    /// transaction that says it.
+    async fn stages(&self, call: &Arc<Admitted<MessageSend>>) -> Result<Vec<Attaching>, Refusal> {
+        let Some(attached) = call.args().attachments.as_ref().filter(|it| !it.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let mut files = Vec::new();
+        for file in attached {
+            let bytes = prima::b64::decode(&file.base64).ok_or(NOT_BASE64)?;
+            files.push((file.name.clone(), file.media_type.clone(), bytes));
+        }
+        // Where it is kept, as the call says now. It is asked again where
+        // it is written.
+        let of = call.clone();
+        let placed = self.engine.store().read(move |tx| {
+            let own = of.enter(tx)?.athanor();
+            let scope = match (of.args().thread, of.args().aside.unwrap_or(false)) {
+                (Some(ThreadRef::Shared(thread)), false) => {
+                    ScopeId::Shared(of.seat(tx, thread)?.thread())
+                }
+                _ => ScopeId::Athanor(own),
+            };
+            Ok::<_, Refusal>((scope, own))
+        });
+        let (scope, payer) = placed.await?;
+        let blobs = self.engine.store().blobs(self.quota.clone());
+        let total = files.iter().map(|(_, _, bytes)| bytes.len() as u64).sum();
+        let mut charge = blobs.charge(payer, total).await?;
+        let mut staged = Vec::new();
+        for (name, media_type, bytes) in files {
+            let part = charge.part(bytes.len() as u64)?;
+            staged.push(Attaching {
+                name,
+                media_type,
+                staged: blobs.stage(scope, &part, bytes).await?,
+                charge: part,
+            });
+        }
+        Ok(staged)
+    }
+}
+
 impl MessageHandlers for Aqua {
     fn send(
         &self,
         call: Admitted<MessageSend>,
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         Box::pin(async move {
+            let call = Arc::new(call);
+            let files = self.stages(&call).await?;
             let engine = self.engine.clone();
-            let received = move |tx: &WriteTx<'_>| receive(&engine, tx, &call);
+            let received = move |tx: &WriteTx<'_>| receive(&engine, tx, &call, files);
             let (answer, turn) = self.engine.store().write(Lane::Normal, received).await?;
             if let Some(turn) = turn {
                 self.engine.start(turn);
@@ -82,14 +177,95 @@ impl MessageHandlers for Aqua {
         call: Repeat<MessageSend>,
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         Box::pin(self.engine.store().read(move |tx| {
-            let said = messages::sent(&call.read(tx)?, call.key())?;
+            let key = call.key();
+            let said = messages::sent(&call.read(tx)?, key.person(), key.key())?;
             let said = said.ok_or(Repeat::<MessageSend>::unanswerable())?;
             Ok(sent(&said))
         }))
     }
 }
 
+fn thread(row: ThreadRow) -> Thread {
+    Thread {
+        archived: row.archived,
+        at: row.at.0,
+        day: row.day,
+        id: row.id,
+        kind: match row.kind {
+            ThreadKind::Daily => Kind::Daily,
+            ThreadKind::Workspace => Kind::Workspace,
+            ThreadKind::Crew => Kind::Crew,
+        },
+        member: row.member,
+        title: row.title,
+    }
+}
+
 impl ThreadHandlers for Aqua {
+    fn create(
+        &self,
+        call: Admitted<ThreadCreate>,
+    ) -> BoxFuture<'_, Result<ThreadCreateAnswer, Refusal>> {
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let args = call.args();
+            if let Some(member) = &args.member {
+                // It is with somebody there is.
+                Crew::who(&rows, Some(member))?;
+            }
+            let new = NewThread {
+                title: &args.title,
+                member: args.member.as_deref(),
+            };
+            let thread = Threads::make(&rows, &new, call.key())?;
+            Ok(ThreadCreateAnswer::Created { thread })
+        }))
+    }
+
+    fn create_repeat(
+        &self,
+        call: Repeat<ThreadCreate>,
+    ) -> BoxFuture<'_, Result<ThreadCreateAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let made = Threads::made(&call.read(tx)?, call.key())?;
+            let thread = made.ok_or(Repeat::<ThreadCreate>::unanswerable())?;
+            Ok(ThreadCreateAnswer::Created { thread })
+        }))
+    }
+
+    fn list(&self, call: Admitted<ThreadList>) -> BoxFuture<'_, Result<ThreadListAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let args = call.args();
+            let mut found = Threads::list(&rows, args.before, args.archived.unwrap_or(false))?;
+            let more = found.len() as u64 > threads::PAGE;
+            found.truncate(threads::PAGE as usize);
+            let next = found.last().filter(|_| more).map(|thread| thread.id);
+            Ok(ThreadListAnswer::Threads {
+                next,
+                threads: found.into_iter().map(thread).collect(),
+            })
+        }))
+    }
+
+    fn update(
+        &self,
+        call: Admitted<ThreadUpdate>,
+    ) -> BoxFuture<'_, Result<ThreadUpdateAnswer, Refusal>> {
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let args = call.args();
+            let change = ThreadChange {
+                title: args.title.as_deref(),
+                archived: args.archived,
+            };
+            let changed = Threads::change(&rows, args.thread, &change)?;
+            Ok(ThreadUpdateAnswer::Updated {
+                thread: thread(changed),
+            })
+        }))
+    }
+
     fn stop(&self, call: Admitted<ThreadStop>) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
         let engine = self.engine.clone();
         Box::pin(async move {
@@ -104,7 +280,7 @@ impl ThreadHandlers for Aqua {
             let stopped = store.write(Lane::Control, move |tx| {
                 let _stopping = stopping;
                 let rows = tx.athanor(&call.enter(tx)?);
-                messages::holds(&rows, thread)?;
+                Threads::get(&rows, thread)?;
                 let stopped = engine.turns(tx, &rows).stop(thread)?;
                 Ok(stopped.map_or(ThreadStopAnswer::Idle {}, |turn| {
                     ThreadStopAnswer::Stopped { turn }
@@ -123,6 +299,152 @@ impl ThreadHandlers for Aqua {
     }
 }
 
+impl CrewHandlers for Aqua {
+    fn list(&self, call: Admitted<CrewList>) -> BoxFuture<'_, Result<CrewListAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            Ok(CrewListAnswer::Crew {
+                members: Crew::list(&rows)?,
+            })
+        }))
+    }
+
+    fn set(&self, call: Admitted<CrewSet>) -> BoxFuture<'_, Result<CrewSetAnswer, Refusal>> {
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            Crew::set(&tx.athanor(&call.enter(tx)?), call.args())
+        }))
+    }
+}
+
+/// A note's name: its number among its person's.
+fn numbered(name: &str) -> Result<u64, Refusal> {
+    let digits = !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit());
+    name.parse().ok().filter(|_| digits).ok_or(NO_NOTE)
+}
+
+impl NoteHandlers for Aqua {
+    fn add(&self, call: Admitted<NoteAdd>) -> BoxFuture<'_, Result<NoteAddAnswer, Refusal>> {
+        let engine = self.engine.clone();
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let key = call.key().map(CallKey::key);
+            let body = &call.args().body;
+            // What a turn keeps is kept with all the turn drew on.
+            let number = match (call.execution(), call.actor()) {
+                (Some(Execution::Turn { turn, .. }), Actor::Turn { person, .. }) => {
+                    let read = engine.turns(tx, &rows).turn(turn)?.state.read_scopes;
+                    Notes::add(&rows, &NoteBy::Aqua(person, turn, &read), body, key)?
+                }
+                _ => Notes::add(&rows, &NoteBy::Person(call.person()), body, key)?,
+            };
+            Ok(NoteAddAnswer::Added {
+                note: number.to_string(),
+            })
+        }))
+    }
+
+    fn add_repeat(&self, call: Repeat<NoteAdd>) -> BoxFuture<'_, Result<NoteAddAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let made = Notes::made(&call.read(tx)?, call.key().key())?;
+            let number = made.ok_or(Repeat::<NoteAdd>::unanswerable())?;
+            Ok(NoteAddAnswer::Added {
+                note: number.to_string(),
+            })
+        }))
+    }
+
+    fn list(&self, call: Admitted<NoteList>) -> BoxFuture<'_, Result<NoteListAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let before = call.args().before.as_deref().map(numbered).transpose()?;
+            let mut found = Notes::list(&rows, before, notes::PAGE + 1)?;
+            let more = found.len() as u64 > notes::PAGE;
+            found.truncate(notes::PAGE as usize);
+            let next = found
+                .last()
+                .filter(|_| more)
+                .map(|note| note.number.to_string());
+            let mut listed = Vec::new();
+            for note in found {
+                // Whoever reads a note has read what it was written from.
+                for scope in note.source_scopes.iter() {
+                    call.drew_on(*scope);
+                }
+                listed.push(Note {
+                    at: note.at.0,
+                    body: note.body,
+                    by: if note.by_aqua {
+                        Wrote::Aqua
+                    } else {
+                        Wrote::Person
+                    },
+                    note: note.number.to_string(),
+                });
+            }
+            Ok(NoteListAnswer::Notes {
+                next,
+                notes: listed,
+            })
+        }))
+    }
+
+    fn remove(
+        &self,
+        call: Admitted<NoteRemove>,
+    ) -> BoxFuture<'_, Result<NoteRemoveAnswer, Refusal>> {
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let gone = Notes::remove(&rows, numbered(&call.args().note)?)?;
+            Ok(if gone {
+                NoteRemoveAnswer::Removed {}
+            } else {
+                NoteRemoveAnswer::Absent {}
+            })
+        }))
+    }
+}
+
+impl CardHandlers for Aqua {
+    fn act(&self, call: Admitted<CardAct>) -> BoxFuture<'_, Result<CardActAnswer, Refusal>> {
+        let engine = self.engine.clone();
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            let args = call.args();
+            let done = (args.act.as_str(), args.seen);
+            let used = match args.thread {
+                at @ ThreadRef::Shared(thread) => {
+                    let rows = tx.shared(&call.seat(tx, thread)?);
+                    Cards::act(&rows, at, args.card, done, call.person())?
+                }
+                at @ ThreadRef::Own(thread) => {
+                    let rows = tx.athanor(&call.enter(tx)?);
+                    Threads::get(&rows, thread)?;
+                    let used = Cards::act(&rows, at, args.card, done, call.person())?;
+                    if let Used::Acted(revision) = used {
+                        // In their own thread it is said to their Aqua,
+                        // which answers it.
+                        let key = format!("home:card:{thread}:{}:{revision}", args.card);
+                        let by = By::Home {
+                            person: call.person(),
+                            standing: None,
+                            surface: "card",
+                            key: &key,
+                        };
+                        let body = format!("Card {}: {}.", args.card, args.act);
+                        messages::note(&rows, at, &by, &body)?;
+                        let next = engine.turns(tx, &rows).begin(thread)?;
+                        engine.starts_after(tx, next.into_iter().collect());
+                    }
+                    used
+                }
+            };
+            Ok(match used {
+                Used::Acted(revision) => CardActAnswer::Acted { revision },
+                Used::Changed(revision) => CardActAnswer::Changed { revision },
+            })
+        }))
+    }
+}
+
 #[cfg(test)]
 #[expect(
     clippy::disallowed_methods,
@@ -131,6 +453,8 @@ impl ThreadHandlers for Aqua {
 mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
+
+    use arca::Value;
 
     use aqua_core::{BrainEnd, TurnEvent};
     use compendium::testkit::Shelf;
@@ -184,6 +508,8 @@ mod tests {
             let me = people().seated[0];
             let caller = person(me);
             let args = MessageSendArgs {
+                aside: None,
+                attachments: None,
                 body: "Hi".to_owned(),
                 thread: None,
             };

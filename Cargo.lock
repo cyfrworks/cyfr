@@ -102,6 +102,7 @@ name = "aqua-core"
 version = "0.0.0"
 dependencies = [
  "prima",
+ "proptest",
  "serde",
 ]
 

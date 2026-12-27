@@ -7,40 +7,64 @@
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
 use arca::{AthanorGrant, AthanorRead, ReadTx, ScopedRead, SeatCheck, Value, WriteTx};
 use opus::{PackMount, PackSource};
-use prima::{Generation, MessageId, Refusal, Revision, TurnId};
+use prima::{Generation, MessageId, Refusal, Revision, ScopeSet, TurnId};
 
-use crate::tables::{FenceRow, MESSAGE, MessageRow, OPEN_FENCE, TURN, TurnRow};
+use crate::crew::Crew;
+use crate::messages;
+use crate::tables::{Author, FenceRow, OPEN_FENCE, TURN, TurnRow};
 
-/// The packs a person's program sessions see.
+/// The packs a person's program sessions see: every file of their scrolls
+/// and packs, by its path, and nobody else's.
 pub struct Packs;
 
 impl PackSource for Packs {
     fn packs<'x>(
         &self,
-        _tx: &ReadTx<'x>,
-        _grant: &AthanorGrant<'x>,
+        tx: &ReadTx<'x>,
+        grant: &AthanorGrant<'x>,
     ) -> Result<Vec<PackMount>, Refusal> {
-        // No table of Aqua's holds one.
-        Ok(Vec::new())
+        let files = Crew::files(&tx.athanor(grant))?;
+        let mounts = files.into_iter();
+        Ok(mounts
+            .map(|(path, blob)| PackMount { path, blob })
+            .collect())
     }
 }
 
-/// Which step of each turn is open, by Aqua's own rows.
+/// Who carries each turn on, by Aqua's own rows.
 pub struct Fences;
 
 impl Fences {
-    /// Whether `turn` is one of `rows` and `fence` is the step it has open:
-    /// not one that landed, was taken over, or never was. A turn that has
-    /// ended has none, and never will.
+    fn open(rows: &AthanorRead<'_, '_>, turn: TurnId) -> Result<Option<FenceRow>, Refusal> {
+        let id = turn.to_string();
+        Ok(rows.one(OPEN_FENCE, [("turn", Value::Text(&id))])?)
+    }
+
+    /// Whether `turn` is one of `rows` that goes on, and `fence` is of
+    /// whoever carries it now: not of one it was taken over from, and not of
+    /// one that never was. A turn that has ended has none.
     pub fn holds(
         &self,
         rows: &AthanorRead<'_, '_>,
         turn: TurnId,
         fence: Generation,
     ) -> Result<bool, Refusal> {
-        let id = turn.to_string();
-        let open = rows.one::<_, FenceRow>(OPEN_FENCE, [("turn", Value::Text(&id))])?;
-        Ok(open.is_some_and(|FenceRow(open)| open == fence))
+        let open = Self::open(rows, turn)?;
+        Ok(open.is_some_and(|FenceRow(open, _)| open == fence))
+    }
+
+    /// Everything `turn` has drawn on so far, while `fence` is of whoever
+    /// carries it: what a call of the turn writes was written from these.
+    pub fn read_scopes(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        turn: TurnId,
+        fence: Generation,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        let open = Self::open(rows, turn)?;
+        Ok(open
+            .filter(|FenceRow(open, _)| *open == fence)
+            .map(|it| it.1))
     }
 }
 
@@ -77,6 +101,7 @@ impl Capture {
         // One that goes on has nothing to be remembered of it yet.
         Ok(row.filter(|row| !row.live).map(|row| CapturedTurn {
             id: row.id,
+            // A turn that went on from a card ended again, at another fence.
             revision: Revision(row.fence.get()),
             text: row.state.summary(),
             source_scopes: row.state.read_scopes,
@@ -85,16 +110,14 @@ impl Capture {
 }
 
 fn message(rows: &impl ScopedRead, id: MessageId) -> Result<Option<CapturedMessage>, Refusal> {
-    let id = id.to_string();
-    let row: Option<MessageRow> = rows.one(MESSAGE, [("message", Value::Text(&id))])?;
-    Ok(row.map(|row| CapturedMessage {
+    Ok(messages::get(rows, id)?.map(|row| CapturedMessage {
         id: row.id,
         // What was said is never said otherwise.
         revision: Revision(1),
-        kind: if row.by_aqua {
-            MessageKind::Aqua
-        } else {
-            MessageKind::Person
+        kind: match row.author {
+            Author::Person => MessageKind::Person,
+            Author::Aqua => MessageKind::Aqua,
+            Author::Home => MessageKind::Home,
         },
         text: row.body,
         source_scopes: row.source_scopes,

@@ -24,6 +24,14 @@ operations:
         # Without one, today's Daily thread.
         thread: { $ref: "#/$defs/ThreadRef" }
         body: { type: string, minLength: 1, maxLength: 32768 }
+        # Of a shared thread: to your own Aqua, beside it. Nobody else
+        # reads the question, and its answer is yours alone unless your
+        # Aqua says something there.
+        aside: { type: boolean }
+        attachments:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/$defs/Attachment" }
     answers:
       sent:
         type: object
@@ -35,7 +43,7 @@ operations:
           seq: { type: integer, minimum: 1, maximum: 9007199254740991 }
     words:
       title: Send a message
-      labels: { thread: Thread, body: Message }
+      labels: { thread: Thread, body: Message, aside: To your Aqua alone, attachments: Attached }
 
 $defs:
   ThreadRef:
@@ -50,3 +58,11 @@ $defs:
     maxLength: 40
     x-rust: prima::MessageId
     examples: [msg_01a09fee-045b-770b-b745-a62792bb8798]
+  Attachment:
+    type: object
+    additionalProperties: false
+    required: [name, media_type, base64]
+    properties:
+      name: { type: string, minLength: 1, maxLength: 255 }
+      media_type: { type: string, minLength: 1, maxLength: 127 }
+      base64: { type: string, minLength: 1, maxLength: 917504 }

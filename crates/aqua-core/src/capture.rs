@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 pub enum MessageKind {
     Person,
     Aqua,
+    /// The home, to a person's Aqua: what a schedule or a webhook says when
+    /// it fires, and what was done with a card.
+    Home,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

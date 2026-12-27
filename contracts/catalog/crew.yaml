@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: crew
+owner: aqua
+
+operations:
+  crew.list:
+    summary: Your crew, and what each is told and may use.
+    effect: read
+    planes: [external, turn]
+    turn_approval: none
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      crew:
+        type: object
+        additionalProperties: false
+        required: [members]
+        properties:
+          members:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Member" }
+    words:
+      title: Crew
+
+  crew.set:
+    summary: Add one to your crew, or change what one of them is told and may use.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: name, kind: crew_member }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        # `aqua` is your Aqua itself.
+        name: { $ref: "#/$defs/Name" }
+        # The revision this changes, or 0 for one that is new. Whoever
+        # changed it first is kept, and this is answered `changed`.
+        seen: { $ref: "#/$defs/Revision" }
+        text: { $ref: "#/$defs/Text" }
+        tools: { $ref: "#/$defs/Tools" }
+        brain: { $ref: "#/$defs/Brain" }
+        # One that is retired answers no more, and keeps what it was.
+        retired: { type: boolean }
+    answers:
+      set:
+        type: object
+        additionalProperties: false
+        required: [member]
+        properties:
+          member: { $ref: "#/$defs/Member" }
+      # It is another than was seen, and nothing was changed.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+    words:
+      title: Change your crew
+      labels: { name: Who, seen: Changed from, text: Told, tools: May use, brain: Thinks with, retired: Retired }
+
+$defs:
+  Name: { type: string, minLength: 1, maxLength: 64 }
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Text: { type: string, maxLength: 65536 }
+  Tools:
+    type: array
+    maxItems: 64
+    items: { type: string, minLength: 1, maxLength: 65 }
+  Brain:
+    oneOf:
+      # A model, asked through a reagent that speaks to its provider.
+      - type: object
+        additionalProperties: false
+        required: [model]
+        properties: { model: { $ref: "#/$defs/Model" } }
+      # A program of yours, in a session of its own.
+      - type: object
+        additionalProperties: false
+        required: [program]
+        properties: { program: { $ref: "#/$defs/Program" } }
+  Model:
+    type: object
+    additionalProperties: false
+    required: [reagent, model]
+    properties:
+      reagent: { type: string, minLength: 3, maxLength: 160 }
+      model: { type: string, minLength: 1, maxLength: 120 }
+  Program:
+    type: object
+    additionalProperties: false
+    required: [name]
+    properties:
+      name: { $ref: "#/$defs/Name" }
+      model: { type: string, minLength: 1, maxLength: 120 }
+      effort: { type: string, minLength: 1, maxLength: 32 }
+      access: { type: string, minLength: 1, maxLength: 64 }
+  Member:
+    type: object
+    additionalProperties: false
+    required: [name, text, tools, brain, revision, retired, shipped]
+    properties:
+      name: { $ref: "#/$defs/Name" }
+      text: { $ref: "#/$defs/Text" }
+      tools: { $ref: "#/$defs/Tools" }
+      brain: { $ref: "#/$defs/Brain" }
+      revision: { $ref: "#/$defs/Revision" }
+      retired: { type: boolean }
+      # Whether it is as it came with this release, and so follows the next.
+      shipped: { type: boolean }

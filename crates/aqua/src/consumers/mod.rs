@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What Aqua does about what happened elsewhere: each consumer reads the
+//! records it is owed, and its reaction and its place are one commit. A
+//! record gives no right: what a reaction enters, it enters by what Sanctum
+//! says of the record's scope now, or by the turn's own carrying.
+
+mod card;
+mod fill;
+mod purge;
+mod seat;
+pub mod seed_hook;
+mod standing;
+mod wake;
+mod work;
+
+use std::sync::Arc;
+
+use arca::{Consumer, ConsumerSpec};
+
+pub use seed_hook::AthanorSeeder;
+#[cfg(feature = "testkit")]
+pub use seed_hook::NoSeed;
+
+use crate::engine::Engine;
+
+/// Every consumer of this crate, as the home's outbox is held to them.
+pub(crate) const SPECS: [ConsumerSpec; 7] = [
+    <fill::Fill as Consumer>::SPEC,
+    <wake::Wake as Consumer>::SPEC,
+    <work::Work as Consumer>::SPEC,
+    <card::Settled as Consumer>::SPEC,
+    <standing::Changes as Consumer>::SPEC,
+    <seat::Seats as Consumer>::SPEC,
+    <purge::Purge as Consumer>::SPEC,
+];
+
+/// Starts every consumer, each as a task of its own name.
+pub(crate) fn start(engine: &Engine, seeder: Option<Arc<dyn AthanorSeeder>>) {
+    let sanctum = &engine.sanctum;
+    fill::Fill::start(sanctum, seeder);
+    sanctum.consumes(wake::Wake(engine.clone()));
+    sanctum.consumes(work::Work(engine.clone()));
+    sanctum.consumes(card::Settled(engine.clone()));
+    sanctum.consumes(standing::Changes(engine.clone()));
+    sanctum.consumes(seat::Seats(engine.clone()));
+    sanctum.consumes(purge::Purge(sanctum.clone()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_consumer_keeps_its_place_in_these_tables() {
+        arca::testkit::check_consumer::<fill::Fill>();
+        arca::testkit::check_consumer::<wake::Wake>();
+        arca::testkit::check_consumer::<work::Work>();
+        arca::testkit::check_consumer::<card::Settled>();
+        arca::testkit::check_consumer::<standing::Changes>();
+        arca::testkit::check_consumer::<seat::Seats>();
+        arca::testkit::check_consumer::<purge::Purge>();
+    }
+}

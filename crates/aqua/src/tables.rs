@@ -8,13 +8,19 @@ use std::str::FromStr;
 use aqua_core::TurnState;
 use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::{
-    Generation, MessageId, PersonId, RunId, ScopeSet, Seq, StandingId, ThreadId, ThreadRef, TurnId,
+    Generation, MessageId, PersonId, RunId, ScopeSet, Seq, SharedThreadId, StandingId, ThreadId,
+    ThreadRef, TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// Marks a statement as this crate's.
 pub(crate) enum AquaTables {}
+
+/// Where each of this crate's consumers keeps its place, and what it gave up
+/// on.
+pub(crate) const CURSORS: &str = "aqua_outbox_cursors";
+pub(crate) const GIVEN_UP: &str = "aqua_parked";
 
 arca::domain! {
     AquaTables, prefix = "aqua_", after = ["sanctum_", "compendium_", "opus_"];
@@ -24,17 +30,35 @@ arca::domain! {
         aqua_messages: Either,
         aqua_turns: Athanor,
         aqua_steps: Athanor,
+        aqua_live: Home,
+        aqua_crew: Athanor,
+        aqua_crew_revisions: Athanor,
+        aqua_notes: Athanor,
+        aqua_cards: Either,
+        aqua_attachments: Either,
+        aqua_outbox_cursors: Home,
+        aqua_parked: Home,
+    }
+    blobs {
+        aqua_crew_revisions.digest held_by holder,
+        aqua_attachments.digest held_by holder,
     }
 }
 
 arca::statements! { AquaTables;
-    THREAD = query "SELECT t.thread_id FROM own_aqua_threads t WHERE t.thread_id = :thread";
-    DAILY = query "SELECT t.thread_id FROM own_aqua_threads t WHERE t.day = :day";
-    ADD_THREAD = insert aqua_threads (thread_id, kind, day, at);
+    THREAD = query "SELECT t.* FROM own_aqua_threads t WHERE t.thread_id = :thread";
+    DAILY = query "SELECT t.* FROM own_aqua_threads t WHERE t.day = :day";
+    THREAD_MADE = query "SELECT t.* FROM own_aqua_threads t WHERE t.idem = :idem";
+    THREADS = query "SELECT t.* FROM own_aqua_threads t
+        WHERE t.archived = :archived AND t.thread_id < :before
+        ORDER BY t.thread_id DESC LIMIT :limit";
+    ADD_THREAD = insert aqua_threads (thread_id, kind, day, title, archived, member, idem, at);
+    SET_THREAD = update aqua_threads set "title = :title, archived = :archived"
+        where "thread_id = :thread";
 
     ADD_MESSAGE = insert aqua_messages (
-        thread_id, seq, message_id, person_id, standing_id, author, body, turn_id, source_scopes,
-        idem, at
+        thread_id, seq, message_id, person_id, standing_id, author, member, body, turn_id,
+        source_scopes, surface, beside, idem, at
     );
     MESSAGE = query "SELECT m.* FROM own_aqua_messages m WHERE m.message_id = :message";
     SENT = query "SELECT m.* FROM own_aqua_messages m
@@ -44,34 +68,117 @@ arca::statements! { AquaTables;
     MESSAGES_AFTER = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread AND m.seq > :after ORDER BY m.seq LIMIT :limit";
 
+    ADD_ATTACHMENT = insert aqua_attachments (
+        message_id, place, name, media_type, size, digest, holder
+    );
+    ATTACHMENTS = query "SELECT a.* FROM own_aqua_attachments a
+        WHERE a.message_id = :message ORDER BY a.place";
+    ATTACHED_AFTER = query "SELECT a.* FROM own_aqua_attachments a
+        CROSS JOIN own_aqua_messages m ON m.message_id = a.message_id
+        WHERE m.thread_id = :thread AND m.seq > :after AND m.seq <= :through
+        ORDER BY a.message_id, a.place";
+
     ADD_TURN = insert aqua_turns (
-        turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, at
+        turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
+        standing_id, beside, read_scopes, ended, brain_session, settled_call, settled_allowed, at
     );
     SAVE_TURN = update aqua_turns
-        set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state, at = :at"
+        set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
+            read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
+            settled_call = :settled_call, settled_allowed = :settled_allowed, at = :at"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.asked DESC LIMIT 1";
-    OPEN_FENCE = query "SELECT t.fence FROM own_aqua_turns t
+    LIVE_TURN = query "SELECT t.* FROM own_aqua_turns t
+        WHERE t.thread_id = :thread AND t.live = 1";
+    LIVE_TURNS = query "SELECT t.* FROM own_aqua_turns t WHERE t.live = 1 ORDER BY t.turn_id";
+    SETTLED_TURN = query "SELECT t.* FROM own_aqua_turns t
+        WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
+        ORDER BY t.asked LIMIT 1";
+    OPEN_FENCE = query "SELECT t.fence, t.read_scopes FROM own_aqua_turns t
         WHERE t.turn_id = :turn AND t.live = 1";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after ORDER BY t.seq LIMIT :limit";
 
-    ADD_STEP = insert aqua_steps (turn_id, seq, decision, call_id, idem, run_id, outcome, at);
+    ADD_LIVE = insert aqua_live (
+        turn_id, athanor_id, person_id, thread_id, standing_id, beside, fence
+    );
+    LIVE_BESIDE = query "SELECT l.* FROM aqua_live l
+        WHERE l.person_id = :person AND l.beside = :beside ORDER BY l.turn_id";
+    SET_LIVE = update aqua_live set "fence = :fence" where "turn_id = :turn_id";
+    DROP_LIVE = delete aqua_live where "turn_id = :turn_id";
+    LIVE_AFTER = query "SELECT l.* FROM aqua_live l
+        WHERE l.turn_id > :after ORDER BY l.turn_id LIMIT :limit";
+    DROP_LIVE_OF = delete aqua_live where "athanor_id = :scope";
+
+    ADD_STEP = insert aqua_steps (
+        turn_id, seq, decision, call_id, idem, run_id, card_id, outcome, at
+    );
+    STEPS = query "SELECT s.* FROM own_aqua_steps s WHERE s.turn_id = :turn ORDER BY s.seq";
     LAST_STEP = query "SELECT s.* FROM own_aqua_steps s
         WHERE s.turn_id = :turn ORDER BY s.seq DESC LIMIT 1";
     PENDING_STEPS = query "SELECT s.* FROM own_aqua_steps s
         WHERE s.turn_id = :turn AND s.outcome = 'pending' ORDER BY s.seq";
     SETTLE_STEP = update aqua_steps set "outcome = :outcome"
+        where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
+    NOTE_RUN = update aqua_steps set "run_id = :run_id" where "turn_id = :turn AND seq = :seq";
+    NOTE_CARD = update aqua_steps set "card_id = :card_id"
         where "turn_id = :turn AND seq = :seq";
-    NOTE_RUN = update aqua_steps set "run_id = :run" where "turn_id = :turn AND seq = :seq";
+    STEP_OF_CARD = query "SELECT s.* FROM own_aqua_steps s WHERE s.card_id = :card";
+    STEP_OF_RUN = query "SELECT s.* FROM own_aqua_steps s
+        WHERE s.run_id = :run AND s.outcome = 'pending'";
+
+    CREW = query "SELECT c.name, c.kind, c.revision, c.retired, c.shipped, c.offered,
+            r.text, r.tools, r.brain, r.digest, r.size, r.content
+        FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
+            ON r.name = c.name AND r.revision = c.revision
+        WHERE c.kind = :kind AND c.name > :after ORDER BY c.name LIMIT :limit";
+    CREW_ONE = query "SELECT c.name, c.kind, c.revision, c.retired, c.shipped, c.offered,
+            r.text, r.tools, r.brain, r.digest, r.size, r.content
+        FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
+            ON r.name = c.name AND r.revision = c.revision
+        WHERE c.name = :name";
+    ADD_CREW = insert aqua_crew (name, kind, revision, retired, shipped, offered, at);
+    SET_CREW = update aqua_crew
+        set "revision = :revision, retired = :retired, shipped = :shipped, offered = :offered,
+            at = :at"
+        where "name = :name";
+    ADD_REVISION = insert aqua_crew_revisions (
+        name, revision, text, tools, brain, digest, holder, size, content, at
+    );
+    LAST_REVISION = query "SELECT r.revision FROM own_aqua_crew_revisions r
+        WHERE r.name = :name ORDER BY r.revision DESC LIMIT 1";
+
+    ADD_NOTE = insert aqua_notes (
+        number, body, person_id, author, turn_id, source_scopes, idem, at
+    );
+    NOTES = query "SELECT n.* FROM own_aqua_notes n
+        WHERE n.number < :before ORDER BY n.number DESC LIMIT :limit";
+    NOTE_MADE = query "SELECT n.* FROM own_aqua_notes n WHERE n.idem = :idem";
+    DROP_NOTE = delete aqua_notes where "number = :number";
+
+    ADD_CARD = insert aqua_cards (
+        thread_id, card, seq, person_id, turn_id, kind, acts, content, acted, acted_by,
+        revision, source_scopes, at
+    );
+    CARD = query "SELECT c.* FROM own_aqua_cards c
+        WHERE c.thread_id = :thread AND c.card = :card";
+    ACT_CARD = update aqua_cards
+        set "seq = :seq, acted = :acted, acted_by = :acted_by, revision = :revision"
+        where "thread_id = :thread AND card = :card";
+    LAST_CARD = query "SELECT c.* FROM own_aqua_cards c
+        WHERE c.thread_id = :thread ORDER BY c.seq DESC LIMIT 1";
+    CARDS_AFTER = query "SELECT c.* FROM own_aqua_cards c
+        WHERE c.thread_id = :thread AND c.seq > :after ORDER BY c.seq LIMIT :limit";
 }
 
 /// Rises with everything `thread.events` tells of.
 pub(crate) const EVENTS: Head = Head::new("aqua.thread.events");
+/// Rises with every thread card that is placed or used.
+pub(crate) const CARD_CHANGED: Head = Head::new("aqua.card.changed");
 
 /// A number as a column holds it. None of these comes near a column's end.
 pub(crate) fn integer(number: u64) -> Value<'static> {
@@ -82,7 +189,7 @@ pub(crate) fn maybe(text: Option<&str>) -> Value<'_> {
     text.map_or(Value::Null, Value::Text)
 }
 
-pub(crate) fn json<T: Serialize>(value: &T) -> Result<String, StoreError> {
+pub(crate) fn json<T: Serialize + ?Sized>(value: &T) -> Result<String, StoreError> {
     serde_json::to_string(value).map_err(|_| StoreError::Internal)
 }
 
@@ -114,13 +221,80 @@ fn unless_null<T>(
     }
 }
 
-impl Record for ThreadRow {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        parsed(row, "thread_id").map(Self)
+fn text(row: &Row<'_>, column: &'static str) -> Result<Option<String>, StoreError> {
+    unless_null(row, column, || row.text(column).map(str::to_owned))
+}
+
+fn flag(row: &Row<'_>, column: &'static str) -> Result<bool, StoreError> {
+    Ok(row.integer(column)? == 1)
+}
+
+/// What kind of thread of a person's own one is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThreadKind {
+    Daily,
+    Workspace,
+    Crew,
+}
+
+impl ThreadKind {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Daily => "daily",
+            Self::Workspace => "workspace",
+            Self::Crew => "crew",
+        }
     }
 }
 
-pub(crate) struct ThreadRow(pub(crate) ThreadId);
+pub(crate) struct ThreadRow {
+    pub(crate) id: ThreadId,
+    pub(crate) kind: ThreadKind,
+    pub(crate) title: String,
+    pub(crate) day: Option<u64>,
+    pub(crate) member: Option<String>,
+    pub(crate) archived: bool,
+    pub(crate) at: WallTime,
+}
+
+impl Record for ThreadRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let kind = match row.text("kind")? {
+            "daily" => ThreadKind::Daily,
+            "workspace" => ThreadKind::Workspace,
+            "crew" => ThreadKind::Crew,
+            _ => return Err(corrupt("kind")),
+        };
+        Ok(Self {
+            id: parsed(row, "thread_id")?,
+            kind,
+            title: row.text("title")?.to_owned(),
+            day: unless_null(row, "day", || number(row, "day"))?,
+            member: text(row, "member")?,
+            archived: flag(row, "archived")?,
+            at: WallTime(number(row, "at")?),
+        })
+    }
+}
+
+/// Who a message is by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Author {
+    Person,
+    Aqua,
+    /// The home, to the person's Aqua.
+    Home,
+}
+
+impl Author {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Aqua => "aqua",
+            Self::Home => "home",
+        }
+    }
+}
 
 pub(crate) struct MessageRow {
     pub(crate) thread: ThreadRef,
@@ -128,24 +302,52 @@ pub(crate) struct MessageRow {
     pub(crate) id: MessageId,
     pub(crate) person: PersonId,
     pub(crate) standing: Option<StandingId>,
-    pub(crate) by_aqua: bool,
+    pub(crate) author: Author,
     pub(crate) body: String,
     pub(crate) source_scopes: ScopeSet,
+    pub(crate) surface: String,
+    pub(crate) beside: Option<SharedThreadId>,
     pub(crate) at: WallTime,
 }
 
 impl Record for MessageRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let author = match row.text("author")? {
+            "person" => Author::Person,
+            "aqua" => Author::Aqua,
+            "home" => Author::Home,
+            _ => return Err(corrupt("author")),
+        };
         Ok(Self {
             thread: parsed(row, "thread_id")?,
             seq: Seq(number(row, "seq")?),
             id: parsed(row, "message_id")?,
             person: parsed(row, "person_id")?,
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
-            by_aqua: row.text("author")? == "aqua",
+            author,
             body: row.text("body")?.to_owned(),
             source_scopes: read_json(row, "source_scopes")?,
+            surface: row.text("surface")?.to_owned(),
+            beside: unless_null(row, "beside", || parsed(row, "beside"))?,
             at: WallTime(number(row, "at")?),
+        })
+    }
+}
+
+pub(crate) struct AttachmentRow {
+    pub(crate) message: MessageId,
+    pub(crate) name: String,
+    pub(crate) media_type: String,
+    pub(crate) size: u64,
+}
+
+impl Record for AttachmentRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            message: parsed(row, "message_id")?,
+            name: row.text("name")?.to_owned(),
+            media_type: row.text("media_type")?.to_owned(),
+            size: number(row, "size")?,
         })
     }
 }
@@ -160,14 +362,26 @@ pub(crate) struct TurnRow {
     pub(crate) person: PersonId,
     pub(crate) seq: Seq,
     pub(crate) asked: Seq,
+    /// Of whoever carries it on.
     pub(crate) fence: Generation,
     pub(crate) live: bool,
     pub(crate) shown: String,
     pub(crate) state: TurnState,
+    /// The one of the crew that answers. None is the person's Aqua itself.
+    pub(crate) member: Option<String>,
+    pub(crate) standing: Option<StandingId>,
+    /// The session of the program that thinks for it, once it has one.
+    pub(crate) brain_session: Option<String>,
+    /// The call a card it ended at was settled for, and how.
+    pub(crate) settled: Option<(String, bool)>,
+    /// When it began, or was last taken up.
+    pub(crate) since: u64,
 }
 
 impl Record for TurnRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let call = text(row, "settled_call")?;
+        let allowed = unless_null(row, "settled_allowed", || flag(row, "settled_allowed"))?;
         Ok(Self {
             id: parsed(row, "turn_id")?,
             thread: parsed(row, "thread_id")?,
@@ -175,18 +389,24 @@ impl Record for TurnRow {
             seq: Seq(number(row, "seq")?),
             asked: Seq(number(row, "asked")?),
             fence: generation(row)?,
-            live: row.integer("live")? == 1,
+            live: flag(row, "live")?,
             shown: row.text("shown")?.to_owned(),
             state: read_json(row, "state")?,
+            member: text(row, "member")?,
+            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            brain_session: text(row, "brain_session")?,
+            settled: call.zip(allowed),
+            since: number(row, "at")?,
         })
     }
 }
 
-pub(crate) struct FenceRow(pub(crate) Generation);
+/// The fence of a turn that goes on, and what it has drawn on.
+pub(crate) struct FenceRow(pub(crate) Generation, pub(crate) ScopeSet);
 
 impl Record for FenceRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        generation(row).map(Self)
+        Ok(Self(generation(row)?, read_json(row, "read_scopes")?))
     }
 }
 
@@ -206,7 +426,27 @@ impl Record for ChangeRow {
     }
 }
 
+/// A turn that goes on, as the home keeps it to find it again.
+pub(crate) struct LiveRow {
+    pub(crate) turn: TurnId,
+    pub(crate) person: PersonId,
+    pub(crate) standing: Option<StandingId>,
+    pub(crate) fence: Generation,
+}
+
+impl Record for LiveRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            turn: parsed(row, "turn_id")?,
+            person: parsed(row, "person_id")?,
+            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            fence: generation(row)?,
+        })
+    }
+}
+
 pub(crate) struct StepRow {
+    pub(crate) turn: TurnId,
     pub(crate) seq: u64,
     pub(crate) call: Option<String>,
     pub(crate) idem: String,
@@ -216,10 +456,103 @@ pub(crate) struct StepRow {
 impl Record for StepRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
+            turn: parsed(row, "turn_id")?,
             seq: number(row, "seq")?,
-            call: unless_null(row, "call_id", || row.text("call_id").map(str::to_owned))?,
+            call: text(row, "call_id")?,
             idem: row.text("idem")?.to_owned(),
             run: unless_null(row, "run_id", || parsed(row, "run_id"))?,
+        })
+    }
+}
+
+/// One of the crew, the soul, the rules or a file, at the revision it is at.
+pub(crate) struct CrewRow {
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) revision: u64,
+    pub(crate) retired: bool,
+    /// The digest of what it shipped with.
+    pub(crate) shipped: Option<String>,
+    pub(crate) text: Option<String>,
+    pub(crate) tools: Option<String>,
+    pub(crate) brain: Option<String>,
+    pub(crate) digest: Option<String>,
+    pub(crate) size: Option<u64>,
+    /// The digest of all this revision is.
+    pub(crate) content: String,
+}
+
+impl Record for CrewRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            name: row.text("name")?.to_owned(),
+            kind: row.text("kind")?.to_owned(),
+            revision: number(row, "revision")?,
+            retired: flag(row, "retired")?,
+            shipped: text(row, "shipped")?,
+            text: text(row, "text")?,
+            tools: text(row, "tools")?,
+            brain: text(row, "brain")?,
+            digest: text(row, "digest")?,
+            size: unless_null(row, "size", || number(row, "size"))?,
+            content: row.text("content")?.to_owned(),
+        })
+    }
+}
+
+/// The last revision there is of something of the crew.
+pub(crate) struct RevisionRow(pub(crate) u64);
+
+impl Record for RevisionRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        number(row, "revision").map(Self)
+    }
+}
+
+pub(crate) struct NoteRow {
+    pub(crate) number: u64,
+    pub(crate) body: String,
+    pub(crate) by_aqua: bool,
+    pub(crate) source_scopes: ScopeSet,
+    pub(crate) at: WallTime,
+}
+
+impl Record for NoteRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            number: number(row, "number")?,
+            body: row.text("body")?.to_owned(),
+            by_aqua: row.text("author")? == "aqua",
+            source_scopes: read_json(row, "source_scopes")?,
+            at: WallTime(number(row, "at")?),
+        })
+    }
+}
+
+pub(crate) struct CardRow {
+    pub(crate) card: u64,
+    pub(crate) seq: Seq,
+    pub(crate) person: PersonId,
+    pub(crate) kind: String,
+    pub(crate) acts: Vec<String>,
+    pub(crate) content: String,
+    pub(crate) acted: Option<(String, PersonId)>,
+    pub(crate) revision: u64,
+}
+
+impl Record for CardRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let act = text(row, "acted")?;
+        let by = unless_null(row, "acted_by", || parsed(row, "acted_by"))?;
+        Ok(Self {
+            card: number(row, "card")?,
+            seq: Seq(number(row, "seq")?),
+            person: parsed(row, "person_id")?,
+            kind: row.text("kind")?.to_owned(),
+            acts: read_json(row, "acts")?,
+            content: row.text("content")?.to_owned(),
+            acted: act.zip(by),
+            revision: number(row, "revision")?,
         })
     }
 }
