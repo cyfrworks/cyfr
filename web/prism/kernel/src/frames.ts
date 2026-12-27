@@ -12,7 +12,7 @@ import { mayRequest } from "./allow.ts";
 import { GUARD_MS } from "./cards.ts";
 import { el } from "./dom.ts";
 import { refused } from "./sync.ts";
-import { type FromFrame, type Rect, type ToApp, type Told, count, isFrameId, isObject, readFromFrame, readToFrame } from "./wire/port.ts";
+import { type FromFrame, type Rect, type ToApp, type Told, count, isFrameId, isObject, none, readFromFrame, readToFrame } from "./wire/port.ts";
 
 /** How long a link may wait, for the home and then for its person: less than its page waits for the answer, so that none is opened that its page was told was not. */
 export const LINK_MS = 25_000;
@@ -30,7 +30,7 @@ interface Open {
   asked: Map<number, "call" | "stream">;
   /** The links it asked to open, by the call each was asked in, until one is opened or let go. The home is asked first whether its card holds one. */
   links: Map<number, { url: string; stop(): void }>;
-  /** Whether its person can see it: it is shown, and nothing covers the whole of it. */
+  /** Whether its person can see it: it is shown, and what covers it leaves some of it bare. */
   seen: boolean;
   covered: Rect[];
   /** How often its person closed the form of a secret it asked for. */
@@ -50,6 +50,23 @@ export interface Carrier {
 
 /** What a frame its person cannot see does not get done: each is answered as cancelled, and goes nowhere. */
 const SEEN = ["open", "open_link", "card", "prefs", "request"];
+
+/** What is thinner than this, in pixels, nobody sees: two rects that meet may miss each other by how a fraction is counted. */
+const SLIVER = 0.1;
+/** Whether `rects` together cover all of a frame `width` by `height`: each is cut out of what those before it left bare. */
+function covers(rects: Rect[], width: number, height: number): boolean {
+  let bare = [{ left: 0, top: 0, right: width, bottom: height }];
+  for (const { x, y, width, height } of rects) {
+    bare = bare.flatMap((piece) => {
+      const [left, top] = [Math.max(piece.left, x), Math.max(piece.top, y)];
+      const [right, bottom] = [Math.min(piece.right, x + width), Math.min(piece.bottom, y + height)];
+      if (left >= right || top >= bottom) return [piece];
+      const beside = [{ ...piece, bottom: top }, { ...piece, top: bottom }, { left: piece.left, top, right: left, bottom }, { left: right, top, right: piece.right, bottom }];
+      return beside.filter((made) => made.right - made.left > SLIVER && made.bottom - made.top > SLIVER);
+    });
+  }
+  return bare.length === 0;
+}
 
 export class Frames {
   /** Where the kernel asks before it opens a link: outside the stage, where no frame draws. */
@@ -94,8 +111,7 @@ export class Frames {
     open.frame.hidden = !visible || width === 0 || height === 0;
     Object.assign(open.frame.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
     open.covered = covered ?? open.covered;
-    const over = open.covered.some((rect) => rect.x <= 0 && rect.y <= 0 && rect.x + rect.width >= width && rect.y + rect.height >= height);
-    open.seen = !open.frame.hidden && !over;
+    open.seen = !open.frame.hidden && !covers(open.covered, width, height);
     // What its person was to be asked about is asked no more once they do not see who asks.
     if (!open.seen) for (const id of [...open.links.keys()]) this.#unlink(open, id, "cancelled");
     const said: [Told, unknown][] = [["posture", posture], ["covered", covered], ["state", open.seen ? "live" : "frozen"]];
@@ -138,7 +154,7 @@ export class Frames {
       if (read.t === "result" && open.links.has(read.id)) {
         // Only one plain word says that its card holds the link. Whether it is opened is then its person's to say.
         const { ok } = read as { ok?: unknown };
-        if (isObject(ok) && Object.keys(ok).length === 1 && "found" in ok) return this.#confirm(open, read.id);
+        if (isObject(ok) && Object.keys(ok).length === 1 && none(ok.found)) return this.#confirm(open, read.id);
         this.#forget(open, read.id);
         if ("ok" in read && !(isObject(ok) && "refused" in ok)) return open.port.postMessage({ t: "result", id: read.id, refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") });
       }

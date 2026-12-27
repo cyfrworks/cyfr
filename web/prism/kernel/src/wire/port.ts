@@ -99,35 +99,42 @@ export const place = (value: unknown): value is string => typeof value === "stri
 const credit = (value: unknown) => count(value) && value <= 0xffff_ffff;
 /** A call's key as the home takes one: visible ASCII with no space, no longer than a key is. */
 export const KEY = /^[\x21-\x7e]{1,128}$/;
-const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0;
+/** Whether `args` is an object with nothing in it. */
+export const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0;
 
 /** The most a value a frame keeps or tells is, in bytes of its JSON. */
 const VALUE_BYTES = 3072;
-const isValue = (value: unknown) => utf8(JSON.stringify(value)).length <= VALUE_BYTES;
+function isValue(value: unknown): boolean {
+  try {
+    return utf8(JSON.stringify(value)).length <= VALUE_BYTES;
+  } catch {
+    return false;
+  }
+}
 
-/** The most parts a message is read of. Each is a byte of its text at the least, and a message has no more than a frame of `/sync` holds. */
+/** The most a message is read of, in its parts and the letters of its text: each is a byte of its JSON at the least, and a frame of `/sync` holds no more. */
 const PARTS = 256 * 1024;
+/** How deep a message goes. */
+const DEPTH = 64;
 /**
  * Whether `value` is JSON as it stands. A port carries far more than JSON
  * does, and what JSON would change, leave out or never end writing is no
  * part of a message: undefined, NaN, a date, a map, half of a surrogate
- * pair, and what holds itself.
+ * pair, a list with a name in it, and what holds itself.
  */
 function isJson(value: unknown): boolean {
-  const left = [value];
-  for (let parts = 0; left.length > 0; parts++) {
-    const part = left.pop();
-    if (parts + left.length > PARTS) return false;
-    if (typeof part === "string" ? /\p{Surrogate}/u.test(part) : typeof part === "number" ? !Number.isFinite(part) : typeof part !== "boolean" && typeof part !== "object") return false;
-    if (typeof part !== "object" || part === null) continue;
-    // A hole in a list is undefined here.
-    if (Array.isArray(part)) {
-      if (part.length > PARTS) return false;
-      for (const item of part) left.push(item);
-    } else if (Object.getPrototypeOf(part) !== Object.prototype) return false;
-    else for (const [name, item] of Object.entries(part)) left.push(name, item);
-  }
-  return true;
+  let parts = 0;
+  const holds = (part: unknown, deep: number): boolean => {
+    parts += typeof part === "string" ? part.length + 1 : 1;
+    if (parts > PARTS || deep > DEPTH) return false;
+    if (typeof part === "string") return !/\p{Surrogate}/u.test(part);
+    if (typeof part === "number") return Number.isFinite(part);
+    if (typeof part !== "object" || part === null) return typeof part === "boolean" || part === null;
+    // Spread, a hole in a list is undefined. Its length is read first: one with nothing in it may say it is of billions.
+    if (Array.isArray(part)) return part.length <= PARTS && Object.keys(part).length === part.length && [...part].every((item) => holds(item, deep + 1));
+    return Object.getPrototypeOf(part) === Object.prototype && Object.entries(part).every(([name, item]) => holds(name, deep) && holds(item, deep + 1));
+  };
+  return holds(value, 0);
 }
 
 const item = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/.test(value);

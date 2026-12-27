@@ -50,6 +50,8 @@ const WAITING = "cyfr.waiting";
 /** An operation's name as the home reads one (`prima::op`): `family.action`, lowercase words of letters, digits and `_`, in 64 bytes. */
 const NAME = /^(?=.{1,64}$)[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
 const HANDOFF = "cyfr.handoff";
+/** How many cards that are over are kept for a call that is not answered yet. */
+const OVER = 64;
 
 /** Why a card is not signed from a tab that did not ask for its change. */
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
@@ -67,8 +69,10 @@ export class Confirmations {
   readonly #store: Store;
   readonly #leave: (url: string) => void;
   readonly #pages: string;
-  /** Who waits here to hear what became of a call its card was raised for, by the card. */
-  readonly #ends = new Map<string, (ended: Ended | undefined) => void>();
+  /** Who waits here to hear what became of a call its card was raised for, by the card, and whether that call is being made again. */
+  readonly #waits = new Map<string, { resolve(ended: Ended | undefined): void; making: boolean }>();
+  /** The last cards that were settled or ended with nobody waiting here: one may be before the call it was raised for is answered. */
+  readonly #over = new Map<string, Card>();
 
   /** `pages` is the address of the account's pages, and `leave` goes there. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void) {
@@ -105,7 +109,13 @@ export class Confirmations {
   /** The session is over: no call it held is made in another. */
   clear(): void {
     this.#store.removeItem(WAITING);
-    for (const card of [...this.#ends.keys()]) this.#end(card, undefined);
+    this.#over.clear();
+    for (const card of [...this.#waits.keys()]) this.#end(card, undefined);
+  }
+
+  /** The cards are heard of no more, or not all of them: whoever waits on one is told that nothing came of it, unless its call is on its way. */
+  unheard(): void {
+    for (const [card, { making }] of [...this.#waits]) if (!making) this.#end(card, undefined);
   }
 
   /** The person said no to `card`: its call is never made. */
@@ -117,7 +127,11 @@ export class Confirmations {
 
   /** Resolves once the call `card` was raised for is made again and answered, or to nothing once it will not be. */
   ended(card: string): Promise<Ended | undefined> {
-    return new Promise((resolve) => void this.#ends.set(card, resolve));
+    return new Promise((resolve) => {
+      this.#waits.set(card, { resolve, making: false });
+      const over = this.#over.get(card);
+      if (over) void this.heard(over);
+    });
   }
 
   /**
@@ -125,20 +139,31 @@ export class Confirmations {
    * here and was signed on another of its person's screens, as in the CYFR
    * app, is this tab's to go on with: the call is this tab's alone.
    */
-  async heard({ card, state, verdict }: Card): Promise<void> {
-    if (!this.#ends.has(card) || state === "open" || state === "left") return;
+  async heard(item: Card): Promise<void> {
+    const { card, state, verdict } = item;
+    if (state === "open" || state === "left") return;
+    const wait = this.#waits.get(card);
+    if (!wait) {
+      this.#over.set(card, item);
+      const [oldest] = this.#over.keys();
+      if (this.#over.size > OVER && oldest) this.#over.delete(oldest);
+      return;
+    }
+    if (wait.making) return;
     const asked = this.#asked(card);
     if (state !== "settled" || verdict !== "sign" || !asked) return this.forget(card);
-    const resolve = this.#ends.get(card);
-    this.#ends.delete(card);
+    wait.making = true;
     const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
+    // The session ended meanwhile, and what it kept with it: nobody waits, and nothing is written again.
+    if (this.#waits.get(card) !== wait) return;
+    this.#end(card, { asked, outcome });
     this.forget(card);
-    resolve?.({ asked, outcome });
   }
 
   #end(card: string, ended: Ended | undefined): void {
-    this.#ends.get(card)?.(ended);
-    this.#ends.delete(card);
+    const wait = this.#waits.get(card);
+    this.#waits.delete(card);
+    wait?.resolve(ended);
   }
 
   /**

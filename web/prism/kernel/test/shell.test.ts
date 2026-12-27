@@ -585,6 +585,10 @@ test("a tincture hears that its secret was stored, at once or once its person si
   card({ state: "settled", verdict: "sign", revision: 2 });
   const again = await call("vault.put", 2);
   assert.deepEqual([again.args, again.idem, again.confirmation], [put.args, put.idem, CARD]);
+  // Said again while the call is on its way, it is not made again.
+  card({ state: "settled", verdict: "sign", revision: 2 });
+  await settle();
+  assert.equal(kernel.home.sent.filter(({ op }) => op === "vault.put").length, 2);
   assert.deepEqual(heard, []);
   kernel.home.say({ t: "ret", id: again.id, ...stored });
   await until(() => heard.length === 1);
@@ -669,4 +673,72 @@ test("a call whose card nobody waits for here is not made again when the card is
   assert.equal(calls().length, 1);
   assert.ok(kernel.store.held.get("cyfr.waiting")?.includes(CARD), "and it is kept for that page");
   kernel.end();
+});
+
+test("a revoke while a secret's signed call is being made leaves sign-in alone, and nothing of the call kept", async () => {
+  // As the session ends, and as it gives way to another in the same page.
+  for (const ends of ["revoked", "changed"]) {
+    const { kernel, put, call, card } = await asked();
+    kernel.home.say({ t: "ret", id: put.id, refusal: signs });
+    card({ state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" });
+    await until(() => kernel.system.open && !kernel.form.open);
+    card({ state: "settled", verdict: "sign", revision: 2 });
+    await call("vault.put", 2);
+    const shows = kernel.form.shows;
+    if (ends === "revoked") kernel.home.say({ t: "revoke", reason: "signed_out" });
+    else {
+      kernel.home.last.heard.close();
+      kernel.clock.advance(10_000);
+      kernel.home.greet("app1", "act_1", OTHER);
+    }
+    for (let turns = 0; turns < 5; turns++) await settle();
+    assert.deepEqual([kernel.form.open, kernel.form.shows, kernel.system.open], [false, shows, false], ends);
+    for (const kept of ["cyfr.waiting", "cyfr.entries"]) assert.equal(kernel.store.held.has(kept), false, `${ends}: ${kept}`);
+    if (ends === "revoked") assert.equal(kernel.signIn.hidden, false);
+    else kernel.end();
+  }
+});
+
+test("a card that is settled before the call it was raised for is answered is settled all the same", async () => {
+  for (const [verdict, saved] of [["sign", true], ["cancel", false]] as const) {
+    const { kernel, heard, put, call, card, stored } = await asked();
+    card({ state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" });
+    card({ state: "settled", verdict, revision: 2 });
+    // Many another is over meanwhile.
+    for (let nth = 10; nth < 40; nth++) card({ card: `card_01a09fee-045b-770b-b745-a62792bb87${nth}`, state: "expired", revision: 2 });
+    await settle();
+    assert.deepEqual(heard, []);
+    kernel.home.say({ t: "ret", id: put.id, refusal: signs });
+    if (saved) {
+      const again = await call("vault.put", 2);
+      assert.deepEqual([again.idem, again.confirmation], [put.idem, CARD]);
+      kernel.home.say({ t: "ret", id: again.id, ...stored });
+    }
+    await until(() => heard.length === 1);
+    assert.deepEqual(heard, [{ saved }]);
+    assert.equal(kernel.home.sent.filter(({ op }) => op === "vault.put").length, saved ? 2 : 1);
+    kernel.end();
+  }
+});
+
+test("a tincture is not left waiting on a card that is heard of no more, and a call on its way is still answered", async () => {
+  for (const making of [false, true]) {
+    const { kernel, heard, put, call, card, stored } = await asked();
+    kernel.home.say({ t: "ret", id: put.id, refusal: signs });
+    card({ state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" });
+    await until(() => kernel.system.open && !kernel.form.open);
+    if (making) {
+      card({ state: "settled", verdict: "sign", revision: 2 });
+      await call("vault.put", 2);
+    }
+    kernel.home.say({ t: "end", id: kernel.reading("system.cards"), reason: "gap" });
+    for (let turns = 0; turns < 5; turns++) await settle();
+    assert.deepEqual(heard, making ? [] : [{ saved: false }]);
+    if (making) {
+      kernel.home.say({ t: "ret", id: (await call("vault.put", 2)).id, ...stored });
+      await until(() => heard.length === 1);
+      assert.deepEqual(heard, [{ saved: true }]);
+    }
+    kernel.end();
+  }
 });

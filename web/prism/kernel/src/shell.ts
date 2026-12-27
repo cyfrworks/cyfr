@@ -95,9 +95,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     // No form is opened over a card, nor in place of one its person has open.
     async credential(name, app) {
       if (layer.open || forms.dialog.open) return undefined;
+      const began = session;
       const saved = await forms.credential(name, app);
       // Another card may have come meanwhile. It stands over what was just said.
-      layer.raise();
+      if (began === session) layer.raise();
       return saved;
     },
   });
@@ -157,6 +158,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       end(reason) {
         cards = undefined;
         layer.clear();
+        confirmations.unheard();
         // Past what the home replays: read what waits now, from the start.
         if (reason === "gap") watch();
       },

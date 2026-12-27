@@ -545,7 +545,7 @@ test("a link is asked about by the home's one plain word, and by nothing else it
   show();
   await settle();
   heard.length = 0;
-  const none = [{}, null, true, "found", [], { refused: { reason: "not_found" } }, { found: {}, refused: {} }, { opened: {} }, { cancelled: {} }];
+  const none = [{}, null, true, "found", [], { refused: { reason: "not_found" } }, { found: {}, refused: {} }, { found: null }, { found: 1 }, { found: false }, { found: "yes" }, { found: [] }, { found: { x: 1 } }, { opened: {} }, { cancelled: {} }];
   for (const [id, ok] of none.entries()) {
     port.postMessage({ t: "open_link", id, card: "msg_1", revision: 7, url: "https://a.example" });
     await settle();
@@ -597,6 +597,7 @@ test("a link is asked about only while its person sees who asks, and while the h
     ["hidden", (frames) => frames.place(FRAME, rect, false)],
     ["off the stage", (frames) => frames.place(FRAME, { ...rect, x: 900 }, true)],
     ["covered whole", (frames) => frames.place(FRAME, rect, true, "desk", [{ x: -5, y: 0, width: 200, height: 100 }])],
+    ["covered by two halves", (frames) => frames.place(FRAME, rect, true, "desk", [{ x: 0, y: 0, width: 50, height: 100 }, { x: 50, y: 0, width: 50, height: 100 }])],
     ["closed", (frames) => frames.close(FRAME)],
     ["ended by the home", (frames) => frames.deliver(FRAME, { t: "closed" })],
     ["the socket lost", (frames) => frames.lost()],
@@ -676,13 +677,24 @@ test("what a port carries and JSON does not is no message, however it is dressed
   for (let deep = 0; deep < 50; deep++) twice = [twice, twice];
   const hole = [1, 2, 3];
   delete hole[1];
-  const none = [undefined, Number.NaN, Number.POSITIVE_INFINITY, 1n, new Date(0), new Map(), new Uint8Array(2), loop, hole, new Array(4e9), { a: undefined }, [{ a: [Number.NaN] }], "\ud800", { "\udc00": 1 }, twice];
+  const named = Object.assign([1, 2], { more: 3 });
+  // As many names as places, so that counting them alone would not tell.
+  const both = Object.assign([1, 2, 3], { more: 4 });
+  delete both[1];
+  const nested = (deep: number) => {
+    let value: unknown = 1;
+    for (let at = 0; at < deep; at++) value = at % 2 ? { a: value } : [value];
+    return value;
+  };
+  // One text many times over: little to carry, and too long to write out.
+  const long = "x".repeat(2 ** 20);
+  const none = [named, both, [named], nested(64), nested(20_000), Array(1000).fill(long), undefined, Number.NaN, Number.POSITIVE_INFINITY, 1n, new Date(0), new Map(), new Uint8Array(2), loop, hole, new Array(4e9), { a: undefined }, [{ a: [Number.NaN] }], "\ud800", { "\udc00": 1 }, twice];
   for (const value of none) {
     assert.equal(readFromFrame({ ...put, value }), undefined);
     assert.equal(readFromFrame({ t: "tell", value }), undefined);
     assert.equal(readFromFrame({ t: "invoke", id: 1, ref: "r:local.http:2.0.4", fn: "api#fetch", args: { value } }), undefined);
   }
-  for (const value of [null, 0, -1.5, "é😀", [], {}, [[{ a: [null, true] }]]]) assert.ok(readFromFrame({ ...put, value }));
+  for (const value of [null, 0, -1.5, "é😀", [], {}, [[{ a: [null, true] }]], nested(63), Array(200).fill("x")]) assert.ok(readFromFrame({ ...put, value }));
   const change = (set: unknown) => ({ t: "card", id: 1, acts: [{ card: "msg_1", act: "change", set, base: 1 }] });
   for (const set of [{ title: 7 }, { text: null }, { title: ["a"] }, { title: "a", text: { b: 1 } }, {}]) assert.equal(readFromFrame(change(set)), undefined);
   for (const set of [{ title: "" }, { text: "b" }, { params: 0.75 }, { title: "a", text: "b", params: null }]) assert.ok(readFromFrame(change(set)));
@@ -692,8 +704,10 @@ test("what a port carries and JSON does not is no message, however it is dressed
   const { port, heard } = load();
   port.postMessage({ ...put, value: { at: undefined } });
   port.postMessage({ ...put, id: 2, value: twice });
+  port.postMessage({ ...put, id: 3, value: named });
+  port.postMessage({ ...put, id: 4, value: nested(1_000) });
   await settle();
-  assert.deepEqual([sent, heard.map(({ id, refusal }) => [id, refusal.reason])], [[], [[1, "malformed"], [2, "malformed"]]]);
+  assert.deepEqual([sent, heard.map(({ id, refusal }) => [id, refusal.reason])], [[], [1, 2, 3, 4].map((id) => [id, "malformed"])]);
   port.close();
 });
 
@@ -733,5 +747,44 @@ test("a frame that begins above or left of the stage is cut at its edge", () => 
   }
   frames.place(FRAME, { x: -200, y: 0, width: 200, height: 100 }, true);
   assert.equal(frame.hidden, true);
+  port.close();
+});
+
+test("a frame is covered by all that is over it together, and seen while any of it is bare", async () => {
+  const { frames, load } = managed();
+  const { port, heard } = load();
+  const state = async (covered: { x: number; y: number; width: number; height: number }[]) => {
+    frames.place(FRAME, { x: 0, y: 0, width: 100, height: 60 }, true, "desk", covered);
+    await settle();
+    return heard.filter(({ on }) => on === "state").at(-1)?.value;
+  };
+  const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+  const third = 100 / 3;
+  for (const whole of [
+    [rect(0, 0, 100, 60)],
+    [rect(0, 0, 50, 60), rect(50, 0, 50, 60)],
+    [rect(0, 30, 100, 30), rect(0, 0, 100, 30)],
+    [rect(-10, -10, 60, 45), rect(40, -10, 80, 45), rect(-10, 30, 60, 50), rect(40, 30, 80, 50)],
+    // A ring, and what fills it.
+    [rect(0, 0, 100, 10), rect(0, 50, 100, 10), rect(0, 0, 10, 60), rect(90, 0, 10, 60), rect(10, 10, 80, 40)],
+    [rect(0, 0, third, 60), rect(third, 0, third, 60), rect(third + third, 0, third, 60)],
+    // The second begins a hair past where the first ends, by how fractions are counted.
+    [rect(0, 0, 0.3, 60), rect(0.1 + 0.2, 0, 100, 60)],
+    // What is beside the frame takes nothing from it, and adds nothing to it.
+    [rect(200, 0, 10, 60), rect(0, 90, 100, 5), rect(0, 0, 100, 60)],
+  ]) {
+    assert.equal(await state([]), "live");
+    assert.equal(await state(whole), "frozen", JSON.stringify(whole));
+  }
+  for (const part of [
+    [rect(0, 0, 50, 60), rect(51, 0, 49, 60)],
+    [rect(0, 0, 100, 10), rect(0, 50, 100, 10), rect(0, 0, 10, 60), rect(90, 0, 10, 60)],
+    [rect(0, 0, 50, 30), rect(50, 30, 50, 30)],
+    [rect(0, 0, 60, 60), rect(0, 0, 60, 60)],
+    [rect(100, 60, -100, -60)],
+  ]) {
+    assert.equal(await state([rect(0, 0, 100, 60)]), "frozen");
+    assert.equal(await state(part), "live", JSON.stringify(part));
+  }
   port.close();
 });
