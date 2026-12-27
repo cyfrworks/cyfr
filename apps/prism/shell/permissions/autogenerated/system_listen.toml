@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-system-listen"
+description = "Enables the system_listen command without any pre-configured scope."
+commands.allow = ["system_listen"]
+
+[[permission]]
+identifier = "deny-system-listen"
+description = "Denies the system_listen command without any pre-configured scope."
+commands.deny = ["system_listen"]
