@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#7c8798" data-accent="#d1a34d" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M116 384Q256 436 396 384L416 524H96Z" fill="var(--main, #525c6d)" stroke="var(--main, #20252f)" stroke-width="11"/>
+  <path d="M150 384Q256 424 362 384L340 420Q256 446 172 420Z" fill="var(--main, #7c8798)" stroke="var(--main, #20252f)" stroke-width="9"/>
+  <path d="M256 424L292 468L256 520L220 468Z" fill="var(--glow, #55d5ef)" stroke="var(--main, #20252f)" stroke-width="10"/>
+  <path d="M256 444L272 468L256 494L240 468Z" fill="var(--glow-core, #c4f0f9)"/>
+  <path d="M190 440C196 474 188 500 184 524H18C18 486 24 456 34 432ZM322 440C316 474 324 500 328 524H494C494 486 488 456 478 432Z" fill="var(--main, #7c8798)" stroke="var(--main, #20252f)" stroke-width="11"/>
+  <path d="M22 462C16 392 62 346 122 352C172 358 200 396 200 454Q108 424 22 462ZM490 462C496 392 450 346 390 352C340 358 312 396 312 454Q404 424 490 462Z" fill="var(--main, #7c8798)" stroke="var(--main, #20252f)" stroke-width="11"/>
+  <path d="M38 432C42 392 76 364 118 366C86 378 70 400 66 424ZM350 380C362 370 376 366 394 366C436 368 466 392 474 432L446 424C442 396 404 376 350 380Z" fill="var(--main, #b5bfcc)"/>
+  <path d="M44 492Q108 468 168 482M468 492Q404 468 344 482" fill="none" stroke="var(--glow, #55d5ef)" stroke-width="13"/>
+</svg>

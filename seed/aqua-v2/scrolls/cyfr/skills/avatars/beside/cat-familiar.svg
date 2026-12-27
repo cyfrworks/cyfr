@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#47445c" data-accent="#c0574a">
+  <g transform="translate(16 0)" stroke-linecap="round" stroke-linejoin="round" stroke="var(--main, #14131c)" stroke-width="11">
+    <path d="M40 500 C2 484 4 436 20 416" fill="none" stroke-width="30" /><path d="M40 500 C2 484 4 436 20 416" fill="none" stroke="var(--main, #47445c)" stroke-width="10" />
+    <path d="M46 400 C30 440 28 480 32 524 H132 C138 480 134 436 116 400 Z" fill="var(--main, #47445c)" />
+    <path d="M30 284 L58 314 Q82 306 106 314 L134 284 L138 356 C138 394 112 414 82 414 C52 414 26 394 26 356 Z" fill="var(--main, #47445c)" />
+    <ellipse cx="58" cy="358" rx="15" ry="17" fill="var(--glow, #55d5ef)" stroke-width="7" /><ellipse cx="106" cy="358" rx="15" ry="17" fill="var(--glow, #55d5ef)" stroke-width="7" />
+    <path d="M58 350 V366 M106 350 V366" fill="none" stroke-width="6" data-from="48" />
+    <path d="M42 408 Q82 432 122 408 L124 426 Q82 450 40 426 Z" fill="var(--accent, #c0574a)" stroke-width="8" />
+    <circle cx="82" cy="440" r="13" fill="var(--glow, #55d5ef)" stroke-width="7" />
+    <path d="M82 476 V518" fill="none" stroke-width="8" data-from="48" />
+  </g>
+</svg>
