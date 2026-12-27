@@ -15,7 +15,7 @@ use compendium::ops::{
     SourceWriteArgs,
 };
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
-use compendium::{Compendium, Shipped, VersionId};
+use compendium::{Compendium, SHIPPED, Shipped, VersionId};
 use prima::json::Document;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
@@ -24,7 +24,7 @@ use sanctum::testing::{athanor_of, people, person};
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, Sender, channel};
 
-use crate::seed::release;
+use crate::seed::{release, tincture};
 use crate::support::{Home, entry, me};
 
 fn whole(named: &str) -> EntryInspectArgs {
@@ -66,6 +66,11 @@ async fn fork(home: &Home, from: &str, into: &str) -> Result<EntryForkAnswer, Re
     EntryHandlers::fork(&*home.compendium, call).await
 }
 
+/// The entries the release fills an athanor with, as a search lists them.
+fn shipped_names() -> impl Iterator<Item = String> {
+    SHIPPED.iter().map(|it| entry(it).unversioned().to_string())
+}
+
 async fn search(home: &Home, text: Option<&str>, kind: Option<Kind>) -> Vec<String> {
     let args = EntrySearchArgs {
         after: None,
@@ -94,10 +99,14 @@ async fn holds(home: &Home, name: &str, version: &str, more: &str) {
 #[tokio::test]
 async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
     let home = Home::filled().await;
-    let all = ["r:local.http", "r:local.openai", "t:local.weather-lookup"];
+    let all: Vec<_> = shipped_names().collect();
+    let reagents: Vec<_> = shipped_names().filter(|it| it.starts_with("r:")).collect();
     assert_eq!(search(&home, None, None).await, all);
-    assert_eq!(search(&home, Some("WEATHER city"), None).await, [all[2]]);
-    assert_eq!(search(&home, None, Some(Kind::Reagent)).await, all[..2]);
+    assert_eq!(
+        search(&home, Some("WEATHER city"), None).await,
+        ["t:local.weather-lookup"]
+    );
+    assert_eq!(search(&home, None, Some(Kind::Reagent)).await, reagents);
     assert!(
         search(&home, Some("weather"), Some(Kind::Reagent))
             .await
@@ -216,6 +225,55 @@ async fn a_chosen_version_runs_from_then_on_and_the_others_are_told_once() {
     assert_eq!(refused.class, Class::NotFound);
     let refused = home.activate("r:local.kept").await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "version_missing");
+}
+
+/// The entries this release ships, brought to an athanor that has an earlier
+/// version of some of them.
+#[tokio::test]
+async fn this_release_is_followed_by_what_was_left_and_offered_beside_what_was_chosen() {
+    let home = Home::new();
+    let athanor = athanor_of(me());
+    let page = |name: &str, version: &str| {
+        let named = entry(&format!("t:local.{name}:{version}"));
+        Shipped::read(&tincture(name, version), &named).unwrap()
+    };
+    holds(&home, "http", "2.0.3", "").await;
+    holds(&home, "files", "1.0.2", "").await;
+    let before = [page("canvas", "0.15.5"), page("kanban", "1.4.0")];
+    fill(&home.compendium, athanor, &before).await.unwrap();
+    home.activate("t:local.kanban:1.4.0").await.unwrap();
+    fork(&home, "r:local.files", "r:local.mine").await.unwrap();
+
+    let shipped = Shipped::all(&seed_folder()).unwrap();
+    // At every opening of the same release: the second changes nothing.
+    for _ in 0..2 {
+        let filling = home.compendium.seed().stage(athanor, &shipped).await;
+        let (filling, compendium) = (filling.unwrap(), home.compendium.clone());
+        let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            compendium.seed().follow(&tx.athanor(&grant), filling)
+        });
+        assert_eq!(followed.await.unwrap().len(), SHIPPED.len());
+        for (named, stands, beside) in [
+            ("t:local.canvas", "0.15.6", None),
+            ("r:local.http", "2.0.4", None),
+            ("t:local.kanban", "1.4.0", Some("1.4.1")),
+            ("r:local.files", "1.0.2", Some("1.0.3")),
+        ] {
+            let answer = inspect(&home, named).await.unwrap();
+            let EntryInspectAnswer::Entry {
+                active, offered, ..
+            } = answer
+            else {
+                panic!("an entry")
+            };
+            assert_eq!(
+                (active.as_deref(), offered.as_deref()),
+                (Some(stands), beside),
+                "{named}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -386,10 +444,8 @@ async fn a_removed_entry_is_gone_whole_and_can_come_back() {
     );
     // Its bytes are nobody's any more, and nothing else's went.
     home.sanctum.store().collect().await.unwrap();
-    assert_eq!(
-        search(&home, None, None).await,
-        ["r:local.openai", "t:local.weather-lookup"]
-    );
+    let others: Vec<_> = shipped_names().filter(|it| it != "r:local.http").collect();
+    assert_eq!(search(&home, None, None).await, others);
 
     let shipped = Shipped::read(&seed_folder(), &entry("r:local.http:2.0.4")).unwrap();
     assert_eq!(home.fill(athanor_of(me()), &[shipped]).await, Ok(1));

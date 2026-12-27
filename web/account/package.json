@@ -1,0 +1,17 @@
+{
+  "name": "cyfr-account",
+  "private": true,
+  "description": "The account pages an account service serves at /account/*, built into dist/, which is tracked.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs --check && node --test \"../../apps/cyfr/assets/test/account/*.test.mjs\""
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
