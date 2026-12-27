@@ -6,11 +6,12 @@
 //! takes one is asked by the teller. Nobody is followed to where they say.
 
 use std::convert::Infallible;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use emissary::Dials;
 use emissary::io::{Io, Whole};
 use hyper::body::{Body as _, Bytes, Incoming};
 use hyper::client::conn::http1;
@@ -249,9 +250,13 @@ impl Outward {
     /// Fails unless `request` is to an address that the one rule lets a
     /// request to its host reach, whoever decided so before.
     fn reaches(&self, url: &Uri, request: &Unattached) -> Result<ServerName<'static>, Refusal> {
-        let host = url.host().unwrap_or_default();
+        self.may_be_at(url.host().unwrap_or_default(), request.address.ip())
+    }
+
+    /// The name whoever is at `address` has to show, if the rule lets `host`
+    /// be there.
+    fn may_be_at(&self, host: &str, address: IpAddr) -> Result<ServerName<'static>, Refusal> {
         let host = host.trim_start_matches('[').trim_end_matches(']');
-        let address = request.address.ip();
         let may = self.egress.pick(host, [address]) == Some(address);
         let name = ServerName::try_from(host.to_owned()).ok();
         name.filter(|_| may).ok_or(ELSEWHERE)
@@ -311,6 +316,22 @@ impl Addresses for Outward {
             let found = found.map_err(|_| UNSENT)?.map_err(|_| UNSENT)?;
             let address = self.egress.pick(host, found.map(|at| at.ip()));
             Ok(SocketAddr::new(address.ok_or(ELSEWHERE)?, port))
+        })
+    }
+}
+
+/// For a chat's socket alone, whose address is all there is to say. Whoever
+/// asks has looked the host up: it is held to the one rule here again.
+impl Dials for Outward {
+    fn dial<'a>(
+        &'a self,
+        host: &'a str,
+        address: SocketAddr,
+    ) -> BoxFuture<'a, Result<Connection, Refusal>> {
+        Box::pin(async move {
+            let name = self.may_be_at(host, address.ip())?;
+            let dialed = dial(address, Some((&self.tls, name))).await;
+            dialed.map_err(|_| UNSENT)
         })
     }
 }

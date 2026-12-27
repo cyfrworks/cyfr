@@ -162,12 +162,12 @@ arca::statements! { SanctumTables;
     SET_STANDING = update sanctum_standings set "state = :state, reason = :reason, signing_entry = :signing_entry, security_rev = :security_rev" where "standing_id = :standing_id";
 
 
-    CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE standing_id = :standing_id";
-    CHANNEL_BY = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE token_hash = :token_hash";
-    CHANNELS = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE platform IS NOT NULL ORDER BY standing_id";
-    CHANNELS_AFTER = query "SELECT standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE athanor_id = :athanor_id AND standing_id > :after ORDER BY standing_id LIMIT 101";
+    CHANNEL = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE standing_id = :standing_id";
+    CHANNEL_BY = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE token_hash = :token_hash";
+    CHANNELS = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE platform IS NOT NULL ORDER BY standing_id";
+    CHANNELS_AFTER = query "SELECT standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash FROM sanctum_channels WHERE athanor_id = :athanor_id AND standing_id > :after ORDER BY standing_id LIMIT 101";
     CHANNELS_BY_TOKEN = query "SELECT count(*) AS count FROM sanctum_channels c JOIN sanctum_standings s ON s.standing_id = c.standing_id WHERE c.athanor_id = :athanor_id AND c.token_hash IS NOT NULL AND s.state <> 'revoked'";
-    ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash);
+    ADD_CHANNEL = insert sanctum_channels (standing_id, athanor_id, platform, bot, opener, verify_hash, chat, external_user, paired_by, allow_once, code_hash, code_expires_at, code_tries, label, token_hash);
     SET_CHANNEL = update sanctum_channels set "chat = :chat, external_user = :external_user, paired_by = :paired_by, allow_once = :allow_once, code_hash = :code_hash, code_expires_at = :code_expires_at, code_tries = :code_tries" where "standing_id = :standing_id";
 
     ENTRY = query "SELECT entry_id, athanor_id, name, kind, provider, destination, disclosable, preferred, state, revision, entered, oauth, sign_in_url, scopes, expires_at, grant_hash, grant_attempt, grant_asked, grant_expires_at FROM sanctum_vault_entries WHERE entry_id = :entry_id";
@@ -420,19 +420,6 @@ fn ingress_of(text: &str) -> Result<Ingress, ()> {
         "proxy" => Ok(Ingress::Proxy),
         "tunnel" => Ok(Ingress::Tunnel),
         "home_socket" => Ok(Ingress::HomeSocket),
-        _ => Err(()),
-    }
-}
-
-const fn platform_word(platform: Platform) -> &'static str {
-    match platform {
-        Platform::Telegram => "telegram",
-    }
-}
-
-fn platform_of(text: &str) -> Result<Platform, ()> {
-    match text {
-        "telegram" => Ok(Platform::Telegram),
         _ => Err(()),
     }
 }
@@ -757,8 +744,10 @@ fn bridged(read: &Read<'_, '_>) -> Kept<Bridged> {
         tries,
     });
     Ok(Bridged {
-        platform: read.parsed("platform", platform_of)?,
+        platform: read.parsed("platform", |word| Platform::of(word).ok_or(()))?,
         bot: read.parsed("bot", EntryId::parse)?,
+        opener: read.maybe_parsed("opener", EntryId::parse)?,
+        verify: read.maybe_parsed("verify_hash", Digest::parse)?,
         chat: read.maybe_text("chat")?.map(str::to_owned),
         user: read.maybe_text("external_user")?.map(str::to_owned),
         paired_by: read.maybe_text("paired_by")?.map(str::to_owned),
@@ -781,9 +770,11 @@ fn channel(row: &ChannelRow) -> Binds {
         ("athanor_id", text(row.athanor)),
         (
             "platform",
-            maybe(bridged.map(|it| platform_word(it.platform)), text),
+            maybe(bridged.map(|it| it.platform.word()), text),
         ),
         ("bot", maybe(bridged.map(|it| it.bot), text)),
+        ("opener", maybe(bridged.and_then(|it| it.opener), text)),
+        ("verify_hash", maybe(bridged.and_then(|it| it.verify), text)),
         ("chat", said(|it| &it.chat)),
         ("external_user", said(|it| &it.user)),
         ("paired_by", said(|it| &it.paired_by)),

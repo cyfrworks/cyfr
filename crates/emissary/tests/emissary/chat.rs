@@ -4,15 +4,16 @@
 //! A chat from its pairing to its end, through the gateway and a bridge a
 //! test plays the platform of.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use emissary::Emissary;
 use opus::testkit::Scripted;
 use prima::chat::{
-    BridgeCx, BridgeError, BridgeRequest, ChatBridge, Delivered, Inbound, InboundSink, Outbound,
-    Platform, RawPush, Transport,
+    BridgeCx, BridgeError, BridgeRequest, ChatBridge, Credential, Delivered, Inbound, InboundSink,
+    Outbound, Platform, Press, Pushed, RawPush, Said, Signed, Transport,
 };
 use prima::dest::Method;
 use prima::task::BoxFuture;
@@ -25,22 +26,38 @@ use tokio::task::JoinHandle;
 
 use crate::support::{House, WITHIN};
 
-const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+pub const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 const PAIRED: &str = "This chat is paired with your CYFR. What you write here reaches your Aqua. \
     Telegram can read every message you and your Aqua send here.";
-const NOT_PAIRED: &str = "This chat is not paired with a CYFR. To pair it, start in CYFR and send \
+pub const NOT_PAIRED: &str = "This chat is not paired with a CYFR. To pair it, start in CYFR and send \
     the code it shows you here.";
+
+/// What a chat is told that it is paired, on `app`.
+pub fn paired_on(app: &str) -> String {
+    PAIRED.replace("Telegram", app)
+}
+
+/// How the platform signs what it posts, where it does.
+pub const SIGNED: Signed = Signed {
+    header: "x-hub-signature-256",
+    prefix: "sha256=",
+};
 
 /// The platform's side of every chat of a home.
 #[derive(Clone)]
-struct Platforms(Arc<Side>);
+pub struct Platforms(Arc<Side>);
 
 struct Side {
+    platform: Platform,
     /// What it was sent for a chat, in order.
-    said: mpsc::UnboundedSender<(String, String)>,
+    said: mpsc::UnboundedSender<Outbound>,
+    /// What it does not take, and why, before it takes anything more.
+    refuses: Mutex<VecDeque<BridgeError>>,
     /// What it delivers, each with its place in the queue, to whichever
     /// bridge asks: to one, however many do.
     queue: tokio::sync::Mutex<mpsc::UnboundedReceiver<(Inbound, String)>>,
+    /// How much it took.
+    sent: AtomicUsize,
     /// Where each bridge that began was told to go on from.
     began: Mutex<Vec<Option<String>>>,
     /// What became of each message that was delivered.
@@ -57,6 +74,7 @@ fn posts(base: &str, method: &str, body: Vec<u8>) -> BridgeRequest {
         url: base.to_owned(),
         headers: Vec::new(),
         body,
+        credential: Credential::Bot,
         placement: Placement::Path {
             template: Template::parse(&format!("/bot{{}}/{method}")).unwrap(),
         },
@@ -65,11 +83,14 @@ fn posts(base: &str, method: &str, body: Vec<u8>) -> BridgeRequest {
 
 impl ChatBridge for Platforms {
     fn platform(&self) -> Platform {
-        Platform::Telegram
+        self.0.platform
     }
 
     fn transport(&self) -> Transport {
-        Transport::Poll
+        match self.0.platform {
+            Platform::WhatsApp => Transport::Webhook(SIGNED),
+            Platform::Telegram | Platform::Slack | Platform::Discord => Transport::Poll,
+        }
     }
 
     fn run<'a>(
@@ -88,15 +109,22 @@ impl ChatBridge for Platforms {
                 let Some((message, offset)) = queue.recv().await else {
                     return Ok(());
                 };
-                let taken = sink.take(message, offset).await;
+                let taken = sink.take(message, Some(offset)).await;
                 self.0.took.send(taken).unwrap();
                 taken?;
             }
         })
     }
 
-    fn parse_push(&self, _raw: &RawPush) -> Result<Vec<Inbound>, BridgeError> {
-        Err(BridgeError::Malformed)
+    /// A line for each: a chat, an id and what was written there, or an id
+    /// alone of what did not reach anyone.
+    fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError> {
+        let text = std::str::from_utf8(&raw.body).map_err(|_| BridgeError::Malformed)?;
+        let read = |line: &str| match line.splitn(3, ' ').collect::<Vec<_>>()[..] {
+            [chat, message, body] => Pushed::Said(wrote(chat, message, body)),
+            _ => Pushed::Undelivered(line.to_owned()),
+        };
+        Ok(text.lines().map(read).collect())
     }
 
     fn send<'a>(
@@ -110,19 +138,34 @@ impl ChatBridge for Platforms {
                 let answer = cx.send(posts(base, "sendMessage", body)).await?;
                 assert_eq!((answer.status, answer.body), (200, b"whole".to_vec()));
             }
-            self.0.said.send((out.chat, out.body)).unwrap();
-            let message = "1".to_owned();
+            if let Some(why) = self.0.refuses.lock().unwrap().pop_front() {
+                return Err(why);
+            }
+            self.0.said.send(out).unwrap();
+            let sent = self.0.sent.fetch_add(1, Ordering::Relaxed) + 1;
+            let message = format!("sent-{sent}");
             Ok(Delivered { message })
         })
     }
 }
 
+/// What `chat`'s person wrote.
+pub fn wrote(chat: &str, message: &str, body: &str) -> Inbound {
+    Inbound {
+        chat: chat.to_owned(),
+        user: format!("user of {chat}"),
+        message: message.to_owned(),
+        said: Said::Text(body.to_owned()),
+    }
+}
+
 /// A house with a bot in Alice's vault, and the platform it is a bot of.
-struct Chats {
-    house: House,
-    cookie: String,
+pub struct Chats {
+    pub house: House,
+    pub cookie: String,
+    platform: Platform,
     delivers: mpsc::UnboundedSender<(Inbound, String)>,
-    said: mpsc::UnboundedReceiver<(String, String)>,
+    said: mpsc::UnboundedReceiver<Outbound>,
     took: mpsc::UnboundedReceiver<Result<(), BridgeError>>,
     platforms: Platforms,
     carries: JoinHandle<()>,
@@ -139,9 +182,20 @@ fn sealed() -> Result<Answer, Refusal> {
     Ok(Answer::Sealed { envelope })
 }
 
+/// The secret what WhatsApp posts is signed with, in Alice's vault.
+const SIGNER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8802";
+
 impl Chats {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         Self::with(None, false, |custody| custody).await
+    }
+
+    /// Of a platform that posts what is written.
+    pub async fn posted(script: impl FnOnce(FakeCustody) -> FakeCustody) -> Self {
+        let script = |custody: FakeCustody| script(custody.answers(sealed()));
+        let chats = Self::on(Platform::WhatsApp, None, false, script).await;
+        chats.stores(SIGNER, "signing", "graph.facebook.com").await;
+        chats
     }
 
     /// One whose bridge sends through the home to `base`, where the teller
@@ -152,10 +206,22 @@ impl Chats {
         asks: bool,
         script: impl FnOnce(FakeCustody) -> FakeCustody,
     ) -> Self {
+        Self::on(Platform::Telegram, base, asks, script).await
+    }
+
+    async fn on(
+        platform: Platform,
+        base: Option<&'static str>,
+        asks: bool,
+        script: impl FnOnce(FakeCustody) -> FakeCustody,
+    ) -> Self {
         let (delivers, queue) = mpsc::unbounded_channel();
         let ((says, said), (takes, took)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
         let platforms = Platforms(Arc::new(Side {
+            platform,
             said: says,
+            refuses: Mutex::default(),
+            sent: AtomicUsize::new(0),
             queue: tokio::sync::Mutex::new(queue),
             began: Mutex::default(),
             took: takes,
@@ -170,6 +236,7 @@ impl Chats {
         let chats = Self {
             house,
             cookie,
+            platform,
             delivers,
             said,
             took,
@@ -180,23 +247,24 @@ impl Chats {
         let host = base.map_or("api.telegram.org", |base| {
             base.trim_start_matches("https://").trim_end_matches('/')
         });
+        chats.stores(BOT, "chat", host).await;
         chats
-            .signed(
-                "vault.put",
-                &json!({
-                    "entry": BOT, "revision": 1, "name": "Bot", "kind": "chat",
-                    "destination": {
-                        "hosts": [host], "scheme": "https", "port": 443,
-                        "methods": ["POST"], "paths": [],
-                    },
-                    "disclosable": false,
-                    "sealed": {
-                        "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
-                    },
-                }),
-            )
-            .await;
-        chats
+    }
+
+    /// Puts a credential for `host` in Alice's vault.
+    async fn stores(&self, entry: &str, kind: &str, host: &str) {
+        let args = json!({
+            "entry": entry, "revision": 1, "name": kind, "kind": kind,
+            "destination": {
+                "hosts": [host], "scheme": "https", "port": 443,
+                "methods": ["POST"], "paths": [],
+            },
+            "disclosable": false,
+            "sealed": {
+                "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
+            },
+        });
+        self.signed("vault.put", &args).await;
     }
 
     /// Makes a call its person has to sign for, signed.
@@ -205,11 +273,21 @@ impl Chats {
     }
 
     /// Asks for a pairing, and answers its channel and its code.
-    async fn pairs(&self) -> (StandingId, String) {
-        let args = json!({ "platform": "telegram", "bot": BOT });
+    pub async fn pairs(&self) -> (StandingId, String) {
+        let (channel, code, _) = self.pairs_whole().await;
+        (channel, code)
+    }
+
+    /// The same, with the token the platform is to show.
+    pub async fn pairs_whole(&self) -> (StandingId, String, Option<String>) {
+        let mut args = json!({ "platform": self.platform.word(), "bot": BOT });
+        if self.platform == Platform::WhatsApp {
+            args["signed_with"] = SIGNER.into();
+        }
         let paired = self.signed("channel.pair", &args).await;
-        let of = |name: &str| paired["unpaired"][name].as_str().unwrap().to_owned();
-        (StandingId::parse(&of("channel")).unwrap(), of("code"))
+        let of = |name: &str| paired["unpaired"][name].as_str().map(str::to_owned);
+        let channel = StandingId::parse(&of("channel").unwrap()).unwrap();
+        (channel, of("code").unwrap(), of("verify_token"))
     }
 
     /// The same while "77" is paired, which is shown the card there was.
@@ -221,7 +299,7 @@ impl Chats {
     }
 
     /// A chat of Alice's that is paired, with what that said read.
-    async fn paired(&mut self) -> StandingId {
+    pub async fn paired(&mut self) -> StandingId {
         let (channel, code) = self.pairs().await;
         assert_eq!(self.writes("77", &code).await, Ok(()));
         assert_eq!(self.hears().await, ("77".to_owned(), PAIRED.to_owned()));
@@ -229,7 +307,7 @@ impl Chats {
     }
 
     /// Somebody writes `body` in `chat`, and the home takes it or not.
-    async fn writes(&mut self, chat: &str, body: &str) -> Result<(), BridgeError> {
+    pub async fn writes(&mut self, chat: &str, body: &str) -> Result<(), BridgeError> {
         self.place += 1;
         let number = self.place;
         self.delivered(chat, number, body).await
@@ -237,28 +315,72 @@ impl Chats {
 
     /// The platform delivers message `number`.
     async fn delivered(&mut self, chat: &str, number: u64, body: &str) -> Result<(), BridgeError> {
+        self.comes(wrote(chat, &number.to_string(), body), number)
+            .await
+    }
+
+    /// Somebody of `chat`'s presses `press`.
+    pub async fn presses(&mut self, chat: &str, press: Press) -> Result<(), BridgeError> {
+        self.place += 1;
+        let number = self.place;
         let message = Inbound {
-            chat: chat.to_owned(),
-            user: format!("user of {chat}"),
-            message: number.to_string(),
-            body: body.to_owned(),
+            said: Said::Pressed(press),
+            ..wrote(chat, &format!("press {number}"), "")
         };
+        self.comes(message, number).await
+    }
+
+    pub async fn comes(&mut self, message: Inbound, number: u64) -> Result<(), BridgeError> {
         self.delivers.send((message, number.to_string())).unwrap();
         let took = tokio::time::timeout(WITHIN, self.took.recv()).await;
         took.expect("it is taken or not").unwrap()
     }
 
-    /// What is said next, and in which chat.
-    async fn hears(&mut self) -> (String, String) {
+    /// The platform takes the next messages for these reasons not.
+    pub fn refuses(&self, why: impl IntoIterator<Item = BridgeError>) {
+        self.platforms.0.refuses.lock().unwrap().extend(why);
+    }
+
+    /// What is sent next.
+    pub async fn is_sent(&mut self) -> Outbound {
         let said = tokio::time::timeout(WITHIN, self.said.recv()).await;
         said.expect("something is said").unwrap()
     }
 
-    async fn hears_nothing(&mut self) {
+    /// The text of it, and in which chat it is said.
+    pub async fn hears(&mut self) -> (String, String) {
+        let out = self.is_sent().await;
+        (out.chat, out.body)
+    }
+
+    pub async fn hears_nothing(&mut self) {
         let wait = tokio::time::timeout(Duration::from_millis(80), self.said.recv());
         if let Ok(said) = wait.await {
             panic!("{said:?}")
         }
+    }
+
+    /// The home takes nothing new, and carries no chat any more.
+    pub async fn closes(&mut self) {
+        let emissary = self.house.emissary.clone();
+        emissary.drain(std::time::Instant::now() + WITHIN).await;
+        tokio::time::timeout(WITHIN, &mut self.carries)
+            .await
+            .expect("it ends")
+            .unwrap();
+    }
+
+    /// The next opening, on the same rows.
+    pub fn opens_again(&mut self) {
+        let emissary = Arc::new(Emissary::new(
+            self.house.sanctum.clone(),
+            self.house.compendium.clone(),
+            self.house.opus.clone(),
+            vec![Box::new(self.platforms.clone())],
+            Arc::new(crate::support::Spawned::default()),
+            crate::support::unreached(),
+        ));
+        self.carries = carries(&emissary);
     }
 
     /// How often a reader of the bot's queue began.
@@ -266,9 +388,27 @@ impl Chats {
         self.platforms.0.began.lock().unwrap().len()
     }
 
-    fn sent(&self) -> Vec<String> {
+    pub fn sent(&self) -> Vec<String> {
         self.house.thread.sent.lock().unwrap().clone()
     }
+}
+
+/// The home may let go of its gateway before it closes: no chat goes on that
+/// nobody looks after.
+#[tokio::test]
+async fn whatever_a_gateway_carries_ends_with_it() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    chats.house.thread.aqua_says("Hello.");
+    assert_eq!(chats.hears().await.1, "Hello.");
+    chats.carries.abort();
+    assert!((&mut chats.carries).await.unwrap_err().is_cancelled());
+    chats.house.thread.aqua_says("Is anyone there?");
+    chats.hears_nothing().await;
+    // Begun again, it carries them on from where they were.
+    chats.carries = carries(&chats.house.emissary);
+    assert_eq!(chats.hears().await.1, "Is anyone there?");
 }
 
 #[tokio::test]
@@ -469,26 +609,11 @@ async fn a_chat_goes_on_from_where_it_stood_when_the_home_opens_again() {
     let thread = chats.house.thread.clone();
     thread.aqua_says("Hello.");
     assert_eq!(chats.hears().await.1, "Hello.");
-    let emissary = chats.house.emissary.clone();
-    emissary.drain(std::time::Instant::now() + WITHIN).await;
-    tokio::time::timeout(WITHIN, &mut chats.carries)
-        .await
-        .expect("it ends")
-        .unwrap();
+    chats.closes().await;
     // Said while nobody carried the chat.
     thread.aqua_says("Are you there?");
     chats.hears_nothing().await;
-
-    // The next opening, on the same rows.
-    let emissary = Arc::new(Emissary::new(
-        chats.house.sanctum.clone(),
-        chats.house.compendium.clone(),
-        chats.house.opus.clone(),
-        vec![Box::new(chats.platforms.clone())],
-        Arc::new(crate::support::Spawned::default()),
-        crate::support::unreached(),
-    ));
-    let _carries = carries(&emissary);
+    chats.opens_again();
     assert_eq!(chats.hears().await.1, "Are you there?");
     chats.hears_nothing().await;
     let began = chats.platforms.0.began.lock().unwrap().clone();
@@ -502,7 +627,7 @@ async fn a_chat_goes_on_from_where_it_stood_when_the_home_opens_again() {
 }
 
 #[tokio::test]
-async fn a_card_is_shown_there_once_and_answered_elsewhere() {
+async fn a_card_is_shown_there_once_and_answered_by_no_text() {
     let mut chats = Chats::new().await;
     chats.paired().await;
     chats.house.asks_leave(&chats.cookie, "wttr.in").await;
@@ -511,7 +636,7 @@ async fn a_card_is_shown_there_once_and_answered_elsewhere() {
     let shown = "Send a request\n\
         Asked by: r:local.http:2.0.4\n\
         Address (not checked): wttr.in Credential: none, this is safe\n\
-        Open CYFR to answer this.";
+        To allow this, open CYFR.";
     assert_eq!(chats.hears().await, ("77".to_owned(), shown.to_owned()));
     // An answer by its look is a message like any other.
     assert_eq!(chats.writes("77", "allow_once").await, Ok(()));
@@ -535,12 +660,7 @@ async fn nothing_is_said_in_a_chat_once_it_is_revoked_or_paused() {
         chats.hears_nothing().await;
         // Nobody asks the platform for more, so what is written there stays
         // there.
-        let message = Inbound {
-            chat: "77".to_owned(),
-            user: "user of 77".to_owned(),
-            message: "99".to_owned(),
-            body: "Hello?".to_owned(),
-        };
+        let message = wrote("77", "99", "Hello?");
         chats.delivers.send((message, "99".to_owned())).unwrap();
         chats.hears_nothing().await;
         assert!(chats.took.try_recv().is_err());
@@ -618,7 +738,8 @@ async fn given_up(why: TellerRefusal, sent: bool) -> (usize, Option<(String, Str
     let sends = asked
         .iter()
         .filter(|(job, _)| matches!(job, Job::Send { .. }));
-    (sends.count(), said.ok().flatten())
+    let said = said.ok().flatten().map(|out| (out.chat, out.body));
+    (sends.count(), said)
 }
 
 /// The platform may have it already, whatever came of its answer.

@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A platform that posts what is written: how it finds that an address is a
+//! chat's, what it signs, and what of a delivery is taken.
+
+use prima::chat::Platform;
+use prima::teller::{Job, MacScheme};
+use prima::{Ingress, StandingId};
+use sanctum::testing::stop;
+use serde_json::json;
+
+use crate::chat::{BOT, Chats, NOT_PAIRED, SIGNED, paired_on};
+use crate::support::{Ask, House, Reply};
+
+fn refused(class: &str, reason: &str) -> (String, String) {
+    (class.to_owned(), reason.to_owned())
+}
+
+/// A signature by its looks. Whether it is one is the teller's to say.
+fn signature() -> String {
+    format!("{}{}", SIGNED.prefix, "0a".repeat(32))
+}
+
+fn path(channel: StandingId) -> String {
+    format!("/chat/whatsapp/{channel}")
+}
+
+fn asks(channel: StandingId, token: &str) -> String {
+    let query = format!("hub.mode=subscribe&hub.challenge=1158201444&hub.verify_token={token}");
+    format!("{}?{query}", path(channel))
+}
+
+/// Whether `reply` is what everyone is told whom nothing takes anything of.
+fn is_nobodys(reply: &Reply) -> bool {
+    reply.status == 401 && reply.why() == refused("unauthenticated", "delivery_refused")
+}
+
+fn is_later(reply: &Reply) -> bool {
+    reply.status == 503 && reply.why() == refused("unavailable", "delivery_not_taken_yet")
+}
+
+impl Chats {
+    async fn posts_to(&self, path: &str, body: &str) -> Reply {
+        let ask = Ask::verb("POST", path).body(body.to_owned());
+        let ask = ask.header(SIGNED.header, &signature());
+        self.house.asks(Ingress::Proxy, proxied(ask)).await
+    }
+
+    /// The platform posts `body` to the address of `channel`.
+    async fn posts(&self, channel: StandingId, body: &str) -> Reply {
+        self.posts_to(&path(channel), body).await
+    }
+
+    async fn gets(&self, path: &str) -> Reply {
+        self.house
+            .asks(Ingress::Proxy, proxied(Ask::get(path)))
+            .await
+    }
+
+    /// A chat that is paired by what is posted, with what it was told read.
+    async fn paired_by_post(&mut self) -> StandingId {
+        let (channel, code) = self.pairs().await;
+        let paired = self.posts(channel, &format!("77 m1 {code}")).await;
+        assert_eq!(paired.status, 200, "{paired:?}");
+        let told = ("77".to_owned(), paired_on("WhatsApp"));
+        assert_eq!(self.hears().await, told);
+        channel
+    }
+}
+
+/// `ask` as it comes from outside, through the proxy there.
+fn proxied(ask: Ask) -> Ask {
+    ask.host("proxied.example")
+}
+
+/// Before it posts anything, a platform asks with the token it was given
+/// whether the address is the chat's, and is answered with what it brought.
+#[tokio::test]
+async fn an_address_answers_whoever_shows_the_chats_own_token() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let (channel, code, token) = chats.pairs_whole().await;
+    let token = token.unwrap();
+    // As soon as it is asked for, and for as long as it is a chat.
+    for _ in 0..2 {
+        let answered = chats.gets(&asks(channel, &token)).await;
+        assert_eq!((answered.status, answered.text()), (200, "1158201444"));
+        for (header, value) in [
+            ("content-type", "text/plain; charset=utf-8"),
+            ("x-content-type-options", "nosniff"),
+            ("cache-control", "no-store"),
+        ] {
+            assert_eq!(answered.header(header), Some(value));
+        }
+        assert_eq!(answered.header("set-cookie"), None);
+        if chats.sent().is_empty() {
+            let paired = chats.posts(channel, &format!("77 m1 {code}")).await;
+            assert_eq!(paired.status, 200);
+            chats.hears().await;
+        }
+    }
+    // Nothing was said to anyone's Aqua by it, and no signature looked at.
+    assert!(chats.sent().is_empty());
+
+    let unknown = StandingId::mint(1, [9; 10]);
+    let telegram = asks(channel, &token).replace("whatsapp", "telegram");
+    let whole = asks(channel, &token);
+    for path in [
+        asks(channel, "wrong"),
+        // What the address says itself, and the code, are not the token.
+        asks(channel, &channel.to_string()),
+        asks(channel, &code),
+        asks(unknown, &token),
+        telegram,
+        whole.replace("whatsapp", "signal"),
+        whole.replace("subscribe", "unsubscribe"),
+        whole.replace("1158201444", "%3Cscript%3E"),
+        whole.replace("1158201444", ""),
+        format!("{whole}&hub.challenge=1"),
+        path(channel),
+    ] {
+        let answered = chats.gets(&path).await;
+        assert!(is_nobodys(&answered), "{path}: {answered:?}");
+    }
+    stop(&chats.house.sanctum, channel, false).await;
+    assert!(is_nobodys(&chats.gets(&whole).await));
+}
+
+#[tokio::test]
+async fn whoever_guesses_at_a_token_is_stopped() {
+    let chats = Chats::posted(|custody| custody).await;
+    let (channel, _, token) = chats.pairs_whole().await;
+    for _ in 0..20 {
+        assert!(is_nobodys(&chats.gets(&asks(channel, "wrong")).await));
+    }
+    let token = asks(channel, &token.unwrap());
+    assert_eq!(chats.gets(&token).await.status, 429);
+}
+
+/// From the code that pairs it to its answers: all of it is posted, and the
+/// teller is asked of each delivery before a byte of it is read.
+#[tokio::test]
+async fn a_chat_is_paired_and_carried_by_what_is_posted() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    let asked = chats.house.custody.asked();
+    let Some((
+        Job::Verify {
+            scheme, binding, ..
+        },
+        body,
+    )) = asked.last()
+    else {
+        panic!("the teller is asked")
+    };
+    assert_eq!(*scheme, MacScheme::HmacSha256);
+    assert_ne!(binding.entry.to_string(), BOT);
+    assert!(body.starts_with(b"77 m1 "));
+
+    let two = "77 m2 What is the weather?\n77 m3 And tomorrow?";
+    for _ in 0..2 {
+        // Delivered again, whole, each is said once.
+        assert_eq!(chats.posts(channel, two).await.status, 200);
+        assert_eq!(chats.sent(), ["What is the weather?", "And tomorrow?"]);
+    }
+    chats.house.thread.aqua_says("Fair.");
+    let fair = ("77".to_owned(), "Fair.".to_owned());
+    assert_eq!(chats.hears().await, fair);
+    // Whoever is paired with nobody is told so, there as anywhere.
+    assert_eq!(chats.posts(channel, "78 m4 Hello?").await.status, 200);
+    assert_eq!(
+        chats.hears().await,
+        ("78".to_owned(), NOT_PAIRED.to_owned())
+    );
+    // One its bridge can make nothing of is taken: it would be no other when
+    // it came again.
+    assert_eq!(chats.posts(channel, "\u{0}").await.status, 200);
+    assert_eq!(chats.sent().len(), 2);
+}
+
+/// Whatever is wrong with a delivery is said alike, and what is not signed
+/// where it should be is refused before the teller is asked.
+#[tokio::test]
+async fn a_delivery_nobody_signed_is_nobodys() {
+    let script =
+        |custody: sanctum::testing::FakeCustody| custody.verifies(Ok(true)).verifies(Ok(false));
+    let mut chats = Chats::posted(script).await;
+    let channel = chats.paired_by_post().await;
+    // The teller says that the secret did not sign it.
+    assert!(is_nobodys(&chats.posts(channel, "77 m2 Hi").await));
+    let asked = chats.house.custody.asked().len();
+    let (own, unknown) = (path(channel), path(StandingId::mint(1, [9; 10])));
+    for elsewhere in [
+        &*unknown,
+        &own.replace("whatsapp", "telegram"),
+        &own.replace("whatsapp", "slack"),
+        &own.replace("whatsapp", "signal"),
+        "/chat/whatsapp/77",
+    ] {
+        let refused = chats.posts_to(elsewhere, "77 m2 Hi").await;
+        assert!(is_nobodys(&refused), "{elsewhere}: {refused:?}");
+    }
+    let whole = signature();
+    for signature in [
+        None,
+        Some("sha256=00"),
+        Some("0a"),
+        Some(&*format!("{whole}, {whole}")),
+    ] {
+        let ask = Ask::verb("POST", &own).body("77 m2 Hi".to_owned());
+        let ask = match signature {
+            Some(signature) => ask.header(SIGNED.header, signature),
+            None => ask,
+        };
+        let refused = chats.house.asks(Ingress::Proxy, proxied(ask)).await;
+        assert!(is_nobodys(&refused), "{signature:?}: {refused:?}");
+    }
+    // None of those went as far as the teller.
+    assert_eq!(chats.house.custody.asked().len(), asked);
+    assert!(chats.sent().is_empty());
+    chats.hears_nothing().await;
+}
+
+/// What cannot be looked at now is to be posted again, and is then taken.
+#[tokio::test]
+async fn a_delivery_that_could_not_be_checked_comes_again() {
+    let away = prima::Refusal::new(
+        prima::Class::Unavailable,
+        prima::Reason::new("teller_unavailable"),
+        "The teller is away.",
+    );
+    let script =
+        |custody: sanctum::testing::FakeCustody| custody.verifies(Ok(true)).verifies(Err(away));
+    let mut chats = Chats::posted(script).await;
+    let channel = chats.paired_by_post().await;
+    assert!(is_later(&chats.posts(channel, "77 m2 Hi").await));
+    assert!(chats.sent().is_empty());
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    assert_eq!(chats.sent(), ["Hi"]);
+}
+
+/// The address of a chat that waits for its code takes that alone. What a
+/// paired one wrote is kept back until it has it, and is not lost.
+#[tokio::test]
+async fn the_address_of_a_chat_that_waits_takes_its_code_alone() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    chats.paired_by_post().await;
+    let (second, code) = chats.pairs().await;
+    // The first is shown the card there was.
+    assert!(chats.hears().await.1.starts_with("Pair a chat\n"));
+    assert!(is_later(&chats.posts(second, "77 m2 Hi").await));
+    assert!(chats.sent().is_empty());
+    let both = format!("78 m3 {code}\n77 m2 Hi");
+    assert_eq!(chats.posts(second, &both).await.status, 200);
+    assert_eq!(
+        chats.hears().await,
+        ("78".to_owned(), paired_on("WhatsApp"))
+    );
+    assert_eq!(chats.sent(), ["Hi"]);
+}
+
+/// A chat that is paused, revoked or suspended takes nothing at its address,
+/// and nothing goes out of it.
+#[tokio::test]
+async fn nothing_is_taken_at_the_address_of_a_chat_that_ended() {
+    for for_good in [true, false] {
+        let mut chats = Chats::posted(|custody| custody).await;
+        let channel = chats.paired_by_post().await;
+        assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+        stop(&chats.house.sanctum, channel, for_good).await;
+        let asked = chats.house.custody.asked().len();
+        assert!(is_nobodys(&chats.posts(channel, "77 m3 Hello?").await));
+        assert_eq!(chats.house.custody.asked().len(), asked);
+        chats.house.thread.aqua_says("Too late.");
+        chats.hears_nothing().await;
+        assert_eq!(chats.sent(), ["Hi"]);
+    }
+}
+
+/// A platform may say only later that it did not deliver what it took, since
+/// its person wrote too long ago. How far the chat was told goes back, and
+/// all from there on is said once they write.
+#[tokio::test]
+async fn what_did_not_reach_its_person_after_all_is_said_again() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    let thread = chats.house.thread.clone();
+    for said in ["Hello.", "Your plants.", "And your bins."] {
+        thread.aqua_says(said);
+        assert_eq!(chats.hears().await.1, said);
+    }
+    // The greeting was the first that was sent, and these the next three.
+    for lost in ["sent-3", "sent-4", "sent-3"] {
+        assert_eq!(chats.posts(channel, lost).await.status, 200);
+    }
+    chats.hears_nothing().await;
+    assert_eq!(chats.posts(channel, "77 m3 I am back").await.status, 200);
+    for said in ["Your plants.", "And your bins."] {
+        assert_eq!(chats.hears().await.1, said);
+    }
+    chats.hears_nothing().await;
+    // What nobody here sent is nobody's.
+    assert_eq!(chats.posts(channel, "sent-99").await.status, 200);
+    chats.hears_nothing().await;
+}
+
+/// A home whose bridges all ask for what is written themselves has no such
+/// address, whatever is posted to one.
+#[tokio::test]
+async fn a_platform_that_posts_nothing_has_no_address() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    for platform in Platform::ALL {
+        let path = format!("/chat/{}/{channel}", platform.word());
+        assert!(is_nobodys(&chats.posts_to(&path, "77 m1 Hi").await));
+        let asks = format!("{path}?hub.mode=subscribe&hub.challenge=1&hub.verify_token=t");
+        assert!(is_nobodys(&chats.gets(&asks).await));
+    }
+    let house = House::new();
+    let ask = Ask::post(&path(channel), &json!({}));
+    assert!(is_nobodys(&house.asks(Ingress::Proxy, proxied(ask)).await));
+}

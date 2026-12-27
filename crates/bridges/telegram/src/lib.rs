@@ -10,11 +10,9 @@
 
 mod wire;
 
-use std::fmt;
-
 use prima::chat::{
-    BridgeCx, BridgeError, BridgeRequest, ChatBridge, Delivered, Inbound, InboundSink, Outbound,
-    Platform, RawPush, Transport,
+    Base, BridgeCx, BridgeError, BridgeRequest, ChatBridge, Credential, Delivered, InboundSink,
+    InvalidBase, Outbound, Platform, Pushed, RawPush, Transport, pieces,
 };
 use prima::dest::Method;
 use prima::json::{self, Value, object};
@@ -27,35 +25,15 @@ pub const API: &str = "https://api.telegram.org/";
 /// How long Telegram holds a request for new messages open.
 const POLL_SECONDS: u64 = 25;
 
-/// A base URL that is not `https`, a host and perhaps a port, and `/`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InvalidBase;
-
-impl fmt::Display for InvalidBase {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("not an https address that ends in its first slash")
-    }
-}
-
-impl std::error::Error for InvalidBase {}
-
 pub struct Telegram {
-    base: String,
+    base: Base,
 }
 
 impl Telegram {
     /// The Bot API at `base`: `https://api.telegram.org/`, or a server of
     /// one's own that speaks it.
     pub fn new(base: String) -> Result<Self, InvalidBase> {
-        let authority = base.strip_prefix("https://");
-        let authority = authority.and_then(|rest| rest.strip_suffix('/'));
-        let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':');
-        match authority {
-            Some(authority) if !authority.is_empty() && authority.bytes().all(named) => {
-                Ok(Self { base })
-            }
-            _ => Err(InvalidBase),
-        }
+        Base::parse(base).map(|base| Self { base })
     }
 
     /// Calls `method` of the Bot API with `body`, and answers its result.
@@ -68,9 +46,10 @@ impl Telegram {
         let template = Template::parse(&format!("/bot{{}}/{method}"));
         let request = BridgeRequest {
             method: Method::Post,
-            url: self.base.clone(),
+            url: self.base.as_str().to_owned(),
             headers: vec![("content-type".to_owned(), "application/json".to_owned())],
             body: json::write(body).into_bytes(),
+            credential: Credential::Bot,
             placement: Placement::Path {
                 template: template.map_err(|_| BridgeError::Malformed)?,
             },
@@ -103,14 +82,24 @@ impl ChatBridge for Telegram {
             loop {
                 let asked = object([
                     ("timeout", POLL_SECONDS.into()),
-                    ("allowed_updates", Value::List(vec!["message".into()])),
+                    (
+                        "allowed_updates",
+                        Value::List(vec!["message".into(), "callback_query".into()]),
+                    ),
                 ]);
-                let asked = wire::after(asked, offset);
+                let asked = wire::with(asked, "offset", offset.map(Value::from));
                 let batch = self.call(cx, "getUpdates", &asked).await?;
                 for update in wire::updates(&batch)? {
                     let next = update.id.checked_add(1).ok_or(BridgeError::Malformed)?;
                     if let Some(message) = update.message {
-                        sink.take(message, next.to_string()).await?;
+                        sink.take(message, Some(next.to_string())).await?;
+                    }
+                    if let Some(press) = update.press {
+                        // Whoever pressed it waits for this, and what comes
+                        // of it is said in the chat: whether Telegram is
+                        // told in time changes nothing.
+                        let answers = object([("callback_query_id", press.as_str().into())]);
+                        let _ = self.call(cx, "answerCallbackQuery", &answers).await;
                     }
                     // One nobody is handed is passed by all the same.
                     offset = Some(next);
@@ -120,13 +109,14 @@ impl ChatBridge for Telegram {
     }
 
     /// Telegram posts nothing here: it is asked.
-    fn parse_push(&self, _raw: &RawPush) -> Result<Vec<Inbound>, BridgeError> {
+    fn parse_push(&self, _raw: &RawPush) -> Result<Vec<Pushed>, BridgeError> {
         Err(BridgeError::Malformed)
     }
 
-    /// Sends `out`, in as many messages as it takes, and answers the last.
-    /// Once one of them has gone, whatever stops the rest is said to have
-    /// left it uncertain: the whole is not sent again.
+    /// Sends `out`, in as many messages as it takes, and answers the last,
+    /// which has its buttons. Once one of them has gone, whatever stops the
+    /// rest is said to have left it uncertain: the whole is not sent again.
+    /// No text is said to be marked up, so all of it is shown as it is.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
@@ -135,9 +125,22 @@ impl ChatBridge for Telegram {
         Box::pin(async move {
             // One with nothing in it is no message.
             let mut delivered = Err(BridgeError::Malformed);
-            for text in wire::messages(&out.body) {
-                let message =
-                    object([("chat_id", out.chat.as_str().into()), ("text", text.into())]);
+            let text = out.text();
+            let texts = pieces(&text, wire::MAX_MESSAGE_UNITS, char::len_utf16);
+            for (nth, text) in texts.iter().enumerate() {
+                let is_last = nth + 1 == texts.len();
+                let message = object([
+                    ("chat_id", wire::chat(&out.chat)?),
+                    ("text", (*text).into()),
+                    // Or Telegram itself opens every address in it, a card's
+                    // link to its person's own home among them.
+                    (
+                        "link_preview_options",
+                        object([("is_disabled", Value::Bool(true))]),
+                    ),
+                ]);
+                let buttons = wire::keyboard(&out.buttons).filter(|_| is_last);
+                let message = wire::with(message, "reply_markup", buttons);
                 let sent = self.call(cx, "sendMessage", &message).await;
                 delivered = match sent.and_then(|sent| wire::sent(&sent)) {
                     Ok(message) => Ok(Delivered { message }),

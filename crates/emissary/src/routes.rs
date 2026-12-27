@@ -156,7 +156,7 @@ const fn door(verb: Verb, path: &'static str, door: Door) -> Route {
     }
 }
 
-pub static ROUTES: [Route; 23] = [
+pub static ROUTES: [Route; 24] = [
     entry(Verb::Get, "/", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/login", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/setup", AdmissionEntry::ShellAssets),
@@ -196,6 +196,11 @@ pub static ROUTES: [Route; 23] = [
         Verb::Post,
         "/hooks/<slug>",
         AdmissionEntry::WebhookSignature,
+    ),
+    entry(
+        Verb::Get,
+        "/chat/<platform>/<channel_id>",
+        AdmissionEntry::ChatSignature,
     ),
     entry(
         Verb::Post,

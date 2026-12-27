@@ -14,6 +14,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use arca::{Access, AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
+use prima::chat::Credential;
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
 use prima::digest::Digest;
@@ -930,10 +931,20 @@ impl Cards {
     /// What a chat's own pairing allows: one request to its platform with
     /// its bot's token.
     pub async fn channel(&self, channel: StandingId) -> Result<Allowed, Refusal> {
+        self.carries(channel, Credential::Bot).await
+    }
+
+    /// The same with the token its platform is connected to with, where that
+    /// is another than its bot's.
+    pub async fn opener(&self, channel: StandingId) -> Result<Allowed, Refusal> {
+        self.carries(channel, Credential::Opener).await
+    }
+
+    async fn carries(&self, channel: StandingId, with: Credential) -> Result<Allowed, Refusal> {
         let core = self.core.clone();
         let allowed = self.core.store.read(move |tx| {
             let rows = core.rows(tx);
-            deck::channel(&core, &rows, channel, tx.now().0)
+            deck::channel(&core, &rows, (channel, with), tx.now().0)
         });
         allowed.await
     }

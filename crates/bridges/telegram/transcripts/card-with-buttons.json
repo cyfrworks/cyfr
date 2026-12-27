@@ -1,0 +1,103 @@
+{
+  "about": "A card is sent as one message with an inline keyboard: a row of three callback buttons and a row with a link button, which opens its address and sends the bot nothing.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#inlinekeyboardmarkup",
+    "https://core.telegram.org/bots/api#inlinekeyboardbutton"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That pressing a link button sends no update; the documentation describes an update only for callback_data and leaves this to be inferred."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/sendMessage",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "chat_id": 7000000001,
+          "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.\nhttps://assistant.example/cards/7Q2M",
+          "reply_markup": {
+            "inline_keyboard": [
+              [
+                {
+                  "text": "Deny",
+                  "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d"
+                },
+                {
+                  "text": "Cancel",
+                  "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c"
+                },
+                {
+                  "text": "Allow once",
+                  "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+                }
+              ]
+            ]
+          },
+          "link_preview_options": {
+            "is_disabled": true
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": {
+            "message_id": 50,
+            "from": {
+              "id": 7100000002,
+              "is_bot": true,
+              "first_name": "Test Assistant",
+              "username": "made_up_assistant_bot"
+            },
+            "chat": {
+              "id": 7000000001,
+              "first_name": "Robin",
+              "last_name": "Vale",
+              "username": "made_up_robin",
+              "type": "private"
+            },
+            "date": 1798365602,
+            "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+            "reply_markup": {
+              "inline_keyboard": [
+                [
+                  {
+                    "text": "Deny",
+                    "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d"
+                  },
+                  {
+                    "text": "Cancel",
+                    "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c"
+                  },
+                  {
+                    "text": "Allow once",
+                    "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+                  }
+                ],
+                [
+                  {
+                    "text": "Open",
+                    "url": "https://assistant.example/cards/7Q2M"
+                  }
+                ]
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

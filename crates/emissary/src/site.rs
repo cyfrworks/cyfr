@@ -8,16 +8,32 @@
 //! lets in has to say where it was asked from, and be the home's own page.
 //! A token is attached by whoever holds it, and has nothing to say.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN};
 use hyper::{HeaderMap, Uri};
 use prima::link::{LinkSecret, PEER_HEADER, PeerKey, SECRET_HEADER};
 use prima::secret::Secret;
+use prima::task::BoxFuture;
 use prima::{Class, Ingress, Peer, Reason, Refusal, Stage};
 use sanctum::{Addresses, Client, SessionToken};
 
+use crate::AsyncConn;
 use crate::shell::ShellBundle;
+
+/// Opens a connection for a chat's socket, where a platform made the address
+/// for that one alone (`prima::chat::SocketRequest::Alone`). It goes out with
+/// no credential: whatever takes one is the teller's to open.
+pub trait Dials: Send + Sync {
+    /// A connection over TLS to `address`, once whoever is there showed that
+    /// they are `host`.
+    fn dial<'a>(
+        &'a self,
+        host: &'a str,
+        address: SocketAddr,
+    ) -> BoxFuture<'a, Result<Box<dyn AsyncConn>, Refusal>>;
+}
 
 /// What a home is told of how it is reached, of what it shows there, and of
 /// how it reaches whoever its people have to do with.
@@ -34,6 +50,8 @@ pub struct Site {
     pub shell: Option<ShellBundle>,
     /// Where a chat platform or an account's provider is dialed.
     pub addresses: Arc<dyn Addresses>,
+    /// What dials a chat platform for a socket. The gateway alone asks it.
+    pub dials: Arc<dyn Dials>,
 }
 
 pub(crate) const ANOTHER_HOST: Refusal = Refusal::new(
@@ -287,10 +305,6 @@ pub(crate) fn forgets(origin: &str) -> HeaderValue {
 
 #[cfg(test)]
 mod tests {
-    use std::net::SocketAddr;
-
-    use prima::task::BoxFuture;
-
     use super::*;
 
     fn site() -> Site {
@@ -305,11 +319,22 @@ mod tests {
             directory: String::new(),
             shell: None,
             addresses: Arc::new(Nobody),
+            dials: Arc::new(Nobody),
         }
     }
 
     /// Nothing here dials anybody.
     struct Nobody;
+
+    impl Dials for Nobody {
+        fn dial<'a>(
+            &'a self,
+            host: &'a str,
+            _: SocketAddr,
+        ) -> BoxFuture<'a, Result<Box<dyn AsyncConn>, Refusal>> {
+            unreachable!("{host} is dialed")
+        }
+    }
 
     impl Addresses for Nobody {
         fn pin<'a>(&'a self, host: &'a str, _: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {

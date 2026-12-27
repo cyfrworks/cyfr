@@ -19,14 +19,17 @@ use prima::{AthanorId, Class, EntryId, Ingress, Reason, Refusal, StandingId, b64
 
 use crate::Core;
 use crate::authority::StandingKind;
+use crate::custody::{NOT_SIGNED, Verified};
 use crate::entropy;
 use crate::gate::{Caller, NOBODY, StandingCaller};
 use crate::live::whose;
 use crate::ops::channel::ChannelUpdateArgs;
 use crate::people::known_by;
 use crate::rates::{Client, Kind, Tried};
-use crate::rows::{Bridged, Carried, ChannelRow, PendingCode, StandingRow, StandingState};
-use crate::standings::{self, By, PAUSED, Turn, UNPAIRED};
+use crate::rows::{
+    Bridged, Carried, ChannelRow, EntryRow, PendingCode, StandingRow, StandingState,
+};
+use crate::standings::{self, By, NO_SIGNING_SECRET, PAUSED, Turn, UNPAIRED};
 use crate::tables::Rows;
 
 /// Rises when a channel begins to wait for its code, is paired, acts no more
@@ -59,6 +62,32 @@ const NO_BOT: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("bot_not_found"),
     "There is no such bot in your vault.",
+);
+const NO_OPENER: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("opener_not_found"),
+    "There is no such token to connect with in your vault.",
+);
+/// What a chat app does not need is refused as what it lacks is: its person
+/// would think that it is in use.
+const OTHER_CREDENTIALS: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("channel_credentials_mismatch"),
+    "Slack is paired with a token to connect with, WhatsApp with a signing secret, and no \
+     other chat app with either.",
+);
+/// Said to whoever asks whether an address is a chat's, whatever is wrong.
+const NOT_ASKED_SO: Refusal = Refusal::new(
+    Class::Unauthenticated,
+    Reason::new("delivery_refused"),
+    "Nothing here takes this delivery.",
+);
+/// Said of what a paired chat wrote, delivered to the address of one that
+/// still waits for its code: it is taken once that has sent it.
+const ONLY_A_CODE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("channel_unpaired"),
+    "This chat waits for its code.",
 );
 
 /// A verified message to a bot: where it was written and by whom, in the
@@ -137,10 +166,122 @@ pub(crate) struct Unpaired {
 }
 
 /// What is drawn for a pairing before the transaction that makes it. The
-/// code itself stays with whoever shows it to its person.
+/// code itself stays with whoever shows it to its person, and so does the
+/// token its platform is to show, where there is one.
 pub(crate) struct Drawn {
     pub(crate) standing: [u8; 10],
     pub(crate) code: Digest,
+    pub(crate) verify: Option<Digest>,
+}
+
+/// What a chat is paired through: its platform, the bot there, and what that
+/// platform takes beside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Through {
+    pub(crate) platform: Platform,
+    pub(crate) bot: EntryId,
+    /// The token the platform is connected to with.
+    pub(crate) opener: Option<EntryId>,
+    /// The secret the platform signs with.
+    pub(crate) signer: Option<EntryId>,
+}
+
+/// Whether `platform` posts what is written to a home, once it was shown
+/// the home's own token.
+pub(crate) const fn posts(platform: Platform) -> bool {
+    match platform {
+        Platform::WhatsApp => true,
+        Platform::Telegram | Platform::Slack | Platform::Discord => false,
+    }
+}
+
+/// Whether `platform` is connected to with another token than a bot's.
+const fn has_opener(platform: Platform) -> bool {
+    match platform {
+        Platform::Slack => true,
+        Platform::Telegram | Platform::Discord | Platform::WhatsApp => false,
+    }
+}
+
+impl Through {
+    /// Fails unless it names just what its platform takes, each a live
+    /// credential of `athanor`'s own vault and of the kind it is used as.
+    pub(crate) fn is_theirs(&self, rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<(), Refusal> {
+        let taken = (has_opener(self.platform), posts(self.platform));
+        if (self.opener.is_some(), self.signer.is_some()) != taken {
+            return Err(OTHER_CREDENTIALS);
+        }
+        for (named, kind, none) in [
+            (Some(self.bot), CredentialKind::Chat, NO_BOT),
+            (self.opener, CredentialKind::Chat, NO_OPENER),
+            (self.signer, CredentialKind::Signing, NO_SIGNING_SECRET),
+        ] {
+            if let Some(entry) = named {
+                credential(rows, athanor, entry, kind)?.ok_or(none)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The credential `entry` of `athanor`'s own vault, if it is in use and of
+/// this kind.
+pub(crate) fn credential(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    kind: CredentialKind,
+) -> Result<Option<EntryRow>, Refusal> {
+    let found = rows.entry(entry)?;
+    Ok(found.filter(|it| it.athanor == athanor && it.live() && it.kind == kind))
+}
+
+/// A channel a bridge carries now.
+pub(crate) struct OnItsWay {
+    pub(crate) athanor: AthanorId,
+    pub(crate) bridged: Bridged,
+    /// Whether it still waits to send its code.
+    pub(crate) waits: bool,
+}
+
+/// Whether a chat in `state` is carried: one that is paired and acts, and
+/// one that still `waits` to send its code. One that is suspended for
+/// anything else is carried nothing, whatever code it kept.
+fn carries(state: &StandingState, waits: bool) -> bool {
+    match state {
+        StandingState::Active => true,
+        StandingState::Suspended(reason) => waits && reason == UNPAIRED,
+        StandingState::Revoked => false,
+    }
+}
+
+/// The channel `standing`, while it is carried: its person is let in and
+/// their athanor live, and it acts or can still send its code. None for any
+/// other, and for what no bridge carries. While its person's account cannot
+/// be read it waits with whatever else they are reached by, and is refused.
+pub(crate) fn carried(
+    rows: &Rows<'_, '_>,
+    standing: StandingId,
+    now: u64,
+) -> Result<Option<OnItsWay>, Refusal> {
+    let (Some(row), Some(channel)) = (rows.standing(standing)?, rows.channel(standing)?) else {
+        return Ok(None);
+    };
+    let (Some(bridged), Some(athanor)) = (channel.bridged(), rows.athanor(row.athanor)?) else {
+        return Ok(None);
+    };
+    match whose(rows, athanor.person, None) {
+        Err(why) if why.class == Class::Unauthenticated => return Ok(None),
+        found => drop(found?),
+    }
+    crate::people::unpaused(rows, athanor.person, Some(standing))?;
+    let code = bridged.code.as_ref();
+    let waits = code.is_some_and(|code| now < code.expires_at);
+    Ok(carries(&row.state, waits).then(|| OnItsWay {
+        athanor: row.athanor,
+        bridged: bridged.clone(),
+        waits: row.state != StandingState::Active,
+    }))
 }
 
 /// The hash a code is kept and compared by.
@@ -209,10 +350,16 @@ pub(crate) fn pair(
     core: &Core,
     tx: &WriteTx<'_>,
     athanor: AthanorId,
-    (platform, bot): (Platform, EntryId),
+    through: Through,
     drawn: &Drawn,
 ) -> Result<Unpaired, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
+    let Through {
+        platform,
+        bot,
+        opener,
+        signer,
+    } = through;
     for earlier in rows.channels()? {
         let of_bot = |it: &Bridged| (it.platform, it.bot) == (platform, bot);
         let same = earlier.athanor == athanor && earlier.bridged().is_some_and(of_bot);
@@ -225,7 +372,7 @@ pub(crate) fn pair(
         athanor,
         kind: StandingKind::Channel,
         state: StandingState::Suspended(UNPAIRED.to_owned()),
-        signing: None,
+        signing: signer,
         rev: 1,
         made_at: now,
     };
@@ -238,6 +385,8 @@ pub(crate) fn pair(
         by: Carried::Bridge(Bridged {
             platform,
             bot,
+            opener,
+            verify: drawn.verify,
             chat: None,
             user: None,
             paired_by: None,
@@ -293,15 +442,6 @@ pub(crate) fn create(
         by: Carried::Token { label, hash },
     })?;
     Ok(standing.id)
-}
-
-/// The bot of `athanor` a chat is paired through: a chat platform's token
-/// in that person's own vault.
-pub(crate) fn bot(rows: &Rows<'_, '_>, athanor: AthanorId, bot: EntryId) -> Result<(), Refusal> {
-    let entry = rows.entry(bot)?.filter(|entry| {
-        entry.athanor == athanor && entry.live() && entry.kind == CredentialKind::Chat
-    });
-    entry.map(drop).ok_or(NO_BOT)
 }
 
 /// The chat of `athanor`'s person whose standing is `id`. Anyone else's is
@@ -398,15 +538,46 @@ pub(crate) fn revoke(
     end(core, tx, row)
 }
 
+/// What a platform posted to the address of one channel, its signature
+/// checked: that channel, and the bot its own row says it is to. What was
+/// posted says neither.
+#[derive(Clone, Copy)]
+pub struct Posted {
+    pub platform: Platform,
+    pub bot: EntryId,
+    to: StandingId,
+}
+
 pub struct Channels {
     core: Arc<Core>,
     client: Client,
+    /// Where what is written was posted, where a platform posts it.
+    posted: Option<StandingId>,
+}
+
+/// Whether what `written` says is taken for no more than a code: it was
+/// posted to the address of a chat that still waits for its own. Refused
+/// where that address is no chat's of this bot any more.
+fn only_a_code(
+    rows: &Rows<'_, '_>,
+    posted: Option<StandingId>,
+    written: &Written,
+    now: u64,
+) -> Result<bool, Refusal> {
+    let Some(to) = posted else {
+        return Ok(false);
+    };
+    let to = carried(rows, to, now)?.filter(|it| written.is_to(&it.bridged));
+    Ok(to.ok_or(NOT_SIGNED)?.waits)
 }
 
 impl Channels {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        let client = Client::default();
-        Self { core, client }
+        Self {
+            core,
+            client: Client::default(),
+            posted: None,
+        }
     }
 
     /// The same for whoever reaches the home from `client`: the tokens they
@@ -440,6 +611,67 @@ impl Channels {
             person,
             ingress: Some(ingress),
         }))
+    }
+
+    /// What was posted to a channel's address, by the secret that signed it:
+    /// `verified` is the teller's word that it was. Refused as what nobody
+    /// signed once that channel is carried no more.
+    pub async fn posted(&self, verified: &Verified) -> Result<Posted, Refusal> {
+        let (core, to) = (self.core.clone(), verified.standing());
+        let found = self.core.store.read(move |tx| {
+            let bridged = carried(&core.rows(tx), to, tx.now().0)?.map(|it| it.bridged);
+            let bridged = bridged.filter(|it| posts(it.platform)).ok_or(NOT_SIGNED)?;
+            Ok::<_, Refusal>(Posted {
+                platform: bridged.platform,
+                bot: bridged.bot,
+                to,
+            })
+        });
+        found.await
+    }
+
+    /// The same for what is written in `posted`: held to the channel it was
+    /// posted to for as long as each message of it is looked at. One that
+    /// waits for its code takes that, and nothing its person wrote.
+    pub fn by_post(self, posted: &Posted) -> Self {
+        Self {
+            posted: Some(posted.to),
+            ..self
+        }
+    }
+
+    /// Whether `token` is what `platform` was given to show when it asks
+    /// whether an address is `channel`'s. A channel that is carried no more,
+    /// one of another platform, one that never was and a wrong token are
+    /// refused alike, and counted by where they come from.
+    pub async fn is_address_of(
+        &self,
+        platform: Platform,
+        channel: StandingId,
+        token: &Secret<String>,
+    ) -> Result<(), Refusal> {
+        let given = Digest::of(token.expose_secret().as_bytes());
+        let (core, tried) = (self.core.clone(), Tried::from(self.client, Kind::Token));
+        let found = self.core.store.read(move |tx| {
+            let (rows, now) = (core.rows(tx), tx.now());
+            core.judge.may(&rows, &tried, now)?;
+            let carried = match carried(&rows, channel, now.0) {
+                // Whose account cannot be read is nobody's to know.
+                Err(why) if why.class == Class::Unavailable => return Err(NOT_ASKED_SO),
+                carried => carried?,
+            };
+            let kept = carried.filter(|it| it.bridged.platform == platform);
+            let kept = kept.and_then(|it| it.bridged.verify);
+            let same = kept.is_some_and(|kept| eq_ct(kept.as_bytes(), given.as_bytes()));
+            same.then_some(()).ok_or(NOT_ASKED_SO)
+        });
+        match found.await {
+            Err(why) if why.class == Class::Unauthenticated => {
+                self.core.count(vec![tried]).await?;
+                Err(why)
+            }
+            found => found,
+        }
     }
 
     /// Every channel a bridge should be carrying now, paired or waiting for
@@ -477,14 +709,18 @@ impl Channels {
 
     /// Who wrote `written`, as the rows have it now.
     pub async fn writer(&self, written: &Written) -> Result<Writer, Refusal> {
-        let (core, written) = (self.core.clone(), written.clone());
+        let (core, written, posted) = (self.core.clone(), written.clone(), self.posted);
         let found = self.core.store.read(move |tx| {
             let rows = core.rows(tx);
+            let only_a_code = only_a_code(&rows, posted, &written, tx.now().0)?;
             for row in &rows.channels()? {
                 let Some(bridged) = row.bridged().filter(|it| written.is_from(it)) else {
                     continue;
                 };
                 if let Some(paired) = paired(&rows, row)? {
+                    if only_a_code {
+                        return Err(ONLY_A_CODE);
+                    }
                     return Ok(if bridged.paired_by.as_ref() == Some(&written.message) {
                         Writer::TheirCode(paired)
                     } else {
@@ -508,10 +744,11 @@ impl Channels {
     pub async fn redeem(&self, written: &Written, code: Secret<String>) -> Result<Paired, Refusal> {
         let given = hashed(code.expose_secret());
         drop(code);
-        let (core, written) = (self.core.clone(), written.clone());
+        let (core, written, posted) = (self.core.clone(), written.clone(), self.posted);
         // A try that pairs nothing is counted, and the count is kept.
         let redeemed = self.core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
+            only_a_code(&rows, posted, &written, now)?;
             let tried = Tried::code(&written);
             if let Err(why) = core.judge.may(&rows, &tried, tx.now()) {
                 return Ok(Err(why));
@@ -606,4 +843,21 @@ fn alike(why: Refusal) -> Refusal {
 /// A new pairing code, for its person alone to see.
 pub(crate) fn code() -> Result<String, Refusal> {
     entropy::code()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_is_carried_while_it_acts_or_waits_to_send_its_code() {
+        let suspended = |reason: &str| StandingState::Suspended(reason.to_owned());
+        assert!(carries(&StandingState::Active, false));
+        assert!(carries(&suspended("unpaired"), true));
+        assert!(!carries(&suspended("unpaired"), false));
+        for reason in ["paused", "person_denied", "athanor_archived", "restore"] {
+            assert!(!carries(&suspended(reason), true), "{reason}");
+        }
+        assert!(!carries(&StandingState::Revoked, true));
+    }
 }

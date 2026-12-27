@@ -77,10 +77,16 @@ impl From<io::Error> for Broken {
 
 const PROTOCOL: Broken = Broken::Refused(Closing::Protocol);
 
+/// The `Sec-WebSocket-Accept` of whoever read `key`.
+pub(crate) fn accept_of(key: &str) -> String {
+    const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    let digest = Sha1::new().chain_update(key).chain_update(GUID).finalize();
+    b64::encode(&digest)
+}
+
 /// The `Sec-WebSocket-Accept` of a request that asks for a WebSocket, or
 /// none for one that does not.
 pub(crate) fn accepts(headers: &HeaderMap) -> Option<HeaderValue> {
-    const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     let names = |name: &HeaderName, wanted: &str| {
         let values = headers
             .get_all(name)
@@ -97,8 +103,7 @@ pub(crate) fn accepts(headers: &HeaderMap) -> Option<HeaderValue> {
     if !asked || !is_key {
         return None;
     }
-    let digest = Sha1::new().chain_update(key).chain_update(GUID).finalize();
-    HeaderValue::from_str(&b64::encode(&digest)).ok()
+    HeaderValue::from_str(&accept_of(key)).ok()
 }
 
 /// The client's half.

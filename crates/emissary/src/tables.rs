@@ -32,7 +32,9 @@ arca::statements! { EmissaryTables;
     FOLLOWS = update emissary_bridge_cursors
         set "thread = :thread, seq = :seq" where "channel = :channel";
     TELLS = update emissary_bridge_cursors
-        set "seq = :seq" where "channel = :channel AND thread = :thread AND seq < :seq";
+        set "seq = :seq" where "channel = :channel AND thread = :thread AND seq = :was";
+    UNTELLS = update emissary_bridge_cursors
+        set "seq = :seq" where "channel = :channel AND thread = :thread AND seq > :seq";
     FORGET_CHANNEL = delete emissary_bridge_cursors where "channel = :channel";
 }
 
@@ -159,11 +161,12 @@ pub(crate) async fn follows(
 }
 
 /// Keeps that the chat of `channel` was told up to `told`, if it still goes
-/// on in that thread.
+/// on in that thread and was told of it up to `was` until now.
 pub(crate) async fn tells(
     store: &Store,
     channel: StandingId,
     told: Told,
+    was: Seq,
 ) -> Result<(), StoreError> {
     let tells = store.write(Lane::Normal, move |tx| {
         let (channel, thread) = (channel.to_string(), told.thread.to_string());
@@ -171,10 +174,30 @@ pub(crate) async fn tells(
             ("channel", Value::Text(&channel)),
             ("thread", Value::Text(&thread)),
             ("seq", Value::Integer(number(told.seq)?)),
+            ("was", Value::Integer(number(was)?)),
         ];
         tx.home::<EmissaryTables>().run(TELLS, params).map(drop)
     });
     tells.await
+}
+
+/// Keeps that the chat of `channel` was told no further than `told`, if it
+/// still goes on in that thread: what came after did not reach it.
+pub(crate) async fn untells(
+    store: &Store,
+    channel: StandingId,
+    told: Told,
+) -> Result<(), StoreError> {
+    let untells = store.write(Lane::Normal, move |tx| {
+        let (channel, thread) = (channel.to_string(), told.thread.to_string());
+        let params = [
+            ("channel", Value::Text(&channel)),
+            ("thread", Value::Text(&thread)),
+            ("seq", Value::Integer(number(told.seq)?)),
+        ];
+        tx.home::<EmissaryTables>().run(UNTELLS, params).map(drop)
+    });
+    untells.await
 }
 
 /// Drops what is kept of every bot but `bots` and every chat but `channels`.
@@ -232,18 +255,28 @@ mod tests {
 
         follows(&store, one, at("8798", 4)).await.unwrap();
         assert!(rose());
-        tells(&store, one, at("8798", 9)).await.unwrap();
-        // Neither what was told before, nor what is written there again,
-        // takes it back.
-        tells(&store, one, at("8798", 7)).await.unwrap();
+        tells(&store, one, at("8798", 9), Seq(4)).await.unwrap();
+        // Neither whoever read it from where it was before, nor what is
+        // written there again, takes it back.
+        tells(&store, one, at("8798", 7), Seq(4)).await.unwrap();
         follows(&store, one, at("8798", 5)).await.unwrap();
         assert!(!rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 9))));
 
+        // What did not reach the chat is told again: it goes back, and
+        // never on, and whoever was past that keeps nothing more.
+        untells(&store, one, at("8798", 11)).await.unwrap();
+        assert_eq!(told(&store, one).await, Ok(Some(at("8798", 9))));
+        untells(&store, one, at("8798", 6)).await.unwrap();
+        untells(&store, one, at("8798", 8)).await.unwrap();
+        tells(&store, one, at("8798", 10), Seq(9)).await.unwrap();
+        assert_eq!(told(&store, one).await, Ok(Some(at("8798", 6))));
+
         // Another thread counts anew, and the last one is told of no more.
         follows(&store, one, at("8799", 1)).await.unwrap();
         assert!(rose());
-        tells(&store, one, at("8798", 12)).await.unwrap();
+        tells(&store, one, at("8798", 12), Seq(6)).await.unwrap();
+        untells(&store, one, at("8798", 0)).await.unwrap();
         assert_eq!(told(&store, one).await, Ok(Some(at("8799", 1))));
         assert_eq!(told(&store, other).await, Ok(None));
     }

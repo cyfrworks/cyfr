@@ -59,6 +59,8 @@ mod approvals;
 mod authority;
 #[path = "home/cards.rs"]
 mod cards;
+#[path = "home/channels.rs"]
+mod channels;
 #[path = "home/conformance.rs"]
 mod conformance;
 #[path = "home/consumers.rs"]

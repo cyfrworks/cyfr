@@ -1,0 +1,131 @@
+{
+  "about": "A press is answered after Telegram stopped waiting for the answer, and the call is refused; it must not be tried again.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#answercallbackquery",
+    "https://github.com/tdlib/telegram-bot-api/blob/master/telegram-bot-api/Client.cpp"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The status and the wording come from the source of Telegram's own Bot API server, not from the documentation, which does not list errors and gives no time limit."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000006
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000006,
+              "callback_query": {
+                "id": "3000000000000000103",
+                "from": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "message": {
+                  "message_id": 50,
+                  "from": {
+                    "id": 7100000002,
+                    "is_bot": true,
+                    "first_name": "Test Assistant",
+                    "username": "made_up_assistant_bot"
+                  },
+                  "chat": {
+                    "id": 7000000001,
+                    "first_name": "Robin",
+                    "last_name": "Vale",
+                    "username": "made_up_robin",
+                    "type": "private"
+                  },
+                  "date": 1798365620,
+                  "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+                  "reply_markup": {
+                    "inline_keyboard": [
+                      [
+                        {
+                          "text": "Deny",
+                          "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d"
+                        },
+                        {
+                          "text": "Cancel",
+                          "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c"
+                        },
+                        {
+                          "text": "Allow once",
+                          "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+                        }
+                      ],
+                      [
+                        {
+                          "text": "Open",
+                          "url": "https://assistant.example/cards/7Q2M"
+                        }
+                      ]
+                    ]
+                  }
+                },
+                "chat_instance": "-3000000000000000001",
+                "data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/answerCallbackQuery",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "callback_query_id": "3000000000000000103"
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": false,
+          "error_code": 400,
+          "description": "Bad Request: query is too old and response timeout expired or query ID is invalid"
+        }
+      }
+    }
+  ]
+}

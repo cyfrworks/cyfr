@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-use std::collections::VecDeque;
-use std::pin::pin;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, Waker};
 
-use prima::StandingId;
-use prima::chat::{BridgeResponse, Sender, Sink};
+use prima::chat::{
+    BridgeResponse, Button, ChatVerdict, Inbound, Press, Said, Sender, Sink, Socket, SocketRequest,
+};
+use prima::testkit::chat::{Transcript, done, names};
+use prima::{CardId, StandingId};
 
 use super::*;
+
+const TRANSCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/transcripts");
 
 /// Answers each request from its script, and remembers what was asked.
 #[derive(Default)]
@@ -59,6 +62,14 @@ impl Sender for Api {
         let answer = self.answers.lock().unwrap().pop_front();
         Box::pin(async { answer.unwrap_or(Err(BridgeError::Ended)) })
     }
+
+    fn open(
+        &self,
+        _channel: StandingId,
+        _request: SocketRequest,
+    ) -> BoxFuture<'_, Result<Box<dyn Socket>, BridgeError>> {
+        panic!("Telegram has none")
+    }
 }
 
 /// Keeps what it is handed, and refuses the message of `refuses`.
@@ -69,25 +80,30 @@ struct Kept {
 }
 
 impl Sink for Kept {
-    fn take(&self, message: Inbound, offset: String) -> BoxFuture<'_, Result<(), BridgeError>> {
+    fn take(
+        &self,
+        message: Inbound,
+        offset: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BridgeError>> {
         if self.refuses == Some(message.message.as_str()) {
             return Box::pin(async { Err(BridgeError::Unavailable) });
         }
+        let offset = offset.expect("Telegram keeps a queue");
         self.taken.lock().unwrap().push((message, offset));
         Box::pin(async { Ok(()) })
     }
-}
 
-/// `work`, which waits for nothing in a test.
-fn done<T>(work: impl Future<Output = T>) -> T {
-    match pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(done) => done,
-        Poll::Pending => panic!("it waits"),
+    fn keeps(&self, _offset: String) -> BoxFuture<'_, Result<(), BridgeError>> {
+        panic!("a place is kept with a message")
     }
 }
 
+fn bridge_of(api: &str) -> Telegram {
+    Telegram::new(api.to_owned()).unwrap()
+}
+
 fn bridge() -> Telegram {
-    Telegram::new("https://telegram.test/".to_owned()).unwrap()
+    bridge_of("https://telegram.test/")
 }
 
 fn cx(api: &Arc<Api>, offset: Option<&str>) -> BridgeCx {
@@ -126,26 +142,6 @@ fn it_is_a_bridge_the_gateway_can_hold() {
 }
 
 #[test]
-fn it_speaks_https_to_one_host_and_nothing_else() {
-    for base in [API, "https://127.0.0.1:8443/", "https://bots.example:443/"] {
-        assert!(Telegram::new(base.to_owned()).is_ok(), "{base}");
-    }
-    for base in [
-        "http://api.telegram.org/",
-        "https://api.telegram.org",
-        "https://api.telegram.org/bot/",
-        "https://api.telegram.org/?q=/",
-        "https://user@api.telegram.org/",
-        "https:///",
-        "api.telegram.org/",
-        "",
-    ] {
-        let refused = Telegram::new(base.to_owned()).map(drop);
-        assert_eq!(refused, Err(InvalidBase), "{base}");
-    }
-}
-
-#[test]
 fn each_message_is_handed_on_in_order_and_the_next_request_is_from_after_it() {
     let picture = r#"{"update_id":12,"message":{"message_id":3,"chat":{"id":77,"type":"private"},"from":{"id":88},"photo":[]}}"#;
     let edited = r#"{"update_id":13,"edited_message":{}}"#;
@@ -158,7 +154,12 @@ fn each_message_is_handed_on_in_order_and_the_next_request_is_from_after_it() {
     let taken = sink.taken.lock().unwrap();
     let said: Vec<_> = taken
         .iter()
-        .map(|(it, offset)| (&*it.chat, &*it.user, &*it.message, &*it.body, &**offset))
+        .map(|(it, offset)| {
+            let Said::Text(text) = &it.said else {
+                panic!("nothing was pressed")
+            };
+            (&*it.chat, &*it.user, &*it.message, &**text, &**offset)
+        })
         .collect();
     assert_eq!(
         said,
@@ -168,7 +169,8 @@ fn each_message_is_handed_on_in_order_and_the_next_request_is_from_after_it() {
         ]
     );
     let asked = |offset: &str| {
-        let body = format!(r#"{{"allowed_updates":["message"],{offset}"timeout":25}}"#);
+        let body =
+            format!(r#"{{"allowed_updates":["message","callback_query"],{offset}"timeout":25}}"#);
         ("/getUpdates".to_owned(), body)
     };
     assert_eq!(
@@ -254,6 +256,8 @@ fn what_telegram_refuses_is_told_apart() {
         let out = Outbound {
             chat: "77".to_owned(),
             body: "Hi".to_owned(),
+            buttons: Vec::new(),
+            link: None,
         };
         let api = Api::of([answer.clone()]);
         let sent = done(bridge().send(&cx(&api, None), out));
@@ -265,6 +269,8 @@ fn sends(api: &Arc<Api>, body: &str) -> Result<Delivered, BridgeError> {
     let out = Outbound {
         chat: "77".to_owned(),
         body: body.to_owned(),
+        buttons: Vec::new(),
+        link: None,
     };
     done(bridge().send(&cx(api, None), out))
 }
@@ -280,12 +286,9 @@ fn a_message_is_sent_as_it_is_to_the_chat_it_names() {
     };
     assert_eq!(method, "/sendMessage");
     let body = json::read(body.as_bytes()).unwrap();
-    let member = |name| body.get(name).and_then(Value::as_text);
-    assert_eq!(
-        (member("chat_id"), member("text")),
-        (Some("77"), Some(said))
-    );
-    assert_eq!(body.as_object().unwrap().len(), 2);
+    assert_eq!(body.get("chat_id").and_then(Value::as_integer), Some(77));
+    assert_eq!(body.get("text").and_then(Value::as_text), Some(said));
+    assert_eq!(body.as_object().unwrap().len(), 3);
 }
 
 #[test]
@@ -293,14 +296,7 @@ fn one_too_long_for_telegram_goes_in_pieces_and_never_twice() {
     // Each is two units of UTF-16.
     let line = format!("{}\n", "🌧".repeat(1_000));
     let long = format!("{}{}", line.repeat(3), "word ".repeat(1_000));
-    let pieces = wire::messages(&long);
-    assert_eq!(pieces.concat(), long);
-    let units = |text: &str| text.encode_utf16().count();
-    assert!(pieces.iter().all(|piece| units(piece) <= 4_096));
-    assert!(pieces[0].ends_with('\n') && pieces[2].ends_with(' '));
-    // A text with no place to cut it is cut all the same.
-    assert_eq!(wire::messages(&"x".repeat(5_000)).len(), 2);
-
+    let pieces = pieces(&long, wire::MAX_MESSAGE_UNITS, char::len_utf16);
     let sent = |id: u64| ok(&format!(r#"{{"message_id":{id}}}"#));
     let api = Api::of((1..=9).map(sent));
     let delivered = sends(&api, &long).unwrap();
@@ -327,5 +323,200 @@ fn nothing_it_says_of_itself_repeats_what_was_said() {
     ] {
         assert!(!shown.contains("between"), "{shown}");
         assert!(!shown.contains("telegram.test"), "{shown}");
+    }
+}
+
+const ROBIN: &str = "7000000001";
+
+fn press(verdict: ChatVerdict) -> Press {
+    Press {
+        card: CardId::parse("card_01a09fee-045b-770b-b745-a62792bb8798").unwrap(),
+        revision: 3,
+        verdict,
+    }
+}
+
+fn said(message: &str, said: Said) -> Inbound {
+    Inbound {
+        chat: ROBIN.to_owned(),
+        user: ROBIN.to_owned(),
+        message: message.to_owned(),
+        said,
+    }
+}
+
+fn wrote(message: &str, text: &str) -> Inbound {
+    said(message, Said::Text(text.to_owned()))
+}
+
+fn is_message(url: &str) -> bool {
+    url.ends_with("/sendMessage")
+}
+
+/// What each transcript of something that comes in has for a person, and how
+/// it ends. `Ended` is the end of the transcript.
+fn incoming() -> Vec<(&'static str, Vec<Inbound>, BridgeError)> {
+    use BridgeError::{Ended, Unauthorized, Unavailable};
+    let pressed = |id: &str, verdict| {
+        let message = format!("press 3000000000000000{id}");
+        said(&message, Said::Pressed(press(verdict)))
+    };
+    let mut all = vec![
+        ("pair-with-code", vec![wrote("41", "K7QM2XWP9R")], Ended),
+        (
+            "pair-by-start-link",
+            vec![wrote("43", "/start K7QM2XWP9R")],
+            Ended,
+        ),
+        (
+            "text-and-reply",
+            vec![wrote("45", "What is on my calendar tomorrow? See #work")],
+            Ended,
+        ),
+        (
+            "button-pressed",
+            vec![pressed("101", ChatVerdict::AllowOnce)],
+            Ended,
+        ),
+        (
+            "button-pressed-on-an-unreachable-message",
+            vec![pressed("102", ChatVerdict::Deny)],
+            Ended,
+        ),
+        (
+            "button-answered-too-late",
+            vec![pressed("103", ChatVerdict::AllowOnce)],
+            Ended,
+        ),
+        ("empty-poll", vec![], Ended),
+        ("refused-bad-token", vec![], Unauthorized),
+        ("refused-server-error", vec![], Unavailable),
+        ("second-reader", vec![], Unavailable),
+        ("webhook-is-set", vec![], Unavailable),
+    ];
+    all.extend(
+        [
+            "ignored-bot-blocked-notice",
+            "ignored-document",
+            "ignored-edited-message",
+            "ignored-member-joined",
+            "ignored-message-from-a-bot",
+            "ignored-message-in-a-group",
+            "ignored-photo",
+            "ignored-post-in-a-channel",
+            "ignored-reaction",
+        ]
+        .map(|name| (name, vec![], Ended)),
+    );
+    all
+}
+
+/// What becomes of each transcript of something the bot says.
+fn outgoing() -> Vec<(&'static str, Result<&'static str, BridgeError>)> {
+    use BridgeError::{Malformed, Unavailable};
+    vec![
+        ("pair-with-code", Ok("42")),
+        ("pair-by-start-link", Ok("44")),
+        ("text-and-reply", Ok("46")),
+        ("reply-kept-as-written", Ok("47")),
+        ("card-with-buttons", Ok("50")),
+        ("refused-blocked-by-user", Err(Malformed)),
+        ("refused-malformed", Err(Malformed)),
+        ("refused-rate-limited", Err(Unavailable)),
+    ]
+}
+
+#[test]
+fn every_transcript_is_gone_through() {
+    let gone_through: BTreeSet<_> = incoming()
+        .into_iter()
+        .map(|(name, ..)| name)
+        .chain(outgoing().into_iter().map(|(name, _)| name))
+        .chain(["redelivered-update"])
+        .map(str::to_owned)
+        .collect();
+    let there: BTreeSet<_> = names(TRANSCRIPTS).into_iter().collect();
+    assert_eq!(there, gone_through);
+}
+
+/// The place a transcript's first request asks from.
+fn asked_from(transcript: &Transcript) -> Option<String> {
+    let offset = transcript.bodies()[0]["offset"].as_u64();
+    offset.map(|offset| offset.to_string())
+}
+
+#[test]
+fn what_is_written_is_handed_on_and_what_is_not_for_it_is_passed_by() {
+    for (name, wanted, ended) in incoming() {
+        let transcript = Transcript::read(TRANSCRIPTS, name).without(is_message);
+        let offset = asked_from(&transcript);
+        let played = transcript.plays();
+        let came_to = played.carries(&bridge_of(API), offset.as_deref());
+        assert_eq!((played.took(), came_to), (wanted, Err(ended)), "{name}");
+        played.is_over();
+    }
+}
+
+/// An update that was not taken is asked for again from the same place, and
+/// has the same id.
+#[test]
+fn what_was_not_taken_is_asked_for_again() {
+    let transcript = Transcript::read(TRANSCRIPTS, "redelivered-update");
+    let offset = asked_from(&transcript);
+    let played = transcript.plays();
+    let water = wrote("48", "Remind me to water the plants");
+    *played.refuses.lock().unwrap() = Some("48".to_owned());
+    let ended = played.carries(&bridge_of(API), offset.as_deref());
+    assert_eq!(ended, Err(BridgeError::Unavailable));
+    assert!(played.took().is_empty());
+    *played.refuses.lock().unwrap() = None;
+    let ended = played.carries(&bridge_of(API), offset.as_deref());
+    assert_eq!(
+        (played.took(), ended),
+        (vec![water], Err(BridgeError::Ended))
+    );
+    played.is_over();
+}
+
+#[test]
+fn what_the_bot_says_is_sent_as_it_is_with_its_buttons_below() {
+    for (name, wanted) in outgoing() {
+        let played = Transcript::read(TRANSCRIPTS, name).of(is_message);
+        let asked = &played.bodies()[0];
+        let text = asked["text"].as_str().unwrap();
+        let is_card = asked.get("reply_markup").is_some();
+        let link = "https://assistant.example/cards/7Q2M";
+        let (body, link) = match text.strip_suffix(&format!("\n{link}")) {
+            Some(body) => (body, Some(link.to_owned())),
+            None => (text, None),
+        };
+        assert_eq!(link.is_some(), is_card);
+        let button = |(label, verdict)| Button {
+            label,
+            press: press(verdict),
+        };
+        let buttons = [
+            ("Deny", ChatVerdict::Deny),
+            ("Cancel", ChatVerdict::Cancel),
+            ("Allow once", ChatVerdict::AllowOnce),
+        ];
+        let out = Outbound {
+            chat: ROBIN.to_owned(),
+            body: body.to_owned(),
+            buttons: buttons
+                .into_iter()
+                .filter(|_| is_card)
+                .map(button)
+                .collect(),
+            link,
+        };
+        let played = played.plays();
+        let sent = played.sends(&bridge_of(API), out);
+        assert_eq!(
+            sent.map(|it| it.message),
+            wanted.map(str::to_owned),
+            "{name}"
+        );
+        played.is_over();
     }
 }

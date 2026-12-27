@@ -12,6 +12,12 @@
 
 #[path = "emissary/chat.rs"]
 mod chat;
+#[path = "emissary/chat_cards.rs"]
+mod chat_cards;
+#[path = "emissary/chat_posted.rs"]
+mod chat_posted;
+#[path = "emissary/chat_socket.rs"]
+mod chat_socket;
 #[path = "emissary/conformance.rs"]
 mod conformance;
 #[path = "emissary/device.rs"]

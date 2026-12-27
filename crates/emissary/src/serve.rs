@@ -31,6 +31,7 @@ use serde_json::value::RawValue;
 use tokio::time::timeout;
 
 use crate::asking::Asking;
+use crate::chat::Gateway;
 use crate::io::{self, Io, Unread, Whole};
 use crate::link::Through;
 use crate::routes::{self, Admission, Door, Found, Route, Verb};
@@ -77,14 +78,6 @@ const NOT_TEXT: Refusal = surface(
     "body_not_text",
     "The body is no text.",
 );
-/// No bridge's platform posts its messages to a home: each asks its
-/// platform for them itself. Whoever posts one all the same is told what
-/// the sender of a webhook's delivery is that nothing takes.
-const NOT_TAKEN: Refusal = surface(
-    Class::Unauthenticated,
-    "delivery_refused",
-    "Nothing here takes this delivery.",
-);
 const CLOSING: Refusal = surface(
     Class::Unavailable,
     "home_closing",
@@ -104,6 +97,7 @@ const CONFIRMATION: HeaderName = HeaderName::from_static("cyfr-confirmation");
 pub(crate) const JSON: &str = "application/json";
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 const PAGE: &str = "text/html; charset=utf-8";
+const TEXT: &str = "text/plain; charset=utf-8";
 /// Whatever is at a path that names what it hashes to is never anything
 /// else there.
 const FOR_GOOD: &str = "public, max-age=31536000, immutable";
@@ -257,7 +251,7 @@ fn admitted_as(found: &Found<'_>) -> &'static str {
 /// Answers one request that came in by an ingress, from whoever is at the
 /// other end of its connection.
 pub(crate) async fn request<C: AsyncConn>(
-    home: &Arc<Home>,
+    (home, chat): (&Arc<Home>, &Gateway),
     (ingress, peer): (Ingress, Peer),
     request: Request<Incoming>,
 ) -> Result<Answer, Infallible> {
@@ -265,7 +259,7 @@ pub(crate) async fn request<C: AsyncConn>(
     let path = request.uri().path().to_owned();
     let found = routes::find(ingress, request.method(), &path);
     let admitted = admitted_as(&found);
-    let answered = route::<C>(home, (ingress, peer), found, request).await;
+    let answered = route::<C>((home, chat), (ingress, peer), found, request).await;
     let answered = answered.unwrap_or_else(|why| refused(&why));
     home.counts
         .count(admitted, answered.status(), began.elapsed());
@@ -273,7 +267,7 @@ pub(crate) async fn request<C: AsyncConn>(
 }
 
 async fn route<C: AsyncConn>(
-    home: &Arc<Home>,
+    (home, chat): (&Arc<Home>, &Gateway),
     (ingress, peer): (Ingress, Peer),
     found: Found<'_>,
     request: Request<Incoming>,
@@ -371,9 +365,20 @@ async fn route<C: AsyncConn>(
             upgraded::<C, _, _>(home, request, agreed, link::carry)
         }
         (AdmissionEntry::WebhookSignature, _) => hook(home, arrived, &rest, request).await,
-        // No bridge's platform posts to a home: nothing of what is posted
-        // is read.
-        (AdmissionEntry::ChatSignature, _) => Err(NOT_TAKEN.into()),
+        (AdmissionEntry::ChatSignature, Verb::Get) => {
+            let query = request.uri().query().unwrap_or_default();
+            let challenge = chat.is_asked(arrived.client, &rest, query).await?;
+            // The platform's own words, which no page is made of.
+            let echoed = answer(StatusCode::OK, TEXT, challenge);
+            Ok(with(echoed, CACHE_CONTROL, "no-store"))
+        }
+        (AdmissionEntry::ChatSignature, Verb::Post) => {
+            home.sanctum.delivered_from(arrived.client).await?;
+            let given = chat.is_signed(&rest, headers)?;
+            let body = whole(request, MAX_CALL_BYTES).await?;
+            chat.is_posted(&rest, &given, body).await?;
+            Ok(said(&Nothing {}))
+        }
         (AdmissionEntry::Health, _) => Ok(health(home, route.path).await),
         (AdmissionEntry::Telemetry, _) => Ok(json(StatusCode::OK, home.counts.said(home))),
         // Neither has a route of Emissary's (`routes::tests`).

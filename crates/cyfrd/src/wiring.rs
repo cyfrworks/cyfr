@@ -81,6 +81,7 @@ impl Prepared {
                 shell: shell.map_err(|why| wrong("prism", &why))?,
                 link_secret: d.link_secret.take(),
                 addresses: outward.clone(),
+                dials: outward.clone(),
             },
             outward,
             egress: d.egress.clone(),

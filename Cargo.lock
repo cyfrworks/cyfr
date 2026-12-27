@@ -271,6 +271,7 @@ name = "bridge-telegram"
 version = "0.0.0"
 dependencies = [
  "prima",
+ "serde_json",
 ]
 
 [[package]]
@@ -648,6 +649,7 @@ dependencies = [
  "arca",
  "compendium",
  "emissary",
+ "getrandom 0.4.4",
  "hyper",
  "opus",
  "prima",

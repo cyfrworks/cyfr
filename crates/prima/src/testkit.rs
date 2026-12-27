@@ -7,6 +7,8 @@
 //! the one path is `CARRIED_VECTORS`. A wire this workspace alone speaks has
 //! its file in `contracts/vectors`.
 
+pub mod chat;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

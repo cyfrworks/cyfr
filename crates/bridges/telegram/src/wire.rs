@@ -3,12 +3,12 @@
 
 //! What the Bot API answers, read as far as this bridge uses it.
 
-use prima::chat::{BridgeError, BridgeResponse, Inbound};
-use prima::json::{self, Value};
+use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Press, Said};
+use prima::json::{self, Value, object};
 
 /// The most one message of Telegram's holds, counted as it counts: in the
 /// units of UTF-16.
-const MAX_MESSAGE_UNITS: usize = 4_096;
+pub(crate) const MAX_MESSAGE_UNITS: usize = 4_096;
 
 /// The result of a call, or why there is none. Nothing a failure says is
 /// kept: it may repeat what was asked.
@@ -30,17 +30,23 @@ pub(crate) fn result(response: &BridgeResponse) -> Result<Value, BridgeError> {
 /// One thing that happened.
 pub(crate) struct Update {
     pub(crate) id: u64,
-    /// A person's own text to the bot. None for anything else: what a group
-    /// says, what another bot does, a picture.
+    /// What a person wrote to the bot alone, or a button of a card they
+    /// pressed there. None for anything else: what a group says, what
+    /// another bot does, a picture.
     pub(crate) message: Option<Inbound>,
+    /// Which press Telegram is to be told was seen.
+    pub(crate) press: Option<String>,
 }
 
 /// Each update of a batch, in order.
 pub(crate) fn updates(batch: &Value) -> Result<Vec<Update>, BridgeError> {
     let read = |update: &Value| {
+        let press = update.get("callback_query");
+        let message = update.get("message").and_then(message);
         Some(Update {
             id: update.get("update_id")?.as_integer()?,
-            message: update.get("message").and_then(message),
+            message: message.or_else(|| press.and_then(pressed)),
+            press: press.and_then(|it| Some(it.get("id")?.as_text()?.to_owned())),
         })
     };
     let batch = batch.as_list().ok_or(BridgeError::Malformed)?;
@@ -56,16 +62,42 @@ fn id(of: &Value) -> Option<String> {
     }
 }
 
-fn message(message: &Value) -> Option<Inbound> {
-    let (chat, from) = (message.get("chat")?, message.get("from")?);
-    let direct = chat.get("type")?.as_text()? == "private";
+/// The same where Telegram is told it: a number, as it wrote it.
+pub(crate) fn chat(id: &str) -> Result<Value, BridgeError> {
+    match json::read(id.as_bytes()) {
+        Ok(Value::Integer(id)) => Ok(Value::Integer(id)),
+        _ => Err(BridgeError::Malformed),
+    }
+}
+
+/// The chat a person has with the bot alone, and that person, of what is in
+/// `chat` and `from`.
+fn direct(chat: &Value, from: &Value) -> Option<(String, String)> {
+    let alone = chat.get("type")?.as_text()? == "private";
     let person = from.get("is_bot").and_then(Value::as_bool) != Some(true);
-    (direct && person).then_some(())?;
+    (alone && person).then_some((id(chat)?, id(from)?))
+}
+
+fn message(message: &Value) -> Option<Inbound> {
+    let (chat, user) = direct(message.get("chat")?, message.get("from")?)?;
     Some(Inbound {
-        chat: id(chat)?,
-        user: id(from)?,
+        chat,
+        user,
         message: message.get("message_id")?.as_integer()?.to_string(),
-        body: message.get("text")?.as_text()?.to_owned(),
+        said: Said::Text(message.get("text")?.as_text()?.to_owned()),
+    })
+}
+
+/// A press of a button of a card. One of a button that is none of those is
+/// nobody's answer to anything.
+fn pressed(query: &Value) -> Option<Inbound> {
+    let (chat, user) = direct(query.get("message")?.get("chat")?, query.get("from")?)?;
+    let press = Press::parse(query.get("data")?.as_text()?)?;
+    Some(Inbound {
+        chat,
+        user,
+        message: format!("press {}", query.get("id")?.as_text()?),
+        said: Said::Pressed(press),
     })
 }
 
@@ -80,40 +112,26 @@ pub(crate) fn offset(kept: &str) -> Result<u64, BridgeError> {
     kept.parse().map_err(|_| BridgeError::Malformed)
 }
 
-/// `asked` of what comes from `offset` on, if any place is known.
-pub(crate) fn after(asked: Value, offset: Option<u64>) -> Value {
-    match (asked, offset) {
-        (Value::Object(mut members), Some(offset)) => {
-            members.insert("offset".to_owned(), offset.into());
+/// `asked` with `value` as its `name`, where there is one.
+pub(crate) fn with(asked: Value, name: &str, value: Option<Value>) -> Value {
+    match (asked, value) {
+        (Value::Object(mut members), Some(value)) => {
+            members.insert(name.to_owned(), value);
             Value::Object(members)
         }
         (asked, _) => asked,
     }
 }
 
-/// `body` in pieces Telegram takes, each cut after a line where one ends in
-/// it, or after a word.
-pub(crate) fn messages(body: &str) -> Vec<&str> {
-    let (mut pieces, mut rest) = (Vec::new(), body);
-    while !rest.is_empty() {
-        let (mut units, mut end) = (0, rest.len());
-        let (mut line, mut word) = (None, None);
-        for (at, c) in rest.char_indices() {
-            units += c.len_utf16();
-            if units > MAX_MESSAGE_UNITS {
-                end = line.or(word).unwrap_or(at);
-                break;
-            }
-            let after = at + c.len_utf8();
-            match c {
-                '\n' => line = Some(after),
-                ' ' => word = Some(after),
-                _ => {}
-            }
-        }
-        let (piece, left) = rest.split_at(end);
-        pieces.push(piece);
-        rest = left;
-    }
-    pieces
+/// Buttons side by side below a message.
+pub(crate) fn keyboard(buttons: &[Button]) -> Option<Value> {
+    let button = |it: &Button| {
+        object([
+            ("text", it.label.into()),
+            ("callback_data", (&*it.press.to_string()).into()),
+        ])
+    };
+    let row: Vec<_> = buttons.iter().map(button).collect();
+    let rows = Value::List(vec![Value::List(row)]);
+    (!buttons.is_empty()).then(|| object([("inline_keyboard", rows)]))
 }

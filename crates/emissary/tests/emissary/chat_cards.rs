@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a chat is shown of the cards that wait for its person, what it may
+//! answer them, and what it is told of nothing.
+
+use std::time::Duration;
+
+use prima::chat::{BridgeError, ChatVerdict, Outbound, Press};
+use prima::{CardId, OpName, RestoreId};
+use sanctum::cards::{LineKind, StorageAction};
+use sanctum::testing::beneath;
+use serde_json::json;
+
+use crate::chat::{Chats, NOT_PAIRED, wrote};
+use crate::support::ORIGIN;
+
+/// The verdicts below `out`, in order.
+fn offers(out: &Outbound) -> Vec<ChatVerdict> {
+    out.buttons.iter().map(|it| it.press.verdict).collect()
+}
+
+/// The same button with another verdict, as only somebody who made it
+/// themselves would press.
+fn forged(out: &Outbound, verdict: ChatVerdict) -> Press {
+    Press {
+        verdict,
+        ..out.buttons[0].press
+    }
+}
+
+fn said(body: &str) -> (String, String) {
+    ("77".to_owned(), body.to_owned())
+}
+
+impl Chats {
+    /// Has Alice's chat allow once, or not any more.
+    async fn may_allow(&self, channel: prima::StandingId, may: bool) {
+        let args = json!({ "channel": channel, "allow_once": may });
+        let updated = self.house.calls(&self.cookie, "channel.update", &args);
+        assert_eq!(updated.await.status, 200);
+    }
+
+    /// Whether the card `press` names waits still, as its person's own page
+    /// finds it.
+    async fn waits(&self, card: CardId) -> bool {
+        let args = json!({ "card": card, "revision": 0, "verdict": "deny" });
+        let settled = self.house.calls(&self.cookie, "system.settle", &args);
+        settled.await.status == 200
+    }
+}
+
+/// A chat may say no to whatever its person could, and is told what became
+/// of it. The buttons are what Sanctum says it may answer, and the link is
+/// where its person answers the rest.
+#[tokio::test]
+async fn a_card_is_denied_by_its_button() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    let card = chats.house.asks_leave(&chats.cookie, "wttr.in").await;
+    let shown = chats.is_sent().await;
+    assert_eq!(offers(&shown), [ChatVerdict::Deny]);
+    assert_eq!(shown.buttons[0].press.card, card);
+    assert_eq!(shown.link, Some(format!("{ORIGIN}/#{card}")));
+    let press = shown.buttons[0].press;
+    assert_eq!(chats.presses("77", press).await, Ok(()));
+    assert_eq!(chats.hears().await, said("Denied."));
+    assert!(!chats.waits(card).await);
+    // What was pressed is nobody's message.
+    assert!(chats.sent().is_empty());
+    // Pressed again it is another answer, which comes too late. What is said
+    // of that is Sanctum's.
+    assert_eq!(chats.presses("77", press).await, Ok(()));
+    let (_, late) = chats.hears().await;
+    assert!(late != "Denied." && !late.is_empty(), "{late}");
+}
+
+/// A platform that delivers a press twice has it answered once.
+#[tokio::test]
+async fn a_press_that_comes_twice_is_one_answer() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    chats.house.asks_leave(&chats.cookie, "wttr.in").await;
+    let press = chats.is_sent().await.buttons[0].press;
+    for _ in 0..2 {
+        let pressed = prima::chat::Inbound {
+            said: prima::chat::Said::Pressed(press),
+            ..wrote("77", "the same press", "")
+        };
+        assert_eq!(chats.comes(pressed, 50).await, Ok(()));
+        assert_eq!(chats.hears().await, said("Denied."));
+    }
+}
+
+/// Allowing once is there only where its person has this very chat allow it,
+/// and a button that says so all the same is refused by Sanctum.
+#[tokio::test]
+async fn a_chat_allows_once_only_where_its_person_lets_it() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    let first = chats.house.asks_leave(&chats.cookie, "one.example").await;
+    let shown = chats.is_sent().await;
+    let press = forged(&shown, ChatVerdict::AllowOnce);
+    assert_eq!(chats.presses("77", press).await, Ok(()));
+    let (_, refused) = chats.hears().await;
+    assert_ne!(refused, "Allowed once.");
+    assert!(chats.waits(first).await, "it was not answered");
+
+    chats.may_allow(channel, true).await;
+    chats.house.asks_leave(&chats.cookie, "two.example").await;
+    let shown = chats.is_sent().await;
+    assert_eq!(offers(&shown), [ChatVerdict::Deny, ChatVerdict::AllowOnce]);
+    let press = shown.buttons[1].press;
+    // Taken back since it was shown, it is gone though the button is there.
+    chats.may_allow(channel, false).await;
+    assert_eq!(chats.presses("77", press).await, Ok(()));
+    assert_eq!(chats.hears().await.1, refused);
+    chats.may_allow(channel, true).await;
+    assert_eq!(chats.presses("77", press).await, Ok(()));
+    assert_eq!(chats.hears().await, said("Allowed once."));
+}
+
+/// What cannot be taken back, a secret, a reagent's own question and what is
+/// signed for: a chat may say no to each and yes to none, also where it may
+/// allow other things once.
+#[tokio::test]
+async fn no_card_above_a_chats_ceiling_is_allowed_from_it() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    chats.may_allow(channel, true).await;
+    let operation = |name: &'static str| LineKind::Operation {
+        operation: OpName::declared(name),
+        on: "r:local.weather".to_owned(),
+        entry: None,
+        registry: None,
+    };
+    for kind in [
+        LineKind::Storage {
+            path: "data/notes/a.md".to_owned(),
+            action: StorageAction::Delete,
+            declared: "data/notes/".to_owned(),
+        },
+        operation("entry.remove"),
+        operation("entry.publish"),
+    ] {
+        let asked = format!("{kind:?}");
+        let card = chats.house.turn_asks(&chats.cookie, kind).await;
+        let shown = chats.is_sent().await;
+        assert_eq!(offers(&shown), [ChatVerdict::Deny], "{asked}");
+        assert!(shown.link.is_some(), "{asked}");
+        assert!(shown.body.ends_with("To allow this, open CYFR."), "{asked}");
+        let press = forged(&shown, ChatVerdict::AllowOnce);
+        assert_eq!(chats.presses("77", press).await, Ok(()));
+        assert_ne!(chats.hears().await.1, "Allowed once.", "{asked}");
+        assert!(chats.waits(card).await, "{asked}");
+    }
+
+    // A confirmation is cancelled from a chat, and signed for on no button.
+    let args = json!({ "label": "WeChat" });
+    let asked = chats.house.calls(&chats.cookie, "channel.create", &args);
+    assert_eq!(asked.await.status, 428);
+    let shown = chats.is_sent().await;
+    assert_eq!(offers(&shown), [ChatVerdict::Cancel]);
+    for verdict in [ChatVerdict::AllowOnce, ChatVerdict::Deny] {
+        let press = forged(&shown, verdict);
+        assert_eq!(chats.presses("77", press).await, Ok(()));
+        let (_, refused) = chats.hears().await;
+        assert!(!["Allowed once.", "Denied."].contains(&&*refused));
+    }
+    let press = shown.buttons[0].press;
+    assert_eq!(chats.presses("77", press).await, Ok(()));
+    assert_eq!(chats.hears().await, said("Cancelled."));
+}
+
+/// A card is its person's own. Whoever else presses what they were shown, in
+/// that chat or in another, answers nothing.
+#[tokio::test]
+async fn nobody_but_its_person_answers_a_card() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    let card = chats.house.asks_leave(&chats.cookie, "wttr.in").await;
+    let press = chats.is_sent().await.buttons[0].press;
+    assert_eq!(chats.presses("78", press).await, Ok(()));
+    assert_eq!(
+        chats.hears().await,
+        ("78".to_owned(), NOT_PAIRED.to_owned())
+    );
+    let another = prima::chat::Inbound {
+        user: "somebody else".to_owned(),
+        said: prima::chat::Said::Pressed(press),
+        ..wrote("77", "press 9", "")
+    };
+    assert_eq!(chats.comes(another, 9).await, Ok(()));
+    assert_eq!(chats.hears().await, said(NOT_PAIRED));
+    assert!(chats.waits(card).await);
+}
+
+/// What is done in CYFR alone is said to be, and begins no turn.
+#[tokio::test]
+async fn a_command_for_what_is_done_in_cyfr_is_said_to_nobodys_aqua() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    for command in [
+        "/new",
+        " /threads ",
+        "/crew",
+        "/new Garden plans",
+        "/crew\nnow",
+    ] {
+        assert_eq!(chats.writes("77", command).await, Ok(()));
+        assert_eq!(
+            chats.hears().await,
+            said("Open CYFR for that."),
+            "{command}"
+        );
+    }
+    assert!(chats.sent().is_empty());
+    // What only begins alike, or has one in it, is a message.
+    let messages = ["/newest first", "what does /new do?", "/crewing"];
+    for message in messages {
+        assert_eq!(chats.writes("77", message).await, Ok(()));
+    }
+    assert_eq!(chats.sent(), messages);
+    chats.hears_nothing().await;
+}
+
+/// A declared restore suspends every chat. None is told anything after, the
+/// list of what was suspended above all, and none is heard.
+#[tokio::test]
+async fn a_restore_silences_every_chat_at_once() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    let code = {
+        let (_, code) = chats.pairs().await;
+        let (chat, card) = chats.hears().await;
+        assert!(chat == "77" && card.starts_with("Pair a chat\n"));
+        code
+    };
+    assert_eq!(chats.writes("78", &code).await, Ok(()));
+    assert_eq!(chats.hears().await.0, "78");
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    chats.house.thread.aqua_says("Hello.");
+    assert_eq!(chats.hears().await, said("Hello."));
+    chats.house.asks_leave(&chats.cookie, "wttr.in").await;
+    // Each of the two is shown it, in no order.
+    let (one, other) = (chats.is_sent().await, chats.is_sent().await);
+    assert_ne!(one.chat, other.chat);
+    let press = one.buttons[0].press;
+
+    // A home is restored between two openings.
+    chats.closes().await;
+    let store = chats.house.sanctum.store();
+    let restore = RestoreId::mint(3, [7; 10]);
+    arca::testkit::declare_restore(store, restore);
+    let restored = beneath(&chats.house.sanctum).restore(restore).await;
+    restored.unwrap();
+    chats.opens_again();
+    chats.house.thread.aqua_says("Too late.");
+    chats.hears_nothing().await;
+    // Nobody asks the platform for more: what is written or pressed there
+    // stays there.
+    let late = async {
+        chats.presses("77", press).await.unwrap();
+    };
+    let heard = tokio::time::timeout(Duration::from_millis(200), late).await;
+    assert!(heard.is_err(), "nothing is read of any chat");
+    chats.hears_nothing().await;
+    assert_eq!(chats.sent(), ["Hi"]);
+    let live = chats.house.sanctum.channels().live().await.unwrap();
+    assert!(live.is_empty());
+}
+
+/// A platform may take a message only for a while after its person wrote.
+/// What is to be said past that waits, and comes in its order once they do.
+#[tokio::test]
+async fn what_a_platform_takes_later_is_said_once_its_person_writes() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let thread = chats.house.thread.clone();
+    thread.aqua_says("Hello.");
+    assert_eq!(chats.hears().await, said("Hello."));
+
+    chats.refuses([BridgeError::CannotWriteNow]);
+    thread.aqua_says("Your plants.");
+    thread.aqua_says("And your bins.");
+    chats.hears_nothing().await;
+    // A card that waits then, and is answered meanwhile, is not spoken of.
+    let gone = chats.house.asks_leave(&chats.cookie, "gone.example").await;
+    assert!(chats.waits(gone).await);
+    chats.house.asks_leave(&chats.cookie, "here.example").await;
+    chats.hears_nothing().await;
+
+    assert_eq!(chats.writes("77", "I am back").await, Ok(()));
+    let mut heard = Vec::new();
+    for _ in 0..3 {
+        heard.push(chats.hears().await.1);
+    }
+    let (cards, said): (Vec<_>, Vec<_>) = heard
+        .iter()
+        .partition(|text| text.starts_with("Send a request"));
+    assert_eq!(said, ["Your plants.", "And your bins."]);
+    assert!(cards[0].contains("here.example"), "{cards:?}");
+    chats.hears_nothing().await;
+}
