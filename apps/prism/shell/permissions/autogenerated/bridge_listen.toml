@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bridge-listen"
+description = "Enables the bridge_listen command without any pre-configured scope."
+commands.allow = ["bridge_listen"]
+
+[[permission]]
+identifier = "deny-bridge-listen"
+description = "Denies the bridge_listen command without any pre-configured scope."
+commands.deny = ["bridge_listen"]

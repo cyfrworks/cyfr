@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# The native client's own workspace, apart from the home's: Tauri's
+# dependency tree has no place in cyfrd's lockfile or layer check. One edge
+# leads out of it, prism-host's path to prima.
+#
+# A command that names no package is of `default-members` alone, so the host
+# builds and is tested where no WebView library is installed. The shell is
+# built by its name (`-p prism`), under the same lockfile.
+[workspace]
+resolver = "3"
+members = ["host", "shell"]
+default-members = ["host"]
+
+# `edition`, `rust-version`, `license` and the lints equal the home
+# workspace's.
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# Alphabetical. A crate names a dependency here and in its own manifest as
+# `name.workspace = true`. What the home workspace also has is of its
+# version there.
+[workspace.dependencies]
+ed25519-dalek = { version = "3.0.0", default-features = false }
+getrandom = { version = "0.4.4", default-features = false }
+# Of the version Tauri has it in: what a window there says of being covered.
+gtk = { version = "0.19.0", default-features = false }
+hpke = { version = "0.15.3", default-features = false, features = ["aes", "alloc", "nistp"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+prima = { path = "../../crates/prima" }
+prism-host = { path = "host" }
+semver = { version = "1.0.28", default-features = false, features = ["std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+serde_yaml_ng = "0.10.0"
+# Exact: what carries a channel's payloads is this very version's
+# (`prism_host::commands::TRANSPORT`).
+tauri = { version = "=2.13.1", default-features = false, features = ["common-controls-v6", "wry"] }
+tauri-build = { version = "=2.8.1", default-features = false }
+tokio = { version = "1.55.0", default-features = false, features = ["sync", "time"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
