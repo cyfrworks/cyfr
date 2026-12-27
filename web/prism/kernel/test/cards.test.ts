@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Card, GUARD_MS, SystemLayer, readCard } from "../src/cards.ts";
+import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
 
@@ -84,6 +84,7 @@ function layered() {
   const states: [boolean, number][] = [];
   let now = 1000;
   const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url));
+  const guard = new Guard(() => now);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
@@ -93,11 +94,11 @@ function layered() {
       return undefined;
     },
     state: (open, waiting) => void states.push([open, waiting]),
-    now: () => now,
+    guard,
   });
   const dialog = layer.dialog as unknown as FakeElement;
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { layer, dialog, button, home, store, left, states, confirmations, sync, document, wait: (ms: number) => void (now += ms) };
+  return { layer, guard, dialog, button, home, store, left, states, confirmations, sync, document, wait: (ms: number) => void (now += ms) };
 }
 
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
@@ -214,7 +215,7 @@ test("a confirmation an app's request raised is signed in any tab, settled, and 
 });
 
 test("a card left to be signed is held to nothing: come back to, or its leaving stopped, it is answered again", async () => {
-  const { layer, button, home, left, confirmations, wait } = layered();
+  const { layer, button, home, left, confirmations, wait, guard } = layered();
   void confirmations.call("vault.put", { entry: "e" }, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
@@ -232,7 +233,7 @@ test("a card left to be signed is held to nothing: come back to, or its leaving 
   wait(1);
   button("Sign").click();
   assert.equal(left.length, 2);
-  layer.rearm();
+  guard.arm();
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
 });
@@ -489,12 +490,14 @@ test("what the tab's storage holds under a card that is no call is not signed fo
   // A key with a space in it, and a name that is no operation's: one word, a blank, a capital, three words, more than a name spans.
   none.push({ ...call, idem: "k 1" }, { ...call, idem: " " });
   for (const op of ["nothing", " ", "Vault.put", "a.b.c", `vault.${"p".repeat(59)}`, "vault.", ".put", "vault.9put", "vault.put\n", "v\u00e4ult.put"]) none.push({ ...call, op });
-  none.push({ ...call, args: { entry: "e".repeat(256 * 1024) } });
+  // What the home's door for a call takes, which is more than a frame of the socket does.
+  const MOST = 1024 * 1024;
+  none.push({ ...call, args: { entry: "e".repeat(MOST) } });
   const most = (size: number) => ({ ...call, args: { entry: "e".repeat(size) } });
   const frame = (kept: object) => JSON.stringify({ t: "call", id: Number.MAX_SAFE_INTEGER, ...kept, confirmation: CARD }).length;
-  // One byte past what a frame holds is too large, and the frame itself is not.
-  const room = 256 * 1024 - frame(most(0));
-  assert.equal(frame(most(room)), 256 * 1024);
+  // One byte past what the door takes is too large, and what it takes is not.
+  const room = MOST - frame(most(0));
+  assert.equal(frame(most(room)), MOST);
   none.push(most(room + 1));
   for (const kept of none) {
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
@@ -502,7 +505,7 @@ test("what the tab's storage holds under a card that is no call is not signed fo
     assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, JSON.stringify(kept));
   }
   assert.equal(home.sent.length, sent);
-  // The call whole is held, and nothing else was in its way: the longest key, and the most a frame holds.
+  // The call whole is held, and nothing else was in its way: the longest key, and the most the door takes.
   for (const kept of [{ ...call, idem: "k".repeat(128) }, { ...call, idem: "!~" }, { ...call, op: `vault.${"p".repeat(58)}` }, { ...call, op: "a1_b.c_2" }, most(room)]) {
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
     assert.equal(confirmations.holds(CARD), true);
@@ -574,11 +577,11 @@ test("a card nobody was watching still waits, and is answered as an open one", a
 });
 
 test("a card that moved or was out of sight makes its approving answers wait anew", () => {
-  const { layer, button, home, wait } = layered();
+  const { layer, button, home, wait, guard } = layered();
   const asked = () => home.sent.filter(({ t }) => t === "call").length;
   layer.take(line);
   wait(GUARD_MS);
-  layer.rearm();
+  guard.arm();
   button("Allow once").click();
   wait(GUARD_MS - 1);
   button("Allow once").click();

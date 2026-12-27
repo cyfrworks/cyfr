@@ -133,7 +133,7 @@ async function opened(profile, isOver, ends) {
     new Promise((resolve, reject) => {
       if (lost) throw lost;
       const id = next++;
-      asked.set(id, { resolve, reject, method });
+      asked.set(id, { resolve, reject, method, sessionId });
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
 
@@ -150,14 +150,18 @@ async function opened(profile, isOver, ends) {
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.id) {
-      const { resolve, reject, method } = asked.get(message.id);
-      asked.delete(message.id);
+      const { resolve, reject, method } = asked.get(message.id) ?? {};
+      if (!asked.delete(message.id)) return;
       return message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result);
     }
     const { method, params, sessionId } = message;
     const held = contexts.get(sessionId);
     if (method === "Target.attachedToTarget") void attached(params.sessionId);
-    else if (method === "Target.detachedFromTarget") contexts.delete(params.sessionId);
+    else if (method === "Target.detachedFromTarget") {
+      contexts.delete(params.sessionId);
+      // A page that is gone answers nothing it was asked.
+      for (const [id, { reject, sessionId }] of asked) if (sessionId === params.sessionId) asked.delete(id), reject(new Error("the page is gone"));
+    }
     else if (method === "Runtime.executionContextCreated" && params.context.auxData?.isDefault) held?.set(params.context.id, params.context);
     else if (method === "Runtime.executionContextDestroyed") held?.delete(params.executionContextId);
     else if (method === "Runtime.executionContextsCleared") held?.clear();

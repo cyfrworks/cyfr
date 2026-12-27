@@ -10,31 +10,137 @@
   --line: light-dark(#d9d7d0, #383b41);
   --accent: light-dark(#1f5fd1, #8db3ff);
   --on-accent: light-dark(#ffffff, #10131a);
+  --wrong: light-dark(#a3271b, #ff9b8f);
   font: 15px/1.45 system-ui, sans-serif;
 }
+* { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; box-sizing: border-box; background: var(--ground); color: var(--ink); }
-.thread { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; height: 100%; }
-h1 { margin: 0 0 8px; font-size: 1.2rem; }
-.said { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.said li { max-width: 80%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--raised); border: 1px solid var(--line); }
-.said li.mine { align-self: flex-end; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.turn, .trouble, .asking { min-height: 1.45em; margin: 6px 0; color: var(--quiet); }
-.trouble { color: light-dark(#a3271b, #ff9b8f); }
-.composer { display: flex; gap: 8px; align-items: flex-end; }
-textarea { flex: 1; resize: none; }
-textarea, button { font: inherit; color: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+[hidden] { display: none !important; }
+
+/* ── the parts of the screen ─────────────────────────────── */
+body {
+  display: grid; grid-template: auto minmax(0, 1fr) / 13.5rem minmax(0, 1fr); grid-template-areas: "rail notes" "threads stage";
+  background: var(--ground); color: var(--ink);
+}
+.rail { grid-area: 1 / 1 / 2 / 3; display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.notes { grid-area: 1 / 2; justify-self: end; align-self: center; padding: 0 12px; pointer-events: none; }
+.threads { grid-area: threads; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; overflow: auto; border-right: 1px solid var(--line); background: var(--ground); }
+.stage { grid-area: stage; position: relative; overflow: hidden; }
+.page { position: absolute; overflow: auto; padding: 16px; outline: none; }
+.pane { position: absolute; inset: 0; pointer-events: none; }
+.app { position: absolute; display: flex; flex-direction: column; pointer-events: auto; background: var(--raised); box-shadow: 0 0 0 1px var(--line); }
+.app header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; touch-action: none; }
+.app header strong { flex: 1 1 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .trouble { padding: 0 12px; }
+.slot { flex: 1; min-height: 0; }
+.corner { height: 10px; margin-left: auto; width: 100%; cursor: nwse-resize; touch-action: none; }
+.shelf { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.shelf button { border-style: dashed; }
+.drawer { display: none; }
+
+/* ── what everything is made of ──────────────────────────── */
+h1 { margin: 0; font-size: 1.2rem; }
+h2 { margin: 20px 0 6px; font-size: 1rem; }
+h3, h4, h5, h6 { margin: 14px 0 4px; font-size: 1rem; }
+.threads h2 { margin: 12px 8px 2px; font-size: 0.8rem; font-weight: 600; color: var(--quiet); }
+button, input, select, textarea { font: inherit; color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); max-width: 100%; }
 button { cursor: pointer; }
+button:disabled { opacity: 0.55; cursor: default; }
 button.send { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.sure { border-color: var(--wrong); color: var(--wrong); }
+button.link { display: inline; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--accent); text-align: start; text-decoration: underline; overflow-wrap: anywhere; }
+.rail button, .threads button { border-color: transparent; background: none; }
+.threads button { text-align: start; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.rail .shelf button { border-color: var(--line); }
+[aria-current="page"] { background: var(--raised) !important; border-color: var(--line) !important; font-weight: 600; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-nav { display: flex; flex-direction: column; gap: 8px; }
-.pane { flex: 1 1 360px; min-width: 0; height: 100%; display: flex; flex-direction: column; }
-.pane header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-.slot { flex: 1; min-height: 240px; border-radius: 8px; }
-[hidden] { display: none; }
-@media (max-width: 720px) {
-  body { flex-direction: column; flex-wrap: nowrap; height: auto; min-height: 100%; }
-  .thread { height: auto; min-height: 60vh; flex: none; }
-  nav { flex-direction: row; flex-wrap: wrap; }
-  .pane { flex: none; height: 80vh; }
+.quiet { color: var(--quiet); }
+.trouble { color: var(--wrong); }
+.asking, .notes .trouble { margin: 0; padding: 4px 10px; border-radius: 8px; background: var(--raised); }
+.icon { min-width: 34px; line-height: 1; }
+.icon::before { content: "?"; }
+.icon.copy::before { content: "⧉"; }
+.icon.attach::before { content: "+"; }
+.icon.left::before { content: "⇤"; }
+.icon.right::before { content: "⇥"; }
+.icon.window::before { content: "❐"; }
+.icon.full::before { content: "⤢"; }
+.icon.away::before { content: "–"; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+pre { margin: 8px 0; padding: 10px; overflow: auto; border-radius: 8px; background: var(--raised); border: 1px solid var(--line); }
+pre, code { font-family: ui-monospace, monospace; font-size: 0.92em; }
+blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--line); }
+.wide { overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td { padding: 4px 10px; border: 1px solid var(--line); text-align: start; }
+img { max-width: 100%; height: auto; border-radius: 8px; }
+dl { display: grid; grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr); gap: 4px 12px; margin: 8px 0; }
+dt { color: var(--quiet); }
+dd { margin: 0; overflow-wrap: anywhere; }
+
+/* ── a thread ────────────────────────────────────────────── */
+.thread { display: flex; flex-direction: column; height: 100%; min-height: 18rem; max-width: 60rem; margin: 0 auto; }
+.thread > header, .canvas > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.thread > header h1, .canvas > header h1 { flex: 1; overflow-wrap: anywhere; }
+.manage { flex-basis: 100%; }
+.manage[open] { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.said { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.said > li { position: relative; max-width: min(85%, 46rem); padding: 8px 40px 8px 12px; border-radius: 12px; overflow-wrap: anywhere; background: var(--raised); border: 1px solid var(--line); }
+.said > li.mine { align-self: flex-end; white-space: pre-wrap; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.said > li.home { align-self: center; color: var(--quiet); white-space: pre-wrap; }
+.said > li.card { border-left: 4px solid var(--accent); }
+.said > li > .icon.copy { position: absolute; top: 4px; right: 4px; padding: 4px; min-width: 28px; border-color: transparent; background: none; opacity: 0.6; }
+.said > li > .icon.copy:is(:hover, :focus-visible) { opacity: 1; }
+.said p { margin: 0 0 8px; }
+.said li > :nth-last-child(2):is(p) { margin-bottom: 0; }
+ul { list-style-type: disc; }
+.said ul, .said ol { margin: 4px 0; padding-left: 1.4rem; }
+.by { display: block; font-size: 0.85em; color: var(--quiet); }
+.code { position: relative; }
+.code .icon { position: absolute; top: 6px; right: 6px; padding: 4px; }
+figure { margin: 8px 0 0; }
+.file { display: block; }
+.turn { min-height: 1.45em; margin: 6px 0; }
+.trouble:empty { display: none; }
+.turn { color: var(--quiet); }
+.composer { display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { flex: 1; min-width: 0; resize: none; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.tools button { padding: 4px 10px; font-size: 0.9em; }
+.canvas { display: flex; flex-direction: column; height: 100%; }
+
+/* ── the other pages ─────────────────────────────────────── */
+.sheet { max-width: 60rem; }
+.settings { display: flex; gap: 24px; }
+.settings .sheet { flex: 1; min-width: 0; }
+.sections { display: flex; flex-direction: column; gap: 2px; flex: none; width: 10rem; }
+.sections button { text-align: start; border-color: transparent; background: none; }
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.what { flex: 1 1 14rem; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.what strong { font-weight: 600; }
+.form { margin: 12px 0; }
+.form summary, .manage summary { cursor: pointer; padding: 4px 0; }
+.form label { display: grid; gap: 2px; margin: 8px 0; max-width: 34rem; }
+.form label span { color: var(--quiet); }
+.form label input[type="checkbox"] { justify-self: start; }
+.threads .form { display: grid; gap: 6px; padding: 0 8px; }
+.source, .log { width: 100%; font-family: ui-monospace, monospace; }
+.log { max-height: 24rem; }
+.markdown { max-width: 46rem; }
+
+/* ── held in a hand ──────────────────────────────────────── */
+@media (max-width: 719px) {
+  body { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); grid-template-areas: "notes" "drawer" "stage" "rail"; }
+  .rail { grid-area: rail; gap: 2px; border-bottom: 0; border-top: 1px solid var(--line); padding: 6px; }
+  .rail > button { flex: 1 1 auto; padding: 8px 2px; font-size: 0.87em; }
+  /* One thing at a time fills a hand's screen: there is nowhere else to put it. */
+  .app .icon:is(.left, .right, .window, .full) { display: none; }
+  .shelf { flex-basis: 100%; }
+  .notes { grid-area: notes; justify-self: stretch; }
+  .drawer { grid-area: drawer; display: block; justify-self: start; margin: 8px 12px 0; }
+  .threads { grid-area: stage; z-index: 40; width: min(20rem, 88%); display: none; }
+  .threads.open { display: flex; }
+  .page { padding: 12px; }
+  .settings { flex-direction: column; gap: 12px; }
+  .sections { flex-direction: row; flex-wrap: wrap; width: auto; }
 }

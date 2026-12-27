@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The application's whole way of making markup: elements, attributes and
+// text. Nothing here reads HTML, and what could run or load something
+// is no attribute it sets: what comes from a person, an Aqua or a stranger
+// is shown as what it says.
+
+export type Child = Node | string | false | undefined;
+
+/** What an attribute may not be: a handler, or an address a page follows by itself. */
+const NEVER = /^(?:on|href$|src|action$|formaction$|style$|data$|xlink:)/i;
+
+export function el<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, attributes: Record<string, string | undefined> = {}, ...children: Child[]): HTMLElementTagNameMap[Tag] {
+  const made = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (NEVER.test(name)) throw new TypeError(`${name} is not set here`);
+    if (value !== undefined) made.setAttribute(name, value);
+  }
+  made.append(...children.filter((child) => child !== undefined && child !== false));
+  return made;
+}
+
+export function button(label: string, run: () => unknown, attributes: Record<string, string | undefined> = {}): HTMLButtonElement {
+  const made = el("button", { type: "button", ...attributes }, label);
+  made.addEventListener("click", () => void run());
+  return made;
+}
+
+/** A button that is a picture: what it does is its name, and no text of the page's. */
+export function icon(name: string, picture: string, run: () => unknown): HTMLButtonElement {
+  return button("", run, { class: `icon ${picture}`, "aria-label": name, title: name });
+}
+
+/** How long a second press is waited for. */
+const SURE_MS = 4000;
+/** A button for what cannot be taken back: it asks once more in its own place. A sandboxed page has no dialog to ask in. */
+export function sure(label: string, run: () => unknown): HTMLButtonElement {
+  let waits: ReturnType<typeof setTimeout> | undefined;
+  const settle = () => {
+    clearTimeout(waits);
+    waits = undefined;
+    made.textContent = label;
+    made.classList.remove("sure");
+  };
+  const made = button(label, () => {
+    if (waits !== undefined) return settle(), run();
+    made.textContent = `${label}: press again`;
+    made.classList.add("sure");
+    waits = setTimeout(settle, SURE_MS);
+    return undefined;
+  });
+  return made;
+}
+
+/** What is on a screen, and what ends with it. */
+export interface View {
+  element: HTMLElement;
+  end?(): void;
+}

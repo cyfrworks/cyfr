@@ -10,21 +10,20 @@
 //
 // The kernel document names its account directory as the one token
 // {{account_directory}}, which a home writes its own into, HTML-escaped.
-// The kernel and the SDK are held to their budgets here: a build over one
-// fails.
+// The kernel and the SDK are held to their budgets here, and each ring to
+// what it may import: a build over one, or past the other, fails.
 //
 //   node build.mjs
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 import { build as bundle, transform } from "esbuild";
 
-const root = new URL(".", import.meta.url);
-const at = (path) => fileURLToPath(new URL(path, root));
+const ROOT = fileURLToPath(new URL(".", import.meta.url));
 
 /**
  * The most the kernel may be: lines of the source that is written by hand,
@@ -69,9 +68,30 @@ const gathered = {
   },
 };
 
-async function script(entry, format, plugins = []) {
-  const { outputFiles } = await bundle({
-    entryPoints: [at(entry)],
+/**
+ * What reaches a network from a page, by each name the application's code
+ * could call it by. A frame's policy is what stops one. That none is written
+ * is held here, in the application and in every package it bundles.
+ */
+const NETWORK = ["fetch", "WebSocket", "EventSource", "XMLHttpRequest", "WebTransport", "RTCPeerConnection", "navigator.sendBeacon"];
+const OWNERS = ["", "window.", "self.", "globalThis.", "top.", "parent.", "frames."];
+const mark = (name) => `__reaches_${name.replace(".", "_")}__`;
+const marked = Object.fromEntries(NETWORK.flatMap((name) => OWNERS.map((owner) => [`${owner}${name}`, mark(name)])));
+
+/** An import as it is written: at the start of a line, for its types alone or not, or in the midst of one. */
+const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["']([^"'\n]+)["']/gm;
+
+/**
+ * One ring's script, from its `src/main.ts`. A ring is made of its own
+ * files, and the application of npm packages beside: whatever else was
+ * bundled, by whichever way it was named, fails the build. What is imported
+ * for its types alone is in no bundle, and is read from the source.
+ */
+async function script(root, ring, format, plugins = []) {
+  const isApp = ring === "app";
+  const { outputFiles, metafile } = await bundle({
+    absWorkingDir: root,
+    entryPoints: [`${ring}/src/main.ts`],
     bundle: true,
     format,
     minify: true,
@@ -79,34 +99,47 @@ async function script(entry, format, plugins = []) {
     legalComments: "none",
     banner: { js: "// SPDX-License-Identifier: Apache-2.0\n// Copyright 2026 CYFR Works Inc." },
     plugins,
+    define: isApp ? marked : {},
+    metafile: true,
     write: false,
+    logLevel: "silent",
   });
+  const mayHold = (file) => file.startsWith(`${ring}/src/`) || (isApp && file.startsWith("node_modules/"));
+  const wrong = Object.keys(metafile.inputs)
+    .map((file) => (file.startsWith("gathered:") ? relative(root, file.slice("gathered:".length)) : file))
+    .filter((file) => !mayHold(file))
+    .map((file) => `${ring}/ bundles ${file}`);
+  for (const { path, text } of await sources(root, `${ring}/src/`)) {
+    for (const [, named] of text.matchAll(IMPORTED)) {
+      const file = named.startsWith(".") ? relative(root, resolve(dirname(path), named)) : undefined;
+      if (file === undefined ? !isApp && !named.startsWith("gathered:") : !file.startsWith(`${ring}/src/`)) wrong.push(`${relative(root, path)} imports ${named}`);
+    }
+  }
+  const code = outputFiles[0].text;
+  if (isApp) wrong.push(...NETWORK.filter((name) => code.includes(mark(name))).map((name) => `app/ reaches a network by ${name}`));
+  if (wrong.length > 0) throw new Error(`out of its ring:\n${[...new Set(wrong)].join("\n")}`);
   return outputFiles[0].contents;
 }
 
-/** The lines of the TypeScript under `directory`, but for what is under `apart`. */
-async function lines(directory, apart) {
-  let total = 0;
-  for (const entry of await readdir(at(directory), { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
-    if (`${entry.parentPath}/`.startsWith(at(apart))) continue;
-    const text = await readFile(`${entry.parentPath}/${entry.name}`, "utf8");
-    total += text.split("\n").length - 1;
-  }
-  return total;
+/** Every TypeScript file under `directory`. */
+async function sources(root, directory) {
+  const found = (await readdir(join(root, directory), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith(".ts"));
+  return Promise.all(found.map(async ({ parentPath, name }) => ({ path: join(parentPath, name), text: await readFile(join(parentPath, name), "utf8") })));
 }
 
-/** Builds everything into `out`, and resolves to the manifest it wrote. */
-export async function build(out = at("dist/")) {
-  const [kernel, sdk, app, appStyle, appPage, kernelPage, kernelLines] = await Promise.all([
-    script("kernel/src/main.ts", "iife", [styleText, gathered]),
-    script("sdk/src/main.ts", "iife"),
-    script("app/src/main.ts", "esm"),
+/** Builds everything under `root` into `out`, and resolves to the manifest it wrote. */
+export async function build(out = join(ROOT, "dist/"), root = ROOT) {
+  const at = (path) => join(root, path);
+  const [kernel, sdk, app, appStyle, appPage, kernelPage, kernelSource] = await Promise.all([
+    script(root, "kernel", "iife", [styleText, gathered]),
+    script(root, "sdk", "iife"),
+    script(root, "app", "esm"),
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
     readFile(at("app/static/index.html")),
     readFile(at("kernel/static/index.html"), "utf8"),
-    lines("kernel/src/", GENERATED),
+    sources(root, "kernel/src/"),
   ]);
+  const kernelLines = kernelSource.filter(({ path }) => !path.startsWith(at(GENERATED))).reduce((total, { text }) => total + text.split("\n").length - 1, 0);
   const appFiles = { "app.css": Buffer.from(appStyle.code), "app.js": app, "index.html": appPage };
   const appHash = hashOf(...Object.entries(appFiles).flat());
 
