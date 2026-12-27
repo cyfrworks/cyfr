@@ -45,7 +45,7 @@ const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 /// the hosting daemon, what the release proofs stand on, a home's two programs
 /// as they are deployed and the slice through them all: whether it reads the
 /// wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 15] = [
+const SUITES: [(&str, bool, &[&str]); 16] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -183,6 +183,31 @@ const SUITES: [(&str, bool, &[&str]); 15] = [
         "slice",
         false,
         &["crates/cyfrd/", "scripts/v2/slice-proof/"],
+    ),
+    // The proofs of what a person consents to, what decides it, and what they
+    // stand on: the runs of two of them are of a shipped reagent, in Locus's
+    // own programs. tests/handle-proof is none of these: only the host's
+    // nightly can run it.
+    (
+        "consent",
+        false,
+        &[
+            "crates/cyfr-fixture/",
+            "crates/sanctum/",
+            "scripts/locus-bins.sh",
+            "seed/entries/",
+            "tests/approval-proof/",
+            "tests/browser/",
+            "tests/file-offer-proof/",
+            "tests/identity-proof/",
+            "tests/join-proof/",
+            "tests/lib/",
+            "tests/pairing-proof/",
+            "tests/registry-stand-in/",
+            "tests/release-boot/",
+            "tests/share-proof/",
+            "web/account/",
+        ],
     ),
 ];
 
@@ -410,31 +435,31 @@ mod tests {
                 "card chat shared-thread teller",
             ),
             ("tests/chat-proof/bridges.mjs", "card chat"),
-            ("tests/browser/account.mjs", "card harness"),
-            ("tests/browser/lib.mjs", "card harness"),
+            ("tests/browser/account.mjs", "card consent harness"),
+            ("tests/browser/lib.mjs", "card consent harness"),
             ("contracts/authority.json", "card chat"),
             ("tests/teller-proof/registry.mjs", "card teller"),
             (
                 "crates/sanctum/src/live.rs",
-                "card chat shared-thread teller",
+                "card chat consent shared-thread teller",
             ),
             (
                 "crates/sanctum/src/custody.rs",
-                "card chat shared-thread teller",
+                "card chat consent shared-thread teller",
             ),
-            ("crates/sanctum/src/standings.rs", "card chat"),
-            ("crates/sanctum/src/flow.rs", "shared-thread"),
+            ("crates/sanctum/src/standings.rs", "card chat consent"),
+            ("crates/sanctum/src/flow.rs", "consent shared-thread"),
             ("crates/aqua/src/cards.rs", "shared-thread"),
             ("contracts/catalog/card.yaml", "card shared-thread"),
             (
                 "tests/release-boot/release.sh",
-                "card chat harness shared-thread teller",
+                "card chat consent harness shared-thread teller",
             ),
             (
                 "tests/release-boot/release-v2.sh",
-                "card chat harness shared-thread teller",
+                "card chat consent harness shared-thread teller",
             ),
-            ("tests/release-boot/release-v2-test.sh", "harness"),
+            ("tests/release-boot/release-v2-test.sh", "consent harness"),
             ("crates/bridges/slack/src/lib.rs", "chat"),
             (
                 "scripts/v2/slice-proof/model.mjs",
@@ -480,19 +505,42 @@ mod tests {
             ("scripts/v2/measure/measure.py", ""),
             ("scripts/v2/slice-proof/proof.mjs", "slice"),
             ("scripts/v2/harness.sh", "harness"),
-            ("tests/browser/harness-v2.sh", "harness"),
+            ("tests/browser/harness-v2.sh", "consent harness"),
             (
                 "tests/lib/home.mjs",
-                "card chat harness shared-thread teller",
+                "card chat consent harness shared-thread teller",
             ),
             (
                 "tests/registry-stand-in/standin.py",
-                "card chat harness shared-thread teller",
+                "card chat consent harness shared-thread teller",
             ),
-            ("tests/release-boot/fixture-test.mjs", "harness"),
-            ("tests/release-boot/test_seams.py", "harness stack"),
+            ("tests/release-boot/fixture-test.mjs", "consent harness"),
+            ("tests/release-boot/test_seams.py", "consent harness stack"),
+            (
+                "crates/cyfr-fixture/src/seed.rs",
+                "card chat consent shared-thread teller",
+            ),
+            ("tests/identity-proof/run-v2-lib.sh", "consent"),
+            ("tests/approval-proof/proof-v2.mjs", "consent"),
+            ("tests/handle-proof/run-v2.sh", ""),
+            ("tests/canvas-proof/proof.mjs", ""),
+            ("web/account/dist/new.html", "consent"),
             ("seed/aqua-v2/aqua.md", "stack"),
-            ("seed/entries/local/t/canvas/0.15.6/index.html", "stack"),
+            (
+                "seed/entries/local/t/canvas/0.15.6/index.html",
+                "consent stack",
+            ),
+            (
+                "seed/entries/local/r/openai/2.0.3/reagent.wasm",
+                "consent stack",
+            ),
+            ("crates/sanctum/src/people.rs", "consent"),
+            ("crates/sanctum/src/shares.rs", "consent"),
+            ("crates/sanctum/migrations/0001_authority.sql", "consent"),
+            (
+                "scripts/locus-bins.sh",
+                "card chat consent shared-thread teller",
+            ),
             ("seed/aqua/aqua.md", ""),
             ("tests/release-boot-test.sh", ""),
             ("crates/teller/src/process.rs", "stack teller"),

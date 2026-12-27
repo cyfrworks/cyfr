@@ -47,3 +47,19 @@ binding, a replay, another audience, no user verification, another
 person's confirmation, an expired request) are the Elixir suites' to
 prove, not this proof's. An externally operated account service is not
 provided: the one here is the disposable stand-in the run starts.
+
+## On V2
+
+With `RELEASE_BOOT_STACK=v2`, `run.sh` is `run-v2.sh`, and H is a home of
+`cyfrd`. The account's pages are driven as above, and the home is asked at its
+doors, `/auth/*` and `/api/v2/call/*`, as its own page asks: nothing of the
+screen is pressed, and none of the home's rows is read. There is no API key to
+ask for. The change that is confirmed is a token for a chat app,
+`channel.create`, which its person signs for each time.
+
+| Step | What holds |
+|---|---|
+| `operator` | the operator makes an account, sets H up by its setup link and administers it |
+| `invited` | a newcomer with no account opens the home's own request at `/account/new`, makes their account there and is let in under the invitation; the home names two people, one of them its administrator |
+| `spent` | the invitation is listed no more; another account that brings it is refused, `not_admitted`, and is let in by one of its own |
+| `confirm` | a browser that holds no passkey of theirs signs for nothing, and nothing is made; the newcomer's does, in the tab that asked, and the token is made once |
