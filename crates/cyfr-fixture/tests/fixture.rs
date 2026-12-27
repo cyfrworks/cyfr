@@ -228,32 +228,20 @@ fn a_seeded_home_has_its_people_and_nobody_is_signed_in_to_it() {
     }
     // One the door lets in is not there before they come.
     let dave = account("dave");
-    assert_eq!(
-        place.count(&format!(
-            "sanctum_door WHERE kind = 'allow' AND door_id = '{dave}'"
-        )),
-        1
-    );
-    assert_eq!(
-        place.count(&format!("sanctum_people WHERE account = '{dave}'")),
-        0
-    );
+    let allowed = place.rows("SELECT door_id FROM sanctum_door WHERE kind = 'allow'");
+    assert_eq!(allowed.iter().filter(|row| row[0] == dave).count(), 1);
+    assert!(people.iter().all(|row| row[0] != dave));
 
-    let sits = |thread: &Value| {
-        let thread = thread.as_str().unwrap();
-        place.rows(&format!("SELECT person_id FROM sanctum_seats WHERE shared_thread_id = '{thread}' ORDER BY person_id"))
+    let seats =
+        place.rows("SELECT shared_thread_id, person_id FROM sanctum_seats ORDER BY person_id");
+    let sits = |thread: &Value| -> Vec<&str> {
+        let there = seats.iter().filter(|row| *thread == row[0]);
+        there.map(|row| &*row[1]).collect()
     };
     let who = |names: [&str; 2]| {
-        let mut who = names.map(|name| {
-            vec![
-                seeded["people"][name]["person"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            ]
-        });
-        who.sort();
-        who.to_vec()
+        let mut who = names.map(|name| seeded["people"][name]["person"].as_str().unwrap());
+        who.sort_unstable();
+        who
     };
     assert_eq!(sits(&seeded["shared_threads"][0]), who(["alice", "bob"]));
     assert_eq!(sits(&seeded["pairs"][0]), who(["bob", "carol"]));
