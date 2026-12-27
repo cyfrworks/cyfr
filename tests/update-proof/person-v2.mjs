@@ -16,9 +16,10 @@
 //       Sets the home at PORT up by the token of its setup link.
 //   makes PERSON PORT MARK
 //       What is to outlast the update, each holding MARK: a note, a file of
-//       bytes that are drawn here, a message in a thread of their own, a
-//       credential, a reagent's run, which writes a file of its own once they
-//       allowed it to for good, and a reagent of theirs, built.
+//       bytes that are drawn here, a message in a thread of their own, which
+//       their Aqua remembers, a credential, a reagent's run, which writes a file
+//       of its own once they allowed it to for good, and a reagent of theirs,
+//       built.
 //   reads PERSON PORT
 //       All of it as the home answers it now, one line of JSON: who they are,
 //       and each thing whole, a file by its size and its digest.
@@ -150,6 +151,15 @@ async function said(session, thread) {
   }
 }
 
+/**
+ * What their Aqua remembers of `message`, found by its words. The home learns
+ * of a message by itself, behind whoever sent it, and asks no model for it.
+ */
+async function remembered(session, message) {
+  const { recalled } = await session.call("memory.recall", { about: message.body, limit: 50 });
+  return recalled.memories.find(({ memory }) => memory === message.id);
+}
+
 const commands = {
   async account(person, directory, standIn) {
     const [made] = accountsOf(kept(person, "accounts.json"), directory, [NAME]);
@@ -183,11 +193,14 @@ const commands = {
     const run = await writes(session, SAID, mark, "allow_always");
     await commands.builds(person, port, "1.0.0");
     keeps(person, "made.json", JSON.stringify({ thread: created.thread, credential: credential.entry, run }));
+    const sent = (await said(session, created.thread)).messages[0];
+    await until("their Aqua remembers what they said", () => remembered(session, sent));
     // What the home answers of them is what was given to it, before anything is asked to outlast an update.
     const all = await commands.reads(person, port);
     assert.deepEqual(all.notes.map(({ body }) => body), [mark]);
     assert.deepEqual(all.file, { size: BYTES, sha256: createHash("sha256").update(bytes).digest("hex") });
     assert.deepEqual([all.thread.title, all.thread.messages[0].author, all.thread.messages[0].body], [mark, { person: all.person }, mark]);
+    assert.deepEqual([all.memory.kind, all.memory.text], ["person", mark]);
     assert.deepEqual([all.credential.name, all.credential.state], [mark, "live"]);
     assert.equal(all.said, mark);
     assert.deepEqual(all.built.versions.map(({ version }) => version), ["1.0.0"]);
@@ -201,6 +214,7 @@ const commands = {
     const file = await read(session, KEPT);
     const { threads } = await session.call("thread.list", {});
     const thread = threads.threads.find(({ id }) => id === made.thread);
+    const spoken = await said(session, made.thread);
     const { entry } = await session.call("vault.list", { entry: made.credential });
     const { run } = await session.call("run.get", { run: made.run });
     const { entry: built } = await session.call("entry.inspect", { entry: BUILT });
@@ -210,7 +224,8 @@ const commands = {
       administrator: athanor.administrator,
       notes: notes.notes,
       file: { size: file.length, sha256: createHash("sha256").update(file).digest("hex") },
-      thread: { ...thread, ...(await said(session, made.thread)) },
+      thread: { ...thread, ...spoken },
+      memory: await remembered(session, spoken.messages[0]),
       credential: entry.entry,
       run,
       said: (await read(session, SAID)).toString(),
