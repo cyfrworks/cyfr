@@ -1,0 +1,36 @@
+{
+  "about": "The app-level token is not valid, so no WebSocket address is given: the status is 200 and only ok says it failed. It must not be retried until the token is changed.",
+  "from_docs": [
+    "https://docs.slack.dev/reference/methods/apps.connections.open",
+    "https://docs.slack.dev/reference/methods/auth.test",
+    "https://docs.slack.dev/tools/bolt-js/configurations"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/apps.connections.open",
+        "headers": {
+          "content-type": "application/x-www-form-urlencoded",
+          "authorization": "Bearer {}"
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "ok": false,
+          "error": "invalid_auth"
+        }
+      }
+    }
+  ]
+}

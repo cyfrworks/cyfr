@@ -1,0 +1,56 @@
+{
+  "about": "WhatsApp has trouble of its own: code 131016; try again later.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The HTTP status: the page says to go by code and not by status, and gives none for this code.",
+    "The wording of message: the page says it is the code and its title, and no longer lists titles, so the documented details stand in for it here.",
+    "That v27.0 is a released Graph API version: every WhatsApp example uses it, while the Graph API change log opened lists v26.0 as the newest."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v27.0/100000000000002/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "recipient_type": "individual",
+          "to": "+12025550143",
+          "type": "text",
+          "text": {
+            "preview_url": false,
+            "body": "Two things: a call at 10:00 and lunch at 12:30."
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "message": "(#131016) A service is temporarily unavailable.",
+            "type": "OAuthException",
+            "code": 131016,
+            "error_data": {
+              "messaging_product": "whatsapp",
+              "details": "A service is temporarily unavailable."
+            },
+            "fbtrace_id": "MadeUpTraceId0001"
+          }
+        }
+      }
+    }
+  ]
+}

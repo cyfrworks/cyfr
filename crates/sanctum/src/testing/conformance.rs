@@ -192,6 +192,8 @@ pub async fn stands(sanctum: &Sanctum, person: PersonId, bot: EntryId, made: Mad
                     Carried::Bridge(Bridged {
                         platform: Platform::Telegram,
                         bot,
+                        opener: None,
+                        verify: None,
                         chat: said("chat"),
                         user: said("user"),
                         paired_by: said("message"),

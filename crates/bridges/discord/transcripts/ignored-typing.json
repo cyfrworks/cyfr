@@ -1,0 +1,24 @@
+{
+  "about": "A person starts typing in the direct message: TYPING_START, which must not end or disturb the connection. It is sent only to a connection that asks for it. The bridge hands nothing on and sends nothing.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway-events#typing-start",
+    "https://docs.discord.com/developers/events/gateway#list-of-intents"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "user_id": "1300000000000000003",
+          "timestamp": 1798365900,
+          "channel_id": "1300000000000000004"
+        },
+        "s": 20,
+        "t": "TYPING_START"
+      }
+    }
+  ]
+}

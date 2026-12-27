@@ -1,0 +1,49 @@
+{
+  "about": "The bot's own reply comes back over the Gateway (author.bot is true and author.id is the bot's). The bridge hands nothing on and sends nothing.",
+  "from_docs": [
+    "https://docs.discord.com/developers/resources/message#create-message",
+    "https://docs.discord.com/developers/events/gateway-events#message-create"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:01.300000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000104",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": null,
+          "content": "Two things: a call at 10:00 and lunch at 12:30.",
+          "components": [],
+          "channel_id": "1300000000000000004",
+          "author": {
+            "id": "1300000000000000002",
+            "username": "Test Assistant",
+            "discriminator": "1234",
+            "global_name": null,
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0,
+            "bot": true
+          },
+          "attachments": [],
+          "channel_type": 1
+        },
+        "s": 5,
+        "t": "MESSAGE_CREATE"
+      }
+    }
+  ]
+}

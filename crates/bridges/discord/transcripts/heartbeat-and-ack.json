@@ -1,0 +1,82 @@
+{
+  "about": "Every heartbeat_interval the bridge sends a heartbeat with the last sequence number it received, and Discord acknowledges each.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway#sending-heartbeats",
+    "https://docs.discord.com/developers/events/gateway-events#heartbeat"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That s and t are sent as null when op is not 0 is documented in the table of fields, while the page's own examples leave them out."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:00.120000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000120",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": null,
+          "content": "Good morning",
+          "components": [],
+          "channel_id": "1300000000000000004",
+          "author": {
+            "id": "1300000000000000003",
+            "username": "made.up.robin",
+            "discriminator": "0",
+            "global_name": "Robin Vale",
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0
+          },
+          "attachments": [],
+          "channel_type": 1
+        },
+        "s": 21,
+        "t": "MESSAGE_CREATE"
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "op": 1,
+        "d": 21
+      }
+    },
+    {
+      "by": "platform",
+      "frame": {
+        "op": 11,
+        "d": null,
+        "s": null,
+        "t": null
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "op": 1,
+        "d": 21
+      }
+    },
+    {
+      "by": "platform",
+      "frame": {
+        "op": 11,
+        "d": null,
+        "s": null,
+        "t": null
+      }
+    }
+  ]
+}

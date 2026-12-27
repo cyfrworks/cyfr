@@ -16,6 +16,7 @@ use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, Stage, Standin
 use crate::Core;
 use crate::authority::{self, CallerKind, Machine, StandingKind};
 use crate::cards::Confirmed;
+use crate::channels;
 use crate::entropy;
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::gate::{Found, NOBODY};
@@ -70,7 +71,7 @@ const TAKES_NOTHING_SIGNED: Refusal = Refusal::new(
     Reason::new("standing_takes_nothing_signed"),
     "Nothing signed is sent to this.",
 );
-const NO_SIGNING_SECRET: Refusal = Refusal::new(
+pub(crate) const NO_SIGNING_SECRET: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("signing_credential_not_found"),
     "There is no such signing secret in your vault.",
@@ -511,9 +512,7 @@ impl Acting for Live {
         if row.state == StandingState::Revoked {
             return Err(NOT_SO);
         }
-        let signs = rows.entry(entry)?.filter(|entry| {
-            entry.athanor == owner && entry.live() && entry.kind == CredentialKind::Signing
-        });
+        let signs = channels::credential(&rows, owner, entry, CredentialKind::Signing)?;
         row.signing = Some(signs.ok_or(NO_SIGNING_SECRET)?.id);
         row.rev += 1;
         Ok(rows.set_standing(&row)?)

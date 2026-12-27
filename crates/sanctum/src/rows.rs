@@ -308,6 +308,11 @@ pub(crate) struct Bridged {
     pub(crate) platform: Platform,
     /// The vault entry that holds the bot's token.
     pub(crate) bot: EntryId,
+    /// The one that holds the token Slack is connected to with.
+    pub(crate) opener: Option<EntryId>,
+    /// Of what WhatsApp shows when it asks whether an address is this
+    /// chat's. The token itself is nowhere.
+    pub(crate) verify: Option<Digest>,
     /// The platform's own ids, once paired.
     pub(crate) chat: Option<String>,
     pub(crate) user: Option<String>,

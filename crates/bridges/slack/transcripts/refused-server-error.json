@@ -1,0 +1,45 @@
+{
+  "about": "Slack has trouble of its own: still status 200, with ok false. Some of the operation may have succeeded, so the message may have been sent.",
+  "from_docs": [
+    "https://docs.slack.dev/reference/methods/chat.postMessage",
+    "https://docs.slack.dev/tools/bolt-js/configurations"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "Slack's SDK pages say the Web API answers only 200 and 429; what a failing gateway in front of it answers is not documented."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "channel": "D0MADEUP03",
+          "text": "Two things: a call at 10:00 and lunch at 12:30.",
+          "mrkdwn": false,
+          "parse": "none",
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "ok": false,
+          "error": "internal_error"
+        }
+      }
+    }
+  ]
+}

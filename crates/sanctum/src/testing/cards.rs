@@ -508,10 +508,15 @@ pub async fn disclosed(sanctum: &Sanctum, to: Reader) -> Vec<Shown> {
         .collect()
 }
 
-/// The credential `allowed` has attached, if any, and what it lets `to` be
-/// shown.
+/// The credential `allowed` has attached, if any.
+pub fn attached(allowed: &Allowed) -> Option<EntryId> {
+    let held = allowed.credential.as_ref();
+    held.map(|held| held.binding.entry)
+}
+
+/// The same, and what it lets `to` be shown.
 pub fn lets(allowed: Allowed, to: Reader) -> (Option<EntryId>, Option<Shown>) {
-    let attached = allowed.credential.map(|held| held.binding.entry);
+    let attached = attached(&allowed);
     let shown = allowed.disclosure.and_then(|it| it.take(&to));
     let shown = shown.map(|(held, field)| (held.binding.entry, held.binding.revision, field));
     (attached, shown)

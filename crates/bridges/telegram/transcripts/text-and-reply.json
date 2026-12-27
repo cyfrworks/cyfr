@@ -1,0 +1,152 @@
+{
+  "about": "An ordinary private text message, with fields a bridge does not need, and a plain reply sent with no parse_mode.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#message",
+    "https://core.telegram.org/bots/api#sendmessage"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000003
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000003,
+              "message": {
+                "message_id": 45,
+                "from": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "chat": {
+                  "id": 7000000001,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "type": "private"
+                },
+                "date": 1798365600,
+                "text": "What is on my calendar tomorrow? See #work",
+                "entities": [
+                  {
+                    "offset": 37,
+                    "length": 5,
+                    "type": "hashtag"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/sendMessage",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "chat_id": 7000000001,
+          "text": "Two things: a call at 10:00 and lunch at 12:30.",
+          "link_preview_options": {
+            "is_disabled": true
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": {
+            "message_id": 46,
+            "from": {
+              "id": 7100000002,
+              "is_bot": true,
+              "first_name": "Test Assistant",
+              "username": "made_up_assistant_bot"
+            },
+            "chat": {
+              "id": 7000000001,
+              "first_name": "Robin",
+              "last_name": "Vale",
+              "username": "made_up_robin",
+              "type": "private"
+            },
+            "date": 1798365602,
+            "text": "Two things: a call at 10:00 and lunch at 12:30."
+          }
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000004
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": []
+        }
+      }
+    }
+  ]
+}

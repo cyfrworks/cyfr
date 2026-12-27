@@ -1,0 +1,49 @@
+{
+  "about": "The same push is posted twice, because the first was not answered with 200: the message has the same id both times. Meta retries at once and then less often for up to 7 days, and says the receiver must drop duplicates.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That a retry is the same byte for byte, and so has the same signature.",
+    "The Graph API's general webhook page says 36 hours where the WhatsApp page says 7 days."
+  ],
+  "signed_with": "not-a-real-app-secret",
+  "exchange": [
+    {
+      "by": "platform",
+      "push": {
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "545",
+          "x-hub-signature-256": "sha256=08450cc27d0da831e43120ed7720e626125066c96293dd150bc9800cc8b2151b"
+        },
+        "body_text": "{\"object\":\"whatsapp_business_account\",\"entry\":[{\"id\":\"100000000000001\",\"changes\":[{\"value\":{\"messaging_product\":\"whatsapp\",\"metadata\":{\"display_phone_number\":\"12025550100\",\"phone_number_id\":\"100000000000002\"},\"contacts\":[{\"profile\":{\"name\":\"Robin Vale\"},\"wa_id\":\"12025550143\",\"user_id\":\"US.10000000000000000001\"}],\"messages\":[{\"from\":\"12025550143\",\"from_user_id\":\"US.10000000000000000001\",\"id\":\"wamid.MADEUP00000000000000000000005\",\"timestamp\":\"1798365710\",\"type\":\"text\",\"text\":{\"body\":\"Remind me to water the plants\"}}]},\"field\":\"messages\"}]}]}"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "status": 500
+      }
+    },
+    {
+      "by": "platform",
+      "push": {
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "545",
+          "x-hub-signature-256": "sha256=08450cc27d0da831e43120ed7720e626125066c96293dd150bc9800cc8b2151b"
+        },
+        "body_text": "{\"object\":\"whatsapp_business_account\",\"entry\":[{\"id\":\"100000000000001\",\"changes\":[{\"value\":{\"messaging_product\":\"whatsapp\",\"metadata\":{\"display_phone_number\":\"12025550100\",\"phone_number_id\":\"100000000000002\"},\"contacts\":[{\"profile\":{\"name\":\"Robin Vale\"},\"wa_id\":\"12025550143\",\"user_id\":\"US.10000000000000000001\"}],\"messages\":[{\"from\":\"12025550143\",\"from_user_id\":\"US.10000000000000000001\",\"id\":\"wamid.MADEUP00000000000000000000005\",\"timestamp\":\"1798365710\",\"type\":\"text\",\"text\":{\"body\":\"Remind me to water the plants\"}}]},\"field\":\"messages\"}]}]}"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "status": 200
+      }
+    }
+  ]
+}

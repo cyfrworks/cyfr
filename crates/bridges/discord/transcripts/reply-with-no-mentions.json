@@ -1,0 +1,77 @@
+{
+  "about": "A reply that contains formatting characters and mentions: allowed_mentions with an empty parse stops every mention from notifying anybody.",
+  "from_docs": [
+    "https://docs.discord.com/developers/resources/message#allowed-mentions-object",
+    "https://docs.discord.com/developers/reference#message-formatting"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "How to have * _ ~ ` | > and # shown as typed. The developer pages say content is a subset of markdown and describe no way to turn it off or escape it; the help centre page on markdown answered 403 and could not be read. The text here is sent as it is, so a_b_c or a pair of * may be shown formatted.",
+    "Whether mentions of the person the bot is writing to are listed in the mentions of the answer when parse is empty.",
+    "That a backslash before a character of markup shows that character: the developer pages give no way to escape markup, and the help centre's page on it could not be opened."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "2 \\* 3 \\< 7 & a\\_b\\_c > 1, so tell @everyone and \\<@1300000000000000003>",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-ratelimit-limit": "5",
+          "x-ratelimit-remaining": "4",
+          "x-ratelimit-reset": "1798365605.123",
+          "x-ratelimit-reset-after": "4.5",
+          "x-ratelimit-bucket": "abcd1234"
+        },
+        "body": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:01.300000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000105",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": null,
+          "content": "2 * 3 < 7 & a_b_c > 1, so tell @everyone and <@1300000000000000003>",
+          "components": [],
+          "channel_id": "1300000000000000004",
+          "author": {
+            "id": "1300000000000000002",
+            "username": "Test Assistant",
+            "discriminator": "1234",
+            "global_name": null,
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0,
+            "bot": true
+          },
+          "attachments": []
+        }
+      }
+    }
+  ]
+}
