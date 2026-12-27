@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -20,10 +19,6 @@ import (
 // changes: closed serves nothing, whatever the state volume last held;
 // open forwards the machine's HTTPS name to cyfr's proxy listener.
 const serveClosed = `{}`
-
-func serveOpen(proxyPort int) string {
-	return `{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://cyfr:` + strconv.Itoa(proxyPort) + `"}}}}}`
-}
 
 // The Serve directory and file are readable by the tailscale container,
 // which mounts the directory read-only; they hold no secret.
@@ -46,8 +41,8 @@ func (e *Engine) closeServe() error {
 	return e.writeDurable(e.servePath(), []byte(serveClosed), serveFileMode)
 }
 
-func (e *Engine) openServe(proxyPort int) error {
-	return e.writeDurable(e.servePath(), []byte(serveOpen(proxyPort)), serveFileMode)
+func (e *Engine) openServe(c config) error {
+	return e.writeDurable(e.servePath(), []byte(servedBy(c)), serveFileMode)
 }
 
 // serveIsOpen reports whether Serve's configuration forwards anything.

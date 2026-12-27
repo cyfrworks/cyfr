@@ -425,7 +425,7 @@ func servingIn(ctx context.Context, dir string, port int) (access.Published, err
 	if !here {
 		return none, unsaid(errors.New("this Docker runs containers on another computer"))
 	}
-	c, ok, err := access.PublishedBy(ctx, docker, dir, "cyfr", port)
+	c, ok, err := access.PublishedBy(ctx, docker, dir, access.CyfrService, port)
 	switch {
 	case err != nil && refusedHere(ctx, err):
 		// This computer's own Docker refused this process, which lacks the

@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"iter"
 	"maps"
 	"os"
@@ -122,38 +121,12 @@ var (
 )
 
 const (
-	// rosterExpr reads who holds each file's lease through the running
-	// cyfr (Cyfr.Release.holders/0), beside the activations of the CYFRs it
-	// has open, so a holder that is none of them is a server outside this
-	// stack, a successor that took an opening's own row over included.
-	rosterExpr = `IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{owners: Enum.map(Cyfr.Instances.open_instances(), & &1.activation), release: Prima.Version.current(), slots: Cyfr.Release.holders()}))`
-	// liveSlotsExpr reads the same offline, in a container of the old image
-	// with nothing of the stack running; Cyfr.Release.holders/0 raises on
-	// any error, so an answer is a read.
-	liveSlotsExpr = `IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.holders()}))`
-	// schemaExpr reads the schema fingerprint of the cyfr code that runs
-	// this CYFR's database, through the running node or offline in a
-	// container of its image, and that code's release; a cyfr boots only on
-	// a database its own fingerprint built, so the code's answer is the
-	// database's.
-	schemaExpr = `IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current()); IO.puts("CYFR_RELEASE=" <> Prima.Version.current())`
-
 	pullTimeout       = 30 * time.Minute
 	composeRunTimeout = 2 * time.Minute
 	stopTimeout       = 10 * time.Minute
 	// startHealth bounds the wait for cyfr's health in an update's and a
 	// restore's start: a release's migrations run in that start.
 	startHealth = 900 * time.Second
-
-	// callsDetailDeleted is the release whose first opening of a database
-	// deletes every call stored before it and rebuilds the file
-	// (Arca.CallLog.retire/1), so an update of a CYFR on an older one says
-	// so before it asks.
-	callsDetailDeleted = "0.6.0-alpha.23"
-
-	// appWorkdir is the cyfr image's WORKDIR, against which the server
-	// expands a relative path setting.
-	appWorkdir = "/app"
 )
 
 // fetchVerifiedScaffold is the release's scaffold verified against its
@@ -165,12 +138,6 @@ func fetchVerifiedScaffold(version string) (scaffoldRelease, error) {
 	}
 	return r, nil
 }
-
-// stopOrder is the order the stop step stops services in: the proxies
-// first, then cyfr, then locus before the guard whose network namespace it
-// shares. A running service it does not name is stopped with the rest
-// after them, so a stack of other names stops whole.
-var stopOrder = []string{"caddy", "tailscale", "cyfr", "locus", "locus-guard"}
 
 // managedRepositories are the repositories the release's manifest carries a
 // digest for, normalized as Docker normalizes a reference.
@@ -209,8 +176,10 @@ var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // names are the release's own file's to choose.
 func stackLacks(services *yaml.Node) []string {
 	var lacks []string
-	if mapValue(services, "cyfr") == nil {
-		lacks = append(lacks, "a service named cyfr")
+	for _, name := range stackServices {
+		if mapValue(services, name) == nil {
+			lacks = append(lacks, "a service named "+name)
+		}
 	}
 	for i := 1; i < len(services.Content); i += 2 {
 		node := serviceImage(services.Content[i], 0)
@@ -822,7 +791,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 			return "", "", "", engineFailure(err)
 		}
 	}
-	if err := u.readSchema(u.compose.serviceImage("cyfr")); err != nil {
+	if err := u.readSchema(u.compose.serviceImage(access.CyfrService)); err != nil {
 		return "", "", "", err
 	}
 	if err := u.refuseNewer(u.leaving, "runs"); err != nil {
@@ -954,10 +923,6 @@ func (u *updater) mustKnow(edited bool) []string {
 	}
 	return says
 }
-
-// deletesCallDetail is whether the new release's first opening of the
-// database deletes the stored detail of earlier calls (callsDetailDeleted).
-func (u *updater) deletesCallDetail() bool { return release.IsNewer(callsDetailDeleted, u.leaving) }
 
 // changedSinceOffer refuses a change the CYFR app confirmed that is not the
 // one its offer read.
@@ -1470,7 +1435,7 @@ func (p *composePlan) serviceImage(service string) string {
 
 func (p *composePlan) cyfrImage() string {
 	for _, line := range p.managed {
-		if line.service == "cyfr" {
+		if line.service == access.CyfrService {
 			return line.value
 		}
 	}
@@ -1631,15 +1596,15 @@ func checkRewrite(data []byte, managed []imageLine) error {
 
 // ---- docker ------------------------------------------------------------------
 
-// offlineEval answers the compose arguments that run expr through
-// `bin/cyfr eval` in a one-off cyfr container with nothing of the stack
+// offlineEval answers the compose arguments that ask expr (offlineCommand)
+// in a one-off container of CYFR's service with nothing of the stack
 // running, each of offlineEnv set in it.
 func (u *updater) offlineEval(ctx context.Context, expr string) ([]string, error) {
 	args := []string{"run", "--rm", "--no-deps", "-T"}
 	for _, setting := range u.offlineEnv {
 		args = append(args, "-e", setting)
 	}
-	return u.composeArgs(ctx, append(args, "cyfr", "bin/cyfr", "eval", expr)...)
+	return u.composeArgs(ctx, append(args, offlineCommand(expr)...)...)
 }
 
 // composeArgs answers the arguments of the compose command args under the
@@ -1723,8 +1688,8 @@ func (u *updater) configOutput(ctx context.Context, full ...string) (string, err
 	res, err := u.engine.Docker().Run(ctx, access.Call{Args: full, Deadline: callDeadline(ctx)})
 	var config composeConfig
 	if json.Unmarshal(res.Stdout, &config) == nil {
-		for _, name := range []string{keyringVar, "CYFR_SECRET_KEY_BASE"} {
-			if v := config.Services["cyfr"].Environment[name]; v != nil && strings.TrimSpace(*v) != "" {
+		for _, name := range serviceSecrets {
+			if v := config.Services[access.CyfrService].Environment[name]; v != nil && strings.TrimSpace(*v) != "" {
 				u.redactor().Hold(*v)
 			}
 		}
@@ -1954,168 +1919,9 @@ func (svc composeService) mounts() ([]composeMount, error) {
 	return mounts, nil
 }
 
-// readConfig reads cyfr's effective environment and mounts from compose and
-// derives what the snapshot copies, refusing a setting it cannot snapshot
-// and, for an update, one without the CYFR's id, which the release it
-// starts refuses.
-func (u *updater) readConfig() error {
-	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
-	defer cancel()
-	args, err := u.composeArgs(ctx, "config", "--format", "json")
-	if err != nil {
-		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
-	}
-	raw, err := u.configOutput(ctx, args...)
-	if err != nil {
-		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
-	}
-	var config composeConfig
-	if err := json.Unmarshal([]byte(raw), &config); err != nil {
-		return fmt.Errorf("docker compose's configuration did not read as JSON; %s", u.unchanged(nothingWasChanged))
-	}
-	cyfr, ok := config.Services["cyfr"]
-	if !ok {
-		return fmt.Errorf("the stack's configuration has no cyfr service; %s", u.unchanged(nothingWasChanged))
-	}
-	if len(cyfr.VolumesFrom) > 0 {
-		return fmt.Errorf("the cyfr service mounts the volumes of %s (volumes_from), which cyfr %s cannot place, so it cannot snapshot the storage root; %s", strings.Join(cyfr.VolumesFrom, ", "), u.command, u.unchanged(nothingWasChanged))
-	}
-	mounts, err := cyfr.mounts()
-	if err != nil {
-		return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasChanged))
-	}
-	env := func(name string) string { return serviceSetting(cyfr.Environment, name) }
-	if snapshot := env(restoreBarrier); snapshot != "" {
-		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in .env), so CYFR may hold the snapshot's data undeclared; run 'cyfr restore %s' again before cyfr %s; %s", snapshot, restoreBarrier, snapshot, u.command, u.unchanged(nothingWasChanged))
-	}
-	containerToHost := func(p string) (string, bool) { return mountedHost(mounts, p) }
-	c := &stackConfig{image: cyfr.Image, mounts: config.resolve(mounts)}
-	kept, problem := keptIn(config)
-	if problem != "" {
-		return fmt.Errorf("%s, so cyfr %s cannot snapshot them; %s", strings.ToUpper(problem[:1])+problem[1:], u.command, u.unchanged(nothingWasChanged))
-	}
-	c.kept = kept
-	// nestedMounts answers every mount whose target lies strictly under the
-	// container path root, shallower first, refusing one that is not a bind:
-	// its bytes are no host directory the snapshot can copy.
-	nestedMounts := func(root string) ([]storageMount, error) {
-		var nested []storageMount
-		for _, n := range mountsUnder(mounts, root) {
-			v, target := n.mount, path.Clean(n.mount.Target)
-			if v.Type != "bind" || v.Source == "" {
-				return nil, fmt.Errorf("The storage root %s has a %s mount at %s, which cyfr %s cannot snapshot; %s", root, v.Type, target, u.command, u.unchanged(nothingWasChanged))
-			}
-			nested = append(nested, storageMount{rel: n.rel, host: resolvedOr(v.Source)})
-		}
-		sortByDepth(nested)
-		return nested, nil
-	}
-	settingPath := func(name, fallback string) (string, error) {
-		value, ok := settingPathIn(cyfr.Environment, name, fallback)
-		if !ok {
-			return "", fmt.Errorf("%s is set but blank; %s", name, u.unchanged(nothingWasChanged))
-		}
-		return value, nil
-	}
-
-	dataPath, err := settingPath("CYFR_DATA_PATH", "data")
-	if err != nil {
-		return err
-	}
-	if c.enterprise, err = enterpriseMachine(".env", u.unchanged(nothingWasChanged)); err != nil {
-		return err
-	}
-	if !c.enterprise {
-		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
-		if err != nil {
-			return err
-		}
-		if _, ok := containerToHost(dbPath); !ok {
-			return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", dbPath, u.command, u.unchanged(nothingWasChanged))
-		}
-		c.dbPath = dbPath
-	}
-	switch storage := strings.ToLower(env("CYFR_STORAGE")); storage {
-	case "", "local":
-		c.storage = "local"
-		host, ok := containerToHost(dataPath)
-		if !ok {
-			return fmt.Errorf("The storage root %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", dataPath, u.command, u.unchanged(nothingWasChanged))
-		}
-		c.dataPath = dataPath
-		nested, err := nestedMounts(dataPath)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(u.out, "Storage root %s is %s on the host.\n", dataPath, resolvedOr(host))
-		for _, n := range nested {
-			fmt.Fprintf(u.out, "  %s is %s on the host.\n", path.Join(dataPath, n.rel), n.host)
-		}
-	case "s3":
-		c.storage, c.hostState = "s3", path.Join(dataPath, hostPart)
-		if _, ok := containerToHost(c.hostState); !ok {
-			return fmt.Errorf("The host's state %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", c.hostState, u.command, u.unchanged(nothingWasChanged))
-		}
-		if c.enterprise {
-			c.cyfrs = path.Join(dataPath, cyfrsPart)
-			if _, ok := containerToHost(c.cyfrs); !ok {
-				return fmt.Errorf("The CYFRs' folder %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", c.cyfrs, u.command, u.unchanged(nothingWasChanged))
-			}
-		}
-	default:
-		return fmt.Errorf("CYFR_STORAGE=%s is neither local nor s3; %s", storage, u.unchanged(nothingWasChanged))
-	}
-
-	// The keyring file is a dotenv file written by the engine's editor, so
-	// access.ReadEnvValues reads the value back exactly. The keyring is
-	// the one key to a CYFR's data: nothing derives it, and no other
-	// setting stands in for it.
-	// An enterprise machine's CYFRs each keep their keyring in their own
-	// secrets folder, under the storage root, and have their own ids.
-	if !c.enterprise {
-		ring := cyfr.Environment[keyringVar]
-		if ring == nil || strings.TrimSpace(*ring) == "" {
-			return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; %s. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, u.unchanged(nothingWasChanged), keyringVar, u.command)
-		}
-		keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
-		if err != nil {
-			return engineFailure(err)
-		}
-		c.keyring = string(keyringText)
-	}
-	// The CYFR's id, which init mints into a new .env alone: the release
-	// an update starts refuses its boot without it, so the update refuses
-	// before anything stops. A backup starts no other release.
-	if u.command == "update" && !c.enterprise && env(instanceIDVar) == "" {
-		return fmt.Errorf("%s is not set for cyfr, and release %s does not start without it; %s. Set %s to this CYFR's id, the one its database records, or a new one (`openssl rand 10 | base32 | tr A-Z a-z`) where it records none, and run 'cyfr update' again", instanceIDVar, u.version, u.unchanged(nothingWasChanged), instanceIDVar)
-	}
-	if f, err := os.Open(".env"); err != nil {
-		return fmt.Errorf("cyfr %s cannot read .env (%v), which the snapshot copies; %s", u.command, err, u.unchanged(nothingWasChanged))
-	} else {
-		f.Close()
-	}
-	if c.image == "" {
-		return fmt.Errorf("the cyfr service names no image, through which cyfr %s reads its storage; %s", u.command, u.unchanged(nothingWasChanged))
-	}
-	if project, err := os.Getwd(); err == nil {
-		c.state = stateIn(c.mounts, resolvedOr(filepath.Join(project, ".cyfr")))
-	}
-	u.config = c
-	return nil
-}
-
 // keyringVar is the setting holding the keys to a CYFR's data, which the
 // snapshot's keyring file carries.
 const keyringVar = "CYFR_CRYPTO_KEYRING"
-
-// cyfrsPart is an enterprise machine's CYFRs' folder under the storage
-// root, cyfrs/<id>/ each, and on S3 storage the snapshot's part that
-// copies it (stackConfig.cyfrs).
-const cyfrsPart = "cyfrs"
-
-// s3OutsideSnapshot is the stated limit of a snapshot of a cell whose store
-// is S3.
-const s3OutsideSnapshot = "The object store (S3) is outside the snapshot; it relies on the bucket's own versioning."
 
 // serviceSetting answers a service's environment setting, trimmed; empty
 // when unset.
@@ -2863,83 +2669,9 @@ func startOver(rel string) string {
 	return fmt.Sprintf("To start over on release %s, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release %s with: %s | CYFR_VERSION=%s sh", rel, rel, installScript, rel)
 }
 
-// noDatabase is whether CYFR's folder, the working directory, is seen to hold
-// no database: none where its first boot makes one (neverBooted), nor a
-// hosting machine's CYFRs. It is false where the compose files may put it
-// elsewhere, or it cannot be looked for.
-func noDatabase() bool {
-	_, override, err := access.DefaultFiles(".")
-	compose, _ := os.ReadFile("docker-compose.yml")
-	if err != nil || override != "" || !dataMount.Match(compose) ||
-		bytes.Contains(compose, []byte("CYFR_DATA_PATH")) || bytes.Contains(compose, []byte("CYFR_DATABASE_PATH")) {
-		return false
-	}
-	_, err = os.Lstat(filepath.Join("data", cyfrsPart))
-	return errors.Is(err, fs.ErrNotExist) && neverBooted()
-}
-
-// dataMount is the shipped compose file's mount of data/, the whole entry on
-// a line of its own: ../data is another folder.
-var dataMount = regexp.MustCompile(`(?m)^ *- \./data:/app/data$`)
-
 // errNothingToAsk is readRunningSchema's answer where no cyfr runs and
 // nothing stopped is to be asked.
 var errNothingToAsk = errors.New("no cyfr is there to ask its schema")
-
-// readRunningSchema answers schemaExpr's output from this directory's
-// cyfr: through its running container, found by the compose project's
-// labels, or, with none running, offline from image, the image its compose
-// file names, unless it is own, this cyfr's release's, there is none, or there
-// is no database (errNothingToAsk). An own cyfr that runs and does not answer
-// has nothing to say against its release either.
-func readRunningSchema(ctx context.Context, image string, own bool) (string, error) {
-	project := access.ProjectName(".")
-	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service=cyfr", "--filter", "status=running")
-	if err != nil {
-		return "", err
-	}
-	var output string
-	switch running := strings.Fields(ids); {
-	case len(running) > 1:
-		return "", fmt.Errorf("%d cyfr containers of CYFR's folder run", len(running))
-	case len(running) == 1:
-		output, err = schemaDocker(ctx, nil, "exec", running[0], "bin/cyfr", "rpc", schemaExpr)
-		if err != nil && own && ctx.Err() == nil {
-			err = errNothingToAsk
-		}
-	case own || image == "" || noDatabase():
-		return "", errNothingToAsk
-	default:
-		// The release's runtime configuration needs a browser address, a
-		// key base, a keyring and a tunnel key's public half to load; the
-		// key base and the keyring are throwaways, given through the
-		// environment so they are on no argv, and the public half one too,
-		// which names no address this read serves. The read opens no data.
-		key := make([]byte, 48+32)
-		if _, err := rand.Read(key); err != nil {
-			return "", err
-		}
-		ring, keyErr := generateKeyring()
-		if keyErr != nil {
-			return "", keyErr
-		}
-		// The container is named, so it is removed by its name however the
-		// read ends: a cancelled or timed-out docker client leaves the
-		// container running. Its own timeout bounds it when cyfr dies
-		// before it can remove it.
-		name := schemaContainerName()
-		defer removeSchemaContainer(name)
-		output, err = schemaDocker(ctx, []string{"CYFR_SECRET_KEY_BASE=" + hex.EncodeToString(key[:48]), keyringVar + "=" + ring, "CYFR_LINK_PUBLIC=" + hex.EncodeToString(key[48:])},
-			access.ContainerRun("--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only", "--user", "app",
-				"--entrypoint", "/usr/bin/timeout", "-e", "CYFR_BROWSER=none", "-e", "CYFR_SECRET_KEY_BASE", "-e", keyringVar, "-e", "CYFR_LINK_PUBLIC",
-				image, schemaReadLife, "/app/bin/cyfr", "eval", schemaExpr)...)
-	}
-	return output, err
-}
-
-// schemaReadLife bounds the offline read's container from inside, in
-// seconds, within composeRunTimeout, the read's own bound.
-const schemaReadLife = "90"
 
 // schemaContainerName names one offline read's container; a variable so
 // a test names it.
@@ -3021,10 +2753,10 @@ func (u *updater) readRoster() error {
 	if err := u.listRunning(ctx); err != nil {
 		return err
 	}
-	if !slices.Contains(u.running, "cyfr") {
+	if !slices.Contains(u.running, access.CyfrService) {
 		return nil
 	}
-	output, err := u.composeOutput(ctx, "exec", "-T", "cyfr", "bin/cyfr", "rpc", rosterExpr)
+	output, err := u.composeOutput(ctx, append([]string{"exec", "-T"}, runningCommand(rosterExpr)...)...)
 	if err != nil {
 		return fmt.Errorf("cyfr update could not read the roster of live slots through the running cyfr (%v); %s", err, u.unchanged(nothingWasChanged))
 	}

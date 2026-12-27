@@ -5,16 +5,13 @@ package cmd
 
 import (
 	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -73,10 +70,6 @@ const (
 	// number of those lines after it (readDeclaration).
 	restoreDeclared = "CYFR_RESTORE_ID="
 	restoreCount    = "CYFR_RESTORE_DECLARED="
-
-	// markRestoreExpr declares the restore in every CYFR the restored
-	// machine holds (Cyfr.Release.mark_restore/0), printing its lines.
-	markRestoreExpr = `Cyfr.Release.mark_restore()`
 
 	// restoreBarrier is the .env setting that bars the cell from starting
 	// while a restore has not been declared, its value the snapshot being
@@ -293,33 +286,6 @@ func snapshotEnvRefused(dir string, err error) error {
 		return fmt.Errorf("%s cannot be restored: its .env does not read (%v); nothing was changed", dir, err)
 	}
 	return fmt.Errorf("%s cannot be restored, and nothing was changed: its .env would become this CYFR's, and %w", dir, refusalError{r})
-}
-
-// readDatabaseAndKeyring checks an ordinary snapshot's database part is a
-// SQLite file and reads its keyring part into s.keyring, refusing one that
-// holds no key.
-func readDatabaseAndKeyring(s *snapshotFiles) error {
-	head := make([]byte, len(sqliteMagic))
-	f, err := os.Open(s.path("database"))
-	if err != nil {
-		return fmt.Errorf("the database does not read (%v)", err)
-	}
-	n, _ := io.ReadFull(f, head)
-	f.Close()
-	if !bytes.HasPrefix(head[:n], sqliteMagic) {
-		return errors.New("the database is not a SQLite file")
-	}
-	if s.keyring, err = access.ReadEnvValues(s.path("keyring")); err != nil {
-		// The engine's sentence names .env; the keyring's line is said here.
-		if r := (*access.Refusal)(nil); errors.As(err, &r) && r.Code == "compose_env_refused" && r.Payload["line"] != "" {
-			return fmt.Errorf("line %s of its keyring does not read as Docker Compose reads it", r.Payload["line"])
-		}
-		return fmt.Errorf("the keyring does not read (%v)", err)
-	}
-	if strings.TrimSpace(s.keyring[keyringVar]) == "" {
-		return fmt.Errorf("its keyring file holds no %s, the one key to its data. This release cannot restore it: restore a snapshot whose keyring file holds the CYFR's %s", keyringVar, keyringVar)
-	}
-	return nil
 }
 
 // checkScaffoldPart checks snapshot.json's scaffold list against the
@@ -815,7 +781,7 @@ func (r *restorer) raiseBarrier() error {
 	}
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
-	if err := r.composeDocker(ctx, "rm", "--force", "cyfr"); err != nil {
+	if err := r.composeDocker(ctx, "rm", "--force", access.CyfrService); err != nil {
 		return fmt.Errorf("docker compose rm cyfr failed (%v), so the stopped cyfr container could start without the bar", err)
 	}
 	return nil
@@ -1014,224 +980,6 @@ func (r *restorer) putBackHeld() error {
 	return errors.Join(errs...)
 }
 
-// readRestoredConfig reads the configuration the snapshot's compose file and
-// .env give cyfr and checks the snapshot fits it: a bind for the SQLite
-// database, the storage adapter the snapshot was taken with, a bind
-// for the storage root and one for each mount under it, each such mount's
-// place in storage/ of its kind and none holding the project or the
-// snapshot, and the snapshot's keyring.
-func (r *restorer) readRestoredConfig() error {
-	refuse := func(format string, args ...any) error {
-		return fmt.Errorf("The snapshot does not fit the configuration its docker-compose.yml and .env give cyfr: %s", fmt.Sprintf(format, args...))
-	}
-	// No COMPOSE_FILE reaches this read or any other compose call: the
-	// engine's runner takes every COMPOSE_* out of cyfr's environment, the
-	// engine refuses one in the project's .env and readSnapshot one in the
-	// snapshot's, so what is read is what starts.
-	ctx, cancel := r.detached(composeRunTimeout)
-	defer cancel()
-	staged, err := r.stagedComposeArgs("config", "--format", "json")
-	if err != nil {
-		return refuse("%v", err)
-	}
-	raw, err := r.configOutput(ctx, staged...)
-	if err != nil {
-		return fmt.Errorf("docker compose could not read the snapshot's configuration (%v)", err)
-	}
-	var config composeConfig
-	if err := json.Unmarshal([]byte(raw), &config); err != nil {
-		return errors.New("docker compose's configuration did not read as JSON")
-	}
-	cyfr, ok := config.Services["cyfr"]
-	if !ok {
-		return refuse("it has no cyfr service")
-	}
-	if len(cyfr.VolumesFrom) > 0 {
-		return refuse("the cyfr service mounts the volumes of %s (volumes_from), which cyfr restore cannot place", strings.Join(cyfr.VolumesFrom, ", "))
-	}
-	mounts, err := cyfr.mounts()
-	if err != nil {
-		return refuse("%v; nothing was changed", err)
-	}
-	env := func(name string) string { return serviceSetting(cyfr.Environment, name) }
-	if env(restoreBarrier) != r.snap.dir {
-		return refuse("the cyfr service does not take %s from .env (its env_file), so nothing would bar it from starting before the restore is declared", restoreBarrier)
-	}
-	settingPath := func(name, fallback string) (string, error) {
-		value, ok := settingPathIn(cyfr.Environment, name, fallback)
-		if !ok {
-			return "", refuse("%s is set but blank", name)
-		}
-		return value, nil
-	}
-
-	// The snapshot's .env, the one the restore puts back, alone says
-	// whether this is a hosting machine's (readSnapshot).
-	c := &stackConfig{enterprise: r.snap.enterprise}
-	dataPath, err := settingPath("CYFR_DATA_PATH", "data")
-	if err != nil {
-		return err
-	}
-	if !c.enterprise {
-		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
-		if err != nil {
-			return err
-		}
-		if _, ok := mountedHost(mounts, dbPath); !ok {
-			return refuse("the SQLite database %s is on no bind mount of the cyfr service", dbPath)
-		}
-		c.dbPath = dbPath
-	}
-
-	switch storage := strings.ToLower(env("CYFR_STORAGE")); storage {
-	case "", "local":
-		c.storage = "local"
-	case "s3":
-		c.storage = "s3"
-	default:
-		return refuse("CYFR_STORAGE=%s is neither local nor s3", storage)
-	}
-	if c.storage != r.snap.manifest.StorageAdapter {
-		return refuse("its storage is %s, but the snapshot was taken of %s storage", c.storage, r.snap.manifest.StorageAdapter)
-	}
-	c.image, c.mounts = cyfr.Image, config.resolve(mounts)
-	kept, problem := keptIn(config)
-	switch {
-	case problem != "":
-		return refuse("%s", problem)
-	case kept != nil && !r.snap.parts["homes"]:
-		return refuse("it holds none of the folders programs keep, which its Locus service mounts; it was taken before a snapshot held them, and putting it back would leave every program's folder and its sign-in as they are now")
-	case kept == nil && r.snap.parts["homes"]:
-		return refuse("it holds the folders programs keep, but its configuration runs no Locus service that mounts them")
-	}
-	c.kept = kept
-	if project, err := os.Getwd(); err == nil {
-		c.state = stateIn(c.mounts, resolvedOr(filepath.Join(project, ".cyfr")))
-	}
-	if c.storage == "local" {
-		c.dataPath = dataPath
-	} else {
-		c.hostState = path.Join(dataPath, hostPart)
-		if c.enterprise {
-			c.cyfrs = path.Join(dataPath, cyfrsPart)
-		}
-	}
-	r.mounted = mounts
-
-	// A hosting machine's CYFRs each keep their keyring in their own
-	// secrets folder, which the storage brings back.
-	if !c.enterprise {
-		want := r.snap.keyring[keyringVar]
-		r.redactor().Hold(want)
-		if got := cyfr.Environment[keyringVar]; got == nil || *got != want {
-			return refuse("its %s is not the one the snapshot's keyring file (%s) holds; set it as that file holds it, so the restored data can be read: a new keyring cannot read it", keyringVar, r.snap.path("keyring"))
-		}
-	}
-	if c.image == "" {
-		return refuse("the cyfr service names no image, through which cyfr restore writes its storage")
-	}
-	r.config = c
-	return nil
-}
-
-// checkLayout refuses, once the database's place is read
-// (placeRestoredDatabase), as the backup's read reads it before it reads
-// the storage, a snapshot whose storage does not fit the restored
-// configuration's mounts under the storage root (storageMountsAt), a
-// host's state or a hosting machine's CYFRs' folder on no bind mount, as
-// the storage root's is refused, and a
-// bind the put-back writes whose bytes it cannot replace whole: the
-// storage's, holding the project or the snapshot or lying inside the
-// snapshot, and the database's, holding the snapshot or lying inside it.
-func (r *restorer) checkLayout() error {
-	c := r.config
-	refuse := func(format string, args ...any) error {
-		return fmt.Errorf("The snapshot does not fit the configuration its docker-compose.yml and .env give cyfr: %s", fmt.Sprintf(format, args...))
-	}
-	project, err := os.Getwd()
-	if err == nil {
-		project, err = filepath.EvalSymlinks(project)
-	}
-	if err != nil {
-		return fmt.Errorf("CYFR's folder does not read (%v)", err)
-	}
-	snapshot, err := filepath.EvalSymlinks(r.snap.dir)
-	if err != nil {
-		return fmt.Errorf("the snapshot directory does not read (%v)", err)
-	}
-	if c.storage == "local" {
-		mounts, err := storageMountsAt(r.mounted, c.dataPath, r.snap, c.notStorage)
-		if err != nil {
-			return refuse("%v", err)
-		}
-		for _, m := range mounts {
-			if within(project, m.host) || within(snapshot, m.host) || within(m.host, snapshot) {
-				return refuse("the storage root or a mount under it is on the host %s, which holds the project or the snapshot, so its bytes cannot be replaced", m.host)
-			}
-		}
-	}
-	if c.hostState != "" {
-		if _, ok := mountedHost(r.mounted, c.hostState); !ok {
-			return refuse("the host's state %s is on no bind mount of the cyfr service", c.hostState)
-		}
-	}
-	if c.cyfrs != "" {
-		if _, ok := mountedHost(r.mounted, c.cyfrs); !ok {
-			return refuse("the CYFRs' folder %s is on no bind mount of the cyfr service", c.cyfrs)
-		}
-	}
-	_, database := c.writableMounts()
-	for _, m := range database {
-		if host := resolvedOr(m.Source); m.Type == "bind" && (within(snapshot, host) || within(host, snapshot)) {
-			return refuse("the SQLite database's files are on the host %s, which holds the snapshot or lies inside it, so their bytes cannot be replaced", host)
-		}
-	}
-	// The folders programs keep are emptied whole before they are written
-	// back: a bind that holds the project or the snapshot, or lies inside
-	// the snapshot, would lose them.
-	if k := c.kept; k != nil && k.mount.Type == "bind" {
-		if host := resolvedOr(k.mount.Source); within(project, host) || within(snapshot, host) || within(host, snapshot) {
-			return refuse("the folders programs keep are on the host %s, which holds the project or the snapshot, so they cannot be emptied and written back", host)
-		}
-	}
-	return nil
-}
-
-// hostPath resolves a host path the restore writes to: through its links
-// when it exists, refusing one that is not of the kind the snapshot holds
-// for it; else through the links of its parent, since the restore creates
-// it. A path this account may not look into (a mount under a storage root
-// the server's container owns) is answered as it is: the restore writes
-// it through the stack, which reads its kind there (planWrite).
-func hostPath(p string, dir bool) (string, error) {
-	resolved, err := filepath.EvalSymlinks(p)
-	if errors.Is(err, fs.ErrPermission) {
-		return filepath.Clean(p), nil
-	}
-	if err == nil {
-		info, err := os.Stat(resolved)
-		switch {
-		case err != nil:
-			return "", err
-		case dir && !info.IsDir():
-			return "", errors.New("it is not a directory")
-		case !dir && !info.Mode().IsRegular():
-			return "", errors.New("it is not a regular file")
-		}
-		return resolved, nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	if _, err := os.Lstat(p); err == nil {
-		return "", errors.New("it is a link to nothing")
-	}
-	if parent, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
-		return filepath.Join(parent, filepath.Base(p)), nil
-	}
-	return filepath.Clean(p), nil
-}
-
 // sameFolder reports whether a and b name one folder, each made absolute
 // (from the project) and its links resolved where it resolves: 'snap',
 // './snap', its absolute path and a link to it are one snapshot.
@@ -1271,44 +1019,6 @@ func refuseUnwritableProject(snap *snapshotFiles) error {
 		return fmt.Errorf("cyfr restore cannot put the snapshot back: this account may not write %v; nothing was changed", strings.TrimPrefix(err.Error(), "write "))
 	}
 	return nil
-}
-
-// storageMountsAt are the storage root's mounts for the
-// cyfr service's mounts and its storage root dataPath, a container path:
-// the bind the root is on, then each mount under it at the place the
-// snapshot holds for it, but those that are no part of the storage
-// (notStorage: the database's files or the engine's state, which no
-// snapshot's storage holds). A layout the snapshot cannot be put back
-// into is refused.
-func storageMountsAt(mounts []composeMount, dataPath string, snap *snapshotFiles, notStorage func(target string) bool) ([]storageMount, error) {
-	host, ok := mountedHost(mounts, dataPath)
-	if !ok {
-		return nil, fmt.Errorf("the storage root %s is on no bind mount of the cyfr service", dataPath)
-	}
-	root, err := hostPath(host, true)
-	if err != nil {
-		return nil, fmt.Errorf("the storage root %s (on the host %s): %v", dataPath, host, err)
-	}
-	var nested []storageMount
-	for _, n := range mountsUnder(mounts, dataPath) {
-		v, target := n.mount, path.Clean(n.mount.Target)
-		if notStorage(target) {
-			continue
-		}
-		if v.Type != "bind" || v.Source == "" {
-			return nil, fmt.Errorf("the storage root %s has a %s mount at %s, whose bytes no host path holds", dataPath, v.Type, target)
-		}
-		placed, err := os.Lstat(filepath.Join(snap.path("storage"), filepath.FromSlash(n.rel)))
-		if err != nil || !placed.IsDir() && !placed.Mode().IsRegular() {
-			return nil, fmt.Errorf("the mount at %s has no place storage/%s in the snapshot, which was taken under another layout of mounts and cannot be inverted", target, n.rel)
-		}
-		host, err := hostPath(v.Source, placed.IsDir())
-		if err != nil {
-			return nil, fmt.Errorf("the mount at %s (on the host %s): %v", target, v.Source, err)
-		}
-		nested = append(nested, storageMount{rel: n.rel, host: host})
-	}
-	return append([]storageMount{{host: root}}, nested...), nil
 }
 
 // putBackPlaces are the directories the put-back writes or removes in as
@@ -1388,87 +1098,8 @@ func (r *restorer) refuseLiveMembers() error {
 	return nil
 }
 
-// putParts puts the scaffold files back, then the storage root, each mount
-// under it at its own source, or on S3 storage the host's state and a
-// hosting machine's CYFRs, then the folders programs keep, then the
-// database (a hosting machine has none of its own: each CYFR's comes back
-// with the folder that holds it), then the link's relay region when the
-// snapshot holds one. Each part is replaced whole, so a restore
-// run again after a failure puts every part back from the start.
-func (r *restorer) putParts() error {
-	c := r.config
-	fmt.Fprintln(r.out, "Putting the scaffold files back...")
-	if err := putScaffoldBack(r.snap.dir, r.snap.manifest.Scaffold); err != nil {
-		return err
-	}
-	if c.storage == "local" {
-		fmt.Fprintln(r.out, "Putting the storage root back...")
-		if err := r.writeStorage(); err != nil {
-			return err
-		}
-	}
-	if c.hostState != "" {
-		fmt.Fprintln(r.out, "Putting the host's state back...")
-		if err := r.writeFolder(hostPart, c.hostState); err != nil {
-			return err
-		}
-	}
-	if c.cyfrs != "" {
-		fmt.Fprintln(r.out, "Putting the CYFRs back...")
-		if err := r.writeFolder(cyfrsPart, c.cyfrs); err != nil {
-			return err
-		}
-	}
-	if c.kept != nil {
-		fmt.Fprintln(r.out, "Putting the folders programs keep back...")
-		if err := r.writeHomes(); err != nil {
-			return err
-		}
-	}
-	if !c.enterprise {
-		fmt.Fprintln(r.out, "Putting the database back...")
-		if err := r.writeDatabase(); err != nil {
-			return err
-		}
-	}
-	if r.snap.region == 0 {
-		return nil
-	}
-	fmt.Fprintln(r.out, "Putting the link's relay region back...")
-	return r.writeLinkRegion()
-}
-
 // linkService is the compose service that runs the link, cyfr-link.
 const linkService = "link"
-
-// linkRegionScript writes the region it is given, its second argument,
-// over the file it is given, its first, as the link service writes its
-// region (link's writeRegion): a file beside it, synced, renamed into
-// place, and the folder synced, so the region is the one before or the
-// snapshot's whole, never a part of it; a run that fails part-way removes
-// the file beside it.
-const linkRegionScript = `set -e; umask 077; f="$1"; t="${f%/*}/.region-restore"; trap 'rm -f "$t"' EXIT; printf '%s\n' "$2" >"$t"; sync "$t"; mv -f "$t" "$f"; sync "${f%/*}"`
-
-// writeLinkRegion puts the snapshot's relay region where the restored
-// link service reads it (link.RegionFile), in place of this machine's:
-// through a one-off container of the restored compose file's link
-// service, so the file is its user's in its own volume, which compose
-// makes, as a start would, on a machine that has none. It is the last
-// part put back and the stack is stopped, so the link service next starts
-// on it, and a restore refused or cut short before it leaves the
-// machine's region as it was.
-func (r *restorer) writeLinkRegion() error {
-	ctx, cancel := r.detached(composeRunTimeout)
-	defer cancel()
-	args, err := r.composeArgs(ctx, "run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", linkService, "-c", linkRegionScript, "sh", link.RegionFile, strconv.Itoa(r.snap.region))
-	if err != nil {
-		return err
-	}
-	if err := r.docker(ctx, nil, nil, args...); err != nil {
-		return fmt.Errorf("the link's relay region could not be written through the %s service (%v)", linkService, err)
-	}
-	return nil
-}
 
 // declare runs mark_restore in the snapshot's image against the restored
 // storage and reads the CYFRs it declared the restore in
@@ -1567,21 +1198,6 @@ func (u *updater) offlineRead(ctx context.Context, expr string) (string, error) 
 		return string(res.Stdout), fmt.Errorf("%w: %s", failed, u.redactor().Text(said))
 	}
 	return string(res.Stdout), failed
-}
-
-// raisedMessage is the message of the first raise `bin/cyfr eval` printed
-// in streams, the rest of its line "** (<kind>) <message>"; "" for none.
-func raisedMessage(streams ...[]byte) string {
-	for _, stream := range streams {
-		for _, line := range strings.Split(string(stream), "\n") {
-			if rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "** ("); ok {
-				if _, message, ok := strings.Cut(rest, ") "); ok && strings.TrimSpace(message) != "" {
-					return strings.TrimSpace(message)
-				}
-			}
-		}
-	}
-	return ""
 }
 
 // restoredAppArmor says, on a machine that enforces AppArmor, when the

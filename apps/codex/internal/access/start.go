@@ -5,10 +5,7 @@ package access
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -56,6 +53,9 @@ func (e *Engine) startHead(ctx context.Context, h Head, j *journal, full bool, h
 	if why := e.removeUnselected(ctx, c, h); why != "" {
 		return started{why: why, content: content}
 	}
+	if why := e.placeHome(ctx, h, c); why != "" {
+		return started{why: why, content: content}
+	}
 	first := []string{"up", "-d", "--no-deps", cyfrService}
 	if full {
 		first = append([]string{"up", "-d"}, otherServices(c, h)...)
@@ -90,7 +90,7 @@ func (e *Engine) startHead(ctx context.Context, h Head, j *journal, full bool, h
 			}
 			return started{local: ref, content: content}
 		}
-		if err := e.openServe(proxyPort(c)); err != nil {
+		if err := e.openServe(c); err != nil {
 			return started{why: err.Error(), content: content}
 		}
 	}
@@ -128,54 +128,4 @@ func (e *Engine) compose(ctx context.Context, h Head, deadline time.Duration, ar
 		return e.callFailed("docker compose "+strings.Join(args[:min(len(args), 2)], " "), err, res.Stderr)
 	}
 	return ""
-}
-
-// proxyPort is the port cyfr's proxy listener takes in c.
-func proxyPort(c config) int {
-	if n, err := strconv.Atoi(cyfrEnv(c)["CYFR_PROXY_PORT"]); err == nil && n > 0 {
-		return n
-	}
-	return 4001
-}
-
-// waitHealthy waits for the cyfr container's Docker health to read
-// healthy, within limit, answering why it did not, or "".
-func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
-	end := e.now().Add(limit)
-	last := "it was not found"
-	for {
-		cs, err := e.observe(ctx)
-		if err != nil {
-			last = err.Error()
-		} else if name, ok := containerOf(cs, cyfrService); ok {
-			res, err := e.docker.Run(ctx, Call{Args: []string{"inspect", "--format", "{{json .State}}", name}, Deadline: probeDeadline})
-			var st struct {
-				Status   string
-				ExitCode int
-				Health   *struct{ Status string }
-			}
-			switch {
-			case err != nil:
-				last = fmt.Sprintf("docker inspect failed (%v)", err)
-			case json.Unmarshal(res.Stdout, &st) != nil:
-				last = "docker inspect answered what is not its JSON"
-			case st.Status == "exited" || st.Status == "dead":
-				return fmt.Sprintf("cyfr exited with status %d before it was healthy", st.ExitCode)
-			case st.Health == nil:
-				last = "cyfr has no health check"
-			case st.Health.Status == "healthy":
-				return ""
-			case st.Health.Status == "unhealthy":
-				return "cyfr's health check failed"
-			default:
-				last = "its health is " + st.Health.Status
-			}
-		}
-		if !e.now().Before(end) {
-			return fmt.Sprintf("cyfr was not healthy within %s (%s)", limit, last)
-		}
-		if err := e.sleep(ctx, ReadsApart); err != nil {
-			return err.Error()
-		}
-	}
 }
