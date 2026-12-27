@@ -5,13 +5,18 @@
 //
 //   dist/index.html             the kernel document (GET /, /login)
 //   dist/_k/<hash>.js           the kernel's script, and the SDK's
-//   dist/_app/<hash>/           the application
+//   dist/_app/<hash>/           the application: what is read at the start,
+//                               the pieces that wait until they are asked
+//                               for, and its inventory
 //   dist/manifest.json          which is which, and what each weighs
 //
 // The kernel document names its account directory as the one token
 // {{account_directory}}, which a home writes its own into, HTML-escaped.
-// The kernel and the SDK are held to their budgets here, and each ring to
-// what it may import: a build over one, or past the other, fails.
+// The kernel, the SDK and the application are held to their budgets here,
+// and each ring to what it may import: a build over one, or past the other,
+// fails. The application is built in pieces: what draws 3D waits in a piece
+// of its own, and no piece names a way to a network, or holds a module or
+// a worker its inventory does not list.
 //
 //   node build.mjs
 
@@ -36,6 +41,11 @@ export const KERNEL_LINES = 2600;
 const GENERATED = "kernel/src/gen/";
 export const KERNEL_GZIP_BYTES = 20_000;
 export const SDK_GZIP_BYTES = 10_000;
+/** The most the application may be, gzipped: what a page reads as it opens, and what waits until 3D is drawn. */
+export const APP_GZIP_BYTES = 300_000;
+export const APP_LAZY_GZIP_BYTES = 800_000;
+/** The package that draws 3D: nothing of it is read at the start. */
+const WAITS = "node_modules/three/";
 
 const hashOf = (...parts) => {
   const hash = createHash("sha256");
@@ -76,7 +86,18 @@ const gathered = {
 const NETWORK = ["fetch", "WebSocket", "EventSource", "XMLHttpRequest", "WebTransport", "RTCPeerConnection", "navigator.sendBeacon"];
 const OWNERS = ["", "window.", "self.", "globalThis.", "top.", "parent.", "frames."];
 const mark = (name) => `__reaches_${name.replace(".", "_")}__`;
-const marked = Object.fromEntries(NETWORK.flatMap((name) => OWNERS.map((owner) => [`${owner}${name}`, mark(name)])));
+/**
+ * What compiles a module, and what starts a worker, by each name the
+ * application's code could call it by. Which modules and which workers a
+ * build holds is its inventory's to say (`app/inventory.json`): a bundle
+ * that names one of these while its inventory lists none of that kind fails.
+ */
+const MAKERS = { wasm: ["WebAssembly"], workers: ["Worker", "SharedWorker"] };
+const made = (name) => `__makes_${name}__`;
+const marked = Object.fromEntries([...NETWORK.map((name) => [name, mark(name)]), ...Object.values(MAKERS).flat().map((name) => [name, made(name)])].flatMap(([name, as]) => OWNERS.map((owner) => [`${owner}${name}`, as])));
+/** What a file of the application's is in its inventory as, where it is a module or a worker's source. */
+const inventoried = (file) => (file.endsWith(".wasm") ? "wasm" : /\.worker\.[cm]?[jt]s$/.test(file) ? "workers" : undefined);
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 /** An import as it is written: at the start of a line, for its types alone or not, or in the midst of one. */
 const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["']([^"'\n]+)["']/gm;
@@ -85,29 +106,17 @@ const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\
 const RELEASE = /^\[workspace\.package\]\n(?:(?!\[).*\n)*?version = "([^"\n]+)"$/m.exec(await readFile(new URL("../../Cargo.toml", import.meta.url), "utf8"))?.[1];
 if (!RELEASE) throw new Error("Cargo.toml names no release");
 
+/** What every ring is bundled as. */
+const BUNDLED = { bundle: true, minify: true, target: "es2023", legalComments: "none", banner: { js: "// SPDX-License-Identifier: Apache-2.0\n// Copyright 2026 CYFR Works Inc." }, metafile: true, write: false, logLevel: "silent" };
+
 /**
- * One ring's script, from its `src/main.ts`. A ring is made of its own
- * files, and the application of npm packages beside: whatever else was
- * bundled, by whichever way it was named, fails the build. What is imported
- * for its types alone is in no bundle, and is read from the source.
+ * What a ring holds that it may not. A ring is made of its own files, and
+ * the application of npm packages beside: whatever else was bundled, by
+ * whichever way it was named, is wrong. What is imported for its types
+ * alone is in no bundle, and is read from the source.
  */
-async function script(root, ring, format, plugins = []) {
+async function strays(root, ring, metafile) {
   const isApp = ring === "app";
-  const { outputFiles, metafile } = await bundle({
-    absWorkingDir: root,
-    entryPoints: [`${ring}/src/main.ts`],
-    bundle: true,
-    format,
-    minify: true,
-    target: "es2023",
-    legalComments: "none",
-    banner: { js: "// SPDX-License-Identifier: Apache-2.0\n// Copyright 2026 CYFR Works Inc." },
-    plugins,
-    define: isApp ? marked : { CYFR_RELEASE: JSON.stringify(RELEASE) },
-    metafile: true,
-    write: false,
-    logLevel: "silent",
-  });
   const mayHold = (file) => file.startsWith(`${ring}/src/`) || (isApp && file.startsWith("node_modules/"));
   const wrong = Object.keys(metafile.inputs)
     .map((file) => (file.startsWith("gathered:") ? relative(root, file.slice("gathered:".length)) : file))
@@ -119,10 +128,61 @@ async function script(root, ring, format, plugins = []) {
       if (file === undefined ? !isApp && !named.startsWith("gathered:") : !file.startsWith(`${ring}/src/`)) wrong.push(`${relative(root, path)} imports ${named}`);
     }
   }
-  const code = outputFiles[0].text;
-  if (isApp) wrong.push(...NETWORK.filter((name) => code.includes(mark(name))).map((name) => `app/ reaches a network by ${name}`));
+  return wrong;
+}
+
+/** The kernel's script or the SDK's, from its `src/main.ts`: one file, read whole. */
+async function script(root, ring, plugins = []) {
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: [`${ring}/src/main.ts`], format: "iife", plugins, define: { CYFR_RELEASE: JSON.stringify(RELEASE) } });
+  const wrong = await strays(root, ring, metafile);
   if (wrong.length > 0) throw new Error(`out of its ring:\n${[...new Set(wrong)].join("\n")}`);
   return outputFiles[0].contents;
+}
+
+/**
+ * The application's scripts, from its `src/main.ts`, in pieces: `app.js`
+ * and what it reads as it begins, and the pieces that wait for an import
+ * that asks for them. What draws 3D is among those that wait. Every piece is
+ * held to the application's ring and to naming no way to a network, and all
+ * of them together to the inventory.
+ */
+async function application(root) {
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: marked });
+  const wrong = await strays(root, "app", metafile);
+  const named = (path) => path.slice(path.lastIndexOf("/") + 1);
+  const files = Object.fromEntries(outputFiles.map(({ path, contents }) => [named(path), contents]));
+  const code = outputFiles.map(({ text }) => text).join("\n");
+  wrong.push(...NETWORK.filter((name) => code.includes(mark(name))).map((name) => `app/ reaches a network by ${name}`));
+
+  // What a page reads as it opens: the entry, and every piece it imports without waiting.
+  const first = new Set();
+  const reads = (output) => {
+    if (first.has(output)) return;
+    first.add(output);
+    for (const { path, kind } of metafile.outputs[output].imports) if (kind === "import-statement") reads(path);
+  };
+  reads("app/out/app.js");
+  for (const output of first) if (Object.keys(metafile.outputs[output].inputs).some((file) => file.startsWith(WAITS))) wrong.push(`app/ reads ${WAITS.slice(0, -1)} at the start, in ${named(output)}`);
+
+  // The inventory: every module and every worker's source that is bundled, by its digest, and no other.
+  const pinned = JSON.parse(await readFile(join(root, "app/inventory.json"), "utf8"));
+  const held = { wasm: [], workers: [] };
+  for (const file of Object.keys(metafile.inputs).sort()) {
+    const kind = inventoried(file);
+    if (kind) held[kind].push({ path: file, sha256: sha256(await readFile(join(root, file))) });
+  }
+  for (const [kind, names] of Object.entries(MAKERS)) {
+    const listed = Array.isArray(pinned[kind]) ? pinned[kind] : [];
+    for (const { path, sha256: digest } of held[kind]) {
+      const entry = listed.find((one) => one.path === path);
+      if (!entry) wrong.push(`app/ bundles ${path}, which its inventory does not list`);
+      else if (entry.sha256 !== digest) wrong.push(`app/ bundles ${path} as ${digest}, and its inventory lists ${entry.sha256}`);
+    }
+    for (const { path } of listed) if (!held[kind].some((one) => one.path === path)) wrong.push(`app/'s inventory lists ${path}, which is not bundled`);
+    if (held[kind].length === 0) wrong.push(...names.filter((name) => code.includes(made(name))).map((name) => `app/ names ${name}, and its inventory lists no ${kind === "wasm" ? "module" : "worker"}`));
+  }
+  if (wrong.length > 0) throw new Error(`out of its ring:\n${[...new Set(wrong)].join("\n")}`);
+  return { files, first: [...first].map(named).sort(), inventory: held };
 }
 
 /** Every TypeScript file under `directory`. */
@@ -135,17 +195,20 @@ async function sources(root, directory) {
 export async function build(out = join(ROOT, "dist/"), root = ROOT) {
   const at = (path) => join(root, path);
   const [kernel, sdk, app, appStyle, appPage, kernelPage, kernelSource] = await Promise.all([
-    script(root, "kernel", "iife", [styleText, gathered]),
-    script(root, "sdk", "iife"),
-    script(root, "app", "esm"),
+    script(root, "kernel", [styleText, gathered]),
+    script(root, "sdk"),
+    application(root),
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
     readFile(at("app/static/index.html")),
     readFile(at("kernel/static/index.html"), "utf8"),
     sources(root, "kernel/src/"),
   ]);
   const kernelLines = kernelSource.filter(({ path }) => !path.startsWith(at(GENERATED))).reduce((total, { text }) => total + text.split("\n").length - 1, 0);
-  const appFiles = { "app.css": Buffer.from(appStyle.code), "app.js": app, "index.html": appPage };
-  const appHash = hashOf(...Object.entries(appFiles).flat());
+  const appFiles = { ...app.files, "app.css": Buffer.from(appStyle.code), "index.html": appPage, "inventory.json": Buffer.from(`${JSON.stringify(app.inventory, null, 2)}\n`) };
+  const appNames = Object.keys(appFiles).sort();
+  const appHash = hashOf(...appNames.flatMap((name) => [name, appFiles[name]]));
+  const weighs = (names) => names.reduce((total, name) => total + gzipped(appFiles[name]), 0);
+  const waiting = appNames.filter((name) => name.endsWith(".js") && !app.first.includes(name));
 
   const manifest = {
     kernel: {
@@ -156,12 +219,14 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
       source_lines: kernelLines,
     },
     sdk: { script: `_k/${hashOf(sdk)}.js`, gzip_bytes: gzipped(sdk) },
-    app: { hash: appHash, root: `_app/${appHash}/`, files: Object.keys(appFiles) },
+    app: { hash: appHash, root: `_app/${appHash}/`, files: appNames, first: app.first, gzip_bytes: weighs([...app.first, "app.css", "index.html"]), waiting, waiting_gzip_bytes: weighs(waiting) },
   };
   const over = [
     [manifest.kernel.gzip_bytes, KERNEL_GZIP_BYTES, "the kernel's script, gzipped bytes, which stay under it", true],
     [manifest.kernel.source_lines, KERNEL_LINES, "the kernel's source written by hand, lines"],
     [manifest.sdk.gzip_bytes, SDK_GZIP_BYTES, "the SDK's script, gzipped bytes"],
+    [manifest.app.gzip_bytes, APP_GZIP_BYTES, "what the application reads as it opens, gzipped bytes"],
+    [manifest.app.waiting_gzip_bytes, APP_LAZY_GZIP_BYTES, "what of the application waits until it is asked for, gzipped bytes"],
   ].filter(([is, most, , strictly]) => (strictly ? is >= most : is > most));
   if (over.length > 0) {
     throw new Error(over.map(([is, most, what]) => `over budget: ${what}: ${is} of ${most}`).join("\n"));
@@ -186,6 +251,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
   console.log(`kernel  ${kernel.script}  ${kB(kernel.gzip_bytes)} gzip of ${kB(KERNEL_GZIP_BYTES)}, ${kernel.source_lines} lines of ${KERNEL_LINES}`);
   console.log(`sdk     ${sdk.script}  ${kB(sdk.gzip_bytes)} gzip of ${kB(SDK_GZIP_BYTES)}`);
-  console.log(`app     ${app.root}`);
+  console.log(`app     ${app.root}  ${kB(app.gzip_bytes)} gzip of ${kB(APP_GZIP_BYTES)} at the start, ${kB(app.waiting_gzip_bytes)} gzip of ${kB(APP_LAZY_GZIP_BYTES)} waiting in ${app.waiting.length}`);
   console.log(`built in ${Math.round(performance.now() - started)} ms`);
 }
