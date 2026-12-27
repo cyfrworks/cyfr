@@ -73,7 +73,7 @@ arca::statements! { SanctumTables;
     PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE person_id = :person_id";
     PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account = :account";
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
-    ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted'";
+    ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted' AND NOT (paused = 2 AND read_at = 0)";
     PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
     PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active')) ORDER BY person_id";
     ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused);

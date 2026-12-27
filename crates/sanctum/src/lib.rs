@@ -99,8 +99,8 @@ pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
 };
 pub use ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
-    Subscribe, ToolFacts, ToolProxy,
+    ACCOUNT_UNKNOWN, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts,
+    Handlers, Logged, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -108,7 +108,7 @@ pub use projection::{Picture, Telling, projects};
 pub use rates::{Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
-pub use shares::{SharedUse, Shares};
+pub use shares::{SHARE_USED_UP, SharedUse, Shares};
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
 pub use vault::{Vault, VaultEntry};

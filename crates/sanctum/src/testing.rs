@@ -52,8 +52,8 @@ use crate::gate::{
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
-    Subscribe, ToolFacts, ToolProxy,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Logged,
+    Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -1320,7 +1320,7 @@ impl ToolProxy for Nothing {
 }
 
 impl DirectoryTransport for Nothing {
-    fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Vec<u8>, Refusal>> {
+    fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }

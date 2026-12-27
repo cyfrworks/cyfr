@@ -4,7 +4,7 @@
 //! An account and its directory, standing in for the real ones: the log is
 //! the carried vectors' own, and every answer is signed with their keys.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -16,11 +16,11 @@ use prima::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Request, fragment, p
 use prima::identity::web_authn::Assertion;
 use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
 use prima::json;
-use prima::task::BoxFuture;
+use prima::task::{BoxFuture, Canceller, Token};
 use prima::testkit::{text, vectors};
 use prima::{Class, Ingress, Reason, Refusal};
 
-use crate::{DirectoryTransport, NewSession, Sanctum, SignInAnswer};
+use crate::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged, NewSession, Sanctum, SignInAnswer};
 
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
@@ -193,23 +193,91 @@ impl Account {
     /// its passkey.
     pub fn without_its_passkey(&self) -> Vec<String> {
         let (_, _, point) = passkey();
-        let last = self.log.last().unwrap();
-        let mut removed = Entry {
-            prev: Some(hash_of(last)),
-            seq: self.log.len() as u64,
-            at: 1_790_000_003_000,
-            signer: Signer::Key(Digest::of(self.device.verifying_key().as_bytes())),
-            change: Change::RemoveKey {
-                kid: Digest::of(&point),
-            },
-            signature: None,
+        let kid = Digest::of(&point);
+        self.log_with([(&self.device, Change::RemoveKey { kid })])
+    }
+
+    /// The same with one more, in which the device lists the passkey again.
+    pub fn with_its_passkey_again(&self) -> Vec<String> {
+        let (_, credential_id, point) = passkey();
+        let kid = Digest::of(&point);
+        let key = Key::Passkey {
+            point,
+            credential_id,
         };
-        let signed = self.device.sign(removed.signing_bytes().as_bytes());
-        removed.signature = Some(Signature::Ed25519(signed.to_bytes()));
+        self.log_with([
+            (&self.device, Change::RemoveKey { kid }),
+            (&self.device, Change::AddKey { key, aaguid: None }),
+        ])
+    }
+
+    /// The account's log with two more entries, in which its recovery key
+    /// removes its device and lists it again.
+    pub fn with_its_device_again(&self) -> Vec<String> {
+        let recovery = recovery();
+        let kid = Digest::of(self.device.verifying_key().as_bytes());
+        let key = self.device_key();
+        self.log_with([
+            (&recovery, Change::RemoveKey { kid }),
+            (&recovery, Change::AddKey { key, aaguid: None }),
+        ])
+    }
+
+    /// The account's log with one more entry, in which its recovery key
+    /// recovers it and lists the very keys it had.
+    pub fn recovered(&self) -> Vec<String> {
+        let (_, credential_id, point) = passkey();
+        let recovery = recovery();
+        let passkey = Key::Passkey {
+            point,
+            credential_id,
+        };
+        let change = Change::Recover {
+            keys: vec![passkey, self.device_key()],
+            recovery: vec![recovery.verifying_key().to_bytes()],
+        };
+        self.log_with([(&recovery, change)])
+    }
+
+    fn device_key(&self) -> Key {
+        Key::Device {
+            public: self.device.verifying_key().to_bytes(),
+        }
+    }
+
+    /// The account's log with `changes` after it, each signed by the key
+    /// beside it.
+    fn log_with<const N: usize>(
+        &self,
+        changes: [(&ed25519_dalek::SigningKey, Change); N],
+    ) -> Vec<String> {
         let mut log = self.log.clone();
-        log.push(json::write(&removed.to_json()));
+        for (key, change) in changes {
+            let kid = Digest::of(key.verifying_key().as_bytes());
+            let signer = if kid == Digest::of(self.device.verifying_key().as_bytes()) {
+                Signer::Key(kid)
+            } else {
+                Signer::Recovery(kid)
+            };
+            let mut entry = Entry {
+                prev: log.last().map(|last| hash_of(last)),
+                seq: log.len() as u64,
+                at: 1_790_000_003_000,
+                signer,
+                change,
+                signature: None,
+            };
+            let signed = key.sign(entry.signing_bytes().as_bytes());
+            entry.signature = Some(Signature::Ed25519(signed.to_bytes()));
+            log.push(json::write(&entry.to_json()));
+        }
         log
     }
+}
+
+/// The recovery key of the vectors' Alice.
+fn recovery() -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&seed("alice-recovery"))
 }
 
 /// The request a fragment carries.
@@ -274,6 +342,10 @@ pub struct Directory {
     page: Option<usize>,
     /// Whose log was asked for, page by page.
     asked: Mutex<Vec<String>>,
+    /// The accounts that are closed.
+    closed: Mutex<BTreeSet<String>>,
+    /// The next answers, each on its way until it is let go.
+    slow: Mutex<VecDeque<Token>>,
 }
 
 impl Directory {
@@ -293,8 +365,23 @@ impl Directory {
         }
     }
 
+    /// Closes `account`, until its log is served again.
+    pub fn close(&self, account: &str) {
+        self.closed.lock().unwrap().insert(account.to_owned());
+    }
+
+    /// Has the next answer that no other call has made slow be on its way
+    /// from when it is asked for until what this answers is cancelled. What
+    /// it says is of when it was asked for.
+    pub fn slow(&self) -> Canceller {
+        let (arrives, on_its_way) = Token::new();
+        self.slow.lock().unwrap().push_back(on_its_way);
+        arrives
+    }
+
     /// Serves `log` as the whole log of `account` from here on.
     pub fn serve(&self, account: &str, log: Vec<String>) {
+        self.closed.lock().unwrap().remove(account);
         self.logs.lock().unwrap().insert(account.to_owned(), log);
     }
 
@@ -315,23 +402,20 @@ impl Directory {
 }
 
 impl DirectoryTransport for Directory {
-    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Vec<u8>, Refusal>> {
+    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
         const DOWN: Refusal = Refusal::new(
             Class::Unavailable,
             Reason::new("directory_down"),
             "The directory cannot be reached.",
         );
-        const UNKNOWN: Refusal = Refusal::new(
-            Class::NotFound,
-            Reason::new("account_unknown"),
-            "There is no such account.",
-        );
         self.asked.lock().unwrap().push(account.to_owned());
         let answer = if self.down.load(Ordering::Relaxed) {
             Err(DOWN)
+        } else if self.closed.lock().unwrap().contains(account) {
+            Ok(Logged::Closed)
         } else {
             let logs = self.logs.lock().unwrap();
-            logs.get(account).ok_or(UNKNOWN).map(|log| {
+            logs.get(account).ok_or(ACCOUNT_UNKNOWN).map(|log| {
                 let most = self.page.unwrap_or(usize::MAX);
                 let entries: Vec<_> = log.iter().skip(from as usize).take(most).cloned().collect();
                 let head = log.last().map(|last| hash_of(last).to_string());
@@ -342,15 +426,21 @@ impl DirectoryTransport for Directory {
                 } else {
                     "null".to_owned()
                 };
-                format!(
+                let page = format!(
                     r#"{{"identifier":"{account}","from":{from},"next":{next},"head":"{}","length":{},"entries":[{}]}}"#,
                     head.unwrap_or_default(),
                     log.len(),
                     entries.join(",")
-                )
-                .into_bytes()
+                );
+                Logged::Page(page.into_bytes())
             })
         };
-        Box::pin(async { answer })
+        let on_its_way = self.slow.lock().unwrap().pop_front();
+        Box::pin(async {
+            if let Some(on_its_way) = on_its_way {
+                on_its_way.cancelled().await;
+            }
+            answer
+        })
     }
 }
