@@ -349,7 +349,7 @@ step "the command line and the proof's program, built from this tree"
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/relay"
 chmod 755 "$WORK/relay"
 if [ "$STACK" = v2 ]; then
-  docker image inspect "$LOCUS_IMAGE" >/dev/null 2>&1 || "$ROOT/scripts/ci/retry.sh" -- docker pull --quiet "$LOCUS_IMAGE" >/dev/null
+  docker image inspect "$LOCUS_IMAGE" >/dev/null 2>&1 || "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$LOCUS_IMAGE" >/dev/null
   (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -tags cyfr_v2 -o "$CYFR" .) || fail "the V2 command line did not build"
 else
   (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -o "$CYFR" .) || fail "the command line did not build"
@@ -385,8 +385,10 @@ raise SystemExit("no free 172.16.241-254 subnet")
 PY
 )"
   GATEWAY="${PROOF_NET}.129"
-  DIR_PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0",0)); print(s.getsockname()[1]); s.close()')"
+  DIR_PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
   PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+  # Bind 0.0.0.0 so both the host helper (127.0.0.1, required by accounts.mjs)
+  # and cyfrd (via the compose network gateway ${PROOF_NET}.129) reach dir.test.
   python3 -I "$ROOT/tests/registry-stand-in/standin.py" \
     --address 0.0.0.0 --port "$DIR_PORT" --origin "http://dir.test:$DIR_PORT" \
     --state "$WORK/dir.state.json" --ready-file "$WORK/dir.ready" >"$WORK/dir.log" 2>&1 &

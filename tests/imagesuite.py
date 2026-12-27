@@ -510,6 +510,7 @@ class Stack:
     def __init__(self, project):
         self.project = PROJECT_PREFIX + project
         self.project_dir = tempfile.mkdtemp(prefix=f"{self.project}-")
+        self._redacted_secrets = []
         _stacks.append(self)
         open(os.path.join(self.project_dir, ".env"), "w").close()
         for name, path in SECCOMP_PROFILES.items():
@@ -527,6 +528,17 @@ class Stack:
     def logs(self):
         raise NotImplementedError
 
+    def redact_in_logs(self, secret):
+        """Register a secret string to scrub from diagnostic logs printed during teardown."""
+        if secret and secret not in self._redacted_secrets:
+            self._redacted_secrets.append(secret)
+
+    def _scrub(self, text):
+        out = str(text)
+        for secret in getattr(self, "_redacted_secrets", ()):
+            out = out.replace(secret, "<SECRET_REDACTED>")
+        return out
+
     def before_remove_dir(self):
         """Optional subclass hook run after `docker compose down` succeeds and before removing `project_dir`."""
 
@@ -543,10 +555,10 @@ class Stack:
         """
         if os.environ.get("CI"):
             try:
-                print(self.logs())
+                print(self._scrub(self.logs()))
             except SystemExit as unread:
                 # A failed read of the logs is reported here, and the teardown goes on.
-                print(unread, file=sys.stderr, flush=True)
+                print(self._scrub(unread), file=sys.stderr, flush=True)
         stop = ["--timeout", str(SIGNALLED_STOP_S)] if signalled() else []
         for attempt in range(1, DOWN_ATTEMPTS + 1):
             result = self.compose("down", "--volumes", "--remove-orphans", *stop, check=False)

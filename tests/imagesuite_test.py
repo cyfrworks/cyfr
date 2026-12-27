@@ -960,6 +960,29 @@ class V2Compose(unittest.TestCase):
             self.assertIn("LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}", text)
             self.assertIn("- CYFR_GUARD_HOST_API=", text)
 
+    def test_ci_teardown_log_dump_scrubs_registered_secrets(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        canary = "canary-secret-value-for-redaction-test"
+
+        class LeakingStack(imagesuite.Stack):
+            def compose(self, *args, check=True):
+                return subprocess.CompletedProcess(list(args), 0, "", "")
+
+            def logs(self):
+                return f"line before\nleaked={canary}\nline after"
+
+        stack = LeakingStack("redaction-probe")
+        stack.redact_in_logs(canary)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"CI": "true"}, clear=False):
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                stack.down()
+        self.assertNotIn(canary, stdout.getvalue())
+        self.assertNotIn(canary, stderr.getvalue())
+        self.assertIn("<SECRET_REDACTED>", stdout.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

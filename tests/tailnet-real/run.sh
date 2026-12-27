@@ -500,11 +500,6 @@ done
 ok "with its container and state removed, the key joined the machine again as $name2 ($id2), another node, and Serve serves it"
 
 step "every check held: $IMAGE is verified"
-if [ "$STACK" = v2 ]; then
-  printf '%s\n' "$IMAGE" >"$ROOT/tests/tailnet-real/verified-image-v2"
-  echo "wrote tests/tailnet-real/verified-image-v2: $IMAGE"
-else
-  printf '%s\n' "$IMAGE" >"$ROOT/tests/tailnet-real/verified-image"
-  echo "wrote tests/tailnet-real/verified-image: $IMAGE"
-fi
+printf '%s\n' "$IMAGE" >"$ROOT/tests/tailnet-real/verified-image"
+echo "wrote tests/tailnet-real/verified-image: $IMAGE"
 [ -n "$shared_login" ] || echo "the sharing check was skipped: TAILNET_REAL_SHARED_LOGIN is unset"

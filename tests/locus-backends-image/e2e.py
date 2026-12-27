@@ -114,6 +114,7 @@ def text_of(answer):
 
 def scripted_controller(image):
     stack = Stack("locus-backends-e2e", image)
+    stack.redact_in_logs(SECRET)
     try:
         stack.up()
         c = stack.controller()
@@ -324,7 +325,7 @@ class CyfrStack(Stack):
 
     def down(self):
         if os.environ.get("CI"):
-            print(self.cyfr_logs())
+            print(self._scrub(self.cyfr_logs()))
         super().down()
 
 
@@ -384,6 +385,7 @@ def cyfr_controller(image):
     canary = f"canary-{secrets.token_hex(24)}"
     entry = f"e2e-canary-{secrets.token_hex(4)}"
     stack = CyfrStack(image, CYFR_IMAGE)
+    stack.redact_in_logs(canary)
     try:
         stack.up_both()
         run("docker", "cp", FIXTURE, f"{stack.cyfr}:/tmp/fixture.exs")
@@ -728,7 +730,8 @@ class CyfrdStack(Stack):
                 check=False),
             "cyfrd admin setup-link",
         ).strip()
-        expect("/setup#" in out, "cyfrd admin setup-link printed a setup link", out)
+        expect("/setup#" in out, "cyfrd admin setup-link printed a setup link",
+               out.split("/setup#", 1)[0] + "/setup#<REDACTED>" if "/setup#" in out else out)
         return out.split("/setup#", 1)[1].strip()
 
     def cyfrd_logs(self):
@@ -792,9 +795,9 @@ class CyfrdStack(Stack):
         if os.environ.get("CI"):
             for fn in (self.cyfrd_logs, self.teller_logs):
                 try:
-                    print(fn())
+                    print(self._scrub(fn()))
                 except SystemExit as err:
-                    print(err, file=sys.stderr, flush=True)
+                    print(self._scrub(err), file=sys.stderr, flush=True)
         if self.dir_proxy is not None:
             self.dir_proxy.shutdown()
             self.dir_proxy.server_close()
@@ -826,6 +829,7 @@ def cyfrd_controller(image):
     canary = f"canary-{secrets.token_hex(24)}"
     entry = f"e2e-canary-{secrets.token_hex(4)}"
     stack = CyfrdStack(image, CYFR_IMAGE)
+    stack.redact_in_logs(canary)
     try:
         token = stack.setup_token()
         stack.up_all()

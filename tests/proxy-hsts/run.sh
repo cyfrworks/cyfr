@@ -138,7 +138,7 @@ else
 fi
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  "$ROOT/scripts/ci/retry.sh" -- docker pull --quiet "$IMAGE" >/dev/null || missing "the image $IMAGE (absent here, and the pull failed)"
+  "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$IMAGE" >/dev/null || missing "the image $IMAGE (absent here, and the pull failed)"
 fi
 
 RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-$$"

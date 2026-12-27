@@ -152,8 +152,8 @@ async function cmdShutdownHold(cfg) {
         writeFileSync(cfg.task_end, `0 ${(Date.now() / 1000).toFixed(3)} ${JSON.stringify(ok)}\n`);
       },
       (err) => {
-        const msg = err instanceof Refused ? `${err.status} ${err.rejection?.reason}` : err.message;
-        const timedOut = !((err instanceof Refused)) && /timed out|aborted/i.test(msg);
+        const msg = err instanceof Refused ? `${err.status} ${err.rejection?.reason}` : String(err?.message || err);
+        const timedOut = !(err instanceof Refused) && /timed out|aborted|no answer within|\bwithin\s+\d+\s*ms\b/i.test(msg);
         callOk = !timedOut;
         writeFileSync(cfg.task_end, `${timedOut ? 2 : 1} ${(Date.now() / 1000).toFixed(3)} ${msg}\n`);
       },

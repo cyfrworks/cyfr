@@ -106,7 +106,7 @@ HSTS="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["val
 
 step() { printf '\n==> %s\n' "$*"; }
 ok() { printf '  ok  %s\n' "$*"; }
-fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'FAIL: %s\n' "$(printf '%s' "$*" | redact_text)" >&2; exit 1; }
 
 v2_cleanup() {
   local code=$?
@@ -249,11 +249,26 @@ cli_pid() {
   cat "$WORK/$1.pid"
 }
 
-# Redacts setup link tokens, cyfr:// links and QR block characters from logs
-# before printing them in failure messages.
+# Redacts setup links, cyfr:// links, cookies, session tokens and QR blocks
+# before printing diagnostic logs or failure messages.
+redact_text() {
+  python3 -I - "${PERSON_COOKIE:-}" "${BROWSER_COOKIE:-}" "${SETUP_TOKEN:-}" <<'PY'
+import re, sys
+text = sys.stdin.read()
+text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
+text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
+text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
+text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'&,}]+", r"\1<redacted>", text)
+for secret in sys.argv[1:]:
+    if secret:
+        text = text.replace(secret, "<redacted>")
+lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
+sys.stdout.write("".join(lines))
+PY
+}
+
 redact_log() {
-  sed -E 's|/setup#[0-9a-f]{64}|/setup#<redacted>|g; s|cyfr://[^[:space:]]+|cyfr://<redacted>|g' "$1" |
-    grep -v '[█▀▄]'
+  redact_text <"$1"
 }
 
 # Prefixed container name for one-off `docker run --rm` containers.
@@ -570,7 +585,7 @@ tailnet_join() {
   [ -z "$https" ] || docker exec "$join" standin tailnet --https off
   docker exec "$join" standin approve "$@" >/dev/null
   wait "$pid" || status=$?
-  grep -qF -- "$link" "$WORK/$log.log" || fail "cyfr access browser tailnet did not print approval link $link: $(tail -n 20 "$WORK/$log.log")"
+  grep -qF -- "$link" "$WORK/$log.log" || fail "cyfr access browser tailnet did not print approval link $link: $(redact_log "$WORK/$log.log" | tail -n 20)"
   return "$status"
 }
 
@@ -961,7 +976,7 @@ PY
     PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for V2 compose proof"
     step "laying down V2 stack files and writing .env via cyfr up (net ${PROOF_NET}.0/24)"
     if ! docker image inspect "$DEBIAN_HELPER" >/dev/null 2>&1; then
-      "$ROOT/scripts/ci/retry.sh" -- docker pull --quiet "$DEBIAN_HELPER" >/dev/null || fail "could not pull $DEBIAN_HELPER"
+      "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$DEBIAN_HELPER" >/dev/null || fail "could not pull $DEBIAN_HELPER"
     fi
     cp "$ROOT/apps/locus/keeper/seccomp/keeper.json" "$WORK/keeper.seccomp.json"
     cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$WORK/container.seccomp.json"
@@ -1423,7 +1438,7 @@ modes_case() {
       domain) cli_ok "to-$m" access browser domain --domain proof-home.example --yes ;;
       tailnet)
         if [ -z "$JOINED" ]; then
-          tailnet_join "to-$m" "--yes" || fail "tailnet join failed: $(tail -n 20 "$WORK/to-$m.log")"
+          tailnet_join "to-$m" "--yes" || fail "tailnet join failed: $(redact_log "$WORK/to-$m.log" | tail -n 20)"
           JOINED="$(env_value CYFR_TAILNET_NODE_ID)"
         else
           cli_ok "to-$m" access browser tailnet --yes
@@ -1681,10 +1696,10 @@ interrupt_case() {
 
 backup_take() {
   cli_ok "$1" backup
-  grep -qxF "The stack runs again." "$WORK/$1.log" || fail "cyfr backup did not restart stack: $(tail -n 20 "$WORK/$1.log")"
+  grep -qxF "The stack runs again." "$WORK/$1.log" || fail "cyfr backup did not restart stack: $(redact_log "$WORK/$1.log" | tail -n 20)"
   SNAPSHOT="$(sed -n "s/^The snapshot of release .* is in \(.*\); 'cyfr restore .*' puts it back\.\$/\1/p" "$WORK/$1.log")"
   RESTORE="$(sed -n "s/^The snapshot of release .* is in .*; '\(.*\)' puts it back\.\$/\1/p" "$WORK/$1.log")"
-  [ -f "$SNAPSHOT/snapshot.json" ] || fail "cyfr backup named no snapshot: $(tail -n 20 "$WORK/$1.log")"
+  [ -f "$SNAPSHOT/snapshot.json" ] || fail "cyfr backup named no snapshot: $(redact_log "$WORK/$1.log" | tail -n 20)"
   await_open
 }
 
@@ -1718,9 +1733,9 @@ restore_identity_case() {
   step "restore-identity: cyfr restore of A keeps Serve closed with tailnet_node_mismatch"
   status=0
   cli_run restore restore "$snapshot" || status=$?
-  [ "$status" -eq 3 ] || fail "cyfr restore exited $status, not 3: $(tail -n 20 "$WORK/restore.log")"
+  [ "$status" -eq 3 ] || fail "cyfr restore exited $status, not 3: $(redact_log "$WORK/restore.log" | tail -n 20)"
   mismatch="$(expected "tailnet_node_mismatch sentence" render tailnet_node_mismatch node=cyfr-1.proof.ts.net env=cyfr.proof.ts.net)" || exit 1
-  grep -qF -- "$mismatch" "$WORK/restore.log" || fail "missing mismatch sentence: $(tail -n 20 "$WORK/restore.log")"
+  grep -qF -- "$mismatch" "$WORK/restore.log" || fail "missing mismatch sentence: $(redact_log "$WORK/restore.log" | tail -n 20)"
   [ "$(env_value CYFR_HOST)" = cyfr.proof.ts.net ] && [ "$(env_value CYFR_TAILNET_NODE_ID)" = "$a_id" ] ||
     fail ".env does not hold A after restore"
   await_open
@@ -1920,7 +1935,7 @@ restore_person_case() {
   step "restore-person: cyfr restore as non-root person"
   status=0
   cli_run restore-person restore "$snapshot" || status=$?
-  [ "$status" -eq 0 ] || fail "cyfr restore exited $status: $(tail -n 20 "$WORK/restore-person.log")"
+  [ "$status" -eq 0 ] || fail "cyfr restore exited $status: $(redact_log "$WORK/restore-person.log" | tail -n 20)"
   ! grep -q sudo "$WORK/restore-person.log" || fail "restore mentioned sudo"
   grep -q "^Declared restore " "$WORK/restore-person.log" || fail "restore did not declare"
   expect_head_v2 none localhost
@@ -2006,7 +2021,7 @@ kept_folder_round_trip() {
   docker volume rm "$volume" >"$WORK/homes-rm.log" 2>&1 || fail "could not remove homes volume"
   status=0
   cli_run homes-restore restore "$SNAPSHOT" || status=$?
-  [ "$status" -eq 0 ] || fail "homes restore exited $status: $(tail -n 20 "$WORK/homes-restore.log")"
+  [ "$status" -eq 0 ] || fail "homes restore exited $status: $(redact_log "$WORK/homes-restore.log" | tail -n 20)"
   after="$(kept_file)" || fail "sign-in missing after restore"
   [ "$after" = "$before" ] || fail "sign-in mismatch: '$after' vs '$before'"
   long="$(kept_longest)"
@@ -2119,15 +2134,17 @@ PY
 calls_reset() { : >"$FAULTS/calls"; }
 
 update_old_home() {
-  local ref
+  local ref caddy_ref ts_ref
   step "starting old release $OLD_VERSION with person data"
-  for ref in "$(pinned_ref caddy)" "$(pinned_ref tailscale/tailscale)"; do
+  caddy_ref="$(pinned_ref caddy)"
+  ts_ref="$(pinned_ref tailscale/tailscale)"
+  for ref in "$caddy_ref" "$ts_ref"; do
     if ! docker image inspect "$ref" >/dev/null 2>&1; then
-      "$ROOT/scripts/ci/retry.sh" -- docker pull --quiet "$ref" >/dev/null || fail "could not pre-pull $ref"
+      "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$ref" >/dev/null || fail "could not pre-pull $ref"
     fi
   done
   shim_install
-  printf '%s\n' "ghcr.io/cyfrworks/cyfr@$NEW_DIGEST" "ghcr.io/cyfrworks/cyfr-locus@$LOCUS_DIGEST" >"$FAULTS/release-pulls"
+  printf '%s\n' "ghcr.io/cyfrworks/cyfr@$NEW_DIGEST" "ghcr.io/cyfrworks/cyfr-locus@$LOCUS_DIGEST" "$caddy_ref" "$ts_ref" >"$FAULTS/release-pulls"
   cli_ok up-old up
   await_open
   person_data
