@@ -603,7 +603,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/locus_pool_test.exs", ~w(replies invalid_replies)}
     ],
     "layout.json" => [
-      {"apps/prima/test/prima/layout_test.exs", ~w(valid canonical digest invalid unsupported)}
+      {"apps/prima/test/prima/layout_test.exs", ~w(valid canonical digest invalid unsupported)},
+      {"web/prism/app/test/layout.test.ts", ~w(valid)}
     ],
     "link.json" => [
       {"apps/codex/desktop/test/link.test.mjs", ~w(names)},

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The kernel's own page: what lets something act for its person, and only
+// the kernel may change. Which devices sign in as them, what they answered
+// for good, and who is invited. It is opened from the kernel's bar alone,
+// and no lower ring can ask for it.
+
+import type { Confirmations } from "./confirm.ts";
+import { el } from "./dom.ts";
+import type { Forms } from "./forms.ts";
+import { isObject } from "./wire/port.ts";
+
+type Act = [label: string, op: string, args: Record<string, unknown>];
+
+const part = (title: string, rows: HTMLElement[], none = ""): HTMLElement[] => [el("h3", {}, title), ...(rows.length > 0 ? rows : [el("p", {}, none)])];
+
+/** Reads how all of it stands and shows it, if `may` still says so by then. */
+export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean): Promise<void> {
+  /** A button that gives something to somebody: a click that was on its way before the page was there gives nobody anything. */
+  const button = (label: string, run: () => unknown) => {
+    const made = el("button", { type: "button" }, label);
+    made.addEventListener("click", () => void (forms.guard.holds || run()));
+    return made;
+  };
+  /** One thing, how it stands, and what its person can do about it. */
+  const row = (what: unknown, stands: string, ...acts: Act[]): HTMLElement => {
+    const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, String(what)), ` ${stands}`));
+    for (const [label, op, args] of acts) {
+      const does = button(label, async () => {
+        does.disabled = true;
+        const outcome = await calls.call(op, args);
+        does.disabled = false;
+        // What it says now moves the rows beneath it under the pointer.
+        forms.guard.arm();
+        if (!("refusal" in outcome)) made.replaceChildren(el("p", {}, `${what}: done.`));
+        // A change to sign for is asked by the home's card, over this page.
+        else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
+      });
+      made.append(does);
+    }
+    return made;
+  };
+
+  const [waiting, known, answers, me] = await Promise.all([
+    calls.list("pairing.waiting", "waiting", "device", "devices"),
+    calls.list("session.list", "listed", "device", "devices"),
+    calls.list("system.answers", "answers", "answer"),
+    calls.call("athanor.get", {}),
+  ]);
+  if (!may()) return;
+  const devices = [
+    ...(waiting ?? []).map(({ device, name }) => row(name, "asks to sign in as you", ["Refuse", "pairing.settle", { device, verdict: "refuse" }], ["Let in", "pairing.settle", { device, verdict: "admit" }])),
+    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name }) => row(name, "removed", ["Let back in", "pairing.readmit", { device }])),
+  ];
+  const answered = (answers ?? []).map(({ answer, verdict, caller, about }) => {
+    const broaden: Act[] = verdict === "allow" && String(caller).startsWith("r:") ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
+    return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, ["Forget", "system.forget", { answer }], ...broaden);
+  });
+  const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
+  void forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
+    ...part("Devices", devices, "None waits."),
+    ...part("Answered for good", answered, "Nothing: you are asked each time."),
+    ...(isAdministrator ? part("People", [button("Invite someone", () => forms.invite())]) : []),
+  ]);
+  // What could not be read is said, and never shown as nothing.
+  if (!waiting || !known || !answers || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+}

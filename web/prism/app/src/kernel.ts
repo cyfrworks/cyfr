@@ -5,28 +5,7 @@
 // address to call and no cookie to call with, so every operation, stream
 // and frame is asked of the kernel, which carries what it may.
 
-import type * as channel from "./gen/channel.ts";
-import type * as frame from "./gen/frame.ts";
-import type * as message from "./gen/message.ts";
-import type * as run from "./gen/run.ts";
-import type * as system from "./gen/system.ts";
-import type * as thread from "./gen/thread.ts";
-import type * as vault from "./gen/vault.ts";
-
-export type Operations = channel.Operations &
-  frame.Operations &
-  message.Operations &
-  run.Operations &
-  system.Operations &
-  thread.Operations &
-  vault.Operations;
-export type Streams = channel.Streams &
-  frame.Streams &
-  message.Streams &
-  run.Streams &
-  system.Streams &
-  thread.Streams &
-  vault.Streams;
+import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 
 /** Why something was not done, as the home or the kernel said it. */
 export interface Refusal {
@@ -64,11 +43,49 @@ export interface Opened {
   title: string;
 }
 
-export type FrameVerb = { frame_id: string; verb: "ready" | "title" | "close"; args: Record<string, unknown> };
+/** What a tincture is opened on. */
+export interface Subject {
+  kind: "run" | "thread" | "schedule" | "entry" | "file";
+  id: string;
+}
+
+/** What an open frame did, as the kernel read it. */
+export type FrameVerb = { frame_id: string } & (
+  | { verb: "ready" | "close"; args: Record<string, never> }
+  | { verb: "title"; args: { title: string } }
+  | { verb: "open"; args: { ref: string; subject?: Subject } }
+  | { verb: "settings"; args: { page: string; ref?: string } }
+  | { verb: "show"; args: { file: string } }
+);
+
+/** Where a frame goes: what covers it is said from its own corner. */
+export interface Placing {
+  rect: Rect;
+  visible: boolean;
+  posture?: Posture;
+  covered?: Rect[];
+}
+
+/** A screen of a desk, or one held in a hand. */
+export type Posture = "desk" | "hand";
+
+/** How one of the kernel's own forms ended. */
+export interface Filled {
+  state: "done" | "signing" | "closed";
+}
 
 /** Who hears a stream. */
 export interface Listener<Item> {
-  item(item: Item): void;
+  /** One item, and its place in the stream. */
+  item(item: Item, seq: string): void;
+  end(reason: string): void;
+}
+
+/** Who follows a stream past what the home replays: `reread` drops what was read, which the stream then says anew. */
+export interface Follower<Item> {
+  item(item: Item, seq: string): void;
+  reread(): void;
+  /** It is over, and not for having fallen behind. */
   end(reason: string): void;
 }
 
@@ -97,8 +114,8 @@ export class Kernel {
   }
 
   /** Calls an operation. Rejects with `Refused` when it was not done. */
-  call<Name extends keyof Operations>(op: Name, args: Operations[Name]["args"]): Promise<Operations[Name]["answer"]> {
-    return this.#ask({ t: "op", op, args, idem: crypto.randomUUID() }) as Promise<Operations[Name]["answer"]>;
+  call<Name extends Operation>(op: Name, args: Args<Name>): Promise<Answer<Name>> {
+    return this.#ask({ t: "op", op, args, idem: crypto.randomUUID() }) as Promise<Answer<Name>>;
   }
 
   /** Reads a stream, after `cursor` when one is given. Returns what ends the reading. */
@@ -116,14 +133,39 @@ export class Kernel {
     };
   }
 
+  /**
+   * Reads a stream for as long as there is one. Fallen behind what the home
+   * replays (`gap`), it is read again from what the home still holds, and
+   * its reader is told first. Returns what ends the reading.
+   */
+  follow<Name extends keyof Streams>(stream: Name, subject: Streams[Name]["subject"], on: Follower<Streams[Name]["item"]>): () => void {
+    let stop: () => void;
+    let over = false;
+    const read = () => {
+      stop = this.sub(stream, subject, {
+        item: (item, seq) => on.item(item, seq),
+        end: (reason) => {
+          if (reason !== "gap") return on.end(reason);
+          on.reread();
+          if (!over) read();
+        },
+      });
+    };
+    read();
+    return () => {
+      over = true;
+      stop();
+    };
+  }
+
   /** Opens an entry in a frame of the kernel's, on the data `binding` names. */
   openFrame(entry: string, binding: FrameBinding): Promise<Opened> {
     return this.#ask({ t: "open_frame", entry, binding }) as Promise<Opened>;
   }
 
   /** Says where a frame goes. Only its place is the application's to say. */
-  placeFrame(frameId: string, rect: Rect, visible: boolean): void {
-    this.#post({ t: "place_frame", frame_id: frameId, rect, visible });
+  placeFrame(frameId: string, placing: Placing): void {
+    this.#post({ t: "place_frame", frame_id: frameId, ...placing });
   }
 
   closeFrame(frameId: string): void {
@@ -131,8 +173,23 @@ export class Kernel {
   }
 
   /** Asks the kernel for one of its own forms. The application learns only how it ended. */
-  form(act: "secret_form" | "pair_form"): Promise<{ state: "done" | "signing" | "closed" }> {
-    return this.#ask({ t: "host", act }) as Promise<{ state: "done" | "signing" | "closed" }>;
+  form(act: "secret_form" | "pair_form" | "share_form"): Promise<Filled> {
+    return this.#ask({ t: "host", act }) as Promise<Filled>;
+  }
+
+  /** Asks to open a web page in a tab of its own, which its person allows in the kernel's bar. Resolves to whether they did. */
+  async openLink(url: string): Promise<boolean> {
+    return "opened" in ((await this.#ask({ t: "host", act: "open_link", arg: url })) as object);
+  }
+
+  /** Asks to copy plain text, which its person allows in the kernel's bar. Resolves to whether they did. */
+  async copy(text: string): Promise<boolean> {
+    return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
+  }
+
+  /** Asks to save the file at `path` of the person's own, which they allow in the kernel's bar. Resolves to whether they did. */
+  async download(path: string): Promise<boolean> {
+    return "saved" in ((await this.#ask({ t: "host", act: "download", arg: { kind: "file", path } })) as object);
   }
 
   /** One message of the kernel's. */
@@ -154,7 +211,7 @@ export class Kernel {
           this.#post({ t: "credit", id, n: CREDIT - stream.unspent });
           stream.unspent = CREDIT;
         }
-        stream.on.item(data.data);
+        stream.on.item(data.data, String(data.seq));
         return;
       }
       case "end": {

@@ -28,7 +28,7 @@ const frameId = (nth) => `frm_01a09fee-045b-770b-b745-a62792bb879${nth}`;
 /** Serves the harness, the built SDK and each open frame's own files, and keeps what was asked of `/plan`, which a card links to. */
 async function serve() {
   const { sdk } = JSON.parse(await readFile(at("../dist/manifest.json"), "utf8"));
-  const bundled = await build({ stdin: { contents: 'import { TinctureHome } from "./tincture-home.ts"; globalThis.home = new TinctureHome(document.querySelector("main")); document.querySelector("header").append(home.frames.bar);', resolveDir: at("."), loader: "ts" }, bundle: true, format: "iife", write: false });
+  const bundled = await build({ stdin: { contents: 'import { TinctureHome } from "./tincture-home.ts"; globalThis.home = new TinctureHome(document.querySelector("main")); document.querySelector("header").append(home.frames.bar.element);', resolveDir: at("."), loader: "ts" }, bundle: true, format: "iife", write: false });
   const folders = new Map();
   const planned = [];
   let origin = "";
@@ -126,12 +126,12 @@ await proof(async (keep) => {
     if (seed.members.includes("openLink")) {
       const link = await came("open_link", `${server.origin}/plan`);
       assert.deepEqual([link.url, link.revision], [`${server.origin}/plan`, 228]);
-      const shown = () => page.call(HOME, () => (home.frames.bar.hidden ? null : home.frames.bar.querySelector("strong").textContent));
+      const shown = () => page.call(HOME, () => (home.frames.bar.element.hidden ? null : home.frames.bar.element.querySelector("strong").textContent));
       assert.equal(await until("the kernel's bar", shown), new URL(server.origin).host);
       // A page of its own is opened for a person's press alone, so it is the mouse that presses.
       const pressLink = async () => {
         const [x, y] = await page.call(HOME, () => {
-          const { x, y, width, height } = home.frames.bar.querySelector("a").getBoundingClientRect();
+          const { x, y, width, height } = home.frames.bar.element.querySelector("a").getBoundingClientRect();
           return [x + width / 2, y + height / 2];
         });
         for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });

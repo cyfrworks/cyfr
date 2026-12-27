@@ -22,7 +22,10 @@ export type ToKernel =
   | { t: "open_frame"; id: number; entry: string; binding: FrameBinding }
   | { t: "close_frame"; frame_id: string }
   | { t: "place_frame"; frame_id: string; rect: Rect; visible: boolean; posture?: "desk" | "hand"; covered?: Rect[] }
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" };
+  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" }
+  /** An address, or plain text. */
+  | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
+  | { t: "host"; id: number; act: "download"; arg: { kind: "file"; path: string } };
 
 /** The kernel to the application. */
 export type ToApp =
@@ -79,10 +82,12 @@ const reagent = /^r:[a-z0-9][a-z0-9._-]*:[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 
 export const isFrameId = (value: unknown): value is string => typeof value === "string" && frameId.test(value);
 
+const thread = new RegExp(`^thr_${uuidv7}$`);
+const shared = new RegExp(`^sth_${uuidv7}$`);
+/** A thread named as the other kind is neither: whose it is decides who may read what is drawn of it. */
 function isBinding(value: unknown): value is FrameBinding {
   if (value === "tincture") return true;
-  if (!isObject(value) || Object.keys(value).length !== 1) return false;
-  return text(Object.hasOwn(value, "thread") ? value.thread : value.shared, 200);
+  return isObject(value) && Object.keys(value).length === 1 && (thread.test(String(value.thread)) || shared.test(String(value.shared)));
 }
 
 function isRect(value: unknown): value is Rect {
@@ -176,10 +181,11 @@ function isAct(value: unknown): value is { card: string } {
 /** Acts that stand or fall together: one or more, and no card twice. */
 const isActs = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every(isAct) && new Set(value.map(({ card }) => card)).size === value.length;
 
+/** Reads a value as the message `is` knows, or as nothing. */
+const reader = <Message>(is: (m: Held) => boolean) => (value: unknown): Message | undefined => (isObject(value) && is(value) ? (value as Message) : undefined);
+
 /** `value` as a message of the application's, or nothing. */
-export function readToKernel(value: unknown): ToKernel | undefined {
-  return isObject(value) && fromApp(value) ? (value as ToKernel) : undefined;
-}
+export const readToKernel = reader<ToKernel>(fromApp);
 
 function fromApp(m: Held): boolean {
   switch (m.t) {
@@ -212,16 +218,17 @@ function fromApp(m: Held): boolean {
         (m.covered === undefined || (Array.isArray(m.covered) && m.covered.length <= 64 && m.covered.every(isRect)))
       );
     case "host":
-      return only(m, "t", "id", "act") && count(m.id) && (m.act === "secret_form" || m.act === "pair_form" || m.act === "share_form");
+      if (!count(m.id)) return false;
+      if (m.act === "secret_form" || m.act === "pair_form" || m.act === "share_form") return only(m, "t", "id", "act");
+      if (!only(m, "t", "id", "act", "arg")) return false;
+      return m.act === "open_link" ? isLink(m.arg) : m.act === "download" ? isObject(m.arg) && only(m.arg, "kind", "path") && m.arg.kind === "file" && text(m.arg.path, 1024) : m.act === "copy" && text(m.arg, 65_536);
     default:
       return false;
   }
 }
 
 /** `value` as a message of a frame's, or nothing. */
-export function readFromFrame(value: unknown): FromFrame | undefined {
-  return isObject(value) && isJson(value) && fromFrame(value) ? (value as FromFrame) : undefined;
-}
+export const readFromFrame = reader<FromFrame>((m) => isJson(m) && fromFrame(m));
 
 function fromFrame(m: Held): boolean {
   switch (m.t) {
@@ -282,9 +289,7 @@ function isVerb(m: Held, args: Held): boolean {
 }
 
 /** `value` as what the home says to a frame, or nothing. */
-export function readToFrame(value: unknown): ToFrame | undefined {
-  return isObject(value) && toFrame(value) ? (value as ToFrame) : undefined;
-}
+export const readToFrame = reader<ToFrame>(toFrame);
 
 function toFrame(m: Held): boolean {
   switch (m.t) {

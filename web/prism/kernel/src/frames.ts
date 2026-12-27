@@ -9,15 +9,18 @@
 // is not carried is refused to the frame that made it, and says why.
 
 import { mayRequest } from "./allow.ts";
-import { GUARD_MS } from "./cards.ts";
+import type { Bar } from "./bar.ts";
 import { el } from "./dom.ts";
-import { refused } from "./sync.ts";
+import { lost, refused } from "./sync.ts";
 import { type FromFrame, type Rect, type ToApp, type Told, count, isFrameId, isObject, none, readFromFrame, readToFrame } from "./wire/port.ts";
 
 /** How long a link may wait, for the home and then for its person: less than its page waits for the answer, so that none is opened that its page was told was not. */
 export const LINK_MS = 25_000;
 /** How often its person may close the form of a secret a frame asks for before that frame may ask no more. */
 export const CREDENTIAL_ASKS = 3;
+
+/** A link a frame asked to open, and what stops its wait and takes the question back. */
+type Link = { url: string; stop(): void };
 
 interface Open {
   /** The version it is, as the home named it. */
@@ -29,7 +32,7 @@ interface Open {
   /** What it asked that the home has not answered, and each stream it has open: the home's word is taken on these alone. */
   asked: Map<number, "call" | "stream">;
   /** The links it asked to open, by the call each was asked in, until one is opened or let go. The home is asked first whether its card holds one. */
-  links: Map<number, { url: string; stop(): void }>;
+  links: Map<number, Link>;
   /** Whether its person can see it: it is shown, and what covers it leaves some of it bare. */
   seen: boolean;
   covered: Rect[];
@@ -72,17 +75,15 @@ function covers(rects: Rect[], width: number, height: number): boolean {
 }
 
 export class Frames {
-  /** Where the kernel asks before it opens a link: outside the stage, where no frame draws. */
-  readonly bar = el("aside", { class: "link", "aria-label": "Open a link", "aria-live": "polite", hidden: "" });
-  /** The link the bar asks about. */
-  #link: { open: Open; id: number } | undefined;
+  /** Where its person is asked before a link opens. */
+  readonly bar: Bar;
   readonly #open = new Map<string, Open>();
   readonly #stage: HTMLElement;
   readonly #carrier: Carrier;
 
   /** Frames are made in `stage`, where the application's own frame is. */
-  constructor(stage: HTMLElement, carrier: Carrier) {
-    [this.#stage, this.#carrier] = [stage, carrier];
+  constructor(stage: HTMLElement, carrier: Carrier, bar: Bar) {
+    [this.#stage, this.#carrier, this.bar] = [stage, carrier, bar];
   }
 
   /**
@@ -172,7 +173,7 @@ export class Frames {
    * link is asked about any more.
    */
   lost(): void {
-    const refusal = refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.");
+    const refusal = lost();
     for (const open of this.#open.values()) {
       for (const id of [...open.links.keys()]) this.#unlink(open, id, "cancelled");
       for (const id of open.asked.keys()) open.port.postMessage({ t: "result", id, refusal });
@@ -234,19 +235,12 @@ export class Frames {
     return saved === true;
   }
 
-  /** Asks the person whether to open a link of `open`'s, naming the host it goes to. One asked about before is not opened. */
+  /** Asks the person whether to open a link of `open`'s. */
   #confirm(open: Open, id: number): void {
-    const { url } = open.links.get(id) as { url: string };
-    if (this.#link) this.#unlink(this.#link.open, this.#link.id, "cancelled");
-    // A click meant for what stood here before is none of this link's.
-    const armedAt = performance.now() + GUARD_MS;
-    const link = el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "Open");
-    link.addEventListener("click", (event) => (performance.now() < armedAt ? event.preventDefault() : this.#unlink(open, id, "opened")));
-    const cancel = el("button", { type: "button" }, "Cancel");
-    cancel.addEventListener("click", () => this.#unlink(open, id, "cancelled"));
-    this.bar.replaceChildren(el("p", {}, "Open ", el("strong", {}, new URL(url).host), " in a new tab?"), cancel, link);
-    this.bar.hidden = false;
-    this.#link = { open, id };
+    const link = open.links.get(id) as Link;
+    const { url, stop } = link;
+    const drop = this.bar.link(url, (yes) => this.#unlink(open, id, yes ? "opened" : "cancelled"));
+    link.stop = () => (stop(), drop());
   }
 
   /** What became of a link: its page is told, and it is asked about no more, by the home's word or in the bar. */
@@ -258,10 +252,6 @@ export class Frames {
 
   #forget(open: Open, id: number): boolean {
     open.links.get(id)?.stop();
-    if (this.#link?.open === open && this.#link.id === id) {
-      this.#link = undefined;
-      this.bar.hidden = true;
-    }
     return open.links.delete(id);
   }
 }

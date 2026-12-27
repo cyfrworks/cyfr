@@ -29,7 +29,11 @@ export interface Hooks {
   revoke(reason: string): void;
   connected(is: boolean): void;
   frame(frameId: string, msg: unknown): void;
+  /** Makes a call at the home's own door for one, for what the socket does not hold. Nothing when it was not reached. */
+  post(path: string, body: string, headers: Record<string, string>): Promise<Posted | undefined>;
 }
+/** What a door of the home's answered. */
+export type Posted = { ok: boolean; json(): Promise<unknown> };
 
 export type Outcome = { ok: unknown } | { refusal: Rejection };
 export type Seq = string | number;
@@ -56,6 +60,8 @@ interface Stream {
 
 /** The most a text frame of `/sync` holds. */
 export const FRAME_BYTES = 256 * 1024;
+/** The most the door for a call takes. */
+const CALL_BYTES = 1024 * 1024;
 /** How long nothing may come in before the socket is taken for gone. */
 export const SILENCE_MS = 10_000;
 /** The most credit a stream has at once. What the home is given past it, it does not count. */
@@ -73,17 +79,19 @@ const sessionId = new RegExp(`^ses_${uuidv7}$`);
 // JSON writes half of a surrogate pair as an escape of its own, and the home reads no such text.
 const HALF = /(?:^|[^\\])(?:\\\\)*\\ud[89a-f]/;
 
-/** `frame` as the text the home takes, or nothing: what JSON has no text for, text no home reads, or more than a frame holds. */
-function written(frame: object): string | undefined {
+/** `frame` as the text the home takes, or nothing: what JSON has no text for, text no home reads, or more than `most` bytes, which a frame holds. */
+function written(frame: object, most = FRAME_BYTES): string | undefined {
   try {
     const text = JSON.stringify(frame);
-    return HALF.test(text) || utf8(text).length > FRAME_BYTES ? undefined : text;
+    return HALF.test(text) || utf8(text).length > most ? undefined : text;
   } catch {
     return undefined;
   }
 }
-/** Whether the home takes `frame`: a call that is kept to be made later is asked this before anything is spent on it. */
-export const sendable = (frame: object): boolean => written(frame) !== undefined;
+/** Whether the home takes the call `frame`, over the socket or at its door: one that is kept to be made later is asked this before anything is spent on it. */
+export const sendable = (frame: object): boolean => written(frame, CALL_BYTES) !== undefined;
+/** Why what was asked is not known to be done, or not to be. */
+export const lost = () => refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.");
 const unsendable = () => refused("invalid_argument", "unsendable", "That is not something a request holds, or more than one holds.");
 
 export class Sync {
@@ -139,17 +147,26 @@ export class Sync {
   /**
    * Makes a call, and makes it again over a new socket until it is answered.
    * One the home answers `once` only is sent a single time: when its answer
-   * is lost with the socket, it resolves as uncertain.
+   * is lost with the socket, it resolves as uncertain. One that is more
+   * than a frame holds is made at the home's door for a call.
    */
   call(op: string, args: object, idem: string, confirmation?: string, once = false): Promise<Outcome> {
     const call: Call = { t: "call", id: this.#next++, op, args, idem, ...(confirmation ? { confirmation } : {}) };
     if (this.#stopped) return Promise.resolve({ refusal: refused("unauthenticated", "no_session", "You are signed out.") });
-    if (!written(call)) return Promise.resolve({ refusal: unsendable() });
+    if (!written(call)) return this.#post(call);
     return new Promise((done) => {
       const asked: Asked = { call, done, once, sent: false };
       this.#calls.set(call.id, asked);
       if (this.#ready) this.#ask(asked);
     });
+  }
+
+  async #post(call: Call): Promise<Outcome> {
+    if (!sendable(call)) return { refusal: unsendable() };
+    const { op, args, idem, confirmation } = call;
+    const said = await this.#hooks.post(`/api/v2/call/${op}`, JSON.stringify(args), { "idempotency-key": String(idem), ...(confirmation ? { "cyfr-confirmation": confirmation } : {}) });
+    const answer = await said?.json().catch(() => undefined);
+    return said?.ok && answer !== undefined ? { ok: answer } : { refusal: readRejection(answer) ?? lost() };
   }
 
   /**
@@ -227,7 +244,7 @@ export class Sync {
     for (const [id, asked] of [...this.#calls]) {
       if (!asked.once || !asked.sent) continue;
       this.#calls.delete(id);
-      asked.done({ refusal: refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.") });
+      asked.done({ refusal: lost() });
     }
     this.#hooks.connected(false);
     if (this.#stopped) return;
