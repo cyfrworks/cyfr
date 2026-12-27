@@ -93,22 +93,25 @@ const read = async (request) => {
   return body;
 };
 /** Who answers at each name, and who opens a socket there. */
-const HOSTS = { "dir.test": account, "api.openai.com": model, "api.telegram.org": telegram, "discord.com": discord, "graph.facebook.com": whatsapp, "wttr.in": forecast };
-const SOCKETS = { "gateway.discord.gg": gateway, "gateway-slice.discord.gg": gateway };
+const HOSTS = new Map([["dir.test", account], ["api.openai.com", model], ["api.telegram.org", telegram], ["discord.com", discord], ["graph.facebook.com", whatsapp], ["wttr.in", forecast]]);
+const SOCKETS = new Map([["gateway.discord.gg", gateway], ["gateway-slice.discord.gg", gateway]]);
 const nobody = (request, response) => void response.writeHead(421).end();
 const world = createServer({ cert: readFileSync(`${folder}/tls.crt`), key: readFileSync(`${folder}/tls.key`) }, async (request, response) => {
   const body = await read(request);
-  await (HOSTS[request.headers.host] ?? nobody)(request, response, body);
+  const answers = HOSTS.get(request.headers.host) ?? nobody;
+  await answers(request, response, body);
 });
 world.on("upgrade", (request, stream, first) => {
-  const opens = SOCKETS[request.headers.host];
+  const opens = SOCKETS.get(request.headers.host);
   if (opens) opens(request, stream, first);
   else stream.destroy();
 });
 /** What the proof does to it, each answered with what came of it. */
-const STEERED = { "/asked": () => asked, "/release": release, ...Object.fromEntries(Object.entries(happening).map(([what, happens]) => [`/${what}`, happens])) };
+const STEERED = new Map([["/asked", () => asked], ["/release", release], ...Object.entries(happening).map(([what, happens]) => [`/${what}`, happens])]);
 const steering = plain(async (request, response) => {
   const body = await read(request);
-  json(response, (await STEERED[request.url](JSON.parse(body || "{}"))) ?? {});
+  const does = STEERED.get(request.url);
+  if (!does) return json(response, { error: "not_found" }, 404);
+  json(response, (await does(JSON.parse(body || "{}"))) ?? {});
 });
 world.listen(443, () => steering.listen(8080, () => process.stdout.write('{"listening":true}\n')));
