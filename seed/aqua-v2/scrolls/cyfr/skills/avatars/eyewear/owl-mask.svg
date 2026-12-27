@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#5a453a" data-accent="#f0e2c4">
+  <g stroke-linecap="round" stroke-linejoin="round" stroke="var(--main, #241a16)" stroke-width="11">
+    <path d="M76 176 C116 176 154 186 190 208 Q256 228 322 208 C358 186 396 176 436 176 C424 198 418 222 414 252 C408 302 372 322 338 318 C306 314 284 298 256 276 C228 298 206 314 174 318 C140 322 104 302 98 252 C94 222 88 198 76 176 Z" fill="var(--main, #5a453a)" />
+    <circle cx="165" cy="256" r="46" fill="var(--accent, #f0e2c4)" stroke-width="8" /><circle cx="347" cy="256" r="46" fill="var(--accent, #f0e2c4)" stroke-width="8" />
+    <circle cx="165" cy="256" r="26" fill="var(--glow, #55d5ef)" stroke-width="9" /><circle cx="347" cy="256" r="26" fill="var(--glow, #55d5ef)" stroke-width="9" />
+    <path d="M234 250 Q256 236 278 250 L256 300 Z" fill="var(--accent, #cf9c42)" stroke-width="9" />
+    <path d="M112 196 L146 204 M400 196 L366 204 M210 226 L228 236 M302 226 L284 236" fill="none" stroke="var(--main, #8d705f)" stroke-width="8" data-from="48" />
+    <g fill="var(--glow-core, #c4f0f9)" stroke="none" data-from="48"><circle cx="157" cy="248" r="8" /><circle cx="339" cy="248" r="8" /></g>
+  </g>
+</svg>
