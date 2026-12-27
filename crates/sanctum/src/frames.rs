@@ -18,6 +18,7 @@ use crate::Core;
 use crate::deck;
 use crate::entropy;
 use crate::gate::{Basis, Caller, NOWHERE, PersonCaller, Session};
+use crate::ports::FrameFacts;
 use crate::rows::{Audience, CardState, FrameRow, Kept, Subject};
 use crate::shares::{SharedUse, Shares};
 use crate::tables::{Rows, RowsMut};
@@ -297,7 +298,9 @@ pub(crate) fn end_of_share(
     Ok(end(rows, ending)?)
 }
 
-/// Ends the frames of `entry` in `athanor` that show one of `manifests`.
+/// Ends the frames of `entry` in `athanor` that show one of `manifests`. One
+/// of a shared thread shows that thread's own page, which nothing in its
+/// person's athanor changes.
 pub(crate) fn end_of_manifests(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
@@ -306,7 +309,9 @@ pub(crate) fn end_of_manifests(
 ) -> Kept<()> {
     let open = rows.frames_in(athanor)?.into_iter();
     let shows = |frame: &FrameRow| {
-        names(&entry.unversioned(), &frame.entry) && manifests.contains(&frame.manifest)
+        !matches!(frame.binding, FrameBinding::Shared(_))
+            && names(&entry.unversioned(), &frame.entry)
+            && manifests.contains(&frame.manifest)
     };
     end(rows, open.filter(shows))
 }
@@ -374,12 +379,14 @@ impl Frames {
         if matches!(frame.binding, FrameBinding::Shared(_)) {
             return Err(NOWHERE);
         }
-        self.add(tx, self.opens(tx, grant, session)?, frame)
+        let facts = self.shown(tx, grant, &frame)?;
+        self.add(tx, self.opens(tx, grant, session)?, frame, facts)
     }
 
-    /// Opens a frame of the grant's person's own tincture on the shared
-    /// thread `seat` is in: what its data is, everyone who sits there reads.
-    /// It ends with the seat, and with the session.
+    /// Opens a frame of the page the shared thread `seat` is in has of its
+    /// own, whatever the grant's person has in their athanor: what its data
+    /// is, everyone who sits there reads. It ends with the seat, and with
+    /// the session.
     pub fn open_seated<'x>(
         &self,
         tx: &WriteTx<'x>,
@@ -393,7 +400,8 @@ impl Frames {
         if !of_seat || seat.person() != opens.person {
             return Err(NOWHERE);
         }
-        self.add(tx, opens, frame)
+        let facts = self.core.entries.page(&tx.shared(seat))?;
+        self.add(tx, opens, frame, facts)
     }
 
     /// Opens a frame of the tincture `used` shares, in its owner's athanor,
@@ -419,7 +427,8 @@ impl Frames {
             grant: used.grant(),
             share: Some(used.share()),
         };
-        self.add(tx, opens, frame)
+        let facts = self.shown(tx, used.grant(), &frame)?;
+        self.add(tx, opens, frame, facts)
     }
 
     /// A frame that `grant`'s own person opens there. Whoever entered an
@@ -440,11 +449,24 @@ impl Frames {
         })
     }
 
+    /// What the athanor of `grant` has under the name `frame` is opened by.
+    fn shown<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        grant: &AthanorGrant<'x>,
+        frame: &NewFrame,
+    ) -> Result<Option<FrameFacts>, Refusal> {
+        let entries = &self.core.entries;
+        entries.frame(&tx.read_athanor(grant), &frame.entry)
+    }
+
+    /// `facts` are of what there is to open where the frame is of.
     fn add<'x>(
         &self,
         tx: &WriteTx<'x>,
         opens: Opens<'_, 'x>,
         frame: NewFrame,
+        facts: Option<FrameFacts>,
     ) -> Result<FrameId, Refusal> {
         let (rows, now) = (self.core.rows_mut(tx), tx.now().0);
         let Opens {
@@ -461,11 +483,7 @@ impl Frames {
         if session.is_over(tx.now()) {
             return Err(NO_FRAME);
         }
-        // What is opened is the version its owner has, and no other.
-        let facts = self
-            .core
-            .entries
-            .frame(&tx.read_athanor(grant), &frame.entry)?;
+        // What is opened is the version that is there, and no other.
         let facts = facts.filter(|facts| facts.manifest == frame.manifest);
         facts.ok_or(NO_TINCTURE)?;
         let row = FrameRow {

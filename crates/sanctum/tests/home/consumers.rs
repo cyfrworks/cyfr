@@ -66,6 +66,10 @@ impl EntryFacts for Active {
             requests: vec![Pin::NAME],
         }))
     }
+
+    fn page(&self, rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
+        Tinctures.page(rows)
+    }
 }
 
 /// A home that hears what others owe.
@@ -154,6 +158,11 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
             }
         }
         let frame = apps.showing(&me, now).await;
+        // A shared thread's page is that thread's, whatever becomes of what
+        // it was copied from.
+        let thread = SharedThreadId::mint(nth, [9; 10]);
+        testing::seat(&home.sanctum, thread, person_of(&me)).await;
+        let of_thread = apps.at(&me, thread).await;
         of_old.insert(apps.asks(&me, frame, Pin::NAME, ARGS).await.unwrap());
         of_other.extend(before);
         let all: BTreeSet<_> = of_old.union(&of_other).copied().collect();
@@ -188,6 +197,7 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
         heard(home).await;
         assert_eq!(waiting(home, &me).await, of_other, "removed: {removed}");
         assert!(apps.enters(frame).await.is_err());
+        assert!(apps.enters(of_thread).await.is_ok());
         // It asks anew, and nobody else does.
         number += 2;
         let anew = of_code(&me, number - 1, "always.example", now);

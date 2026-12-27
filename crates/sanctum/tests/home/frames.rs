@@ -203,6 +203,10 @@ impl EntryFacts for Board {
         };
         Ok((entry.to_string() == TINCTURE).then_some(facts))
     }
+
+    fn page(&self, rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
+        Tinctures.page(rows)
+    }
 }
 
 /// A home whose tincture's app asks for things.
@@ -313,6 +317,14 @@ impl Entered {
     }
 }
 
+/// The page `thread` has of its own.
+fn page_of(thread: SharedThreadId) -> NewFrame {
+    NewFrame {
+        manifest: page_manifest(),
+        ..new(FrameBinding::Shared(thread))
+    }
+}
+
 impl Apps {
     async fn opens(&self, caller: &Caller, opens: Opens) -> Result<FrameId, Refusal> {
         let gate = self.home.sanctum.gate();
@@ -345,13 +357,10 @@ impl Apps {
     }
 
     /// A frame of `thread`, from a seat a test hands out.
-    async fn at(&self, caller: &Caller, thread: SharedThreadId) -> FrameId {
+    pub(super) async fn at(&self, caller: &Caller, thread: SharedThreadId) -> FrameId {
         let person = person_of(caller);
         let opens: Opens = Box::new(move |sanctum, tx, grant, session| {
-            let (seat, frame) = (
-                seated(tx, thread, person),
-                new(FrameBinding::Shared(thread)),
-            );
+            let (seat, frame) = (seated(tx, thread, person), page_of(thread));
             sanctum
                 .frames()
                 .open_seated(tx, grant, &seat, session, frame)
@@ -918,6 +927,20 @@ async fn a_frame_is_bound_to_one_place_by_the_right_that_opened_it() {
         (context.binding(), context.share(), context.person()),
         (FrameBinding::Thread(mine), None, person)
     );
+
+    // A shared thread shows the page it has, and not what whoever opens it
+    // has under that name.
+    let opens: Opens = Box::new(move |sanctum, tx, grant, session| {
+        let (seat, frame) = (
+            seated(tx, thread, person),
+            new(FrameBinding::Shared(thread)),
+        );
+        sanctum
+            .frames()
+            .open_seated(tx, grant, &seat, session, frame)
+    });
+    let refused = apps.opens(&me, opens).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "tincture_not_found");
 
     // One of a shared thread nobody sat them in opens nothing: the seat is
     // the rows' to say, each time.

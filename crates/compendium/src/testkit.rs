@@ -214,7 +214,11 @@ impl EntryFacts for Facts {
         _rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal> {
-        Ok(self.0.held(entry).as_ref().and_then(frame_facts))
+        Ok(self
+            .0
+            .held(entry)
+            .as_ref()
+            .and_then(|held| frame_facts(&held.manifest)))
     }
 }
 

@@ -20,6 +20,10 @@ use compendium::{
 };
 use prima::json::{Document, Value};
 use prima::{Class, FrameId, Refusal, Revision, ScopeId, ScopeSet, ThreadId, ThreadRef};
+use sanctum::ops::{
+    SharedThreadCreate, SharedThreadCreateAnswer, SharedThreadCreateArgs, SharedThreadHandlers,
+    SharedThreadRemove, SharedThreadRemoveArgs,
+};
 use sanctum::testing::{Directory, LiveGate, NoQuota, Parts, alice, athanor_of, people, person};
 use sanctum::{Caller, Event, ExecutionFences, RawCall, RawSubject, Sanctum, Source};
 use serde::Serialize;
@@ -50,7 +54,8 @@ impl Live {
             entries: Arc::new(Facts),
             fences,
             directory: Arc::new(Directory::holding(&[&alice()])),
-            catalog: compendium::ops::declare(sanctum::ops::declare(prima::Catalog::default())),
+            catalog: compendium::ops::declare(sanctum::ops::declare(prima::Catalog::default()))
+                .with::<SetPage>(),
             ..Parts::default()
         };
         let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
@@ -380,6 +385,91 @@ async fn a_page_of_a_tincture_that_was_removed_writes_nothing_more() {
     is_gone(0).await;
     let (again, _) = home.open("t:local.weather-lookup", None).await.unwrap();
     assert!(put(again, 0).await.unwrap() == written(1));
+}
+
+/// A shared thread is drawn by its own copy of a canvas: whoever sits there
+/// opens it by their seat, whatever they have in their own athanor.
+#[tokio::test]
+async fn a_shared_thread_is_drawn_by_the_page_it_has_of_its_own() {
+    let home = Live::new().await;
+    let me = home.alice.person().unwrap();
+    let gate = home.sanctum.gate();
+    let title = SharedThreadCreateArgs {
+        title: "Studio".to_owned(),
+    };
+    let call = gate.admit::<SharedThreadCreate>(&home.alice, raw(&title));
+    let made = SharedThreadHandlers::create(&*home.sanctum, call.await.unwrap()).await;
+    let SharedThreadCreateAnswer::Created { thread } = made.unwrap();
+    let there = Some(ThreadRef::Shared(thread));
+    let is_nowhere = async || {
+        let refused = home.open("t:local.canvas", there).await.unwrap_err();
+        assert_eq!(refused.class, Class::NotFound);
+    };
+    is_nowhere().await;
+
+    let athanor = home.athanor(&home.alice).await;
+    let copy = home.sanctum.store().read({
+        let compendium = home.compendium.clone();
+        move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            compendium
+                .frames()
+                .canvas(&tx.athanor(&grant), &entry("t:local.canvas"))
+        }
+    });
+    let frames = home.compendium.frames();
+    let page = frames
+        .stage_page(copy.await.unwrap(), thread, athanor)
+        .await;
+    let page = page.unwrap();
+    let sets = SetPageArgs {
+        thread,
+        canvas: entry("t:local.canvas"),
+        at: 0,
+    };
+    let call = gate
+        .admit::<SetPage>(&home.alice, raw(&sets))
+        .await
+        .unwrap();
+    let set = home.sanctum.store().write(Lane::Normal, {
+        let frames = home.compendium.frames();
+        move |tx| {
+            let seat = call.seat(tx, thread)?;
+            let by = PageWriter::Person(&call);
+            frames.copy_page(&tx.shared(&seat), by, page, Revision(0))
+        }
+    });
+    assert!(matches!(set.await, Ok(StateWrite::Written { .. })));
+
+    // It is the thread's by now, and removing what it was copied from takes
+    // nothing of it away.
+    let args = compendium::ops::EntryRemoveArgs {
+        entry: entry("t:local.canvas"),
+    };
+    let (own, _) = home.open("t:local.canvas", None).await.unwrap();
+    let (early, _) = home.open("t:local.canvas", there).await.unwrap();
+    let call = gate.admit::<compendium::ops::EntryRemove>(&home.alice, raw(&args));
+    let call = call.await.unwrap();
+    done(home.compendium.entries().remove(call).await.unwrap());
+    assert!(home.open("t:local.canvas", None).await.is_err());
+    assert!(home.put(own, None, ("a", Some("1"), 0)).await.is_err());
+    let (late, _) = home.open("t:local.canvas", there).await.unwrap();
+    assert!(home.put(early, there, ("a", Some("1"), 0)).await.unwrap() == written(1));
+    assert!(home.put(late, there, ("a", Some("2"), 1)).await.unwrap() == written(2));
+    let file = home.compendium.frames().file(late, "index.html").await;
+    assert!(file.is_ok());
+    // It is that page of the thread and no other tincture there.
+    let other = home.open("t:local.weather-lookup", there).await;
+    assert_eq!(other.unwrap_err().class, Class::NotFound);
+
+    // Whoever sits there no more has nothing of it open.
+    let leaves = SharedThreadRemoveArgs { person: me, thread };
+    let call = gate.admit::<SharedThreadRemove>(&home.alice, raw(&leaves));
+    let left = SharedThreadHandlers::remove(&*home.sanctum, call.await.unwrap()).await;
+    assert!(left.is_ok());
+    let refused = home.put(late, there, ("a", Some("3"), 2)).await;
+    assert_eq!(refused.map(drop).unwrap_err().class, Class::NotFound);
+    is_nowhere().await;
 }
 
 /// The call by which a person gives a shared thread a page, as whoever owns

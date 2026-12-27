@@ -4,22 +4,23 @@
 //! What Compendium answers for the crates below it. Each holds nothing, and
 //! reads through the transaction it is given.
 
-use arca::AthanorRead;
+use arca::{AthanorRead, SharedTx};
 use prima::digest::Digest;
 use prima::{EntryRef, Refusal};
 use sanctum::{EntryFacts, Execution, ExecutionFences, FrameFacts};
 
-use crate::builds;
-use crate::rows::{self, Held};
+use crate::manifest::Manifest;
+use crate::rows;
 use crate::tincture::rules::FramePolicy;
+use crate::{builds, frames};
 
 /// What the Gate asks of an entry.
 pub struct Facts;
 
-/// What the Gate is told a frame of the version may ask for, or none for a
-/// reagent.
-pub(crate) fn frame_facts(held: &Held) -> Option<FrameFacts> {
-    let policy = FramePolicy::of(&held.manifest)?;
+/// What the Gate is told a frame of the version `manifest` is of may ask
+/// for, or none for a reagent.
+pub(crate) fn frame_facts(manifest: &Manifest) -> Option<FrameFacts> {
+    let policy = FramePolicy::of(manifest)?;
     Some(FrameFacts {
         manifest: policy.manifest(),
         invokes: policy.invokes().to_vec(),
@@ -42,7 +43,14 @@ impl EntryFacts for Facts {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal> {
-        Ok(rows::find(rows, entry)?.as_ref().and_then(frame_facts))
+        Ok(rows::find(rows, entry)?
+            .as_ref()
+            .and_then(|held| frame_facts(&held.manifest)))
+    }
+
+    fn page(&self, rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
+        let page = frames::page(rows)?;
+        Ok(page.and_then(|(_, page)| frame_facts(&page.manifest)))
     }
 }
 

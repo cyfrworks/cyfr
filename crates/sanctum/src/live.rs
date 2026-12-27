@@ -21,7 +21,7 @@ use crate::cards::Arguments;
 use crate::channels::CHANNELS;
 use crate::deck;
 use crate::devices::{self, Connection};
-use crate::frames::{self, names};
+use crate::frames::{self, FrameBinding, names};
 use crate::gate::{
     Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
     Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
@@ -349,8 +349,11 @@ impl Asked {
         }
         let asked = self.resource.as_deref().map(EntryRef::parse);
         // What a visit runs would run as the share's owner, and this caller
-        // is the visitor.
-        let asks = !self.kernel_only && self.invokes && row.share.is_none();
+        // is the visitor. A shared thread's page does nothing in anybody's
+        // athanor: those who sit there gave it to the thread, and not to
+        // whoever opens it.
+        let theirs = row.share.is_none() && !matches!(row.binding, FrameBinding::Shared(_));
+        let asks = !self.kernel_only && self.invokes && theirs;
         let (true, Some(Ok(asked))) = (asks, asked) else {
             return Err(NOT_A_FRAMES);
         };

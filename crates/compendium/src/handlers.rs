@@ -716,7 +716,11 @@ impl FrameHandlers for Compendium {
                     Some(ThreadRef::Shared(thread)) => FrameBinding::Shared(thread),
                 },
             };
-            let frame = core.sanctum.frames().open(tx, &grant, session, frame)?;
+            let frames = core.sanctum.frames();
+            let frame = match &seat {
+                None => frames.open(tx, &grant, session, frame)?,
+                Some(seat) => frames.open_seated(tx, &grant, seat, session, frame)?,
+            };
             Frames::serves(&core, tx, frame, &serving)?;
             match &seat {
                 None => remember(&own, call.key(), frame)?,
