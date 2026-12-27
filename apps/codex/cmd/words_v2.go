@@ -88,3 +88,29 @@ const (
   cyfr up --no-interactive --no-pull
   cyfr up --force`
 )
+
+// What `cyfr access link` says of its show and its rotate.
+const (
+	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
+`
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation of the CYFR app that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+`
+)
+
+// rotateMovesAddress is whether a new tunnel key gives CYFR another address
+// on this computer: a home's there names no key.
+const rotateMovesAddress = false
+
+// linkTakers are who is given a new link: the app on the computer CYFR runs
+// on opens it in its folder, by no link.
+const linkTakers = "every installation of the CYFR app that reaches it by its link"
+
+// rotateShown is what a new tunnel key changes and leaves, private among it,
+// the address on this computer. The key an installation is on the device list
+// by is of the address its link names (shell.Homes.Join), so by a new link it
+// has another, which is on no list yet. rotateMade is what it changed.
+func rotateShown(private, _ string) string {
+	return "This gives CYFR a new tunnel key, and with it a new link, so " + linkTakers + " must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
+}
+
+func rotateMade(string) string { return "CYFR's link is new" }

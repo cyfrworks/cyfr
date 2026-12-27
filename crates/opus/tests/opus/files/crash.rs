@@ -197,8 +197,8 @@ static LEFT: LazyLock<(String, Vec<Left>)> = LazyLock::new(|| {
 pub(super) fn left_at(came: Came) -> (Case, String) {
     let (offer, left) = &*LEFT;
     let writes = left.iter().filter(|it| it.came == came).filter_map(|it| {
-        let (point, passes) = it.at?;
-        (point == Point::Write).then_some((passes, it))
+        let at = it.at?;
+        (at.point == Point::Write).then_some((at.passes, it))
     });
     let first = writes.min_by_key(|(passes, _)| *passes);
     let (_, first) = first.unwrap_or_else(|| panic!("it never came to {came:?}"));
@@ -213,7 +213,7 @@ fn an_acceptance_is_finished_from_wherever_its_process_ended() {
         let case = left.home.again();
         runtime().block_on(goes_on(&case.0, offer, left));
     });
-    let came = left.iter().filter_map(|it| Some((it.came, it.at?.0)));
+    let came = left.iter().filter_map(|it| Some((it.came, it.at?.point)));
     let came: Vec<_> = came.collect();
     // It was ended before the files were anybody's, on their way and once
     // they were there: at each kind of write there is between.

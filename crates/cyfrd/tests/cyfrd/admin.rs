@@ -175,7 +175,8 @@ fn a_home_that_is_open_is_told_of_and_nothing_else_is_done_to_it() {
     );
     assert_eq!(roster["release"], env!("CARGO_PKG_VERSION"));
 
-    let dump: Value = serde_json::from_str(&asks("dump", &description).out).unwrap();
+    let dumps = || serde_json::from_str::<Value>(&asks("dump", &description).out).unwrap();
+    let mut dump = dumps();
     for (scope, count) in [
         ("listeners.loopback", 1),
         ("chat.gateway", 1),
@@ -185,7 +186,13 @@ fn a_home_that_is_open_is_told_of_and_nothing_else_is_done_to_it() {
     }
     let queues: Vec<_> = dump["queues"].as_object().unwrap().keys().collect();
     assert_eq!(queues, ["audit", "blobs", "control", "normal", "reads"]);
-    assert_eq!(dump["queues"]["control"]["jobs"], 0);
+    // A home that opened may still be at what its own parts asked first, and
+    // says how much of that waits until it is done.
+    let until = Instant::now() + WITHIN;
+    while dump["queues"]["control"]["jobs"] != 0 {
+        assert!(Instant::now() < until, "it is never done: {dump}");
+        dump = dumps();
+    }
 
     // What takes a home that nobody has open is refused, and to try again.
     for what in ["restore-declare", "check"] {
