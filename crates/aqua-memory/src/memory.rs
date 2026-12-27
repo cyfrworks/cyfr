@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use arca::{AthanorRead, ScopedRead, SharedRead, Value};
+use arca::{AthanorRead, ScopedRead, SharedRead, StoreError, Value};
 use prima::{Refusal, ScopeId, ScopeSet};
 
 use crate::embed::Meaning;
@@ -77,6 +77,7 @@ impl Memory {
         let asked = Asked {
             open: &open,
             expression: words.expression(),
+            words,
             meaning: query.meaning.as_ref(),
             limit: query.limit.min(MAX_HITS),
         };
@@ -85,14 +86,11 @@ impl Memory {
             found.extend(asked.look(rows)?);
         }
         found.sort_by(|a, b| {
-            let newer = || (b.row.at, &b.row.source).cmp(&(a.row.at, &a.row.source));
+            let newer = || (b.hit.at, &b.hit.source).cmp(&(a.hit.at, &a.hit.source));
             b.score.total_cmp(&a.score).then_with(newer)
         });
         found.truncate(asked.limit);
-        let hits = found.into_iter();
-        Ok(hits
-            .map(|found| hit(found.row, found.learned_in, &words))
-            .collect())
+        Ok(found.into_iter().map(|found| found.hit).collect())
     }
 
     /// What is remembered in `rows` before the place `before` and `open` lets
@@ -102,10 +100,10 @@ impl Memory {
         open: &Open,
         before: Option<u64>,
     ) -> Result<Page, Refusal> {
-        let hidden = open.hides(rows)?;
+        let sources = open.sources(rows)?;
         let of = [
             ("place", integer(before.unwrap_or(u64::MAX))),
-            ("hidden", Value::Text(&hidden)),
+            ("shown", Value::Blob(&sources.shown)),
             ("limit", integer(PAGE)),
         ];
         let listed: Vec<ItemRow> = rows.many(LISTED, of)?;
@@ -115,21 +113,10 @@ impl Memory {
         Ok(Page {
             hits: listed
                 .into_iter()
-                .map(|row| hit(row, learned_in, &all))
-                .collect(),
+                .map(|row| sources.hit(row, learned_in, &all))
+                .collect::<Result<_, _>>()?,
             next,
         })
-    }
-}
-
-fn hit(row: ItemRow, learned_in: ScopeId, words: &Words) -> MemoryHit {
-    MemoryHit {
-        source: row.source,
-        kind: row.kind,
-        text: words.passage(&row.text),
-        learned_in,
-        source_scopes: row.source_scopes,
-        at: row.at.0,
     }
 }
 
@@ -153,30 +140,53 @@ impl Open {
         }
     }
 
-    /// Every set of scopes that something of `rows` was written from and that
-    /// is not shown, one after the other as the column has them. Each is a
-    /// list between brackets, so none is found within another.
-    fn hides(&self, rows: &impl ScopedRead) -> Result<String, Refusal> {
-        if let ScopeId::Shared(_) = rows.scope() {
-            return Ok(String::new());
-        }
+    /// What the things of `rows` were written from, and what of it is shown.
+    fn sources(&self, rows: &impl ScopedRead) -> Result<Sources, Refusal> {
         let sets: Vec<SourcesRow> = rows.many(SOURCES, ())?;
-        let hidden = sets.into_iter();
-        let hidden = hidden.filter(|set| !self.shows(rows.scope(), &set.scopes));
-        Ok(hidden.map(|set| set.text).collect())
+        let shows = |set: &SourcesRow| u8::from(self.shows(rows.scope(), &set.scopes));
+        Ok(Sources {
+            shown: sets.iter().map(shows).collect(),
+            sets: sets.into_iter().map(|set| set.scopes).collect(),
+        })
+    }
+}
+
+/// Every set that things of one scope were written from, each at the place of
+/// its number: they are numbered from 1, and none is ever deleted by itself.
+struct Sources {
+    sets: Vec<ScopeSet>,
+    /// 1 for each that is shown.
+    shown: Vec<u8>,
+}
+
+impl Sources {
+    fn hit(&self, row: ItemRow, learned_in: ScopeId, words: &Words) -> Result<MemoryHit, Refusal> {
+        let at = usize::try_from(row.sources).ok();
+        let set = at.and_then(|at| self.sets.get(at.checked_sub(1)?));
+        let set = set.ok_or(StoreError::Corrupt {
+            statement: "sources",
+        })?;
+        Ok(MemoryHit {
+            source: row.source,
+            kind: row.kind,
+            text: words.passage(&row.text),
+            learned_in,
+            source_scopes: set.clone(),
+            at: row.at.0,
+        })
     }
 }
 
 struct Asked<'a> {
     open: &'a Open,
+    words: Words,
     expression: Option<String>,
     meaning: Option<&'a Meaning>,
     limit: usize,
 }
 
 struct Found {
-    row: ItemRow,
-    learned_in: ScopeId,
+    hit: MemoryHit,
     score: f64,
 }
 
@@ -191,58 +201,47 @@ fn counts(rank: usize) -> f64 {
 impl Asked<'_> {
     /// The best of one scope, by its words and by its meaning.
     fn look(&self, rows: &impl ScopedRead) -> Result<Vec<Found>, Refusal> {
-        let learned_in = rows.scope();
-        let hidden = self.open.hides(rows)?;
-        let mut found: BTreeMap<String, Found> = BTreeMap::new();
+        let sources = self.open.sources(rows)?;
+        let found = |row, rank| -> Result<Found, Refusal> {
+            Ok(Found {
+                hit: sources.hit(row, rows.scope(), &self.words)?,
+                score: counts(rank),
+            })
+        };
+        let mut all: BTreeMap<String, Found> = BTreeMap::new();
         if let Some(expression) = &self.expression {
             let of = [
                 ("words", Value::Text(expression)),
-                ("hidden", Value::Text(&hidden)),
+                ("shown", Value::Blob(&sources.shown)),
             ];
             let worded: Vec<ItemRow> = rows.many(RECALL, of)?;
             for (rank, row) in worded.into_iter().take(self.limit).enumerate() {
-                let score = counts(rank);
-                found.insert(
-                    row.source.clone(),
-                    Found {
-                        row,
-                        learned_in,
-                        score,
-                    },
-                );
+                all.insert(row.source.clone(), found(row, rank)?);
             }
         }
-        for (rank, source) in self.nearest(rows, &hidden)?.into_iter().enumerate() {
-            if let Some(found) = found.get_mut(&source) {
+        for (rank, source) in self.nearest(rows, &sources)?.into_iter().enumerate() {
+            if let Some(found) = all.get_mut(&source) {
                 found.score += counts(rank);
                 continue;
             }
             let of = [("source_event", Value::Text(&source))];
             let row: Option<ItemRow> = rows.one(ITEM, of)?;
             if let Some(row) = row {
-                let score = counts(rank);
-                found.insert(
-                    source,
-                    Found {
-                        row,
-                        learned_in,
-                        score,
-                    },
-                );
+                all.insert(source, found(row, rank)?);
             }
         }
-        Ok(found.into_values().collect())
+        Ok(all.into_values().collect())
     }
 
-    /// Those of the newest that mean the most alike, the nearest first, and
-    /// none that was written from a set among `hidden`.
-    fn nearest(&self, rows: &impl ScopedRead, hidden: &str) -> Result<Vec<String>, Refusal> {
+    /// Those of the newest that are shown and mean the most alike, the
+    /// nearest first.
+    fn nearest(&self, rows: &impl ScopedRead, sources: &Sources) -> Result<Vec<String>, Refusal> {
         let Some(meaning) = self.meaning else {
             return Ok(Vec::new());
         };
         let of = [
             ("embedder", Value::Text(meaning.embedder())),
-            ("hidden", Value::Text(hidden)),
+            ("shown", Value::Blob(&sources.shown)),
         ];
         let meant: Vec<VectorRow> = rows.many(VECTORS, of)?;
         let near = meant

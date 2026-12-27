@@ -10,8 +10,8 @@ use prima::json::{self, Value as Json};
 use prima::{Refusal, Revision, ScopeSet};
 
 use crate::tables::{
-    ADD_ITEM, DROP_VECTOR, FORGOTTEN, ForgottenRow, ITEM, ItemRow, LAST_PLACE, LEARN_AGAIN,
-    PlaceRow, integer, json,
+    ADD_ITEM, ADD_SOURCES, DROP_VECTOR, FORGOTTEN, ForgottenRow, ITEM, ItemRow, LAST_PLACE,
+    LAST_SOURCES, LEARN_AGAIN, PlaceRow, SAME_SOURCES, SourcesRow, integer, json,
 };
 
 /// The most characters kept of anything. A message has no more.
@@ -131,18 +131,18 @@ impl Learned {
             return Ok(());
         }
         let captured: String = self.text.chars().take(MAX_CHARS).collect();
-        let scopes = json(&self.source_scopes)?;
         let source = ("source_event", Value::Text(&self.source));
         let forgotten: Option<ForgottenRow> = rows.one(FORGOTTEN, [source])?;
         if forgotten.is_some() {
             return Ok(());
         }
         let there: Option<ItemRow> = rows.one(ITEM, [source])?;
+        let sources = numbered(rows, &self.source_scopes)?;
         if there.is_some() {
             let again = [
                 source,
                 ("captured", Value::Text(&captured)),
-                ("source_scopes", Value::Text(&scopes)),
+                ("sources", integer(sources)),
                 ("revision", integer(self.revision.0)),
                 ("at", integer(at.0)),
             ];
@@ -158,7 +158,7 @@ impl Learned {
                 ("place", integer(last.map_or(1, |last| last.0 + 1))),
                 ("text", Value::Text("")),
                 ("captured", Value::Text(&captured)),
-                ("source_scopes", Value::Text(&scopes)),
+                ("sources", integer(sources)),
                 ("revision", integer(self.revision.0)),
                 ("at", integer(at.0)),
             ];
@@ -166,6 +166,20 @@ impl Learned {
         }
         Ok(())
     }
+}
+
+/// The number of the set `scopes` in `rows`, which has one from here on.
+fn numbered(rows: &impl ScopedTx, scopes: &ScopeSet) -> Result<u64, Refusal> {
+    let text = json(scopes)?;
+    let of = ("source_scopes", Value::Text(&text));
+    let there: Option<SourcesRow> = rows.one(SAME_SOURCES, [of])?;
+    if let Some(there) = there {
+        return Ok(there.number);
+    }
+    let last: Option<SourcesRow> = rows.one(LAST_SOURCES, ())?;
+    let number = last.map_or(1, |last| last.number + 1);
+    rows.run(ADD_SOURCES, [("number", integer(number)), of])?;
+    Ok(number)
 }
 
 /// The beginning of what a function returned, as text.

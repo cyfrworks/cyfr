@@ -1,6 +1,18 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 CYFR Works Inc.
 
+-- Every set of scopes that something remembered was written from, numbered from
+-- 1 in the scope it is remembered in. Few things have a set of their own, and
+-- which sets may be shown is decided once for each and not for each thing.
+CREATE TABLE aqua_memory_sources (
+    scope_id      TEXT    NOT NULL,
+    number        INTEGER NOT NULL,
+    -- As JSON: the same set is the same text.
+    source_scopes TEXT    NOT NULL,
+    PRIMARY KEY (scope_id, number),
+    UNIQUE (scope_id, source_scopes)
+) STRICT;
+
 -- What is remembered, in the scope it was learned in. It is written down as
 -- it was captured, in the commit that passes the record it was owed by, and
 -- found once it is published. The index over `text` is the store's to keep
@@ -17,8 +29,8 @@ CREATE TABLE aqua_memory_items (
     text            TEXT    NOT NULL,
     -- As it was captured, until it is published.
     captured        TEXT,
-    -- Everything it was written from, as JSON: the same set is the same text.
-    source_scopes   TEXT    NOT NULL,
+    -- Everything it was written from: the number of the set.
+    sources         INTEGER NOT NULL,
     -- That of what it was learned from. What is published is of this one.
     revision        INTEGER NOT NULL,
     -- The fence of the home's lease that it was published under.
@@ -26,13 +38,14 @@ CREATE TABLE aqua_memory_items (
     at              INTEGER NOT NULL,
     PRIMARY KEY (scope_id, source_event),
     UNIQUE (scope_id, place),
+    FOREIGN KEY (scope_id, sources) REFERENCES aqua_memory_sources (scope_id, number),
     CHECK ((captured IS NULL) = (published_fence IS NOT NULL)),
     CHECK (captured IS NULL OR text = '')
 ) STRICT;
 
 CREATE INDEX aqua_memory_unpublished ON aqua_memory_items (scope_id, place)
     WHERE published_fence IS NULL;
-CREATE INDEX aqua_memory_items_sources ON aqua_memory_items (scope_id, source_scopes);
+CREATE INDEX aqua_memory_items_sources ON aqua_memory_items (scope_id, sources);
 
 -- What each published one means, by the embedder that said so. Two of
 -- different embedders are not compared.

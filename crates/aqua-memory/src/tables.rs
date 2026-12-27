@@ -20,6 +20,7 @@ arca::domain! {
     AquaMemoryTables, prefix = "aqua_memory_", after = ["sanctum_", "opus_"];
     migrations = "migrations/";
     tables {
+        aqua_memory_sources: Either,
         aqua_memory_items: Either,
         aqua_memory_vectors: Either,
         aqua_memory_forgotten: Either,
@@ -31,7 +32,7 @@ arca::domain! {
 
 arca::statements! { AquaMemoryTables;
     ADD_ITEM = insert aqua_memory_items (
-        source_event, kind, place, text, captured, source_scopes, revision, at
+        source_event, kind, place, text, captured, sources, revision, at
     );
     ITEM = query "SELECT i.* FROM own_aqua_memory_items i WHERE i.source_event = :source_event";
     LAST_PLACE = query "SELECT i.place FROM own_aqua_memory_items i
@@ -39,7 +40,7 @@ arca::statements! { AquaMemoryTables;
     // What was learned from the same turn once more, at a later revision. It
     // is not found again before it is published again.
     LEARN_AGAIN = update aqua_memory_items
-        set "text = '', captured = :captured, source_scopes = :source_scopes,
+        set "text = '', captured = :captured, sources = :sources,
             revision = :revision, published_fence = NULL, at = :at"
         where "source_event = :source_event AND revision < :revision";
     UNPUBLISHED = query "SELECT i.* FROM own_aqua_memory_items i
@@ -55,19 +56,25 @@ arca::statements! { AquaMemoryTables;
     FORGOTTEN = query "SELECT f.source_event FROM own_aqua_memory_forgotten f
         WHERE f.source_event = :source_event";
 
-    // Every set of scopes that something here was written from.
-    SOURCES = query "SELECT DISTINCT i.source_scopes FROM own_aqua_memory_items i";
-    // Of these, what is written from a set among `:hidden` takes no place that
-    // something else would have: it is left out before any limit.
+    ADD_SOURCES = insert aqua_memory_sources (number, source_scopes);
+    SAME_SOURCES = query "SELECT s.number, s.source_scopes FROM own_aqua_memory_sources s
+        WHERE s.source_scopes = :source_scopes";
+    SOURCES = query "SELECT s.number, s.source_scopes FROM own_aqua_memory_sources s
+        ORDER BY s.number";
+    LAST_SOURCES = query "SELECT s.number, s.source_scopes FROM own_aqua_memory_sources s
+        ORDER BY s.number DESC LIMIT 1";
+    // `:shown` has a byte for each set of sources, at the place of its number:
+    // 1 where what was written from it is shown. What is not is left out
+    // before any limit, and takes no place that something else would have.
     LISTED = query "SELECT i.* FROM own_aqua_memory_items i
         WHERE i.place < :place AND i.published_fence IS NOT NULL
-            AND instr(:hidden, i.source_scopes) = 0
+            AND hex(substr(:shown, i.sources, 1)) = '01'
         ORDER BY i.place DESC LIMIT :limit";
     RECALL = search aqua_memory_fts for ":words" in "own_aqua_memory_items i"
-        where "instr(:hidden, i.source_scopes) = 0" limit 50;
+        where "hex(substr(:shown, i.sources, 1)) = '01'" limit 50;
     VECTORS = query "SELECT v.source_event, v.vector FROM own_aqua_memory_vectors v
         CROSS JOIN own_aqua_memory_items i ON i.source_event = v.source_event
-        WHERE v.embedder = :embedder AND instr(:hidden, i.source_scopes) = 0
+        WHERE v.embedder = :embedder AND hex(substr(:shown, i.sources, 1)) = '01'
         ORDER BY v.place DESC LIMIT 1000";
 
     ADD_VECTOR = insert aqua_memory_vectors (source_event, place, embedder, vector);
@@ -106,7 +113,8 @@ pub(crate) struct ItemRow {
     pub(crate) text: String,
     /// Until it is published.
     pub(crate) captured: Option<String>,
-    pub(crate) source_scopes: ScopeSet,
+    /// The number of the set it was written from.
+    pub(crate) sources: u64,
     pub(crate) revision: Revision,
     pub(crate) at: WallTime,
 }
@@ -124,7 +132,7 @@ impl Record for ItemRow {
             place: number(row, "place")?,
             text: row.text("text")?.to_owned(),
             captured,
-            source_scopes: scopes(row)?,
+            sources: number(row, "sources")?,
             revision: Revision(number(row, "revision")?),
             at: WallTime(number(row, "at")?),
         })
@@ -149,16 +157,16 @@ impl Record for VectorRow {
     }
 }
 
-/// One set of scopes, and the text a column has of it.
+/// A set of scopes that something was written from.
 pub(crate) struct SourcesRow {
-    pub(crate) text: String,
+    pub(crate) number: u64,
     pub(crate) scopes: ScopeSet,
 }
 
 impl Record for SourcesRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
-            text: row.text("source_scopes")?.to_owned(),
+            number: number(row, "number")?,
             scopes: scopes(row)?,
         })
     }
