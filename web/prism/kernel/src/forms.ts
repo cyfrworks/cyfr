@@ -7,7 +7,7 @@
 // Submitting one is an ordinary call, which the home answers with a card
 // where its person has to sign.
 
-import type { Asked, Confirmations, Store } from "./confirm.ts";
+import type { Asked, Confirmations, Heard, Store } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
 import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
 import { type Outcome, refused } from "./sync.ts";
@@ -56,9 +56,9 @@ export class Forms {
    * another of their screens while this page stands.
    */
   async credential(name: string, app: string): Promise<boolean> {
-    let raised: [card: string, since: number] = ["", 0];
+    let raised: [card: string, heard: Heard] | undefined;
     const { state } = await this.secret({ name, app, raised: (...card) => void (raised = card) });
-    if (state !== "signing") return state === "done";
+    if (state !== "signing" || !raised) return state === "done";
     const ended = await this.#confirmations.ended(...raised);
     const saved = ended !== undefined && !("refusal" in ended.outcome);
     // What its person has open by then is not taken from them to say so.
@@ -68,7 +68,7 @@ export class Forms {
   }
 
   /** Asks for a new secret, seals it and stores it. `by` is the tincture that asks for one, where one does: what it calls the secret, and who hears which card is to be signed. */
-  secret(by?: { name: string; app: string; raised(card: string, since: number): void }): Promise<Filled> {
+  secret(by?: { name: string; app: string; raised(card: string, heard: Heard): void }): Promise<Filled> {
     const name = el("input", { required: "", maxlength: "80", autocomplete: "off", value: by?.name ?? "" });
     const kind = choice([["api_key", "API key"], ["chat", "Chat bot token"]]);
     const secret = el("input", { type: "password", required: "", autocomplete: "off" });
@@ -94,10 +94,9 @@ export class Forms {
         secret.value = "";
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
-        const since = this.#confirmations.missed;
-        const outcome = await this.#confirmations.call("vault.put", args);
+        const { outcome, heard } = await this.#confirmations.heeding("vault.put", args);
         if (!("refusal" in outcome)) this.#remember(args);
-        else if (outcome.refusal.class === "confirmation_required") by?.raised(outcome.refusal.card, since);
+        else if (outcome.refusal.class === "confirmation_required") by?.raised(outcome.refusal.card, heard);
         return outcome;
       },
       undefined,

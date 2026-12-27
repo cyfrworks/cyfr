@@ -53,25 +53,22 @@ const SEEN = ["open", "open_link", "card", "prefs", "request"];
 
 /** What is bare and thinner than this, in pixels, nobody sees: two rects that meet may miss each other by how a fraction is counted. */
 const HAIR = 0.1;
+/** A rect thinner than this covers nothing: it is how a fraction is counted, and nothing that is drawn. */
+const NOTHING = 1e-6;
 /**
- * Whether `rects` together cover all of a frame `width` by `height`: each is
- * cut out of what those before it left bare, to the last fraction, and only
- * what is bare in the end is held to a hair. The thinner sides of its pieces
- * add up to one at the least where a square of that side is bare, however it
- * was cut.
+ * Whether `rects` together cover all of a frame `width` by `height`: nowhere
+ * is a square of a hair's side bare. Which rects cover it, and how what they
+ * cover is cut among them, is nothing to that. A bare square stays bare as
+ * it is pushed left and up until something stops it, so one that is bare is
+ * found where the frame begins or a rect ends.
  */
 function covers(rects: Rect[], width: number, height: number): boolean {
-  let bare = [{ left: 0, top: 0, right: width, bottom: height }];
-  for (const { x, y, width, height } of rects) {
-    bare = bare.flatMap((piece) => {
-      const [left, top] = [Math.max(piece.left, x), Math.max(piece.top, y)];
-      const [right, bottom] = [Math.min(piece.right, x + width), Math.min(piece.bottom, y + height)];
-      if (left >= right || top >= bottom) return [piece];
-      const beside = [{ ...piece, bottom: top }, { ...piece, top: bottom }, { left: piece.left, top, right: left, bottom }, { left: right, top, right: piece.right, bottom }];
-      return beside.filter((made) => made.right > made.left && made.bottom > made.top);
-    });
-  }
-  return bare.reduce((thin, { left, top, right, bottom }) => thin + Math.min(right - left, bottom - top), 0) < HAIR;
+  const over = rects.filter((rect) => rect.width > NOTHING && rect.height > NOTHING);
+  const isBare = (x: number, y: number) =>
+    x + HAIR <= width && y + HAIR <= height && over.every((rect) => rect.x >= x + HAIR || rect.y >= y + HAIR || rect.x + rect.width <= x || rect.y + rect.height <= y);
+  const lefts = [0, ...over.map((rect) => rect.x + rect.width)].filter((x) => x >= 0);
+  const tops = [0, ...over.map((rect) => rect.y + rect.height)].filter((y) => y >= 0);
+  return !lefts.some((x) => tops.some((y) => isBare(x, y)));
 }
 
 export class Frames {

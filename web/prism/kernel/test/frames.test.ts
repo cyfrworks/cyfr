@@ -771,10 +771,19 @@ test("a frame is covered by all that is over it together, and seen while any of 
     // The second begins a hair past where the first ends, by how fractions are counted.
     [rect(0, 0, 0.3, 60), rect(0.1 + 0.2, 0, 100, 60)],
     [rect(0, 0, 50, 60), rect(50.09, 0, 60, 60)],
+    // A seam of 0.06, beside one rect, and beside what is the same cut in two, in three and in a grid.
+    [rect(0, 0, 50, 60), rect(50.06, 0, 50, 60)],
+    [rect(0, 0, 50, 60), rect(50.06, 0, 50, 30), rect(50.06, 30, 50, 30)],
+    [rect(0, 0, 50, 25), rect(0, 25, 50, 35), rect(50.06, 0, 50, 10), rect(50.06, 10, 50, 30), rect(50.06, 40, 50, 20)],
+    [rect(0, 0, 25, 30), rect(25, 0, 25, 30), rect(0, 30, 25, 30), rect(25, 30, 25, 30), rect(50.06, 0, 25, 30), rect(75.06, 0, 25, 30), rect(50.06, 30, 25, 30), rect(75.06, 30, 25, 30)],
+    // Two seams apart are two, and each is a hair's.
+    [rect(0, 0, 30, 60), rect(30.06, 0, 30, 60), rect(60.12, 0, 40, 60)],
     // Four that meet at a point, each a hair short of the next.
     [rect(0, 0, 50, 30), rect(50 + 1e-9, 0, 50, 30), rect(0, 30 + 1e-9, 50, 30), rect(50 + 1e-9, 30 + 1e-9, 50, 30)],
     // What is beside the frame takes nothing from it, and adds nothing to it.
     [rect(200, 0, 10, 60), rect(0, 90, 100, 5), rect(0, 0, 100, 60)],
+    [rect(-50, 0, 40, 60), rect(0, 0, 100, 60)],
+    [rect(0, -50, 100, 40), rect(0, 0, 100, 60)],
   ]) {
     assert.equal(await state([]), "live");
     assert.equal(await state(whole), "frozen", JSON.stringify(whole));
@@ -800,6 +809,44 @@ test("a frame is covered by all that is over it together, and seen while any of 
   ]) {
     assert.equal(await state([rect(0, 0, 100, 60)]), "frozen");
     assert.equal(await state(part), "live", JSON.stringify(part));
+  }
+  port.close();
+});
+
+test("whether a frame is covered is the same however what covers it is cut up", async () => {
+  const { frames, load } = managed();
+  const { port, heard } = load();
+  type Cover = { x: number; y: number; width: number; height: number };
+  let seed = 7;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  /** `rect` cut in two, again and again. The halves meet to the last digit, being counted in 64ths. */
+  const cut = (rect: Cover, times: number): Cover[] => {
+    if (times === 0) return [rect];
+    const wide = random() < 0.5;
+    const at = Math.max(1, Math.floor(random() * (wide ? rect.width : rect.height) * 64)) / 64;
+    if (at >= (wide ? rect.width : rect.height)) return [rect];
+    const two = wide
+      ? [{ ...rect, width: at }, { ...rect, x: rect.x + at, width: rect.width - at }]
+      : [{ ...rect, height: at }, { ...rect, y: rect.y + at, height: rect.height - at }];
+    return two.flatMap((half) => cut(half, times - 1));
+  };
+  const seen = async (covered: Cover[]) => {
+    frames.place(FRAME, { x: 0, y: 0, width: 100, height: 60 }, true, "desk", covered);
+    await settle();
+    return heard.filter(({ on }) => on === "state").at(-1)?.value;
+  };
+  // Seams of 1/16 are thinner than a hair, and those of 1/8 are not.
+  for (const [gap, state] of [[1 / 16, "frozen"], [1 / 8, "live"]] as const) {
+    for (const whole of [
+      [{ x: 0, y: 0, width: 50, height: 60 }, { x: 50 + gap, y: 0, width: 50, height: 60 }],
+      [{ x: 0, y: 0, width: 100, height: 20 }, { x: 0, y: 20 + gap, width: 100, height: 40 }],
+    ]) {
+      assert.equal(await seen(whole), state);
+      for (let tries = 0; tries < 25; tries++) {
+        const pieces = whole.flatMap((rect) => cut(rect, 3)).sort(() => random() - 0.5);
+        assert.equal(await seen(pieces), state, JSON.stringify(pieces));
+      }
+    }
   }
   port.close();
 });

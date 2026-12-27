@@ -22,6 +22,9 @@ export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 /** A call that was made again once its card was signed, and what it was answered. */
 export type Ended = { asked: Asked; outcome: Outcome };
 
+/** What was heard of the cards while a call was on its way: those that were over by then, and whether some may have gone by unheard. */
+export type Heard = { over: Map<string, Card>; missed: boolean };
+
 /** Why this page was left for the account's pages. */
 export type Handoff = Door | { kind: "confirm"; card: string; revision: number; framed?: boolean };
 /** Which of the home's doors lets its person in, with what the link to it held. */
@@ -50,8 +53,6 @@ const WAITING = "cyfr.waiting";
 /** An operation's name as the home reads one (`prima::op`): `family.action`, lowercase words of letters, digits and `_`, in 64 bytes. */
 const NAME = /^(?=.{1,64}$)[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
 const HANDOFF = "cyfr.handoff";
-/** How many cards that are over are kept for a call that is not answered yet. */
-const OVER = 64;
 
 /** Why a card is not signed from a tab that did not ask for its change. */
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
@@ -71,13 +72,12 @@ export class Confirmations {
   readonly #pages: string;
   /** Who waits here to hear what became of a call its card was raised for, by the card, and whether that call is being made again. */
   readonly #waits = new Map<string, { resolve(ended: Ended | undefined): void; making: boolean }>();
-  /** The last cards that were settled or ended with nobody waiting here: one may be before the call it was raised for is answered. */
-  readonly #over = new Map<string, Card>();
+  /** What each call on its way hears of the cards: one may be over before the call it was raised for is answered. */
+  readonly #hears = new Set<Heard>();
   /** The cards that wait for an answer, as far as the stream has said. */
   readonly #open = new Set<string>();
-  /** Whether the cards are heard of now, and how often some may have gone by unheard: the stream ended, or more were over than are kept. */
+  /** Whether the cards are heard of now. */
   #hearing = false;
-  #missed = 0;
 
   /** `pages` is the address of the account's pages, and `leave` goes there. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void) {
@@ -91,6 +91,15 @@ export class Confirmations {
       this.#keep({ ...this.#waiting(), [outcome.refusal.card]: { op, args, idem } });
     }
     return outcome;
+  }
+
+  /** Makes a call as `call` does, and says what was heard of the cards until it was answered. */
+  async heeding(op: string, args: Record<string, unknown>): Promise<{ outcome: Outcome; heard: Heard }> {
+    const heard: Heard = { over: new Map(), missed: !this.#hearing };
+    this.#hears.add(heard);
+    const outcome = await this.call(op, args);
+    this.#hears.delete(heard);
+    return { outcome, heard };
   }
 
   /** Leaves for the account's pages with what they sign. */
@@ -114,7 +123,6 @@ export class Confirmations {
   /** The session is over: no call it held is made in another. */
   clear(): void {
     this.#store.removeItem(WAITING);
-    this.#over.clear();
     this.#open.clear();
     for (const card of [...this.#waits.keys()]) this.#end(card, undefined);
   }
@@ -124,15 +132,10 @@ export class Confirmations {
     this.#hearing = true;
   }
 
-  /** How often cards may have gone by unheard, to be asked before a call one could be raised for. */
-  get missed(): number {
-    return this.#missed;
-  }
-
   /** The cards are heard of no more, or not all of them: whoever waits on one is told that nothing came of it, unless its call is on its way. */
   unheard(): void {
     this.#hearing = false;
-    this.#missed++;
+    for (const heard of this.#hears) heard.missed = true;
     this.#open.clear();
     for (const [card, { making }] of [...this.#waits]) if (!making) this.#end(card, undefined);
   }
@@ -146,16 +149,17 @@ export class Confirmations {
 
   /**
    * Resolves once the call `card` was raised for is made again and
-   * answered, or to nothing once it will not be. `since` is what `missed`
-   * was before that call: a card that is not known to wait, and may have
-   * gone by since, is not waited for. One that is only not here yet is.
+   * answered, or to nothing once it will not be. `heard` is what was heard
+   * of the cards while that call was on its way: a card that is not known to
+   * wait, and may have gone by unheard, is not waited for. One that is only
+   * not here yet is.
    */
-  ended(card: string, since: number): Promise<Ended | undefined> {
+  ended(card: string, { over: ended, missed }: Heard): Promise<Ended | undefined> {
     return new Promise((resolve) => {
       this.#waits.set(card, { resolve, making: false });
-      const over = this.#over.get(card);
+      const over = ended.get(card);
       if (over) void this.heard(over);
-      else if (!this.#open.has(card) && (!this.#hearing || this.#missed !== since)) this.#end(card, undefined);
+      else if (missed && !this.#open.has(card)) this.#end(card, undefined);
     });
   }
 
@@ -170,12 +174,7 @@ export class Confirmations {
     this.#open.delete(card);
     const wait = this.#waits.get(card);
     if (!wait) {
-      this.#over.set(card, item);
-      const [oldest] = this.#over.keys();
-      if (this.#over.size > OVER && oldest) {
-        this.#over.delete(oldest);
-        this.#missed++;
-      }
+      for (const { over } of this.#hears) over.set(card, item);
       return;
     }
     if (wait.making) return;

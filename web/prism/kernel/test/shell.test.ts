@@ -705,8 +705,8 @@ test("a card that is settled before the call it was raised for is answered is se
     const { kernel, heard, put, call, card, stored } = await asked();
     card({ state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" });
     card({ state: "settled", verdict, revision: 2 });
-    // Many another is over meanwhile.
-    for (let nth = 10; nth < 40; nth++) card({ card: `card_01a09fee-045b-770b-b745-a62792bb87${nth}`, state: "expired", revision: 2 });
+    // Many another is over meanwhile: it is kept for the call that is on its way all the same.
+    for (let nth = 100; nth < 300; nth++) card({ card: `card_01a09fee-045b-770b-b745-a62792bb8${nth}`, state: "expired", revision: 2 });
     await settle();
     assert.deepEqual(heard, []);
     kernel.home.say({ t: "ret", id: put.id, refusal: signs });
@@ -750,6 +750,7 @@ test("a card that went by unheard before the call it was raised for is answered 
   };
   const cards = (at: Awaited<ReturnType<typeof asked>>) => at.kernel.home.sent.filter(({ stream }) => stream === "system.cards").at(-1)?.id as number;
   const ends = (at: Awaited<ReturnType<typeof asked>>, reason: string) => at.kernel.home.say({ t: "end", id: cards(at), reason });
+  const OTHERS = "card_01a09fee-045b-770b-b745-a62792bba001";
   const settled = { state: "settled", verdict: "sign", revision: 2 };
   const open = { state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" };
   /** Says a card on the newest stream of them, which another took the place of. */
@@ -758,9 +759,8 @@ test("a card that went by unheard before the call it was raised for is answered 
   const ways: [string, boolean, (at: Awaited<ReturnType<typeof asked>>) => void][] = [
     ["settled in a gap", false, (at) => (at.card(open), ends(at, "gap"))],
     ["heard of no more", false, (at) => ends(at, "closed")],
-    ["settled, and more were over since than are kept", false, (at) => (at.card(settled), over(at, 64))],
-    ["open, settled, and more were over since than are kept", false, (at) => (at.card(open), at.card(settled), over(at, 64))],
-    ["settled, and as many were over since as are kept", true, (at) => (at.card(settled), over(at, 63))],
+    ["settled in a gap, others heard since", false, (at) => (at.card(open), ends(at, "gap"), again(at, { card: OTHERS, state: "expired" }))],
+    ["not here yet, while many others are over", true, (at) => over(at, 200)],
     ["not here yet", true, () => {}],
     ["open, whatever else was over", true, (at) => (over(at, 60), at.card(open), over(at, 64))],
     ["open still after a gap", true, (at) => (at.card(open), ends(at, "gap"), again(at, open))],
@@ -790,4 +790,25 @@ test("a secret asked for once the cards are heard of no more is not waited for, 
   await until(() => at.heard.length === 1);
   assert.deepEqual(at.heard, [{ saved: false }]);
   at.kernel.end();
+});
+
+test("cards that were over before a secret was asked for, and another while it is, are nothing to its own", async () => {
+  const over = (kernel: Awaited<ReturnType<typeof document_>>, nth: number) =>
+    kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: nth, data: { ...line, card: `card_01a09fee-045b-770b-b745-a62792bb8${nth}`, state: "expired", verdicts: [] } });
+  const { kernel, heard, put, call, card, stored } = await asked((kernel) => {
+    for (let nth = 100; nth < 200; nth++) over(kernel, nth);
+  });
+  over(kernel, 200);
+  await settle();
+  kernel.home.say({ t: "ret", id: put.id, refusal: signs });
+  await until(() => !kernel.form.open);
+  for (let turns = 0; turns < 5; turns++) await settle();
+  assert.deepEqual(heard, [], "its card is only not here yet");
+  card({ state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" });
+  await until(() => kernel.system.open);
+  card({ state: "settled", verdict: "sign", revision: 2 });
+  kernel.home.say({ t: "ret", id: (await call("vault.put", 2)).id, ...stored });
+  await until(() => heard.length === 1);
+  assert.deepEqual(heard, [{ saved: true }]);
+  kernel.end();
 });
