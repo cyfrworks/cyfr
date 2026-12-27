@@ -1,0 +1,14 @@
+{
+  "identifier": "system",
+  "description": "What the system document may call: its registration, and its four responses.",
+  "local": true,
+  "windows": [],
+  "webviews": ["system"],
+  "permissions": [
+    "allow-system-listen",
+    "allow-system-verdict",
+    "allow-system-submit",
+    "allow-system-answer",
+    "allow-system-closed"
+  ]
+}
