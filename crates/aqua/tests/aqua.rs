@@ -12,6 +12,8 @@
 mod aloud;
 #[path = "aqua/assistant.rs"]
 mod assistant;
+#[path = "aqua/conformance.rs"]
+mod conformance;
 #[path = "aqua/live.rs"]
 mod live;
 #[path = "aqua/turns.rs"]
