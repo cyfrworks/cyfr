@@ -65,13 +65,16 @@ arca::statements! { AquaMemoryTables;
         WHERE s.source_scopes = :source_scopes";
     SOURCES = query "SELECT s.number, s.source_scopes FROM own_aqua_memory_sources s
         ORDER BY s.number";
-    // The least number that no set has.
-    FREE_NUMBER = query "SELECT min(f.number) AS place FROM (
-            SELECT 1 AS number UNION ALL
-            SELECT s.number + 1 FROM own_aqua_memory_sources s
-        ) f WHERE NOT EXISTS (
-            SELECT 1 FROM own_aqua_memory_sources t WHERE t.number = f.number
-        )";
+    // The least number that no set has. They are looked through only where
+    // one between them is free.
+    FREE_NUMBER = query "SELECT CASE
+            WHEN count(*) = coalesce(max(s.number), 0) THEN count(*) + 1
+            WHEN min(s.number) > 1 THEN 1
+            ELSE (SELECT t.number + 1 FROM own_aqua_memory_sources t
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM own_aqua_memory_sources n WHERE n.number = t.number + 1
+                ) ORDER BY t.number LIMIT 1)
+        END AS place FROM own_aqua_memory_sources s";
     // A set that nothing is written from any more.
     DROP_SOURCES = delete aqua_memory_sources where "number = :number AND NOT EXISTS (
         SELECT 1 FROM own_aqua_memory_items i WHERE i.sources = :number

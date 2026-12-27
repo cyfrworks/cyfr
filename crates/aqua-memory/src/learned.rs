@@ -433,6 +433,40 @@ mod tests {
         assert_eq!(number[0][0].1, "1");
     }
 
+    /// Each new set has the least number that is free, wherever that is.
+    #[tokio::test]
+    async fn a_number_that_is_free_is_given_again() {
+        let file = File::new("numbers");
+        let keeps = async |number: u64| {
+            let said = message_of(number, "said", threads([number]));
+            file.does(move |rows| Learned::from(said).keep(rows, AT))
+                .await;
+        };
+        let gives_up = async |number: u64| {
+            let id = message_of(number, "", ScopeSet::new()).id.to_string();
+            file.does(move |rows| forgets(rows, &id).map(drop)).await;
+        };
+        let numbers = || {
+            let sql = "SELECT s.number FROM aqua_memory_items i
+                JOIN aqua_memory_sources s ON s.number = i.sources ORDER BY i.place";
+            let rows = read_by_hand(&file.0, sql).into_iter();
+            rows.map(|row| row[0].1.clone())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        for number in 1..=5 {
+            keeps(number).await;
+        }
+        assert_eq!(numbers(), "1 2 3 4 5");
+        for number in [1, 3, 4] {
+            gives_up(number).await;
+        }
+        for number in 6..=9 {
+            keeps(number).await;
+        }
+        assert_eq!(numbers(), "2 5 1 3 4 6");
+    }
+
     /// A set goes as the last thing of it is written from another.
     #[tokio::test]
     async fn a_set_that_nothing_is_written_from_goes() {
