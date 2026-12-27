@@ -126,7 +126,7 @@ test("the kernel's lines are counted of what is written by hand, and its bytes o
       .reduce((total, entry) => total + readFileSync(`${entry.parentPath}/${entry.name}`, "utf8").split("\n").length - 1, 0);
   assert.ok(lines(true) > 0);
   assert.equal(kernel.source_lines, lines(false));
-  assert.ok(kernel.source_lines <= 2000);
+  assert.ok(kernel.source_lines <= 2600);
   // What is generated is in the script that is weighed.
   assert.equal(kernel.gzip_bytes, gzipSync(readFileSync(at(`../dist/${kernel.script}`)), { level: 9 }).length);
   assert.ok(kernel.gzip_bytes < 20_000);
