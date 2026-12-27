@@ -88,7 +88,7 @@ export class Thread {
     if ("message" in event) {
       const { id, author, body } = event.message;
       this.#hear({ id, mine: "person" in author, body });
-    } else {
+    } else if ("turn" in event) {
       this.#set({ turn: event.turn });
     }
   }
