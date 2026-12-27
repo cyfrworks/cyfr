@@ -276,24 +276,32 @@ async fn an_account_whose_log_is_served_again_is_open_and_begins_anew() {
 }
 
 /// Whoever's account is closed administers nothing: the one administrator who
-/// is left stays, until there is another again.
+/// is left stays, until there is another again, and may remove them.
 #[tokio::test]
 async fn a_closed_account_is_no_administrator_a_home_could_be_left_with() {
-    let home = home();
-    let admin = home.alice().await;
-    let him = super::door::bob_administers(&home, &admin).await;
-    let named = |account: &Account| raw(json!({ "account": account.identifier }));
-    let last = at(Class::Conflict, "last_administrator", Stage::Handler);
-    let steps_down =
-        async || super::door::call!(home, &him, DoorDemote, DoorHandlers::demote, named(&bob()));
-    home.directory.close(&alice().identifier);
-    testing::follow_all(&home.sanctum).await;
-    assert_eq!(why(steps_down().await), last);
-    let removed = super::door::call!(home, &him, DoorDeny, DoorHandlers::deny, named(&bob()));
-    assert_eq!(why(removed), last);
-
-    home.directory
-        .serve(&alice().identifier, alice().log.clone());
-    testing::follow_all(&home.sanctum).await;
-    answer(steps_down().await);
+    for is_opened in [false, true] {
+        let home = home();
+        let admin = home.alice().await;
+        let him = super::door::bob_administers(&home, &admin).await;
+        let named = |account: &Account| raw(json!({ "account": account.identifier }));
+        let last = at(Class::Conflict, "last_administrator", Stage::Handler);
+        let steps_down = async || {
+            super::door::call!(home, &him, DoorDemote, DoorHandlers::demote, named(&bob()))
+        };
+        let removes = async |account: &Account| {
+            super::door::call!(home, &him, DoorDeny, DoorHandlers::deny, named(account))
+        };
+        home.directory.close(&alice().identifier);
+        testing::follow_all(&home.sanctum).await;
+        assert_eq!(why(steps_down().await), last);
+        assert_eq!(why(removes(&bob()).await), last);
+        if is_opened {
+            home.directory
+                .serve(&alice().identifier, alice().log.clone());
+            testing::follow_all(&home.sanctum).await;
+            answer(steps_down().await);
+        } else {
+            answer(removes(&alice()).await);
+        }
+    }
 }
