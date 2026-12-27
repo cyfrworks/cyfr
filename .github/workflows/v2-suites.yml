@@ -16,11 +16,16 @@ name: V2 suites
 #   codex       the carried command line, as V2 builds it
 #   hostd       the stand-in for the hosting daemon, with the race detector
 #   harness     what the release proofs stand on, against stand-ins
-#   stack       a home's image, and its two programs as two users, and that
-#               the one never has what the other keeps for it
+#   stack       a home's image, its two programs as two users, HSTS behind
+#               deploy/v2/Caddyfile, and secret custody
 #   prism-rings   what each ring of Prism is kept from, in three browsers
 #   locus       the carried Locus image: its runtime's suite, and beside a home
 #   slice       the slice's proof: a person, a home and its Locus, whole
+#   link        the link proof: cyfr-link and tunnel admission on cyfrd
+#   compose     the Compose proof: deploy/v2/docker-compose.yml across access
+#               modes, recovery, shutdown, restore, runtime and candidate updates
+#   builder     the carried Locus image's builds role suites
+#   backends    the carried Locus image's backends role, drivers, VM and e2e suites
 #
 # scripts/v2/measure reads how long a run took from its steps, by the first
 # word of each one's name: Set, Compile, Lint, Check or Test.
@@ -288,6 +293,9 @@ jobs:
           RELEASE_BOOT_IMAGE: cyfrd:ci
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
 
+      - name: Test HSTS and host confinement behind deploy/v2/Caddyfile
+        run: RELEASE_BOOT_STACK=v2 tests/proxy-hsts/run.sh
+
   custody:
     name: A secret's custody, with two users
     if: contains(format(' {0} ', inputs.suites), ' stack ')
@@ -335,16 +343,498 @@ jobs:
           write: 'false'
 
       - name: Test the runtime role's kills, bounds, settlement and cleanup
+        env:
+          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-runtime-image/runners.py cyfr-locus:ci
 
       - name: Test that each runner has namespaces of its own
+        env:
+          RELEASE_BOOT_STACK: v2
         run: python3 -I tests/locus-runtime-image/namespace.py cyfr-locus:ci
 
       - name: Test that no runner keeps a credential
+        env:
+          RELEASE_BOOT_STACK: v2
         run: python3 tests/locus-runtime-image/canary.py cyfr-locus:ci
 
       - name: Test a home with its Locus and its guard
         run: scripts/v2/stack-smoke.sh --image cyfrd:ci --locus cyfr-locus:ci
+
+  link:
+    name: The link proof
+    if: contains(format(' {0} ', inputs.suites), ' link ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: |
+            apps/codex/go.sum
+            tests/link-proof/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - name: Test cyfr-link and tunnel admission on cyfrd
+        env:
+          RELEASE_BOOT_STACK: v2
+          LINK_PROOF_IMAGE: cyfrd:ci
+        run: tests/link-proof/run.sh
+
+  compose-core-a:
+    name: The Compose proof (bind, restore-identity, restore, enterprise)
+    if: contains(format(' {0} ', inputs.suites), ' compose ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - name: Test Compose bind
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case bind
+
+      - name: Test Compose restore-identity
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case restore-identity
+
+      - name: Test Compose restore barrier
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case restore
+
+      - name: Test Compose enterprise refusal
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case enterprise
+
+  compose-core-b:
+    name: The Compose proof (modes, interrupt, shutdown, restore-person)
+    if: contains(format(' {0} ', inputs.suites), ' compose ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - name: Test Compose modes
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case modes
+
+      - name: Test Compose interrupt recovery
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case interrupt
+
+      - name: Test Compose clean shutdown
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case shutdown
+
+      - name: Test Compose restore-person
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case restore-person
+
+  compose-locus:
+    name: The Compose proof (runtime and candidate updates)
+    if: contains(format(' {0} ', inputs.suites), ' compose ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 50
+    steps:
+      - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      - name: Check Docker Engine 28 or later on cgroup v2
+        run: |
+          set -euo pipefail
+          version="$(docker version --format '{{.Server.Version}}')"
+          cgroup="$(docker info --format '{{.CgroupVersion}}')"
+          [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Compile the carried image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - name: Test Compose runtime and kept homes
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case runtime --locus-image cyfr-locus:ci
+
+      - name: Test Compose candidate update
+        if: github.event_name != 'pull_request'
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case update --locus-image cyfr-locus:ci
+
+      - name: Test Compose candidate update refused on schema mismatch
+        if: github.event_name != 'pull_request'
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case update-refused --locus-image cyfr-locus:ci
+
+      - name: Test Compose candidate update failure recovery
+        if: github.event_name != 'pull_request'
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case update-fail --locus-image cyfr-locus:ci
+
+      - name: Test Compose candidate update interrupt recovery
+        if: github.event_name != 'pull_request'
+        env:
+          RELEASE_BOOT_STACK: v2
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_IMAGE: cyfrd:ci
+        run: tests/compose-proof/run.sh --case update-interrupt --locus-image cyfr-locus:ci
+
+  builder:
+    name: Carried, the Locus builds role
+    if: contains(format(' {0} ', inputs.suites), ' builder ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      - name: Check Docker Engine 28 or later on cgroup v2
+        run: |
+          set -euo pipefail
+          version="$(docker version --format '{{.Server.Version}}')"
+          cgroup="$(docker info --format '{{.CgroupVersion}}')"
+          [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
+
+      - name: Compile the carried image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Test build isolation and uid reuse
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/builder-image/isolation.py cyfr-locus:ci
+
+      - name: Test build memory bound
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/builder-image/memory.py cyfr-locus:ci
+
+      - name: Test build service headroom
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/builder-image/headroom.py cyfr-locus:ci
+
+      - name: Test build lockfile enforcement
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/builder-image/lockfile.py cyfr-locus:ci
+
+      - name: Test build embedding
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/builder-image/embedding.py cyfr-locus:ci
+
+  backends-core:
+    name: Carried, the Locus backends role (core)
+    if: contains(format(' {0} ', inputs.suites), ' backends ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      - name: Check Docker Engine 28 or later on cgroup v2
+        run: |
+          set -euo pipefail
+          version="$(docker version --format '{{.Server.Version}}')"
+          cgroup="$(docker info --format '{{.CgroupVersion}}')"
+          [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
+
+      - name: Compile the carried image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Test backend isolation
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/isolation.py cyfr-locus:ci
+
+      - name: Test backend refusals
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/refusals.py cyfr-locus:ci
+
+      - name: Test backend residue across uid reuse
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/residue.py cyfr-locus:ci
+
+      - name: Test backend memory bound
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/memory.py cyfr-locus:ci
+
+      - name: Test backend kept homes
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/kept_home.py cyfr-locus:ci
+
+      - name: Test backend shared person sessions
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/shared.py cyfr-locus:ci
+
+      - name: Test backend packs
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/packs.py cyfr-locus:ci
+
+      - name: Test backend egress allowlist
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/egress.py cyfr-locus:ci
+
+  backends-drivers:
+    name: Carried, the Locus backends role (browser, drivers, roles, pipe)
+    if: contains(format(' {0} ', inputs.suites), ' backends ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      - name: Check Docker Engine 28 or later on cgroup v2
+        run: |
+          set -euo pipefail
+          version="$(docker version --format '{{.Server.Version}}')"
+          cgroup="$(docker info --format '{{.CgroupVersion}}')"
+          [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
+
+      - name: Compile the carried image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Test Aqua's browser
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/browser.py cyfr-locus:ci
+
+      - name: Test Claude Code's brain driver
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/brain_claude_code.py cyfr-locus:ci
+
+      - name: Test OpenAI Codex's brain driver
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/brain_openai_codex.py cyfr-locus:ci
+
+      - name: Test Antigravity's brain driver
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/brain_antigravity.py cyfr-locus:ci
+
+      - name: Test OpenCode's brain driver
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/brain_opencode.py cyfr-locus:ci
+
+      - name: Test Grok Build's brain driver
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/brain_grok.py cyfr-locus:ci
+
+      - name: Test one Locus with all three roles
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/roles.py cyfr-locus:ci
+
+      - name: Test a program's pipe
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/pipe.py cyfr-locus:ci
+
+  backends-machine:
+    name: Carried, the Locus backends role (a person's machine)
+    if: contains(format(' {0} ', inputs.suites), ' backends ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 50
+    steps:
+      - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      - name: Check Docker Engine 28 or later on cgroup v2
+        run: |
+          set -euo pipefail
+          version="$(docker version --format '{{.Server.Version}}')"
+          cgroup="$(docker info --format '{{.CgroupVersion}}')"
+          [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
+
+      - name: Compile the carried image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Test a person's machine sessions
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/vm.py cyfr-locus:ci
+
+      - name: Test a person's machine measurements
+        env:
+          RELEASE_BOOT_STACK: v2
+        run: python3 tests/locus-backends-image/vm.py cyfr-locus:ci measurements
+
+  backends-e2e:
+    name: Carried, the Locus backends role beside cyfrd
+    if: contains(format(' {0} ', inputs.suites), ' backends ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      - name: Check Docker Engine 28 or later on cgroup v2
+        run: |
+          set -euo pipefail
+          version="$(docker version --format '{{.Server.Version}}')"
+          cgroup="$(docker info --format '{{.CgroupVersion}}')"
+          [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Compile the carried image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - name: Test backends end to end with cyfrd and teller
+        env:
+          RELEASE_BOOT_STACK: v2
+          CYFR_IMAGE: cyfrd:ci
+        run: python3 tests/locus-backends-image/e2e.py cyfr-locus:ci
 
   slice:
     name: The slice, whole

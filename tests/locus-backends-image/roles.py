@@ -155,7 +155,7 @@ class RolesStack(Stack):
         })
 
     def compose(self, *args, check=True, env=None):
-        files = [os.path.join(ROOT, "docker-compose.yml"), os.path.join(HERE, "compose.backends.yml"),
+        files = [self.base_compose(), os.path.join(HERE, "compose.backends.yml"),
                  os.path.join(HERE, "compose.roles.yml")]
         return run("docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
                    *[arg for file in files for arg in ("-f", file)], *args, env=env or self.env(), check=check)
@@ -424,10 +424,11 @@ def mem_total(stack):
 
 
 def compose_default(name):
-    """The default docker-compose.yml gives the locus service's variable name, `${name:-<default>}`."""
-    with open(os.path.join(ROOT, "docker-compose.yml")) as compose:
+    """The default the active compose file gives the locus service's variable name, `${name:-<default>}`."""
+    source = imagesuite.compose_source()
+    with open(source) as compose:
         found = re.findall(r"- " + name + r"=\$\{" + name + r":-([0-9]+)\}", compose.read())
-    expect(len(found) == 1, f"docker-compose.yml gives {name} one default", found)
+    expect(len(found) == 1, f"{source} gives {name} one default", found)
     return int(found[0])
 
 

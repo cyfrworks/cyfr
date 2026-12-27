@@ -61,10 +61,16 @@ Prerequisites: harness.py's, and the app image. Usage: tests/locus-backends-imag
 """
 
 import base64
+import io
 import json
 import os
 import secrets
+import socket
+import sqlite3
+import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -73,8 +79,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    HERE, MCP_VERSION, POOL_FIRST, POOL_LAST, PROBE, ROOT, ROUTES, STATUSES, VERSION, Controller, Stack, eventually,
-    expect, backend_environ, owner_of, post, probe, require_docker, run, wire_json,
+    ENDPOINT_ADDRESS, HERE, HOST_API_ADDRESS, MCP_VERSION, POOL_FIRST, POOL_LAST, PROBE, ROOT, ROUTES, STATUSES,
+    VERSION, Controller, Stack, eventually, expect, backend_environ, owner_of, post, probe, require_docker, run,
+    wire_json,
 )
 import imagesuite  # noqa: E402
 
@@ -84,16 +91,19 @@ IDLE_MS = 3_000
 OWNER = owner_of("e2e")
 
 # The idle period cyfr asks the service for: short, so an idle session
-# ends within the suite's patience.
+# ends within the suite's patience (V1).
 CYFR_IDLE_MS = 4_000
 
 # The app image the second half runs, as the workflow's job builds it.
-CYFR_IMAGE = os.environ.get("CYFR_IMAGE", "cyfr:push")
-# The lease cyfr asks for each owner: short, so a dead controller's owner
-# lapses within the suite's patience.
+CYFR_IMAGE = os.environ.get("CYFR_IMAGE") or (os.environ.get("CYFRD_IMAGE", "cyfrd:ci") if imagesuite.is_v2() else "cyfr:push")
+# The lease cyfr asks for each owner (V1), and V2's fixed 30 s lease
+# (crates/opus/src/programs/environment.rs LEASE_MS).
 LEASE_MS = 6_000
+V2_LEASE_MS = 30_000
 CYFR_PORT = 4000
 FIXTURE = os.path.join(ROOT, "tests", "release-boot", "fixture.exs")
+V2_HELPER = os.path.join(HERE, "e2e_v2.mjs")
+STANDIN = os.path.join(ROOT, "tests", "registry-stand-in", "standin.py")
 
 
 def text_of(answer):
@@ -316,9 +326,11 @@ class CyfrStack(Stack):
         super().down()
 
 
-def http_status(url):
+def http_status(url, host=None):
     try:
-        with urllib.request.urlopen(url, timeout=3) as response:
+        headers = {"host": host} if host else {}
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=3) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
@@ -528,6 +540,328 @@ def cyfr_controller(image):
         stack.down()
 
 
+# ————— cyfrd (V2) as the controller —————
+
+V2_CYFRD_OVERRIDE = f"""
+services:
+  cyfrd:
+    pull_policy: never
+    restart: "no"
+    ports: !override
+      - "127.0.0.1::{CYFR_PORT}"
+    extra_hosts:
+      - "dir.test:${{GATEWAY:?set GATEWAY}}"
+  teller:
+    pull_policy: never
+  cyfr-stand-in:
+    profiles: ["never"]
+"""
+
+
+def pick_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("0.0.0.0", 0))
+        return sock.getsockname()[1]
+
+
+class CyfrdStack(Stack):
+    """V2 deploy/v2/docker-compose.yml running teller, locus-guard, locus and cyfrd beside a local directory stand-in."""
+
+    def __init__(self, image, cyfrd_image):
+        super().__init__("locus-backends-cyfrd", image)
+        self.cyfrd_image = cyfrd_image
+        self.gateway = f"{imagesuite.v2_net()}.129"
+        self.dir_port = pick_port()
+        self.directory = f"http://dir.test:{self.dir_port}"
+        self.stand_in = f"http://127.0.0.1:{self.dir_port}"
+        self.dir_proc = None
+        self.cyfrd = None
+        self.cyfrd_base = None
+        self.cyfrd_port = None
+        self.override = os.path.join(self.project_dir, "compose.cyfrd.yml")
+        with open(self.override, "w", encoding="utf-8") as handle:
+            handle.write(V2_CYFRD_OVERRIDE)
+
+        # Prepare data/{home,teller,run} with V2's exact uids and modes using the Locus image.
+        self.data_dir = os.path.join(self.project_dir, "data")
+        os.makedirs(self.data_dir, mode=0o755)
+        self.runtime_secret = secrets.token_bytes(32)
+        home_desc = {
+            "version": 1,
+            "home_id": base64.b32encode(secrets.token_bytes(10)).decode().lower(),
+            "folder": "/srv/cyfr/home",
+            "teller": "/run/cyfr/teller.sock",
+            "directory": self.directory,
+            "private_hosts": ["dir.test"],
+            "listeners": {
+                "proxy": {
+                    "bind": f"{ENDPOINT_ADDRESS}:{CYFR_PORT}",
+                    "hosts": ["localhost", "127.0.0.1"],
+                },
+            },
+            "trusted_proxies": [f"{imagesuite.v2_net()}.129"],
+            "prism": "/usr/share/cyfr/prism",
+            "seed": "/usr/share/cyfr/seed",
+            "locus": {
+                "worker": "http://locus:4200",
+                "service": "wrk_locus",
+                "host_api": f"http://{HOST_API_ADDRESS}:4300",
+                "host_bind": f"{HOST_API_ADDRESS}:4300",
+                "secret": self.runtime_secret.hex(),
+                "backends": {
+                    "url": "http://locus:4101",
+                    "secret": self.key.hex(),
+                },
+            },
+        }
+        prep = subprocess.run(
+            ["docker", "run", "--rm", "--interactive", *imagesuite.run_name(f"{self.project}-prep"),
+             "--network", "none", "--user", "0:0", "--cap-drop", "ALL",
+             "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "FSETID",
+             "--volume", f"{self.data_dir}:/data", "--entrypoint", "sh", self.image, "-euc",
+             "umask 077\n"
+             "install -d -m 0700 -o 10001 -g 10001 /data/home\n"
+             "install -d -m 0700 -o 10002 -g 10001 /data/teller\n"
+             "install -d -m 1770 -o 0 -g 10001 /data/run\n"
+             "cat >/data/home/home.json\n"
+             "chown 10001:10001 /data/home/home.json\n"
+             "chmod 0400 /data/home/home.json\n"
+             "chown 0:0 /data\n"
+             "chmod 0711 /data\n"],
+            input=json.dumps(home_desc), text=True, capture_output=True, check=False,
+        )
+        expect(prep.returncode == 0, "prepared V2 data folders for cyfrd and teller", prep.stdout + prep.stderr)
+
+    def env(self, **extra):
+        return super().env(CYFRD_IMAGE=self.cyfrd_image, GATEWAY=self.gateway, **extra)
+
+    def compose(self, *args, check=True, env=None):
+        files = [self.base_compose(), os.path.join(HERE, "compose.backends.yml"), self.override]
+        return run(
+            "docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
+            *[arg for file in files for arg in ("-f", file)], *args,
+            env=env or self.env(), check=check,
+        )
+
+    def start_directory(self):
+        ready = os.path.join(self.project_dir, "dir.ready")
+        state = os.path.join(self.project_dir, "dir.state.json")
+        self.dir_log = os.path.join(self.project_dir, "dir.log")
+        self._dir_log_fh = open(self.dir_log, "w", encoding="utf-8")
+        self.dir_proc = subprocess.Popen(
+            [sys.executable, "-I", STANDIN, "--address", "0.0.0.0", "--port", str(self.dir_port),
+             "--origin", self.directory, "--state", state, "--ready-file", ready],
+            stdout=self._dir_log_fh, stderr=subprocess.STDOUT,
+        )
+        eventually(lambda: os.path.isfile(ready) and os.path.getsize(ready) > 0,
+                   "the local directory stand-in to listen", timeout_s=30)
+
+    def up_all(self):
+        self.start_directory()
+        self.up()
+        self.compose("up", "--detach", "--no-build", "teller", "cyfrd")
+        self.cyfrd = self.compose("ps", "--quiet", "cyfrd").stdout.strip()
+        expect(self.cyfrd, "compose started the cyfrd container")
+        self.cyfrd_port = CYFR_PORT
+        self.cyfrd_base = f"http://{ENDPOINT_ADDRESS}:{CYFR_PORT}"
+        eventually(lambda: http_status(self.cyfrd_base + "/api/health/ready", host=f"localhost:{CYFR_PORT}") == 200,
+                   "cyfrd to answer /api/health/ready", timeout_s=120)
+
+    def setup_token(self):
+        out = imagesuite.read_output(
+            run("docker", "run", "--rm", *imagesuite.run_name(f"{self.project}-setup"),
+                "--network", "none", "--user", "10001:10001", "--cap-drop", "ALL",
+                "--volume", f"{self.data_dir}/home:/srv/cyfr/home",
+                "--volume", f"{self.data_dir}/run:/run/cyfr",
+                self.cyfrd_image, "admin", "setup-link", "--description", "/srv/cyfr/home/home.json",
+                check=False),
+            "cyfrd admin setup-link",
+        ).strip()
+        expect("/setup#" in out, "cyfrd admin setup-link printed a setup link", out)
+        return out.split("/setup#", 1)[1].strip()
+
+    def cyfrd_logs(self):
+        return imagesuite.read_output(self.compose("logs", "--no-color", "cyfrd", check=False), "cyfrd's log")
+
+    def teller_logs(self):
+        return imagesuite.read_output(self.compose("logs", "--no-color", "teller", check=False), "teller's log")
+
+    def inspect_home_db(self, canary):
+        """Scans every table of home.db for the canary and reads the e2e-probe program owner and generation."""
+        done = subprocess.run(
+            ["docker", "run", "--rm", *imagesuite.run_name(f"{self.project}-db"),
+             "--network", "none", "--user", "10001:10001", "--cap-drop", "ALL",
+             "--volume", f"{self.data_dir}/home:/home:ro", "--entrypoint", "sh",
+             self.image, "-c",
+             "cd /home && set -- home.db; for f in home.db-wal home.db-shm; do [ -e \"$f\" ] && set -- \"$@\" \"$f\"; done; exec tar -cf - \"$@\""],
+            capture_output=True, check=False,
+        )
+        expect(done.returncode == 0, "copied home.db snapshot for scanning", done.stderr.decode(errors="replace"))
+        with tempfile.TemporaryDirectory() as tmp:
+            with tarfile.open(fileobj=io.BytesIO(done.stdout), mode="r:") as archive:
+                archive.extractall(tmp)
+            conn = sqlite3.connect(os.path.join(tmp, "home.db"))
+            try:
+                tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+                counts = {}
+                leaked = []
+                for table in tables:
+                    rows = conn.execute(f'SELECT * FROM "{table}"').fetchall()
+                    counts[table] = len(rows)
+                    for row in rows:
+                        for cell in row:
+                            if cell is None:
+                                continue
+                            text = cell.decode("utf-8", errors="ignore") if isinstance(cell, (bytes, bytearray)) else str(cell)
+                            if canary in text:
+                                leaked.append(table)
+                                break
+                prog = conn.execute("SELECT athanor_id, server_id, epoch FROM opus_programs WHERE name = 'e2e-probe'").fetchone()
+                att = conn.execute("SELECT opening FROM opus_attached ORDER BY rowid DESC LIMIT 1").fetchone()
+                return {"counts": counts, "leaked": leaked, "program": list(prog) if prog else None, "opening": att[0] if att else None}
+            finally:
+                conn.close()
+
+    def down(self):
+        if os.environ.get("CI"):
+            for fn in (self.cyfrd_logs, self.teller_logs):
+                try:
+                    print(fn())
+                except SystemExit as err:
+                    print(err, file=sys.stderr, flush=True)
+        if self.dir_proc is not None:
+            self.dir_proc.terminate()
+            try:
+                self.dir_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.dir_proc.kill()
+                self.dir_proc.wait(timeout=5)
+            self.dir_proc = None
+            if hasattr(self, "_dir_log_fh"):
+                self._dir_log_fh.close()
+        if os.path.isdir(self.data_dir):
+            run("docker", "run", "--rm", *imagesuite.run_name(f"{self.project}-clean"),
+                "--network", "none", "--user", "0:0", "--volume", f"{self.data_dir}:/data",
+                "--entrypoint", "sh", self.image, "-c", "rm -rf /data/home /data/teller /data/run",
+                check=False)
+        super().down()
+
+
+def run_v2_helper(payload):
+    done = subprocess.run(
+        ["node", V2_HELPER],
+        input=json.dumps(payload), text=True, capture_output=True, check=False, timeout=120,
+    )
+    expect(done.returncode == 0, f"V2 helper ({payload['action']}) succeeded", done.stdout + done.stderr)
+    return json.loads(done.stdout)
+
+
+def cyfrd_controller(image):
+    canary = f"canary-{secrets.token_hex(24)}"
+    entry = f"e2e-canary-{secrets.token_hex(4)}"
+    stack = CyfrdStack(image, CYFR_IMAGE)
+    try:
+        token = stack.setup_token()
+        stack.up_all()
+        accounts_file = os.path.join(stack.project_dir, "accounts.json")
+        origin = f"http://localhost:{stack.cyfrd_port}"
+
+        setup = run_v2_helper({
+            "action": "setup",
+            "origin": origin,
+            "at": stack.cyfrd_base,
+            "directory": stack.directory,
+            "stand_in": stack.stand_in,
+            "accounts_file": accounts_file,
+            "setup_token": token,
+            "entry_name": entry,
+            "canary": canary,
+            "command": PROBE,
+            "literal": LITERAL,
+        })
+        expect(canary not in text_of(setup["echoed"]) and "[REDACTED]" in text_of(setup["echoed"]),
+               "the person sees the canary masked in toolserver.call echo_env", setup["echoed"])
+        expect(LITERAL in text_of(setup["literal"]),
+               "a literal environment variable passes through unmasked", setup["literal"])
+        expect(all(name in setup["tools"] for name in ("echo_env", "fail", "run", "whoami")),
+               "toolserver.list discovers the probe program's tools", setup["tools"])
+
+        def programs():
+            return [p for p in stack.pool_processes() if p["cmd"].strip() == PROBE]
+
+        processes = eventually(programs, "cyfrd's session to run its program", timeout_s=60)
+        environ = backend_environ(stack, processes[0]["pid"], processes[0]["uids"][0])
+        expect(f"PROBE_SECRET={canary}" in environ,
+               "the canary reaches the program's environment from the vault, through teller's seal")
+
+        calls = run_v2_helper({
+            "action": "calls",
+            "origin": origin,
+            "at": stack.cyfrd_base,
+            "accounts_file": accounts_file,
+            "cookie": setup["cookie"],
+        })
+        expect("[REDACTED]" in text_of(calls["failed"]) and canary not in text_of(calls["failed"]),
+               "a tool's error through cyfrd carries the masked value and no canary", calls["failed"])
+        expect("[REDACTED]" in text_of(calls["ran"]) and canary not in text_of(calls["ran"]),
+               "a command's output through cyfrd carries the masked value and no canary", calls["ran"])
+        expect(canary not in text_of(calls["who"]), "whoami carries no canary", calls["who"])
+        expect(canary not in text_of(calls["programs"]), "program.list carries no canary", calls["programs"])
+
+        time.sleep(1)
+        db = stack.inspect_home_db(canary)
+        expect(db["counts"].get("opus_programs", 0) > 0 and db["counts"].get("opus_sessions", 0) > 0
+               and db["counts"].get("sanctum_decisions", 0) > 0,
+               "the round trip wrote program, session and decision rows in home.db", db["counts"])
+        expect(db["leaked"] == [], "the canary is in no table of home.db", db["leaked"])
+        expect(canary not in stack.logs(), "the canary is not in Locus's log")
+        expect(canary not in stack.cyfrd_logs(), "the canary is not in cyfrd's log")
+        expect(canary not in stack.teller_logs(), "the canary is not in teller's log")
+
+        expect(db["program"] is not None and db["opening"] is not None,
+               "home.db names the e2e-probe owner and opening generation", db)
+        athanor_id, server_id, epoch = db["program"]
+        owner = {"athanor": athanor_id, "server": server_id, "e": epoch}
+        _status, _health, boot = post(stack.base + ROUTES["health"], {"content-type": "application/json"},
+                                      wire_json({"version": VERSION}))
+        controller = Controller(stack.base, stack.key, generation=db["opening"])
+        controller.boot = boot
+
+        def served():
+            return controller.open(owner, "program", key=f"e2e-{secrets.token_hex(4)}")
+
+        status, answer = served()
+        expect(status == 200 and answer["resumed"] is False,
+               "an open signed under cyfrd's owner is served while cyfrd holds it", answer)
+
+        # The controller dies with its owner held; wait out V2's real 30 s lease.
+        killed_at = time.monotonic()
+        run("docker", "kill", stack.cyfrd)
+        status, answer = served()
+        expect(status == 200, "the dead controller's owner is still served inside its 30s lease", answer)
+
+        controller.seq = 10**12
+
+        def released():
+            report = controller.report(owner)
+            return report is None or report["state"] == "draining"
+
+        eventually(released, "the service to release the dead controller's owner",
+                   timeout_s=V2_LEASE_MS / 1000 + 15)
+        released_after = time.monotonic() - killed_at
+        eventually(lambda: not stack.pool_processes(), "no process of the released owner left", timeout_s=15)
+        expect(released_after <= V2_LEASE_MS / 1000 + 5,
+               f"the owner is released once its 30s lease runs out ({released_after:.1f}s after the kill, "
+               f"lease {V2_LEASE_MS / 1000:.0f}s, bound {V2_LEASE_MS / 1000 + 5:.0f}s)")
+        status, answer = served()
+        expect(isinstance(answer, dict) and answer.get("error") in ("lapsed", "unknown_owner")
+               and status == STATUSES[answer["error"]] and answer == {"version": VERSION, "error": answer["error"]},
+               "nothing is served under the dead controller's owner once released", answer)
+        expect(canary not in stack.logs(), "the canary is not in Locus's log after the release")
+    finally:
+        stack.down()
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: e2e.py IMAGE")
@@ -536,7 +870,10 @@ def main():
     if image.returncode != 0:
         sys.exit(f"FAIL: the app image {CYFR_IMAGE} is not on this host (build it, or set CYFR_IMAGE)")
     scripted_controller(sys.argv[1])
-    cyfr_controller(sys.argv[1])
+    if imagesuite.is_v2():
+        cyfrd_controller(sys.argv[1])
+    else:
+        cyfr_controller(sys.argv[1])
 
 
 if __name__ == "__main__":

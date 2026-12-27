@@ -59,6 +59,70 @@ SECCOMP_PROFILES = {
     "container.seccomp.json": os.path.join(_ROOT, "apps", "locus", "keeper", "seccomp", "container.json"),
 }
 
+# The fixed network addresses and host API port of deploy/v2/docker-compose.yml,
+# used when RELEASE_BOOT_STACK=v2 drives the image suites against V2's compose
+# stack while tests/fixtures/locus_roles.json stays V1's.
+V2_RELEASE = {
+    "endpoint_address": "172.16.241.130",
+    "host_api_address": "172.16.241.2",
+    "host_api_port": 4300,
+    "subnet": "172.16.241.0/25",
+}
+
+
+def is_v2():
+    """Whether the suite is driving the V2 compose stack (RELEASE_BOOT_STACK=v2)."""
+    return os.environ.get("RELEASE_BOOT_STACK") == "v2"
+
+
+def v2_net():
+    """The /24 prefix (default 172.16.241) for deploy/v2/docker-compose.yml."""
+    return os.environ.get("CYFR_NET") or "172.16.241"
+
+
+def release_of(table):
+    """The release settings for the active stack: tests/fixtures/locus_roles.json's on V1,
+    and deploy/v2/docker-compose.yml's fixed addresses and host API port on V2."""
+    release = dict(table["release"])
+    if is_v2():
+        net = v2_net()
+        release.update({
+            "endpoint_address": f"{net}.130",
+            "host_api_address": f"{net}.2",
+            "host_api_port": 4300,
+            "subnet": f"{net}.0/25",
+        })
+    else:
+        release.setdefault("host_api_port", 4000)
+    return release
+
+
+def compose_source():
+    """The shipped compose file for the active stack."""
+    return os.path.join(_ROOT, "deploy", "v2", "docker-compose.yml") if is_v2() else os.path.join(_ROOT, "docker-compose.yml")
+
+
+def materialize_v2_compose(project_dir):
+    """Writes a copy of deploy/v2/docker-compose.yml into `project_dir` with
+    the scaffolded seccomp paths and without the dev-only project name or
+    locus profile gate, matching scripts/v2/release/scaffold.sh."""
+    source = os.path.join(_ROOT, "deploy", "v2", "docker-compose.yml")
+    dest = os.path.join(project_dir, "docker-compose.yml")
+    with open(source, encoding="utf-8") as handle:
+        lines = []
+        for line in handle:
+            if line == "name: cyfr-v2\n":
+                continue
+            if line == '    profiles: ["locus"]\n':
+                continue
+            line = line.replace("seccomp=../../apps/locus/keeper/seccomp/container.json", "seccomp=./container.seccomp.json")
+            line = line.replace("seccomp=../../apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json")
+            line = line.replace("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}", "${CYFRD_IMAGE:-cyfrd:unused}")
+            lines.append(line)
+    with open(dest, "w", encoding="utf-8") as handle:
+        handle.writelines(lines)
+    return dest
+
 
 # The pool's fixed numbers (Prima.LocusPool), from their vector file: each
 # place's kind and its class, a build's memory bound, a runner's and a
@@ -444,6 +508,12 @@ class Stack:
         open(os.path.join(self.project_dir, ".env"), "w").close()
         for name, path in SECCOMP_PROFILES.items():
             shutil.copyfile(path, os.path.join(self.project_dir, name))
+        self._base_compose = materialize_v2_compose(self.project_dir) if is_v2() else os.path.join(_ROOT, "docker-compose.yml")
+
+    def base_compose(self):
+        """The base compose file for this stack: root docker-compose.yml on V1,
+        and the project's materialized deploy/v2/docker-compose.yml on V2."""
+        return self._base_compose
 
     def compose(self, *args, check=True):
         raise NotImplementedError

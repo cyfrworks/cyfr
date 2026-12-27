@@ -67,6 +67,14 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: |
+            apps/codex/go.sum
+            tests/link-proof/go.sum
+
       - name: Check formatting, the licence headers, the retired names and the seed
         run: |
           cargo fmt --all -- --check
@@ -86,6 +94,22 @@ jobs:
       - name: Test the scripts
         run: scripts/v2/scripts-test.sh
 
+      - name: Check the Tailscale pin and the image, compose and link stand-in suites
+        run: |
+          set -euo pipefail
+          bash tests/tailnet-real/guard.sh deploy/v2/docker-compose.yml
+          bash tests/tailnet-real/guard-test.sh
+          bash tests/tailnet-real/predicates-test.sh
+          RELEASE_BOOT_STACK=v2 python3 -I tests/imagesuite_test.py
+          python3 -I tests/locus-runtime-image/canary_test.py
+          python3 -I tests/locus-backends-image/harness.py --self-check
+          python3 -I tests/locus-backends-image/roles_test.py
+          python3 -I tests/builder-image/stack.py
+          bash tests/compose-proof/cleanup-test.sh
+          bash tests/compose-proof/predicates-test.sh
+          (cd tests/compose-proof/tailscale-standin && go vet ./... && go test -count=1 ./...)
+          (cd tests/link-proof && go vet ./... && CGO_ENABLED=0 go build -mod=readonly -o /dev/null .)
+
   suites:
     name: ${{ matrix.name }}
     strategy:
@@ -94,7 +118,7 @@ jobs:
         include:
           - name: amd64
             runner: ubuntu-latest
-            suites: workspace enterprise keeper runner codex hostd harness stack prism-rings locus slice
+            suites: workspace enterprise keeper runner codex hostd harness stack prism-rings locus slice link compose builder backends
           # The slice's proof needs Chrome, which has no build for it, and
           # locus-arm64.yml builds the carried image there.
           - name: arm64

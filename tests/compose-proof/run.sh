@@ -323,6 +323,10 @@
 # image built beside it.
 set -euo pipefail
 
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec "$(cd "$(dirname "$0")" && pwd)/v2.sh" "$@"
+fi
+
 CASES="bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
 usage() {
   echo "usage: $0 --case $CASES [--locus-image LOCUS_IMAGE]" >&2

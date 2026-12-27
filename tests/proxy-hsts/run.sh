@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# HSTS behind the shipped proxy. The repository's Caddyfile, unmodified and
-# mounted where docker-compose.yml mounts it, runs in the Caddy image the
-# compose file's caddy service names, in front of a stub upstream that
-# answers as cyfr:$CYFR_PROXY_PORT, the endpoint's proxy listener, on a
-# private Docker network of this run's own.
+# The repository's Caddyfile (deploy/v2/Caddyfile under RELEASE_BOOT_STACK=v2,
+# root Caddyfile otherwise), unmodified and mounted where the compose file
+# mounts it, runs in the Caddy image that compose file's caddy service names,
+# in front of a stub upstream (a Unix socket at /run/cyfr-edge/http.sock on V2,
+# cyfr:$CYFR_PROXY_PORT on a private Docker network on V1).
 # The stub sends a Strict-Transport-Security value of its own, as an
 # upstream that set one would. The proof asserts:
 #
@@ -14,22 +14,25 @@
 #             it by default, and unset, registering no email either way, and
 #             registers the email when one is given
 #   proxied   behind a TLS host, a response over HTTPS carries
-#             Strict-Transport-Security once, with the endpoint's own value,
-#             read from CyfrWeb.Plugs.ApiSecurityHeaders, the one spelling of
-#             it; the upstream answers on a port other than the proxy
-#             listener's default
+#             Strict-Transport-Security once, with the canonical value
+#             (contracts/vectors/transport_security.json on V2,
+#             CyfrWeb.Plugs.ApiSecurityHeaders on V1); on V2, 404 keeps it,
+#             an upstream 421 carries none, and compressible responses encode
+#             with zstd/gzip; on V1, the upstream answers on a port other than
+#             the proxy listener's default
 #   upstream  the upstream's own header (X-Upstream) passes through
 #   redirect  plain HTTP on the host answers a redirect to https
 #   error     with the upstream gone, Caddy's own 502 over HTTPS carries the
 #             same header once
-#   loopback  CYFR_HOST=localhost with an empty email and the proxy
-#             listener's default port, compose's defaults:
+#   loopback  CYFR_HOST=localhost with an empty email:
 #             the file loads, serves TLS from Caddy's local CA and redirects
 #             plain HTTP, and no response over TLS carries the header, the
 #             upstream's own included
 #   deep      CYFR_HOST=a.b.localhost, a .localhost name below the first
 #             label, gets no header over TLS, asked as itself and in mixed
-#             case
+#             case; on V2, every host and refused host in
+#             contracts/vectors/transport_security.json matches the adapted
+#             matcher
 #
 # No host takes its certificate from ACME, and every HTTPS request trusts
 # its proxy's local CA root alone. localhost and every .localhost name are
@@ -40,7 +43,7 @@
 # its own and opens a comment on the next turns the file's closing quote
 # into that comment.
 #
-# Usage: tests/proxy-hsts/run.sh
+# Usage: [RELEASE_BOOT_STACK=v2] tests/proxy-hsts/run.sh
 # Needs docker with a daemon it can reach, the compose file's Caddy image
 # (pulled when absent), and curl. Without one it names the missing
 # prerequisite and exits 77: the proof did not run, which is neither a pass
@@ -48,9 +51,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+STACK="${RELEASE_BOOT_STACK:-v1}"
 TLS_HOST=cyfr.test
 # Not the proxy listener's default, so the proxy must read CYFR_PROXY_PORT
-# to reach it.
+# to reach it (V1).
 TLS_PORT=4123
 LOOPBACK_HOST=localhost
 DEEP_HOST=a.b.localhost
@@ -62,6 +66,15 @@ TLS_EMAIL="$(printf 'proxy-hsts@example.com"\n\tlocal_certs\n\t#')"
 GIVEN_EMAIL=proxy-hsts@example.com
 SKIPPED=77
 READY_TIMEOUT=60
+
+if [ "$STACK" = v2 ]; then
+  COMPOSE_FILE="$ROOT/deploy/v2/docker-compose.yml"
+  CADDYFILE="$ROOT/deploy/v2/Caddyfile"
+  VECTOR="$ROOT/contracts/vectors/transport_security.json"
+else
+  COMPOSE_FILE="$ROOT/docker-compose.yml"
+  CADDYFILE="$ROOT/Caddyfile"
+fi
 
 step() { printf '\n=== %s\n' "$*"; }
 pass() { printf 'ok    %s\n' "$*"; }
@@ -85,27 +98,36 @@ missing() {
 command -v docker >/dev/null 2>&1 || missing "docker (the proof runs Caddy in a container)"
 docker info >/dev/null 2>&1 || missing "a Docker daemon this user can reach (docker info failed)"
 command -v curl >/dev/null 2>&1 || missing "curl"
+if [ "$STACK" = v2 ]; then
+  command -v python3 >/dev/null 2>&1 || missing "python3"
+fi
 
-# The image docker-compose.yml's caddy service names: the first `image:` key
+# The image the compose file's caddy service names: the first `image:` key
 # inside that service.
 IMAGE="$(awk '
   /^  caddy:[[:space:]]*$/ { in_caddy = 1; next }
   in_caddy && /^  [^ #]/ { exit }
   in_caddy && /^    image:/ { print $2; exit }
-' "$ROOT/docker-compose.yml")"
-[ -n "$IMAGE" ] || fail "docker-compose.yml's caddy service names no image"
+' "$COMPOSE_FILE")"
+[ -n "$IMAGE" ] || fail "$COMPOSE_FILE's caddy service names no image"
 
-# The proxy listener's port as compose passes it to caddy unset: the
-# default its CYFR_PROXY_PORT line names.
-# shellcheck disable=SC2016
-LOOPBACK_PORT="$(sed -n 's/^ *- CYFR_PROXY_PORT=\${CYFR_PROXY_PORT:-\([0-9][0-9]*\)}$/\1/p' "$ROOT/docker-compose.yml" | head -1)"
-[ -n "$LOOPBACK_PORT" ] || fail "docker-compose.yml passes caddy no CYFR_PROXY_PORT with a default"
+if [ "$STACK" = v2 ]; then
+  EXPECTED="$(python3 -I -c 'import json, sys; v = json.load(open(sys.argv[1]))["value"]; assert isinstance(v, str) and v; print(v)' "$VECTOR")" ||
+    fail "no single strict-transport-security value in $VECTOR"
+  LOOPBACK_PORT=0
+else
+  # The proxy listener's port as compose passes it to caddy unset: the
+  # default its CYFR_PROXY_PORT line names.
+  # shellcheck disable=SC2016
+  LOOPBACK_PORT="$(sed -n 's/^ *- CYFR_PROXY_PORT=\${CYFR_PROXY_PORT:-\([0-9][0-9]*\)}$/\1/p' "$COMPOSE_FILE" | head -1)"
+  [ -n "$LOOPBACK_PORT" ] || fail "$COMPOSE_FILE passes caddy no CYFR_PROXY_PORT with a default"
 
-# The endpoint's value, from its one spelling.
-PLUG="$ROOT/apps/cyfr/lib/cyfr_web/plugs/api_security_headers.ex"
-EXPECTED="$(sed -n 's/.*"strict-transport-security", "\([^"]*\)".*/\1/p' "$PLUG")"
-if [ -z "$EXPECTED" ] || [ "$(printf '%s\n' "$EXPECTED" | wc -l)" -ne 1 ]; then
-  fail "no single strict-transport-security value in $PLUG"
+  # The endpoint's value, from its one spelling.
+  PLUG="$ROOT/apps/cyfr/lib/cyfr_web/plugs/api_security_headers.ex"
+  EXPECTED="$(sed -n 's/.*"strict-transport-security", "\([^"]*\)".*/\1/p' "$PLUG")"
+  if [ -z "$EXPECTED" ] || [ "$(printf '%s\n' "$EXPECTED" | wc -l)" -ne 1 ]; then
+    fail "no single strict-transport-security value in $PLUG"
+  fi
 fi
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
@@ -114,6 +136,7 @@ fi
 
 RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-$$"
 NET="$RUN"
+EDGE_VOL="$RUN-edge"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-XXXXXX")"
 CONTAINERS=()
 
@@ -123,6 +146,7 @@ cleanup() {
   if [ "${#CONTAINERS[@]}" -gt 0 ]; then
     docker rm -f -v "${CONTAINERS[@]}" >/dev/null 2>&1 || true
   fi
+  docker volume rm -f "$EDGE_VOL" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -156,7 +180,7 @@ adapt() {
   shift
   for setting in "$@"; do env+=(-e "$setting"); done
   if ! docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-adapt-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} \
-    -v "$ROOT/Caddyfile:/etc/caddy/Caddyfile:ro" ${env[@]+"${env[@]}"} "$IMAGE" \
+    -v "$CADDYFILE:/etc/caddy/Caddyfile:ro" ${env[@]+"${env[@]}"} "$IMAGE" \
     caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile \
     >"$WORK/$name.json" 2>"$WORK/$name.log"; then
     cat "$WORK/$name.log" >&2
@@ -167,12 +191,56 @@ adapt() {
   fi
 }
 
-# A stub upstream, the run's `$1`, answering as cyfr:`$2` on its network;
-# returns once it answers on that port, so a proxy started after it that
-# answers anything but 200 does so for a reason of its own.
+# A stub upstream, the run's `$1`: on V2 it listens on the shared edge socket
+# /run/cyfr-edge/http.sock and answers 200, /404, /421 and /compress; on V1 it
+# answers as cyfr:`$2` on its network. Returns once it answers, so a proxy
+# started after it that answers anything unexpected does so for a reason of its
+# own.
 start_stub() {
   local stub="$RUN-$1"
   CONTAINERS+=("$stub")
+  if [ "$STACK" = v2 ]; then
+    local payload
+    payload="$(printf 'cyfr-compress-payload-%.0s' {1..100})"
+    cat >"$WORK/stub.Caddyfile" <<EOF
+{
+	admin off
+	auto_https off
+}
+http:// {
+	bind unix//run/cyfr-edge/http.sock|0666
+	header X-Upstream stub
+	header Strict-Transport-Security "$STUB_HSTS"
+	handle /421 {
+		respond "another host" 421
+	}
+	handle /404 {
+		respond "not found" 404
+	}
+	handle /compress {
+		header Content-Type text/plain
+		respond "$payload" 200
+	}
+	handle {
+		respond "ok" 200
+	}
+}
+EOF
+    docker volume rm -f "$EDGE_VOL" >/dev/null 2>&1 || true
+    docker volume create "$EDGE_VOL" >/dev/null
+    docker run -d --name "$stub" --network "$NET" \
+      -v "$EDGE_VOL:/run/cyfr-edge" \
+      -v "$WORK/stub.Caddyfile:/etc/caddy/Caddyfile:ro" \
+      "$IMAGE" caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+    local deadline=$((SECONDS + READY_TIMEOUT))
+    until docker exec "$stub" test -S /run/cyfr-edge/http.sock 2>/dev/null; do
+      [ "$(docker inspect -f '{{.State.Running}}' "$stub" 2>/dev/null)" = true ] ||
+        fail "the stub upstream $stub exited before it answered"
+      [ "$SECONDS" -lt "$deadline" ] || fail "the stub upstream $stub did not create /run/cyfr-edge/http.sock within ${READY_TIMEOUT}s"
+      sleep 0.2
+    done
+    return
+  fi
   docker run -d --name "$stub" --network "$NET" --network-alias cyfr "$IMAGE" \
     caddy respond --listen ":$2" \
     --header "X-Upstream: stub" --header "Strict-Transport-Security: $STUB_HSTS" ok >/dev/null
@@ -186,17 +254,24 @@ start_stub() {
 }
 
 # The shipped Caddyfile in the run's proxy `$1` for host `$2`, proxying to
-# cyfr:`$3`, with CADDY_ACME_EMAIL `$4`; returns once it answers over TLS
-# verified against its local CA root, whatever the status.
+# /run/cyfr-edge/http.sock (V2) or cyfr:`$3` (V1), with CADDY_ACME_EMAIL `$4`;
+# returns once it answers over TLS verified against its local CA root,
+# whatever the status.
 start_proxy() {
   PROXY="$RUN-$1" HOST="$2"
   CONTAINERS+=("$PROXY")
+  local -a extra=()
+  if [ "$STACK" = v2 ]; then
+    extra+=(-v "$EDGE_VOL:/run/cyfr-edge")
+  else
+    extra+=(-e "CYFR_PROXY_PORT=$3")
+  fi
   docker run -d --name "$PROXY" --network "$NET" \
     -p 127.0.0.1::80 -p 127.0.0.1::443 \
-    -v "$ROOT/Caddyfile:/etc/caddy/Caddyfile:ro" \
+    -v "$CADDYFILE:/etc/caddy/Caddyfile:ro" \
     -e "CYFR_HOST=$HOST" \
-    -e "CYFR_PROXY_PORT=$3" \
     -e "CADDY_ACME_EMAIL=$4" \
+    "${extra[@]}" \
     "$IMAGE" >/dev/null
 
   HTTP_PORT="$(docker port "$PROXY" 80/tcp 2>/dev/null | sed -n '1s/.*://p')" || true
@@ -235,14 +310,18 @@ header_values() {
 
 # GET path `$2` over HTTPS from the current proxy as its host, trusting only
 # its local CA root; saves the headers as `$1` and prints the status. `$3`,
-# when given, is the Host header's name, sent as written.
+# when given, is the Host header's name, sent as written; `$4...` are extra
+# curl arguments.
 https_get() {
-  local host_header=()
-  [ -z "${3:-}" ] || host_header=(-H "Host: $3:$HTTPS_PORT")
+  local name="$1" path="$2" host_name="${3:-}"
+  shift 2
+  [ "$#" -eq 0 ] || shift
+  local -a host_header=()
+  [ -z "$host_name" ] || host_header=(-H "Host: $host_name:$HTTPS_PORT")
   curl -sS --max-time 10 --cacert "$CA_ROOT" \
-    --resolve "$HOST:$HTTPS_PORT:127.0.0.1" ${host_header[@]+"${host_header[@]}"} \
-    -D "$WORK/$1.headers" -o "$WORK/$1.body" -w '%{http_code}' \
-    "https://$HOST:$HTTPS_PORT$2"
+    --resolve "$HOST:$HTTPS_PORT:127.0.0.1" ${host_header[@]+"${host_header[@]}"} "$@" \
+    -D "$WORK/$name.headers" -o "$WORK/$name.body" -w '%{http_code}' \
+    "https://$HOST:$HTTPS_PORT$path"
 }
 
 # The response saved as `$1`, answered 200 with status `$2`, carries no
@@ -327,11 +406,38 @@ pass "TLS for $TLS_HOST verified against Caddy's local CA root, no ACME"
 step "proxied: a response from the upstream over HTTPS"
 status="$(https_get proxied '/probe?q=1')" || true
 [ "$status" = 200 ] || fail_with_logs "the proxied request answered ${status:-nothing}, not 200"
-pass "the proxied request reached the upstream on cyfr:$TLS_PORT, not the proxy listener's default port"
+if [ "$STACK" = v2 ]; then
+  pass "the proxied request reached the upstream over /run/cyfr-edge/http.sock"
+else
+  pass "the proxied request reached the upstream on cyfr:$TLS_PORT, not the proxy listener's default port"
+fi
 assert_hsts proxied "the proxied 200"
 
 step "upstream: the upstream's own headers"
 assert_upstream proxied "the proxied 200"
+
+if [ "$STACK" = v2 ]; then
+  step "v2 edge responses: 404 keeps HSTS, 421 drops HSTS, compression encodes zstd/gzip"
+  status="$(https_get proxied-404 '/404')" || true
+  [ "$status" = 404 ] || fail_with_logs "the upstream 404 answered ${status:-nothing}, not 404"
+  assert_hsts proxied-404 "the proxied 404"
+  assert_upstream proxied-404 "the proxied 404"
+
+  status="$(https_get proxied-421 '/421')" || true
+  [ "$status" = 421 ] || fail_with_logs "the upstream 421 answered ${status:-nothing}, not 421"
+  count="$(hsts_count proxied-421)"
+  [ "$count" = 0 ] || fail "the proxied 421 carries Strict-Transport-Security $count times: $(header_values proxied-421 strict-transport-security)"
+  pass "the proxied 421: no strict-transport-security (dropped for another host)"
+
+  for enc in gzip zstd; do
+    status="$(https_get "proxied-$enc" '/compress' "" -H "Accept-Encoding: $enc")" || true
+    [ "$status" = 200 ] || fail_with_logs "the compressed ($enc) request answered ${status:-nothing}, not 200"
+    got_enc="$(header_values "proxied-$enc" content-encoding)"
+    [ "$got_enc" = "$enc" ] || fail "Accept-Encoding: $enc answered Content-Encoding '${got_enc:-none}', not $enc"
+    assert_hsts "proxied-$enc" "the compressed ($enc) 200"
+    pass "compression: Content-Encoding: $enc"
+  done
+fi
 
 step "redirect: plain HTTP on $TLS_HOST"
 assert_redirect
@@ -343,7 +449,7 @@ status="$(https_get gone /)" || true
 assert_hsts gone "Caddy's 502"
 docker rm -f -v "$RUN-caddy-tls" >/dev/null
 
-step "loopback: CYFR_HOST=$LOOPBACK_HOST, CADDY_ACME_EMAIL empty, a stub answering as cyfr:$LOOPBACK_PORT"
+step "loopback: CYFR_HOST=$LOOPBACK_HOST, CADDY_ACME_EMAIL empty"
 start_stub stub-loopback "$LOOPBACK_PORT"
 start_proxy caddy-loopback "$LOOPBACK_HOST" "$LOOPBACK_PORT" ""
 pass "the file loads with CADDY_ACME_EMAIL empty, and TLS for $LOOPBACK_HOST is verified against Caddy's local CA root"
@@ -369,9 +475,16 @@ step "ip: CYFR_HOST=127.0.0.1, asked from inside the proxy's container"
 # headers to stderr.
 IP_PROXY="$RUN-caddy-ip"
 CONTAINERS+=("$IP_PROXY")
+IP_EXTRA=()
+if [ "$STACK" = v2 ]; then
+  IP_EXTRA+=(-v "$EDGE_VOL:/run/cyfr-edge")
+else
+  IP_EXTRA+=(-e "CYFR_PROXY_PORT=$LOOPBACK_PORT")
+fi
 docker run -d --name "$IP_PROXY" --network "$NET" \
-  -v "$ROOT/Caddyfile:/etc/caddy/Caddyfile:ro" \
-  -e CYFR_HOST=127.0.0.1 -e "CYFR_PROXY_PORT=$LOOPBACK_PORT" -e CADDY_ACME_EMAIL= \
+  -v "$CADDYFILE:/etc/caddy/Caddyfile:ro" \
+  -e CYFR_HOST=127.0.0.1 -e CADDY_ACME_EMAIL= \
+  "${IP_EXTRA[@]}" \
   "$IMAGE" >/dev/null
 deadline=$((SECONDS + READY_TIMEOUT))
 until docker exec "$IP_PROXY" wget -S -q --no-check-certificate -O /dev/null \
@@ -391,11 +504,58 @@ docker rm -f -v "$IP_PROXY" >/dev/null
 
 # ::1 cannot be asked the same way (busybox's TLS client resets an IPv6
 # connection there), so its branch is held in the adapted configuration:
-# the HSTS matcher Caddy loaded names it beside 127.0.0.1.
+# the HSTS matcher Caddy loaded names it beside 127.0.0.1. On V2 every host
+# and refused host in contracts/vectors/transport_security.json is also
+# checked against that loaded pattern.
 adapt ip-matcher "CYFR_HOST=$TLS_HOST"
 grep -qF '127\\.0\\.0\\.1' "$WORK/ip-matcher.json" ||
   fail "the loaded HSTS matcher does not name 127.0.0.1"
 grep -q '::1' "$WORK/ip-matcher.json" || fail "the loaded HSTS matcher does not name ::1"
 pass "the loaded HSTS matcher names 127.0.0.1 and ::1"
+if [ "$STACK" = v2 ]; then
+  python3 -I - "$WORK/ip-matcher.json" "$VECTOR" <<'PY' || fail "the loaded HSTS matcher disagrees with $VECTOR"
+import json, re, sys
+
+adapted = json.load(open(sys.argv[1]))
+vector = json.load(open(sys.argv[2]))
+
+patterns = []
+def walk(node):
+    if isinstance(node, dict):
+        vr = node.get("vars_regexp")
+        if isinstance(vr, dict) and "{http.request.host}" in vr:
+            patterns.append(vr["{http.request.host}"]["pattern"])
+        for value in node.values():
+            walk(value)
+    elif isinstance(node, list):
+        for item in node:
+            walk(item)
+
+walk(adapted)
+assert len(patterns) == 1, f"expected one HSTS vars_regexp pattern, found {patterns!r}"
+pattern = re.compile(patterns[0])
+
+def caddy_request_host(host):
+    # Matches Go's net.SplitHostPort as Caddy populates {http.request.host}:
+    # strips :port when valid, leaving [::1] bracketed when no port is given
+    # and unbracketed ::1 when a port is stripped.
+    if host.startswith("["):
+        end = host.find("]")
+        if end != -1 and end + 1 < len(host) and host[end + 1] == ":":
+            return host[1:end]
+        return host
+    if host.count(":") == 1:
+        return host.split(":", 1)[0]
+    return host
+
+for host in vector["hosts"]:
+    h = caddy_request_host(host)
+    assert not pattern.search(h), f"allowed host {host!r} ({h!r}) was excluded by {patterns[0]!r}"
+for host in vector["hosts_refused"]:
+    h = caddy_request_host(host)
+    assert pattern.search(h), f"refused host {host!r} ({h!r}) was not excluded by {patterns[0]!r}"
+PY
+  pass "the loaded HSTS matcher matches every host and refused host in contracts/vectors/transport_security.json"
+fi
 
 step "HSTS behind the shipped proxy: every assertion held"

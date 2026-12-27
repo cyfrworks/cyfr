@@ -45,3 +45,7 @@ handoff	account	node	300	web/account/*,scripts/v2/account.sh	scripts/v2/account.
 handoff	hostd	go	600	hostd	scripts/v2/hostd.sh
 handoff	harness	-	120	harness	scripts/v2/harness.sh
 handoff	scripts-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh,deploy/v2/*	scripts/v2/scripts-test.sh
+handoff	tailnet-guard	-	60	deploy/v2/docker-compose.yml,tests/tailnet-real/*	bash tests/tailnet-real/guard.sh deploy/v2/docker-compose.yml && bash tests/tailnet-real/guard-test.sh && bash tests/tailnet-real/predicates-test.sh
+handoff	image-suites	-	180	locus,builder,backends	RELEASE_BOOT_STACK=v2 python3 -I tests/imagesuite_test.py && python3 -I tests/locus-runtime-image/canary_test.py && python3 -I tests/locus-backends-image/harness.py --self-check && python3 -I tests/locus-backends-image/roles_test.py && python3 -I tests/builder-image/stack.py
+handoff	compose-checks	go	180	compose	bash tests/compose-proof/cleanup-test.sh && bash tests/compose-proof/predicates-test.sh && (cd tests/compose-proof/tailscale-standin && go vet ./... && go test -count=1 ./...)
+handoff	link-checks	go	180	link	(cd tests/link-proof && go vet ./... && CGO_ENABLED=0 go build -mod=readonly -o /dev/null .) && bash -n tests/link-proof/run.sh && node --check tests/link-proof/v2_person.mjs

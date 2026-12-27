@@ -8,6 +8,9 @@
 # forwards into each role's space, beside the backends' port the backends
 # overlay publishes.
 services:
+  locus:
+    environment:
+      - LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}
   locus-guard:
     ports:
       - "127.0.0.1::4100"

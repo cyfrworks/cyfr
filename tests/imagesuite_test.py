@@ -900,5 +900,38 @@ class PoolWire(unittest.TestCase):
         self.assertNotEqual(header.split("mac=")[1], other.split("mac=")[1])
 
 
+class V2Compose(unittest.TestCase):
+    """V2 stack selection and deploy/v2/docker-compose.yml materialization under RELEASE_BOOT_STACK=v2."""
+
+    def test_v2_release_and_compose_materialization(self):
+        with open(os.path.join(TESTS, "fixtures", "locus_roles.json"), encoding="utf-8") as handle:
+            table = json.load(handle)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("RELEASE_BOOT_STACK", None)
+            self.assertFalse(imagesuite.is_v2())
+            v1 = imagesuite.release_of(table)
+            self.assertEqual(v1["host_api_port"], 4000)
+            self.assertTrue(imagesuite.compose_source().endswith(os.sep + "docker-compose.yml"))
+            self.assertNotIn("deploy", imagesuite.compose_source())
+        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2"}, clear=False):
+            self.assertTrue(imagesuite.is_v2())
+            v2 = imagesuite.release_of(table)
+            self.assertEqual(v2["endpoint_address"], "172.16.241.130")
+            self.assertEqual(v2["host_api_address"], "172.16.241.2")
+            self.assertEqual(v2["host_api_port"], 4300)
+            self.assertEqual(v2["subnet"], "172.16.241.0/25")
+            self.assertTrue(imagesuite.compose_source().endswith(os.path.join("deploy", "v2", "docker-compose.yml")))
+            scratch = tempfile.mkdtemp(prefix="imagesuite-test-v2-")
+            self.addCleanup(shutil.rmtree, scratch, True)
+            dest = imagesuite.materialize_v2_compose(scratch)
+            with open(dest, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertNotIn("name: cyfr-v2\n", text)
+            self.assertNotIn('    profiles: ["locus"]\n', text)
+            self.assertNotIn("../../apps/locus/keeper/seccomp/", text)
+            self.assertIn("seccomp=./container.seccomp.json", text)
+            self.assertIn("seccomp=./keeper.seccomp.json", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -484,9 +485,17 @@ func (s *server) proxy(target string) (http.Handler, error) {
 	if p, ok := s.proxies[target]; ok {
 		return p, nil
 	}
+	if sockPath, ok := strings.CutPrefix(target, "unix:"); ok {
+		if !strings.HasPrefix(sockPath, "/") {
+			return nil, fmt.Errorf("the proxy target %q is not an absolute Unix socket path", target)
+		}
+		p := reverseProxyUnix(sockPath, s.peer)
+		s.proxies[target] = p
+		return p, nil
+	}
 	u, err := url.Parse(target)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("the proxy target %q is not an http(s) URL", target)
+		return nil, fmt.Errorf("the proxy target %q is not an http(s) URL or unix:/path", target)
 	}
 	p := reverseProxy(u, s.peer)
 	s.proxies[target] = p
@@ -507,6 +516,30 @@ func (s *server) peer(netip.Addr) *person {
 // target, its transport http.DefaultTransport's settings with no proxy
 // from the environment.
 func reverseProxy(target *url.URL, whois func(netip.Addr) *person) *httputil.ReverseProxy {
+	return reverseProxyWithTransport(target, whois, &http.Transport{
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	})
+}
+
+// reverseProxyUnix is reverseProxy over a Unix domain socket, as Tailscale
+// Serve handles `unix:/path` proxy targets.
+func reverseProxyUnix(sockPath string, whois func(netip.Addr) *person) *httputil.ReverseProxy {
+	target := &url.URL{Scheme: "http", Host: "unix"}
+	return reverseProxyWithTransport(target, whois, &http.Transport{
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+		},
+	})
+}
+
+func reverseProxyWithTransport(target *url.URL, whois func(netip.Addr) *person, transport *http.Transport) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			oldOutPath := r.Out.URL.Path
@@ -522,13 +555,7 @@ func reverseProxy(target *url.URL, whois func(netip.Addr) *person) *httputil.Rev
 			addTailscaleIdentityHeaders(r, whois)
 			r.Out.Header.Del("Tailscale-App-Capabilities")
 		},
-		Transport: &http.Transport{
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		},
+		Transport: transport,
 	}
 }
 
@@ -733,7 +760,30 @@ func echoMain(listen string, stderr io.Writer) int {
 		w.WriteHeader(code)
 		w.Write(append(seen, '\n'))
 	})
-	if err := (&http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 30 * time.Second}).ListenAndServe(); err != nil {
+	srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 30 * time.Second}
+	if sockPath, ok := strings.CutPrefix(listen, "unix:"); ok {
+		if err := os.MkdirAll(filepath.Dir(sockPath), 0o755); err != nil {
+			fmt.Fprintf(stderr, "standin echo: %v\n", err)
+			return 1
+		}
+		_ = os.Remove(sockPath)
+		l, err := net.Listen("unix", sockPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "standin echo: %v\n", err)
+			return 1
+		}
+		if err := os.Chmod(sockPath, 0o666); err != nil {
+			l.Close()
+			fmt.Fprintf(stderr, "standin echo: %v\n", err)
+			return 1
+		}
+		if err := srv.Serve(l); err != nil {
+			fmt.Fprintf(stderr, "standin echo: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintf(stderr, "standin echo: %v\n", err)
 		return 1
 	}

@@ -43,13 +43,15 @@ const readyPath = "/api/health/ready"
 // link's address under a key of its own, with what it holds open between
 // steps. Its steps run one at a time, each answering its lines.
 type holder struct {
-	addr tailcat.Addr
-	port uint16
-	host string // the Host a request names: the server's private address
+	addr     tailcat.Addr
+	port     uint16
+	host     string // the Host a request names: the server's private address
+	livePath string // the WebSocket path opened by liveSocket
 
 	mu      sync.Mutex
 	peers   map[string]*peer
 	refusal answer // the tunnel listener's refusal, as the provisional step read it
+	proxyLn net.Listener
 }
 
 type peer struct {
@@ -77,6 +79,7 @@ func hold(args []string) error {
 	fs := flag.NewFlagSet("hold", flag.ContinueOnError)
 	file := fs.String("link", "", "the file holding the server's link")
 	host := fs.String("host", "", "the Host every request names")
+	livePath := fs.String("live-path", "/live/websocket?vsn=2.0.0", "the WebSocket path opened by liveSocket")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -89,9 +92,9 @@ func hold(args []string) error {
 		return err
 	}
 	if *host == "" {
-		return errors.New("usage: link-proof hold --link FILE --host HOST")
+		return errors.New("usage: link-proof hold --link FILE --host HOST [--live-path PATH]")
 	}
-	h := &holder{addr: addr, port: port, host: *host, peers: map[string]*peer{}}
+	h := &holder{addr: addr, port: port, host: *host, livePath: *livePath, peers: map[string]*peer{}}
 	mux := http.NewServeMux()
 	h.step(mux, "/relay", h.relayStep)
 	h.step(mux, "/key", h.keyStep)
@@ -101,6 +104,8 @@ func hold(args []string) error {
 	h.step(mux, "/unlisted", h.unlistedStep)
 	h.step(mux, "/listed", h.listedStep)
 	h.step(mux, "/removed", h.removedStep)
+	h.step(mux, "/proxy", h.proxyStep)
+	h.step(mux, "/unproxy", h.unproxyStep)
 	ln, err := net.Listen("tcp", control)
 	if err != nil {
 		return err
@@ -436,12 +441,67 @@ func (h *holder) removedStep(q url.Values, say sayer) error {
 	return nil
 }
 
-// liveSocket opens p's live socket, LiveView's /live/websocket, through
-// the tunnel with header added to the upgrade, and pings it.
+// proxyStep opens a TCP forwarder on :7001 carrying connections through NAME's
+// tailcat client to the server's port, so a host helper can complete a real
+// device handshake through that peer's tunnel.
+func (h *holder) proxyStep(q url.Values, say sayer) error {
+	name, p, err := h.named(q)
+	if err != nil {
+		return err
+	}
+	if h.proxyLn != nil {
+		h.proxyLn.Close()
+		h.proxyLn = nil
+	}
+	ln, err := net.Listen("tcp", "0.0.0.0:7001")
+	if err != nil {
+		return err
+	}
+	h.proxyLn = ln
+	go func() {
+		for {
+			in, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				if err := admitted(p.client, 30*time.Second); err != nil {
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				out, err := p.client.DialTCPPort(ctx, h.port)
+				cancel()
+				if err != nil {
+					return
+				}
+				defer out.Close()
+				done := make(chan struct{}, 2)
+				go func() { io.Copy(out, c); done <- struct{}{} }()
+				go func() { io.Copy(c, out); done <- struct{}{} }()
+				<-done
+			}(in)
+		}
+	}()
+	say("%s proxy listening on :7001", name)
+	return nil
+}
+
+func (h *holder) unproxyStep(_ url.Values, say sayer) error {
+	if h.proxyLn != nil {
+		h.proxyLn.Close()
+		h.proxyLn = nil
+	}
+	say("proxy closed")
+	return nil
+}
+
+// liveSocket opens p's live socket through the tunnel with header added to the
+// upgrade, and pings it.
 func (h *holder) liveSocket(p *peer, header http.Header) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws://"+h.host+"/live/websocket?vsn=2.0.0", &websocket.DialOptions{
+	ws, _, err := websocket.Dial(ctx, "ws://"+h.host+h.livePath, &websocket.DialOptions{
 		HTTPClient: h.httpVia(p.client, 0),
 		HTTPHeader: header,
 	})

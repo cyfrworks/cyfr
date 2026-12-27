@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# The V2 Compose proof's overlay (tests/compose-proof/v2.sh), layered over a
+# materialized copy of deploy/v2/docker-compose.yml (or the release scaffold's
+# docker-compose.yml in update cases). cyfrd, teller, caddy and tailscale keep
+# every setting deploy/v2/docker-compose.yml gives them (users, fixed
+# addresses, seccomp profiles, read-only roots, socket volumes). This adds:
+#
+#   - the app image built from Dockerfile.cyfrd for cyfrd and teller (dropped
+#     in update cases so the compose file's pinned digest runs);
+#   - extra_hosts so cyfrd reaches the run's local account directory stand-in
+#     at dir.test without touching cyfr.run;
+#   - loopback port selection for Caddy and ./proof.Caddyfile (keeping the
+#     edge-socket volume so Caddy still forwards over /run/cyfr-edge/http.sock);
+#   - the Tailscale stand-in image on proof-tailnet;
+#   - an idle helper in place of Locus and its guard carrying GNU tar/sync/stat
+#     for non-runtime cases (replaced by the real Locus image with all shipped
+#     confinement in the runtime case).
+services:
+  cyfrd:
+    image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
+    pull_policy: never
+    extra_hosts:
+      - "dir.test:${PROOF_GATEWAY:?set PROOF_GATEWAY}"
+  teller:
+    image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
+    pull_policy: never
+  caddy:
+    ports: !override
+      - "127.0.0.1::80"
+    volumes: !override
+      - ./proof.Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-socket:/run/cyfr-edge
+      - caddy_data:/data
+      - caddy_config:/config
+  tailscale:
+    image: ${PROOF_TAILSCALE_IMAGE:?set PROOF_TAILSCALE_IMAGE}
+    pull_policy: never
+    networks:
+      proof-tailnet: {}
+  locus-guard:
+    image: ${PROOF_LOCUS_IMAGE:?set PROOF_LOCUS_IMAGE}
+    pull_policy: never
+    entrypoint: ["sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 1; done"]
+    cap_add: !override []
+    devices: !override []
+    sysctls: !override {}
+    security_opt: !override
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 1s
+      timeout: 1s
+      start_period: 0s
+      retries: 3
+  locus:
+    image: ${PROOF_LOCUS_IMAGE:?set PROOF_LOCUS_IMAGE}
+    pull_policy: never
+    entrypoint: ["sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 1; done"]
+    cap_add: !override []
+    devices: !override []
+    security_opt: !override
+      - no-new-privileges:true
+networks:
+  proof-tailnet: {}

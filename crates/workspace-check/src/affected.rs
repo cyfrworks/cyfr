@@ -45,7 +45,7 @@ const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 /// the hosting daemon, what the release proofs stand on, a home's two programs
 /// as they are deployed and the slice through them all: whether it reads the
 /// wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 11] = [
+const SUITES: [(&str, bool, &[&str]); 16] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -93,6 +93,7 @@ const SUITES: [(&str, bool, &[&str]); 11] = [
             // What the image is to hold, and what holds it to that.
             "seed/aqua-v2/",
             "seed/entries/",
+            "tests/proxy-hsts/",
             "tests/release-boot/test_seams.py",
             "wit/",
         ],
@@ -103,6 +104,40 @@ const SUITES: [(&str, bool, &[&str]); 11] = [
         "slice",
         false,
         &["crates/cyfrd/", "scripts/v2/slice-proof/"],
+    ),
+    (
+        "locus",
+        false,
+        &["tests/imagesuite.py", "tests/locus-runtime-image/"],
+    ),
+    (
+        "builder",
+        false,
+        &["tests/imagesuite.py", "tests/builder-image/"],
+    ),
+    (
+        "backends",
+        false,
+        &["tests/imagesuite.py", "tests/locus-backends-image/"],
+    ),
+    (
+        "link",
+        false,
+        &[
+            "apps/codex/cmd/cyfr-link/",
+            "apps/codex/internal/link/",
+            "tests/link-proof/",
+        ],
+    ),
+    (
+        "compose",
+        false,
+        &[
+            "deploy/v2/.env.example",
+            "deploy/v2/Caddyfile",
+            "deploy/v2/docker-compose.yml",
+            "tests/compose-proof/",
+        ],
     ),
 ];
 
@@ -341,6 +376,16 @@ mod tests {
             ("crates/cyfrd/src/gen/roster/thread.rs", ""),
             ("Dockerfile.cyfrd.dockerignore", "stack"),
             ("deploy/v2/prepare.sh", "stack"),
+            ("deploy/v2/docker-compose.yml", "compose stack"),
+            ("deploy/v2/Caddyfile", "compose stack"),
+            ("tests/proxy-hsts/run.sh", "stack"),
+            ("tests/link-proof/run.sh", "link"),
+            ("apps/codex/cmd/cyfr-link/main.go", "codex link"),
+            ("tests/compose-proof/v2.sh", "compose"),
+            ("tests/imagesuite.py", "backends builder locus"),
+            ("tests/builder-image/stack.py", "builder"),
+            ("tests/locus-backends-image/e2e.py", "backends"),
+            ("tests/locus-runtime-image/stack.py", "locus"),
             ("web/prism/app/src/gen/thread.ts", "prism-app"),
             (
                 "web/prism/package.json",

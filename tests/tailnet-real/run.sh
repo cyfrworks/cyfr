@@ -73,7 +73,7 @@
 # none for a tagged device. The predicates are
 # tests/tailnet-real/predicates-test.sh's, on canned answers.
 #
-# Usage: TAILNET_REAL_AUTH_KEY_FILE=… [TAILNET_REAL_SHARED_LOGIN=…] tests/tailnet-real/run.sh
+# Usage: [RELEASE_BOOT_STACK=v2] TAILNET_REAL_AUTH_KEY_FILE=… [TAILNET_REAL_SHARED_LOGIN=…] tests/tailnet-real/run.sh
 # Needs docker with a daemon that reaches the internet, go and python3.
 # Everything it makes is named for the run and removed when it ends, its
 # nodes logged out first; a run killed before its teardown leaves its
@@ -215,6 +215,9 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+STACK="${RELEASE_BOOT_STACK:-v1}"
+COMPOSE_FILE="$ROOT/docker-compose.yml"
+[ "$STACK" != v2 ] || COMPOSE_FILE="$ROOT/deploy/v2/docker-compose.yml"
 RUN="cyfr-tailnet-real-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-tailnet-real-XXXXXX")"
 STANDIN="cyfr-tailscale-standin:$RUN"
@@ -232,14 +235,14 @@ shared_login="${TAILNET_REAL_SHARED_LOGIN:-}"
   fail "TAILNET_REAL_AUTH_KEY_FILE names no readable auth key file: the run needs a reusable, ephemeral key of a real tailnet"
 if ! command -v docker >/dev/null || ! docker info >/dev/null 2>&1; then fail "no Docker daemon this user can reach"; fi
 
-# The tailscale service's image, as docker-compose.yml names it.
+# The tailscale service's image, as the compose file names it.
 IMAGE="$(awk '
   /^  tailscale:[[:space:]]*$/ { in_service = 1; next }
   in_service && /^  [^ #]/ { exit }
   in_service && /^    image:/ { sub(/^    image:[[:space:]]*/, ""); print; exit }
-' "$ROOT/docker-compose.yml")"
+' "$COMPOSE_FILE")"
 [[ "$IMAGE" =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] ||
-  fail "docker-compose.yml's tailscale image '$IMAGE' is not a reference by tag and digest"
+  fail "$COMPOSE_FILE's tailscale image '$IMAGE' is not a reference by tag and digest"
 
 NODES=()
 cleanup() {
@@ -343,19 +346,32 @@ step "the pinned image, the stand-in's echo and the run's network"
 docker pull -q "$IMAGE" >/dev/null || fail "the pinned image $IMAGE could not be pulled"
 "$ROOT/tests/compose-proof/tailscale-standin/build.sh" image "$STANDIN"
 docker network create "$RUN-net" >/dev/null
-docker run -d --name "$RUN-upstream" --network "$RUN-net" --network-alias cyfr "$STANDIN" \
-  standin echo --listen ":$UPSTREAM_PORT" >/dev/null
+EDGE_MOUNT=()
+if [ "$STACK" = v2 ]; then
+  docker volume create "$RUN-edge" >/dev/null
+  EDGE_MOUNT=(-v "$RUN-edge:/run/cyfr-edge")
+  docker run -d --name "$RUN-upstream" --network "$RUN-net" "${EDGE_MOUNT[@]}" "$STANDIN" \
+    standin echo --listen "unix:/run/cyfr-edge/http.sock" >/dev/null
+  # The engine's V2 serve configuration, proxying to the home's Unix socket;
+  # ${TS_CERT_DOMAIN} is containerboot's to replace.
+  # shellcheck disable=SC2016
+  CONFIG='{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"unix:/run/cyfr-edge/http.sock"}}}}}'
+  ok "$IMAGE, the echo answering on unix:/run/cyfr-edge/http.sock"
+else
+  docker run -d --name "$RUN-upstream" --network "$RUN-net" --network-alias cyfr "$STANDIN" \
+    standin echo --listen ":$UPSTREAM_PORT" >/dev/null
+  # The engine's serve configuration, on the echo's port; ${TS_CERT_DOMAIN}
+  # is containerboot's to replace.
+  # shellcheck disable=SC2016
+  CONFIG='{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://cyfr:'"$UPSTREAM_PORT"'"}}}}}'
+  ok "$IMAGE, the echo answering as cyfr:$UPSTREAM_PORT"
+fi
 mkdir -p "$WORK/serve"
 serve_file "$WORK/serve/serve.json" '{}'
-# The engine's serve configuration, on the echo's port; ${TS_CERT_DOMAIN}
-# is containerboot's to replace.
-# shellcheck disable=SC2016
-CONFIG='{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://cyfr:'"$UPSTREAM_PORT"'"}}}}}'
-ok "$IMAGE, the echo answering as cyfr:$UPSTREAM_PORT"
 
 step "enrollment: the machine joins with the key, and the device beside it"
 host="cyfr-verify-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
-node machine machine-state -e "TS_HOSTNAME=$host" -e TS_SERVE_CONFIG=/serve/serve.json -v "$WORK/serve:/serve:ro"
+node machine machine-state -e "TS_HOSTNAME=$host" -e TS_SERVE_CONFIG=/serve/serve.json -v "$WORK/serve:/serve:ro" ${EDGE_MOUNT[@]+"${EDGE_MOUNT[@]}"}
 node device device-state -e "TS_HOSTNAME=$host-device" -e TS_OUTBOUND_HTTP_PROXY_LISTEN=0.0.0.0:1055
 status="$(await_state "$RUN-machine" Running 180)"
 device_status="$(await_state "$RUN-device" Running 180)"
@@ -402,7 +418,7 @@ done
 docker rm -f "$RUN-machine" >/dev/null
 rm -f "$WORK/serve/serve.json"
 docker run -d --name "$RUN-machine" --network "$RUN-net" -v "$RUN-machine-state:/var/lib/tailscale" \
-  -v "$WORK/serve:/serve:ro" "${JOIN_ENV[@]}" -e TS_SERVE_CONFIG=/serve/serve.json "$IMAGE" >/dev/null
+  -v "$WORK/serve:/serve:ro" ${EDGE_MOUNT[@]+"${EDGE_MOUNT[@]}"} "${JOIN_ENV[@]}" -e TS_SERVE_CONFIG=/serve/serve.json "$IMAGE" >/dev/null
 status="$(await_state "$RUN-machine" Running 180)"
 [ "$(jget "$status" Self ID)" = "$id" ] || fail "the restarted machine is $(jget "$status" Self ID), not $id"
 peerapi="$(peer_api "$status")" || fail "the restarted machine's status names no PeerAPI URL on an IPv4 address"
@@ -462,7 +478,7 @@ step "rejoin: the machine's container and state are removed, and the key joins a
 # to remove.
 docker rm -f "$RUN-machine" >/dev/null
 docker volume rm -f "$RUN-machine-state" >/dev/null
-node machine2 machine2-state -e "TS_HOSTNAME=$host" -e TS_SERVE_CONFIG=/serve/serve.json -v "$WORK/serve:/serve:ro"
+node machine2 machine2-state -e "TS_HOSTNAME=$host" -e TS_SERVE_CONFIG=/serve/serve.json -v "$WORK/serve:/serve:ro" ${EDGE_MOUNT[@]+"${EDGE_MOUNT[@]}"}
 status="$(await_state "$RUN-machine2" Running 180)"
 id2="$(jget "$status" Self ID)"
 name2="$(jget "$status" Self DNSName)"
