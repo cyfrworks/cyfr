@@ -38,9 +38,10 @@
 #
 # `cyfr up` then starts it and tells its setup link. A person sets the home up
 # by it, and has (person-v2.mjs): their session, a note, a file, a message in a
-# thread, a credential, a run of a reagent and the file that wrote, a reagent
-# of theirs, built, and a program with a kept folder and a file in it. Then `cyfr update`, whose report
-# is followed as a person follows it. What must hold after it:
+# thread, what their Aqua remembers of it, a credential, a run of a reagent and
+# the file that wrote, a reagent of theirs, built, and a program with a kept
+# folder and a file in it. Then `cyfr update`, whose report is followed as a
+# person follows it. What must hold after it:
 #
 #   - every service the new file declares runs, healthy where it has a health
 #     check, on the new release's images by their digests, and none was started
@@ -565,7 +566,7 @@ uid="$(jget "$kept" uid)" folder="$(jget "$kept" home)"
 [[ $uid =~ ^[0-9]+$ ]] && [ "$uid" -ne 0 ] || fail "the program runs under no user of its own: $kept"
 why="$(kept_home "$kept" "$folder" "$mark" "$uid")" || fail "before the update, $why"
 had="$(person reads "$PORT")" || exit 1
-ok "the person $WHO set it up and has a note, a file, a thread, a credential, a run, a reagent of their own and a program with $mark in its folder"
+ok "the person $WHO set it up and has a note, a file, a thread, a memory of it, a credential, a run, a reagent of their own and a program with $mark in its folder"
 
 step "cyfr update to $NEW_VERSION, as that person"
 KEYS="$(keyring)"
