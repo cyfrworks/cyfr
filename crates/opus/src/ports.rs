@@ -9,7 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx};
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
-use prima::{Generation, Refusal, RunId};
+use prima::{Generation, Refusal, RunId, ScopeSet};
 use sanctum::{Attached, ToolFacts, ToolProxy};
 
 pub use crate::builds::BuildClient;
@@ -104,6 +104,22 @@ impl Fences {
             || crate::files::holds(rows, run, attempt)?
             || crate::programs::holds(rows, run, attempt)?
             || crate::toolservers::holds(rows, run, attempt)?)
+    }
+
+    /// Everything `run` was shown so far, while `attempt` is the one it has
+    /// open. What goes on as an attempt and is no run, a transfer or a
+    /// session of a program, keeps no such account and has none.
+    pub fn read_scopes(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        run: RunId,
+        attempt: Generation,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        if !crate::rows::holds(rows, run, attempt)? {
+            return Ok(None);
+        }
+        let run = crate::rows::run(rows, run)?;
+        Ok(run.map(|run| run.read_scopes))
     }
 }
 

@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
-use arca::AthanorRead;
+use arca::{AthanorRead, SharedTx};
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
-use prima::{Catalog, EntryRef, OpName, Refusal, Seq, StreamName};
+use prima::{Catalog, EntryRef, OpName, Refusal, ScopeSet, Seq, StreamName};
 
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
@@ -39,6 +39,18 @@ pub trait ExecutionFences: Send + Sync {
     /// transaction (`ScopedRead::now`). One that ended, is past its time, was
     /// taken over, or is another person's is not.
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal>;
+
+    /// Everything `execution` has drawn on so far, while `rows` hold it open
+    /// as `holds` says: what it writes was written from these. None for one
+    /// they do not, and of an owner that keeps no account of it: nothing is
+    /// written then, since nobody could say where it came from.
+    fn read_scopes(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _execution: Execution,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        Ok(None)
+    }
 }
 
 /// What Compendium knows of an entry that the Gate asks.
@@ -58,9 +70,17 @@ pub trait EntryFacts: Send + Sync {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<FrameFacts>, Refusal>;
+
+    /// What a frame of the page the shared thread of `rows` has of its own
+    /// may ask for, or none while nobody gave it one. It is of no member's
+    /// athanor.
+    fn page(&self, _rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
+        Ok(None)
+    }
 }
 
-/// What a tincture's release declares of its frame.
+/// What a tincture's release, or a shared thread's page, declares of its
+/// frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameFacts {
     pub manifest: Digest,

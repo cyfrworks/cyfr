@@ -208,9 +208,9 @@ fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
 /// What a write comes to, before anything is stored for it.
 enum Comes {
     /// The file is to have all this, in the place of the revision that was
-    /// seen or of whatever is there. What it draws on is what stays of the
-    /// file did: whatever its person, or a turn of theirs, brings to it is
-    /// theirs to read already.
+    /// seen or of whatever is there. The scopes are those that what stays of
+    /// the file drew on. What a turn that writes has read is added as it is
+    /// written.
     To(Vec<u8>, Option<u64>, ScopeSet),
     /// Nothing is to be written.
     Already(Wrote),
@@ -307,11 +307,11 @@ impl Files<'_> {
             let (own, there, may) = found.await?;
             let given = (given.as_slice(), asks.digest);
             let comes_to = self.comes_to(there.as_ref(), given, call.args());
-            let (whole, seen, drew_on) = match comes_to.await {
+            let (whole, seen, stays) = match comes_to.await {
                 // It was written again while it was read.
                 Err(why) if why.class == Class::NotFound => continue,
                 comes_to => match comes_to? {
-                    Comes::To(whole, seen, drew_on) => (whole, seen, drew_on),
+                    Comes::To(whole, seen, stays) => (whole, seen, stays),
                     Comes::Already(wrote) => return Ok(Came::Done(wrote)),
                 },
             };
@@ -335,6 +335,9 @@ impl Files<'_> {
                 if let Some(card) = asked((&sanctum, tx), &at, about)? {
                     return Ok(Came::Asked(card));
                 }
+                // A turn may have read on since it was admitted.
+                let mut drew_on = at.read_scopes(tx)?;
+                drew_on.absorb(&stays);
                 let wrote = tree::write(&rows, &says.path, seen, staged, &drew_on)?;
                 Ok::<_, Refusal>(Came::Done(wrote))
             });

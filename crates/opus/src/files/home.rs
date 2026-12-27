@@ -50,6 +50,17 @@ impl ExecutionFences for Fences {
             Execution::Turn { .. } => self.0.holds(rows, execution),
         }
     }
+
+    fn read_scopes(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        match execution {
+            Execution::Run { run, attempt } => crate::ports::Fences.read_scopes(rows, run, attempt),
+            Execution::Turn { .. } => self.0.read_scopes(rows, execution),
+        }
+    }
 }
 
 /// How much each person may store, and who is made to wait as they are
@@ -229,6 +240,13 @@ impl Home {
         let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
         self.turns.open(person, Execution::Turn { turn, fence });
         Caller::Turn(TurnClaim::new(turn, fence, person, None))
+    }
+
+    /// That step has read `scopes` too.
+    pub(super) fn turn_reads(&self, person: PersonId, scopes: &ScopeSet) {
+        let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+        self.turns
+            .reads(person, Execution::Turn { turn, fence }, scopes);
     }
 
     pub(super) async fn call<O: prima::Operation>(
