@@ -8,6 +8,8 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "aqua/aloud.rs"]
+mod aloud;
 #[path = "aqua/assistant.rs"]
 mod assistant;
 #[path = "aqua/live.rs"]

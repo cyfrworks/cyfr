@@ -94,9 +94,12 @@ async fn threads(home: &Home, args: Value) -> Vec<(String, String)> {
         op!(home, ThreadHandlers::list, ThreadList, "l", args);
     assert_eq!(next, None);
     let named = threads.into_iter();
-    named
+    let mut named: Vec<_> = named
         .map(|it| (format!("{:?}", it.kind), it.title))
-        .collect()
+        .collect();
+    // Two that were made in the same instant are listed in either order.
+    named.sort();
+    named
 }
 
 #[tokio::test]

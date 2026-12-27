@@ -52,7 +52,7 @@ fn parts(teller: &FakeCustody) -> Parts {
 }
 
 /// A home that decides by its own rows, and its teller.
-fn live(runs: Scripted) -> (Home, FakeCustody) {
+pub(crate) fn live(runs: Scripted) -> (Home, FakeCustody) {
     let teller = FakeCustody::default();
     let home = home_of(runs, parts(&teller), |parts| LiveGate.sanctum(parts));
     (home, teller)
@@ -106,7 +106,7 @@ fn opened(folder: &Path, runs: Scripted) -> (Home, LeaseKeeper) {
     (home, kept.unwrap())
 }
 
-async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
+pub(crate) async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
     let people = home.sanctum.people();
     let asked = people.challenge(ORIGIN).await.unwrap();
     let answer = SignInAnswer {

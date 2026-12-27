@@ -46,6 +46,17 @@ pub fn daily_message<'x>(
     Ok(first.id)
 }
 
+/// The first message of the shared thread `seat` is of.
+pub fn shared_message<'x>(
+    tx: &WriteTx<'x>,
+    seat: &arca::SeatCheck<'x>,
+) -> Result<MessageId, Refusal> {
+    let (rows, thread) = (tx.shared(seat), ThreadRef::Shared(seat.thread()));
+    let mut said = crate::messages::latest(&rows, thread, 1_000)?;
+    let first = said.pop().ok_or(crate::threads::NO_THREAD)?;
+    Ok(first.id)
+}
+
 /// Where a thread's rows would be: in its person's scope, or in one of its
 /// own when it is shared. The same id in two people's scopes is two threads.
 type Place = (ScopeId, ThreadRef);
