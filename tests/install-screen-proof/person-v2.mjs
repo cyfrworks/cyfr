@@ -15,10 +15,15 @@
 // `token` is the setup link's. It answers one line of JSON, what each step came
 // to, with no key, cookie or token in it, and exits 1, saying why, where a
 // step that has to be done was refused.
+//
+//   node tests/install-screen-proof/person-v2.mjs again < { accounts, name, origin, at }
+//
+// signs that same account in once more, and answers who the home says it is:
+// the person, their athanor, and whether they administer the home.
 
 import { readFileSync } from "node:fs";
 
-import { accountsOf, published } from "../lib/accounts.mjs";
+import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
 import { Home, Refused } from "../lib/home.mjs";
 
 /** How a home refused what `asks` asked of it, as its status and its reason, or `done`. */
@@ -32,30 +37,41 @@ async function answered(asks) {
   }
 }
 
-try {
-  const { accounts, name, directory, stand_in, origin, at, token } = JSON.parse(readFileSync(0, "utf8"));
+const who = async (session) => (await session.call("athanor.get", {})).athanor;
+
+/** Who the account `name` is at its home, by a sign-in of its own. */
+async function signsInAgain({ accounts, name, origin, at }) {
+  const { person, athanor, administrator } = await who(await new Home({ origin, at }).signIn(accountsIn(accounts)[name]));
+  if (!person || !athanor) throw new Error("the home does not say who is signed in");
+  return { person, athanor, administrator };
+}
+
+/** What each step of the first person's came to, by the setup link's `token`. */
+async function setsUp({ accounts, name, directory, stand_in, origin, at, token }) {
   const [account, stranger] = accountsOf(accounts, directory, [name, `${name}-stranger`]);
   for (const one of [account, stranger]) await published(stand_in, one);
   const home = new Home({ origin, at });
-  const who = async (session) => (await session.call("athanor.get", {})).athanor;
 
   const before = await answered(() => home.signIn(account));
   const session = await home.setUp(account, token);
   const first = await who(session);
   const again = await who(await home.signIn(account));
-  console.log(
-    JSON.stringify({
-      // Nobody is let in before the link is used, nor by it a second time.
-      before,
-      spent: await answered(() => home.setUp(stranger, token)),
-      cookie: home.cookieName,
-      administrator: first.administrator,
-      // The session's own, and the one a later sign-in by the account alone opens.
-      same: Boolean(first.person) && first.person === again.person && first.athanor === again.athanor,
-      without: await answered(() => who(home.session("", account))),
-      forged: await answered(() => who(home.session(session.cookie.split("").reverse().join(""), account))),
-    }),
-  );
+  return {
+    // Nobody is let in before the link is used, nor by it a second time.
+    before,
+    spent: await answered(() => home.setUp(stranger, token)),
+    cookie: home.cookieName,
+    administrator: first.administrator,
+    // The session's own, and the one a later sign-in by the account alone opens.
+    same: Boolean(first.person) && first.person === again.person && first.athanor === again.athanor,
+    without: await answered(() => who(home.session("", account))),
+    forged: await answered(() => who(home.session(session.cookie.split("").reverse().join(""), account))),
+  };
+}
+
+try {
+  const steps = process.argv[2] === "again" ? signsInAgain : setsUp;
+  console.log(JSON.stringify(await steps(JSON.parse(readFileSync(0, "utf8")))));
 } catch (why) {
   console.error(`person: ${why.message}`);
   process.exit(1);

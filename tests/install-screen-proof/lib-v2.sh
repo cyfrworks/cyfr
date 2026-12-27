@@ -3,10 +3,11 @@
 # shellcheck shell=bash
 #
 # The install proof's helpers for a CYFR of V2, sourced by run-v2.sh after
-# lib.sh, whose guest, SSH and pane functions it goes by. It defines three of
+# lib.sh, whose guest, SSH and pane functions it goes by. It defines four of
 # them again: pane_save, which keeps no setup link's token, guest_screenshot,
-# which takes no picture while one is on the display, and candidate_build,
-# this tree's command line, scaffold and manifest of V2. Around the stack:
+# which takes no picture while one is on the display, observe_start, which
+# records nothing, and candidate_build, this tree's command line, scaffold and
+# manifest of V2. Around the stack:
 # candidate_images_use once per run, this tree's two images; per guest
 # candidate_release_load, candidate_images_load, standin_plain, which has the
 # account directory's stand-in answer this machine too, home_settings, which
@@ -41,6 +42,10 @@ guest_screenshot() {
   guest_picture "$1"
 }
 
+# run.sh's guest_reboot has the screen's request heads recorded from each boot
+# on, and this guest has no screen.
+observe_start() { :; }
+
 # The two images the guest's home runs: CYFRD_IMAGE, and this tree's Locus
 # image as V1's walk has it (candidate_image, lib.sh). Each is known by the
 # digest the image store names it by, which the guest's store then has too.
@@ -60,9 +65,9 @@ candidate_images_use() {
 # them from GUEST_RELEASES on the guest, unsigned (apps/codex/cmd/release_proof.go).
 CANDIDATE_MANIFEST=""
 candidate_build() {
-  step "this tree's cyfr of V2, its scaffold and its manifest, stamped $INSTALL_VERSION (stand-in for a signed candidate)"
+  step "this tree's cyfr of V2 for linux/amd64, its scaffold and its manifest, stamped $INSTALL_VERSION (stand-in for a signed candidate)"
   CANDIDATE_BIN="$WORK/cyfr" CANDIDATE_SCAFFOLD="$WORK/cyfr-scaffold.tar.gz" CANDIDATE_MANIFEST="$WORK/release.json"
-  proof_fg release_cli "$ROOT/apps/codex" "$INSTALL_VERSION" "$GUEST_RELEASES" "$CANDIDATE_BIN" >"$OUT/candidate-build.log" 2>&1 ||
+  GOOS=linux GOARCH=amd64 proof_fg release_cli "$ROOT/apps/codex" "$INSTALL_VERSION" "$GUEST_RELEASES" "$CANDIDATE_BIN" >"$OUT/candidate-build.log" 2>&1 ||
     fail "the candidate did not build ($OUT/candidate-build.log)"
   "$ROOT/scripts/v2/release/scaffold.sh" "$CANDIDATE_SCAFFOLD" "$INSTALL_VERSION" "$CYFRD_DIGEST" "$LOCUS_DIGEST" >>"$OUT/candidate-build.log" 2>&1 ||
     fail "this tree's scaffold was not packed ($OUT/candidate-build.log)"
@@ -155,9 +160,10 @@ guest_forward() {
 # scripts/v2/release/smoke.sh reads it.
 home_answers() { guest_ssh "curl -sf --max-time 5 $HOME_AT/ | grep -q '/_k/[0-9a-f]*\.js'"; }
 
-# home_runs: whether the services that run are those of a home reached from
-# this computer alone, its link off, within a minute: the teller ends and
-# starts again when it has had nothing to do.
+# home_runs [RECORD]: whether the services that run are those of a home reached
+# from this computer alone, its link off, within a minute, named in
+# GUEST_DIR/RECORD (runs.txt): the teller ends and starts again when it has had
+# nothing to do.
 home_runs() {
   guest_root_out "for n in \$(seq 1 30); do
       runs=\$(docker ps --filter label=com.docker.compose.project=cyfr --format '{{.Label \"com.docker.compose.service\"}}' | sort | paste -sd ' ')
@@ -165,7 +171,13 @@ home_runs() {
       sleep 2
     done
     echo \"\$runs\"
-    exit 1" >"$GUEST_DIR/runs.txt"
+    exit 1" >"$GUEST_DIR/${1:-runs.txt}"
+}
+
+# profile_loaded: whether the AppArmor profile the guest's .env names is loaded,
+# and enforced.
+profile_loaded() {
+  guest_root 'grep -qF "$(sed -n s/^CYFR_LOCUS_APPARMOR=//p /home/proof/cyfr/.env) (enforce)" /sys/kernel/security/apparmor/profiles'
 }
 
 # token_in_no_file RECORD: whether the token on standard input is in no

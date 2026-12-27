@@ -33,6 +33,10 @@
 #              cookie `cyfr_session`; without a session a call is answered 401,
 #              the link opens nothing a second time, and the account signs in
 #              again by itself (person-v2.mjs).
+#   reboots    the guest reboots: the AppArmor profile .env names is loaded
+#              again, CYFR runs and answers with nobody running `cyfr up`, and
+#              the first person signs in as the same person, at the same
+#              athanor.
 #   goes       `cyfr down` stops it all; `cyfr uninstall` takes the images, the
 #              networks, the program and its link, leaves CYFR's folder and its
 #              volumes byte for byte, and names the command for each.
@@ -51,9 +55,10 @@
 # own evidence.
 #
 # It needs what run.sh needs without npm, node, and the image store that names
-# a local image by its digest (scripts/ci/containerd-image-store.sh --check). The proof image, the base
-# image and the Locus image are made before the run as for V1's. Without
-# RELEASE_BOOT_IMAGE or a tool it exits 69. It takes one quarter.
+# a local image by its digest (scripts/ci/containerd-image-store.sh --check).
+# The proof image, the base image and the Locus image are made before the run
+# as for V1's. Without RELEASE_BOOT_IMAGE, a tool or that image store it exits
+# 69. It takes one quarter.
 
 CYFRD_IMAGE=${RELEASE_BOOT_IMAGE:-}
 if [ -z "$CYFRD_IMAGE" ] || ! docker image inspect "$CYFRD_IMAGE" >/dev/null 2>&1; then
@@ -61,6 +66,10 @@ if [ -z "$CYFRD_IMAGE" ] || ! docker image inspect "$CYFRD_IMAGE" >/dev/null 2>&
   exit 69
 fi
 command -v node >/dev/null 2>&1 || { echo "install proof: node is required" >&2; exit 69; }
+"$ROOT/scripts/ci/containerd-image-store.sh" --check >/dev/null || {
+  echo "install proof: the Docker daemon is not on the containerd image store (scripts/ci/containerd-image-store.sh)" >&2
+  exit 69
+}
 # The name of the containers tests/lib/candidate-release.sh starts.
 # shellcheck disable=SC2034
 RUN="${PROOF_PREFIX}install"
@@ -107,7 +116,7 @@ first_run() {
   check "its start is refused for an image that could not be pulled, saying what to do" transcript_has init \
     '^Error: CYFR did not start: the image ghcr\.io/cyfrworks/cyfr(-locus)?:.* could not be pulled \(.*\), and this computer does not have it\. Check that this computer reaches the network, then run cyfr up again$'
   check "no setup link is made for a CYFR that did not start" gives_no_link init
-  check "the profile it names in .env is loaded" guest_root 'grep -qF "$(sed -n s/^CYFR_LOCUS_APPARMOR=//p /home/proof/cyfr/.env) (enforce)" /sys/kernel/security/apparmor/profiles'
+  check "the profile it names in .env is loaded" profile_loaded
   check "Docker runs, and the account is in its group" guest_ssh 'systemctl is-active --quiet docker && id -nG proof | tr " " "\n" | grep -qx docker'
   check ".env is the person's alone, reached from this computer only, and names this CYFR" guest_ssh \
     '[ "$(stat -c "%U %a" ~/cyfr/.env)" = "proof 600" ] && grep -qx CYFR_BROWSER=none ~/cyfr/.env && grep -qxE "CYFR_INSTANCE_ID=[a-z2-7]{16}" ~/cyfr/.env'
@@ -219,7 +228,47 @@ first_person() {
     sh -c 'grep -E "\"GET /directory/v1/per_[0-9a-f]+\?after=-1 " "$1" | grep -qvE "^standin: 127\."' sh "$GUEST_DIR/standin-person.txt"
 }
 
-# cyfr down, then the uninstall, in the same terminal: what is removed, what is
+# The guest reboots (run.sh, guest_reboot). Docker starts at boot and brings
+# back what `restart` in the compose file has it bring back; nothing here runs
+# `cyfr up`. A boot ends the SSH connection and tty1's session, so the person's
+# port is forwarded again and the account signs in on tty1 again for the steps
+# after this one.
+reboots() {
+  local boot now _look answers=""
+  step "a reboot: CYFR comes back by itself, and its first person is who they were"
+  first_person_again before-the-reboot || fail "the first person did not sign in before the reboot ($GUEST_DIR/person.err)"
+  boot=$(guest_ssh 'cat /proc/sys/kernel/random/boot_id') || fail "the guest's boot id was not read"
+  guest_reboot
+  now=$(guest_ssh 'cat /proc/sys/kernel/random/boot_id') || now=""
+  check "the guest is on another boot ($boot, then ${now:-none})" test -n "$now" -a "$now" != "$boot"
+  check "the profile .env names is loaded again" profile_loaded
+  check "cyfrd, its teller and Locus run again, with nobody running cyfr up ($GUEST_DIR/runs-after-the-reboot.txt)" home_runs runs-after-the-reboot.txt
+  for _look in $(seq 1 30); do
+    home_answers && answers=1 && break
+    sleep 2
+  done
+  check "CYFR serves its screen again" test -n "$answers"
+  guest_root_out 'docker ps -a; journalctl -b -u docker --no-pager -o short-iso' >"$GUEST_DIR/docker-after-the-reboot.txt"
+  [ -n "$answers" ] || fail "CYFR did not come back by itself after the reboot ($GUEST_DIR/docker-after-the-reboot.txt)"
+  account_service rebooted
+  check "the first person signs in again" first_person_again after-the-reboot
+  check "they are the same person, at the same athanor, and still administer the home ($GUEST_DIR/person-after-the-reboot.json)" \
+    cmp -s "$GUEST_DIR/person-before-the-reboot.json" "$GUEST_DIR/person-after-the-reboot.json"
+  # The boot is over, and with it tty1's login prompt is up, before anything is
+  # typed at it. Its exit status says how the boot went, which is not asked.
+  guest_ssh 'systemctl is-system-running --wait' >"$GUEST_DIR/boot.txt" 2>&1
+  tty1_login
+}
+
+# first_person_again WHEN: whether the first person's account signs in, by
+# itself, and the home says who it is, in GUEST_DIR/person-WHEN.json.
+first_person_again() {
+  guest_forward 4000
+  printf '{"accounts":"%s","name":"alice","origin":"%s","at":"http://127.0.0.1:%s"}\n' "$WORK/accounts.json" "$HOME_AT" "$FORWARDED" |
+    node "$HERE/person-v2.mjs" again >"$GUEST_DIR/person-$1.json" 2>"$GUEST_DIR/person.err"
+}
+
+# cyfr down, then the uninstall, in tty1's terminal: what is removed, what is
 # left and what is said of it (apps/codex/cmd/uninstall.go).
 goes() {
   local own=""
@@ -270,6 +319,7 @@ server_install() {
   starts
   again_in_that_terminal
   first_person
+  reboots
   goes
   cyfr_run_guarded end final
   guest_journal
