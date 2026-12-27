@@ -299,3 +299,32 @@ sends no request to a provider. No live provider account or credentials,
 TLS bypass, endpoint parameter or new resolver/transport override is used.
 This is an explicit test-coverage limitation, not a claim that the
 composition passed.
+
+## On V2
+
+With `RELEASE_BOOT_STACK=v2`, `run.sh` is `run-v2.sh`: a home of `cyfrd` with a
+Locus beside it, and a server of the run's own at `https://api.openai.com`
+(`world-v2.mjs`), which says which key it was called with. `proof-v2.mjs` runs on
+this machine and signs people in by their accounts' own keys. A person starts
+the shipped reagent `r:local.openai` (`runs-v2.mjs`), Locus runs it, and what it
+asks for raises the card. Nothing is asked in a run's place, and none of the
+home's rows is read: what was allowed is told by what the world outside was sent.
+
+A card names one credential, the one that would be used, and says which others
+would fit. Its person answers it by `allow_once`, `allow_always` or `deny`, and
+says which comes first with `vault.update`.
+
+| Step | What holds |
+|---|---|
+| `credentials` | four keys are stored, three of which may be sent where the reagent sends one |
+| `asked` | the run waits at a `line` card that names the reagent, the address, the first of the keys that fit and, under "Not used, and would fit", the other two; nothing was sent |
+| `others` | another person here is refused the card as they are one that never was, and a verdict it does not offer is refused |
+| `allow_once` | the key it named is sent once, no standing answer is left, and the card takes no second answer |
+| `deny` | the next run asks anew, and sends nothing |
+| `default` | the key made first with `vault.update` is the one the next card names, and the one that is sent |
+| `allow_always` | the standing answer names the reagent, the key and the address; later runs ask nobody and send that key, though another comes first by then |
+| `forget` | taken back, the next run asks again |
+| `revoke` | a key that is ended takes its standing answers along; one that is ended while its card waits is not sent when the card is allowed, and no other is in its place |
+
+The stand-in says each key back in its answer. No key is in any card, list or
+run's output, and none is in a log of the home or its Locus.
