@@ -19,3 +19,4 @@ serde.workspace = true
 
 [dev-dependencies]
 prima = { workspace = true, features = ["testkit"] }
+proptest.workspace = true

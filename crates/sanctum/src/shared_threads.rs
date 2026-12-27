@@ -307,6 +307,14 @@ pub(crate) trait Seats: Send + Sync {
         thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal>;
 
+    /// Every thread `person` sits in, in the order of their ids, each as
+    /// `seated` answers of it.
+    fn sits_in(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+    ) -> Result<Vec<(SharedThreadId, StandingRev)>, Refusal>;
+
     /// Everyone who sits in `thread`, in the order of their ids. Nobody sits
     /// in one that is closed, or that is not there.
     fn sitting(
@@ -506,6 +514,21 @@ impl Seats for Live {
         let (row, seat) = (open(rows, thread)?, rows.seat(thread, person)?);
         let (row, _) = row.zip(seat).ok_or(NOWHERE)?;
         Ok(standing(&row))
+    }
+
+    fn sits_in(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+    ) -> Result<Vec<(SharedThreadId, StandingRev)>, Refusal> {
+        let mut sits_in = Vec::new();
+        for seat in rows.seats_of(person)? {
+            // One that has closed may have its seats still.
+            if let Some(row) = open(rows, seat.thread)? {
+                sits_in.push((seat.thread, standing(&row)));
+            }
+        }
+        Ok(sits_in)
     }
 
     fn sitting(

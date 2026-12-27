@@ -317,6 +317,7 @@ impl Parts {
             prunes_at: Cell::default(),
             broken: RefCell::default(),
             until: Cell::default(),
+            fence: Cell::default(),
             ended,
             faults: Faults::default(),
         }

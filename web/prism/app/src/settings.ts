@@ -37,6 +37,8 @@ export function settings(ground: Ground, section: Section): View {
   return { element: el("div", { class: "settings" }, sections, page.element) };
 }
 
+/** Where something remembered was learned. */
+const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
 const DAY_MS = 86_400_000;
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
@@ -180,7 +182,20 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
       ({ note, body, by, at }, again) => row(body, `${by === "aqua" ? "your Aqua" : "you"}, ${when(at)}`, page.act("note.remove", { note }, again)),
       "No notes.",
     );
-    page.add(part("Crew", crew.element, changing, add), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
+    const about = el("input", { type: "search", placeholder: "Find by what it is about", "aria-label": "Find what is remembered" });
+    const memory = page.list(
+      async (before) => {
+        const asked = about.value.trim();
+        if (asked !== "") return { items: (await kernel.call("memory.recall", { about: asked })).recalled.memories };
+        const { memories, next } = (await kernel.call("memory.list", before ? { before: Number(before) } : {})).remembered;
+        return { items: memories, next: next === undefined ? undefined : String(next) };
+      },
+      ({ memory: named, text, kind, at, thread }, again) =>
+        row(text, [REMEMBERED[kind], when(at), thread && "of a shared thread"].filter(Boolean).join(", "), page.act("memory.forget", { memory: named, ...(thread ? { thread } : {}) }, again)),
+      "Nothing is remembered.",
+    );
+    about.addEventListener("change", () => void memory.again());
+    page.add(part("Crew", crew.element, changing, add), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
   },
 
   servers: (ground, page) => servers(ground, page),

@@ -136,6 +136,23 @@ test("what waits for a signature says so, and what is refused says why", async (
   assert.deepEqual([kernel.asked("pairing.remove"), made.classed("trouble")[0]?.textContent], [[{ device: "k1" }], "Your CYFR asks you to sign for this. It is done once you do."]);
 });
 
+test("what is remembered is read a page at a time, found by what it is about, and forgotten when asked twice", async () => {
+  const { ground: on, kernel } = await ground({ "memory.forget": { forgotten: {} } });
+  const made = await shown(settings(on, "aqua"));
+  const memory = made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Memory") as Page;
+  assert.equal(memory.classed("row").length, 1);
+  memory.button("More").click();
+  await settle();
+  assert.deepEqual([kernel.asked("memory.list"), memory.classed("row").length, memory.button("More").hidden], [[{}, { before: 7 }], 2, true]);
+  const about = memory.tagged("input")[0] as Page;
+  about.value = "the blog";
+  about.dispatch("change");
+  await settle();
+  assert.deepEqual([kernel.asked("memory.recall"), memory.classed("row").map((row) => row.tagged("strong")[0]?.textContent)], [[{ about: "the blog" }], ["About the blog"]]);
+  await twice(memory, "Forget this");
+  assert.deepEqual(kernel.asked("memory.forget"), [{ memory: "m1" }]);
+});
+
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
   const { ground: on } = await ground();
   assert.ok((await shown(settings(on, "home"))).button("Change settings"));

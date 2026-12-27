@@ -31,6 +31,24 @@
         },
         {
           "args": {
+            "aside": true,
+            "attachments": {
+              "$repeat": [
+                [
+                  {
+                    "base64": {
+                      "$repeat": [
+                        "a",
+                        458752
+                      ]
+                    },
+                    "media_type": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                2
+              ]
+            },
             "body": {
               "$repeat": [
                 "a",
@@ -52,6 +70,24 @@
         },
         {
           "args": [
+            true,
+            {
+              "$repeat": [
+                [
+                  {
+                    "base64": {
+                      "$repeat": [
+                        "a",
+                        458752
+                      ]
+                    },
+                    "media_type": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                2
+              ]
+            },
             {
               "$repeat": [
                 "a",
@@ -62,6 +98,382 @@
           ],
           "expect": "refused",
           "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "body": "a"
+          },
+          "expect": "accepted",
+          "why": "aside left out"
+        },
+        {
+          "args": {
+            "aside": null,
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "aside null"
+        },
+        {
+          "args": {
+            "aside": "true",
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "aside a text"
+        },
+        {
+          "args": {
+            "body": "a"
+          },
+          "expect": "accepted",
+          "why": "attachments left out"
+        },
+        {
+          "args": {
+            "attachments": null,
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments null"
+        },
+        {
+          "args": {
+            "attachments": [],
+            "body": "a"
+          },
+          "expect": "accepted",
+          "why": "attachments empty"
+        },
+        {
+          "args": {
+            "attachments": {
+              "$repeat": [
+                [
+                  {
+                    "base64": "a",
+                    "media_type": "a",
+                    "name": "a"
+                  }
+                ],
+                3
+              ]
+            },
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments one item past its most"
+        },
+        {
+          "args": {
+            "attachments": {},
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments an object"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "a",
+                "name": "a",
+                "x_unknown": 1
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item with a member it does not have"
+        },
+        {
+          "args": {
+            "attachments": [
+              [
+                {
+                  "$repeat": [
+                    "a",
+                    458752
+                  ]
+                },
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item as a list of its members"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "media_type": "a",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item base64 left out"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": null,
+                "media_type": "a",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item base64 null"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "",
+                "media_type": "a",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item base64 empty"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": {
+                  "$repeat": [
+                    "a",
+                    458753
+                  ]
+                },
+                "media_type": "a",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item base64 one character past its most"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": {
+                  "$repeat": [
+                    "a",
+                    458752
+                  ]
+                },
+                "media_type": "a",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "accepted",
+          "why": "attachments with an item base64 at its most"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": 1,
+                "media_type": "a",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item base64 a number"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item media_type left out"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": null,
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item media_type null"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item media_type empty"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item media_type one character past its most"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "accepted",
+          "why": "attachments with an item media_type at its most"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": 1,
+                "name": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item media_type a number"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "a"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item name left out"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "a",
+                "name": null
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item name null"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "a",
+                "name": ""
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item name empty"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "a",
+                "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item name one character past its most"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "a",
+                "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "accepted",
+          "why": "attachments with an item name at its most"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "a",
+                "media_type": "a",
+                "name": 1
+              }
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item name a number"
+        },
+        {
+          "args": {
+            "attachments": [
+              "x"
+            ],
+            "body": "a"
+          },
+          "expect": "refused",
+          "why": "attachments with an item a text"
         },
         {
           "args": {},

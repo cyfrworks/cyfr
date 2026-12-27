@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: card
+owner: aqua
+
+operations:
+  card.act:
+    summary: Do one of the things a card in a thread lets you do.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, card, act, seen]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # The place the card was put at.
+        card: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        act: { type: string, minLength: 1, maxLength: 64 }
+        # The revision of the card it is done to.
+        seen: { $ref: "#/$defs/Revision" }
+    answers:
+      acted:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+      # It is another than was seen, and nothing was done.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+    words:
+      title: Use this card
+      labels: { thread: Thread, card: Card, act: What to do, seen: As seen }
+
+$defs:
+  ThreadRef:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadRef
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }

@@ -22,8 +22,14 @@ arca.workspace = true
 opus.workspace = true
 prima.workspace = true
 sanctum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
 
 [dev-dependencies]
 aqua-memory = { workspace = true, features = ["testkit"] }
 arca = { workspace = true, features = ["testkit"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+prima = { workspace = true, features = ["testkit"] }
+proptest.workspace = true
+tokio = { workspace = true, features = ["rt", "test-util"] }
+trybuild.workspace = true

@@ -936,6 +936,23 @@ impl Core {
         Ok(SeatCheck::mint(&self.cap, tx, thread, person, standing))
     }
 
+    /// The person's seat in every thread they have one in, where `seat` would
+    /// answer each.
+    pub(crate) fn seats<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        basis: &Basis,
+    ) -> Result<Vec<SeatCheck<'x>>, Refusal> {
+        let own = self.enter(tx, basis)?;
+        let person = basis.found.person;
+        let sits_in = self.judge.sits_in(&self.rows(tx), person)?;
+        drop(own);
+        let seats = sits_in.into_iter();
+        Ok(seats
+            .map(|(thread, standing)| SeatCheck::mint(&self.cap, tx, thread, person, standing))
+            .collect())
+    }
+
     /// What `caller`'s right stands on, which is so in `tx`: the rows that
     /// were found there, the session it calls in and the attempt or the
     /// step it is.
@@ -1511,6 +1528,14 @@ impl<O: Operation> Admitted<O> {
         seated
     }
 
+    /// The caller's seat in every open shared thread they have one in, in the
+    /// order of the threads' ids, if the right still stands in `tx`.
+    pub fn seats<'x>(&self, tx: &impl Tx<'x>) -> Result<Vec<SeatCheck<'x>>, Refusal> {
+        let seated = self.core.seats(tx, &self.admission.basis);
+        self.footing.note(&seated);
+        seated
+    }
+
     /// Says that the answer draws on `scope` beside the rows the call
     /// reached: whoever is answered has read it too.
     pub fn drew_on(&self, scope: ScopeId) {
@@ -1588,6 +1613,19 @@ impl<O: Operation> Repeat<O> {
     /// The rows the first call reached, if the right still stands in `tx`.
     pub fn read<'t, 'x>(&self, tx: &'t ReadTx<'x>) -> Result<EitherRead<'t, 'x>, Refusal> {
         self.core.read(tx, &self.basis, self.reach)
+    }
+
+    /// The caller's own athanor, if the right the first call stood on stands
+    /// in `tx`: where a call that reaches a shared thread kept what it did
+    /// among its caller's own. It is read there, and nothing is written:
+    ///
+    /// ```compile_fail,E0308
+    /// fn act(call: &sanctum::Repeat<sanctum::ops::VaultPut>, tx: &arca::WriteTx<'_>) {
+    ///     let _ = call.enter(tx);
+    /// }
+    /// ```
+    pub fn enter<'x>(&self, tx: &ReadTx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
+        self.core.enter(tx, &self.basis)
     }
 
     /// Whether the right the first call stood on stands in `tx`, for a call

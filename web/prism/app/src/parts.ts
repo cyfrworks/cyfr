@@ -26,7 +26,7 @@ export interface Ground {
 }
 
 /** What an operation does that is not undone: it is asked for twice. */
-const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw)$/;
+const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget)$/;
 
 type Value = string | number | boolean | undefined | unknown;
 export interface Field {

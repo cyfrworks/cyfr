@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# What release-v2.sh starts it stops, however a run ends: each case is a run of
+# its own that sources the real release.sh under RELEASE_BOOT_STACK=v2, starts
+# homes and leaves by a proof's own cleanup. The account directories are the
+# real stand-in, and `docker` is a program of this test that keeps which containers there
+# are and whose each teller's folder is. Nothing is built.
+#
+#   two-homes     two homes of one shared directory, stopped together
+#   setup-link    a home whose setup link is not given
+#   teller        a home whose teller does not start
+#   home          a home whose own program does not start
+#   shared-home   the same, of a home that asks the run's shared directory
+#   refused       a home that is started to refuse (cell_refused)
+#   fixture       cyfr-fixture asked for beside a home that is open
+#   sign-in       a sign-in in a browser that fails, whose passkey is in no file
+#                 of the output folder after
+#   outline       a failed answer's text, which has no session in it
+#
+# After each: no directory runs, no container is left, every teller's folder is
+# this user's again and the scratch folder is gone.
+#
+# Usage: tests/release-boot/release-v2-test.sh
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-v2-test.XXXXXX")"
+running() { pgrep -f -- "standin.py .*--state $1/" || true; }
+cleanup() {
+  local pid
+  for pid in $(running "$scratch"); do kill "$pid" 2>/dev/null || true; done
+  rm -rf "${scratch:?}"
+}
+trap cleanup EXIT
+failed=0
+wrong() { echo "FAIL: $*" >&2; failed=$((failed + 1)); }
+
+mkdir "$scratch/bin"
+# What release-v2.sh asks cyfr-fixture for a cell, as far as it reads it.
+cat >"$scratch/bin/fixture" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys
+asked = json.load(sys.stdin)
+for folder in ("home", "teller", "run"): os.makedirs(os.path.join(asked["cell"], folder))
+json.dump(asked["description"], open(os.path.join(asked["cell"], "home.json"), "w"))
+PY
+chmod +x "$scratch/bin/fixture"
+# Docker, as a program: release-v2.sh has other programs run it (`timeout`), which
+# know no function of a shell. The driver says which case it is of.
+cat >"$scratch/bin/docker" <<'E1'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$calls"
+name="" before="" all="$*"
+for word in "$@"; do
+  [ "$before" != --name ] || name="$word"
+  before="$word"
+done
+case "$what:$all" in
+  setup-link:*'admin setup-link'*) exit 1 ;;
+  teller:'run --detach'*'-teller --restart'*) mkdir "$containers/$name"; exit 125 ;;
+  home:'run --detach'*'cyfrd serve'* | shared-home:'run --detach'*'cyfrd serve'*) mkdir "$containers/$name"; exit 125 ;;
+esac
+case "$all" in
+  *'chown -R '*) printf '%s\n' "${all#*chown -R }" >"$owners" ;;
+  *'admin setup-link'*) printf 'http://localhost:1/setup#%064d\n' 0 ;;
+  'run --detach'*) mkdir "$containers/$name" ;;
+  'rm --force'*) shift 2; for word in "$@"; do rm -rf "${containers:?}/${word:?}"; done ;;
+  inspect*Running*) echo true ;;
+  inspect*ExitCode*) echo 0 ;;
+  'run --rm'*'cyfrd serve'*) exit 78 ;;
+esac
+E1
+chmod +x "$scratch/bin/docker"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=dir.test \
+  -addext subjectAltName=DNS:dir.test -keyout "$scratch/key.pem" -out "$scratch/cert.pem" 2>/dev/null
+
+cat >"$scratch/driver.sh" <<'E2'
+set -euo pipefail
+export RELEASE_BOOT_STACK=v2
+root="$1" scratch="$2" what="$3" WORK="$2/$3/work"
+source "$root/tests/release-boot/release.sh"
+V2_FIXTURE="$scratch/bin/fixture"
+cleanup() {
+  local code=$?
+  (server_stop) || [ "$code" -ne 0 ] || code=1
+  rm -rf "${WORK:?}"
+  exit "$code"
+}
+trap cleanup EXIT
+
+containers="$scratch/$what/containers" owners="$scratch/$what/owners"
+export PATH="$scratch/bin:$PATH" what containers owners calls="$scratch/$what/calls"
+# A home that was started answers its readiness.
+curl() {
+  case "$*" in *health/ready*) return 0 ;; esac
+  return 7
+}
+directories() { pgrep -f -- "standin.py .*--state $WORK/" || true; }
+
+cell() {
+  cell_new "$WORK/$1"
+  if [ "${2:-}" = shared ]; then cell_directory "$WORK/$1" "$DIRECTORY_URL" "http://127.0.0.1:$DIRECTORY_PORT" 127.78.0.2 "$scratch/cert.pem"; fi
+}
+mkdir -p "$WORK"
+case "$what" in
+  two-homes)
+    directory_shared dir.test "$scratch/cert.pem" "$scratch/key.pem"
+    cell one shared
+    cell two shared
+    server_start "$WORK/one"
+    server_start "$WORK/two"
+    [ -n "$(directories)" ] || fail "the control: no directory runs beside two homes"
+    server_stop "$WORK/one"
+    [ -n "$(directories)" ] || fail "the directory was stopped under the home that is left"
+    server_start "$WORK/one"
+    server_stop
+    [ -z "$(directories)" ] || fail "the directory outlives both homes"
+    ;;
+  shared-home)
+    directory_shared dir.test "$scratch/cert.pem" "$scratch/key.pem"
+    cell one shared
+    server_start "$WORK/one"
+    ;;
+  refused)
+    cell one
+    status=0
+    cell_refused "$WORK/one" || status=$?
+    [ "$status" = 78 ] || fail "what the home ended with is lost: $status"
+    [ -z "$(ls -A "$containers")" ] || fail "a container is left beside a home that refused"
+    ;;
+  fixture)
+    cell one
+    server_start "$WORK/one"
+    cell two
+    ;;
+  sign-in)
+    source "$root/tests/browser/harness.sh"
+    OUT="$scratch/$what/out"
+    cell one
+    server_fixture() { echo '{"credential":"a passkey"}'; }
+    playwright_run() { ls "$OUT" >"$scratch/$what/there"; echo a cookie >"$OUT/session.cookie"; return 1; }
+    browser_sign_in "$WORK/one" somebody
+    ;;
+  outline)
+    told="$(outline '{"ok":{"token":"a-session","n":[1,true]},"error":{"reason":"not_admitted","message":"a-session"}}')"
+    [ "$told" = '{"ok": {"token": "<9 characters>", "n": [1, true]}, "error": {"reason": "not_admitted", "message": "<9 characters>"}}' ] ||
+      fail "an answer is told as $told"
+    [ "$(outline a-session)" = '<9 characters that are no JSON>' ] || fail "what is no JSON is told as it is"
+    ;;
+  *)
+    cell one
+    server_start "$WORK/one"
+    ;;
+esac
+E2
+
+# one WHAT EXIT WORDS: runs a case in a process of its own, and holds it to
+# how it ends, what it says and what it leaves.
+one() {
+  local what="$1" exits="$2" words="$3" status=0 left before="$failed"
+  mkdir -p "$scratch/$what/containers"
+  timeout -k 5 60 bash "$scratch/driver.sh" "$root" "$scratch" "$what" >"$scratch/$what/said" 2>&1 || status=$?
+  [ "$status" = "$exits" ] || { tail -n 20 "$scratch/$what/said" >&2; wrong "$what ended with $status, not $exits"; }
+  grep -qF -- "$words" "$scratch/$what/said" || [ -z "$words" ] || { tail -n 20 "$scratch/$what/said" >&2; wrong "$what did not say: $words"; }
+  left="$(running "$scratch/$what" | paste -sd ' ')"
+  [ -z "$left" ] || wrong "$what leaves its directory running (pid $left)"
+  left="$(ls -A "$scratch/$what/containers" | paste -sd ' ')"
+  [ -z "$left" ] || wrong "$what leaves containers: $left"
+  [ ! -f "$scratch/$what/owners" ] || [ "$(cat "$scratch/$what/owners")" = "$(id -u):$(id -g) /teller" ] ||
+    wrong "$what leaves the teller's folder to $(cat "$scratch/$what/owners")"
+  [ ! -e "$scratch/$what/work" ] || wrong "$what leaves its scratch folder"
+  [ "$failed" != "$before" ] || echo "ok: $what"
+}
+one two-homes 0 ''
+one setup-link 1 'gave its operator no setup link'
+one teller 1 'did not start'
+one home 1 'did not start'
+one shared-home 1 'did not start'
+one refused 0 ''
+grep -q '^run --rm --name [^ ]*-once .*cyfrd serve' "$scratch/refused/calls" ||
+  wrong "the control: the home that refuses was run by another docker than this test's"
+one fixture 1 'cyfr-fixture runs before'
+one sign-in 1 'was not signed in'
+[ "$(cat "$scratch/sign-in/there")" = sign-in.json ] || wrong "the control: the browser was given no passkey"
+[ -z "$(ls -A "$scratch/sign-in/out")" ] || wrong "sign-in leaves $(ls -A "$scratch/sign-in/out" | paste -sd ' ') in the output folder"
+one outline 0 ''
+[ "$failed" = 0 ] || exit 1
+echo "release-v2-test: all cases passed"

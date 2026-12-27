@@ -17,6 +17,7 @@ import * as file from "./gen/file.ts";
 import * as frame from "./gen/frame.ts";
 import * as invitation from "./gen/invitation.ts";
 import * as layout from "./gen/layout.ts";
+import * as memory from "./gen/memory.ts";
 import * as message from "./gen/message.ts";
 import * as note from "./gen/note.ts";
 import * as pairing from "./gen/pairing.ts";
@@ -49,6 +50,7 @@ export type Operations = athanor.Operations &
   frame.Operations &
   invitation.Operations &
   layout.Operations &
+  memory.Operations &
   message.Operations &
   note.Operations &
   pairing.Operations &
@@ -95,6 +97,7 @@ export const families = {
   frame,
   invitation,
   layout,
+  memory,
   message,
   note,
   pairing,

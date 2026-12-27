@@ -7,17 +7,89 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, ReadTx, ScopedRead, Store, WriteTx};
+use arca::{Delivery, Lane, ReadTx, ScopedRead, Store, StoreError, WriteTx};
 use prima::task::BoxFuture;
-use prima::{MessageId, PersonId, Refusal, ScopeId, Seq, ThreadId, ThreadRef};
+use prima::{
+    CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
+};
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 
-use crate::ops::thread::{Author, PostedMessage, ThreadEvent};
+use crate::Aqua;
+pub use crate::consumers::NoSeed;
+use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
-    MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
-    ThreadStopAnswer,
+    MessageHandlers, MessageSend, MessageSendAnswer, ThreadCreate, ThreadCreateAnswer,
+    ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
+    ThreadUpdate, ThreadUpdateAnswer,
 };
+use crate::tables::{TURN, TurnRow};
+
+/// Hands the consumer `name` of `aqua` the next record it is owed, as the
+/// home does when it is open, and answers what came of it.
+pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
+    crate::consumers::deliver(&aqua.engine, aqua.seeder.clone(), name).await
+}
+
+/// Takes over every turn of `aqua`'s home that goes on and that nobody
+/// carries, as a home that opens does.
+pub async fn recovers(aqua: &Aqua) {
+    aqua.engine.recovers().await;
+}
+
+/// Why the turn `turn` of these rows ended, as its row says it. None for
+/// one that goes on, or that there is not.
+pub fn ended(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<String>, Refusal> {
+    let id = turn.to_string();
+    let row: Option<TurnRow> = rows.one(TURN, [("turn", arca::Value::Text(&id))])?;
+    Ok(row.and_then(|turn| crate::turns::ended(&turn.state.phase).map(str::to_owned)))
+}
+
+/// What each message of `thread` was written from, the oldest first.
+pub fn sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet>, Refusal> {
+    let mut said = crate::messages::latest(rows, thread, 1_000)?;
+    said.reverse();
+    Ok(said.into_iter().map(|it| it.source_scopes).collect())
+}
+
+/// Whether how `card` was settled is kept for a call that has not said yet
+/// that it waits there.
+pub fn settled_early(rows: &impl ScopedRead, card: CardId) -> Result<bool, Refusal> {
+    let id = card.to_string();
+    let kept: Option<crate::tables::SettledRow> =
+        rows.one(crate::tables::SETTLED, [("card", arca::Value::Text(&id))])?;
+    Ok(kept.is_some())
+}
+
+/// What each card of `thread` was written from, in the order they were
+/// placed.
+pub fn card_sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet>, Refusal> {
+    let placed = crate::cards::Cards::after(rows, thread, Seq(0), 1_000)?;
+    Ok(placed.into_iter().map(|it| it.source_scopes).collect())
+}
+
+/// The first message of today's Daily thread of the athanor `grant` is of.
+pub fn daily_message<'x>(
+    tx: &WriteTx<'x>,
+    grant: &arca::AthanorGrant<'x>,
+) -> Result<MessageId, Refusal> {
+    let rows = tx.athanor(grant);
+    let thread = crate::threads::Threads::daily(&rows)?;
+    let mut said = crate::messages::latest(&rows, ThreadRef::Own(thread), 1_000)?;
+    let first = said.pop().ok_or(crate::threads::NO_THREAD)?;
+    Ok(first.id)
+}
+
+/// The first message of the shared thread `seat` is of.
+pub fn shared_message<'x>(
+    tx: &WriteTx<'x>,
+    seat: &arca::SeatCheck<'x>,
+) -> Result<MessageId, Refusal> {
+    let (rows, thread) = (tx.shared(seat), ThreadRef::Shared(seat.thread()));
+    let mut said = crate::messages::latest(&rows, thread, 1_000)?;
+    let first = said.pop().ok_or(crate::threads::NO_THREAD)?;
+    Ok(first.id)
+}
 
 /// Where a thread's rows would be: in its person's scope, or in one of its
 /// own when it is shared. The same id in two people's scopes is two threads.
@@ -28,8 +100,11 @@ struct Kept {
     threads: BTreeMap<Place, Vec<ThreadEvent>>,
     /// How many messages there are in all of them.
     posted: u64,
+    /// The threads each person made, by their scope.
+    made: BTreeMap<ScopeId, Vec<Thread>>,
     /// What each keyed call was answered.
     sent: BTreeMap<CallKey, MessageSendAnswer>,
+    created: BTreeMap<CallKey, ThreadId>,
     replies: VecDeque<String>,
 }
 
@@ -76,6 +151,7 @@ impl ScriptedThreads {
         let events = kept.threads.entry(place).or_default();
         events.push(ThreadEvent::Message(PostedMessage {
             at: 0,
+            attachments: None,
             author,
             body,
             id,
@@ -90,7 +166,14 @@ impl ScriptedThreads {
         call: &Admitted<MessageSend>,
     ) -> Result<MessageSendAnswer, Refusal> {
         let (person, args) = (call.person(), call.args());
-        let thread = args.thread.unwrap_or(ThreadRef::Own(daily(person)));
+        let thread = match (args.thread, args.aside.unwrap_or(false)) {
+            // To their own Aqua, beside a thread they sit in.
+            (Some(ThreadRef::Shared(shared)), true) => {
+                drop(call.seat(tx, shared)?);
+                ThreadRef::Own(daily(person))
+            }
+            (thread, _) => thread.unwrap_or(ThreadRef::Own(daily(person))),
+        };
         let scope = match thread {
             ThreadRef::Own(_) => tx.athanor(&call.enter(tx)?).scope(),
             ThreadRef::Shared(shared) => tx.shared(&call.seat(tx, shared)?).scope(),
@@ -149,6 +232,99 @@ impl MessageHandlers for ScriptedThreads {
 }
 
 impl ThreadHandlers for ScriptedThreads {
+    fn create(
+        &self,
+        call: Admitted<ThreadCreate>,
+    ) -> BoxFuture<'_, Result<ThreadCreateAnswer, Refusal>> {
+        let threads = self.clone();
+        let created = move |tx: &WriteTx<'_>| {
+            let scope = tx.athanor(&call.enter(tx)?).scope();
+            let mut kept = threads.kept();
+            let made = kept.made.values().map(Vec::len).sum::<usize>() as u64;
+            let id = ThreadId::mint(2, numbered(made));
+            let args = call.args();
+            let thread = Thread {
+                archived: false,
+                at: 0,
+                day: None,
+                id,
+                kind: match args.member {
+                    None => ThreadKind::Workspace,
+                    Some(_) => ThreadKind::Crew,
+                },
+                member: args.member.clone(),
+                title: args.title.clone(),
+            };
+            kept.made.entry(scope).or_default().push(thread);
+            if let Some(key) = call.key() {
+                kept.created.insert(key.clone(), id);
+            }
+            Ok(ThreadCreateAnswer::Created { thread: id })
+        };
+        Box::pin(self.store.write(Lane::Normal, created))
+    }
+
+    fn create_repeat(
+        &self,
+        call: Repeat<ThreadCreate>,
+    ) -> BoxFuture<'_, Result<ThreadCreateAnswer, Refusal>> {
+        let threads = self.clone();
+        let answered = move |tx: &ReadTx<'_>| {
+            // It is theirs to read, or nothing is answered again.
+            call.read(tx)?;
+            let made = threads.kept().created.get(call.key()).copied();
+            let thread = made.ok_or(Repeat::<ThreadCreate>::unanswerable())?;
+            Ok(ThreadCreateAnswer::Created { thread })
+        };
+        Box::pin(self.store.read(answered))
+    }
+
+    fn list(&self, call: Admitted<ThreadList>) -> BoxFuture<'_, Result<ThreadListAnswer, Refusal>> {
+        let threads = self.clone();
+        let listed = move |tx: &ReadTx<'_>| {
+            let scope = tx.athanor(&call.enter(tx)?).scope();
+            let archived = call.args().archived.unwrap_or(false);
+            let made = threads.kept().made.get(&scope).cloned().unwrap_or_default();
+            let mut found: Vec<_> = made
+                .into_iter()
+                .filter(|it| it.archived == archived)
+                .collect();
+            found.reverse();
+            Ok(ThreadListAnswer::Threads {
+                next: None,
+                threads: found,
+            })
+        };
+        Box::pin(self.store.read(listed))
+    }
+
+    fn update(
+        &self,
+        call: Admitted<ThreadUpdate>,
+    ) -> BoxFuture<'_, Result<ThreadUpdateAnswer, Refusal>> {
+        let threads = self.clone();
+        let updated = move |tx: &WriteTx<'_>| {
+            let scope = tx.athanor(&call.enter(tx)?).scope();
+            let args = call.args();
+            let mut kept = threads.kept();
+            let made = kept.made.entry(scope).or_default();
+            let thread = made.iter_mut().find(|it| it.id == args.thread);
+            let thread = thread.ok_or(Refusal::new(
+                prima::Class::NotFound,
+                prima::Reason::new("thread_not_found"),
+                "There is no such thread.",
+            ))?;
+            if let Some(title) = &args.title {
+                thread.title.clone_from(title);
+            }
+            thread.archived = args.archived.unwrap_or(thread.archived);
+            Ok(ThreadUpdateAnswer::Updated {
+                thread: thread.clone(),
+            })
+        };
+        Box::pin(self.store.write(Lane::Normal, updated))
+    }
+
     fn stop(&self, call: Admitted<ThreadStop>) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
         // Every answer lands with its message, so nothing is ever going on.
         let stopped = move |tx: &WriteTx<'_>| {

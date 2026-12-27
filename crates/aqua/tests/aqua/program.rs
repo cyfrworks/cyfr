@@ -1,0 +1,759 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A program that thinks for a turn: one of its person's own, in a session
+//! of its own, told the question and what its calls came to.
+
+use std::sync::{Arc, Mutex};
+
+use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
+use opus::ops::{ProgramCreate, ProgramHandlers};
+use opus::testkit::locus::backends::FakeBackends;
+use opus::testkit::programs::brain::FakeBrain;
+use prima::ScopeSet;
+use sanctum::testing::person;
+use serde_json::{Value, json};
+
+use super::turns::{Home, home_with_programs, lines, me, raw};
+
+const COMMAND: &str = "cyfr-claude-code";
+
+/// A home whose person's Aqua thinks with a program of theirs, which
+/// answers what it is told as `script` says, and the service it runs at.
+pub(super) async fn thinking(
+    script: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static,
+) -> (Home, FakeBrain, FakeBackends) {
+    let backends = FakeBackends::serve().await;
+    let home = home_with_programs(backends.endpoint());
+    let program = FakeBrain::scripted(&backends, COMMAND, script);
+    let thinker = json!({
+        "program": "thinker", "way": "brain", "command": COMMAND,
+        "folder": { "kept": { "megabytes": 64 } },
+    });
+    let (caller, opus) = (person(me()), home.opus.clone());
+    let made = home.sanctum.gate().answer::<ProgramCreate>(
+        &caller,
+        raw(&thinker, "p1"),
+        |call| Box::pin(async move { ProgramHandlers::create(&*opus, call).await }),
+        sanctum::unrepeatable,
+    );
+    made.await.unwrap();
+    let with = json!({ "name": "aqua", "brain": { "program": { "name": "thinker" } } });
+    let call = home
+        .sanctum
+        .gate()
+        .admit::<CrewSet>(&caller, raw(&with, "c1"));
+    let set = CrewHandlers::set(&*home.aqua, call.await.unwrap()).await;
+    assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })));
+    (home, program, backends)
+}
+
+#[tokio::test]
+async fn a_program_answers_a_turn_and_rests_for_the_threads_next() {
+    let (home, program, _service) = thinking(|_| None).await;
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said = [(1, "person: Hello."), (3, "aqua: Hello."), (4, "Answered")];
+    assert_eq!(read, lines(said));
+    // It is told who it is and what it may call, once.
+    let started = program.heard("start");
+    assert_eq!(started.len(), 1);
+    assert!(
+        started[0]["system"]
+            .as_str()
+            .unwrap()
+            .contains("You are Aqua")
+    );
+    let tools = started[0]["tools"].as_array().unwrap();
+    let named: Vec<_> = tools
+        .iter()
+        .map(|it| it["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        named.contains(&"note-add") && named.contains(&"place_card"),
+        "{named:?}"
+    );
+
+    // The thread's next turn goes on with it, in the session it had.
+    home.say("k2", "Again.").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    assert_eq!(
+        read[read.len() - 2..],
+        lines([(7, "aqua: Again."), (8, "Answered")])
+    );
+    let told = program.told();
+    let names: Vec<_> = told.iter().map(|it| it["t"].as_str().unwrap()).collect();
+    assert_eq!(names, ["start", "work", "post", "work", "post"]);
+}
+
+#[tokio::test]
+async fn what_a_program_calls_goes_through_the_gate_and_it_is_told_what_came_of_it() {
+    let asked = Arc::new(Mutex::new(Value::Null));
+    let post = asked.clone();
+    let (home, program, _service) = thinking(move |told| {
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        match told["t"].as_str() {
+            Some("post") => {
+                *post.lock().unwrap() = told["id"].clone();
+                let calls =
+                    json!({ "t": "ask", "ask": "k1", "name": "note-list", "arguments": {} });
+                Some(vec![accepted, calls])
+            }
+            Some("answer") => {
+                let id = post.lock().unwrap().clone();
+                Some(vec![
+                    accepted,
+                    json!({ "t": "said", "message": "m1", "text": "You have no notes." }),
+                    json!({ "t": "idle", "answered": [id], "stop": "end_turn" }),
+                ])
+            }
+            _ => None,
+        }
+    })
+    .await;
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    let thread = home.say("k1", "What do I know?").await;
+    home.carry().await;
+    assert_eq!(home.tools_asked(), ["note.list"]);
+    let answered = program.heard("answer");
+    assert_eq!(answered.len(), 1);
+    assert_eq!(answered[0]["ask"], "k1");
+    assert_eq!(answered[0]["is_error"], false);
+    let read = home.read(me(), thread).await;
+    let said = [(3, "aqua: You have no notes."), (4, "Answered")];
+    assert_eq!(read[1..], lines(said));
+}
+
+/// How a test has the driver go on from here.
+#[derive(Default)]
+struct Driven {
+    /// The post its process was last given.
+    post: Value,
+    /// Whether its process made a call it is not told of yet.
+    waits: bool,
+}
+
+/// A driver as the real ones are: it takes an answer only to a call its own
+/// process waits for. Asked something, it lists the notes first. Told in
+/// words what its calls came to, it answers.
+fn lists_notes() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let driven = Mutex::new(Driven::default());
+    move |told| {
+        let mut driven = driven.lock().unwrap();
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        let answers = |post: &Value| {
+            vec![
+                json!({ "t": "said", "message": "m1", "text": "You have no notes." }),
+                json!({ "t": "idle", "answered": [post], "stop": "end_turn" }),
+            ]
+        };
+        match told["t"].as_str() {
+            Some("start") => {
+                driven.waits = false;
+                None
+            }
+            Some("post") => {
+                driven.post = told["id"].clone();
+                let text = told["content"][0]["text"].as_str().unwrap_or_default();
+                if text.starts_with("What the calls you made came to") {
+                    let mut lines = vec![accepted];
+                    lines.extend(answers(&told["id"]));
+                    return Some(lines);
+                }
+                driven.waits = true;
+                let asks = json!({ "t": "ask", "ask": "k1", "name": "note-list", "arguments": {} });
+                Some(vec![accepted, asks])
+            }
+            Some("answer") if !driven.waits => Some(vec![FakeBrain::refuses(
+                &told["id"],
+                "skipped",
+                "Claude Code holds no call of that id.",
+            )]),
+            Some("answer") => {
+                driven.waits = false;
+                let mut lines = vec![accepted];
+                lines.extend(answers(&driven.post));
+                Some(lines)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// What `me` reads last in `thread`.
+async fn last(home: &Home, thread: prima::ThreadId) -> String {
+    home.read(me(), thread).await.pop().unwrap().1
+}
+
+fn card() -> prima::CardId {
+    prima::CardId::mint(1, [5; 10])
+}
+
+/// `me` says yes on the card, and whoever asked hears of it.
+async fn says_yes(home: &Home) {
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    super::assistant::hears(home, "aqua.card").await;
+}
+
+/// The program's call waits at a card. Whoever carried the turn has left by
+/// the time its person says yes, and the program's process with them: the
+/// next is told in words what the call came to, and no answer to a call it
+/// never made.
+#[tokio::test]
+async fn a_program_goes_on_once_its_person_said_yes_and_is_told_what_its_call_came_to() {
+    let (home, program, _service) = thinking(lists_notes()).await;
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    home.tool_says(&super::assistant::asked_on(card()), ScopeSet::new());
+    let thread = home.say("k1", "What do I know?").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Waiting");
+    // That its session ended ends no turn that waits for its person.
+    super::assistant::hears(&home, "aqua.work").await;
+    assert_eq!(last(&home, thread).await, "Waiting");
+
+    says_yes(&home).await;
+    home.carry().await;
+    assert_eq!(home.tools_asked(), ["note.list", "note.list"]);
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(
+        said[said.len() - 2..],
+        ["aqua: You have no notes.", "Answered"]
+    );
+    assert!(program.heard("answer").is_empty());
+    // The process that goes on with the session is named the post nobody
+    // knows the first to have answered, and is posted the rest.
+    let started = program.heard("start");
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[1]["session"], "session-1");
+    assert_eq!(started[1]["pending"].as_array().unwrap().len(), 1);
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 2);
+    let came = posts[1]["content"][0]["text"].as_str().unwrap();
+    assert!(came.contains("note-list (k1) came to:"), "{came}");
+    assert!(came.contains(r#"{"notes":{"notes":[]}}"#), "{came}");
+}
+
+fn texts(blocks: &Value) -> Vec<String> {
+    let blocks = blocks.as_array().cloned().unwrap_or_default();
+    let texts = blocks
+        .iter()
+        .map(|it| it["text"].as_str().unwrap().to_owned());
+    texts.collect()
+}
+
+/// A program that goes on with its session heard what was said to it and
+/// what it answered. What was said while it was at work it did not.
+#[tokio::test]
+async fn a_program_is_told_what_was_said_since_it_last_spoke() {
+    let (home, program, _service) = thinking(|_| None).await;
+    home.say("k1", "One.").await;
+    // While the first is answered:
+    home.say("k2", "My sister is called Ada.").await;
+    let thread = home.say("k3", "What is she called?").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 2);
+    assert_eq!(texts(&posts[0]["context"]), Vec::<String>::new());
+    assert_eq!(texts(&posts[1]["content"]), ["What is she called?"]);
+    let before = ["Your person said:\nMy sister is called Ada."];
+    assert_eq!(texts(&posts[1]["context"]), before);
+}
+
+/// A driver whose program is slow to answer the first it is asked, and has
+/// lost its session by the time it is started again.
+fn forgets() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let posts = Mutex::new(0);
+    move |told| match told["t"].as_str() {
+        // Its session is gone: it is started on a new one.
+        Some("start") if !told["session"].is_null() => Some(vec![json!({ "t": "gone" })]),
+        Some("post") => {
+            let mut posts = posts.lock().unwrap();
+            *posts += 1;
+            (*posts == 1).then(|| vec![json!({ "t": "accepted", "id": told["id"] })])
+        }
+        _ => None,
+    }
+}
+
+/// Goes on with `carried` until the program was given `posts` posts.
+async fn until_posted(
+    carried: &mut prima::task::BoxFuture<'static, prima::task::Exit>,
+    program: &FakeBrain,
+    posts: usize,
+) {
+    while program.heard("post").len() < posts {
+        let left =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(carried.as_mut().poll(cx).is_ready()));
+        assert!(!left.await, "it has left already");
+        tokio::time::sleep(std::time::Duration::from_micros(100)).await;
+    }
+}
+
+/// A program whose session is new knows nothing: it is told all that was
+/// said in the thread before what it is asked.
+#[tokio::test]
+async fn a_program_whose_session_is_new_is_told_all_that_was_said_before() {
+    let (home, program, _service) = thinking(forgets()).await;
+    let thread = home.say("k1", "One.").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 1).await;
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, prima::task::Exit::Done);
+    home.say("k2", "Two.").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(texts(&posts[1]["content"]), ["Two."]);
+    assert_eq!(texts(&posts[1]["context"]), ["Your person said:\nOne."]);
+}
+
+/// A driver whose program took the first post and is slow to answer it. The
+/// process that goes on with its session has it, and answers it.
+fn holds_its_post() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let (post, goes_on) = (Mutex::new(Value::Null), Mutex::new(false));
+    move |told| match told["t"].as_str() {
+        Some("start") if !told["session"].is_null() => {
+            *goes_on.lock().unwrap() = true;
+            let held = [post.lock().unwrap().clone()];
+            Some(vec![json!({
+                "t": "started", "session": told["session"], "fresh": false, "held": held,
+            })])
+        }
+        Some("work") if *goes_on.lock().unwrap() => {
+            let post = post.lock().unwrap().clone();
+            Some(vec![
+                json!({ "t": "accepted", "id": told["id"] }),
+                json!({ "t": "said", "message": "m1", "text": "Here I am." }),
+                json!({ "t": "idle", "answered": [post], "stop": "end_turn" }),
+            ])
+        }
+        Some("post") => {
+            *post.lock().unwrap() = told["id"].clone();
+            Some(vec![json!({ "t": "accepted", "id": told["id"] })])
+        }
+        _ => None,
+    }
+}
+
+/// The home is closed on a turn whose program took what it was asked. The
+/// home that opens names that post to the process that goes on with the
+/// session, which has it: it is listened for, and never posted again.
+#[tokio::test]
+async fn a_post_its_program_has_is_never_posted_again_by_the_home_that_opens() {
+    let (home, program, _service) = thinking(holds_its_post()).await;
+    let thread = home.say("k1", "Are you there?").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 1).await;
+    drop(carried);
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[said.len() - 2..], ["aqua: Here I am.", "Answered"]);
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 1);
+    let started = program.heard("start");
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[1]["pending"].as_array().unwrap().len(), 1);
+}
+
+/// A driver whose program takes what it is posted and is slow to answer.
+/// Started again, it holds no post: nobody knows whether it has the first.
+fn takes_and_says_nothing() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    |told| match told["t"].as_str() {
+        Some("post") => Some(vec![json!({ "t": "accepted", "id": told["id"] })]),
+        _ => None,
+    }
+}
+
+/// A home that was closed on a turn whose program took what it was asked,
+/// and the program.
+async fn closed_on_a_post() -> (Home, FakeBrain, FakeBackends, prima::ThreadId) {
+    let (home, program, service) = thinking(takes_and_says_nothing()).await;
+    let thread = home.say("k1", "Are you there?").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 1).await;
+    drop(carried);
+    (home, program, service, thread)
+}
+
+/// The home that opens names the post to the process that goes on with the
+/// session, which does not have it: nobody knows whether the program was
+/// told. That opening is cut short before it has said so. The one after it
+/// names the post again, and does not post it.
+#[tokio::test]
+async fn a_post_nobody_knows_of_is_not_posted_by_the_opening_after_one_that_was_cut_short() {
+    // How often the opening that takes the turn over asks for its step,
+    // until the program's session is ended behind it.
+    let asks = {
+        let (home, _program, _service, _) = closed_on_a_post().await;
+        aqua::testkit::recovers(&home.aqua).await;
+        let before = home.steps.asked();
+        home.carry().await;
+        home.steps.asked() - before
+    };
+    // The last of those that leaves the turn going on when the home cannot
+    // do it is the one that writes that nobody knows: the opening is cut
+    // short there.
+    let mut cut = None;
+    for back in 1..=asks {
+        let (home, program, service, thread) = closed_on_a_post().await;
+        aqua::testkit::recovers(&home.aqua).await;
+        let refused = home.steps.asked() + asks - back;
+        home.steps.refuses(refused);
+        let mut carried = home.carried().unwrap();
+        while home.steps.asked() <= refused {
+            let left = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(carried.as_mut().poll(cx).is_ready())
+            });
+            if left.await {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_micros(100)).await;
+        }
+        drop(carried);
+        if last(&home, thread).await == "Working" {
+            cut = Some((home, program, service, thread));
+            break;
+        }
+    }
+    let (home, program, _service, thread) = cut.expect("an opening is cut short");
+
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+    let started = program.heard("start");
+    assert_eq!(started.len(), 3);
+    for start in &started[1..] {
+        assert_eq!(start["pending"].as_array().unwrap().len(), 1);
+    }
+    assert_eq!(program.heard("post").len(), 1);
+}
+
+/// A driver whose program is slow to answer the first it is posted. The
+/// process that goes on with its session has that post, and answers it
+/// before anything else.
+fn answers_the_older_first() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let (first, goes_on) = (Mutex::new(Value::Null), Mutex::new(false));
+    move |told| match told["t"].as_str() {
+        Some("start") if !told["session"].is_null() => {
+            *goes_on.lock().unwrap() = true;
+            let held = [first.lock().unwrap().clone()];
+            Some(vec![json!({
+                "t": "started", "session": told["session"], "fresh": false, "held": held,
+            })])
+        }
+        Some("work") if *goes_on.lock().unwrap() => {
+            let first = first.lock().unwrap().clone();
+            Some(vec![
+                json!({ "t": "accepted", "id": told["id"] }),
+                json!({ "t": "said", "message": "m1", "text": "About the first." }),
+                json!({ "t": "idle", "answered": [first], "stop": "end_turn" }),
+            ])
+        }
+        Some("post") if first.lock().unwrap().is_null() => {
+            *first.lock().unwrap() = told["id"].clone();
+            Some(vec![json!({ "t": "accepted", "id": told["id"] })])
+        }
+        _ => None,
+    }
+}
+
+/// Its program took the first question, and its person stopped the turn
+/// with a second one waiting. The process that goes on with the session
+/// answers the first before anything else: that is no answer to what she
+/// asks next.
+#[tokio::test]
+async fn what_a_program_answers_to_a_stopped_turn_is_no_answer_to_the_next() {
+    let (home, program, _service) = thinking(answers_the_older_first()).await;
+    let thread = home.say("k1", "One.").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 1).await;
+    home.say("k2", "Two.").await;
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, prima::task::Exit::Done);
+    assert!(home.begun().is_none());
+
+    home.say("k3", "Three.").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[said.len() - 2..], ["aqua: Three.", "Answered"]);
+    assert!(!said.contains(&"aqua: About the first."), "{said:?}");
+    // It was named the post it had, and posted the third alone.
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 2);
+    assert_eq!(texts(&posts[1]["content"]), ["Three."]);
+}
+
+/// A driver whose program asks for the notes when it is first posted
+/// something, is slow to answer the second, and answers what its call came
+/// to once it is told that in words.
+fn waters_and_is_slow() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let posts = Mutex::new(0);
+    move |told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        let text = told["content"][0]["text"].as_str().unwrap_or_default();
+        if text.starts_with("What the calls you made came to") {
+            return Some(vec![
+                accepted,
+                json!({ "t": "said", "message": "m1", "text": "Watered." }),
+                json!({ "t": "idle", "answered": [told["id"]], "stop": "end_turn" }),
+            ]);
+        }
+        let mut posts = posts.lock().unwrap();
+        *posts += 1;
+        match *posts {
+            1 => {
+                let asks = json!({ "t": "ask", "ask": "k1", "name": "note-list", "arguments": {} });
+                Some(vec![accepted, asks])
+            }
+            2 => Some(vec![accepted]),
+            _ => None,
+        }
+    }
+}
+
+/// A turn nobody watches waits at a card. Its person asks something, says
+/// more while that is answered, and stops it. Then she says yes to the
+/// older turn, which goes on and answers after all of it. What her stop
+/// held back was heard by no program: the one that goes on with the
+/// session is told it with what she says next, though its own older turn
+/// spoke after it.
+#[tokio::test]
+async fn what_her_stop_held_back_is_told_to_a_program_that_spoke_after_it() {
+    use super::assistant::{asked_on, fires, hears, schedule, workspace};
+    let (home, program, _service) = thinking(waters_and_is_slow()).await;
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "Water the plants").await;
+    home.tool_says(&asked_on(card()), ScopeSet::new());
+    fires(&home, schedule, thread, 1).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Waiting");
+
+    let says = |key: &'static str, body: &'static str| {
+        let said = json!({ "body": body, "thread": thread });
+        let (home, me) = (&home, person(me()));
+        async move { home.send(&me, key, said).await.unwrap() }
+    };
+    says("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 2).await;
+    says("k2", "And tidy up").await;
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, prima::task::Exit::Done);
+    assert!(home.begun().is_none());
+
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    hears(&home, "aqua.card").await;
+    home.carry().await;
+    assert!(home.begun().is_none());
+
+    says("k3", "Go on").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 4);
+    assert_eq!(texts(&posts[3]["content"]), ["Go on"]);
+    // What she asked just before her stop is told again where its taking
+    // was not written down by then: the program is told once too often
+    // before it is told once too little.
+    let before = texts(&posts[3]["context"]);
+    let unheard = ["Your person said:\nAnd tidy up", "You said:\nWatered."];
+    assert!(before.ends_with(&unheard.map(str::to_owned)), "{before:?}");
+    let again = &before[..before.len() - 2];
+    assert!(
+        again.is_empty() || again == ["Your person said:\nHi"],
+        "{before:?}"
+    );
+}
+
+/// A program rests and names a post this turn never made, though it is
+/// called as this turn's are. What it said until then is no answer: the
+/// turn waits for the one to what it posted.
+#[tokio::test]
+async fn an_answer_to_a_post_its_turn_never_made_is_no_answer() {
+    let (home, _program, _service) = thinking(|told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let id = told["id"].as_str().unwrap();
+        let (turn, _) = id.rsplit_once(':').unwrap();
+        Some(vec![
+            json!({ "t": "accepted", "id": id }),
+            json!({ "t": "said", "message": "m1", "text": "Of another." }),
+            json!({ "t": "idle", "answered": [format!("{turn}:987")], "stop": "end_turn" }),
+            json!({ "t": "said", "message": "m2", "text": "Of this one." }),
+            json!({ "t": "idle", "answered": [id], "stop": "end_turn" }),
+        ])
+    })
+    .await;
+    let thread = home.say("k1", "Hello?").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[1..], ["aqua: Of this one.", "Answered"]);
+}
+
+/// A driver whose program does not take the first it is posted.
+fn takes_nothing_at_first() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let posts = Mutex::new(0);
+    move |told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let mut posts = posts.lock().unwrap();
+        *posts += 1;
+        let no = "Claude Code takes nothing just now.";
+        (*posts == 1).then(|| vec![FakeBrain::refuses(&told["id"], "skipped", no)])
+    }
+}
+
+/// What a program did not take told it nothing. It is told that with what
+/// its person asks next.
+#[tokio::test]
+async fn what_a_program_did_not_take_is_told_to_it_with_what_is_asked_next() {
+    let (home, program, _service) = thinking(takes_nothing_at_first()).await;
+    let thread = home.say("k1", "And tidy up").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 2);
+    assert_eq!(texts(&posts[1]["content"]), ["Go on"]);
+    let before = ["Your person said:\nAnd tidy up"];
+    assert_eq!(texts(&posts[1]["context"]), before);
+}
+
+/// A driver whose program is slow to answer the second it is posted, and
+/// has lost its session the first time it is started on it again.
+fn is_slow_and_forgets_once() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let (posts, forgot) = (Mutex::new(0), Mutex::new(false));
+    move |told| match told["t"].as_str() {
+        Some("start") if !told["session"].is_null() => {
+            let mut forgot = forgot.lock().unwrap();
+            let first = !std::mem::replace(&mut *forgot, true);
+            first.then(|| vec![json!({ "t": "gone" })])
+        }
+        Some("post") => {
+            let mut posts = posts.lock().unwrap();
+            *posts += 1;
+            (*posts == 2).then(|| vec![json!({ "t": "accepted", "id": told["id"] })])
+        }
+        _ => None,
+    }
+}
+
+/// Its program answered her once. The home is closed on her next question,
+/// and the program's session is gone by the time the home opens: nobody
+/// knows whether it was asked, and the turn says so. The session that is
+/// begun in its place heard none of what the one before it did, and is
+/// told all of it with what she asks next.
+#[tokio::test]
+async fn a_session_begun_in_place_of_one_that_is_gone_is_told_all_that_was_said() {
+    let (home, program, _service) = thinking(is_slow_and_forgets_once()).await;
+    let thread = home.say("k1", "Ada lives in Paris").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    home.say("k2", "Hold on").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 2).await;
+    drop(carried);
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+
+    home.say("k3", "Where does Ada live?").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 3);
+    assert_eq!(texts(&posts[2]["content"]), ["Where does Ada live?"]);
+    let before = texts(&posts[2]["context"]);
+    assert_eq!(before.len(), 3, "{before:?}");
+    assert_eq!(before[0], "Your person said:\nAda lives in Paris");
+}
+
+/// A driver whose program takes the first it is posted only once its turn
+/// is over. Given it then, it takes it, or it does not.
+fn takes_the_first_later(
+    takes: bool,
+) -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let (first, given) = (Mutex::new(Value::Null), Mutex::new(0));
+    move |told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let mut first = first.lock().unwrap();
+        if first.is_null() {
+            *first = told["id"].clone();
+        }
+        if *first != told["id"] {
+            return None;
+        }
+        let mut given = given.lock().unwrap();
+        *given += 1;
+        match *given {
+            1 => Some(vec![
+                json!({ "t": "later", "id": told["id"] }),
+                json!({ "t": "idle", "answered": [], "stop": "end_turn" }),
+            ]),
+            _ if takes => None,
+            _ => {
+                let no = "Claude Code takes nothing just now.";
+                Some(vec![FakeBrain::refuses(&told["id"], "skipped", no)])
+            }
+        }
+    }
+}
+
+/// What a program is to take later, it has not taken: given it once its
+/// turn is over, it does not take it, and the turn fails. It heard none of
+/// it, and is told it with what its person asks next.
+#[tokio::test]
+async fn what_a_program_was_to_take_later_and_did_not_is_told_with_what_is_asked_next() {
+    let (home, program, _service) = thinking(takes_the_first_later(false)).await;
+    let thread = home.say("k1", "And tidy up").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 3);
+    assert_eq!(posts[0]["id"], posts[1]["id"]);
+    assert_eq!(texts(&posts[2]["content"]), ["Go on"]);
+    let before = ["Your person said:\nAnd tidy up"];
+    assert_eq!(texts(&posts[2]["context"]), before);
+}
+
+/// What a program took later and answered, it has heard: it is told none
+/// of it again.
+#[tokio::test]
+async fn what_a_program_took_later_and_answered_is_not_told_to_it_again() {
+    let (home, program, _service) = thinking(takes_the_first_later(true)).await;
+    let thread = home.say("k1", "And tidy up").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[1..], ["aqua: And tidy up", "Answered"]);
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 3);
+    assert_eq!(texts(&posts[2]["content"]), ["Go on"]);
+    assert_eq!(texts(&posts[2]["context"]), Vec::<String>::new());
+}

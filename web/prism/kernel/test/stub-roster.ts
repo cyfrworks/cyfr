@@ -93,6 +93,11 @@ export function reads(op: string, args: Json): Json | undefined {
       return { answers: { answers: [], more: false } };
     case "crew.list":
       return { crew: { members: [{ name: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
+    case "memory.list":
+    case "memory.recall": {
+      const memories = [{ memory: "m1", at: AT, kind: "aqua", text: args.about ? `About ${args.about}` : HOSTILE }];
+      return op === "memory.list" ? { remembered: { memories, next: args.before ? undefined : 7 } } : { recalled: { memories } };
+    }
     case "note.list":
       return { notes: { notes: [{ note: "n1", at: AT, body: HOSTILE, by: "aqua" }] } };
     case "toolserver.list":

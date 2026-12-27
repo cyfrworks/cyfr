@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 pub enum MessageKind {
     Person,
     Aqua,
+    /// The home, to a person's Aqua: what a schedule or a webhook says when
+    /// it fires, and what was done with a card.
+    Home,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +37,9 @@ pub struct CapturedTurn {
     pub text: String,
     /// Everything it drew on.
     pub source_scopes: ScopeSet,
+    /// Whether it waits for its person, and so may go on and end again. One
+    /// that does not has ended for good.
+    pub waits: bool,
 }
 
 prima::lengths_only! {

@@ -8,10 +8,20 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "aqua/aloud.rs"]
+mod aloud;
+#[path = "aqua/assistant.rs"]
+mod assistant;
+#[path = "aqua/conformance.rs"]
+mod conformance;
 #[path = "aqua/live.rs"]
 mod live;
+#[path = "aqua/program.rs"]
+mod program;
 #[path = "aqua/turns.rs"]
 mod turns;
+#[path = "aqua/waiting.rs"]
+mod waiting;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
