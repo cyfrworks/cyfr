@@ -21,6 +21,10 @@ fn every_record_has_a_consumer_and_every_consumer_a_record() {
         "opus.schedule.fired has no consumer",
         "opus.webhook.received has no consumer",
         "sanctum.run waits for aqua.turn.ended, which nobody emits",
+        "aqua.memory waits for aqua.message.posted, which nobody emits",
+        "aqua.memory waits for aqua.turn.ended, which nobody emits",
+        "aqua.memory.publish waits for aqua.message.posted, which nobody emits",
+        "aqua.memory.publish waits for aqua.turn.ended, which nobody emits",
     ];
     assert_eq!(arca::unheard(DOMAINS), apart);
 }

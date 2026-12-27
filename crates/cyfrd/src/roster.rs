@@ -94,7 +94,6 @@ pub(crate) struct Owners {
     pub(crate) compendium: Arc<Compendium>,
     pub(crate) opus: Arc<Opus>,
     pub(crate) aqua: Arc<Aqua>,
-    #[expect(dead_code, reason = "Memory answers no operation in this release")]
     pub(crate) aqua_memory: Arc<AquaMemory>,
 }
 
