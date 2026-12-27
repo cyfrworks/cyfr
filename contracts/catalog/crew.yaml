@@ -17,19 +17,28 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: false
-    args: { type: object, additionalProperties: false, properties: {} }
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Those after the one of this name.
+        after: { $ref: "#/$defs/Name" }
     answers:
       crew:
         type: object
         additionalProperties: false
         required: [members]
         properties:
+          # Your Aqua itself first, then the others by name.
           members:
             type: array
-            maxItems: 64
+            maxItems: 12
             items: { $ref: "#/$defs/Member" }
+          # There are more, after the one of this name.
+          next: { $ref: "#/$defs/Name" }
     words:
       title: Crew
+      labels: { after: After }
 
   crew.set:
     summary: Add one to your crew, or change what one of them is told and may use.
@@ -79,10 +88,10 @@ operations:
 $defs:
   Name: { type: string, minLength: 1, maxLength: 64 }
   Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
-  Text: { type: string, maxLength: 65536 }
+  Text: { type: string, maxLength: 16384 }
   Tools:
     type: array
-    maxItems: 64
+    maxItems: 32
     items: { type: string, minLength: 1, maxLength: 65 }
   Brain:
     oneOf:

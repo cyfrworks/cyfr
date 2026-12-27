@@ -227,7 +227,7 @@ $defs:
       at: { $ref: "#/$defs/Time" }
       attachments:
         type: array
-        maxItems: 4
+        maxItems: 2
         items: { $ref: "#/$defs/Attached" }
   Attached:
     type: object
@@ -236,7 +236,7 @@ $defs:
     properties:
       name: { type: string, minLength: 1, maxLength: 255 }
       media_type: { type: string, minLength: 1, maxLength: 127 }
-      size: { type: integer, minimum: 0, maximum: 1048576 }
+      size: { type: integer, minimum: 0, maximum: 344064 }
   Author:
     oneOf:
       - type: object

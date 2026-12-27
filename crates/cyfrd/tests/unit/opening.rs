@@ -16,12 +16,7 @@ use super::*;
 /// All but these, each named until the domain that hears it does.
 #[test]
 fn every_record_has_a_consumer_and_every_consumer_a_record() {
-    let apart = [
-        "compendium.build.ended has no consumer",
-        "opus.schedule.fired has no consumer",
-        "opus.webhook.received has no consumer",
-        "sanctum.run waits for aqua.turn.ended, which nobody emits",
-    ];
+    let apart = ["aqua.message.posted has no consumer"];
     assert_eq!(arca::unheard(DOMAINS), apart);
 }
 

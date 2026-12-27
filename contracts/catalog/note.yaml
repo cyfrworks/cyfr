@@ -60,7 +60,7 @@ operations:
         properties:
           notes:
             type: array
-            maxItems: 50
+            maxItems: 25
             items: { $ref: "#/$defs/Note" }
           # There are more, kept before this one.
           next: { $ref: "#/$defs/NoteName" }

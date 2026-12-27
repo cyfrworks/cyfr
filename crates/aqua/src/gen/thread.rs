@@ -368,7 +368,7 @@ pub mod thread {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("media_type", &self.media_type, 1, 127)?;
             ::prima::op::check_text("name", &self.name, 1, 255)?;
-            ::prima::op::check_integer("size", i128::from(self.size), 0, 1048576)?;
+            ::prima::op::check_integer("size", i128::from(self.size), 0, 344064)?;
             Ok(())
         }
     }
@@ -477,7 +477,7 @@ pub mod thread {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             if let Some(value) = &self.attachments {
-                ::prima::op::check_len("attachments", value.len(), 0, 4)?;
+                ::prima::op::check_len("attachments", value.len(), 0, 2)?;
                 for item in value {
                     ::prima::op::Bounded::check(item)?;
                 }

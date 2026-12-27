@@ -9,7 +9,7 @@ use prima::{PersonId, Refusal, ScopeSet, TurnId};
 use crate::tables::{ADD_NOTE, DROP_NOTE, NOTE_MADE, NOTES, NoteRow, integer, json, maybe};
 
 /// How many notes are listed at once.
-pub(crate) const PAGE: u64 = 50;
+pub(crate) const PAGE: u64 = 25;
 
 /// Who writes a note, and from what.
 pub enum NoteBy<'a> {

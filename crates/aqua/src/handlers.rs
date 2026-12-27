@@ -303,9 +303,8 @@ impl CrewHandlers for Aqua {
     fn list(&self, call: Admitted<CrewList>) -> BoxFuture<'_, Result<CrewListAnswer, Refusal>> {
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
-            Ok(CrewListAnswer::Crew {
-                members: Crew::list(&rows)?,
-            })
+            let (members, next) = Crew::list(&rows, call.args().after.as_deref())?;
+            Ok(CrewListAnswer::Crew { members, next })
         }))
     }
 

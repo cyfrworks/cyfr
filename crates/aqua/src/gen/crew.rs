@@ -8,7 +8,14 @@ pub mod crew {
     pub struct CrewList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct CrewListArgs {}
+    pub struct CrewListArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<String>,
+    }
     ::prima::object_only!(CrewListArgs);
     impl ::std::fmt::Debug for CrewListArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -17,6 +24,9 @@ pub mod crew {
     }
     impl ::prima::op::Bounded for CrewListArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_text("after", value, 1, 64)?;
+            }
             Ok(())
         }
     }
@@ -24,7 +34,15 @@ pub mod crew {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum CrewListAnswer {
         #[serde(rename = "crew")]
-        Crew { members: Vec<Member> },
+        Crew {
+            members: Vec<Member>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<String>,
+        },
     }
     ::prima::object_only!(CrewListAnswer);
     impl ::std::fmt::Debug for CrewListAnswer {
@@ -49,7 +67,7 @@ pub mod crew {
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
             resource: None,
-            labels: &[],
+            labels: &[("after", "After")],
             title: "Crew",
             sentence: None,
         };
@@ -117,10 +135,10 @@ pub mod crew {
                 )?;
             }
             if let Some(value) = &self.text {
-                ::prima::op::check_text("text", value, 0, 65536)?;
+                ::prima::op::check_text("text", value, 0, 16384)?;
             }
             if let Some(value) = &self.tools {
-                ::prima::op::check_len("tools", value.len(), 0, 64)?;
+                ::prima::op::check_len("tools", value.len(), 0, 32)?;
                 for item in value {
                     ::prima::op::check_text("tools", item, 1, 65)?;
                 }
@@ -233,8 +251,8 @@ pub mod crew {
                 0,
                 9007199254740991,
             )?;
-            ::prima::op::check_text("text", &self.text, 0, 65536)?;
-            ::prima::op::check_len("tools", self.tools.len(), 0, 64)?;
+            ::prima::op::check_text("text", &self.text, 0, 16384)?;
+            ::prima::op::check_len("tools", self.tools.len(), 0, 32)?;
             for item in &self.tools {
                 ::prima::op::check_text("tools", item, 1, 65)?;
             }

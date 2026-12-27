@@ -47,7 +47,7 @@ use tables::{AquaTables, LIVE_AFTER, LiveRow};
 
 pub use aloud::{Aloud, OpenStep};
 pub use cards::{Cards, Used};
-pub use crew::{AQUA, Crew, Crewed, RULES, SeedFile, Seeding};
+pub use crew::{Crew, Crewed, RULES, SOUL, SeedFile, Seeding};
 pub use messages::{Attaching, Messages, POSTED};
 pub use notes::{NoteBy, Notes};
 pub use threads::{NewThread, ThreadChange, Threads};

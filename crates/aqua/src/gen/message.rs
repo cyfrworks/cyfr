@@ -38,7 +38,7 @@ pub mod message {
     impl ::prima::op::Bounded for MessageSendArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.attachments {
-                ::prima::op::check_len("attachments", value.len(), 0, 4)?;
+                ::prima::op::check_len("attachments", value.len(), 0, 2)?;
                 for item in value {
                     ::prima::op::Bounded::check(item)?;
                 }
@@ -110,7 +110,7 @@ pub mod message {
     }
     impl ::prima::op::Bounded for Attachment {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("base64", &self.base64, 1, 917504)?;
+            ::prima::op::check_text("base64", &self.base64, 1, 458752)?;
             ::prima::op::check_text("media_type", &self.media_type, 1, 127)?;
             ::prima::op::check_text("name", &self.name, 1, 255)?;
             Ok(())

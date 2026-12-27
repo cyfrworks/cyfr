@@ -30,7 +30,7 @@ operations:
         aside: { type: boolean }
         attachments:
           type: array
-          maxItems: 4
+          maxItems: 2
           items: { $ref: "#/$defs/Attachment" }
     answers:
       sent:
@@ -65,4 +65,4 @@ $defs:
     properties:
       name: { type: string, minLength: 1, maxLength: 255 }
       media_type: { type: string, minLength: 1, maxLength: 127 }
-      base64: { type: string, minLength: 1, maxLength: 917504 }
+      base64: { type: string, minLength: 1, maxLength: 458752 }

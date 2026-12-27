@@ -31,7 +31,7 @@
                       "text": {
                         "$repeat": [
                           "a",
-                          65536
+                          16384
                         ]
                       },
                       "tools": {
@@ -39,14 +39,15 @@
                           [
                             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                           ],
-                          64
+                          32
                         ]
                       }
                     }
                   ],
-                  64
+                  12
                 ]
-              }
+              },
+              "next": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           }
         }
@@ -58,7 +59,9 @@
           "why": "well formed"
         },
         {
-          "args": {},
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
           "expect": "accepted",
           "why": "every argument at its most"
         },
@@ -70,9 +73,51 @@
           "why": "with a member it does not have"
         },
         {
-          "args": [],
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
           "expect": "refused",
           "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "after left out"
+        },
+        {
+          "args": {
+            "after": null
+          },
+          "expect": "refused",
+          "why": "after null"
+        },
+        {
+          "args": {
+            "after": ""
+          },
+          "expect": "refused",
+          "why": "after empty"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "after one character past its most"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "after at its most"
+        },
+        {
+          "args": {
+            "after": 1
+          },
+          "expect": "refused",
+          "why": "after a number"
         }
       ]
     },
@@ -127,7 +172,7 @@
                 "text": {
                   "$repeat": [
                     "a",
-                    65536
+                    16384
                   ]
                 },
                 "tools": {
@@ -135,7 +180,7 @@
                     [
                       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     ],
-                    64
+                    32
                   ]
                 }
               }
@@ -167,7 +212,7 @@
             "text": {
               "$repeat": [
                 "a",
-                65536
+                16384
               ]
             },
             "tools": {
@@ -175,7 +220,7 @@
                 [
                   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                 ],
-                64
+                32
               ]
             }
           },
@@ -206,7 +251,7 @@
             {
               "$repeat": [
                 "a",
-                65536
+                16384
               ]
             },
             {
@@ -214,7 +259,7 @@
                 [
                   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                 ],
-                64
+                32
               ]
             }
           ],
@@ -955,7 +1000,7 @@
             "text": {
               "$repeat": [
                 "a",
-                65537
+                16385
               ]
             }
           },
@@ -968,7 +1013,7 @@
             "text": {
               "$repeat": [
                 "a",
-                65536
+                16384
               ]
             }
           },
@@ -1014,7 +1059,7 @@
                 [
                   "a"
                 ],
-                65
+                33
               ]
             }
           },

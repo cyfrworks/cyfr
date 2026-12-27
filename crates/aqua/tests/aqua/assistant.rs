@@ -147,7 +147,8 @@ async fn a_person_keeps_threads_for_work_and_with_their_crew() {
 }
 
 async fn crew(home: &Home) -> Vec<aqua::ops::crew::Member> {
-    let CrewListAnswer::Crew { members } = op!(home, CrewHandlers::list, CrewList, "c", json!({}));
+    let CrewListAnswer::Crew { members, .. } =
+        op!(home, CrewHandlers::list, CrewList, "c", json!({}));
     members
 }
 
