@@ -5,9 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use prima::ScopeId;
 use prima::task::BoxFuture;
+use prima::{AcceptedIngress, Ingress, Peer, ScopeId};
 use sanctum::testing::{NoQuota, athanor_of, people};
+use tokio::io::DuplexStream;
 use tokio::runtime::Handle;
 
 use super::*;
@@ -150,9 +151,22 @@ async fn a_home_rests_while_nothing_but_its_own_upkeep_goes_on() {
 
     // Whoever is connected, whatever answers them, a call that nobody waits
     // for, and a turn.
-    let held = home.open.one();
+    let held = home.connects();
     assert!(!home.rests().await);
     drop(held);
+    until_it_rests(&home).await;
+    // By Emissary's count alone, whoever answers it.
+    let (held, theirs) = somebody();
+    let answers = home.emissary.serve(theirs);
+    tokio::pin!(answers);
+    tokio::select! {
+        biased;
+        () = &mut answers => panic!("it is hung up on"),
+        () = std::future::ready(()) => {}
+    }
+    assert!(!home.rests().await);
+    drop(held);
+    answers.await;
     assert!(home.rests().await);
     let second = Duration::from_secs(1);
     home.scopes
@@ -291,10 +305,24 @@ async fn what_a_description_names_and_is_not_there_opens_nothing() {
     );
 }
 
+/// Both ends of a connection from this machine, which nobody answers yet.
+fn somebody() -> (DuplexStream, AcceptedIngress<DuplexStream>) {
+    let (ours, theirs) = tokio::io::duplex(1024);
+    let peer = Peer::Process { uid: 0 };
+    let theirs = AcceptedIngress::seal(Ingress::Loopback, peer, theirs);
+    (ours, theirs)
+}
+
 impl Home {
-    /// One more connection, for as long as this is kept.
-    pub(crate) fn connects(&self) -> listen::IsOpen {
-        self.open.one()
+    /// One more connection of somebody who says nothing, for as long as this
+    /// is kept.
+    pub(crate) fn connects(&self) -> DuplexStream {
+        let (ours, theirs) = somebody();
+        let emissary = self.emissary.clone();
+        let answers = async move { emissary.serve(theirs).await };
+        let connections = &self.scopes.connections;
+        connections.effect("loopback", Box::pin(answers));
+        ours
     }
 
     /// Begins `work` as a call does.

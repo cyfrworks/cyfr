@@ -69,6 +69,10 @@ impl Future for Nap {
 impl Sleep for Nap {}
 
 impl Timer for Clock {
+    fn now(&self) -> Instant {
+        tokio::time::Instant::now().into_std()
+    }
+
     fn sleep(&self, duration: Duration) -> Pin<Box<dyn Sleep>> {
         Box::pin(Nap(Box::pin(tokio::time::sleep(duration))))
     }

@@ -71,6 +71,69 @@ fn a_home_rests_while_nobody_is_connected_and_is_at_work_while_anybody_is() {
     assert_eq!(started.ended(), (code("drained"), String::new()));
 }
 
+/// The link service's channel to the home that listens for it at `at`, open,
+/// with the link `brings` said over it.
+fn link_channel(at: &Path, brings: &str) -> UnixStream {
+    let mut channel = UnixStream::connect(at).unwrap();
+    channel.set_read_timeout(Some(WITHIN)).unwrap();
+    let upgrade = format!(
+        "GET /link/control HTTP/1.1\r\nhost: home.link.example\r\nconnection: upgrade\r\n\
+         upgrade: websocket\r\nsec-websocket-version: 13\r\n\
+         sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         sec-websocket-protocol: cyfr-link-control/v1\r\nx-cyfr-link-secret: {LINK_SECRET}\r\n\r\n"
+    );
+    channel.write_all(upgrade.as_bytes()).unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        channel.read_exact(&mut byte).unwrap();
+        head.extend(byte);
+    }
+    let head = String::from_utf8(head).unwrap();
+    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    // One text frame, under a mask that changes nothing.
+    let said = json!({ "type": "link", "text": brings }).to_string();
+    let length = u8::try_from(said.len()).unwrap();
+    assert!(length < 126);
+    channel
+        .write_all(&[0x81, 0x80 | length, 0, 0, 0, 0])
+        .unwrap();
+    channel.write_all(said.as_bytes()).unwrap();
+    channel
+}
+
+/// The link service holds its channel for as long as the home is reached by
+/// it: a home that rested then would be closed under everybody who is.
+#[test]
+fn a_home_is_at_work_while_the_link_service_is_there_and_tells_its_link() {
+    let place = Place::new();
+    let _teller = teller(&place.at("run/teller.sock"));
+    let at = place.at("run/cyfrd.sock");
+    let listeners = json!({ "tunnel": tunnelled(&at) });
+    let told = json!({ "status_fd": 5, "listeners": listeners });
+    let description = place.describes(port(), &told);
+    let started = Started::open(&place, &description);
+    let (idle, busy) = (json!({ "t": "idle" }), json!({ "t": "busy" }));
+    assert_eq!(started.any_line(), Some(idle.clone()));
+    // Not brought yet, which is no fault: whoever waits for it asks again.
+    let link = || super::admin::link_text(&description);
+    assert_eq!(link(), "");
+    let brought = "cyfr://link/1/4000/tcpGFwW";
+    let channel = link_channel(&at, brought);
+    assert_eq!(started.any_line(), Some(busy));
+    let until = Instant::now() + WITHIN;
+    while link() != brought {
+        assert!(Instant::now() < until, "it does not tell its link");
+    }
+    assert!(is_silent(&started, QUIET));
+    drop(channel);
+    assert_eq!(started.any_line(), Some(idle));
+    assert_eq!(link(), "");
+    started.tells(Signal::TERM);
+    // Nothing it wrote down has the link.
+    assert_eq!(started.ended(), (code("drained"), String::new()));
+}
+
 /// An offer of files that ends in an hour, which its two people are told of.
 #[test]
 fn a_home_says_when_it_next_has_something_to_do() {

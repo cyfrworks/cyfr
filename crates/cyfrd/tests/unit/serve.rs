@@ -105,7 +105,8 @@ async fn a_home_says_that_it_rests_once_it_has_and_that_it_works_at_once() {
         let somebody = home.connects();
         sleep(Duration::from_millis(1)).await;
         assert_eq!(heard.lines(), [BUSY]);
-        sleep(LONG).await;
+        // For less than whoever says nothing is waited for.
+        sleep(LONG / 2).await;
         drop(somebody);
         assert_eq!(heard.lines(), Vec::<String>::new());
         sleep(quiet).await;

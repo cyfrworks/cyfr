@@ -19,6 +19,7 @@ use prima::chat::ChatBridge;
 use prima::task::{Canceller, Exit, Tasks, Token};
 use prima::{Reason, Refusal};
 use sanctum::{Custody, Foundation, Ports, Sanctum};
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 
 use crate::capture::CaptureBridge;
@@ -26,7 +27,7 @@ use crate::description::{Blobs, Description};
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
 use crate::generated::roster::catalog;
-use crate::listen::{self, Answers, LetIn, Listeners, Open};
+use crate::listen::{self, Answers, LetIn, Listeners};
 use crate::opening::Stop;
 use crate::outward::{Outward, trusts};
 use crate::roster::{Roster, mailbox};
@@ -39,7 +40,7 @@ pub(crate) struct Prepared {
     shipped: Vec<Shipped>,
     locus: Option<LocusEndpoint>,
     egress: EgressPolicy,
-    outward: Outward,
+    outward: Arc<Outward>,
     /// One for each chat platform.
     bridges: Vec<Box<dyn ChatBridge>>,
     site: Site,
@@ -66,6 +67,7 @@ impl Prepared {
         let telegram = d.telegram_api.as_deref().unwrap_or(bridge_telegram::API);
         let telegram =
             Telegram::new(telegram.to_owned()).map_err(|why| wrong("telegram_api", &why))?;
+        let outward = Arc::new(Outward::new(d.egress.clone(), trusts(&[])?));
         let hosts = d.listeners.iter().map(|it| (it.ingress, it.hosts.clone()));
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
@@ -77,9 +79,10 @@ impl Prepared {
                 hosts: hosts.collect(),
                 directory: d.directory.as_str().to_owned(),
                 shell: shell.map_err(|why| wrong("prism", &why))?,
-                egress: d.egress.clone(),
+                link_secret: d.link_secret.take(),
+                addresses: outward.clone(),
             },
-            outward: Outward::new(d.egress.clone(), trusts(&[])?),
+            outward,
             egress: d.egress.clone(),
             locus: d.locus.take(),
         })
@@ -97,8 +100,6 @@ pub(crate) struct Home {
     aqua_memory: Arc<AquaMemory>,
     emissary: Arc<Emissary>,
     scopes: Scopes,
-    /// The connections that are open.
-    open: Open,
     /// Has the runners that are connected be taken for gone.
     leaves: (Canceller, Token),
     /// How much the domains had begun once each had started what it does by
@@ -174,7 +175,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         locus,
         packs,
         prepared.egress,
-        Arc::new(prepared.outward),
+        prepared.outward,
         quota.clone(),
     ));
     let aqua = Arc::new(Aqua::new(
@@ -215,7 +216,6 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         aqua_memory,
         emissary,
         scopes,
-        open: Open::default(),
         leaves: Token::new(),
         began: OnceLock::new(),
     }
@@ -302,7 +302,7 @@ impl Home {
             })
         });
         let scopes = (&self.scopes.listeners, &self.scopes.connections);
-        listeners.serve(scopes, &answers, (&self.open, &self.leaves.1));
+        listeners.serve(scopes, &answers, &self.leaves.1);
     }
 
     /// Takes nothing new, and lets what was asked be answered by `deadline`.
@@ -316,17 +316,23 @@ impl Home {
         self.scopes.connections.close(deadline).await
     }
 
-    /// The connections that are open, and each time that changes.
-    pub(crate) fn open(&self) -> tokio::sync::watch::Receiver<usize> {
-        self.open.watch()
+    /// The connections and sockets that are open and the chats that are
+    /// carried, and each time that changes.
+    pub(crate) fn open(&self) -> watch::Receiver<usize> {
+        self.emissary.open_connections()
+    }
+
+    /// Who may reach the home through the link, and what link that is.
+    pub(crate) fn link(&self) -> sanctum::Link {
+        self.sanctum.link()
     }
 
     /// Whether nothing goes on by what this process has in hand: no connection
-    /// is open, nothing a call or a time began is at work, and no turn or build
-    /// is.
+    /// is open and no chat carried, no runner calls back, nothing a call or a
+    /// time began is at work, and no turn or build is.
     fn is_quiet(&self) -> bool {
         let began = self.began.get().copied().unwrap_or(0);
-        *self.open.watch().borrow() == 0
+        *self.open().borrow() == 0
             && !self.scopes.connections.is_at_work(0)
             && !self.scopes.domains.is_at_work(began)
     }

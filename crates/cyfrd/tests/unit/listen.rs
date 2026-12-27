@@ -67,8 +67,6 @@ struct Open {
     root: Scope,
     at: Vec<Option<SocketAddr>>,
     came: mpsc::UnboundedReceiver<Came>,
-    /// How many connections are open.
-    open: watch::Receiver<usize>,
     /// Has the runners be taken for gone.
     leave: Canceller,
 }
@@ -110,13 +108,12 @@ impl Open {
         });
         let connections = root.child("connections", Policy::Never);
         let accepts = root.child("listeners", Policy::Never);
-        let (open, (leave, leaves)) = (super::Open::default(), Token::new());
-        listeners.serve((&accepts, &connections), &answers, (&open, &leaves));
+        let (leave, leaves) = Token::new();
+        listeners.serve((&accepts, &connections), &answers, &leaves);
         Self {
             root,
             at,
             came,
-            open: open.watch(),
             leave,
         }
     }
@@ -153,7 +150,10 @@ async fn each_connection_is_sealed_with_the_listener_that_took_it() {
         "listeners": {
             "loopback": { "bind": "127.0.0.1:0", "hosts": ["localhost"] },
             "proxy": { "bind": "127.0.0.1:0", "hosts": ["home.example"] },
-            "tunnel": { "socket": place.at("cyfrd.sock"), "hosts": ["home.link.example"] },
+            "tunnel": {
+                "socket": place.at("cyfrd.sock"), "hosts": ["home.link.example"],
+                "secret": "0a".repeat(32),
+            },
             "home": { "fd": given.as_raw_fd(), "hosts": ["home-01.example"] },
         },
         "trusted_proxies": ["127.0.0.2"],
@@ -318,7 +318,6 @@ async fn a_connection_that_is_handed_on_takes_its_places_with_it() {
         let mut first = from("127.0.0.1", at).await;
         assert!(is_in(&mut first).await);
         let held = timeout(WITHIN, handed.recv()).await.unwrap().unwrap();
-        assert_eq!(*open.open.borrow(), 1);
         // Nothing of its answer is left.
         let until = Instant::now() + WITHIN;
         while open
@@ -343,10 +342,8 @@ async fn a_connection_that_is_handed_on_takes_its_places_with_it() {
             open.came().await;
         }
         assert!(open.came.try_recv().is_err());
-        // It is closed here, by whoever it was handed to, and is open no more.
-        let others = *open.open.borrow_and_update() - 1;
+        // It is closed here, by whoever it was handed to.
         drop(held);
-        assert!(*open.open.borrow_and_update() == others);
         assert!(first.read_u8().await.is_err());
         if !waits {
             second = from("127.0.0.1", at).await;
@@ -440,7 +437,9 @@ async fn a_place_that_is_taken_is_tried_again_and_one_that_is_no_socket_is_not()
     let at = taken.local_addr().unwrap().to_string();
     let bound = binds(json!({ "loopback": { "bind": at, "hosts": ["localhost"] } })).await;
     assert!(matches!(bound, Err(Stop::Unavailable(_))), "{bound:?}");
-    let tunnel = json!({ "tunnel": { "socket": place.at("a.sock"), "hosts": ["localhost"] } });
+    let tunnel = json!({ "tunnel": {
+        "socket": place.at("a.sock"), "hosts": ["localhost"], "secret": "0a".repeat(32),
+    } });
     std::fs::write(place.at("a.sock"), "somebody's").unwrap();
     let bound = binds(tunnel.clone()).await;
     assert!(matches!(bound, Err(Stop::Refused(_))), "{bound:?}");

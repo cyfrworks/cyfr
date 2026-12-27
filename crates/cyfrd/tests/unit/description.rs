@@ -64,7 +64,9 @@ fn written(description: &Description, told: &Value) -> Value {
         whole["listeners"][name] = listener;
     }
     if let Some(secret) = &description.link_secret {
-        whole["listeners"]["tunnel"]["secret"] = secret.expose_secret().as_str().into();
+        let said = &told["listeners"]["tunnel"]["secret"];
+        assert!(secret.is(text_of(said)));
+        whole["listeners"]["tunnel"]["secret"] = said.clone();
     }
     let mut lists = [
         ("directory_roots", description.directory_roots.clone()),

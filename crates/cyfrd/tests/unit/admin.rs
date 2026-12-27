@@ -7,6 +7,8 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::PathBuf;
 
 use prima::task::Tasks as _;
+use sanctum::testing::{AllowGate, Directory, Parts, alice};
+use sanctum::{Sanctum, SignInAnswer};
 use tokio::runtime::Handle;
 
 use super::*;
@@ -51,6 +53,7 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
         domains.effect("call", Box::pin(std::future::pending()));
     }
     let view = Arc::new(View::new(opening.store.clone(), root.clone()));
+    let sanctum = AllowGate::default().sanctum(Parts::default());
     let socket = Socket::bind(&at).ok().unwrap();
     let mode = std::fs::metadata(&at).unwrap();
     assert_eq!(mode.permissions().mode() & 0o777, 0o600);
@@ -66,8 +69,22 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
         let state = json!({ "state": state, "activation": activation, "generation": 1 });
         state.to_string()
     };
+    let no_link = json!({ "link": null }).to_string();
     assert_eq!(asked(&at, b"roster\n").await, as_said("opening"));
-    view.comes_to(State::Open);
+    assert_eq!(asked(&at, b"link-text\n").await, no_link);
+    view.opens(sanctum.link());
+    // The link lets whoever has it reach the home: it is told by itself, for
+    // as long as there is one, and in nothing else.
+    assert_eq!(asked(&at, b"link-text\n").await, no_link);
+    const LINK: &str = "cyfr://link/1/4000/tcpGFwW";
+    let channel = sanctum.link().channel_open(LINK.to_owned());
+    let link = json!({ "link": LINK }).to_string();
+    assert_eq!(asked(&at, b"link-text\n").await, link);
+    for what in [&b"roster\n"[..], b"dump\n"] {
+        assert!(!asked(&at, what).await.contains("cyfr://"));
+    }
+    drop(channel);
+    assert_eq!(asked(&at, b"link-text\n").await, no_link);
     // One that says nothing keeps the next waiting for so long, and no longer.
     let silent = UnixStream::connect(&at).await.unwrap();
     assert_eq!(asked(&at, b"roster\n").await, as_said("open"));
@@ -90,6 +107,64 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     assert_eq!(asked(&at, b"roster\n").await, as_said("closing"));
 }
 
+/// What `setup-link` has of a home that nobody serves.
+#[tokio::test]
+async fn a_home_is_given_a_token_until_somebody_set_it_up() {
+    let (place, clock) = (Place::new("sets-up"), arca::testkit::clock());
+    let folder = place.0.join("home");
+    let domains = &[sanctum::DOMAIN][..];
+    let aside = || arca::testkit::opening_aside(&folder, domains, &clock).unwrap();
+    let serves = || {
+        let opening = arca::testkit::opening_in(&folder, None, domains, &clock).unwrap();
+        let parts = Parts {
+            directory: Arc::new(Directory::holding(&[&alice()])),
+            ..Parts::default()
+        };
+        let base = Foundation::new(opening.store, opening.cap);
+        (base.open(parts.ports()), opening.lease)
+    };
+    const ORIGIN: &str = "https://home.example";
+    let sets_up = async |sanctum: &Sanctum, token: &Secret<String>| {
+        let asked = sanctum.people().challenge(ORIGIN).await.unwrap();
+        let answer = SignInAnswer {
+            signed: alice().passkey_signs(&asked.request),
+            origin: ORIGIN.to_owned(),
+            ingress: Ingress::HomeSocket,
+        };
+        sanctum.people().setup(answer, token).await.map(drop)
+    };
+    // Of a home that was never opened, and again: the last is the one.
+    let (first, last) = (setup_token(aside()).await, setup_token(aside()).await);
+    let (sanctum, lease) = serves();
+    let closed = sets_up(&sanctum, &first.unwrap()).await.unwrap_err();
+    assert_eq!(closed.reason.as_str(), "setup_closed");
+    assert_eq!(sets_up(&sanctum, &last.unwrap()).await, Ok(()));
+    drop(sanctum);
+    lease.release().await.unwrap();
+
+    let refused = |made: Result<Secret<String>, Stop>| match made {
+        Err(Stop::Refused(why)) => why,
+        other => panic!("{:?}", other.map(drop)),
+    };
+    assert_eq!(
+        refused(setup_token(aside()).await),
+        "this home is set up already"
+    );
+    // It was let go of all the same.
+    drop(aside());
+
+    // One that a declared restore would take away is not made.
+    let folder = place.0.join("restored");
+    let aside = || arca::testkit::opening_aside(&folder, domains, &clock).unwrap();
+    aside().lease.release().await.unwrap();
+    arca::testkit::declare_restore_in(&folder, domains, &clock).unwrap();
+    let why = refused(setup_token(aside()).await);
+    assert!(
+        why.starts_with("a restore of this home is declared"),
+        "{why}"
+    );
+}
+
 #[test]
 fn a_browser_finds_a_home_by_the_name_of_whoever_is_before_it() {
     let of = |listeners: Value, proxied: bool| {
@@ -103,7 +178,9 @@ fn a_browser_finds_a_home_by_the_name_of_whoever_is_before_it() {
     let loopback = json!({ "bind": "127.0.0.1:4000", "hosts": ["localhost", "127.0.0.1"] });
     let home = json!({ "fd": 4, "hosts": ["home-01.example"] });
     let proxy = json!({ "bind": "127.0.0.1:4001", "hosts": ["home.example"] });
-    let tunnel = json!({ "socket": "/run/cyfr-link/a.sock", "hosts": ["h-a.localhost"] });
+    let tunnel = json!({
+        "socket": "/run/cyfr-link/a.sock", "hosts": ["h-a.localhost"], "secret": "0a".repeat(32),
+    });
     let found = |text: &str| Some(text.to_owned());
     let local = json!({ "loopback": loopback });
     assert_eq!(of(local, false), found("http://localhost:4000"));

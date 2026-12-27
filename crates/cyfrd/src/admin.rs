@@ -12,16 +12,19 @@ use std::convert::Infallible;
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixStream as StdStream;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use arca::{Holder, ReserveState, Store, schema_fingerprint};
+use arca::{FileStanding, Holder, Opening, ReserveState, Store, schema_fingerprint};
 use prima::Ingress;
+use prima::secret::Secret;
 use rustix::process::geteuid;
+use sanctum::{Foundation, Link};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::runtime::Builder;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
@@ -42,6 +45,7 @@ const MAX_ASKED: u64 = 16;
 
 const ROSTER: &str = "roster";
 const DUMP: &str = "dump";
+const LINK_TEXT: &str = "link-text";
 
 /// Where a home that has its file is at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -57,12 +61,23 @@ pub(crate) struct View {
     store: Store,
     root: Scope,
     state: watch::Sender<State>,
+    /// Once the home is open.
+    link: OnceLock<Link>,
 }
 
 impl View {
     pub(crate) fn new(store: Store, root: Scope) -> Self {
-        let state = watch::Sender::new(State::Opening);
-        Self { store, root, state }
+        Self {
+            store,
+            root,
+            state: watch::Sender::new(State::Opening),
+            link: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn opens(&self, link: Link) {
+        self.link.get_or_init(|| link);
+        self.comes_to(State::Open);
     }
 
     pub(crate) fn comes_to(&self, state: State) {
@@ -94,6 +109,12 @@ impl View {
         told["queues"] = json!(waits.collect::<BTreeMap<_, _>>());
         told["depleted"] = (self.store.reserve() == ReserveState::Depleted).into();
         told
+    }
+
+    /// The link that the link service brought, which lets whoever has it reach
+    /// the home: it is told to who asks for it by name, and in nothing else.
+    fn link_text(&self) -> Value {
+        json!({ "link": self.link.get().and_then(Link::link) })
     }
 }
 
@@ -127,6 +148,7 @@ async fn tells(mut stream: UnixStream, view: &View) -> std::io::Result<()> {
     let told = match asked.trim_end() {
         ROSTER => view.roster(),
         DUMP => view.dump(),
+        LINK_TEXT => view.link_text(),
         // Whatever else is asked is not answered.
         _ => return Ok(()),
     };
@@ -147,9 +169,9 @@ pub(crate) fn admin(args: &[&str]) -> Result<(), Stop> {
     };
     let does: fn(&Description) -> Result<(), Stop> = match *what {
         "holders" => holders,
-        "roster" => roster,
-        "dump" => dump,
-        "link-text" => link_text,
+        ROSTER => roster,
+        DUMP => dump,
+        LINK_TEXT => link_text,
         "restore-declare" => restore_declare,
         "setup-link" => setup_link,
         "check" => check,
@@ -245,20 +267,49 @@ fn front(d: &Description) -> Option<String> {
     Some(format!("http://{}{port}", here.hosts.first()?))
 }
 
+/// A token that sets up the home `opening` has aside, and with it the one
+/// before is none any more.
+async fn setup_token(opening: Opening) -> Result<Secret<String>, Stop> {
+    let base = Foundation::new(opening.store, opening.cap);
+    let mints = async {
+        if let FileStanding::RestoreDeclared(_) = opening.standing {
+            let why = "a restore of this home is declared, and takes away what is made before the \
+                       home has opened once";
+            return Err(Stop::Refused(why.to_owned()));
+        }
+        let unmade = |why| Stop::Faulted(format!("no setup link can be made: {why}"));
+        if base.is_set_up().await.map_err(unmade)? {
+            return Err(Stop::Refused("this home is set up already".to_owned()));
+        }
+        base.mint_setup_token().await.map_err(unmade)
+    };
+    let token = mints.await;
+    // Let go of whatever came of it, so that the home may be opened at once.
+    let _ = opening.lease.release().await;
+    token
+}
+
 fn setup_link(d: &Description) -> Result<(), Stop> {
     serve::unbarred()?;
     let front = front(d).ok_or_else(|| Stop::Refused("no browser finds this home".to_owned()))?;
-    Err(Stop::Refused(format!(
-        "this release makes no setup link for {front}. {USAGE}"
-    )))
+    let own = Builder::new_current_thread().enable_all().build();
+    let own = own.map_err(|why| Stop::Faulted(format!("no runtime: {why}")))?;
+    let token = own.block_on(async {
+        setup_token(Store::open_aside(&d.folder, d.home_id, DOMAINS).await?).await
+    })?;
+    says(&format!("{front}/setup#{}", token.expose_secret()))
 }
 
+/// Nothing yet where the link service is let in and has not brought it: who
+/// waits for it asks again.
 fn link_text(d: &Description) -> Result<(), Stop> {
-    let why = match d.link_secret {
-        None => "the description: listeners.tunnel.secret is missing: no link service is let in",
-        Some(_) => "this release is told no link by its link service",
-    };
-    Err(Stop::Refused(format!("{why}. {USAGE}")))
+    if d.link_secret.is_none() {
+        let why = "the description: listeners.tunnel is missing: no link service is let in";
+        return Err(Stop::Refused(why.to_owned()));
+    }
+    let told = asks(d, LINK_TEXT)?;
+    let link = told["link"].as_str().unwrap_or_default();
+    says(&format!("CYFR_LINK_TEXT={link}"))
 }
 
 #[cfg(test)]

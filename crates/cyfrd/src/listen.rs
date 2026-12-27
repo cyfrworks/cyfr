@@ -24,7 +24,7 @@ use rustix::net::{SocketType, sockopt};
 use rustix::process::{PidfdFlags, PidfdGetfdFlags, geteuid, getpid, pidfd_getfd, pidfd_open};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, UnixListener};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::sleep;
 
 use crate::description::{At, Description, Limits, name_of};
@@ -37,39 +37,13 @@ pub(crate) const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
 /// The bytes of one connection, whichever kind of socket it is of.
 pub(crate) type Connection = Box<dyn AsyncConn>;
 
-/// How many connections are open, whoever has them by now: a WebSocket is one
-/// for as long as it is.
-#[derive(Clone, Default)]
-pub(crate) struct Open(Arc<watch::Sender<usize>>);
-
-/// One of them.
-pub(crate) struct IsOpen(Open);
-
-impl Open {
-    pub(crate) fn one(&self) -> IsOpen {
-        self.0.send_modify(|open| *open += 1);
-        IsOpen(self.clone())
-    }
-
-    /// How many there are, and each time that changes.
-    pub(crate) fn watch(&self) -> watch::Receiver<usize> {
-        self.0.subscribe()
-    }
-}
-
-impl Drop for IsOpen {
-    fn drop(&mut self) {
-        self.0.0.send_modify(|open| *open -= 1);
-    }
-}
-
 /// A connection that was let in, with its places. Whoever it is handed on to
 /// has them with it, and gives them back by closing it.
 struct Held {
     connection: Connection,
     /// Ready once whoever reads it is to take its other end for gone.
     leaves: Option<BoxFuture<'static, ()>>,
-    _places: (OwnedSemaphorePermit, OneOf, IsOpen),
+    _places: (OwnedSemaphorePermit, OneOf),
 }
 
 impl AsyncRead for Held {
@@ -327,14 +301,14 @@ impl Listeners {
 
     /// Lets people in, and the runners of the home's Locus: each listener is
     /// one task of `scope`, and each connection one of `connections`, that
-    /// `answers` answers and `open` counts. A runner is taken for gone once
+    /// `answers` answers. A runner is taken for gone once
     /// `leaves` is cancelled, which whoever answers it hears of in no other
     /// way.
     pub(crate) fn serve(
         self,
         (scope, connections): (&Scope, &Scope),
         answers: &Answers,
-        (open, leaves): (&Open, &Token),
+        leaves: &Token,
     ) {
         for door in self.doors {
             let name = door.way.name();
@@ -347,7 +321,6 @@ impl Listeners {
                 }),
                 connections: connections.clone(),
                 answers: answers.clone(),
-                open: open.clone(),
                 leaves: leaves.clone(),
             });
             let each = |accepts: Arc<Accepts>, token: Token| async move {
@@ -447,7 +420,6 @@ struct Accepts {
     peers: Arc<Peers>,
     connections: Scope,
     answers: Answers,
-    open: Open,
     leaves: Token,
 }
 
@@ -484,7 +456,7 @@ impl Accepts {
                     let leaves = self.leaves.clone();
                     Box::pin(async move { leaves.cancelled().await }) as BoxFuture<'static, ()>
                 }),
-                _places: (room, one, self.open.one()),
+                _places: (room, one),
             });
             let answered = (self.answers)(way.seals(peer, held));
             self.connections.effect(way.name(), answered);

@@ -17,6 +17,7 @@ use opus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusEnd
 use prima::digest::decode_hex;
 use prima::identity::grammar::{Address, Home};
 use prima::json::{self, Members, Value};
+use prima::link::LinkSecret;
 use prima::locus::envelope;
 use prima::locus::worker::Root;
 use prima::mac::Key;
@@ -123,9 +124,9 @@ pub(crate) struct Description {
     pub(crate) directory_roots: Vec<String>,
     /// One at least, and none twice.
     pub(crate) listeners: Vec<Listener>,
-    /// What the link service proves itself with where it opens the channel it
-    /// is told by. None for a home that has no tunnel, or says none.
-    pub(crate) link_secret: Option<Secret<String>>,
+    /// What the link service opens its channel with. None for a home that has
+    /// no tunnel.
+    pub(crate) link_secret: Option<LinkSecret>,
     /// Who the proxy's listener lets in. Empty for a home that has none.
     pub(crate) trusted_proxies: Vec<IpAddr>,
     /// None for the home's own folder.
@@ -564,7 +565,7 @@ impl Listener {
 }
 
 /// Every listener there is, one at least, and the tunnel's secret.
-fn listeners(value: Value) -> Result<(Vec<Listener>, Option<Secret<String>>), Stop> {
+fn listeners(value: Value) -> Result<(Vec<Listener>, Option<LinkSecret>), Stop> {
     let mut fields = Fields::of("listeners.", value)?;
     let mut all: Vec<Listener> = Vec::new();
     let mut link_secret = None;
@@ -592,14 +593,9 @@ fn listeners(value: Value) -> Result<(Vec<Listener>, Option<Secret<String>>), St
                 At::Address(bind)
             }
             Ingress::Tunnel => {
-                // As `cyfr` mints it, and the link service sends it.
-                let spelled = |value| {
-                    let said = Secret::new(text(value)?);
-                    decode_hex::<32>(said.expose_secret())?;
-                    Some(said)
-                };
+                let secret = |value| LinkSecret::parse(&text(value)?);
                 let why = "is not 64 lowercase hexadecimal digits";
-                link_secret = fields.may("secret", why, spelled)?;
+                link_secret = Some(fields.need("secret", why, secret)?);
                 At::Socket(fields.need("socket", SOCKET, socket_path)?)
             }
             Ingress::HomeSocket => {

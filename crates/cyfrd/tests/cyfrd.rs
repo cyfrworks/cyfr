@@ -259,6 +259,14 @@ impl Drop for Started {
     }
 }
 
+/// The secret a test's link service opens its channel with.
+const LINK_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// The tunnel's listener at `socket`, as a description has it.
+fn tunnelled(socket: &Path) -> Value {
+    json!({ "socket": socket, "hosts": ["home.link.example"], "secret": LINK_SECRET })
+}
+
 /// The status line of the answer to `GET <path>` for `host`.
 fn asks<S>(mut stream: S, host: &str, path: &str) -> String
 where

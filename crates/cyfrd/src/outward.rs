@@ -6,6 +6,7 @@
 //! takes one is asked by the teller. Nobody is followed to where they say.
 
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,9 +24,9 @@ use prima::{Class, Reason, Refusal};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use sanctum::{Attached, Items, Source};
-use tokio::net::{TcpStream, ToSocketAddrs};
-use tokio::time::{Instant, timeout_at};
+use sanctum::{Addresses, Attached, Items, Source};
+use tokio::net::{TcpStream, ToSocketAddrs, lookup_host};
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
 
 use crate::listen::Connection;
@@ -110,7 +111,7 @@ pub(crate) async fn dial(
             Some((tls, name)) => Box::new(tls.connect(name, stream).await?),
         })
     };
-    let dialed = tokio::time::timeout(CONNECTED_WITHIN, dials).await;
+    let dialed = timeout(CONNECTED_WITHIN, dials).await;
     let dialed = dialed.map_err(|_| Unanswered::Unsent)?;
     dialed.map_err(|_| Unanswered::Unsent)
 }
@@ -297,6 +298,19 @@ impl Outward {
                 until,
                 is_over: false,
             }),
+        })
+    }
+}
+
+/// By the machine's own lookup, and the home's one rule of where a request may
+/// go.
+impl Addresses for Outward {
+    fn pin<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        Box::pin(async move {
+            let found = timeout(CONNECTED_WITHIN, lookup_host((host, port))).await;
+            let found = found.map_err(|_| UNSENT)?.map_err(|_| UNSENT)?;
+            let address = self.egress.pick(host, found.map(|at| at.ip()));
+            Ok(SocketAddr::new(address.ok_or(ELSEWHERE)?, port))
         })
     }
 }

@@ -113,6 +113,27 @@ async fn read(answer: &mut Attached) -> Result<String, Refusal> {
     Ok(String::from_utf8(whole).unwrap())
 }
 
+/// Where an account's provider and a chat's platform are dialed.
+#[tokio::test]
+async fn a_name_is_dialed_where_a_request_may_go_and_nowhere_else() {
+    let by = outward(&["10.0.0.7", "10.9.0.7", "127.0.0.1"], &[]);
+    for (host, found) in [
+        ("93.184.215.14", Some("93.184.215.14:443")),
+        ("10.0.0.7", Some("10.0.0.7:443")),
+        // Not listed, one of the home's own services', and this machine.
+        ("10.0.0.8", None),
+        ("10.9.0.7", None),
+        ("127.0.0.1", None),
+        ("localhost", None),
+        ("169.254.169.254", None),
+    ] {
+        let pinned = by.pin(host, 443).await;
+        let expected = found.map(|at| at.parse().unwrap()).ok_or(ELSEWHERE);
+        assert_eq!(pinned, expected, "{host}");
+    }
+    assert_eq!(by.pin("nowhere.invalid", 443).await, Err(UNSENT));
+}
+
 #[tokio::test]
 async fn a_request_goes_out_whole_and_its_answer_comes_back_as_it_was() {
     let (at, mut asked) = server(WHOLE, false, None).await;

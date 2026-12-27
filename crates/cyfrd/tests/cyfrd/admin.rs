@@ -46,6 +46,14 @@ fn asks(what: &str, description: &Path) -> Came {
     came(asks.args(["admin", what, "--description"]).arg(description))
 }
 
+/// The link the home that is open here tells, or nothing.
+pub(super) fn link_text(description: &Path) -> String {
+    let told = asks("link-text", description);
+    assert_eq!((told.code, &*told.said), (0, ""));
+    assert_eq!(told.out.lines().count(), 1);
+    marked(&told.out, "CYFR_LINK_TEXT=")
+}
+
 /// The rest of the one line of `out` that begins with `marker`, as `cyfr`
 /// reads it (apps/codex/cmd/update.go, markedLine).
 fn marked(out: &str, marker: &str) -> String {
@@ -364,29 +372,72 @@ fn a_hosting_daemon_is_answered_of_a_home_it_describes_by_a_pipe() {
     let (ended, out, said) = asks("restore-declare");
     assert_eq!((ended, &*said), (Some(0), ""));
     assert_eq!(declared(&out).unwrap()[0].0, HOME);
-    // It is told apart from one that could be: by its code, and what it says.
+    // The restore would take away the token that is made before it.
     let (ended, out, said) = asks("setup-link");
     assert_eq!((ended, &*out), (Some(78), ""));
-    assert!(said.contains("https://home-01.example"), "{said}");
+    assert!(
+        said.contains("a restore of this home is declared"),
+        "{said}"
+    );
+}
+
+/// The token of the link that `came` is all of the answer of, at `front`.
+fn setup_token(came: &Came, front: &str) -> String {
+    assert_eq!((came.code, &*came.said), (0, ""));
+    let link = came.out.strip_suffix('\n').unwrap();
+    let token = link.strip_prefix(front).unwrap_or_else(|| panic!("{link}"));
+    let token = token.strip_prefix("/setup#").unwrap();
+    let is_digit = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    assert!(token.len() == 64 && token.bytes().all(is_digit), "{token}");
+    token.to_owned()
+}
+
+#[test]
+fn a_home_that_nobody_serves_is_asked_for_the_link_that_sets_it_up() {
+    let place = Place::new();
+    let _teller = teller(&place.at("run/teller.sock"));
+    let at = port();
+    let mut told = json!({ "status_fd": 5 });
+    let description = place.describes(at, &told);
+    // Before it was ever opened, and anew each time.
+    let first = setup_token(&asks("setup-link", &description), "https://home.example");
+    let other = setup_token(&asks("setup-link", &description), "https://home.example");
+    assert_ne!(first, other);
+    let started = Started::open(&place, &description);
+    let held = asks("setup-link", &description);
+    assert_eq!((held.code, &*held.out), (75, ""));
+    assert!(held.said.contains("another process holds this home"));
+    started.tells(Signal::TERM);
+    // Closed, it has one again at once, and nobody else was let in.
+    let exit = json!({ "t": "exit", "generation": 2 });
+    assert_eq!(started.line(), Some(exit));
+    assert_eq!(started.ended(), (code("drained"), String::new()));
+    setup_token(&asks("setup-link", &description), "https://home.example");
+
+    // On a machine of its own, with nobody before it.
+    let (local, tunnel) = (port(), place.at("run/cyfrd.sock"));
+    let listens = |at| json!({ "bind": format!("127.0.0.1:{at}"), "hosts": ["localhost"] });
+    told["listeners"] = json!({ "loopback": listens(local) });
+    let front = format!("http://localhost:{local}");
+    setup_token(&asks("setup-link", &place.describes(local, &told)), &front);
+    // Whoever comes by the link has the home's private address already.
+    told["listeners"] = json!({ "tunnel": tunnelled(&tunnel) });
+    let none = asks("setup-link", &place.describes(port(), &told));
+    assert_eq!((none.code, &*none.out), (78, ""));
+    assert!(none.said.contains("no browser finds this home"));
 }
 
 #[test]
 fn a_link_is_asked_for_of_a_home_that_lets_a_link_service_in() {
     let place = Place::new();
-    let tunnel = |more: Value| {
-        let mut tunnel = json!({
-            "socket": place.at("run/cyfrd.sock"), "hosts": ["h-a.localhost"],
-        });
-        if let Some(secret) = more.as_str() {
-            tunnel["secret"] = secret.into();
-        }
-        place.describes(port(), &json!({ "listeners": { "tunnel": tunnel } }))
-    };
-    let without = asks("link-text", &tunnel(Value::Null));
-    assert_eq!((without.code, &*without.out), (78, ""));
-    assert!(without.said.contains("listeners.tunnel.secret is missing"));
-    let secret = "0a".repeat(32);
-    let with = asks("link-text", &tunnel(json!(secret)));
-    assert_eq!((with.code, &*with.out), (78, ""));
-    assert!(!with.said.contains("missing") && !with.said.contains(&secret));
+    let without = place.describes(port(), &json!({}));
+    let none = asks("link-text", &without);
+    assert_eq!((none.code, &*none.out), (78, ""));
+    assert!(none.said.contains("listeners.tunnel is missing"));
+    let tunnel = tunnelled(&place.at("run/cyfrd.sock"));
+    let with = place.describes(port(), &json!({ "listeners": { "tunnel": tunnel } }));
+    // Nobody serves it: whoever waits for the link asks again.
+    let closed = asks("link-text", &with);
+    assert_eq!((closed.code, &*closed.out), (75, ""));
+    assert!(!closed.said.contains(LINK_SECRET));
 }

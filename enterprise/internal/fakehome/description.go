@@ -311,7 +311,7 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	each("loopback", func(m members) { bound(m, netip.Addr.IsLoopback) })
 	proxied := each("proxy", func(m members) { bound(m, internal) })
 	each("tunnel", func(m members) {
-		may(m, "secret", secret)
+		need(m, "secret", secret)
 		places = append(places, place{m.of + "socket", need(m, "socket", socket)})
 	})
 	each("home", func(m members) {
