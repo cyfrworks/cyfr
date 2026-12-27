@@ -766,7 +766,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"scripts/v2/release/release_test.py", ~w(versions)},
       {"tests/ci-release-graph.py", ~w(valid valid_prerelease refused versions signature)},
       {"tests/install-verify-test.sh", ~w(selection)},
-      {"tests/release-boot-test.sh", ~w(versions)}
+      {"tests/release-boot-test.sh", ~w(versions)},
+      {"web/prism/kernel/test/shell.test.ts", ~w(versions)}
     ],
     "restore_barrier.json" => [
       {"apps/codex/cmd/restore_test.go",
