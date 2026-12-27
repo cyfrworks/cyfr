@@ -15,8 +15,8 @@
 #     edge-socket volume so Caddy still forwards over /run/cyfr-edge/http.sock);
 #   - the Tailscale stand-in image on proof-tailnet;
 #   - an idle helper in place of Locus and its guard carrying GNU tar/sync/stat
-#     for non-runtime cases (replaced by the real Locus image with all shipped
-#     confinement in the runtime case).
+#     for non-runtime, non-update cases (replaced by the real Locus image with
+#     all shipped confinement and healthchecks in runtime and update cases).
 services:
   cyfrd:
     image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}

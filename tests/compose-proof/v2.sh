@@ -858,16 +858,45 @@ update_overlay() {
   python3 -I - "$WORK/docker-compose.override.yml" <<'PY'
 import sys
 path = sys.argv[1]
-lines = open(path).read().splitlines(keepends=True)
+text = open(path).read()
+start = text.index("  locus-guard:\n")
+end = text.index("\nnetworks:\n", start) + 1
+replacement = (
+    "  locus-guard:\n"
+    "    pull_policy: never\n"
+    "  locus:\n"
+    "    pull_policy: never\n"
+)
+text = text[:start] + replacement + text[end:]
+lines = text.splitlines(keepends=True)
 out = []
 cur = ""
 for line in lines:
     if line.startswith("  ") and not line.startswith("    ") and line.rstrip().endswith(":"):
         cur = line.strip()[:-1]
-    if cur in ("cyfrd", "teller", "locus", "locus-guard") and line.lstrip().startswith("image:"):
+    if cur in ("cyfrd", "teller") and line.lstrip().startswith("image:"):
         continue
     out.append(line)
 open(path, "w").write("".join(out))
+PY
+}
+
+scaffold_on_net() {
+  [ "$2" != "172.16.241" ] || return 0
+  python3 -I - "$1" "172.16.241" "$2" <<'PY' || fail "could not move scaffold $1 onto subnet $2"
+import io, sys, tarfile
+path, shipped, net = sys.argv[1:]
+with tarfile.open(path) as packed:
+    held = [(it, packed.extractfile(it).read() if it.isfile() else None) for it in packed]
+moved = 0
+with tarfile.open(path, "w:gz") as packed:
+    for it, data in held:
+        if it.name == "docker-compose.yml":
+            moved = data.count(shipped.encode())
+            data = data.replace(shipped.encode(), net.encode())
+            it.size = len(data)
+        packed.addfile(it, None if data is None else io.BytesIO(data))
+assert moved == 10, f"expected 10 occurrences of {shipped} in docker-compose.yml, found {moved}"
 PY
 }
 
@@ -905,6 +934,8 @@ DOCKERFILE
     fail "old V2 scaffold did not build: $(tail -n 20 "$WORK/scaffold.log")"
   "$ROOT/scripts/v2/release/scaffold.sh" "$RELEASES/$NEW_VERSION/cyfr-scaffold.tar.gz" "$NEW_VERSION" "$NEW_DIGEST" "$LOCUS_DIGEST" >"$WORK/scaffold.log" 2>&1 ||
     fail "new V2 scaffold did not build: $(tail -n 20 "$WORK/scaffold.log")"
+  scaffold_on_net "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" "$PROOF_NET"
+  scaffold_on_net "$RELEASES/$NEW_VERSION/cyfr-scaffold.tar.gz" "$PROOF_NET"
 
   schema="$(release_schema "ghcr.io/cyfrworks/cyfr:$NEW_VERSION")" || exit 1
   if [ "$CASE" = update-refused ]; then
@@ -954,22 +985,9 @@ project_new() {
   ok "directory stand-in listening on 0.0.0.0:$DIR_PORT (http://dir.test:$DIR_PORT)"
 
   if update_case; then
-    PROOF_NET="172.16.241"
-    python3 -I - "$PROOF_NET" <<'PY' || fail "update cases require free subnet ${PROOF_NET}.0/24 (pinned by scripts/v2/release/scaffold.sh)"
-import subprocess, sys
-prefix = sys.argv[1] + "."
-ids = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).split()
-for net_id in ids:
-    info = subprocess.check_output(
-        ["docker", "network", "inspect", net_id, "--format", "{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}"],
-        text=True, stderr=subprocess.DEVNULL,
-    ).strip()
-    if prefix in info:
-        sys.stderr.write(f"subnet {prefix}0/24 is already held by Docker network: {info}\n")
-        sys.exit(1)
-PY
+    PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for V2 compose proof"
     update_releases
-    step "extracting old V2 release scaffold and writing .env"
+    step "extracting old V2 release scaffold and writing .env (net ${PROOF_NET}.0/24)"
     tar -xzf "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" -C "$WORK" || fail "old V2 scaffold did not extract"
     mv "$WORK/docker-compose.yml" "$WORK/docker-compose.yml.held"
   else
