@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What an erased athanor had here goes so many rows at a time, all of it and
-//! nobody else's.
+//! nobody else's, and so do the decisions that were kept long enough.
 
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -50,7 +50,10 @@ fn count(folder: &Path, of: &str) -> u64 {
 
 /// Sanctum over the home in `folder`, and what keeps that open.
 fn sanctum(folder: &Path) -> (Sanctum, arca::LeaseKeeper) {
-    let parts = Parts::default();
+    sanctum_of(folder, Parts::default())
+}
+
+fn sanctum_of(folder: &Path, parts: Parts) -> (Sanctum, arca::LeaseKeeper) {
     let opening = opening_in(folder, None, &parts.domains(), &parts.clock);
     let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
     let base = Foundation::new(opening.store, opening.cap);
@@ -287,6 +290,91 @@ async fn a_card_that_is_raised_while_an_athanor_is_erased_has_a_place_of_its_own
         });
         assert_eq!(raised.await, Ok(704), "after {commits} commits");
     }
+}
+
+/// `many` decisions, from the number `from` on, each of the time `at`.
+fn decides(folder: &Path, from: u64, many: usize, at: u64) {
+    let last = from + many as u64 - 1;
+    by_hand(
+        folder,
+        &format!(
+            "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes,
+                 keyed, admitted, at, answer_bytes)
+             WITH RECURSIVE n (i) AS (SELECT {from} UNION ALL SELECT i + 1 FROM n WHERE i < {last})
+             SELECT i, '', '', 0, '', 0, 0, 1, {at}, 0 FROM n;
+             UPDATE sanctum_decision_places SET last = {last};"
+        ),
+    );
+}
+
+/// The old decisions go so many in one commit, from behind however many are
+/// still being answered, and those and the young ones stay.
+#[tokio::test]
+async fn the_decisions_that_were_kept_long_enough_go_so_many_at_a_time() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    let parts = Parts::default();
+    let clock = parts.clock.clone();
+    let (sanctum, _lease) = sanctum_of(folder, parts);
+    let (core, batch) = (sanctum.core.clone(), BATCH as usize);
+    let made = clock.now().0;
+    decides(folder, 1, 3 * batch, made);
+    decides(folder, 3 * batch as u64 + 1, 7, made + 1);
+    let at_work = 1..=BATCH + 1;
+    let working: Vec<_> = at_work
+        .clone()
+        .map(|id| core.at_work.begin(RecordId(id)))
+        .collect();
+    clock.advance_ms(IDEMPOTENCY_RETENTION_MS);
+
+    let held = core.clone();
+    let first = core.store.write(Lane::Control, move |tx| {
+        let over = over(&held, &held.rows_mut(tx), tx.now().0)?;
+        Ok::<_, Refusal>(over)
+    });
+    let expected: Vec<_> = (BATCH + 2..=2 * BATCH + 1).collect();
+    assert_eq!(first.await.unwrap(), expected);
+    // A home that is closing begins none of it.
+    let (closes, token) = Token::new();
+    closes.cancel();
+    assert_eq!(forget(&core, &token).await, Ok(0));
+    assert_eq!(testing::forget(&sanctum).await, 2 * batch - 1);
+    let left = asked(folder, "SELECT decision_id FROM sanctum_decisions");
+    let stay = at_work.chain(3 * BATCH + 1..=3 * BATCH + 7);
+    assert_eq!(left, stay.map(|id| id.to_string()).collect::<Vec<_>>());
+
+    // They were interrupted: nobody is answering them any more.
+    drop(working);
+    assert_eq!(testing::forget(&sanctum).await, batch + 1);
+    assert_eq!(count(folder, "sanctum_decisions"), 7);
+}
+
+/// A home that had decisions before their numbers were counted goes on after
+/// the last of them.
+#[tokio::test]
+async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    let parts = Parts::default();
+    let tables = crate::DOMAIN.tables.iter().copied();
+    let tables = tables.filter(|table| table.name != "sanctum_decision_places");
+    let before = arca::DomainSpec {
+        tables: Vec::leak(tables.collect()),
+        statements: &[],
+        migrations: &crate::DOMAIN.migrations[..2],
+        ..crate::DOMAIN
+    };
+    let opening = opening_in(folder, None, &[before], &parts.clock).unwrap();
+    opening.lease.release().await.unwrap();
+    drop(opening.store);
+    by_hand(
+        folder,
+        "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes,
+             keyed, admitted, at, answer_bytes)
+         VALUES (3, '', '', 0, '', 0, 0, 1, 0, 0), (41, '', '', 0, '', 0, 0, 1, 0, 0)",
+    );
+    let (sanctum, _lease) = sanctum_of(folder, parts);
+    assert_eq!(testing::last_decision(&sanctum).await, 41);
 }
 
 /// However much the home has of others, a batch looks at the rows it deletes

@@ -591,6 +591,10 @@ impl AtWork {
         self.held().contains(&record)
     }
 
+    pub(crate) fn count(&self) -> u64 {
+        self.held().len() as u64
+    }
+
     fn held(&self) -> std::sync::MutexGuard<'_, BTreeSet<RecordId>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

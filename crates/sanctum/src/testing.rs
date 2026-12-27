@@ -1022,7 +1022,7 @@ impl LiveGate {
     }
 }
 
-/// Every decision `sanctum` has written, in order.
+/// Every decision `sanctum` keeps, in order.
 pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
     let core = sanctum.core.clone();
     let read = sanctum.core.store.read(move |tx| {
@@ -1227,6 +1227,13 @@ pub async fn follow_all(sanctum: &Sanctum) {
 pub async fn sweep(sanctum: &Sanctum) -> usize {
     let swept = crate::purge::sweep(&sanctum.core).await;
     swept.expect("the threads are looked for")
+}
+
+/// Looks once for the decisions that were kept long enough, and says how many
+/// it dropped.
+pub async fn forget(sanctum: &Sanctum) -> usize {
+    let dropped = crate::purge::forget(&sanctum.core, &Token::default()).await;
+    dropped.expect("the decisions are looked for")
 }
 
 /// What a test's Sanctum is given. Each part does nothing until the test

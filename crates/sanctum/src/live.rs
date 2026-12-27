@@ -426,10 +426,10 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
 }
 
 /// The call that holds `person`'s key `idem` at `now`, if one does. One that
-/// was admitted `IDEMPOTENCY_RETENTION_MS` ago holds it no more: that is
-/// written here, in the write that decides the next call under it, and what
-/// was decided of it stays written. While it is still being answered it holds
-/// its key however long that takes.
+/// was admitted `IDEMPOTENCY_RETENTION_MS` ago holds it no more, and its
+/// decision goes here, in the write that decides the next call under the key,
+/// if it is not gone yet (`purge::forget`). While it is still being answered
+/// it holds its key however long that takes.
 fn holder(
     core: &Core,
     rows: &RowsMut<'_, '_>,
@@ -437,15 +437,14 @@ fn holder(
     idem: &str,
     now: u64,
 ) -> Result<Option<DecisionRow>, Refusal> {
-    let Some(mut earlier) = rows.decision_of(person, idem)? else {
+    let Some(earlier) = rows.decision_of(person, idem)? else {
         return Ok(None);
     };
     let is_over = now.saturating_sub(earlier.at) >= IDEMPOTENCY_RETENTION_MS;
     if !is_over || core.at_work.has(RecordId(earlier.id)) {
         return Ok(Some(earlier));
     }
-    earlier.keyed = false;
-    rows.set_decision(&earlier)?;
+    rows.drop_decision(earlier.id)?;
     Ok(None)
 }
 
@@ -465,7 +464,6 @@ fn record(
     (once, recorded): (bool, bool),
 ) -> Result<Result<Recorded, Refusal>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
-    row.id = rows.last_decision()? + 1;
     row.at = now;
     let counted = match tried.filter(|_| is_counted(refused.as_ref())) {
         Some(tried) => Live.counts(&rows, &tried, tx.now()),
@@ -492,7 +490,7 @@ fn record(
             row.idem = None;
             row.refusal = written(&why);
             row.ended_at = Some(now);
-            rows.add_decision(&row)?;
+            rows.add_decision(&mut row)?;
             Ok(Err(why))
         }
         Ok(()) if !recorded => Ok(Ok(Recorded::First(None))),
@@ -500,13 +498,13 @@ fn record(
         Ok(()) if row.stream => {
             row.admitted = true;
             row.ended_at = Some(now);
-            rows.add_decision(&row)?;
+            rows.add_decision(&mut row)?;
             Ok(Ok(Recorded::First(None)))
         }
         Ok(()) => {
             row.admitted = true;
             row.keyed = once;
-            rows.add_decision(&row)?;
+            rows.add_decision(&mut row)?;
             // At work before anyone else can read the row.
             let working = core.at_work.begin(RecordId(row.id));
             Ok(Ok(Recorded::First(Some(working))))

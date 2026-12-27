@@ -3,11 +3,16 @@
 
 //! How long a call is answered again under its key: the Gate's record of it
 //! and what its owner kept go at the same age, and whichever goes first, it
-//! is not done twice and is not taken for another.
+//! is not done twice and is not taken for another. The record goes whole, with
+//! the key and with what the answer was read from, and its number goes to no
+//! other.
 
+use arca::testkit::read_by_hand;
 use sanctum::IDEMPOTENCY_RETENTION_MS;
+use tokio::sync::oneshot;
 
 use super::places::Draw;
+use super::restore::closed;
 use super::*;
 
 const DAY_MS: u64 = 86_400_000;
@@ -50,6 +55,25 @@ impl Home {
     async fn today(&self) -> Caller {
         self.signs_in(&alice()).await.unwrap().0
     }
+
+    /// How many decisions the home drops now.
+    async fn drops(&self) -> usize {
+        testing::forget(&self.sanctum).await
+    }
+
+    /// The number of the last decision.
+    async fn last(&self) -> u64 {
+        testing::last_decision(&self.sanctum).await
+    }
+}
+
+/// What the closed home in `folder` keeps of its decisions, in order: the
+/// number, the key and the scopes of each.
+fn left(folder: &Folder) -> Vec<[String; 3]> {
+    let sql = "SELECT decision_id, idem, read_scopes FROM sanctum_decisions ORDER BY decision_id";
+    let rows = read_by_hand(&folder.0, sql).into_iter();
+    rows.map(|row| [0, 1, 2].map(|at| row[at].1.clone()))
+        .collect()
 }
 
 fn args(thread: u8) -> Value {
@@ -69,7 +93,6 @@ async fn a_call_is_answered_again_for_thirty_days_and_is_another_after() {
     assert_eq!(IDEMPOTENCY_RETENTION_MS, 30 * DAY_MS);
     let (home, owner) = (home(), Owner::default());
     let me = home.alice().await;
-    let since = testing::decided(&home.sanctum).await.len();
     assert_eq!(said(home.asks_of(&owner, &me, call(1), "one").await), "one");
 
     // To the last moment of it, and for no other call.
@@ -91,13 +114,129 @@ async fn a_call_is_answered_again_for_thirty_days_and_is_another_after() {
     let taken = why(home.asks_of(&owner, &me, call(1), "three").await);
     assert_eq!(taken.1, "idempotency_key_reused");
 
-    // Each that was let through is written down still, under the word it came
-    // with: the first, the second, and two repeats that hold no key.
-    let written = testing::decided(&home.sanctum).await.split_off(since);
-    let done = written
-        .iter()
-        .filter(|it| it.idem.as_deref() == Some("k1") && it.ended == Some(Ok(())));
-    assert_eq!(done.count(), 2);
+    // The first is written down no more. The second is, under its word, and
+    // those that were refused are under none.
+    let written = testing::decided(&home.sanctum).await;
+    let under = written.iter().filter(|it| it.idem.as_deref() == Some("k1"));
+    let ended: Vec<_> = under.map(|it| &it.ended).collect();
+    assert_eq!(ended, [&Some(Ok(()))]);
+}
+
+/// A decision goes at its age whether or not its key is used again, and
+/// nothing of it is left in the file: neither the word its caller chose nor
+/// what its answer was read from. The younger ones stay as they were.
+#[tokio::test]
+async fn a_decision_goes_at_its_age_with_its_key_and_its_scopes() {
+    let (home, owner) = (home_in_a_file(), Owner::default());
+    let me = home.alice().await;
+    let chosen = |key: &str| keyed(key, args(1));
+    let first = home.asks_of(&owner, &me, chosen("words-of-my-own"), "one");
+    assert_eq!(said(first.await), "one");
+    // One that was let in, was never answered, and is at work no more.
+    drop(
+        home.sanctum
+            .gate()
+            .admit::<Draw>(&me, chosen("cut-short"))
+            .await,
+    );
+    let old = home.last().await;
+    home.clock.advance_ms(DAY_MS);
+    let me = home.today().await;
+    let later = home.asks_of(&owner, &me, chosen("a-day-after"), "two");
+    assert_eq!(said(later.await), "two");
+    let last = home.last().await;
+
+    home.clock.advance_ms(IDEMPOTENCY_RETENTION_MS - DAY_MS - 1);
+    assert_eq!(home.drops().await, 0);
+    home.clock.advance_ms(1);
+    assert_eq!(home.drops().await as u64, old);
+    assert_eq!(home.drops().await, 0);
+    let me = home.today().await;
+    let again = home.asks_of(&owner, &me, chosen("a-day-after"), "three");
+    assert_eq!(said(again.await), "two");
+
+    let folder = closed(home).await;
+    let left = left(&folder);
+    let numbers = left.iter().map(|[number, ..]| number.parse().unwrap());
+    let numbers: Vec<u64> = numbers.filter(|number| *number <= last).collect();
+    assert_eq!(numbers, (old + 1..=last).collect::<Vec<_>>());
+    let keyed: Vec<_> = left.iter().filter(|[_, key, _]| key != "NULL").collect();
+    assert_eq!(keyed.len(), 1, "{keyed:?}");
+    assert!(keyed[0][1].contains("a-day-after") && keyed[0][2] != "NULL");
+    let bytes = std::fs::read(folder.0.join("home.db")).unwrap();
+    let says = |text: &str| bytes.windows(text.len()).any(|at| at == text.as_bytes());
+    assert!(says("a-day-after"));
+    assert!(!says("words-of-my-own") && !says("cut-short"));
+}
+
+/// The number of a decision that is gone goes to no other, also when every
+/// one is gone and the home was closed since: what an owner keeps of an old
+/// call is met by no new one under the same word.
+#[tokio::test]
+async fn the_number_of_a_decision_that_is_gone_goes_to_no_other() {
+    let (home, owner) = (home_in_a_file(), Owner::default());
+    let me = home.alice().await;
+    assert_eq!(said(home.asks_of(&owner, &me, call(1), "one").await), "one");
+    let last = home.last().await;
+    home.clock.advance_ms(IDEMPOTENCY_RETENTION_MS);
+    assert_eq!(home.drops().await as u64, last);
+    let folder = closed(home).await;
+    assert_eq!(left(&folder), Vec::<[String; 3]>::new());
+
+    let home = home_of(Some(folder));
+    home.clock.advance_ms(IDEMPOTENCY_RETENTION_MS);
+    assert_eq!(home.last().await, last);
+    let me = home.today().await;
+    // The owner would say so if it met what it kept of the first.
+    assert_eq!(said(home.asks_of(&owner, &me, call(1), "two").await), "two");
+    assert_eq!(said(home.asks_of(&owner, &me, call(1), "six").await), "two");
+    assert_eq!(owner.kept(), 2);
+    let folder = closed(home).await;
+    let numbers = left(&folder).into_iter();
+    let numbers: Vec<u64> = numbers.map(|[it, ..]| it.parse().unwrap()).collect();
+    let next = last + 1..=last + numbers.len() as u64;
+    assert_eq!(numbers, next.collect::<Vec<_>>());
+}
+
+/// A call that takes longer than any key is held is not forgotten while it is
+/// being answered: its ending is written, and its decision goes after.
+#[tokio::test]
+async fn the_decision_of_a_call_that_is_being_answered_stays_until_it_is_over() {
+    let home = home();
+    let me = home.alice().await;
+    let (tell, told) = oneshot::channel::<()>();
+    let first = move |_: Admitted<Draw>| -> BoxFuture<'static, Result<String, Refusal>> {
+        Box::pin(async move {
+            told.await.unwrap();
+            Ok("one".to_owned())
+        })
+    };
+    let repeat = |_: Repeat<Draw>| -> BoxFuture<'static, Result<String, Refusal>> {
+        Box::pin(async { Err(Repeat::<Draw>::unanswerable()) })
+    };
+    let gate = home.sanctum.gate();
+    let long = gate.answer::<Draw>(&me, call(1), first, repeat);
+    let meanwhile = async {
+        let number = home.last().await;
+        let kept = async || testing::decisions(&home.sanctum, number - 1).await;
+        assert!(!kept().await[0].ended);
+        home.clock.advance_ms(2 * IDEMPOTENCY_RETENTION_MS);
+        // Every other of its age goes.
+        assert_eq!(home.drops().await as u64, number - 1);
+        let still = kept().await;
+        assert_eq!((still.len(), still[0].idem.as_deref()), (1, Some("k1")));
+        let me = home.today().await;
+        let waits = why(home.asks_of(&Owner::default(), &me, call(1), "two").await);
+        assert_eq!(waits.1, "call_in_progress");
+        tell.send(()).unwrap();
+        number
+    };
+    let (answered, number) = tokio::join!(long, meanwhile);
+    assert_eq!(said(answered), "one");
+    assert!(testing::decisions(&home.sanctum, number - 1).await[0].ended);
+    assert_eq!(home.drops().await, 1);
+    let left = testing::decisions(&home.sanctum, 0).await;
+    assert!(left.iter().all(|it| it.idem.is_none()));
 }
 
 /// The owner's answer goes first: the call was done, and nobody can say what
