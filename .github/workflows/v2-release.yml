@@ -43,15 +43,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read the version the workspace has
-        id: version
-        run: |
-          set -euo pipefail
-          version=$(scripts/v2/release/version.sh)
-          echo "version=$version" >>"$GITHUB_OUTPUT"
-          mkdir "$RUNNER_TEMP/packed"
-          echo "PACKED=$RUNNER_TEMP/packed" >>"$GITHUB_ENV"
-
       - name: Set up the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
 
@@ -72,64 +63,17 @@ jobs:
           image: locus
           write: 'false'
 
-      # By Docker's own builder, which has the image it is made on.
-      - name: Compile the hosting machine's image
-        run: |
-          docker buildx build --builder default --load --tag cyfr-enterprise:ci --build-arg CYFR=cyfrd:ci \
-            --build-context hosting=enterprise --file scripts/v2/release/enterprise.Dockerfile .
-
-      - name: Test that both images are of this version and one schema
-        id: schema
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          schema=$(scripts/v2/release/schema.sh "$VERSION" cyfrd:ci cyfr-enterprise:ci)
-          echo "schema=$schema" >>"$GITHUB_OUTPUT"
-
-      - name: Pack what a release has
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          SCHEMA: ${{ steps.schema.outputs.schema }}
-        run: |
-          set -euo pipefail
-          digest() {
-            docker tag "$1" "ghcr.io/cyfrworks/$2:$VERSION"
-            docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "ghcr.io/cyfrworks/$2:$VERSION" | sed -n "s|^ghcr.io/cyfrworks/$2@||p"
-          }
-          cyfr=$(digest cyfrd:ci cyfr)
-          enterprise=$(digest cyfr-enterprise:ci cyfr-enterprise)
-          locus=$(digest cyfr-locus:ci cyfr-locus)
-          scripts/v2/release/scaffold.sh "$PACKED/cyfr-scaffold.tar.gz" "$VERSION" "$cyfr" "$locus"
-          scripts/v2/release/manifest.sh "$PACKED/cyfr-scaffold.tar.gz" "$VERSION" "$cyfr" "$enterprise" "$locus" "$SCHEMA" |
-            tee "$PACKED/release.json"
-
-      # The one check release.yml holds its own to.
-      - name: Test that its release.json is one that cyfr reads
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          python3 -I tests/ci-release-graph.py --manifest "$PACKED/release.json" --version "$VERSION" \
-            --scaffold "$PACKED/cyfr-scaffold.tar.gz"
-
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
 
-      - name: Compile cyfr for every system a release is for
-        working-directory: apps/codex
-        env:
-          CGO_ENABLED: 0
-          VERSION: ${{ steps.version.outputs.version }}
+      - name: Test that a release is made of them
         run: |
           set -euo pipefail
-          for system in linux/amd64 linux/arm64 darwin/arm64 windows/amd64 windows/arm64; do
-            GOOS=${system%/*} GOARCH=${system#*/} go build -trimpath -tags cyfr_v2 -o "$PACKED/${system/\//-}" \
-              -ldflags "-s -w -X github.com/cyfr/codex/internal/version.Version=$VERSION" .
-          done
-          [ "$("$PACKED/linux-amd64" --version)" = "cyfr version $VERSION" ]
+          scripts/v2/release/rehearse.sh --image cyfrd:ci --locus cyfr-locus:ci --output "$RUNNER_TEMP/release"
+          cat "$RUNNER_TEMP/release/release.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Test a CYFR that is set up from a release
         run: scripts/v2/release/smoke.sh --image cyfrd:ci --locus cyfr-locus:ci
