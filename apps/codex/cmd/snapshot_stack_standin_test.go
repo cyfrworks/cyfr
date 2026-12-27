@@ -61,7 +61,7 @@ func standInStackRead(ctx context.Context, c access.Call) (access.Result, error)
 	if stackWriteCall(c.Args) {
 		return standInStackWrite(ctx, c, containerView{binds: binds, readonly: readonly}, program, args)
 	}
-	storage := program == "tar" && slices.Contains(args, "-T")
+	storage := program == "tar" && storageRead(args)
 	if storage {
 		if raw, err := os.ReadFile(filepath.Join(d, "tar.exit")); err == nil {
 			var status int
@@ -490,10 +490,10 @@ func (v containerView) du(w io.Writer, args []string) error {
 // stream for the scenario: tar of every entry under data, as its container
 // sees it through the scenario's one bind.
 func standInArchive(t interface{ Fatal(...any) }, project string, names ...string) string {
-	v := containerView{binds: []composeMount{{Type: "bind", Source: filepath.Join(project, "data"), Target: "/app/data"}}}
+	v := containerView{binds: []composeMount{{Type: "bind", Source: filepath.Join(project, dataFolder), Target: "/" + storageAt}}}
 	var list bytes.Buffer
 	var b bytes.Buffer
-	if err := v.find(&list, []string{"/app/data"}); err != nil {
+	if err := v.find(&list, []string{"/" + storageAt}); err != nil {
 		t.Fatal(err)
 	}
 	var stdin []byte

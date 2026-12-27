@@ -6,9 +6,12 @@
 package cmd
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -139,4 +142,125 @@ func setupTokenOf(t *testing.T) string {
 		t.Errorf(".env holds the setup token (error %v)", err)
 	}
 	return setupMinted
+}
+
+// Where the scenarios' storage lies: its folder in the project, its place in
+// a container with the way out of it, its part of a snapshot, and one file of
+// its own that is no database.
+const (
+	dataFolder  = "data/home"
+	storageAt   = "srv/cyfr/home"
+	storageOut  = "/../../.."
+	storagePart = "home"
+	aBlob       = "data/home/blobs/ab/x"
+)
+
+// readerImage is the image through which a snapshot of a stack that runs
+// the tests' own Locus reads its home, and snapshotImage of the scenarios'
+// own.
+const (
+	readerImage   = "cyfr-locus:built-from-the-tree"
+	snapshotImage = locusImage
+)
+
+// placingReads is how many reads through the stack place the database and the
+// keyring before the stop.
+const placingReads = 4
+
+// storageRead reports whether args are tar's of the home's archive.
+func storageRead(args []string) bool { return args[len(args)-1] == storageAt }
+
+// bootRead is the docker calls by which cyfr reads whether anyone is set up on
+// the CYFR it started: none, since it knows of a first start alone.
+func bootRead(string) []string { return nil }
+
+// bootLogRead is bootRead where compose answers its container.
+func bootLogRead(string, string) []string { return nil }
+
+// writesRegion reports whether line is the restore's write of the link's
+// relay region, through the stack.
+func writesRegion(line string) bool {
+	return strings.Contains(line, "cyfr-restore-write-") && strings.Contains(line, " --entrypoint sh ")
+}
+
+// regionUnwritten is how the refusal of a region that could not be written
+// goes on.
+const regionUnwritten = " ("
+
+// readShippedTemplate is the .env.example a release's scaffold has.
+func readShippedTemplate(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "..", "deploy", "v2", ".env.example"))
+	if err != nil {
+		t.Fatalf("read shipped .env.example: %v", err)
+	}
+	return string(raw)
+}
+
+// homeAddress is the address on this computer of a CYFR on port, whatever its
+// tunnel key.
+func homeAddress(_ string, port int) (string, error) {
+	if port == 80 {
+		return strings.TrimSuffix(testPrivateAt, ":"), nil
+	}
+	return testPrivateAt + strconv.Itoa(port), nil
+}
+
+// localContextIs fails where cyfr wrote a file of the person's own: it keeps
+// no context.
+func localContextIs(t *testing.T, _ string) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(home, ".cyfr")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("cyfr wrote %v in the person's own .cyfr (%v)", entries, err)
+	}
+}
+
+// neverStarted is how a change of how a CYFR that never started is reached
+// ends.
+func neverStarted(*testing.T, string) string {
+	return "Next: cyfr up, which prints the link that sets up its first person.\n"
+}
+
+// anotherCYFRs are the fixed networks of a CYFR, by their names.
+var anotherCYFRs = [][2]string{{"default", "172.16.241.128/25"}, {"locus", "172.16.241.0/25"}}
+
+// misfit gives the scenario's configuration something no snapshot is put back
+// into, and answers what the refusal names.
+func (r *restoreScenario) misfit() string {
+	r.setService("volumes", []map[string]any{{"type": "bind", "source": filepath.Join(r.project, "elsewhere"), "target": access.HomeFolder}})
+	return "another folder at " + access.HomeFolder
+}
+
+// afterRestore is what a restore ends on.
+const afterRestore = "Once CYFR runs, everyone signs in again. Their pages say what there is to set up anew, and an administrator's lists who is admitted: someone removed since the snapshot is admitted again until removed anew.\n"
+
+// proxyLimit is what cyfr says of a proxy on this machine at 127.0.0.1:4001.
+const proxyLimit = "A stated limit: every program on this machine that can connect to 127.0.0.1:4001 counts as your proxy, and CYFR believes it about who is calling, which it counts tries by. Everyone still has to sign in.\n"
+
+// dockerless are commands that ask nothing of Docker.
+var dockerless = [][]string{{"apparmor-profile"}, {"internal", "docker-run"}}
+
+// refusedLines are command lines of this cyfr's alone that are refused before
+// CYFR's folder is looked for.
+var refusedLines = []refusedLine{
+	{[]string{"setup-link", "now"}, `unknown command "now" for "cyfr setup-link"`},
+}
+
+// shellLines are command lines of this cyfr's alone that a second run takes as
+// the first had them.
+var shellLines = [][]string{{"setup-link", "--yes"}}
+
+// settingsWritten fails unless env is the .env a first run wrote.
+func settingsWritten(t *testing.T, env string) {
+	t.Helper()
+	if id, _ := parseEnvFile(env).value(instanceIDVar); len(id) != 16 {
+		t.Fatal("the folder entered has no CYFR's id")
+	}
+	if token, ok := parseEnvFile(env).value(setupTokenVar); ok {
+		t.Fatalf(".env holds a setup token, %q", token)
+	}
 }

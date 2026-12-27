@@ -323,7 +323,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 
 	config, _ := json.Marshal(scenarioConfig(s, env))
 	s.answer("config.out", string(config))
-	s.answer("ps.out", "locus-guard\ncyfr\ncaddy\ntailscale\nlocus\nsidecar\n")
+	s.answer("ps.out", "locus-guard\n"+access.CyfrService+"\ncaddy\ntailscale\nlocus\nsidecar\n")
 	s.answer("rpc.out", "warming up\nCYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	s.answer("eval.out", "booting\nCYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[]}`+"\n")
 	s.answer("eval-live.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
@@ -688,6 +688,7 @@ func newRestoreScenario(t *testing.T, compose []byte, env map[string]string, pre
 			t.Fatal(err)
 		}
 	}
+	s.answer("eval.db", databaseAt)
 	if prepare != nil {
 		prepare(s)
 	}
@@ -785,8 +786,8 @@ func (r *restoreScenario) configAsBefore(compose, env string) {
 
 // restoreFakeDocker is fakeDocker with the two offline evals told apart:
 // the declaration answers from mark.*, the live read as fakeDocker's eval
-// once it has opened the database (eval.db names its host path, else
-// data/cyfr.db): one that is there and is not a SQLite file fails it;
+// once it has opened the database (eval.db names its host path): one
+// that is there and is not a SQLite file fails it;
 // an image's inspection answers from image.*; <key>.kill kills the calling process with SIGKILL, as a
 // crash would. A network's read and removal answer as fakeDocker's do. A
 // call naming the staged compose file sees that file, every other
@@ -890,10 +891,10 @@ if [ "$1" = compose ]; then
           fi
           answer link-write ;;
       esac
-      case "$*" in *mark_restore*) answer mark ;; esac
+      case "$*" in *mark_restore* | *" admin restore-declare "*) answer mark ;; esac
       # The live read opens the database, as the release does: a file that
       # is not one, an empty one among them, does not answer.
-      db="$(cat "$d/eval.db" 2>/dev/null || echo data/cyfr.db)"
+      db="$(cat "$d/eval.db")"
       if [ -f "$db" ] && [ "$(head -c 15 "$db" 2>/dev/null)" != "SQLite format 3" ]; then
         echo "** (Exqlite.Error) file is not a database: $db"
         exit 1
@@ -953,7 +954,7 @@ const (
 // managed scaffold files beside its own, and a person's own Aqua crew
 // member, which is no managed file.
 func (s *updateScenario) backupScaffold() {
-	s.edit("data/cyfr.db", sqliteDatabase)
+	s.edit(databaseAt, sqliteDatabase)
 	s.edit("wit/cyfr/a.wit", "package cyfr:a;\n")
 	s.edit("aqua/aqua.md", "# soul\n")
 	s.edit("aqua/crew/mine.md", "# the person's own\n")
@@ -1057,7 +1058,7 @@ func (s *updateScenario) setService(key string, value any) {
 	if err := json.Unmarshal(raw, &config); err != nil {
 		s.t.Fatal(err)
 	}
-	config["services"].(map[string]any)["cyfr"].(map[string]any)[key] = value
+	config["services"].(map[string]any)[access.CyfrService].(map[string]any)[key] = value
 	if raw, err = json.Marshal(config); err != nil {
 		s.t.Fatal(err)
 	}
@@ -1089,3 +1090,14 @@ var digestOld = "sha256:" + strings.Repeat("c", 64)
 // sqliteDatabase is a database file as restore recognises SQLite's: its
 // header first.
 const sqliteDatabase = "SQLite format 3\x00 the scenario's database"
+
+// bootedHere leaves a database where a CYFR that has started here has its own.
+func bootedHere(t *testing.T) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(databaseAt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(databaseAt, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -373,7 +373,7 @@ func (e *fakeEngine) Words() (access.Words, error) {
 	if hosting, _ := release.Enterprise(env); hosting {
 		return access.Describe(h, ""), nil
 	}
-	private, err := access.ResolveLink(env[link.PublicVar], h.Port)
+	private, err := homeAddress(env[link.PublicVar], h.Port)
 	if err != nil {
 		return access.Words{}, err
 	}
@@ -483,7 +483,7 @@ func (e *fakeEngine) Preview(ctx context.Context, t access.Target, joinID string
 		return access.Preview{}, err
 	}
 	public := envAssignments(filepath.Join(e.dir, ".env"))[link.PublicVar]
-	newPrivate, _ := access.ResolveLink(public, d.Head.Port)
+	newPrivate, _ := homeAddress(public, d.Head.Port)
 	p := access.Preview{New: d.Head, NewDigest: d.Head.Digest(), NewWords: access.Describe(d.Head, newPrivate)}
 	// As the engine's: a .env whose head does not read has no old head
 	// to compare with.
@@ -491,7 +491,7 @@ func (e *fakeEngine) Preview(ctx context.Context, t access.Target, joinID string
 		p.AddressChanges = e.s.addressChanges
 		return p, nil
 	}
-	oldPrivate, _ := access.ResolveLink(public, old.Port)
+	oldPrivate, _ := homeAddress(public, old.Port)
 	p.Old, p.OldDigest, p.OldWords = old, old.Digest(), access.Describe(old, oldPrivate)
 	if p.OldDigest == p.NewDigest {
 		e.s.mu.Lock()

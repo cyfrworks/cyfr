@@ -9,9 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/config"
 )
 
 // What the scenarios' cyfr asks a release, and the offline eval a restore
@@ -115,4 +118,124 @@ func setupTokenOf(t *testing.T) string {
 		t.Fatalf(".env's %s is %q, not 64 lowercase hexadecimal characters", setupTokenVar, token)
 	}
 	return token
+}
+
+// Where the scenarios' storage lies: its folder in the project, its place in
+// a container with the way out of it, its part of a snapshot, and one file of
+// its own that is no database.
+const (
+	dataFolder  = "data"
+	storageAt   = "app/data"
+	storageOut  = "/../.."
+	storagePart = "storage"
+	aBlob       = "data/compendium/acme/c.wasm"
+)
+
+// readerImage is the image through which a snapshot of a stack that runs
+// Locus reads its storage, and snapshotImage of one of the scenarios' own.
+const (
+	readerImage   = stackImage
+	snapshotImage = stackImage
+)
+
+// placingReads is how many reads through the stack place the database before
+// the stop.
+const placingReads = 2
+
+// storageRead reports whether args are tar's of the storage's archive.
+func storageRead(args []string) bool { return slices.Contains(args, "-T") }
+
+// bootRead is the docker calls, under the selection given, by which cyfr
+// reads whether anyone is set up on the CYFR it started, where compose
+// answers no container of it.
+func bootRead(selection string) []string { return []string{selection + "ps -q cyfr"} }
+
+// bootLogRead is bootRead where compose answers its container c0ffee, started
+// at startedAt.
+func bootLogRead(selection, startedAt string) []string {
+	return append(bootRead(selection), "inspect --format {{.State.StartedAt}} c0ffee",
+		selection+"logs --no-color --no-log-prefix --since "+startedAt+" cyfr")
+}
+
+// writesRegion reports whether line is the restore's write of the link's
+// relay region, through a one-off run of the link service.
+func writesRegion(line string) bool {
+	return strings.HasPrefix(line, profiles+"run --rm --no-deps -T --entrypoint sh link -c ")
+}
+
+// regionUnwritten is how the refusal of a region that could not be written
+// goes on.
+const regionUnwritten = " through the link service"
+
+// readShippedTemplate reads the .env.example the first run downloads.
+func readShippedTemplate(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "..", ".env.example"))
+	if err != nil {
+		t.Fatalf("read shipped .env.example: %v", err)
+	}
+	return string(raw)
+}
+
+// homeAddress is the address on this computer of the CYFR of the tunnel key
+// public on port.
+func homeAddress(public string, port int) (string, error) { return access.ResolveLink(public, port) }
+
+// localContextIs fails unless the CLI's own context of this computer's CYFR
+// is at url.
+func localContextIs(t *testing.T, url string) {
+	t.Helper()
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local := cfg.Contexts["local"]; local == nil || local.URL != url {
+		t.Errorf("the local context is %+v, want %s", local, url)
+	}
+}
+
+// neverStarted is how a change of how a CYFR that never started is reached
+// ends, once it is at address.
+func neverStarted(t *testing.T, address string) string {
+	return "Next: cyfr up. Then open " + address + "/setup#" + setupTokenOf(t) + " to set up its first person.\n"
+}
+
+// anotherCYFRs are the fixed networks of a CYFR, by their names.
+var anotherCYFRs = [][2]string{{"default", "172.16.230.0/24"}, {"edge", "172.16.234.0/24"}, {"locus", "172.16.231.0/24"}}
+
+// misfit gives the scenario's configuration something no snapshot is put back
+// into, and answers what the refusal names.
+func (r *restoreScenario) misfit() string {
+	r.setService("volumes_from", []string{"service:other"})
+	return "volumes_from"
+}
+
+// afterRestore is what a restore ends on.
+const afterRestore = "Once CYFR runs, everyone signs in again. Where the snapshot held API keys, webhooks or saved credentials of theirs, their pages say which to re-enable and which to enter again.\n"
+
+// proxyLimit is what cyfr says of a proxy on this machine at 127.0.0.1:4001.
+const proxyLimit = "A stated limit: every program on this machine that can connect to 127.0.0.1:4001 counts as your proxy: CYFR sees Docker's gateway as the peer and cannot tell one local program from another. " +
+	"With CYFR_TRUSTED_PROXY_HOPS=0 no forwarded address is believed, and every caller counts as one address. " +
+	"With one hop or more, or a CYFR_TRUSTED_PROXY_CIDRS that covers Docker's gateway, any such program chooses the client address CYFR uses for its per-address limits and for an API key's address allowlist. " +
+	"Credentials are still required either way, and the scheme is the listener's, not a header's.\n"
+
+// dockerless are commands that ask nothing of Docker.
+var dockerless = [][]string{{"log"}, {"status"}, {"internal", "docker-run"}}
+
+// refusedLines are command lines of this cyfr's alone that are refused before
+// CYFR's folder is looked for.
+var refusedLines = []refusedLine{
+	{[]string{"access", "browser", "proxy", "--domain", "cyfr.example.com", "--proxy-hops", "1", "--proxy-cidrs", "10.0.0.0/8"}, "are set none of the others can be"},
+}
+
+// shellLines are command lines of this cyfr's alone that a second run takes as
+// the first had them.
+var shellLines = [][]string{{"access", "status", "--json"}, {"backup", `--context=a\\b`}}
+
+// settingsWritten fails unless env is the .env a first run wrote.
+func settingsWritten(t *testing.T, env string) {
+	t.Helper()
+	if token, _ := parseEnvFile(env).value(setupTokenVar); len(token) != 64 {
+		t.Fatal("the folder entered has no setup token")
+	}
 }

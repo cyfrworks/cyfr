@@ -20,7 +20,6 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
-	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
@@ -423,35 +422,6 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 	}
 }
 
-// cyfr up where CYFR is set up adds the keys .env lacks, saying which,
-// before it starts, and leaves a key .env holds as it is: a setup token
-// taken out of .env is written anew, as the boot's notice of a spent
-// setup link says.
-func TestUpWhereCYFRIsSetUpAddsTheKeysEnvLacks(t *testing.T) {
-	s := newFirstRunScenario(t)
-	if out, err := firstUp(t, false); err != nil {
-		t.Fatalf("the first run: %v\n%s", err, out)
-	}
-	token := setupTokenOf(t)
-	base, _ := projectEnv(t).value(secretKeyBaseVar)
-	if err := access.EditEnvFile(".env", nil, []string{setupTokenVar}); err != nil {
-		t.Fatal(err)
-	}
-	out, err := firstUp(t, false)
-	if err != nil {
-		t.Fatalf("cyfr up: %v\n%s", err, out)
-	}
-	if again := setupTokenOf(t); again == token || !strings.HasPrefix(out, "Added to .env: "+setupTokenVar+".\n") {
-		t.Errorf("cyfr up wrote the setup token %q (was %q) and printed:\n%s", again, token, out)
-	}
-	if kept, _ := projectEnv(t).value(secretKeyBaseVar); kept != base {
-		t.Errorf("cyfr up rewrote %s", secretKeyBaseVar)
-	}
-	if s.engine.starts != 2 {
-		t.Errorf("cyfr up started %d times in all:\n%s", s.engine.starts, out)
-	}
-}
-
 // An existing .env is read as compose and the engine read it
 // (access.ReadEnvValues): `export CYFR_BROWSER=none` says how the home is
 // reached, a stack key spelled `export NAME=` is kept and never minted
@@ -475,13 +445,7 @@ func TestTheFirstRunReadsAnExistingEnvAsComposeDoes(t *testing.T) {
 	if !strings.HasPrefix(f.String(), env) {
 		t.Errorf("the first run moved .env's own lines:\n%s", f.String())
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.Contexts["local"].URL; got != "http://127.0.0.1:4123" {
-		t.Errorf("the local context is %s, want the port of .env's last assignment", got)
-	}
+	localContextIs(t, "http://127.0.0.1:4123")
 }
 
 // The CLI's local context and Prism's address are the loopback port the
@@ -496,13 +460,7 @@ func TestTheFirstRunFollowsTheTemplatesPort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr up: %v\n%s", err, out)
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.Contexts["local"].URL; got != "http://127.0.0.1:4123" {
-		t.Errorf("the local context is %s, want the home's loopback port", got)
-	}
+	localContextIs(t, "http://127.0.0.1:4123")
 	if !strings.HasSuffix(projectPrivate(t), ":4123") || !strings.Contains(out, "  Prism on this computer: "+projectPrivate(t)+"/\n"+firstSetupLine(t, projectPrivate(t))) {
 		t.Errorf("the first run does not print the home's address and setup link at its port:\n%s", out)
 	}
@@ -512,17 +470,13 @@ func TestTheFirstRunFollowsTheTemplatesPort(t *testing.T) {
 // repo checkout, or the checkout's own source development stack, never a
 // bare `mix phx.server`, which runs no reagent.
 func TestTheFirstRunOnADevBuildSaysWhereTheScaffoldComesFrom(t *testing.T) {
-	const notice = "⚠  dev build — docker-compose.yml, Caddyfile, .env.example and the bundled\n" +
-		"   scaffold (guides, wit/, aqua/) are only fetched for released\n" +
-		"   versions. Copy those files from a repo checkout, or run the server from\n" +
-		"   the checkout itself as CONTRIBUTING.md's \"Running from source\" says.\n"
 	newInitProject(t)
 	useFakeEngine(t)
 	var out bytes.Buffer
 	if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
 		t.Fatalf("the first run: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "\n"+notice) {
+	if !strings.Contains(out.String(), devBuildNotice) {
 		t.Errorf("a dev build's first run does not say where its scaffold comes from:\n%s", out.String())
 	}
 }
@@ -556,31 +510,6 @@ func TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(".cyfr", "journal.json")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the switch left its journal (%v)", err)
-	}
-}
-
-// A new .env gets a setup token of 32 random bytes in 64 lowercase
-// hexadecimal characters, on one line, and the first run ends on the setup
-// link at the new CYFR's address; cyfr up run again keeps the token as it
-// is.
-func TestTheFirstRunWritesTheSetupTokenAndPrintsTheSetupLink(t *testing.T) {
-	newFirstRunScenario(t)
-	out, err := firstUp(t, false)
-	if err != nil {
-		t.Fatalf("cyfr up: %v\n%s", err, out)
-	}
-	token := setupTokenOf(t)
-	if n := len(projectEnv(t).assignments(setupTokenVar)); n != 1 {
-		t.Errorf(".env assigns %s on %d lines, want one", setupTokenVar, n)
-	}
-	if !strings.Contains(out, firstSetupLine(t, projectPrivate(t))) {
-		t.Errorf("the first run printed:\n%s\nwant the setup link", out)
-	}
-	if out, err := firstUp(t, false); err != nil {
-		t.Fatalf("cyfr up again: %v\n%s", err, out)
-	}
-	if again, _ := projectEnv(t).value(setupTokenVar); again != token {
-		t.Errorf("cyfr up run again changed the setup token from %q to %q", token, again)
 	}
 }
 
@@ -805,7 +734,7 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping the CYFR server...\nNothing of CYFR runs. "+want+".\n" || !s.hasCall("ENGINE stop down") {
 				t.Errorf("cyfr down answered %v, its stop called %v:\n%s", err, s.hasCall("ENGINE stop down"), out)
 			}
-			s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "cyfr", State: "running"}}}
+			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "cyfr", State: "running"}}}
 			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping the CYFR server...\nCYFR server stopped. "+want+".\n" {
 				t.Errorf("cyfr down with cyfr running answered %v:\n%s", err, out)
 			}
@@ -838,8 +767,13 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 			docker     func(s *updateScenario)
 		}{
 			{"another CYFR", "CYFR was not set up in {absent}: this computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/walk3", func(s *updateScenario) {
-				s.answer("network-ls-com.docker.compose.network.out", "n0\nn1\nn2\n")
-				s.answer("network-inspect.out", network("default", "172.16.230.0/24")+"\n"+network("edge", "172.16.234.0/24")+"\n"+network("locus", "172.16.231.0/24")+"\n")
+				var ids, networks strings.Builder
+				for i, n := range anotherCYFRs {
+					fmt.Fprintf(&ids, "n%d\n", i)
+					fmt.Fprintln(&networks, network(n[0], n[1]))
+				}
+				s.answer("network-ls-com.docker.compose.network.out", ids.String())
+				s.answer("network-inspect.out", networks.String())
 				s.answer("working-dir.out", "/home/ada/walk3\n")
 			}},
 			{"Docker not answering", "Docker could not be asked whether this computer holds another CYFR (Cannot connect to the Docker daemon. Is the docker daemon running?), so CYFR was not set up in {absent}", func(s *updateScenario) {
@@ -865,48 +799,5 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// What of CYFR's folder and the CLI a person can remove is laid down again
-// by cyfr up where CYFR is set up: .gitignore, data/ and aqua/, and the
-// CLI's local context at the port .env names, made the current one where
-// the current names none.
-func TestUpLaysDownWhatAPersonRemovedOfTheFolder(t *testing.T) {
-	newFirstRunScenario(t)
-	if _, err := firstUp(t, false); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{".gitignore", "data", "aqua"} {
-		if err := os.RemoveAll(name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Contexts = map[string]*config.Context{"elsewhere": {URL: "https://cyfr.example.com"}}
-	cfg.CurrentContext = "gone"
-	if err := cfg.Save(); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := firstUp(t, false); err != nil {
-		t.Fatalf("cyfr up: %v\n%s", err, out)
-	}
-	if got := read(t, ".gitignore"); got != projectGitignore {
-		t.Errorf(".gitignore holds %q", got)
-	}
-	for _, name := range []string{"data", "aqua"} {
-		if info, err := os.Stat(name); err != nil || !info.IsDir() {
-			t.Errorf("cyfr up did not lay %s/ down again: %v", name, err)
-		}
-	}
-	cfg, err = config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if local := cfg.Contexts["local"]; local == nil || local.URL != "http://127.0.0.1:4000" || cfg.CurrentContext != "local" || cfg.Contexts["elsewhere"] == nil {
-		t.Errorf("the CLI's contexts are %v, current %q, want local at http://127.0.0.1:4000 current and elsewhere kept", cfg.Contexts, cfg.CurrentContext)
 	}
 }

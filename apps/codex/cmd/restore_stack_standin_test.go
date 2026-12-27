@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -150,8 +151,22 @@ func standInStackWrite(ctx context.Context, c access.Call, v containerView, prog
 		if err = v.writeFile(strings.TrimPrefix(args[0], "of="), bytes.NewReader(data[:n])); err == nil && n < int64(len(data)) {
 			err = killed
 		}
-	case program == "sync" && len(args) > 1 && args[0] == "--":
-		for _, p := range args[1:] {
+	case program == "sh" && len(args) == 5 && args[0] == "-c":
+		// The script runs for real on the host's file for the container's it
+		// names; whose it is made is the container's root's to say.
+		if _, stat := os.Stat(filepath.Join(d, "link-write.exit")); stat == nil {
+			err = errors.New("the scenario's failure")
+		} else if err = spend(); err == nil {
+			var h string
+			if h, err = v.host(args[3]); err == nil {
+				var said []byte
+				if said, err = exec.CommandContext(ctx, "sh", "-c", "chown() { :; }\n"+args[1], args[2], h, args[4]).CombinedOutput(); err != nil {
+					err = fmt.Errorf("%w: %s", err, said)
+				}
+			}
+		}
+	case program == "sync" && len(args) > 1 && (args[0] == "--" || args[0] == "-f" && args[1] == "--"):
+		for _, p := range args[slices.Index(args, "--")+1:] {
 			if err = spend(); err == nil {
 				var h string
 				if h, err = v.host(p); err == nil {

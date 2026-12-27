@@ -226,13 +226,15 @@ func (r *restorer) checkLayout() error {
 	if err != nil {
 		return fmt.Errorf("the snapshot directory does not read (%v)", err)
 	}
-	places := []string{resolvedOr(r.config.mounts[0].Source)}
-	if k := r.config.kept; k.mount.Type == "bind" {
-		places = append(places, resolvedOr(k.mount.Source))
+	if data := resolvedOr(r.config.mounts[0].Source); within(snapshot, data) || within(data, snapshot) {
+		return fmt.Errorf("The snapshot is on the host in %s, whose folders are emptied before it is written back. Move it out of there", data)
 	}
-	for i, place := range places {
-		if within(snapshot, place) || within(place, snapshot) || i > 0 && within(project, place) {
-			return fmt.Errorf("%s, which cyfr restore empties before it writes there, holds CYFR's folder or the snapshot, or lies inside it", place)
+	// The folders programs keep are emptied whole before they are written
+	// back: a bind that holds the project or the snapshot, or lies inside
+	// the snapshot, would lose them.
+	if k := r.config.kept; k.mount.Type == "bind" {
+		if host := resolvedOr(k.mount.Source); within(project, host) || within(snapshot, host) || within(host, snapshot) {
+			return fmt.Errorf("The snapshot does not fit the configuration its docker-compose.yml and .env give CYFR: the folders programs keep are on the host %s, which holds the project or the snapshot, so they cannot be emptied and written back", host)
 		}
 	}
 	return nil
@@ -383,9 +385,7 @@ func ownedArchive(out io.Writer, root *os.Root, f owned, said io.Writer) error {
 // the file it is given, its first, and gives it and its folder to the link
 // service's user: a file beside it, synced, renamed into place, and the folder
 // synced, so the region is the one before or the snapshot's whole.
-const linkRegionScript = `set -e; umask 077; f="$1"; d="${f%/*}"; t="$d/.region-restore"; trap 'rm -f "$t"' EXIT
-chown ` + linkOwner + ` "$d"; chmod 0700 "$d"
-printf '%s\n' "$2" >"$t"; chown ` + linkOwner + ` "$t"; sync "$t"; mv -f "$t" "$f"; sync "$d"`
+const linkRegionScript = `set -e; umask 077; f="$1"; d="${f%/*}"; t="$d/.region-restore"; trap 'rm -f "$t"' EXIT; chown ` + linkOwner + ` "$d"; chmod 0700 "$d"; printf '%s\n' "$2" >"$t"; chown ` + linkOwner + ` "$t"; sync "$t"; mv -f "$t" "$f"; sync "$d"`
 
 // writeLinkRegion puts the snapshot's relay region where the restored link
 // service reads it (link.RegionFile), in place of this machine's, in the
@@ -412,3 +412,7 @@ func (r *restorer) writeLinkRegion() error {
 	}
 	return nil
 }
+
+// readerService is the service through whose image a snapshot reads the home's
+// folders and a restore writes them: cyfrd's holds no program for it.
+const readerService = "locus"

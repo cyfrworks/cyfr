@@ -1123,7 +1123,7 @@ func TestAFirstPersonIsAdmittedAtABoxInTailnetAccess(t *testing.T) {
 // signs, in the chooser, at Connect however typed, to main and in the
 // hello that carries the setup token.
 func TestAFolderOnPort80GoesAllTheWayThrough(t *testing.T) {
-	const home = "http://h-xeypbemm44chehc5.localhost"
+	home := strings.TrimSuffix(testPrivateAt, ":")
 	for _, typed := range []string{"", home + ":80"} {
 		t.Run("typed "+typed, func(t *testing.T) {
 			s := newLocalStack(t)

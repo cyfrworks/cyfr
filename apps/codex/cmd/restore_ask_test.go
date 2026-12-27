@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,7 +34,7 @@ func (r *restoreScenario) folderName() string { return filepath.Base(r.project) 
 // held is what a restore replaces, as the project holds it.
 func (r *restoreScenario) held() map[string]string {
 	held := map[string]string{}
-	for _, name := range []string{".env", "docker-compose.yml", "data/cyfr.db", "data/cyfr.db-wal", "data/compendium/acme/c.wasm"} {
+	for _, name := range []string{".env", "docker-compose.yml", databaseAt, databaseAt + "-wal", aBlob} {
 		held[name] = read(r.t, filepath.Join(r.project, name))
 	}
 	return held
@@ -51,7 +50,7 @@ func asks(out string) int { return strings.Count(out, "to go on: ") }
 func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.edit(".env", editedEnv)
-	r.edit("data/cyfr.db", migratedDatabase)
+	r.edit(databaseAt, migratedDatabase)
 	before := r.held()
 	for _, typed := range []string{"cyfrr\n", "yes\n", "\n", ""} {
 		askedOf(t, true, strings.NewReader(typed))
@@ -87,7 +86,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 	if err != nil || asks(out) != 1 || !strings.Contains(out, "Declared restore "+testRestored) {
 		t.Fatalf("the name typed: %v, asked %d times:\n%s", err, asks(out), out)
 	}
-	if got := read(t, filepath.Join(r.project, "data/cyfr.db")); got != sqliteBytes {
+	if got := read(t, filepath.Join(r.project, databaseAt)); got != sqliteBytes {
 		t.Errorf("the name typed: the database is %q", got)
 	}
 	// The snapshot's time reads one way from the question to the end.
@@ -117,29 +116,6 @@ func TestRestoreWithNoTerminalIsUnasked(t *testing.T) {
 	}
 }
 
-// A database in the folder beside CYFR's, which the compose file mounts, is
-// this CYFR's work: the restore asks before it replaces it.
-func TestRestoreOverADatabaseBesideTheFolderAsks(t *testing.T) {
-	compose := strings.Replace(string(shippedCompose(t)), "      - ./data:/app/data\n", "      - ../data:/app/data\n", 1)
-	var db string
-	r := newRestoreScenario(t, []byte(compose), nil, func(s *updateScenario) {
-		beside := filepath.Join(filepath.Dir(s.project), "data")
-		if err := os.Rename(filepath.Join(s.project, "data"), beside); err != nil {
-			t.Fatal(err)
-		}
-		db = filepath.Join(beside, "cyfr.db")
-		s.editCyfr(func(c map[string]any) { c["volumes"].([]any)[0].(map[string]any)["source"] = beside })
-		s.answer("eval.db", db)
-	})
-	if err := os.WriteFile(db, []byte(migratedDatabase), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	askedOf(t, true, strings.NewReader("no\n"))
-	if out, err := r.restore(true); err == nil || asks(out) != 1 || read(t, db) != migratedDatabase {
-		t.Errorf("the restore answered %v, asked %d times, the database %q:\n%s", err, asks(out), read(t, db), out)
-	}
-}
-
 // While .env names an unfinished restore, this snapshot's or another's, the
 // restore asks like any other, though CYFR runs and the line was written by
 // hand. It says that it goes on with its own, and never to run the backup
@@ -147,8 +123,8 @@ func TestRestoreOverADatabaseBesideTheFolderAsks(t *testing.T) {
 func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 	for _, own := range []bool{true, false} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
-		r.engine.status.Containers = []access.Container{{Service: "cyfr", Name: "cyfr", State: "running"}}
-		r.edit("data/cyfr.db", migratedDatabase)
+		r.engine.status.Containers = []access.Container{{Service: access.CyfrService, Name: "cyfr", State: "running"}}
+		r.edit(databaseAt, migratedDatabase)
 		bar := r.dir
 		if !own {
 			bar = filepath.Join(r.project, "backups", "20200101T000000Z")
@@ -156,7 +132,7 @@ func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 		r.edit(".env", string(r.live)+"\n"+restoreBarrier+"="+bar+"\n")
 		askedOf(t, true, strings.NewReader("no\n"))
 		out, err := r.restore(true)
-		if err == nil || asks(out) != 1 || read(t, "data/cyfr.db") != migratedDatabase {
+		if err == nil || asks(out) != 1 || read(t, databaseAt) != migratedDatabase {
 			t.Errorf("its own %t: the restore answered %v, asked %d times:\n%s", own, err, asks(out), out)
 		}
 		if strings.HasPrefix(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.\n") != own {
@@ -219,8 +195,7 @@ func TestRestoreInterruptedAtTheQuestionChangesNothing(t *testing.T) {
 // A restore ends on what its people do next; one that leaves the stack
 // stopped says how to start it after that.
 func TestARestoreEndsOnWhatAPersonDoesNext(t *testing.T) {
-	const next = "Once CYFR runs, everyone signs in again. Where the snapshot held API keys, webhooks or saved credentials of theirs, their pages say which to re-enable and which to enter again.\n"
-	for start, last := range map[bool]string{true: next, false: next + "The stack is left stopped (--no-start); start it with 'cyfr up'.\n"} {
+	for start, last := range map[bool]string{true: afterRestore, false: afterRestore + "The stack is left stopped (--no-start); start it with 'cyfr up'.\n"} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		out, err := r.restore(start)
 		if err != nil || !strings.HasSuffix(out, last) {

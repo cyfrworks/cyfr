@@ -219,6 +219,10 @@ func (u *updater) readDatabase(free context.Context, dir string, trio map[string
 	return parts, nil
 }
 
+// readerService is the service through whose image a snapshot reads the
+// storage.
+const readerService = access.CyfrService
+
 // hostPart is the snapshot's copy of the host's state on S3 storage
 // (stackConfig.hostState), which on local storage the storage root holds.
 const hostPart = "host"

@@ -8,8 +8,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -132,9 +130,8 @@ func TestUpPrintsTheLink(t *testing.T) {
 		t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 	}
 	sel := headSelection(t, s)
-	want0 := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", sel + "up -d", sel + "ps -q cyfr",
-		"inspect --format {{.State.StartedAt}} c0ffee", sel + "logs --no-color --no-log-prefix --since " + linkStartedAt + " cyfr",
-		sel + "exec -T cyfr bin/cyfr rpc " + linkExpr}
+	want0 := append([]string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", sel + "up -d"}, bootLogRead(sel, linkStartedAt)...)
+	want0 = append(want0, sel+"exec -T cyfr bin/cyfr rpc "+linkExpr)
 	if log := s.log(); !slices.Equal(log, want0) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want0, "\n"))
 	}
@@ -532,12 +529,7 @@ func TestAccessLinkRotateSaysWhatAnAddressChangeBreaks(t *testing.T) {
 	s.answer("rpc.out", linkText(l))
 	s.answer("logs.out", "booting\n")
 	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
-	if err := os.MkdirAll("data", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join("data", "cyfr.db"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	bootedHere(t)
 	breaks := addressBreaks()
 	if !strings.Contains(breaks, "Every browser and CYFR app signed in at the address that goes signs in again") {
 		t.Fatalf("the engine's list says nothing of the sign-ins at the address that goes:\n%s", breaks)

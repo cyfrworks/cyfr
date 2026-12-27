@@ -66,7 +66,7 @@ func TestAFailedExtractionKeepsItsLinesInAFileBesideTheSnapshot(t *testing.T) {
 	})
 	out, err := r.restore(false)
 	logged := filepath.Join(filepath.Dir(r.dir), "restore-"+filepath.Base(r.dir)+".log")
-	if err == nil || !strings.Contains(err.Error(), "the stack's write of the folders programs keep through its image "+stackImage+" failed (exit status 2); its programs' own lines are in "+logged) {
+	if err == nil || !strings.Contains(err.Error(), "the stack's write of the folders programs keep through its image "+readerImage+" failed (exit status 2); its programs' own lines are in "+logged) {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if strings.Contains(out+err.Error(), "private.fifo") || strings.Contains(out+err.Error(), "0a1b") {

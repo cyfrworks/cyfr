@@ -112,119 +112,6 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 	}
 }
 
-// After its start `cyfr up` reads cyfr's log through the engine, only the
-// lines since the container's current start, so an earlier boot's notice
-// is never said again. On a first start, the boot having logged that no
-// one is set up yet, it says how the first person is set up: on this
-// machine's screen when the cyfr-screen service runs, after a reboot when
-// it is enabled and not running, otherwise through the setup link, from a
-// phone or laptop with Tailscale on for a tailnet address. With no setup
-// token in .env there is no link to open: off the screen it says nothing
-// of setup. Over SSH the private address, which opens nothing where the
-// person sits, is said nowhere, the setup link at it neither. Any later
-// start, and a log that cannot be read, says the start and Prism's
-// addresses alone. With no terminal it ends there, asking nothing.
-func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
-	const startedAt = "2026-10-28T00:01:02.123456789Z"
-	const line = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
-	const token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testLinkLine
-	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine
-	for _, c := range []struct {
-		name, env, log, exit string
-		enabled, active      bool
-		display              bool
-		container            bool
-		noToken              bool
-		remote               bool
-		after                string
-	}{
-		{name: "public", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, display: true,
-			after: "Open https://cyfr.example.com/setup#" + token + " to set up its first person.\n"},
-		{name: "public over SSH", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, remote: true,
-			after: "Open https://cyfr.example.com/setup#" + token + " to set up its first person.\n"},
-		{name: "tailnet", env: tailnet, log: line, exit: "0", container: true,
-			after: "Open https://cyfr.tail1234.ts.net/setup#" + token + " on your phone or laptop, with Tailscale on, to set up its first person.\n"},
-		{name: "local with a display", env: local, log: line, exit: "0", container: true, display: true,
-			after: "Open " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
-		{name: "local with no display", env: local, log: line, exit: "0", container: true,
-			after: "Open " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
-		{name: "local over SSH", env: local, log: line, exit: "0", container: true, remote: true},
-		{name: "a screen to reboot into", env: local, log: line, exit: "0", container: true, enabled: true,
-			after: "Now run sudo reboot. This screen opens setup at power-on.\n"},
-		{name: "a screen to reboot into over SSH", env: local, log: line, exit: "0", container: true, enabled: true, remote: true,
-			after: "Now run sudo reboot. This screen opens setup at power-on.\n"},
-		{name: "a screen that runs", env: local, log: line, exit: "0", container: true, enabled: true, active: true,
-			after: "Setup is on this screen (Ctrl+Alt+F1).\n"},
-		{name: "public with no setup token", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, display: true, noToken: true},
-		{name: "tailnet with no setup token", env: tailnet, log: line, exit: "0", container: true, noToken: true},
-		{name: "local with no display and no setup token", env: local, log: line, exit: "0", container: true, noToken: true},
-		{name: "a screen that runs with no setup token", env: local, log: line, exit: "0", container: true, enabled: true, active: true, noToken: true,
-			after: "Setup is on this screen (Ctrl+Alt+F1).\n"},
-		{name: "a later start", env: scenarioEnv, log: "booting\n", exit: "0", container: true, enabled: true},
-		{name: "a log unread", env: scenarioEnv, log: line, exit: "1", container: true},
-		{name: "no cyfr container to read", env: scenarioEnv, log: line, exit: "0"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newUpdateScenario(t, shippedCompose(t), nil)
-			env := c.env
-			if !c.noToken {
-				env += "CYFR_SETUP_TOKEN=" + token + "\n"
-			}
-			s.edit(".env", env)
-			s.answer("logs.out", c.log)
-			s.answer("logs.exit", c.exit)
-			container := ""
-			if c.container {
-				container = "c0ffee"
-			}
-			s.answer("ps.out", container+"\n")
-			s.answer("inspect.out", startedAt+"\n")
-			stubLauncher(t, c.display, nil)
-			saved := machine.screenService
-			t.Cleanup(func() { machine.screenService = saved })
-			machine.screenService = func() (bool, bool, error) { return c.enabled, c.active, nil }
-			savedRemote := machine.remote
-			t.Cleanup(func() { machine.remote = savedRemote })
-			machine.remote = func() bool { return c.remote }
-			head, err := (&fakeEngine{s: s.engine, dir: s.project}).Head()
-			if err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			if err := runUp(context.Background(), &out, false); err != nil {
-				t.Fatalf("cyfr up: %v", err)
-			}
-			where := ""
-			if !c.remote {
-				where += "  Prism on this computer: " + testPrivateAt + strconv.Itoa(head.Port) + "/\n"
-			}
-			if head.PublicURL != "" {
-				where += "  Prism in a browser:     " + head.PublicURL + "/\n"
-			}
-			want := "CYFR is running.\n"
-			if where += c.after; where != "" {
-				want += "\n" + where
-			}
-			if out.String() != want {
-				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
-			}
-			selection := strings.Join(composePrefixArgs(access.ProjectName(s.project), head), " ") + " "
-			calls := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", selection + "up -d", selection + "ps -q cyfr"}
-			if c.container {
-				calls = append(calls, "inspect --format {{.State.StartedAt}} c0ffee",
-					selection+"logs --no-color --no-log-prefix --since "+startedAt+" cyfr")
-			}
-			if log := s.log(); !slices.Equal(log, calls) {
-				t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(calls, "\n"))
-			}
-			if holder := s.engine.held(); holder != "" {
-				t.Errorf("the lock is still held, by %s", holder)
-			}
-		})
-	}
-}
-
 // `cyfr up` starts through the engine's one start path, under the lock,
 // after the stack's check, and prints the home's address from its head; a
 // start that answers a refusal, as a tailnet node that is not .env's, is
@@ -236,7 +123,7 @@ func TestUpStartsThroughTheEngine(t *testing.T) {
 	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v", err)
 	}
-	want := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d", profiles + "ps -q cyfr"}
+	want := append([]string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d"}, bootRead(profiles)...)
 	if log := s.log(); !slices.Equal(log, want) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
 	}
@@ -308,7 +195,7 @@ func TestDownStopsAStackWhoseComposeFilesAreAmbiguous(t *testing.T) {
 			if err := os.WriteFile(extra, []byte("services: {}\n"), 0640); err != nil {
 				t.Fatal(err)
 			}
-			s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+			s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 			var out bytes.Buffer
 			if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR server stopped.") {
 				t.Fatalf("cyfr down beside %s answered %v:\n%s", extra, err, out.String())
@@ -331,7 +218,7 @@ func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 		t.Fatalf("cyfr up in a source checkout answered %v:\n%s", err, out.String())
 	}
 	out.Reset()
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR server stopped.") {
 		t.Fatalf("cyfr down in the source checkout cyfr up started answered %v:\n%s", err, out.String())
 	}
@@ -346,7 +233,7 @@ func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 // same, and said as nothing of CYFR running, read before the stop.
 func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	var out bytes.Buffer
 	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nCYFR server stopped.\n" {
 		t.Fatalf("cyfr down answered %v:\n%s", err, out.String())
@@ -354,7 +241,7 @@ func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 	if log := s.log(); !slices.Equal(log, []string{"ENGINE lock down", "ENGINE resume", "ENGINE runs", "ENGINE stop down all=true"}) {
 		t.Errorf("cyfr down ran\n%s", strings.Join(log, "\n"))
 	}
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "exited"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "exited"}}}
 	out.Reset()
 	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nNothing of CYFR runs.\n" {
 		t.Fatalf("cyfr down of a CYFR already stopped answered %v:\n%s", err, out.String())
@@ -889,7 +776,7 @@ func (d *tailnetDocker) Run(ctx context.Context, c access.Call) (access.Result, 
 		return access.Result{Stdout: []byte(status)}, nil
 	case c.Args[0] == "ps" && strings.Contains(line, "label=com.docker.compose.project="):
 		project := access.ProjectName(".")
-		return access.Result{Stdout: []byte(`{"name":"` + project + `-cyfr-1","service":"cyfr","state":"running"}` + "\n" + `{"name":"` + project + `-tailscale-1","service":"tailscale","state":"running"}` + "\n")}, nil
+		return access.Result{Stdout: []byte(`{"name":"` + project + `-cyfr-1","service":"` + access.CyfrService + `","state":"running"}` + "\n" + `{"name":"` + project + `-tailscale-1","service":"tailscale","state":"running"}` + "\n")}, nil
 	case c.Args[0] == "inspect":
 		return access.Result{Stdout: []byte(`{"Status":"running","ExitCode":0,"Health":{"Status":"healthy"}}`)}, nil
 	}
@@ -1077,7 +964,7 @@ func TestAStartPullsTheImageAnOverrideNames(t *testing.T) {
 	s.engine.startReceipt = okReceipt("start")
 	base := pulledImage(t, "ghcr.io/cyfrworks/cyfr:")
 	const local = "proof/cyfr:local"
-	if err := os.WriteFile("docker-compose.override.yml", []byte("services:\n  cyfr:\n    image: "+local+"\n"), 0o640); err != nil {
+	if err := os.WriteFile("docker-compose.override.yml", []byte("services:\n  "+access.CyfrService+":\n    image: "+local+"\n"), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	s.answer("image.absent", local+"\n"+base+"\n")

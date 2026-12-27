@@ -31,7 +31,7 @@ func TestUpdateSaysNoEnvSecretDockerPrints(t *testing.T) {
 		return "planted" + hex.EncodeToString(b)
 	}
 	password, apiToken := token(), token()
-	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_SECRET_KEY_BASE": keyBase})
 	s.edit(".env", scenarioEnv+"DB_ADMIN_PASSWORD="+password+"\nAPI_TOKEN='it\\'s "+apiToken+"'\n")
 	secrets := []string{password, apiToken, keyBase, "keyring-secret-value"}
 	// The key base reaches cyfr through the compose file alone, and
@@ -62,7 +62,7 @@ func TestUpdateSaysNoEnvSecretDockerPrints(t *testing.T) {
 // STREAM_SECRET=value.
 func liveDockerSays(t *testing.T, value, line string) string {
 	t.Helper()
-	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_SECRET_KEY_BASE": keyBase})
 	if err := os.WriteFile(filepath.Join(s.project, ".env"), []byte(scenarioEnv+"STREAM_SECRET='"+value+"'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}

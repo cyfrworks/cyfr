@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -182,12 +181,7 @@ func TestAChangeWhoseListMovedSinceItWasShownIsRefused(t *testing.T) {
 		t.Fatalf("before a first boot the preview showed %q", shown.Preview)
 	}
 	// CYFR boots, and someone may be set up at the old address.
-	if err := os.MkdirAll("data", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join("data", "cyfr.db"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	bootedHere(t)
 	listed, err := waysWork(t, desktop.WaysPreview, &way)
 	if err != nil {
 		t.Fatal(err)
