@@ -372,6 +372,23 @@ func TestEachAnswerAtAHomesNameKeepsTheBrowserToTLSOnce(t *testing.T) {
 	}
 }
 
+// A home that has no such name says nothing for it, and nothing is said in its
+// place.
+func TestAHomeThatHasNoSuchNameKeepsNoBrowserToTLS(t *testing.T) {
+	const field = "Strict-Transport-Security: "
+	for _, said := range []string{"", field + transportSecurity(t).Value + "\r\n", field + "max-age=1\r\n" + field + "max-age=2\r\n"} {
+		_, address, _ := serves(t, func(conn net.Conn, from *bufio.Reader) {
+			head(from)
+			_, _ = io.WriteString(conn, "HTTP/1.1 421 Misdirected Request\r\nX-Own: 1\r\n"+said+"Content-Length: 4\r\n\r\nnone")
+		})
+		answer := says(t, address, "GET / HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n")
+		whole := strings.HasPrefix(answer, "HTTP/1.1 421 ") && strings.Contains(answer, "X-Own: 1\r\n") && strings.HasSuffix(answer, "\r\n\r\nnone")
+		if !whole || strings.Contains(strings.ToLower(answer), strings.ToLower(field)) {
+			t.Errorf("of a home that says %q it was answered\n%s", said, answer)
+		}
+	}
+}
+
 // Whether net/http makes one up depends on what it has of the body by then.
 func TestNoTypeAndNoDateIsMadeUpForAHome(t *testing.T) {
 	through := &passage{answer: http.Header{}}

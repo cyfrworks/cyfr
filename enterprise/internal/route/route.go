@@ -40,6 +40,9 @@ const maxAnswerHead = 256 << 10
 // years, at a home's name and below it.
 const keepsToTLS = "max-age=63072000; includeSubDomains"
 
+// strictTransport is the header that says it.
+const strictTransport = "Strict-Transport-Security"
+
 // router forwards every request to a home, or refuses it.
 type router struct {
 	homes Homes
@@ -157,9 +160,9 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 // it: an answer says it once. This machine's own names are told nothing, since
 // it would hold for every port of theirs.
 func keeps(answer http.Header, host string) {
-	answer.Del("Strict-Transport-Security")
+	answer.Del(strictTransport)
 	if !isLoopback(host) {
-		answer.Set("Strict-Transport-Security", keepsToTLS)
+		answer.Set(strictTransport, keepsToTLS)
 	}
 }
 
@@ -352,7 +355,12 @@ func (r *resumed) CloseWrite() error { return closeWrite(r.Conn) }
 func answered(answer *http.Response) error {
 	through := passageOf(answer.Request.Context())
 	through.status = answer.StatusCode
-	keeps(answer.Header, through.host)
+	if answer.StatusCode == http.StatusMisdirectedRequest {
+		// The home knows no such name of its own, so it is told nothing.
+		answer.Header.Del(strictTransport)
+	} else {
+		keeps(answer.Header, through.host)
+	}
 	// What the home leaves out, net/http is not to make up.
 	for _, name := range []string{"Content-Type", "Date"} {
 		if _, said := answer.Header[name]; !said {
