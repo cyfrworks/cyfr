@@ -6,3 +6,5 @@
 /** What the kernel forwards for a frame, of `shared_thread`. */
 export const operations: readonly string[] = ["shared_thread.add","shared_thread.create","shared_thread.list","shared_thread.pair","shared_thread.people","shared_thread.remove","shared_thread.update"];
 export const streams: readonly string[] = [];
+/** What a tincture's app may ask to have done as its person, on a card. */
+export const requestable: readonly string[] = [];

@@ -111,7 +111,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "decision.list":
       return { decisions: { decisions: [{ decision: 1, operation: "message.send", actor: "person", admitted: true, at: AT }] } };
     case "shared_thread.people":
-      return { people: { more: false, people: [ME, OTHER_PERSON] } };
+      return { people: { more: false, people: [{ person: ME, account: "me" }, { person: OTHER_PERSON, account: "bob" }] } };
     default:
       return undefined;
   }

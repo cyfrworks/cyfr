@@ -50,14 +50,23 @@ pub fn allow(family: &Family) -> String {
         .filter(|it| is_forwarded(it.kernel_only, &it.planes))
         .map(|it| &*it.name)
         .collect();
+    let requestable: Vec<&str> = family
+        .operations
+        .iter()
+        .filter(|op| op.requestable)
+        .map(|op| &*op.name)
+        .collect();
     format!(
         "{}\n/** What the kernel forwards for a frame, of `{}`. */\n\
          export const operations: readonly string[] = {};\n\
-         export const streams: readonly string[] = {};\n",
+         export const streams: readonly string[] = {};\n\
+         /** What a tincture's app may ask to have done as its person, on a card. */\n\
+         export const requestable: readonly string[] = {};\n",
         super::header(family),
         family.name,
         json!(operations),
         json!(streams),
+        json!(requestable),
     )
 }
 

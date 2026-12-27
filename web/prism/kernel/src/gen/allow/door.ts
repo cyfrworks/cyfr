@@ -6,3 +6,5 @@
 /** What the kernel forwards for a frame, of `door`. */
 export const operations: readonly string[] = ["door.allow","door.demote","door.deny","door.list","door.promote"];
 export const streams: readonly string[] = [];
+/** What a tincture's app may ask to have done as its person, on a card. */
+export const requestable: readonly string[] = [];
