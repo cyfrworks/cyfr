@@ -99,7 +99,7 @@ jobs:
           read -r -a changed <<<"$CHANGED_SUITES"
           for suite in "${changed[@]}"; do
             case "$suite" in
-              keeper|runner|codex|hostd|harness|stack|prism-rings|locus|slice|teller|shared-thread|chat|card|consent) selected+=("$suite") ;;
+              keeper|runner|codex|hostd|harness|stack|prism-rings|locus|slice|teller|shared-thread|chat|card|consent|hosting|homes|update) selected+=("$suite") ;;
             esac
           done
           printf 'suites=%s\n' "${selected[*]}" >>"$GITHUB_OUTPUT"

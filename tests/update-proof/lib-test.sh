@@ -8,8 +8,13 @@
 # pass. docker is a function of this file's, so nothing reaches a daemon.
 #
 # Usage: bash tests/update-proof/lib-test.sh
-# Exits 0 when every case held, 1 otherwise.
+# Exits 0 when every case held, 1 otherwise. Under RELEASE_BOOT_STACK=v2 it is
+# lib-v2-test.sh, on what the V2 side reads beside these.
 set -uo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/lib-v2-test.sh" "$@"
+fi
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
