@@ -11,7 +11,8 @@
 use std::collections::BTreeMap;
 
 use aqua_core::{
-    Asks, CardEdit, CardLink, CardOf, MAX_TITLE_CHARS, Mark, Question, is_line, is_text, params,
+    Asks, CardEdit, CardLink, CardOf, Inside, MAX_TITLE_CHARS, Mark, Question, is_line, is_text,
+    params,
 };
 use arca::{ScopedRead, ScopedTx, Value, WallTime};
 use prima::json::{self, Value as Json};
@@ -562,8 +563,10 @@ fn edited(
             Mark::Done | Mark::Dropped => card.closed_at.or(Some(now)),
         };
     }
-    if let Some(inside) = &edit.inside {
-        card.inside = inside.as_ref().map(linked).transpose()?;
+    match &edit.inside {
+        Inside::Keep => {}
+        Inside::Clear => card.inside = None,
+        Inside::Set(link) => card.inside = Some(linked(link)?),
     }
     if let Some(after) = &edit.after {
         card.follows = after.iter().map(linked).collect::<Result<_, _>>()?;

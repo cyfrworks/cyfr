@@ -510,8 +510,9 @@ pub struct PageCopy {
 }
 
 impl PageCopy {
-    pub(crate) fn manifest(&self) -> Digest {
-        self.manifest.digest
+    /// Whether `page` is a copy of it: the same manifest and the same bytes.
+    pub(crate) fn is(&self, page: &PageRow) -> bool {
+        self.manifest.digest == page.manifest.digest && self.files.digest == page.files.0
     }
 
     /// At its version.
@@ -767,8 +768,8 @@ impl Frames {
     }
 
     /// Says `key` of what a page of `thread` keeps to its person's Aqua. The
-    /// thread is owed one record until the Aqua is told, and is told each key
-    /// as it stands then.
+    /// Aqua is told once of all that was said until then, each key as it
+    /// stands.
     pub(crate) fn sends(
         &self,
         tx: &AthanorTx<'_, '_>,
@@ -778,11 +779,11 @@ impl Frames {
     ) -> Result<(), Refusal> {
         let id = thread.to_string();
         let sent: Vec<SentRow> = tx.many(SENT_KEYS, [("thread", Column::Text(&id))])?;
+        // Whoever is handed the first takes all that is there by then, and the
+        // rest find nothing. One that was passed over takes none with it.
+        events::owe(tx, FRAME_SENT, &id, revision, &FrameSent { thread, person })?;
         if sent.iter().any(|SentRow(it)| it == key.as_str()) {
             return Ok(());
-        }
-        if sent.is_empty() {
-            events::owe(tx, FRAME_SENT, &id, revision, &FrameSent { thread, person })?;
         }
         let row = [
             ("thread_id", Column::Text(&id)),

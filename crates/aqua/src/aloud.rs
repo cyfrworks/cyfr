@@ -104,3 +104,61 @@ impl Aloud {
 fn of_thread(thread: SharedThreadId) -> ScopeSet {
     ScopeSet::from_iter([ScopeId::Shared(thread)])
 }
+
+#[cfg(test)]
+mod tests {
+    use aqua_core::{CardLink, CardOf, Inside};
+    use prima::ThreadCardId;
+
+    use super::*;
+
+    /// An edit that says nothing of `card` but what it is inside.
+    fn moves(card: ThreadCardId, inside: Inside) -> CardEdit {
+        CardEdit {
+            of: CardOf::Known { card, base: 1 },
+            kind: None,
+            title: None,
+            text: None,
+            mark: None,
+            asks: None,
+            choices: None,
+            inside,
+            after: None,
+            params: None,
+        }
+    }
+
+    /// What a person allows to be put where others read is that very edit:
+    /// a card that leaves its group is no card that stays there.
+    #[test]
+    fn a_card_that_is_taken_out_is_cleared_as_another_edit_than_one_that_stays() {
+        let card = ThreadCardId::mint(1, [1; 10]);
+        let of = |inside| moves(card, inside);
+        let thread = SharedThreadId::mint(1, [2; 10]);
+        let link = CardLink::Card(ThreadCardId::mint(1, [3; 10]));
+        let all = [Inside::Keep, Inside::Clear, Inside::Set(link)];
+        let [keeps, clears, sets] = all.map(|it| Aloud::put(thread, &[of(it)]).unwrap());
+        assert!(keeps != clears && clears != sets && keeps != sets);
+    }
+
+    /// Taking a card out of the one it was inside is no less said than
+    /// putting it in another, wherever a turn is written down.
+    #[test]
+    fn what_a_card_is_inside_is_kept_cleared_or_set_and_reads_as_it_was_written() {
+        let card = ThreadCardId::mint(1, [1; 10]);
+        let of = |inside| moves(card, inside);
+        let all = [
+            Inside::Keep,
+            Inside::Clear,
+            Inside::Set(CardLink::Card(card)),
+            Inside::Set(CardLink::New("move".to_owned())),
+        ];
+        let mut met = std::collections::BTreeSet::new();
+        for inside in all {
+            let edit = of(inside);
+            let written = serde_json::to_string(&edit).unwrap();
+            assert_eq!(serde_json::from_str::<CardEdit>(&written).unwrap(), edit);
+            assert!(met.insert(written), "{:?}", edit.inside);
+        }
+    }
+}

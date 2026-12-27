@@ -77,13 +77,12 @@ fn drawn(end: &RunEnd) -> (&'static str, Option<Why>) {
 pub(crate) fn is_failure(end: &RunEnd) -> bool {
     match end {
         RunEnd::Completed(_) | RunEnd::Stopped | RunEnd::Lapsed => false,
-        RunEnd::Failed(why) => fails(why.class),
+        RunEnd::Failed(why) => !matches!(
+            why.class,
+            Class::InvalidArgument | Class::ConfirmationRequired
+        ),
         RunEnd::Uncertain => true,
     }
-}
-
-pub(crate) const fn fails(class: Class) -> bool {
-    !matches!(class, Class::InvalidArgument | Class::ConfirmationRequired)
 }
 
 /// A time as a place in what changes, in microseconds. What ended comes

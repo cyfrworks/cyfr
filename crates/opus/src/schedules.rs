@@ -286,11 +286,10 @@ fn came_due(
     );
     let refused = came.err().map(|why| why.class);
     let at = triggers::stored(rows.now().0);
-    let failed = refused.is_some_and(canvas::fails);
     let now = [
         ("last_at", at),
         ("last_run", text(&run)),
-        ("failed", triggers::stored(failed.into())),
+        ("failed", triggers::stored(refused.is_some().into())),
         ("now", moment(rows)),
         ("standing_id", Value::Text(&id)),
     ];

@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicU64;
 
 use aqua_core::{
     BrainEnd, BrainRequest, CallId, CardEdit, CardLink, CardOf, CardsSpec, Decision, Delta,
-    EndReason, Message, NewMessage, OwnThreadKind, Phase, Place, ScheduleNote, Settlement,
+    EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Place, ScheduleNote, Settlement,
     StateKey, StepRecord, StopReason, TURN_ENDED, ToolCall, ToolOutcome, Transcript, TurnEnded,
     TurnEvent, TurnState, step,
 };
@@ -292,9 +292,11 @@ fn shows(edit: &CardEdit) -> String {
         ("Marked", edit.mark.map(|it| it.name().to_owned())),
         (
             "Inside",
-            edit.inside
-                .as_ref()
-                .map(|it| it.as_ref().map_or_else(|| "nothing".to_owned(), link)),
+            match &edit.inside {
+                Inside::Keep => None,
+                Inside::Clear => Some("nothing".to_owned()),
+                Inside::Set(of) => Some(link(of)),
+            },
         ),
         (
             "After",

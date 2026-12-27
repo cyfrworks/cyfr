@@ -10,8 +10,8 @@ use prima::model::Tool;
 use prima::{Class, OpName, Reason, Refusal, Revision};
 
 use crate::cards::{
-    self, Asks, CardEdit, CardLink, CardOf, MAX_AFTER, MAX_CARDS, MAX_CHOICE_CHARS, MAX_CHOICES,
-    MAX_KIND_CHARS, MAX_TITLE_CHARS, Mark,
+    self, Asks, CardEdit, CardLink, CardOf, Inside, MAX_AFTER, MAX_CARDS, MAX_CHOICE_CHARS,
+    MAX_CHOICES, MAX_KIND_CHARS, MAX_TITLE_CHARS, Mark,
 };
 use crate::turn::{MAX_MESSAGE_CHARS, NewMessage, StateKey, ToolCall};
 
@@ -166,7 +166,7 @@ fn put(args: &Members) -> Result<Parsed, Refusal> {
     let named: Vec<CardLink> = cards.iter().filter_map(|it| known(&it.of)).collect();
     let distinct = (1..named.len()).all(|at| !named[..at].contains(&named[at]));
     let mut links = cards.iter().flat_map(|it| {
-        let inside = it.inside.iter().flatten();
+        let inside = it.inside.link().into_iter();
         inside.chain(it.after.iter().flatten())
     });
     let is_there = |link: &CardLink| matches!(link, CardLink::Card(_)) || named.contains(link);
@@ -248,9 +248,9 @@ fn edit(args: &Members) -> Result<CardEdit, Refusal> {
         })
         .transpose()?;
     let inside = match args.get("inside") {
-        None => None,
-        Some(it) if it.as_text() == Some("") => Some(None),
-        Some(it) => Some(Some(link(it).ok_or(MALFORMED)?)),
+        None => Inside::Keep,
+        Some(it) if it.as_text() == Some("") => Inside::Clear,
+        Some(it) => Inside::Set(link(it).ok_or(MALFORMED)?),
     };
     let params = args.get("params").map(|it| {
         let read = cards::params(&json::write(it));
@@ -334,7 +334,7 @@ pub fn tools(beside: bool) -> Vec<Tool> {
         ""
     };
     let put = format!(
-        r#"{{"type":"object","additionalProperties":false,"required":["cards"],"properties":{{"cards":{{"type":"array","minItems":1,"maxItems":20,"items":{{"type":"object","additionalProperties":false,"properties":{{"card":{{"type":"string","description":"The id of the card to change. Left out, a new one is put, which needs card_kind and title"}},"base":{{"type":"integer","description":"The revision of the card as you read it, with card"}},"as":{{"type":"string","description":"What the rest of this call names the new card by, in inside and after: a short name like move-1"}},"card_kind":{{"type":"string","description":"task, question, note, group, or a short name of your own"}},"title":{{"type":"string","description":"One line of at most 120 characters"}},"text":{{"type":"string","description":"Markdown of at most 4096 characters; an empty one clears it"}},"mark":{{"type":"string","enum":["open","done","dropped"]}},"asks":{{"type":"string","enum":["none","one","many","words"],"description":"How it is answered: by one of its choices, by several, or in words"}},"choices":{{"type":"array","maxItems":8,"items":{{"type":"string"}},"description":"What may be picked, with asks one or many"}},"inside":{{"type":"string","description":"The card it is inside: an id, or an as of this call; an empty one takes it out"}},"after":{{"type":"array","maxItems":16,"items":{{"type":"string"}},"description":"The cards it comes after, each an id or an as of this call"}},"params":{{"description":"Any JSON but null that this thread's page keeps on the card"}}}}}}}}{there}}}}}"#
+        r#"{{"type":"object","additionalProperties":false,"required":["cards"],"properties":{{"cards":{{"type":"array","minItems":1,"maxItems":20,"items":{{"type":"object","additionalProperties":false,"properties":{{"card":{{"type":"string","description":"The id of the card to change. Left out, a new one is put, which needs card_kind and title"}},"base":{{"type":"integer","description":"The revision of the card as you read it, with card"}},"as":{{"type":"string","description":"What the rest of this call names the new card by, in inside and after: a short name like move-1"}},"card_kind":{{"type":"string","description":"task, question, note, group, or a short name of your own"}},"title":{{"type":"string","description":"One line of at most 120 characters"}},"text":{{"type":"string","description":"Plain text of at most 4096 characters, shown as it is written: no Markdown, and each link as its bare address. An empty one clears it"}},"mark":{{"type":"string","enum":["open","done","dropped"]}},"asks":{{"type":"string","enum":["none","one","many","words"],"description":"How it is answered: by one of its choices, by several, or in words"}},"choices":{{"type":"array","maxItems":8,"items":{{"type":"string"}},"description":"What may be picked, with asks one or many"}},"inside":{{"type":"string","description":"The card it is inside: an id, or an as of this call; an empty one takes it out"}},"after":{{"type":"array","maxItems":16,"items":{{"type":"string"}},"description":"The cards it comes after, each an id or an as of this call"}},"params":{{"description":"Any JSON but null that this thread's page keeps on the card"}}}}}}}}{there}}}}}"#
     );
     let write = format!(
         r#"{{"type":"object","additionalProperties":false,"required":["key","value","at_revision"],"properties":{{"key":{{"type":"string"}},"value":{{"description":"Any JSON value; null removes the key"}},"at_revision":{{"type":"integer","description":"The revision of the key as you read it, or 0 for one that is new"}}{there}}}}}"#
@@ -404,13 +404,13 @@ mod tests {
         );
         assert_eq!(
             question.inside,
-            Some(Some(CardLink::New("move".to_owned())))
+            Inside::Set(CardLink::New("move".to_owned()))
         );
         assert_eq!(
             (question.asks, known.mark),
             (Some(Asks::One), Some(Mark::Done))
         );
-        assert_eq!((&known.inside, &known.title), (&Some(None), &None));
+        assert_eq!((&known.inside, &known.title), (&Inside::Clear, &None));
         assert!(matches!(known.of, CardOf::Known { base: 3, .. }));
         let written = r#"{"key":"board/1","value":[1,2],"at_revision":3}"#;
         let Parsed::Write {

@@ -287,6 +287,32 @@ async fn a_schedule_that_starts_nothing_says_why_and_one_of_a_note_has_no_run() 
     }
 }
 
+/// A time at which nothing could be started is an error, whatever kept it
+/// from it: the row that says so and the count beside it are one.
+#[tokio::test]
+async fn a_time_that_was_refused_is_counted_as_it_is_drawn() {
+    let home = Home::open().await;
+    // No run is given so much, which is said as input that cannot be used.
+    let much = json!({ "text": "x".repeat(crate::runs::MAX_INPUT_BYTES) });
+    let starts = json!({ "reagent": {
+        "entry": "r:local.http", "function": "api#fetch", "input": much,
+    } });
+    let kind = sanctum::authority::StandingKind::Schedule;
+    home.places(kind, starts).await;
+    assert!(home.claims().await.is_empty());
+    let mut streams = Streams::of(&home).await;
+    let [drawn] = &picture(&mut streams.occurrences).await[..] else {
+        panic!("one time")
+    };
+    assert_eq!(
+        (&drawn["kind"], &drawn["reason"]["class"]),
+        (&json!("failed"), &json!("invalid_argument"))
+    );
+    let schedule = &picture(&mut streams.schedules).await[0];
+    let counts = (&schedule["run_count"], &schedule["error_count"]);
+    assert_eq!(counts, (&json!(1), &json!(1)));
+}
+
 /// So many of the times schedules came due are kept and no more, and the
 /// last of them are drawn.
 #[tokio::test]

@@ -6,7 +6,7 @@
 
 use aqua_core::{
     BrainEnd, BrainRequest, CallId, CardEdit, CardOf, CardsSpec, Decision, Delta, EndReason,
-    FrameTarget, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind,
+    FrameTarget, Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind,
     PUT_CARDS, PendingCall, Phase, Place, SAY_ALOUD, ScheduleNote, Settlement, StateKey,
     StepRecord, StopReason, TimerId, ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget,
     TurnEvent, TurnState, WRITE_FRAME_STATE, WaitFor, Widening, step,
@@ -1004,7 +1004,7 @@ fn nothing_a_brain_wrote_is_printed() {
                 mark: None,
                 asks: None,
                 choices: Some(vec![text()]),
-                inside: None,
+                inside: Inside::Keep,
                 after: None,
                 params: Some(answer.clone()),
             }],

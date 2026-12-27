@@ -6,6 +6,7 @@
 /** Answer, dismiss or change cards of a thread. */
 export interface CardActArgs {
   acts: Array<Act>;
+  frame?: FrameId;
   thread: ThreadRef;
 }
 export type CardActAnswer = { acted: { cards: Array<Now> } } | { refused: { at: number; reason: "stale"; revision: Revision } };
@@ -73,6 +74,8 @@ export interface Dismiss {
   card: ThreadCardId;
 }
 
+export type FrameId = string;
+
 export interface Now {
   card: ThreadCardId;
   revision: Revision;
@@ -117,6 +120,7 @@ export const operations = {
     "words": {
       "labels": {
         "acts": "What to do",
+        "frame": "Page",
         "thread": "Thread"
       },
       "title": "Use these cards"

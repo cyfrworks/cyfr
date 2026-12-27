@@ -32,8 +32,8 @@ type Ends<T> = dyn Fn(&str, u64) -> Result<Option<T>, Refusal> + Send;
 
 /// How a change of what is shown is told.
 pub enum Telling<T> {
-    /// As the item this makes at the time it is given, and then everything
-    /// anew.
+    /// As the item this makes at the time it is given, and by nothing else:
+    /// whoever hears it reads everything anew.
     Whole(Box<dyn Fn(u64) -> Result<T, Refusal> + Send>),
     /// As each item that is another or was not there. Of one that is there no
     /// more it is what this makes of its key at the time it is given, and
@@ -108,14 +108,11 @@ where
                     });
                 self.waiting.extend(told);
             }
-            telling => {
-                if let (Telling::Whole(reset), false) = (telling, anew) {
-                    self.waiting.push_back(Projected::Item {
-                        refresh: false,
-                        data: reset(at)?,
-                    });
-                    self.waiting.push_back(Projected::Resync {});
-                }
+            Telling::Whole(reset) if !anew => self.waiting.push_back(Projected::Item {
+                refresh: false,
+                data: reset(at)?,
+            }),
+            Telling::Each(_) | Telling::Whole(_) => {
                 let items = items.into_iter().map(|(_, data)| Projected::Item {
                     refresh: true,
                     data,

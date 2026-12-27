@@ -6,24 +6,26 @@
 //! (`tests/fixtures/cards_stream.json`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use aqua::ops::card::{Card, CardAsks, CardStands};
 use aqua::ops::{
     CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardOpenLink,
     CardOpenLinkAnswer, CardsChanges, CardsHandlers, ThreadHandlers, ThreadUpdate,
 };
-use arca::Lane;
+use arca::{AthanorRead, Lane, SharedTx};
 use opus::RunState;
 use opus::testkit::Scripted;
+use prima::digest::Digest;
 use prima::json::{Document, write};
 use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{
-    Class, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, ThreadCardId, ThreadId, ThreadRef,
-    TurnId,
+    Class, EntryRef, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, ThreadCardId, ThreadId,
+    ThreadRef, TurnId,
 };
 use sanctum::testing::{self, AllowGate, Parts, athanor_of, people, person};
-use sanctum::{Event, RawSubject, Source};
+use sanctum::{Caller, EntryFacts, Event, FrameBinding, FrameFacts, NewFrame, RawSubject, Source};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
@@ -524,7 +526,7 @@ async fn long_lists_are_read_in_pages() {
         let call = admitted::<CardList>(&home, me(), "l", &args).await;
         let CardListAnswer::Cards { cards, next } =
             CardHandlers::list(&*home.aqua, call).await.unwrap();
-        assert!(cards.len() <= 4, "{}", cards.len());
+        assert!((1..=7).contains(&cards.len()), "{}", cards.len());
         titles.extend(cards.into_iter().map(|it| it.title));
         match next {
             Some(next) => args["after"] = json!(next),
@@ -618,6 +620,184 @@ async fn what_a_page_says_is_told_to_aqua_once_as_it_stands() {
     assert!(read_by(&home, turn).await.unwrap().contains(&lent));
 }
 
+/// A wake that was passed while its person was out keeps no page of theirs
+/// from being heard once they are back.
+#[tokio::test]
+async fn a_page_is_heard_again_once_its_person_is_back() {
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let sends = async |key: &'static str, value: i64| {
+        let frames = home.compendium.frames();
+        let value = prima::json::read(value.to_string().as_bytes()).unwrap();
+        let sent = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+            let whose = (thread, me());
+            compendium::testkit::sends(&frames, &rows, whose, (key, &value), &ScopeSet::new())
+        });
+        sent.await.unwrap();
+    };
+    sends("a", 1).await;
+    testing::deny(&home.sanctum, me()).await;
+    hears(&home, "aqua.wake").await;
+    assert!(home_said(&home, thread).await.is_empty());
+    testing::readmit(&home.sanctum, me()).await;
+    sends("a", 2).await;
+    hears(&home, "aqua.wake").await;
+    let said = ["This thread's page keeps:", r#""a" at revision 2 is 2"#].join("\n");
+    assert_eq!(home_said(&home, thread).await, [said]);
+}
+
+/// A canvas everyone holds, and each shared thread is drawn by.
+struct Canvas(compendium::testkit::Facts);
+
+impl EntryFacts for Canvas {
+    fn manifest(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Option<Digest>, Refusal> {
+        self.0.manifest(rows, entry)
+    }
+
+    fn frame(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Option<FrameFacts>, Refusal> {
+        self.0.frame(rows, entry)
+    }
+
+    fn page(&self, _rows: &SharedTx<'_, '_>) -> Result<Option<FrameFacts>, Refusal> {
+        Ok(compendium::testkit::frame_facts_of(&canvas()))
+    }
+}
+
+fn canvas() -> EntryRef {
+    EntryRef::parse("t:local.canvas:0.15.6").unwrap()
+}
+
+/// A page does what it asks with cards for as long as it is open, and in the
+/// thread it draws: once it is over it changes nothing, though its person
+/// sits there still.
+#[tokio::test]
+async fn a_page_that_is_over_does_nothing_with_cards() {
+    let parts = Parts {
+        entries: Arc::new(Canvas(compendium::testkit::facts())),
+        ..Parts::default()
+    };
+    let home = home_of(Scripted::default(), parts, |parts| {
+        AllowGate::default().sanctum(parts)
+    });
+    let caller = person(me());
+    testing::known(&home.sanctum, &[&caller]).await;
+    let (shared, own) = (people().thread, workspace(&home).await);
+    let session = caller.session().unwrap().clone();
+    for thread in [ThreadRef::Shared(shared), ThreadRef::Own(own)] {
+        let note = json!([{ "card_kind": "note", "title": "Tea" }]);
+        let card = puts(&home, thread, note).await.unwrap()[0].0;
+        let (sanctum, of) = (home.sanctum.clone(), session.clone());
+        let opened = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let facts = compendium::testkit::frame_facts_of(&canvas()).unwrap();
+            let own = arca::testkit::athanor(tx, athanor_of(me()));
+            let frame = |binding| NewFrame {
+                entry: canvas(),
+                manifest: facts.manifest,
+                binding,
+            };
+            match thread {
+                ThreadRef::Own(thread) => {
+                    let frame = frame(FrameBinding::Thread(thread));
+                    sanctum.frames().open(tx, &own, &of, frame)
+                }
+                ThreadRef::Shared(thread) => {
+                    let seat = arca::testkit::seated(tx, thread, me());
+                    let frame = frame(FrameBinding::Shared(thread));
+                    sanctum.frames().open_seated(tx, &own, &seat, &of, frame)
+                }
+            }
+        });
+        let frame = opened.await.unwrap();
+        let retitles = async |who: &Caller, thread: ThreadRef, base: u64| {
+            let args = json!({ "thread": thread, "frame": frame, "acts": [
+                { "change": { "card": card, "set": { "title": "Mint tea" }, "base": base } },
+            ] });
+            let gate = home.sanctum.gate();
+            let call = gate
+                .admit::<CardAct>(who, super::turns::raw(&args, "f"))
+                .await;
+            // It is admitted, and what it does is held to its frame.
+            let done = CardHandlers::act(&*home.aqua, call.unwrap()).await;
+            done.map(|_| ())
+                .map_err(|why| why.reason.as_str().to_owned())
+        };
+        assert_eq!(retitles(&caller, thread, 1).await, Ok(()));
+        let no_frame = || Err("frame_not_found".to_owned());
+        // It draws one thread and no other, for the session it is open in.
+        let other = match thread {
+            ThreadRef::Own(_) => ThreadRef::Shared(shared),
+            ThreadRef::Shared(_) => ThreadRef::Own(own),
+        };
+        assert_eq!(retitles(&caller, other, 2).await, no_frame());
+        assert_eq!(retitles(&person(me()), thread, 2).await, no_frame());
+
+        let (sanctum, of) = (home.sanctum.clone(), session.clone());
+        let closed = home.sanctum.store().write(Lane::Normal, move |tx| {
+            sanctum.frames().revoke(tx, &of, frame)
+        });
+        closed.await.unwrap();
+        assert_eq!(retitles(&caller, thread, 2).await, no_frame());
+        // Its person does, who is there still.
+        let by_hand = json!([
+            { "change": { "card": card, "set": { "title": "Tea" }, "base": 2 } },
+        ]);
+        assert_eq!(revisions(acts(&home, me(), thread, by_hand).await), [3]);
+    }
+}
+
+/// Whatever a page of cards holds, a turn is told all of it, and where to go
+/// on.
+#[tokio::test]
+async fn a_page_of_cards_fits_what_a_turn_is_told() {
+    let home = home(Scripted::default());
+    let thread = home.say("k1", "Hi").await;
+    // Most of each is its choices, and what is written of its parameters
+    // twice over.
+    let choices: Vec<_> = (0..8).map(|n| format!("{n}{}", "\"".repeat(99))).collect();
+    let params = json!({ "a": "\"".repeat(1_500) });
+    let card = |n: usize| {
+        json!({ "card_kind": "question", "title": format!("{n}"), "asks": "one",
+            "choices": choices, "params": params })
+    };
+    let cards: Vec<_> = (0..20).map(card).collect();
+    puts(&home, thread, json!(cards)).await.unwrap();
+    let (mut titles, mut args) = (Vec::new(), json!({ "thread": thread }));
+    loop {
+        let call = admitted::<CardList>(&home, me(), "l", &args).await;
+        let answer = CardHandlers::list(&*home.aqua, call).await.unwrap();
+        let written = serde_json::to_string(&answer).unwrap();
+        assert!(
+            written.len() <= aqua_core::MAX_RESULT_BYTES,
+            "{}",
+            written.len()
+        );
+        let told = aqua_core::ToolOutcome::of(prima::json::read(written.as_bytes()).unwrap());
+        let aqua_core::ToolOutcome::Done(told) = told else {
+            panic!("{told:?}")
+        };
+        let told: Value = serde_json::from_str(&write(told.value())).unwrap();
+        let CardListAnswer::Cards { cards, next } = answer;
+        assert_eq!(told["cards"]["next"], json!(next));
+        assert!(cards.len() > 1 || next.is_none(), "{}", cards.len());
+        titles.extend(cards.into_iter().map(|it| it.title));
+        match next {
+            Some(next) => args["after"] = json!(next),
+            None => break,
+        }
+    }
+    assert_eq!(titles, (0..20).map(|n| n.to_string()).collect::<Vec<_>>());
+}
+
 type Changes = Source<Event<Projected<Document>>>;
 
 async fn changes(home: &Home, thread: ThreadRef) -> Changes {
@@ -685,6 +865,24 @@ async fn picture(changes: &mut Changes) -> (Vec<Value>, Vec<String>) {
         }
     }
     (items, before)
+}
+
+/// The picture of `thread` after a change `changes` has said of it: by a
+/// `reset` and no more, after which whoever reads it reads it again.
+async fn again(home: &Home, changes: &mut Changes, thread: impl Into<Named>) -> Vec<Value> {
+    let thread = thread.into().0;
+    let said = told(changes).await;
+    let [Ok((false, reset))] = &said[..] else {
+        panic!("{said:?}")
+    };
+    let of = (&reset["kind"], &reset["id"]);
+    assert_eq!(of, (&json!("reset"), &json!(thread)));
+    assert_eq!(
+        names(reset),
+        BTreeSet::from(["at", "id", "kind", "revision"].map(str::to_owned))
+    );
+    *changes = self::changes(home, thread).await;
+    picture(changes).await.0
 }
 
 /// The names of the members of each kind of item, as the canvas reads them.
@@ -785,8 +983,7 @@ async fn a_canvas_is_drawn_every_card_it_shows_and_drawn_anew_after_each_change(
         { "change": { "card": of("Write")["id"], "set": { "params": "7" }, "base": 1 } },
     ]);
     assert_eq!(revisions(acts(&home, me(), thread, done).await), [2, 2]);
-    let (items, before) = picture(&mut changes).await;
-    assert_eq!(before, ["reset", "resync"]);
+    let items = again(&home, &mut changes, thread).await;
     let of = |title: &str| items.iter().find(|it| it["title"] == title).unwrap();
     assert_eq!(of("Where?")["answer"]["picked"], json!(["A", "B"]));
     assert_eq!(
@@ -864,13 +1061,12 @@ async fn a_day_draws_what_is_open_of_the_days_before_and_every_workspace() {
         [format!(r#"Dismissed {before} "Call the plumber""#)]
     );
     // A workspace that is renamed or put away is told as a card is.
-    let (_, before) = picture(&mut changes).await;
-    assert_eq!(before, ["reset", "resync"]);
+    again(&home, &mut changes, today).await;
     let away = json!({ "thread": busy, "archived": true });
     let call = admitted::<ThreadUpdate>(&home, me(), "u", &away).await;
     ThreadHandlers::update(&*home.aqua, call).await.unwrap();
-    let (items, before) = picture(&mut changes).await;
-    assert_eq!((items.len(), before.len()), (2, 2), "{items:?}");
+    let items = again(&home, &mut changes, today).await;
+    assert_eq!(items.len(), 2, "{items:?}");
 }
 
 #[tokio::test]
@@ -926,11 +1122,8 @@ async fn a_shared_thread_draws_its_cards_and_itself_and_wakes_nobody() {
         { "change": { "card": card, "set": { "title": "Book two seats" }, "base": 1 } },
     ]);
     assert_eq!(revisions(acts(&home, other, shared, done).await), [2]);
-    let (items, before) = picture(&mut changes).await;
-    assert_eq!(
-        (before.len(), &items[1]["title"]),
-        (2, &json!("Book two seats"))
-    );
+    let items = again(&home, &mut changes, shared).await;
+    assert_eq!(items[1]["title"], "Book two seats");
     assert!(begun.is_some() && home.begun().is_none());
     let said = home.read(me(), ThreadRef::Shared(shared)).await;
     assert_eq!(said.len(), 1, "{said:?}");

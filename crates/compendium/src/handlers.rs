@@ -965,9 +965,7 @@ impl FrameHandlers for Compendium {
             if at != call.args().at {
                 return Ok(match stands {
                     // It is the page this call set, asked for again.
-                    Some(page)
-                        if at > call.args().at && page.manifest.digest == copy.manifest() =>
-                    {
+                    Some(page) if at > call.args().at && copy.is(&page) => {
                         FramePageAnswer::Written { revision: at }
                     }
                     stands => FramePageAnswer::Changed {

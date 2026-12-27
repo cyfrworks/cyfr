@@ -5,8 +5,8 @@ family: cards
 owner: aqua
 
 streams:
-  # The cards a canvas of the thread draws, whole, and whole again after each
-  # change. Of a Daily thread they are of every day, and with them how each
+  # The cards a canvas of the thread draws, whole. A change is said by a
+  # `reset` and no more: whoever reads them reads them again. Of a Daily thread they are of every day, and with them how each
   # workspace stands. Of a shared one it is its cards and its own item, and
   # nothing of who is at work.
   cards.changes:

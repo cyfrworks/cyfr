@@ -19,7 +19,7 @@ mod turn;
 pub use brain::{asked, from_model, heard, to_model};
 pub use capture::{CapturedMessage, CapturedTurn, MessageKind};
 pub use cards::{
-    Asks, CardEdit, CardLink, CardOf, MAX_AFTER, MAX_CARDS, MAX_CHOICES, MAX_KIND_CHARS,
+    Asks, CardEdit, CardLink, CardOf, Inside, MAX_AFTER, MAX_CARDS, MAX_CHOICES, MAX_KIND_CHARS,
     MAX_PARAMS_BYTES, MAX_TEXT_CHARS, MAX_TITLE_CHARS, Mark, Question, is_line, is_text, params,
 };
 pub use links::links;

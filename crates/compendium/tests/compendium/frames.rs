@@ -555,6 +555,70 @@ async fn another_page_ends_what_was_open_on_the_one_before() {
     assert_eq!(refused.map(drop).unwrap_err().class, Class::NotFound);
 }
 
+/// The same manifest over other bytes is another page: whoever asks for that
+/// is not told that it is there.
+#[tokio::test]
+async fn a_page_of_other_bytes_is_not_the_one_that_was_set() {
+    let home = Live::new().await;
+    let thread = home.studio().await;
+    home.sets_page(thread).await;
+    let made = Folder::new();
+    let named = "entries/local/t/canvas/0.15.6";
+    copies(&seed_folder().join(named), &made.0.join(named));
+    let page = made.0.join(named).join("dist/index.html");
+    let bytes = [std::fs::read(&page).unwrap(), b"<!-- -->".to_vec()].concat();
+    std::fs::write(&page, bytes).unwrap();
+    let other = Shipped::read(&made.0, &entry("t:local.canvas:0.15.6")).unwrap();
+    let first = Shipped::read(&seed_folder(), &entry("t:local.canvas:0.15.6")).unwrap();
+    assert_eq!(other.manifest(), first.manifest());
+    assert_ne!(other.artifact(), first.artifact());
+
+    home.removes("t:local.canvas").await;
+    let athanor = home.athanor(&home.alice).await;
+    fill(&home.compendium, athanor, &[other]).await.unwrap();
+    let asks = async |at| {
+        let asked = home.pages(&home.alice, (thread, "t:local.canvas", at));
+        asked.await.unwrap()
+    };
+    let changed = FramePageAnswer::Changed {
+        canvas: Some(entry("t:local.canvas:0.15.6")),
+        revision: 1,
+    };
+    assert!(asks(0).await == changed);
+    assert!(asks(1).await == FramePageAnswer::Written { revision: 2 });
+    // And that one is there now, however often it is asked for.
+    assert!(asks(1).await == FramePageAnswer::Written { revision: 2 });
+}
+
+/// A folder of a test's own, which goes with it.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        let name = format!("cyfr-page-{}", std::process::id());
+        Self(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copies(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for held in std::fs::read_dir(from).unwrap() {
+        let held = held.unwrap();
+        let to = to.join(held.file_name());
+        if held.file_type().unwrap().is_dir() {
+            copies(&held.path(), &to);
+        } else {
+            std::fs::copy(held.path(), to).unwrap();
+        }
+    }
+}
+
 /// A page says something to its person's Aqua in a thread of theirs, once
 /// however often it does before the Aqua is told.
 #[tokio::test]
@@ -584,11 +648,12 @@ async fn a_page_of_ones_own_thread_says_what_it_keeps_to_ones_aqua() {
         FramePutAnswer::Changed { .. }
     ));
     let me = home.alice.person().unwrap();
-    let owed = [(
+    let owed = (
         "compendium.frame.sent".to_owned(),
         serde_json::json!({ "thread": own, "person": me }),
-    )];
-    assert_eq!(heard(&store).await, owed);
+    );
+    // Each is owed, and the first that is heard takes all there is.
+    assert_eq!(heard(&store).await, [owed.clone(), owed.clone(), owed]);
     let athanor = home.athanor(&home.alice).await;
     let takes = async || {
         let frames = home.compendium.frames();

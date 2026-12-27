@@ -739,7 +739,7 @@ async fn a_canvas_reads_and_works_with_the_cards_of_the_thread_it_draws() {
     house.cards.answers(json!({ "acted": { "cards": [] } }));
     let said = asks(&mut kernel, &frame, acts.clone()).await;
     assert_eq!(said["ok"], json!({ "accepted": {} }), "{said}");
-    let call = json!({ "thread": THREAD, "acts": [
+    let call = json!({ "thread": THREAD, "frame": frame, "acts": [
         { "answer": { "card": "tcd_1", "question": "0a", "picked": [1] } },
         { "change": { "card": "tcd_2", "set": { "text": "" }, "base": 4 } },
         { "dismiss": { "card": "tcd_3" } },

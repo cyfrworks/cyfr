@@ -91,6 +91,28 @@ pub enum CardLink {
     New(String),
 }
 
+/// What an entry says of the card its own is inside.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Inside {
+    /// Nothing: it stays where it is.
+    #[default]
+    Keep,
+    /// It is inside none.
+    Clear,
+    Set(CardLink),
+}
+
+impl Inside {
+    /// The card it names, if it names one.
+    pub fn link(&self) -> Option<&CardLink> {
+        match self {
+            Self::Set(link) => Some(link),
+            Self::Keep | Self::Clear => None,
+        }
+    }
+}
+
 /// Which card one entry of a call is of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,8 +135,7 @@ pub struct CardEdit {
     pub mark: Option<Mark>,
     pub asks: Option<Asks>,
     pub choices: Option<Vec<String>>,
-    /// `Some(None)` takes it out of the card it was inside.
-    pub inside: Option<Option<CardLink>>,
+    pub inside: Inside,
     pub after: Option<Vec<CardLink>>,
     pub params: Option<Document>,
 }

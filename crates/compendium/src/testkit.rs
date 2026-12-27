@@ -250,6 +250,12 @@ pub fn policy(entry: &str, manifest: &str) -> FramePolicy {
     FramePolicy::of(&manifest).expect("a tincture")
 }
 
+/// What the Gate is told of the shipped tincture `entry`.
+pub fn frame_facts_of(entry: &EntryRef) -> Option<FrameFacts> {
+    let held = Shelf::default().held(entry)?;
+    frame_facts(&held.manifest)
+}
+
 /// What the Gate is told of every entry CYFR ships.
 pub fn facts() -> Facts {
     Shelf::default().facts()

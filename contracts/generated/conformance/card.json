@@ -73,6 +73,7 @@
                 250
               ]
             },
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
@@ -108,6 +109,7 @@
                 250
               ]
             },
+            "frm_01a09fee-045b-770b-b745-a62792bb8798",
             "thr_01a09fee-045b-770b-b745-a62792bb8798"
           ],
           "expect": "refused",
@@ -1583,6 +1585,117 @@
           },
           "expect": "refused",
           "why": "acts with an item dismiss a text"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "answer": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "question": "aaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "frame left out"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "answer": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "question": "aaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "frame": null,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "frame null"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "answer": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "question": "aaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "frame": "",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "frame empty"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "answer": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "question": "aaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "frame": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "frame one character past its most"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "answer": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "question": "aaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798a",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "frame its example drawn out past its most"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "answer": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "question": "aaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "frame": "x",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "frame of another kind"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "answer": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "question": "aaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "frame": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "frame a number"
         },
         {
           "args": {

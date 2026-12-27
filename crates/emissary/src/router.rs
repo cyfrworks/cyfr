@@ -523,7 +523,10 @@ async fn projected(
             item = items.next() => item,
         };
         let Some(item) = item else {
-            return Some(STREAM_ENDED);
+            // What ended it may be what the frame itself stood on.
+            let open = stands(socket, session, frame).await;
+            let over = open.and_then(|open| open.reads(decl)).err();
+            return Some(over.unwrap_or(STREAM_ENDED));
         };
         let Ok(told) = serde_json::from_str::<Projected<Document>>(item.data.get()) else {
             return Some(UNREADABLE);
@@ -576,6 +579,7 @@ async fn cards(
     #[derive(Serialize)]
     struct Args<'a> {
         thread: ThreadRef,
+        frame: FrameId,
         acts: &'a [sync::Act],
     }
     let open = stands(socket, session, frame).await?;
@@ -588,6 +592,8 @@ async fn cards(
     }
     let call = Args {
         thread: open.thread()?,
+        // It may be over by the time they are done, and then they are not.
+        frame,
         acts: &asked.acts,
     };
     let came = called(socket, caller, OpName::declared("card.act"), &call).await?;

@@ -31,7 +31,9 @@ person's answer.
 
 A question is a card whose `asks` says how it is answered: `one` or `many`
 of its `choices`, at most eight, or `words`. The person may add words to
-what they pick. Say in the `text` which you recommend and why.
+what they pick. Say in the `text` which you recommend and why. A
+card's text is shown as it is written: plain sentences, no Markdown, and a
+link as its bare address.
 
 ```
 put_cards {"cards": [{"card_kind": "question", "title": "Where should the archive live?", "text": "I recommend a new file each month: each stays small and is easy to look through. One file grows for good.", "asks": "one", "choices": ["A new file each month", "One file", "Ask me later"]}, {"card_kind": "question", "title": "What should it be called?", "asks": "words"}]}
@@ -48,7 +50,7 @@ A card is inside another by its id, or by the `as` that the same call gives
 the other. The group shows how many of the tasks in it are done.
 
 ```
-put_cards {"cards": [{"as": "archive", "card_kind": "group", "title": "Archive the reports"}, {"as": "gather", "card_kind": "task", "title": "Gather last year's reports", "text": "All twelve are in `data/reports/`.", "inside": "archive"}, {"card_kind": "task", "title": "Write one file a month", "inside": "archive", "after": ["gather"]}]}
+put_cards {"cards": [{"as": "archive", "card_kind": "group", "title": "Archive the reports"}, {"as": "gather", "card_kind": "task", "title": "Gather last year's reports", "text": "All twelve are in data/reports/.", "inside": "archive"}, {"card_kind": "task", "title": "Write one file a month", "inside": "archive", "after": ["gather"]}]}
 ```
 
 To change a card, name its `card` and the `revision` you know of it as the

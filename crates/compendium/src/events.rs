@@ -16,8 +16,9 @@ pub const ENTRY_ACTIVATED: RecordKind = RecordKind::new("compendium.entry.activa
 pub const ENTRY_REMOVED: RecordKind = RecordKind::new("compendium.entry.removed");
 /// Owed when a build order has ended, however it did.
 pub const BUILD_ENDED: RecordKind = RecordKind::new("compendium.build.ended");
-/// Owed when a page says to its person's Aqua what it keeps. A thread is owed
-/// one at a time, whatever else is said there until it is consumed.
+/// Owed when a page says to its person's Aqua what it keeps. The first
+/// that is consumed is told all that was said until then, and the others find
+/// nothing.
 pub const FRAME_SENT: RecordKind = RecordKind::new("compendium.frame.sent");
 
 /// Rises when a version is stored.

@@ -159,8 +159,7 @@ CREATE TABLE compendium_frame_state (
 ) STRICT;
 
 -- The keys a page said to its person's Aqua, in the thread of theirs it
--- draws, that the Aqua was not told of yet. A thread that has any is owed one
--- record, however many it has.
+-- draws, that the Aqua was not told of yet.
 CREATE TABLE compendium_frame_sent (
     athanor_id TEXT NOT NULL,
     thread_id  TEXT NOT NULL,

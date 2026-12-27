@@ -5,13 +5,13 @@
 
 use std::sync::Arc;
 
-use aqua_core::{Asks, Mark, NewMessage, links};
+use aqua_core::{Asks, MAX_RESULT_BYTES, Mark, NewMessage, links};
 use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::json::Document;
 use prima::op::Projected;
 use prima::task::BoxFuture;
-use prima::{Actor, Class, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
-use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
+use prima::{Actor, Class, FrameId, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
+use sanctum::{Admitted, CallKey, Event, Execution, FrameBinding, Grant, Repeat, Session, Source};
 
 use crate::cards::{Acted, Cards, NO_CARD, Reach};
 use crate::crew::Crew;
@@ -34,7 +34,7 @@ use crate::ops::{
     ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
     ThreadUpdate, ThreadUpdateAnswer,
 };
-use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow};
+use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
 use crate::turns::{self, Begun};
 use crate::{Aqua, canvas, events};
@@ -60,6 +60,11 @@ const NO_NOTE: Refusal = Refusal::new(
     "A note is named by its number.",
 );
 
+const NO_FRAME: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("frame_not_found"),
+    "There is no such frame.",
+);
 const NO_THREAD_NAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("thread_unnamed"),
@@ -480,9 +485,10 @@ impl NoteHandlers for Aqua {
     }
 }
 
-/// The most one answer lists of cards, in bytes of what they say: a turn
-/// keeps no more of an answer than twice this, and is told of the rest.
-const LISTED_BYTES: usize = 16 * 1024;
+/// The most one answer that lists several cards is, in bytes as it is
+/// written: a turn is told all of it, and which card comes next. What is not
+/// of a card is well within the rest of what a turn is told.
+const LISTED_BYTES: usize = MAX_RESULT_BYTES - 1024;
 /// The most cards one answer lists.
 const LISTED: usize = 15;
 
@@ -552,14 +558,15 @@ fn list_cards(
     let (mut cards, mut read, mut bytes) = (Vec::new(), ScopeSet::new(), 0);
     while let Some(stands) = asked.peek() {
         let card = reach.whole(rows, stands.id)?.ok_or(NO_CARD)?;
-        let said = card.answer.as_ref().map_or(0, |it| it.words.len());
-        bytes += card.title.len() + card.text.len() + said;
-        bytes += card.params.as_ref().map_or(0, String::len);
+        let written_from = card.source_scopes.clone();
+        let card = listed(&reach, stands, card);
+        // With the comma after it.
+        bytes += written(&card)?.len() + 1;
         if !cards.is_empty() && (bytes > LISTED_BYTES || cards.len() == LISTED) {
             break;
         }
-        read.absorb(&card.source_scopes);
-        cards.push(listed(&reach, stands, card));
+        read.absorb(&written_from);
+        cards.push(card);
         asked.next();
     }
     if args.card.is_some() && cards.is_empty() {
@@ -589,11 +596,36 @@ fn holds_link(
     Ok(CardOpenLinkAnswer::Refused { reason })
 }
 
+/// Fails unless `frame`, which asks for the acts of `call`, is one its person
+/// has open in the session it came in and draws the thread they are in, as
+/// `tx` has it: a page that is over does nothing, whoever still sits there.
+fn draws(
+    engine: &Engine,
+    tx: &WriteTx<'_>,
+    call: &Admitted<CardAct>,
+    frame: FrameId,
+) -> Result<(), Refusal> {
+    let open = engine.sanctum.frames().enter(tx, frame)?;
+    let thread = match open.binding() {
+        FrameBinding::Thread(thread) => Some(ThreadRef::Own(thread)),
+        FrameBinding::Shared(thread) => Some(ThreadRef::Shared(thread)),
+        FrameBinding::Tincture => None,
+    };
+    let is_its = open.person() == call.person()
+        && open.share().is_none()
+        && call.session().map(Session::id) == Some(open.session())
+        && thread == Some(call.args().thread);
+    if is_its { Ok(()) } else { Err(NO_FRAME) }
+}
+
 impl CardHandlers for Aqua {
     fn act(&self, call: Admitted<CardAct>) -> BoxFuture<'_, Result<CardActAnswer, Refusal>> {
         let engine = self.engine.clone();
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
             let args = call.args();
+            if let Some(frame) = args.frame {
+                draws(&engine, tx, &call, frame)?;
+            }
             let acted = match args.thread {
                 at @ ThreadRef::Shared(thread) => {
                     let rows = tx.shared(&call.seat(tx, thread)?);
