@@ -248,6 +248,127 @@ async fn no_answer_from_before_opens_an_account_that_was_closed_since() {
     ended(&home, &me, "the one after").await;
 }
 
+/// Two sign-ins of an account the home has not met may be told different
+/// things of it. That it is closed holds whichever answer comes last: it ends
+/// what the other let in, and nobody is let in by the other after it.
+#[tokio::test]
+async fn of_two_first_readings_the_one_that_says_closed_holds() {
+    let unknown = (Class::NotFound, "account_unknown".to_owned());
+    for closed_comes_first in [false, true] {
+        let home = home();
+        let admin = home.alice().await;
+        lets_back(&home, &admin, &bob()).await;
+        let (log, closed) = (home.directory.slow(), home.directory.slow());
+        let by_log = begins(&home, &bob()).await;
+        home.directory.close(&bob().identifier);
+        let by_closed = begins(&home, &bob()).await;
+        if closed_comes_first {
+            closed.cancel();
+            assert_eq!(refused(by_closed.await.unwrap()), unknown);
+            log.cancel();
+            assert_eq!(refused(by_log.await.unwrap()), unknown);
+            let here = super::door::door(&home, &admin, "people").await;
+            assert_eq!(here.as_array().unwrap().len(), 1, "he was let in");
+        } else {
+            log.cancel();
+            let him = caller_of(&home, by_log.await.unwrap().unwrap()).await;
+            goes_on(&home, &him, "the control: he was let in").await;
+            closed.cancel();
+            assert_eq!(refused(by_closed.await.unwrap()), unknown);
+            ended(&home, &him, "his session").await;
+            let read_at = testing::read_at(&home.sanctum, person_of(&him)).await;
+            assert_eq!(read_at.0, 0);
+        }
+        // Open again, he comes in as anyone the door lets in does.
+        home.directory.serve(&bob().identifier, bob().log.clone());
+        let people = home.sanctum.people();
+        let opened = people.sign_in(signed(&home, &bob()).await).await;
+        let him = caller_of(&home, opened.unwrap()).await;
+        goes_on(&home, &him, "once it is open").await;
+    }
+}
+
+/// An account may be closed, opened and closed again while an answer is on its
+/// way. One that was asked for before the last closing opens nothing, though
+/// the account was closed then too, and one asked for after it does.
+#[tokio::test]
+async fn an_answer_from_between_two_closings_opens_nothing_after_the_second() {
+    for by_sign_in in [false, true] {
+        let home = home();
+        let me = home.alice().await;
+        let person = person_of(&me);
+        let chat = testing::chat_of(&home.sanctum, person).await;
+        let by_chat = testing::channel(chat, person);
+        let closes = async || {
+            home.directory.close(&alice().identifier);
+            testing::follow_all(&home.sanctum).await;
+            let read_at = testing::read_at(&home.sanctum, person).await;
+            assert_eq!(read_at.0, 0);
+        };
+        let opens = || {
+            let log = alice().log.clone();
+            home.directory.serve(&alice().identifier, log);
+        };
+        closes().await;
+        opens();
+        let arrives = home.directory.slow();
+        let (signing, following) = if by_sign_in {
+            (Some(begins(&home, &alice()).await), None)
+        } else {
+            home.directory.asked();
+            let sanctum = home.sanctum.clone();
+            let following = tokio::spawn(async move { testing::follow_all(&sanctum).await });
+            while home.directory.asked().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            (None, Some(following))
+        };
+        let between = home.alice().await;
+        goes_on(&home, &between, "the control: it was open").await;
+        closes().await;
+
+        arrives.cancel();
+        if let Some(signing) = signing {
+            let unknown = (Class::NotFound, "account_unknown".to_owned());
+            assert_eq!(refused(signing.await.unwrap()), unknown);
+        }
+        if let Some(following) = following {
+            following.await.unwrap();
+        }
+        let read_at = testing::read_at(&home.sanctum, person).await;
+        assert_eq!(read_at.0, 0, "it is open again");
+        ended(&home, &between, "the session between").await;
+        let waits = asks(&home, &by_chat).await.unwrap_err();
+        assert_eq!(waits.reason.as_str(), "directory_unread");
+
+        opens();
+        testing::follow_all(&home.sanctum).await;
+        assert_eq!(asks(&home, &by_chat).await, Ok(()));
+        let after = home.alice().await;
+        goes_on(&home, &after, "the session after").await;
+    }
+}
+
+/// A home that hears no answer goes by the keys it has, and by none of an
+/// account it heard is closed while it waited for one.
+#[tokio::test]
+async fn an_outage_from_before_a_closing_opens_nothing_after_it() {
+    let home = home();
+    let me = home.alice().await;
+    home.directory.reachable(false);
+    let fails = home.directory.slow();
+    let signing = begins(&home, &alice()).await;
+    home.directory.reachable(true);
+    home.directory.close(&alice().identifier);
+    testing::follow_all(&home.sanctum).await;
+    fails.cancel();
+    let unknown = (Class::NotFound, "account_unknown".to_owned());
+    assert_eq!(refused(signing.await.unwrap()), unknown);
+    ended(&home, &me, "her session").await;
+    let read_at = testing::read_at(&home.sanctum, person_of(&me)).await;
+    assert_eq!(read_at.0, 0);
+}
+
 /// A directory that serves the log again opens the account: what waited goes
 /// on and its person signs in, and nothing that ended comes back.
 #[tokio::test]

@@ -47,6 +47,7 @@ mod projection;
 mod purge;
 mod rates;
 mod reactions;
+mod readings;
 mod restore;
 mod room;
 mod rows;
@@ -144,6 +145,8 @@ struct Core {
     tools: Arc<dyn ToolProxy>,
     directory: Arc<dyn DirectoryTransport>,
     freshness: Freshness,
+    /// The readings of accounts that are under way.
+    readings: Arc<readings::Readings>,
     custody: Custody,
     chats: ports::Chats,
     /// The accounts whose tokens are being changed now.
@@ -262,6 +265,7 @@ impl Sanctum {
             tools: ports.tools,
             directory: ports.directory,
             freshness: ports.freshness,
+            readings: Arc::default(),
             custody: ports.custody,
             chats: ports.chats,
             renewals: grants::Renewals::default(),

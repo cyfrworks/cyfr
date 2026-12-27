@@ -46,6 +46,7 @@ use crate::link;
 use crate::live::whose;
 use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use crate::rates::{Client, Kind, Tried};
+use crate::readings::Began;
 use crate::rows::{
     AthanorRow, AthanorState, DeviceState, Door, DoorRow, Paused, PersonRow, SessionRow, SetupRow,
     StandingRow, StandingState,
@@ -474,9 +475,10 @@ fn taken(log: &[Value]) -> Result<Vec<(u64, Taken)>, Refusal> {
 }
 
 /// The account its log leaves now, and what the entries that were read take.
-/// Every entry is verified here. With what the home already `held` of it, the log is read from the entry that was
-/// its last and must begin with that very entry: one that is shorter, or
-/// that goes another way from there, is refused.
+/// Every entry is verified here. With what the home already `held` of it, the
+/// log is read from the entry that was its last and must begin with that very
+/// entry: one that is shorter, or that goes another way from there, is
+/// refused.
 async fn read(
     directory: &dyn DirectoryTransport,
     account: &str,
@@ -505,8 +507,8 @@ async fn read(
 }
 
 /// Keeps what a whole `log` of `person`'s account comes to, as a reading
-/// that was asked for at `at`, of an account that was not closed then, and
-/// arrives now, and says how far the home has read after.
+/// that was asked for at `at` and arrives now, and says how far the home has
+/// read after.
 #[cfg(feature = "testkit")]
 pub(crate) async fn arrives(
     core: &Arc<Core>,
@@ -516,12 +518,13 @@ pub(crate) async fn arrives(
 ) -> Result<u64, Refusal> {
     let entries: Result<Vec<_>, _> = log.iter().map(|it| json::read(it.as_bytes())).collect();
     let entries = entries.map_err(|_| REFUSED)?;
+    let state = State::walk(&entries, &Curves).map_err(|_| REFUSED)?;
     let reading = Reading {
-        state: State::walk(&entries, &Curves).map_err(|_| REFUSED)?,
+        began: core.readings.begin(&state.identifier.to_string()),
+        state,
         taken: taken(&entries)?,
         at: at.0,
         more: true,
-        was_closed: false,
     };
     Ok(kept(core, person, reading).await?.state.seq)
 }
@@ -545,13 +548,13 @@ pub(crate) struct Reading {
     at: u64,
     /// Whether its log says more than the home had of it.
     more: bool,
-    /// Whether the home had it closed when this reading began.
-    was_closed: bool,
+    /// What tells whether the account was closed since it began.
+    began: Arc<Began>,
 }
 
 /// `person`'s account as its directory's log leaves it now, read and
 /// written nowhere.
-async fn read_now(core: &Core, person: &PersonRow) -> Result<Reading, Unread> {
+async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result<Reading, Unread> {
     let (held, at) = (held_of(person)?, core.store.now().0);
     let (state, taken) = read(&*core.directory, &person.account, Some(&held)).await?;
     let more = state.head != held.head;
@@ -560,7 +563,7 @@ async fn read_now(core: &Core, person: &PersonRow) -> Result<Reading, Unread> {
         taken,
         at,
         more,
-        was_closed: person.is_closed(),
+        began: began.clone(),
     })
 }
 
@@ -571,9 +574,14 @@ async fn read_now(core: &Core, person: &PersonRow) -> Result<Reading, Unread> {
 /// believes no key of the account, and one that is reached on its own
 /// machine alone goes on with what it has. No home believes a key of an
 /// account that was closed.
-async fn read_again(core: &Core, person: &PersonRow, home: &Home) -> Result<Reading, Unread> {
+async fn read_again(
+    core: &Core,
+    person: &PersonRow,
+    home: &Home,
+    began: &Arc<Began>,
+) -> Result<Reading, Unread> {
     let now = core.store.now().0;
-    match read_now(core, person).await {
+    match read_now(core, person, began).await {
         Err(Unread::Refused(why)) if why.class == Class::Unavailable => {
             let is_over = core.freshness.is_over(person, now) && !local(home);
             if is_over || person.is_closed() {
@@ -584,7 +592,7 @@ async fn read_again(core: &Core, person: &PersonRow, home: &Home) -> Result<Read
                 taken: Vec::new(),
                 at: person.read_at,
                 more: false,
-                was_closed: false,
+                began: began.clone(),
             })
         }
         answered => answered,
@@ -606,37 +614,42 @@ fn local(home: &Home) -> bool {
 /// The account of `account` at `home`, whoever says they are of it. What
 /// its log says that the home had not read is kept at once, whether or not
 /// they are, since it may end what a key that is gone had opened, and so is
-/// that it was closed. Nothing is kept of an account the home has not met.
+/// that it was closed. Nothing is kept of an account the home has not met by
+/// then, which may be later than this began.
 pub(crate) async fn reading(
     core: &Arc<Core>,
     account: &str,
     home: &Home,
 ) -> Result<Reading, Refusal> {
+    // Before the home's own row is read: one from before a closing is of an
+    // account that is open.
+    let began = core.readings.begin(account);
     let (held, of) = (core.clone(), account.to_owned());
     let known = core
         .store
         .read(move |tx| held.rows(tx).person_of(&of).map_err(Refusal::from));
-    match known.await? {
-        Some(person) => match read_again(core, &person, home).await {
-            Ok(reading) if reading.more => kept(core, person.id, reading).await,
-            Ok(reading) => Ok(reading),
-            Err(Unread::Closed) => {
-                closed(core, person.id).await?;
-                Err(ACCOUNT_UNKNOWN)
-            }
-            Err(Unread::Refused(why)) => Err(why),
-        },
-        None => match read(&*core.directory, account, None).await {
-            Ok((state, taken)) => Ok(Reading {
+    let known = known.await?;
+    let read = match &known {
+        Some(person) => read_again(core, person, home, &began).await,
+        None => read(&*core.directory, account, None)
+            .await
+            .map(|(state, taken)| Reading {
                 state,
                 taken,
                 at: core.store.now().0,
                 more: false,
-                was_closed: false,
+                began,
             }),
-            Err(Unread::Closed) => Err(ACCOUNT_UNKNOWN),
-            Err(Unread::Refused(why)) => Err(why),
-        },
+    };
+    match (read, known) {
+        (Ok(reading), Some(person)) if reading.more => kept(core, person.id, reading).await,
+        (Ok(reading), _) => Ok(reading),
+        // Whoever was let in meanwhile is met by now.
+        (Err(Unread::Closed), _) => {
+            closed(core, account).await?;
+            Err(ACCOUNT_UNKNOWN)
+        }
+        (Err(Unread::Refused(why)), _) => Err(why),
     }
 }
 
@@ -660,7 +673,7 @@ pub(crate) fn keep(
     let Some(mut row) = rows.person(person)? else {
         return Ok(state.clone());
     };
-    if row.is_closed() && !reading.was_closed {
+    if reading.began.is_outdated() {
         return Err(ACCOUNT_UNKNOWN);
     }
     // A reading that came slower than another is of a log the home has
@@ -697,22 +710,25 @@ pub(crate) fn keep(
     Ok(state.clone())
 }
 
-/// Ends all that `person`'s account had opened here, which its directory says
-/// is closed: every session and every device of theirs, and whatever they
+/// Ends all that `account`, which its directory says is closed, had opened
+/// here: every session and every device of its person, and whatever they
 /// started. What stands for them waits, until the directory serves the
-/// account's log again.
-async fn closed(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
-    let held = core.clone();
+/// account's log again. Of an account the home has not met there is nothing to
+/// end, and as of any no reading that began before opens it.
+async fn closed(core: &Arc<Core>, account: &str) -> Result<(), Refusal> {
+    let (held, account) = (core.clone(), account.to_owned());
     let ended = core.store.write(Lane::Control, move |tx| {
+        held.readings.close(&account);
         let rows = held.rows_mut(tx);
-        let Some(mut row) = rows.person(person)?.filter(|row| !row.is_closed()) else {
+        let known = rows.person_of(&account)?;
+        let Some(mut row) = known.filter(|row| !row.is_closed()) else {
             return Ok(());
         };
         row.close();
         rows.set_person(&row)?;
-        end_sessions(&held, tx, person)?;
-        devices::end_where(&held, tx, person, |_| true)?;
-        held.rights.end_person(tx, person);
+        end_sessions(&held, tx, row.id)?;
+        devices::end_where(&held, tx, row.id, |_| true)?;
+        held.rights.end_person(tx, row.id);
         Ok::<_, Refusal>(())
     });
     ended.await
@@ -852,9 +868,10 @@ async fn pause(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
 /// is closed ends, and one that cannot be read or is not believed leaves what
 /// the home has.
 async fn follow(core: &Arc<Core>, person: &PersonRow) -> Result<(), Refusal> {
-    match read_now(core, person).await {
+    let began = core.readings.begin(&person.account);
+    match read_now(core, person, &began).await {
         Ok(reading) => kept(core, person.id, reading).await.map(drop),
-        Err(Unread::Closed) => closed(core, person.id).await,
+        Err(Unread::Closed) => closed(core, &person.account).await,
         Err(_) if core.freshness.is_over(person, core.store.now().0) => {
             pause(core, person.id).await
         }
@@ -1044,6 +1061,10 @@ impl Arrival {
         core: &Arc<Core>,
         tx: &WriteTx<'_>,
     ) -> Result<(PersonId, bool), Refusal> {
+        // Of an account the home has not met no row says that it was closed.
+        if self.reading.began.is_outdated() {
+            return Err(ACCOUNT_UNKNOWN);
+        }
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [person, athanor] = self.ids;
         if let Some(brought) = &self.setup {
