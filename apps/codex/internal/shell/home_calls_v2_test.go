@@ -444,10 +444,10 @@ func TestCard_AnAnswerThatIsNoSettlementIsNotSaidAsConfirmedOrAsRefused(t *testi
 		"a cancellation":                   settled(confirmCard, 1, "cancel"),
 		"a settlement under no name":       {"card": confirmCard, "revision": 1, "verdict": "sign"},
 		"a settlement beside another":      {"settled": map[string]any{"card": confirmCard, "revision": 1, "verdict": "sign"}, "refused": map[string]any{}},
-		"the CYFR not knowing":             {"class": "uncertain", "message": "It may have been done."},
-		"an answer it could not read":      {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong."},
-		"a call it stopped part way":       {"class": "cancelled", "message": "Stopped."},
-		"a call that took too long":        {"class": "timeout", "message": "It took too long."},
+		"the CYFR not knowing":             refuses("uncertain", "It may have been done."),
+		"an answer it could not read":      {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong.", "stage": "handler"},
+		"a call it stopped part way":       refuses("cancelled", "Stopped."),
+		"a call that took too long":        refuses("timeout", "It took too long."),
 		"a member in capitals":             {"settled": map[string]any{"Card": confirmCard, "revision": 1, "verdict": "sign"}},
 		"a verdict in capitals":            {"settled": map[string]any{"card": confirmCard, "revision": 1, "VERDICT": "sign", "verdict": nil}},
 		"a member the catalog has none of": {"settled": map[string]any{"card": confirmCard, "revision": 1, "verdict": "sign", "note": "done"}},
@@ -468,12 +468,7 @@ func TestCard_AnAnswerThatIsNoSettlementIsNotSaidAsConfirmedOrAsRefused(t *testi
 	}
 	// A refusal that names no class this device reads says nothing of
 	// whether the card was settled.
-	for name, refusal := range map[string]map[string]any{
-		"a refusal of no class":             {},
-		"a refusal whose class is a number": {"class": 42},
-		"a refusal whose class is empty":    {"class": "", "message": "No."},
-		"a refusal of a class in capitals":  {"Class": "forbidden", "message": "No."},
-	} {
+	for name, refusal := range unreadRefusals() {
 		t.Run(name, func(t *testing.T) {
 			home, b, p := confirmable(t)
 			b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
@@ -510,7 +505,7 @@ func TestCard_AnAnswerThatIsNoSettlementIsNotSaidAsConfirmedOrAsRefused(t *testi
 		home, b, p := confirmable(t)
 		b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 		home.mu.Lock()
-		home.settledAs = map[string]any{"class": "conflict", "message": "That card was answered already."}
+		home.settledAs = refuses("conflict", "That card was answered already.")
 		home.mu.Unlock()
 		page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}}))
 		if !strings.Contains(page, "CYFR did not take the confirmation: That card was answered already.") || strings.Contains(page, unknownConfirmation) {
@@ -709,8 +704,8 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 		"an admission that names none":     {"admitted": map[string]any{}},
 		"an answer of two":                 {"admitted": map[string]any{"device": waitingRef}, "refused": map[string]any{"device": waitingRef}},
 		"an answer under no name":          {"device": waitingRef},
-		"the CYFR not knowing":             {"class": "uncertain", "message": "It may have been done."},
-		"an answer it could not read":      {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong."},
+		"the CYFR not knowing":             refuses("uncertain", "It may have been done."),
+		"an answer it could not read":      {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong.", "stage": "handler"},
 		"a member in capitals":             {"admitted": map[string]any{"DEVICE": waitingRef}},
 		"a device in capitals beside none": {"admitted": map[string]any{"Device": waitingRef, "device": nil}},
 		"a member the catalog has none of": {"admitted": map[string]any{"device": waitingRef, "at": 1}},
@@ -730,12 +725,7 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 	}
 	// A refusal that names no class this device reads says nothing of
 	// whether the device was let in.
-	for name, refusal := range map[string]map[string]any{
-		"a refusal of no class":             {},
-		"a refusal whose class is a number": {"class": 42},
-		"a refusal whose class is empty":    {"class": "", "message": "No."},
-		"a refusal of a class in capitals":  {"Class": "forbidden", "message": "No."},
-	} {
+	for name, refusal := range unreadRefusals() {
 		t.Run(name, func(t *testing.T) {
 			home, b, p := deviceAsked(t)
 			b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
@@ -752,11 +742,80 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 		home, b, p := deviceAsked(t)
 		b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
 		home.mu.Lock()
-		home.admitted = map[string]any{"class": "forbidden", "message": "You may not let devices in here."}
+		home.admitted = refuses("forbidden", "You may not let devices in here.")
 		home.mu.Unlock()
 		b.post("/passkey/decide", url.Values{"ref": {waitingRef}, "key": {digest}, "decision": {"approve"}, "secret": {p}})
 		if page := b.page(); !strings.Contains(page, "The device was not let in: You may not let devices in here.") || strings.Contains(page, unknown) {
 			t.Fatalf("a refusal is said as:\n%s", page)
 		}
 	})
+}
+
+// unreadRefusals are refusals this device does not read whole, each of
+// which says nothing of whether the CYFR did what was asked.
+func unreadRefusals() map[string]map[string]any {
+	whole := func(change func(map[string]any)) map[string]any {
+		refusal := refuses("forbidden", "No.")
+		change(refusal)
+		return refusal
+	}
+	set := func(name string, value any) map[string]any {
+		return whole(func(m map[string]any) { m[name] = value })
+	}
+	without := func(name string) map[string]any {
+		return whole(func(m map[string]any) { delete(m, name) })
+	}
+	return map[string]map[string]any{
+		"a refusal of no class":                    {},
+		"a refusal that names its class alone":     {"class": "forbidden"},
+		"a refusal whose class is a number":        set("class", 42),
+		"a refusal whose class is empty":           set("class", ""),
+		"a refusal whose class is in capitals":     set("class", "Internal"),
+		"a refusal of a class there is none of":    set("class", "teapot"),
+		"a refusal under a member in capitals":     whole(func(m map[string]any) { delete(m, "class"); m["Class"] = "forbidden" }),
+		"a refusal whose message is a number":      set("message", 42),
+		"a refusal with no message":                without("message"),
+		"a refusal with no reason":                 without("reason"),
+		"a refusal whose reason is empty":          set("reason", ""),
+		"a refusal with no stage":                  without("stage"),
+		"a refusal whose stage is none":            set("stage", nil),
+		"a refusal with a member there is none of": set("note", "No."),
+		"a refusal with a card it asks nothing by": set("card", confirmCard),
+		"a confirmation asked for with no card":    set("class", "confirmation_required"),
+	}
+}
+
+// A refusal read whole is the CYFR's word that nothing was done only by
+// the classes that say so; by the others, and by one that is not read, it
+// is left open whether it was.
+func TestRefusal_OnlyAClassByWhichNothingIsDoneSaysSo(t *testing.T) {
+	refused := func(refusal map[string]any) error {
+		raw, _ := json.Marshal(refusal)
+		return &IntentError{Raw: raw}
+	}
+	for _, class := range definiteClasses {
+		refusal := refuses(class, "No.")
+		if class == "confirmation_required" {
+			refusal["card"] = confirmCard
+		}
+		if named, read := refusalClass(refused(refusal)); !read || named != class || unknownOutcome(refused(refusal)) {
+			t.Errorf("%s reads as %q (%v) and leaves the outcome open", class, named, read)
+		}
+	}
+	for _, class := range openClasses {
+		if named, read := refusalClass(refused(refuses(class, "No."))); !read || named != class || !unknownOutcome(refused(refuses(class, "No."))) {
+			t.Errorf("%s reads as %q (%v) and says nothing was done", class, named, read)
+		}
+	}
+	if len(definiteClasses) != 12 || len(openClasses) != 4 {
+		t.Errorf("%d classes say nothing was done and %d leave it open", len(definiteClasses), len(openClasses))
+	}
+	for name, refusal := range unreadRefusals() {
+		if _, read := refusalClass(refused(refusal)); read || !unknownOutcome(refused(refusal)) {
+			t.Errorf("%s is read, or says nothing was done", name)
+		}
+	}
+	if unknownOutcome(nil) || !unknownOutcome(context.DeadlineExceeded) {
+		t.Error("no failure leaves the outcome open, or an answer that did not arrive closes it")
+	}
 }

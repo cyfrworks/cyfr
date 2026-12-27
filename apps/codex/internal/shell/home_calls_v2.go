@@ -6,6 +6,7 @@
 package shell
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -124,15 +125,16 @@ const maxRevision = 1<<53 - 1
 // knowing whether the CYFR did what was asked: the answer did not arrive,
 // or the CYFR says that it does not know, that it failed or stopped part
 // way, or that what the operation answered could not be read, or its
-// refusal names no class this device reads. Any other refusal of the
-// CYFR's is its word that nothing was done.
+// refusal is none this device reads whole (refusalClass). Only a refusal
+// read whole, of a class by which nothing is done, is the CYFR's word that
+// nothing was done.
 func unknownOutcome(err error) bool {
 	var refused *IntentError
 	if !errors.As(err, &refused) {
 		return err != nil
 	}
 	class, read := refusalClass(err)
-	return !read || slices.Contains([]string{"uncertain", "internal", "timeout", "cancelled"}, class)
+	return !read || !slices.Contains(definiteClasses, class)
 }
 
 // uncertainError is a confirmation whose outcome this device does not
@@ -156,16 +158,44 @@ func (s *Shell) unconfirmed(err error) string {
 	return "CYFR did not take the confirmation: " + s.sentence(err)
 }
 
+// The classes a CYFR refuses a call by (crates/prima's Class): those by
+// which nothing was done, and those that leave it open whether it was.
+var (
+	definiteClasses = []string{"unauthenticated", "forbidden", "confirmation_required", "setup_required",
+		"invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt"}
+	openClasses = []string{"timeout", "cancelled", "uncertain", "internal"}
+)
+
 // refusalClass is the class the CYFR's refusal of a call names, err being
-// that refusal: an object whose class, so spelled, is text. It is not read
-// where err is no refusal or its class is none.
+// that refusal as every surface writes one: a closed object of its class,
+// one of the classes there are, a reason, a message and the stage that
+// refused, each text so spelled and none but the message empty, and the
+// card it raised where, and only where, it asks for a confirmation. A
+// refusal that is any other is not read.
 func refusalClass(err error) (class string, read bool) {
 	var refused *IntentError
 	var said map[string]json.RawMessage
-	if !errors.As(err, &refused) || json.Unmarshal(refused.Raw, &said) != nil || json.Unmarshal(said["class"], &class) != nil {
+	if !errors.As(err, &refused) || json.Unmarshal(refused.Raw, &said) != nil {
 		return "", false
 	}
-	return class, class != ""
+	texts := map[string]string{}
+	for name, value := range said {
+		var text string
+		if !slices.Contains([]string{"class", "reason", "message", "stage", "card"}, name) ||
+			string(bytes.TrimSpace(value)) == "null" || json.Unmarshal(value, &text) != nil {
+			return "", false
+		}
+		texts[name] = text
+	}
+	_, messaged := texts["message"]
+	card, carded := texts["card"]
+	class = texts["class"]
+	known := slices.Contains(definiteClasses, class) || slices.Contains(openClasses, class)
+	if !known || texts["reason"] == "" || texts["stage"] == "" || !messaged ||
+		carded != (class == "confirmation_required") || (carded && card == "") {
+		return "", false
+	}
+	return class, true
 }
 
 // refusedAs is whether err is the CYFR's refusal of a call, of class.

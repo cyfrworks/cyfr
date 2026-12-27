@@ -38,6 +38,11 @@ func unreadable(h *fakeHome, ref string) {
 	h.cardSays[ref] = map[string]any{"signing": "e30"}
 }
 
+// refuses is a refusal of class in the words message, as a CYFR writes one.
+func refuses(class, message string) map[string]any {
+	return map[string]any{"class": class, "reason": class, "message": message, "stage": "handler"}
+}
+
 // cardNamed is the id of a card made of name, as a CYFR mints one.
 func cardNamed(name string) string {
 	sum := sha256.Sum256([]byte(name))
@@ -163,7 +168,7 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 	case "system.card":
 		ref := stringOf(args, "reference")
 		if h.pending[ref] == nil || len(args) != 1 {
-			return nil, map[string]any{"class": "not_found", "reason": "not_found", "message": "There is no such card."}
+			return nil, refuses("not_found", "There is no such card.")
 		}
 		return map[string]any{"card": h.cardFor(ref)}, nil
 	case "system.settle":
@@ -174,14 +179,14 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 			}
 		}
 		if ref == "" {
-			return nil, map[string]any{"class": "not_found", "reason": "not_found", "message": "There is no such card."}
+			return nil, refuses("not_found", "There is no such card.")
 		}
 		if revision, _ := args["revision"].(json.Number); revision.String() != fmt.Sprint(h.cardFor(ref)["revision"]) {
-			return nil, map[string]any{"class": "conflict", "message": "That card is another one now."}
+			return nil, refuses("conflict", "That card is another one now.")
 		}
 		answer, err := account.ParseFragment(stringOf(args, "signed"))
 		if err != nil || args["verdict"] != "sign" || !h.answered(h.signing(ref), answer, binding) {
-			return nil, map[string]any{"class": "unauthenticated", "message": "That answer does not confirm this change"}
+			return nil, refuses("unauthenticated", "That answer does not confirm this change")
 		}
 		h.confirmed = append(h.confirmed, map[string]any{"ref": ref})
 		if h.settleRefused != nil {
