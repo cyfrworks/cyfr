@@ -43,6 +43,8 @@ HOSTED="$WORK/hosted"
 HOSTED_ROOT=/var/lib/cyfr-hostd
 HOSTED_PORT=""
 HOSTED_LOG=""
+# What a container of the daemon's program is started with, last of all.
+HOSTED_RUNS=()
 
 hosted_build() {
   [ -z "$HOSTED_IMAGE" ] || return 0
@@ -69,7 +71,6 @@ hosted_env() {
 
 hosted_start() {
   local directory_port closes=$((SECONDS + READY_TIMEOUT))
-  local -a runs
   cell_pick_port HOSTED_PORT || fail "could not pick cyfr-hostd's port"
   cell_pick_port directory_port || fail "could not pick the directory's port"
   HOSTED_DIRECTORY="http://$CELL_DIRECTORY_ADDRESS:$directory_port"
@@ -79,16 +80,16 @@ hosted_start() {
   cell_directory_start "$HOSTED"
   if [ -n "$HOSTED_IMAGE" ]; then
     # By its own entrypoint, which is the daemon.
-    runs=("$HOSTED_IMAGE")
+    HOSTED_RUNS=("$HOSTED_IMAGE")
   else
-    runs=(--volume "$HOSTED_PROGRAM:/usr/local/bin/cyfr-hostd:ro" --volume "$REL/bin/cyfrd:/usr/local/bin/cyfrd:ro"
+    HOSTED_RUNS=(--volume "$HOSTED_PROGRAM:/usr/local/bin/cyfr-hostd:ro" --volume "$REL/bin/cyfrd:/usr/local/bin/cyfrd:ro"
       --volume "$REL/bin/cyfr-teller:/usr/local/bin/cyfr-teller:ro" --volume "$REL/share/cyfr:/usr/share/cyfr:ro"
       "$V2_RUNS_IN" /usr/local/bin/cyfr-hostd)
   fi
   docker run --detach --init --name "$HOSTED_NAME" --network host --read-only --volume "$HOSTED_ROOT" \
     --cgroupns private --memory 4g --memory-swap 4g --pids-limit 4096 --log-opt max-size=20m \
     --security-opt writable-cgroups=true --security-opt seccomp=unconfined --cap-add SYS_PTRACE \
-    ${HEAVY_CHECK_CPUS:+--cpuset-cpus "$HEAVY_CHECK_CPUS"} "${runs[@]}" \
+    ${HEAVY_CHECK_CPUS:+--cpuset-cpus "$HEAVY_CHECK_CPUS"} "${HOSTED_RUNS[@]}" \
     serve --listen "127.0.0.1:$HOSTED_PORT" --directory "$HOSTED_DIRECTORY" \
     --prism /usr/share/cyfr/prism --seed /usr/share/cyfr/seed "$@" >/dev/null || fail "cyfr-hostd did not start"
   docker logs --follow "$HOSTED_NAME" >>"$HOSTED/boot.log" 2>&1 &
@@ -155,9 +156,11 @@ hosted_call() {
       --header 'Content-Type: application/json' --header "Idempotency-Key: hosted-$RANDOM$RANDOM$RANDOM" --data '{}'
 }
 
+# The command answers once the daemon has ended, and with it whatever is in its
+# container: it is run in one of its own, which has the daemon's socket.
 hosted_stop() {
   local exit
-  hosted node stop || fail "the operator could not end cyfr-hostd"
+  docker run --rm --name "$HOSTED_NAME-stop" --network none --memory 256m --volumes-from "$HOSTED_NAME" "${HOSTED_RUNS[@]}" node stop || fail "the operator could not end cyfr-hostd"
   exit="$(docker wait "$HOSTED_NAME")"
   [ "$exit" = 0 ] || fail "cyfr-hostd ended with $exit, not 0"
   wait "$HOSTED_LOG" 2>/dev/null || true
@@ -173,7 +176,7 @@ hosted_said() {
 }
 
 hosted_clear() {
-  docker rm --force --volumes "$HOSTED_NAME" >/dev/null 2>&1 || true
+  docker rm --force --volumes "$HOSTED_NAME" "$HOSTED_NAME-stop" >/dev/null 2>&1 || true
   [ -z "$HOSTED_LOG" ] || wait "$HOSTED_LOG" 2>/dev/null || true
   cell_directory_stop "$HOSTED"
 }
