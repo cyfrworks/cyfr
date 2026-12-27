@@ -18,18 +18,20 @@ use arca::AthanorRead;
 use prima::op::{Bounded, CallerClass, Effect, ScopeClass, TurnApproval};
 use prima::testkit::contracts_json;
 use prima::{
-    Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
-    Refusal, RunId, Stage, Stream, TurnId,
+    Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId,
+    Plane, Refusal, RunId, Secret, Stage, Stream, TurnId,
 };
 use sanctum::authority::{CallerKind, StandingKind, tables};
-use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person};
+use sanctum::testing::{
+    AllowGate, Directory, LiveGate, Made, Parts, alice, channel, people, person, stands,
+};
 use sanctum::{
     Caller, Execution, ExecutionFences, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{Value, json};
 
 const FAMILIES: [&str; 5] = ["card", "crew", "message", "note", "thread"];
 
@@ -268,6 +270,66 @@ async fn every_example_of_the_five_families_is_met_as_it_says_by_every_caller() 
         named("operations") + named("streams")
     });
     assert_eq!(examples.iter().sum::<usize>(), declared.len());
+}
+
+/// What `/new`, `/threads` and `/crew` would do is a person's own, in CYFR:
+/// neither a chat they paired nor whoever holds a chat's token is let to,
+/// however it is asked, and nothing comes of asking.
+#[tokio::test]
+async fn no_chat_makes_a_thread_or_lists_threads_or_the_crew() {
+    const ORIGIN: &str = "https://home.example";
+    let sanctum = LiveGate.sanctum(parts());
+    let (alice, people) = (alice(), sanctum.people());
+    let session = sanctum::testing::signs_in(&sanctum, &alice, ORIGIN);
+    let session = session.await.unwrap();
+    let me = people.session(&session.token, ORIGIN, Ingress::Loopback);
+    let me: Caller = me.await.unwrap().into();
+    let mine = me.person().unwrap();
+    let chat = async |number, by_token| {
+        let made = Made {
+            number,
+            kind: StandingKind::Channel,
+            by_token,
+            suspended: None,
+            revoked: false,
+        };
+        stands(&sanctum, mine, EntryId::mint(1, [1; 10]), made).await
+    };
+    let paired = channel(chat(1, false).await, mine);
+    // The other is found by its token, as a bridge that is no part of this
+    // home presents one.
+    let token = Secret::new(chat(2, true).await.to_string());
+    let by_token = sanctum.channels().token(&token, Ingress::Loopback).await;
+
+    let kinds = [
+        ("a paired chat", paired),
+        ("a chat's token", by_token.unwrap()),
+    ];
+    for (kind, caller) in kinds {
+        assert_eq!(caller.person(), Some(mine), "{kind}");
+        let gate = sanctum.gate();
+        macro_rules! is_refused {
+            ($op:ty, $args:expr) => {
+                let call = RawCall::new(raw(&$args));
+                let admitted = gate.admit::<$op>(&caller, call).await;
+                let refused = admitted.map(drop).unwrap_err();
+                let met = (refused.class(), refused.stage());
+                assert_eq!(met, (Class::Forbidden, Stage::Who), "{kind}");
+            };
+        }
+        is_refused!(ThreadCreate, json!({ "title": "Garden plans" }));
+        is_refused!(ThreadList, json!({}));
+        is_refused!(CrewList, json!({}));
+        // Each is let to what a chat is for, so it is the operation that is
+        // refused, and not the chat.
+        let says = RawCall::new(raw(&json!({ "body": "Hi" })));
+        let says = gate.admit::<MessageSend>(&caller, says).await;
+        assert!(says.is_ok(), "{kind}");
+    }
+    // And its person, who may, is.
+    let gate = sanctum.gate();
+    let listed = gate.admit::<ThreadList>(&me, RawCall::new(raw(&json!({}))));
+    assert!(listed.await.is_ok());
 }
 
 /// aqua.md §3.2: how many there are, whose they are, what a chat may call,
