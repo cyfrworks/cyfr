@@ -26,9 +26,9 @@ prima.workspace = true
 sanctum.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]
 arca = { workspace = true, features = ["testkit"] }
 aqua = { workspace = true, features = ["testkit"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }

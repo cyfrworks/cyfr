@@ -53,7 +53,7 @@ const FUNCTIONS: &[&str] = &[
 ];
 
 /// What FTS5 calls the tables it keeps an index in, after the index's name.
-const SHADOWS: &[&str] = &["config", "content", "data", "docsize", "idx"];
+pub(crate) const SHADOWS: &[&str] = &["config", "content", "data", "docsize", "idx"];
 
 /// What is being run.
 #[derive(Debug, Clone, Default)]

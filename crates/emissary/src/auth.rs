@@ -11,18 +11,14 @@
 //! its device was issued. Sanctum decides every one of them, and whoever is
 //! let in is kept by a cookie no script reads.
 
-use std::net::{IpAddr, SocketAddr};
-
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::header::SET_COOKIE;
-use opus::EgressPolicy;
 use prima::secret::Secret;
-use prima::task::BoxFuture;
 use prima::teller::GrantCode;
-use prima::{AdmissionEntry, Class, GateRejection, Reason, Refusal};
+use prima::{AdmissionEntry, Class, GateRejection, Refusal};
 use sanctum::device::unlock::COMPLETE_FORM;
-use sanctum::{Addresses, CameBack, NewSession, People, SignInAnswer};
+use sanctum::{CameBack, NewSession, People, SignInAnswer};
 use serde::Deserialize;
 
 use crate::Home;
@@ -39,11 +35,6 @@ const NOT_A_FORM: Refusal = surface(
     Class::InvalidArgument,
     "form_unreadable",
     "The form does not read.",
-);
-const NOWHERE: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("provider_unreached"),
-    "The account's provider could not be reached.",
 );
 
 /// What a door is asked: for what to sign, or with what was signed and what
@@ -173,23 +164,6 @@ struct Back {
     code: GrantCode,
 }
 
-/// Where a provider's name is found by this machine's own lookup, held to
-/// the home's one rule of where a request may go.
-struct Looked<'a>(&'a EgressPolicy);
-
-impl Addresses for Looked<'_> {
-    fn pin<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
-        Box::pin(async move {
-            let found: Vec<IpAddr> = match tokio::net::lookup_host((host, port)).await {
-                Ok(found) => found.map(|at| at.ip()).collect(),
-                Err(_) => Vec::new(),
-            };
-            let address = self.0.pick(host, found).ok_or(NOWHERE)?;
-            Ok(SocketAddr::new(address, port))
-        })
-    }
-}
-
 /// Connects the account a person authorized at their provider. Whoever
 /// posts what they came back with is that person, signed in: the grant is
 /// theirs alone to spend, and Sanctum holds it to that. Nothing of it is
@@ -203,13 +177,7 @@ pub(crate) async fn came_back(
     let body = body(request, MAX_DOOR_BYTES).await?;
     let Back { state, code } = object(&body)?;
     let (vault, came) = (home.sanctum.vault(), CameBack { state, code });
-    match &home.outside.addresses {
-        Some(addresses) => vault.connect(&caller, came, &**addresses).await?,
-        None => {
-            let looked = Looked(&home.site.egress);
-            vault.connect(&caller, came, &looked).await?
-        }
-    };
+    vault.connect(&caller, came, &*home.site.addresses).await?;
     Ok(said(&Nothing {}))
 }
 

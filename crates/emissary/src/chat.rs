@@ -10,7 +10,6 @@
 //! each bot was read and each chat was told, and nothing that was said.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -600,14 +599,8 @@ impl Attached {
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
         let host = target.host().ok_or(BridgeError::Malformed)?;
         let port = target.port_u16().unwrap_or(443);
-        let addresses: Vec<IpAddr> = match tokio::net::lookup_host((host, port)).await {
-            Ok(found) => found.map(|at| at.ip()).collect(),
-            Err(_) => Vec::new(),
-        };
-        // The one rule of where a request may go, and the operator's word on
-        // what is private.
-        let address = self.0.site.egress.pick(host, addresses);
-        let address = address.ok_or(BridgeError::Unavailable)?;
+        let address = self.0.site.addresses.pin(host, port).await;
+        let address = address.map_err(|_| BridgeError::Unavailable)?;
         let attach = Attach {
             // A chat's leave is for its channel, and names no one request.
             line: allowed.line(),
@@ -616,7 +609,7 @@ impl Attached {
                 url,
                 headers,
             },
-            address: (address, port).into(),
+            address,
             placement,
             field: None,
             limits: LIMITS,

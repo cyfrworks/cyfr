@@ -1314,11 +1314,12 @@ async fn a_listing_holds_the_last_sessions_and_the_one_that_asks() {
 
 #[tokio::test]
 async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
-    // The first account a home meets is its administrator's, by a device as
-    // by a browser.
+    // Whoever brings the home's token administers it, by a device as by a
+    // browser.
     let home = home_of_both();
     let (alice, bob) = (alice(), bob_and_device());
-    let greeted = home.says_hello(&alice, ORIGIN, None).await.unwrap();
+    let token = Admission::Setup(home.sanctum.mint_setup_token().await.unwrap());
+    let greeted = home.says_hello(&alice, ORIGIN, Some(token)).await.unwrap();
     let Greeted::LetIn(let_in) = greeted else {
         panic!("nobody is there to ask")
     };

@@ -26,9 +26,10 @@ use super::{
     CALL_WITHIN, Guarded, LOST, Of, Step, answered, by_number, decide, denied, once, provider,
     standing_answer, unplaced, unread,
 };
+use crate::core::egress::chosen;
 use crate::core::{self, Asked, Standing, Url};
 use crate::locus::host::{Answer, Call, NotSent};
-use crate::locus::{chosen, now_ms, random};
+use crate::locus::{now_ms, random};
 use crate::places::Use;
 use crate::rows::Known;
 use crate::runs::UncertainPost;
@@ -232,14 +233,11 @@ impl Opus {
     /// The addresses `host` is at, or the one it is itself, each as the one
     /// rule judges it.
     async fn judged(&self, host: &str, literal: Option<IpAddr>) -> Vec<(IpAddr, Verdict)> {
-        let Ok(endpoint) = self.locus.endpoint() else {
-            return Vec::new();
-        };
         let addresses = match literal {
             Some(address) => vec![address],
             None => self.names.lookup(host).await,
         };
-        endpoint.egress.judge(host, addresses)
+        self.egress.judge(host, addresses)
     }
 
     /// May this URL be requested, and at which address?

@@ -578,14 +578,8 @@ impl Home {
     }
 
     async fn signs_in(&self, account: &Account) -> Result<(Caller, SessionToken), Refusal> {
+        let session = testing::signs_in(&self.sanctum, account, ORIGIN).await?;
         let people = self.sanctum.people();
-        let asked = people.challenge(ORIGIN).await?;
-        let answer = SignInAnswer {
-            signed: account.passkey_signs(&asked.request),
-            origin: ORIGIN.to_owned(),
-            ingress: Ingress::Loopback,
-        };
-        let session = people.sign_in(answer).await?;
         let caller = people.session(&session.token, ORIGIN, Ingress::Loopback);
         Ok((caller.await?.into(), session.token))
     }
@@ -864,6 +858,7 @@ async fn the_first_account_to_sign_in_is_the_homes_and_has_one_athanor() {
 #[tokio::test]
 async fn a_sign_in_is_believed_only_as_asked_as_signed_and_once() {
     let home = home();
+    home.alice().await;
     let people = home.sanctum.people();
     let refused = |signed: String| {
         let people = home.sanctum.people();

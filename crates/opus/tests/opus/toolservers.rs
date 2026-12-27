@@ -12,6 +12,8 @@ mod accounts;
 mod allowed;
 #[path = "toolservers/answers.rs"]
 mod answers;
+#[path = "toolservers/bare.rs"]
+mod bare;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -136,7 +138,7 @@ impl Home {
         Self::on(hosts(), listed(&["tools.lan"]))
     }
 
-    /// One whose Gate lets in everybody who signs.
+    /// One whose Gate lets in everybody who signs. It has no Locus.
     fn on(hosts: Hosts, egress: EgressPolicy) -> Self {
         let gate = AllowGate {
             signatures: Some(Signatures::default()),
@@ -148,7 +150,7 @@ impl Home {
             signatures,
             rights,
             decisions,
-            ..Self::of(NOWHERE, hosts, egress, FakeCustody::custody, |parts| {
+            ..Self::of(None, hosts, egress, FakeCustody::custody, |parts| {
                 gate.sanctum(parts)
             })
         };
@@ -159,11 +161,11 @@ impl Home {
     /// One whose Gate decides as a home's does, by its own rows, and its
     /// person's browser.
     async fn live() -> (Self, Caller) {
-        Self::live_at(NOWHERE).await
+        Self::live_at(None).await
     }
 
     /// The same, whose worker service is at `worker`.
-    async fn live_at(worker: &str) -> (Self, Caller) {
+    async fn live_at(worker: Option<&str>) -> (Self, Caller) {
         let gate = |parts| LiveGate.sanctum(parts);
         // What the teller is asked of is what the home's rows keep.
         // Where accounts are renewed is found once a test lets it be.
@@ -178,7 +180,7 @@ impl Home {
     }
 
     fn of(
-        worker: &str,
+        worker: Option<&str>,
         hosts: Hosts,
         egress: EgressPolicy,
         client: impl FnOnce(&FakeCustody) -> Custody,
@@ -206,18 +208,16 @@ impl Home {
             Arc::new(NoQuota),
             Vec::new(),
         ));
-        let endpoint = LocusEndpoint {
+        let endpoint = worker.map(|worker| LocusEndpoint {
             worker: worker.to_owned(),
             service: SERVICE.to_owned(),
             host_api: NOWHERE.to_owned(),
             root: root(),
             builds: None,
-            egress,
             backends: None,
-        };
-        let opus = hosts
-            .clone()
-            .opus(sanctum.clone(), compendium.clone(), endpoint);
+        });
+        let opus = hosts.clone().under(egress);
+        let opus = opus.opus(sanctum.clone(), compendium.clone(), endpoint);
         Self {
             opus: Arc::new(opus),
             sanctum,
@@ -850,12 +850,11 @@ async fn a_server_nothing_can_be_sent_to_is_failing_and_says_why() {
     home.round().await;
     let open = home.stands(me, "open").await;
     assert_eq!(open["reached"], json!({ "url": URL }));
-    let expected = "CYFR reaches a server only with a credential of your vault for now.";
     assert_eq!(
         (&open["state"], &open["reason"]),
-        (&json!("failing"), &json!(expected))
+        (&json!("failing"), &json!("Nobody is there."))
     );
-    assert!(home.sent().is_empty());
+    assert_eq!(home.hosts.outside().sent().len(), 1);
     // A program they do not have is none of theirs to connect.
     let mine = json!({ "server": "mine", "at": { "program": "tools" } });
     let no = home.connects(mine).await.unwrap_err();

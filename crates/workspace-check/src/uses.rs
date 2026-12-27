@@ -44,15 +44,16 @@ const RULES: &[Rule] = &[
         ],
     },
     // Prima has the codecs a key goes through, and the teller is where a
-    // credential is plain. Beside them: the description's own secrets, a
-    // cookie that is written, and what a session's and a pairing's are
-    // known by, which is a digest.
+    // credential is plain. Beside them: the description's own secrets, the
+    // setup link its operator is told once, a cookie that is written, and
+    // what a session's and a pairing's are known by, which is a digest.
     Rule {
         words: &["expose_secret"],
         what: "reads a secret as it is",
         places: &[
             "crates/prima/src/",
             "crates/teller/src/",
+            "crates/cyfrd/src/admin.rs",
             "crates/cyfrd/src/description.rs",
             "crates/emissary/src/site.rs",
             "crates/sanctum/src/people.rs",
