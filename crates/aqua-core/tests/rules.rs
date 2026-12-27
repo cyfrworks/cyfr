@@ -1315,18 +1315,20 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             record(made, outcome, repeatable)
         },
     );
-    prop_oneof![
+    // Calls, their cards and what becomes of those come most often: a turn
+    // gets to few places without them.
+    let calls = prop_oneof![
+        3 => asked,
+        1 => Just(asked_all()),
+        3 => (name.clone(), 1..3u8).prop_map(|(name, n)| raised(name, n)),
+        1 => (name.clone(), outcome).prop_map(|(name, outcome)| settled(name, outcome)),
+        1 => (name.clone(), 1..4u8).prop_map(|(name, read)| came(name, scope(read))),
+        1 => name.clone().prop_map(held),
+    ];
+    let others = prop_oneof![
         Just(TurnEvent::UserMessage(person("Hi"))),
         Just(fired()),
         Just(TurnEvent::BrainDelta(Delta("Hel".to_owned()))),
-        asked,
-        Just(said("Hello.")),
-        Just(asked_all()),
-        Just(TurnEvent::BrainDone(BrainEnd::Failed(WHY))),
-        (name.clone(), 1..4u8).prop_map(|(name, read)| came(name, scope(read))),
-        (name.clone(), 1..3u8).prop_map(|(name, n)| raised(name, n)),
-        (name.clone(), outcome).prop_map(|(name, outcome)| settled(name, outcome)),
-        name.clone().prop_map(held),
         name.clone().prop_map(|name| TurnEvent::FrameStateWritten {
             call: id(name),
             revision: Revision(3),
@@ -1338,11 +1340,27 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             read: scope(3),
         }),
         (1..4u8).prop_map(|read| TurnEvent::BrainDrew(scope(read))),
+        proptest::collection::vec(step_of, 0..3).prop_map(TurnEvent::Recovered),
+    ];
+    let ends = prop_oneof![
+        Just(said("Hello.")),
+        Just(TurnEvent::BrainDone(BrainEnd::Failed(WHY))),
         Just(STOP),
         Just(TurnEvent::Timeout(TimerId::Turn)),
         Just(TurnEvent::Timeout(TimerId::Brain)),
-        proptest::collection::vec(step_of, 0..3).prop_map(TurnEvent::Recovered),
-    ]
+    ];
+    prop_oneof![20 => calls, 10 => others, 1 => ends]
+}
+
+/// What happens to a turn. Most begin with a question.
+fn any_events() -> impl Strategy<Value = Vec<TurnEvent>> {
+    let events = proptest::collection::vec(any_event(), 0..40);
+    (0..4u8, events).prop_map(|(asked, mut events)| {
+        if asked > 0 {
+            events.insert(0, TurnEvent::UserMessage(person("Hi")));
+        }
+        events
+    })
 }
 
 fn any_beginning() -> impl Strategy<Value = TurnState> {
@@ -1387,7 +1405,7 @@ proptest! {
     #[test]
     fn every_turn_keeps_its_rules(
         begins in any_beginning(),
-        events in proptest::collection::vec(any_event(), 0..40),
+        events in any_events(),
     ) {
         let mut state = begins;
         for event in events {
