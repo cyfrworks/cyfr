@@ -890,15 +890,16 @@ impl TurnState {
     }
 
     /// The call waits at `card`, if its person is there to be asked. If
-    /// nobody is, the turn ends and the card waits for them. Either way the
-    /// turn has read what the card was raised from before it waits: it holds
-    /// that whether they say yes, say no or never answer.
+    /// nobody is, the turn ends and the card waits for them. Whatever becomes
+    /// of it, the turn has read what the card was raised from before anything
+    /// else: it holds that whether they say yes, say no or never answer, and
+    /// where nothing waits for a card any more.
     fn raised(&mut self, call: &CallId, card: CardId, read: &ScopeSet) -> Vec<Decision> {
+        self.read_scopes.absorb(read);
         let Some(waiting) = self.pending.iter_mut().find(|it| it.call.id == *call) else {
             return Vec::new();
         };
         waiting.card = Some(card);
-        self.read_scopes.absorb(read);
         if !self.watched {
             return self.end(EndReason::Waiting);
         }

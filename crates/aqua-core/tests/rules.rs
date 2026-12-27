@@ -794,9 +794,12 @@ fn a_turn_holds_what_a_card_was_raised_from_before_it_waits_at_it() {
         ] {
             assert!(holds(&step(&state, answer).0));
         }
-        // The card of a call that is not out is none of the turn's.
+        // The card of a call that is not out is none of the turn's. It heard
+        // of it all the same, and holds what that says.
         let (other, decided) = step(&from, raised("c9", 1));
-        assert_eq!((other, decided), (from, vec![]));
+        let mut hears = from;
+        hears.read_scopes.absorb(&behind(1));
+        assert_eq!((other, decided), (hears, vec![]));
     }
 }
 
@@ -1424,9 +1427,10 @@ proptest! {
                 let again = decided.iter().any(|it| is_write_of(it, &held.call));
                 prop_assert!(allowed || !again, "a held write was tried again by {event:?}");
             }
-            // No turn waits at a card, or ends there, before it holds what the
-            // card was raised from.
-            if let TurnEvent::CardRaised { read, .. } = &event && !decided.is_empty() {
+            // No turn hears of a card before it holds what that was raised
+            // from, whether or not it waits there.
+            let has_ended = matches!(state.phase, Phase::Ended(_));
+            if let TurnEvent::CardRaised { read, .. } = &event && !has_ended {
                 prop_assert!(read.iter().all(|it| next.read_scopes.contains(it)));
             }
             // It asks a canvas of its own thread, or of the one beside.
