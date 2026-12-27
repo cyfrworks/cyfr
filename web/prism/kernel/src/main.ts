@@ -39,7 +39,7 @@ void boot({
     return fragment;
   },
   // The browser sends this page's own `Origin` with it, which is what the home's doors are held by. No script reads the cookie they set.
-  post: (path, type, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body }).catch(() => undefined),
+  post: (path, type, body, headers) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type, ...headers }, body }).catch(() => undefined),
   query() {
     const query = new URLSearchParams(location.search);
     history.replaceState(null, "", "/");
@@ -54,12 +54,9 @@ void boot({
   save(name, bytes) {
     const href = URL.createObjectURL(bytes);
     el("a", { href, download: name }).click();
-    // The browser has it by then.
     setTimeout(() => URL.revokeObjectURL(href), 60_000);
   },
 }).then((layer) => {
   // A card that moved, or that its person could not see, is not answered at once.
-  addEventListener("resize", () => layer.rearm());
-  document.addEventListener("visibilitychange", () => layer.rearm());
-  addEventListener("pageshow", () => layer.rearm());
+  for (const moved of ["resize", "visibilitychange", "pageshow"]) addEventListener(moved, () => layer.rearm());
 });

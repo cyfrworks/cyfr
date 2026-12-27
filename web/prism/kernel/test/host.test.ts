@@ -54,7 +54,7 @@ test("text is copied by a click past the guard, as plain text its person was sho
   const { bridge, told, bar, copied, host } = bridged();
   const long = `<img src=x onerror=alert(1)>${"x".repeat(300)}`;
   bridge.heard({ t: "host", id: 1, act: "copy", arg: long });
-  assert.equal(bar.querySelectorAll("q")[0]?.textContent, `${long.slice(0, 160)}…`);
+  assert.equal(bar.querySelectorAll("q")[0]?.textContent, long);
   assert.deepEqual(bar.querySelectorAll("img"), []);
   yes(bar, "button").click();
   assert.deepEqual(copied, []);
@@ -114,6 +114,17 @@ test("what is no address of a page, no path and no text is refused before anyone
   await settle();
   assert.deepEqual(rets(told), none.map((_, id) => [id, "malformed"]));
   assert.deepEqual([bar.hidden, sent(), copied], [true, [], []]);
+});
+
+test("nothing is asked over a form that is open, and no form takes another's place", async () => {
+  const { bridge, told, forms, bar } = bridged();
+  const dialog = forms.dialog as unknown as FakeElement;
+  bridge.heard({ t: "host", id: 0, act: "secret_form" });
+  for (const [at, act] of ["share_form", "pair_form", "secret_form"].entries()) bridge.heard({ t: "host", id: at + 1, act });
+  bridge.heard({ t: "host", id: 4, act: "copy", arg: "x" });
+  await settle();
+  assert.deepEqual(rets(told), [1, 2, 3, 4].map((id) => [id, "form_open"]));
+  assert.deepEqual([dialog.open, dialog.querySelectorAll("h2")[0]?.textContent, bar.hidden], [true, "Add a credential", true]);
 });
 
 test("nothing is asked over a card, and what an application asked goes with it", async () => {

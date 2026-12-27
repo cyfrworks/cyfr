@@ -19,7 +19,7 @@ header p { margin: 0; flex: 1; color: var(--quiet); }
 aside { flex-basis: 100%; display: flex; align-items: center; gap: 12px; }
 aside p { color: var(--ink); overflow-wrap: anywhere; }
 aside a { padding: 7px 10px; border-radius: 8px; background: var(--accent); color: var(--on-accent); text-decoration: none; }
-aside q { overflow-wrap: anywhere; }
+aside q { display: block; max-height: 9rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .row p { flex: 1 1 12rem; margin: 0; overflow-wrap: anywhere; }

@@ -11,20 +11,11 @@ import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
 import type { Forms } from "./forms.ts";
 import type { Frames } from "./frames.ts";
+import type { Browser } from "./shell.ts";
 import { type Outcome, type Sync, refused } from "./sync.ts";
 import { type FrameBinding, type ToApp, type ToKernel, count, isObject, readToKernel } from "./wire/port.ts";
 
-/** What of the browser the kernel uses for the application, and never hands it. */
-export interface Host {
-  /** Writes plain text to the clipboard, within the click that allowed it. */
-  copy(text: string): Promise<void>;
-  /** Saves `bytes` as a file called `name`. */
-  save(name: string, bytes: Blob): void;
-}
-
 const unreadable = (): Outcome => ({ refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") });
-/** How much of what would be copied its person is shown. */
-const SHOWN = 160;
 
 const kept = () => refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.");
 
@@ -38,7 +29,8 @@ export class Bridge {
   readonly #forms: Forms;
   readonly #tell: (message: ToApp) => void;
   readonly #asked: () => boolean;
-  readonly #host: Host;
+  /** What of the browser the kernel uses for the application, and never hands it. */
+  readonly #host: Pick<Browser, "copy" | "save">;
   /** Takes back what the bar asks for this application. */
   #drop: (() => void) | undefined;
   #ended = false;
@@ -47,7 +39,7 @@ export class Bridge {
    * `calls` makes the application's calls as it makes the kernel's own: one the home answers once is sent once, and one
    * answered with a card is kept until the card is settled. `asked` says whether a card waits for its person: no form is opened over one.
    */
-  constructor(sync: Sync, calls: Confirmations, frames: Frames, forms: Forms, tell: (message: ToApp) => void, asked: () => boolean, host: Host) {
+  constructor(sync: Sync, calls: Confirmations, frames: Frames, forms: Forms, tell: (message: ToApp) => void, asked: () => boolean, host: Pick<Browser, "copy" | "save">) {
     [this.#sync, this.#calls, this.#frames, this.#forms, this.#asked, this.#host] = [sync, calls, frames, forms, asked, host];
     // What an application asked is answered to it alone, and never to the one loaded after it.
     this.#tell = (message) => void (this.#ended || tell(message));
@@ -85,8 +77,9 @@ export class Bridge {
       case "place_frame":
         return this.#frames.place(message.frame_id, message.rect, message.visible, message.posture, message.covered);
       case "host":
-        // What is asked over a card would hide it, and once it closed, a click meant for one would be the other's.
+        // What is asked over a card or a form would hide it, and once it closed, a click meant for one would be the other's.
         if (this.#asked()) return this.#answer(message.id, { refusal: refused("conflict", "card_open", "Answer what your CYFR asks you first.") });
+        if (this.#forms.dialog.open) return this.#answer(message.id, { refusal: refused("conflict", "form_open", "Finish what is open first.") });
         return this.#answer(message.id, this.#does(message));
     }
   }
@@ -139,25 +132,23 @@ export class Bridge {
 
   /** What of the browser the application asked for: by its person's click, or in the kernel's own form, of which it learns the end and never what was typed. */
   async #does(message: ToKernel & { t: "host" }): Promise<Outcome> {
+    const forms = this.#forms;
+    const asks = (begin: (resolve: (outcome: Outcome | Promise<Outcome>) => void) => () => void) => new Promise<Outcome>((resolve) => void (this.#drop = begin(resolve)));
     switch (message.act) {
       case "secret_form":
-        return { ok: await this.#forms.secret() };
       case "pair_form":
-        return { ok: await this.#forms.pair() };
       case "share_form":
-        return { ok: await this.#forms.share() };
+        return { ok: await { secret_form: () => forms.secret(), pair_form: () => forms.pair(), share_form: () => forms.share() }[message.act]() };
       case "download":
         return this.#download(message.arg);
       case "open_link":
-        return new Promise((resolve) => void (this.#drop = this.#frames.bar.link(message.arg, (yes) => resolve({ ok: { [yes ? "opened" : "cancelled"]: {} } }))));
+        return asks((resolve) => this.#frames.bar.link(message.arg, (yes) => resolve({ ok: { [yes ? "opened" : "cancelled"]: {} } })));
       case "copy": {
         const { arg } = message;
-        const shown = el("q", {}, arg.length > SHOWN ? `${arg.slice(0, SHOWN)}…` : arg);
         const failed = () => ({ refusal: refused("unavailable", "not_copied", "This browser did not let that be copied.") });
-        return new Promise((resolve) => {
-          const done = (yes: boolean) => resolve(yes ? this.#host.copy(arg).then(() => ({ ok: { copied: {} } }), failed) : { ok: { cancelled: {} } });
-          this.#drop = this.#frames.bar.ask(["Copy ", shown, "?"], el("button", { type: "button", class: "approve" }, "Copy"), done);
-        });
+        return asks((resolve) =>
+          this.#frames.bar.ask(["Copy ", el("q", {}, arg), "?"], el("button", { type: "button", class: "approve" }, "Copy"), (yes) => resolve(yes ? this.#host.copy(arg).then(() => ({ ok: { copied: {} } }), failed) : { ok: { cancelled: {} } })),
+        );
       }
     }
   }

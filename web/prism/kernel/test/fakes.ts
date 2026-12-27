@@ -5,7 +5,7 @@
 // what a test scripts, a clock a test moves, a tab's storage, and as much
 // of a document as the kernel touches.
 
-import type { Clock, Dial, Heard, Hooks, Ready } from "../src/sync.ts";
+import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
 import { Sync } from "../src/sync.ts";
 
 export type Json = Record<string, any>;
@@ -70,18 +70,22 @@ export interface Told {
   revoked: string[];
   connected: boolean[];
   frames: [string, unknown][];
+  /** What was posted to the door for a call, and how it answers: at first it is not reached. */
+  posted: [path: string, body: string, headers: Record<string, string>][];
+  door: Posted | undefined;
 }
 
 /** A kernel's socket to a fake home, with what its hooks were told. It waits the whole of each wait, unless `random` says less. */
 export function wired(random = () => 1): { sync: Sync; home: FakeHome; clock: FakeClock; told: Told } {
   const home = new FakeHome();
   const clock = new FakeClock();
-  const told: Told = { ready: [], revoked: [], connected: [], frames: [] };
+  const told: Told = { ready: [], revoked: [], connected: [], frames: [], posted: [], door: undefined };
   const hooks: Hooks = {
     ready: (ready) => void told.ready.push(ready),
     revoke: (reason) => void told.revoked.push(reason),
     connected: (is) => void told.connected.push(is),
     frame: (frameId, msg) => void told.frames.push([frameId, msg]),
+    post: async (...posted) => (told.posted.push(posted), told.door),
   };
   return { sync: new Sync(home.dial, hooks, clock, random), home, clock, told };
 }

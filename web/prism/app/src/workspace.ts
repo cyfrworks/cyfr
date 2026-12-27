@@ -6,7 +6,7 @@
 // is read of the home, and how the screen is arranged is the home's too.
 
 import { automation, run } from "./automation.ts";
-import { type Conversation, conversation } from "./conversation.ts";
+import { type ThreadView, threadView } from "./thread-view.ts";
 import { Desk } from "./desk.ts";
 import { type View, button, el } from "./dom.ts";
 import { entries, entry } from "./entries.ts";
@@ -68,7 +68,7 @@ export function workspace(port: MessagePort): void {
   let shown: View | undefined;
   let here: Place = { page: "thread" };
   /** The view of today's thread, while it is not known which that is. */
-  let today: Conversation | undefined;
+  let today: ThreadView | undefined;
 
   function go(place: Place): void {
     shown?.end?.();
@@ -103,7 +103,7 @@ export function workspace(port: MessagePort): void {
 
   function thread(named: string | undefined): View {
     const [of, title] = [threads.listed(named), threads.shared(named)];
-    const made = conversation(
+    const made = threadView(
       ground,
       {
         ...(of ? { listed: of } : {}),

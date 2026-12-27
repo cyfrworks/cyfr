@@ -36,7 +36,7 @@ for (let run = 0; run < RUNS; run++) cold.push(await timed(() => promisify(execF
 
 // An edit to the application, to its reloaded screen: the source is written,
 // built, and the stub home drops its sockets as the development loop does.
-const source = at("../app/src/conversation.ts");
+const source = at("../app/src/thread-view.ts");
 const original = await readFile(source, "utf8");
 const home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0") });
 const page = await browser();

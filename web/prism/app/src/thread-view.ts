@@ -31,11 +31,11 @@ export interface Kept {
 }
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
-export interface Conversation extends View {
+export interface ThreadView extends View {
   adopt(thread: string): void;
 }
 
-export function conversation(ground: Ground, kept: Kept, named?: string): Conversation {
+export function threadView(ground: Ground, kept: Kept, named?: string): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
   const turn = el("p", { class: "turn", role: "status" });

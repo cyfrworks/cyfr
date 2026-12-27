@@ -137,7 +137,7 @@ test("what no frame holds is refused before it is kept, so nothing of it is ever
   cyclic.self = cyclic;
   const ended: string[] = [];
   const on = { ev() {}, end: (reason: string) => void ended.push(reason) };
-  for (const args of [{ n: 10n }, cyclic, { half: "\ud83d" }, { ["\udc00"]: 1 }, { big: "x".repeat(FRAME_BYTES) }]) {
+  for (const args of [{ n: 10n }, cyclic, { half: "\ud83d" }, { ["\udc00"]: 1 }, { big: "x".repeat(4 * FRAME_BYTES) }]) {
     const outcome = (await sync.call("message.send", args, "k1")) as Json;
     assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["invalid_argument", "unsendable", "surface"]);
     assert.equal(sync.sub("thread.events", args, on, 4), undefined);
@@ -145,6 +145,7 @@ test("what no frame holds is refused before it is kept, so nothing of it is ever
   }
   const half = (await sync.call("message.send", {}, "k\ud83d")) as Json;
   assert.equal(half.refusal.reason, "unsendable");
+  assert.deepEqual(told.posted, []);
   // A cursor near the frame's edge is counted at its longest, so no later place makes the stream too large to ask for again.
   const edge = { pad: "x".repeat(FRAME_BYTES - 85) };
   assert.equal(sync.sub("thread.events", edge, on, 4, 1), undefined);
@@ -420,16 +421,26 @@ test("a stream the home ends is over, and a frame's message goes to its frame", 
   assert.deepEqual(home.sent.at(-1), { t: "frame", frame_id: "frm_1", msg: { t: "invoke" } });
 });
 
-test("more than a frame holds is refused here, and nothing of it is sent", async () => {
-  const { sync, home } = wired();
+test("a call that is more than a frame holds is made once at the home's own door for one, under its key", async () => {
+  const { sync, home, told } = wired();
   sync.start();
+  const args = { body: "x".repeat(FRAME_BYTES) };
+  assert.equal(((await wired().sync.call("message.send", args, "k1")) as Json).refusal.reason, "no_session");
   home.greet();
-  const big = "x".repeat(FRAME_BYTES);
-  const outcome = (await sync.call("message.send", { body: big }, "k1")) as Json;
-  assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["invalid_argument", "unsendable", "surface"]);
-  assert.equal(sync.frame("frm_1", { big }), false);
-  assert.equal(home.sent.length, 1);
-  await settle();
+  const answers = (door: Json | undefined) => ((told.door = door as typeof told.door), sync.call("message.send", args, "k1") as Promise<Json>);
+  assert.deepEqual(await answers({ ok: true, json: async () => ({ sent: { seq: 4 } }) }), { ok: { sent: { seq: 4 } } });
+  assert.deepEqual(told.posted, [["/api/v2/call/message.send", JSON.stringify(args), { "idempotency-key": "k1" }]]);
+  // What the home refuses is refused in its words. What it did not answer, or not so as to be read, may have been done.
+  const refusal = { class: "rate_limited", reason: "slow_down", message: "Wait a moment.", stage: "room" };
+  assert.deepEqual(await answers({ ok: false, json: async () => refusal }), { refusal });
+  for (const door of [undefined, { ok: false, json: async () => "<html>" }, { ok: true, json: async () => JSON.parse("{") }]) {
+    const { refusal } = await answers(door);
+    assert.deepEqual([refusal.class, refusal.reason], ["uncertain", "answer_lost"]);
+  }
+  // A call that names its card is made over the socket alone, and a frame's message has no other door.
+  assert.equal(((await sync.call("message.send", args, "k1", confirm.card)) as Json).refusal.reason, "unsendable");
+  assert.equal(sync.frame("frm_1", args), false);
+  assert.deepEqual([home.sent.length, told.posted.length], [1, 5]);
 });
 
 test("a call the home answers once is sent once: its answer lost with the socket, it is uncertain", async () => {

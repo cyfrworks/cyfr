@@ -35,6 +35,8 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     for (const [label, op, args] of acts) {
       const button = el("button", { type: "button" }, label);
       button.addEventListener("click", async () => {
+        // A click that was on its way before the page was there gives nobody anything.
+        if (performance.now() < forms.armedAt) return;
         button.disabled = true;
         const outcome = await calls.call(op, args);
         button.disabled = false;
@@ -46,11 +48,8 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     }
     return made;
   };
-  const opens = (label: string, op: "invitation.create" | "channel.create") => {
-    const button = el("button", { type: "button" }, label);
-    button.addEventListener("click", () => void forms.label(op));
-    return button;
-  };
+  const invite = el("button", { type: "button" }, "Invite someone");
+  invite.addEventListener("click", () => void (performance.now() < forms.armedAt || forms.invite()));
 
   const [waiting, listed, me, answers, chats, entries] = await Promise.all([
     read("pairing.waiting", "waiting"),
@@ -85,9 +84,9 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   void forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
     ...part("Devices", devices, "None waits."),
     ...part("Answered for good", answered, "Nothing: you are asked each time."),
-    ...part("Chats", [...reaching, opens("Connect another chat app", "channel.create")]),
+    ...part("Chats", reaching, "None reaches your Aqua."),
     ...(suspended.length > 0 ? part("Suspended credentials", suspended) : []),
-    ...(me.administrator === true ? part("People", [opens("Invite someone", "invitation.create")]) : []),
+    ...(me.administrator === true ? part("People", [invite]) : []),
     status,
   ]);
 }

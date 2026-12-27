@@ -101,14 +101,14 @@ export class Confirmations {
   /** Every page of the list `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
   async list(op: string, name: string, key: string): Promise<Record<string, unknown>[] | undefined> {
     const all: Record<string, unknown>[] = [];
-    for (;;) {
-      const last = all.at(-1);
-      const outcome = await this.call(op, last ? { after: last[key] } : {});
+    for (let more = true; more; ) {
+      const outcome = await this.call(op, all.length > 0 ? { after: all.at(-1)?.[key] } : {});
       const page = "ok" in outcome && isObject(outcome.ok) ? outcome.ok[name] : undefined;
       if (!isObject(page) || !Array.isArray(page[name])) return undefined;
       all.push(...page[name].filter(isObject));
-      if (page.more !== true || all.at(-1) === last) return all;
+      more = page.more === true && page[name].length > 0;
     }
+    return all;
   }
 
   /** Makes a call as `call` does, and says what was heard of the cards until it was answered. */

@@ -5,8 +5,9 @@
 // acts for its person.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
+import { GUARD_MS } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { showOwn } from "../src/own.ts";
@@ -66,13 +67,20 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   await answer();
   await showing;
   const rows = () => page.all.filter((made) => made.getAttribute("class") === "row");
-  const press = async (row: string, label: string) => {
+  /** Lets the guard of the page run out. */
+  const pass = () => {
+    const now = performance.now();
+    mock.restoreAll();
+    mock.method(performance, "now", () => now + GUARD_MS);
+  };
+  const press = async (row: string, label: string, guarded = false) => {
+    if (!guarded) pass();
     rows().find((made) => made.textContent.startsWith(row))?.querySelectorAll("button").find((made) => made.textContent === label)?.click();
     await settle();
     return answer();
   };
   const button = (label: string) => page.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { home, forms, page, rows, press, button, answer, status: () => page.all.find((made) => made.getAttribute("role") === "status")?.textContent };
+  return { home, forms, page, pass, rows, press, button, answer, status: () => page.all.find((made) => made.getAttribute("role") === "status")?.textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
@@ -134,18 +142,25 @@ test("the page is not shown over what came while it was read", async () => {
   assert.equal((await shown({}, () => false)).page.open, false);
 });
 
-test("an invitation's link and a chat app's token are said once, and only an administrator invites", async () => {
+test("a press that was on its way before the page was there, or as a card over it went, gives nobody anything", async () => {
+  const early = await shown();
+  assert.deepEqual(await early.press("<b>Phone", "Let in", true), []);
+  early.button("Invite someone").click();
+  assert.equal(early.page.querySelectorAll("h2")[0]?.textContent, "Security");
+  early.pass();
+  early.forms.armedAt = performance.now() + 1;
+  assert.deepEqual(await early.press("<b>Phone", "Let in", true), []);
+  assert.deepEqual(await early.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
+});
+
+test("an invitation's link is said once, and only an administrator invites", async () => {
   assert.equal((await shown({ "athanor.get": { ok: { athanor: { administrator: false } } } })).button("Invite someone"), undefined);
   const code = Buffer.alloc(32, 7).toString("base64url");
-  for (const [opens, op, ok, says] of [
-    ["Invite someone", "invitation.create", { invited: { invitation: "i", code, expires_at: 1 } }, `https://home.example/invite#${code}`],
-    ["Connect another chat app", "channel.create", { created: { channel: "std_9", token: "tok-4729" } }, "tok-4729"],
-  ] as const) {
-    const { button, page, answer } = await shown({ [op]: { ok } });
-    button(opens).click();
-    (page.querySelectorAll("input")[0] as FakeElement).value = " Sam ";
-    page.querySelectorAll("form")[0]?.dispatch("submit");
-    assert.deepEqual(await answer(), [[op, { label: "Sam" }]]);
-    assert.equal(page.querySelectorAll("p")[0]?.textContent, says);
-  }
+  const { button, page, answer, pass } = await shown({ "invitation.create": { ok: { invited: { invitation: "i", code, expires_at: 1 } } } });
+  pass();
+  button("Invite someone").click();
+  (page.querySelectorAll("input")[0] as FakeElement).value = " Sam ";
+  page.querySelectorAll("form")[0]?.dispatch("submit");
+  assert.deepEqual(await answer(), [["invitation.create", { label: "Sam" }]]);
+  assert.equal(page.querySelectorAll("p")[0]?.textContent, `https://home.example/invite#${code}`);
 });

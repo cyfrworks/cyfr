@@ -11,7 +11,7 @@
 import { mayRequest } from "./allow.ts";
 import { Bar } from "./bar.ts";
 import { el } from "./dom.ts";
-import { refused } from "./sync.ts";
+import { lost, refused } from "./sync.ts";
 import { type FromFrame, type Rect, type ToApp, type Told, count, isFrameId, isObject, none, readFromFrame, readToFrame } from "./wire/port.ts";
 
 /** How long a link may wait, for the home and then for its person: less than its page waits for the answer, so that none is opened that its page was told was not. */
@@ -173,7 +173,7 @@ export class Frames {
    * link is asked about any more.
    */
   lost(): void {
-    const refusal = refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.");
+    const refusal = lost();
     for (const open of this.#open.values()) {
       for (const id of [...open.links.keys()]) this.#unlink(open, id, "cancelled");
       for (const id of open.asked.keys()) open.port.postMessage({ t: "result", id, refusal });

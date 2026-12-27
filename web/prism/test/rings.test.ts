@@ -57,7 +57,7 @@ function rings(store = new FakeStore()) {
       socket.onclose = heard.close;
       return socket;
     },
-    { ready() {}, revoke() {}, connected: (is) => void (is || frames.lost()), frame: (frameId, msg) => frames.deliver(frameId, msg) },
+    { ready() {}, revoke() {}, connected: (is) => void (is || frames.lost()), frame: (frameId, msg) => frames.deliver(frameId, msg), post: async () => undefined },
     { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as NodeJS.Timeout) },
   );
   const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));

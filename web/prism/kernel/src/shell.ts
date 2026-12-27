@@ -5,19 +5,19 @@
 // System Layer and the kernel's forms, and the application and each open
 // tincture in sandboxed frames that reach the home only by asking it.
 
-import { Bridge, type Host, mount } from "./app.ts";
+import { Bridge, mount } from "./app.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { SystemLayer, readCard } from "./cards.ts";
+import { GUARD_MS, SystemLayer, readCard } from "./cards.ts";
 import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { Frames } from "./frames.ts";
 import { showOwn } from "./own.ts";
-import { type Clock, type Dial, type Ready, Sync } from "./sync.ts";
+import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { type ToApp, isObject } from "./wire/port.ts";
 
 /** What the kernel document has of its browser. */
-export interface Browser extends Host {
+export interface Browser {
   dial: Dial;
   clock: Clock;
   store: Store;
@@ -26,8 +26,12 @@ export interface Browser extends Host {
   leave(url: string): void;
   /** What was put in this page's fragment, by the account's pages or a device's shell, read once and cleared. */
   fragment(): string;
-  /** Posts `body`, of the media type `type`, to one of the home's own doors, which set the session's cookie. Nothing when it was not reached. */
-  post(path: string, type: string, body: string): Promise<{ ok: boolean; json(): Promise<unknown> } | undefined>;
+  /** Posts `body`, of the media type `type`, to one of the home's own doors. Nothing when it was not reached. */
+  post(path: string, type: string, body: string, headers?: Record<string, string>): Promise<Posted | undefined>;
+  /** Writes plain text to the clipboard, within the click that allowed it. */
+  copy(text: string): Promise<void>;
+  /** Saves `bytes` as a file called `name`. */
+  save(name: string, bytes: Blob): void;
   /** What was put in this page's query, read once and cleared: its address becomes the home's own, `/`. */
   query(): URLSearchParams;
   /** The path this page was opened at. */
@@ -76,7 +80,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         session++;
         wanted = undefined;
         unload();
-        forms.clear();
+        forms.end();
         confirmations.clear();
         layer.clear();
         stand(notice || undefined);
@@ -89,6 +93,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         else frames.lost();
       },
       frame: (frameId, msg) => frames.deliver(frameId, msg),
+      post: (path, body, headers) => browser.post(path, "application/json", body, headers),
     },
     browser.clock,
   );
@@ -118,7 +123,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     },
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
-      if (!open) load();
+      if (open) return;
+      // What a card stood over is uncovered: a click meant for the card is none of its.
+      forms.armedAt = browser.now() + GUARD_MS;
+      load();
     },
     now: browser.now,
   });
@@ -219,7 +227,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     const word = browser.fragment();
     const isOne = page === "/setup" ? /^[0-9a-f]{64}$/.test(word) : isKey(word);
     if (isOne || page === "/auth/device/complete") {
-      forms.clear();
+      forms.end();
       confirmations.clear();
     }
     if (page === "/auth/device/complete") {

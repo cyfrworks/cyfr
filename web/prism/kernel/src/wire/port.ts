@@ -81,10 +81,12 @@ const reagent = /^r:[a-z0-9][a-z0-9._-]*:[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 
 export const isFrameId = (value: unknown): value is string => typeof value === "string" && frameId.test(value);
 
+const thread = new RegExp(`^thr_${uuidv7}$`);
+const shared = new RegExp(`^sth_${uuidv7}$`);
+/** A thread named as the other kind is neither: whose it is decides who may read what is drawn of it. */
 function isBinding(value: unknown): value is FrameBinding {
   if (value === "tincture") return true;
-  if (!isObject(value) || Object.keys(value).length !== 1) return false;
-  return text(Object.hasOwn(value, "thread") ? value.thread : value.shared, 200);
+  return isObject(value) && Object.keys(value).length === 1 && (thread.test(String(value.thread)) || shared.test(String(value.shared)));
 }
 
 function isRect(value: unknown): value is Rect {
@@ -144,8 +146,6 @@ const operation = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*
 const SUBJECTS: readonly unknown[] = ["run", "thread", "schedule", "entry", "file"];
 const isSubject = (value: unknown) => isObject(value) && only(value, "kind", "id") && SUBJECTS.includes(value.kind) && item(value.id);
 
-/** The most text that is copied at once. */
-const COPIED = 64 * 1024;
 /** `value` as an address a person may be sent to: a web page's, with no one's name in it. */
 function isLink(value: unknown): boolean {
   const url = text(value, 4096) && /^https?:\/\//i.test(value) && URL.canParse(value) ? new URL(value) : null;
@@ -219,7 +219,7 @@ function fromApp(m: Held): boolean {
       if (!count(m.id)) return false;
       if (m.act === "secret_form" || m.act === "pair_form" || m.act === "share_form") return only(m, "t", "id", "act");
       if (!only(m, "t", "id", "act", "arg")) return false;
-      return m.act === "open_link" ? isLink(m.arg) : m.act === "download" ? text(m.arg, 1024) : m.act === "copy" && text(m.arg, COPIED);
+      return m.act === "open_link" ? isLink(m.arg) : m.act === "download" ? text(m.arg, 1024) : m.act === "copy" && text(m.arg, 65_536);
     default:
       return false;
   }

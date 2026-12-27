@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { automation, plain, run } from "../src/automation.ts";
-import { conversation } from "../src/conversation.ts";
+import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
@@ -228,7 +228,7 @@ test("a thread is said in, its cards acted on, its text copied by the kernel, an
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "card.act": { acted: { revision: 2 } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];
-  const view = conversation(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED);
+  const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED);
   const made = await shown(view);
   kernel.says(SHARED, { message: { id: "m1", body: "**hello** from bob", at: 1, author: { person: OTHER_PERSON } } }, 1);
   kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
@@ -277,7 +277,7 @@ test("what is attached is read here, no more and no larger than a message carrie
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
-  const made = await shown(conversation(on, { known() {}, changed() {} }, THREAD));
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
   const picker = made.tagged("input").find((input) => input.getAttribute("type") === "file") as Page;
   const pick = async (...files: File[]) => {
     picker.files = files;
