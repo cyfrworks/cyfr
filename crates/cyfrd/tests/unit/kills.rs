@@ -139,6 +139,17 @@ fn the_home_that_is_killed() {
 
 /// Runs that process on the home of `place` to its end.
 fn run(place: &Place, ends: Option<(usize, bool, usize)>) -> ExitStatus {
+    let ended = run_for(place, ends, WITHIN);
+    ended.unwrap_or_else(|| panic!("it does not end"))
+}
+
+/// Runs it for as long as `within`, and kills it then: how it ended by itself,
+/// if it had.
+fn run_for(
+    place: &Place,
+    ends: Option<(usize, bool, usize)>,
+    within: Duration,
+) -> Option<ExitStatus> {
     let mut runs = Command::new(std::env::current_exe().unwrap());
     let ends = ends.map(|(point, after, passes)| format!("{point} {} {passes}", u8::from(after)));
     runs.args(["--exact", "kills::the_home_that_is_killed", "--nocapture"])
@@ -147,16 +158,16 @@ fn run(place: &Place, ends: Option<(usize, bool, usize)>) -> ExitStatus {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(std::fs::File::create(place.at("wrong")).unwrap());
-    let mut process = runs.spawn().unwrap();
     let began = Instant::now();
+    let mut process = runs.spawn().unwrap();
     loop {
         if let Some(ended) = process.try_wait().unwrap() {
-            return ended;
+            return Some(ended);
         }
-        if began.elapsed() > WITHIN {
+        if began.elapsed() > within {
             let _ = process.kill();
             let _ = process.wait();
-            panic!("it does not end");
+            return None;
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -308,6 +319,33 @@ fn rows(place: &Place, of: &str) -> usize {
         .unwrap()
 }
 
+/// How much everybody has of a release by now: of its entries, and of what it
+/// ships of Aqua.
+fn brought(place: &Place) -> [usize; 2] {
+    ["compendium_versions", "aqua_crew_revisions"].map(|of| rows(place, of))
+}
+
+/// Holds the home of `place` to have brought all of a release to each of its
+/// `many`, and to have given up on none.
+fn everybody_has_it(place: &Place, many: u8) {
+    assert_eq!(
+        brought(place)[0],
+        usize::from(many) * compendium::SHIPPED.len()
+    );
+    // Each has as much as any other.
+    for of in ["compendium_versions", "aqua_crew_revisions"] {
+        let each = format!(
+            "SELECT count(DISTINCT many) || ' ' || count(*) FROM
+                (SELECT count(*) AS many FROM {of} GROUP BY athanor_id)"
+        );
+        assert_eq!(place.says(&each), format!("1 {many}"), "{of}");
+    }
+    let parked = ["compendium_parked", "aqua_parked"].map(|of| rows(place, of));
+    assert_eq!(parked, [0, 0]);
+    let home = HomeId::parse(HOME).unwrap();
+    assert_eq!(Store::check(&place.at("home"), home, DOMAINS), Ok(()));
+}
+
 /// Each start brings what a release ships to some of a home's athanors, and is
 /// killed before all have it, as whoever starts one that is long in opening
 /// does (`cyfr-hostd`, once its time is up). The next goes on from there: in
@@ -334,8 +372,7 @@ async fn a_release_reaches_everybody_though_each_start_is_killed_before_it_has()
     peopled(&place, MANY).await;
     let _teller = Teller::new(&place.at("run/teller.sock"), Does::Greet);
     let made = Point::ALL.iter().position(|it| *it == Point::ObjectMade);
-    // How much of each everybody has by now.
-    let brought = || ["compendium_versions", "aqua_crew_revisions"].map(|of| rows(&place, of));
+    let brought = || brought(&place);
     let mut before = brought();
     assert_eq!(before, [0, 0]);
     let mut kills = 0;
@@ -352,19 +389,73 @@ async fn a_release_reaches_everybody_though_each_start_is_killed_before_it_has()
         (before, kills) = (now, kills + 1);
     }
     assert!(kills > 5, "{kills}");
-    // Each has as much as any other, and nobody was given up on.
-    assert_eq!(brought()[0], usize::from(MANY) * compendium::SHIPPED.len());
-    for of in ["compendium_versions", "aqua_crew_revisions"] {
-        let each = format!(
-            "SELECT count(DISTINCT many) || ' ' || count(*) FROM
-                (SELECT count(*) AS many FROM {of} GROUP BY athanor_id)"
-        );
-        assert_eq!(place.says(&each), format!("1 {MANY}"), "{of}");
+    everybody_has_it(&place, MANY);
+}
+
+/// How long `cyfr-hostd` gives a home to open before it kills it
+/// (`homes.WakeWithin`).
+const WAKE_WITHIN: Duration = Duration::from_secs(15);
+
+/// The same of all that is shipped, by the clock: one athanor has the whole of
+/// it well before `cyfr-hostd` would kill its home, and a home of more is killed
+/// each time so long is up as one takes, and is open in the end. The machine
+/// says how long that is and how many are more than one start has time for, so
+/// that a slow disk is no reason to fail, nor to take long.
+#[tokio::test]
+async fn all_that_is_shipped_reaches_everybody_by_starts_that_are_each_killed_in_time() {
+    let seed = Place::new();
+    let shipped = crate::opening::tests::releases(&seed.0, &[]);
+    let one = Place::new();
+    one.describes(&[("seed", &shipped)]);
+    peopled(&one, 1).await;
+    let opens = || {
+        let began = Instant::now();
+        let ended = run_for(&one, None, WAKE_WITHIN);
+        assert!(ended.is_some_and(|it| it.success()), "{}", wrong(&one));
+        began.elapsed()
+    };
+    let teller = Teller::new(&one.at("run/teller.sock"), Does::Greet);
+    let (whole, again) = (opens(), opens());
+    drop(teller);
+    everybody_has_it(&one, 1);
+    let each = brought(&one);
+    // What bringing it takes, without what any start does.
+    let brings = whole.saturating_sub(again).max(Duration::from_millis(10));
+
+    // Time for one, once what the last start left half stored is cleared away.
+    let mut within = (whole * 7 / 4).min(WAKE_WITHIN);
+    let many = (within.as_secs_f64() * 1.5 / brings.as_secs_f64()).round();
+    let mut many = many.clamp(4.0, 60.0) as u8;
+    loop {
+        let place = Place::new();
+        place.describes(&[("seed", &shipped)]);
+        peopled(&place, many).await;
+        let _teller = Teller::new(&place.at("run/teller.sock"), Does::Greet);
+        let (mut before, mut kills) = ([0, 0], 0);
+        loop {
+            if let Some(ended) = run_for(&place, None, within) {
+                assert!(ended.success(), "{}", wrong(&place));
+                break;
+            }
+            let now = brought(&place);
+            assert!(now >= before, "it had {before:?}, and has {now:?}");
+            let has_all = now == each.map(|it| it * usize::from(many));
+            let let_in = place.at("run/http.sock").exists();
+            assert!(has_all || !let_in, "it let people in with {now:?}");
+            if now > before {
+                (before, kills) = (now, kills + 1);
+            } else {
+                // The machine is slower than it was. `cyfr-hostd` waits as
+                // long whatever the machine is, and that is to be enough.
+                assert!(within < WAKE_WITHIN, "a start brought nothing: {now:?}");
+                within = (within * 3 / 2).min(WAKE_WITHIN);
+            }
+        }
+        everybody_has_it(&place, many);
+        if kills > 1 {
+            break;
+        }
+        // The machine is faster than it was: so many take too few starts.
+        many = many.checked_mul(2).unwrap();
     }
-    assert_eq!(
-        ["compendium_parked", "aqua_parked"].map(|of| rows(&place, of)),
-        [0, 0]
-    );
-    let home = HomeId::parse(HOME).unwrap();
-    assert_eq!(Store::check(&place.at("home"), home, DOMAINS), Ok(()));
 }
