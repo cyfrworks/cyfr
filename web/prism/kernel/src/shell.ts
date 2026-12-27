@@ -8,7 +8,7 @@
 import { Bridge, mount } from "./app.ts";
 import { fromBase64Url } from "./bytes.ts";
 import { SystemLayer } from "./cards.ts";
-import { Confirmations, type Handoff, type Store, elsewhere } from "./confirm.ts";
+import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { Frames } from "./frames.ts";
@@ -27,12 +27,20 @@ export interface Browser {
   fragment(): string;
   /** Posts `body`, of the media type `type`, to one of the home's own doors, which set the session's cookie. Nothing when it was not reached. */
   post(path: string, type: string, body: string): Promise<{ ok: boolean; json(): Promise<unknown> } | undefined>;
-  /** Whether this page is where a device's shell sends its browser to be unlocked (`/auth/device/complete`). */
-  unlocking: boolean;
+  /** What was put in this page's query, read once and cleared: its address becomes the home's own, `/`. */
+  query(): URLSearchParams;
+  /** The path this page was opened at. */
+  page: string;
   /** The session is this page's: its address becomes the home's own, `/`. */
   arrived(): void;
   now(): number;
 }
+
+/** The path each door is posted to. */
+const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
+const REFUSED = "This link was not accepted.";
+/** Whether `text` spells 32 bytes, as a device's ticket and an invitation's code do. */
+const isKey = (text: string) => text.length === 43 && fromBase64Url(text)?.length === 32;
 
 /** Fills the document's body, opens the socket, and resolves to the System Layer. */
 export async function boot(browser: Browser): Promise<SystemLayer> {
@@ -48,6 +56,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let session = 0;
   let live = false;
   let signed = "";
+  /** The door its button asks. */
+  let door: Door = { kind: "sign_in" };
+  /** What became of what this page was opened with, said once. */
+  let notice = "";
 
   const sync = new Sync(
     browser.dial,
@@ -62,13 +74,14 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         forms.clear();
         confirmations.clear();
         layer.clear();
-        status.textContent = browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.";
-        signIn.hidden = browser.pages === "";
+        stand(notice || undefined);
+        notice = "";
         signIn.focus();
       },
       connected(is) {
-        status.textContent = is ? "" : "Reconnecting…";
-        if (!is) frames.lost();
+        status.textContent = is ? notice : "Reconnecting…";
+        if (is) notice = "";
+        else frames.lost();
       },
       frame: (frameId, msg) => frames.deliver(frameId, msg),
     },
@@ -95,6 +108,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     },
     now: browser.now,
   });
+
+  /** Sign-in stands alone, where there is an account to sign in with, beside `said` or what there is to do. */
+  function stand(said?: string): SystemLayer {
+    status.textContent = said ?? (browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.");
+    signIn.hidden = browser.pages === "";
+    return layer;
+  }
 
   function ready(told: Ready): void {
     live = true;
@@ -146,40 +166,54 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown = undefined;
   }
 
-  /** Asks the home's sign-in door: for what to sign, or with what was signed. */
-  const door = async (body: object): Promise<unknown> => {
-    const answer = await browser.post("/auth/sign-in", "application/json", JSON.stringify(body));
-    return answer?.ok ? answer.json().catch(() => undefined) : undefined;
-  };
+  const post = (path: string, body: object) => browser.post(path, "application/json", JSON.stringify(body));
+  // Each door is asked for what to sign, and later handed what was signed.
   signIn.addEventListener("click", async () => {
-    const challenge = await door({});
-    if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave({ kind: "sign_in" }, challenge.request);
-    else status.textContent = "Your CYFR could not be reached.";
+    const answer = await post(DOORS[door.kind], {});
+    const challenge = answer?.ok ? await answer.json().catch(() => undefined) : undefined;
+    if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave(door, challenge.request);
+    else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : "Your CYFR could not be reached.";
   });
 
   document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn), stage, forms.dialog, layer.dialog);
   // Back from the account's pages: what they signed is in the fragment, and
   // only this page reads it, and only when it left for them.
   let handoff: Handoff | undefined = confirmations.returned();
-  if (browser.unlocking) {
-    // A device's shell sent its browser here with a ticket: 32 bytes, used once and never kept. Whatever this tab
-    // had left for is dropped, so the ticket goes to no other door, and one that is refused opens no older session.
-    // Nor is what it kept of whoever was here before kept for whoever the ticket lets in.
+  const { page } = browser;
+  if (page === "/auth/device/complete" || page === "/setup" || page === "/invite") {
+    // Each is opened by a link with one word in it, used once. Whatever this tab had left for is dropped, so the
+    // word goes to no other door, and one that is refused opens no older session. Nor is what the tab kept of
+    // whoever was here before kept for whoever the word lets in.
     handoff = undefined;
-    forms.clear();
-    confirmations.clear();
-    const ticket = browser.fragment();
-    const form = `${new URLSearchParams({ ticket })}`;
-    const unlocked = fromBase64Url(ticket)?.length === 32 && ticket.length === 43 && (await browser.post("/auth/device/complete", "application/x-www-form-urlencoded", form))?.ok;
-    if (!unlocked) {
-      status.textContent = "Not unlocked";
-      signIn.hidden = browser.pages === "";
-      return layer;
+    const word = browser.fragment();
+    const isOne = page === "/setup" ? /^[0-9a-f]{64}$/.test(word) : isKey(word);
+    if (isOne || page === "/auth/device/complete") {
+      forms.clear();
+      confirmations.clear();
     }
+    if (page === "/auth/device/complete") {
+      const form = `${new URLSearchParams({ ticket: word })}`;
+      if (!isOne || !(await browser.post(page, "application/x-www-form-urlencoded", form))?.ok) return stand("Not unlocked");
+    } else if (isOne) {
+      door = page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word };
+      signIn.textContent = page === "/setup" ? "Set up this CYFR" : "Join this CYFR";
+      return stand(browser.pages ? "" : undefined);
+    } else {
+      notice = "This link opens nothing.";
+    }
+  } else if (page === "/auth/oauth/callback") {
+    // Back from another service, which its person let this CYFR into. What it answers is the home's alone to read.
+    const query = browser.query();
+    const [state, code] = [query.get("state"), query.get("code")];
+    if (!state || !code || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";
   }
   signed = handoff ? browser.fragment() : "";
   if (signed === "") handoff = undefined;
-  if (handoff?.kind === "sign_in") await door({ signed });
+  if (handoff && handoff.kind !== "confirm") {
+    const { kind, ...word } = handoff;
+    // A link that is refused opens no older session.
+    if (!(await post(DOORS[kind], { signed, ...word }))?.ok && kind !== "sign_in") return stand(REFUSED);
+  }
   sync.start();
   return layer;
 }

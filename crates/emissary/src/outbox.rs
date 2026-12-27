@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 use crate::socket::Closing;
 
 /// The most that waits in the first lane before the socket is closed.
-const MAX_SYSTEM_PENDING: usize = 32;
+pub(crate) const MAX_SYSTEM_PENDING: usize = 32;
 /// How much waits in a higher lane before whoever fills it by the item, and
 /// not against credit, waits too (`Outbox::room`).
 const ROOM: usize = 32;
@@ -110,6 +110,16 @@ impl Outbox {
         self.change(|state| state.add(lane, Queued { of, saying }));
     }
 
+    /// Says `text` unless `lane` has no room for it: what nobody was promised
+    /// is not kept for a reader that falls behind. Whether it was said.
+    pub(crate) fn say_if_room(&self, lane: Lane, text: String) -> bool {
+        let has_room = self.state().lanes[index(lane)].len() < ROOM;
+        if has_room {
+            self.say(lane, text);
+        }
+        has_room
+    }
+
     /// Sends a client's ping back.
     pub(crate) fn pong(&self, ping: Vec<u8>) {
         let (of, saying) = (None, Saying::Pong(ping));
@@ -147,6 +157,22 @@ impl Outbox {
                 return next;
             }
             filled.await;
+        }
+    }
+
+    /// Ready once nothing waits in the first lane any more: all of it was
+    /// taken to be written, or the socket closes.
+    pub(crate) async fn settled(&self) {
+        loop {
+            let mut written = std::pin::pin!(self.written.notified());
+            written.as_mut().enable();
+            {
+                let state = self.state();
+                if state.closing.is_some() || state.lanes[0].is_empty() {
+                    return;
+                }
+            }
+            written.await;
         }
     }
 
@@ -240,6 +266,28 @@ mod tests {
         assert_eq!(seen, 90 * 7);
     }
 
+    /// What waits is written as `contracts/vectors/sync_wire.json` orders
+    /// it.
+    #[test]
+    fn what_waits_goes_out_in_the_wires_order() {
+        use prima::testkit::{own_vectors, text as said};
+        for case in own_vectors("sync_wire").cases("order") {
+            let outbox = Outbox::default();
+            for waiting in case["waiting"].as_array().unwrap() {
+                let lane = match said(&waiting["lane"]) {
+                    "system" => Lane::System,
+                    "interactive" => Lane::Interactive,
+                    "bulk" => Lane::Bulk,
+                    other => panic!("{other}"),
+                };
+                outbox.say(lane, said(&waiting["frame"]).to_owned());
+            }
+            let written = case["written"].as_array().unwrap().iter();
+            let written: Vec<_> = written.map(|frame| text(said(frame))).collect();
+            assert_eq!(all(&outbox), written, "{}", case["why"]);
+        }
+    }
+
     #[test]
     fn a_stream_that_is_over_says_so_and_nothing_it_had_left() {
         let outbox = Outbox::default();
@@ -265,6 +313,22 @@ mod tests {
         let last = [text("over"), Saying::Close(Closing::Done)];
         assert_eq!(all(&outbox), last);
         assert_eq!(all(&outbox), last[1..]);
+    }
+
+    #[test]
+    fn the_first_lane_is_settled_once_all_of_it_was_taken_or_it_closes() {
+        let outbox = Outbox::default();
+        assert_eq!(ready(outbox.settled()), Some(()));
+        outbox.say(Lane::Interactive, "an item".to_owned());
+        assert_eq!(ready(outbox.settled()), Some(()));
+        outbox.say(Lane::System, "an answer".to_owned());
+        assert_eq!(ready(outbox.settled()), None);
+        assert_eq!(ready(outbox.next()), Some(text("an answer")));
+        assert_eq!(ready(outbox.settled()), Some(()));
+        // What waits when it closes is never written: nobody waits for it.
+        outbox.say(Lane::System, "another".to_owned());
+        outbox.close(Some("over".to_owned()), Closing::Done);
+        assert_eq!(ready(outbox.settled()), Some(()));
     }
 
     #[test]
@@ -294,8 +358,11 @@ mod tests {
         assert!(ready(outbox.room(Lane::Bulk)).is_some());
         ready(outbox.next()).unwrap();
         assert!(waits.as_mut().poll(&mut cx).is_ready());
-        // Nobody waits for a socket that closes.
+        // What nobody was promised is not put where there is no room.
         outbox.say(Lane::Interactive, "full again".to_owned());
+        assert!(!outbox.say_if_room(Lane::Interactive, "one more".to_owned()));
+        assert!(outbox.say_if_room(Lane::Bulk, "elsewhere".to_owned()));
+        // Nobody waits for a socket that closes.
         assert!(ready(outbox.room(Lane::Interactive)).is_none());
         outbox.close(None, Closing::GoingAway);
         assert!(ready(outbox.room(Lane::Interactive)).is_some());

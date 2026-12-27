@@ -46,6 +46,16 @@ macro_rules! call {
     }};
 }
 
+const DEVICE_TRIES: usize = 30;
+const TICKETS: usize = 20;
+const DELIVERIES: usize = 120;
+
+/// The installation whose tunnel key is `byte` all over.
+fn through(byte: u8) -> Client {
+    let key = prima::link::PeerKey::parse(&format!("{byte:02x}").repeat(32));
+    Client::Peer(key.unwrap())
+}
+
 fn from(last: u8) -> Client {
     Client::Address(IpAddr::from([192, 0, 2, last]))
 }
@@ -987,4 +997,108 @@ async fn what_is_anothers_to_take_from_is_refused_as_what_never_was_however_the_
     let unread = asked().await;
     let reasons: Vec<_> = unread.iter().map(|why| why.reason.as_str()).collect();
     assert_eq!(reasons, ["directory_unread"; 4]);
+}
+
+/// A device's tries are counted by where it is, before its account is
+/// looked up, and each place by itself: an address, an installation that
+/// comes through the link, and this machine.
+#[tokio::test]
+async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
+    let home = sessions::home_of_both();
+    let me = home.alice().await;
+    let let_in = home.lets_device_in(&me, &alice()).await;
+    let (client, certificate) = (let_in.standing.client_id.clone(), let_in.certificate);
+    let certificate = *certificate.expect("it was issued one");
+    let left = home.at_a_minute();
+    let devices = |from: Client| home.sanctum.devices().at(from);
+    // A hello that names Alice, answered by a key that is not hers.
+    let forged = async |from: Client| {
+        let devices = devices(from);
+        let hello = alice().device_hello("Laptop", None);
+        let asking = devices.hello(ORIGIN, Ingress::Loopback, hello).unwrap();
+        let answer = sessions::bob_and_device().device_answers(asking.request());
+        devices.answer(asking, &answer).await.map(drop)
+    };
+    let renews = async |from: Client| {
+        let devices = devices(from);
+        let asked = devices.renew(ORIGIN, Ingress::Loopback, &client).await;
+        asked.map(drop)
+    };
+    for place in [from(1), through(1)] {
+        for _ in 0..DEVICE_TRIES {
+            let refused = forged(place).await.unwrap_err();
+            assert_eq!(refused.reason.as_str(), "device_not_let_in");
+        }
+        // One more is refused before anyone's account is asked for, and so
+        // is a connection or a renewal from there.
+        assert!(!home.directory.asked().is_empty());
+        assert_eq!(forged(place).await, Err(too_often(left)));
+        assert_eq!(renews(place).await, Err(too_often(left)));
+        let connects = devices(place);
+        let connects = connects.connect(ORIGIN, Ingress::Loopback, &client, certificate.clone());
+        assert_eq!(connects.await.map(drop), Err(too_often(left)));
+        assert_eq!(home.directory.asked(), [] as [String; 0]);
+    }
+    // Nobody elsewhere is counted with them.
+    for place in [from(2), through(2), Client::Here] {
+        assert_eq!(renews(place).await, Ok(()));
+    }
+    // A device that is let in on its channel proves its key again by tries
+    // of its own: whoever is where it is spent none of them.
+    let again = async || {
+        let devices = devices(from(1));
+        devices.again(&let_in.caller, None).await.map(drop)
+    };
+    for _ in 0..DEVICE_TRIES {
+        assert_eq!(again().await, Ok(()));
+    }
+    assert_eq!(again().await, Err(too_often(left)));
+    assert_eq!(renews(from(2)).await, Ok(()));
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(renews(from(1)).await, Ok(()));
+    assert_eq!(renews(through(1)).await, Ok(()));
+}
+
+#[tokio::test]
+async fn so_many_tickets_and_deliveries_come_from_one_place_in_a_minute() {
+    let home = home();
+    home.alice().await;
+    let left = home.at_a_minute();
+    // A ticket nobody was issued, spelled as one is.
+    let ticket = Secret::new("A".repeat(43));
+    let redeems = async |from: Client| {
+        let devices = home.sanctum.devices().at(from);
+        let opened = devices.redeem(&ticket, ORIGIN, Ingress::Loopback).await;
+        opened.map(drop)
+    };
+    for _ in 0..TICKETS {
+        let refused = redeems(from(1)).await.unwrap_err();
+        assert_eq!(refused.reason.as_str(), "ticket_refused");
+    }
+    assert_eq!(redeems(from(1)).await, Err(too_often(left)));
+    assert_eq!(
+        redeems(from(2)).await.unwrap_err().reason.as_str(),
+        "ticket_refused"
+    );
+    // What is spelled as none is no try, and is counted as none.
+    let garbled = Secret::new("no ticket".to_owned());
+    let devices = home.sanctum.devices().at(from(3));
+    for _ in 0..=TICKETS {
+        let refused = devices.redeem(&garbled, ORIGIN, Ingress::Loopback).await;
+        assert_eq!(
+            refused.map(drop).unwrap_err().reason.as_str(),
+            "ticket_refused"
+        );
+    }
+
+    for _ in 0..DELIVERIES {
+        home.sanctum.delivered_from(through(1)).await.unwrap();
+    }
+    let often = home.sanctum.delivered_from(through(1)).await;
+    assert_eq!(often, Err(too_often(left)));
+    for place in [through(2), from(1), Client::Here] {
+        home.sanctum.delivered_from(place).await.unwrap();
+    }
+    home.clock.advance_ms(MINUTE_MS);
+    home.sanctum.delivered_from(through(1)).await.unwrap();
 }

@@ -16,7 +16,7 @@ use arca::{
 };
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
-use prima::digest::Digest;
+use prima::digest::{Digest, decode_hex, encode_hex};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{
     CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PageAnswer, PasskeyAnswer, Purpose, Request,
@@ -25,6 +25,7 @@ use prima::identity::sign_in::{
 use prima::identity::{Entry, State, Verifier};
 use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
+use prima::link::PeerKey;
 use prima::secret::{Secret, eq_ct};
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
@@ -40,12 +41,13 @@ use crate::devices;
 use crate::entropy;
 use crate::frames::end_of_session;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
+use crate::link;
 use crate::live::whose;
 use crate::ports::DirectoryTransport;
 use crate::rates::{Client, Kind, Tried};
 use crate::rows::{
-    AthanorRow, AthanorState, DeviceState, Door, Paused, PersonRow, SessionRow, StandingRow,
-    StandingState,
+    AthanorRow, AthanorState, DeviceState, Door, DoorRow, Paused, PersonRow, SessionRow, SetupRow,
+    StandingRow, StandingState,
 };
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut};
@@ -96,6 +98,19 @@ const NOT_ADMITTED: Refusal = Refusal::new(
     Reason::new("not_admitted"),
     "This home does not let this account in.",
 );
+/// Said to whoever signs in at a home that waits for its setup token.
+const NOT_SET_UP: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("not_set_up"),
+    "This CYFR is not set up yet. Open its setup link.",
+);
+/// Every reason a setup token opens nothing, said alike: it is not the
+/// home's one, it was spent, the home has none, or it is spelled as none.
+const SETUP_CLOSED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("setup_closed"),
+    "This setup link opens nothing. Ask for a new one.",
+);
 const NOT_AN_ADDRESS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("not_a_home_address"),
@@ -137,6 +152,38 @@ pub(crate) fn known_by(token: &Secret<String>) -> Digest {
 /// for what is no ticket.
 pub(crate) fn ticket_known_by(ticket: &Secret<String>) -> Option<Digest> {
     Ticket::digest_of(ticket.expose_secret())
+}
+
+/// The same of a setup token: 64 lowercase hexadecimal digits, or none for
+/// what is spelled otherwise.
+pub(crate) fn setup_known_by(token: &Secret<String>) -> Option<Digest> {
+    let said = token.expose_secret();
+    decode_hex::<32>(said).map(|_| Digest::of(said.as_bytes()))
+}
+
+/// Gives the home a setup token in the place of any it had, spent or not,
+/// and answers it: it is said here once, and what is kept of it is its
+/// digest. Whoever opens it first administers the home.
+pub(crate) async fn mint_setup(
+    store: &Store,
+    cap: &Arc<SecurityCap>,
+) -> Result<Secret<String>, Refusal> {
+    let mut drawn = entropy::bytes::<32>()?;
+    let said = encode_hex(&drawn);
+    drawn.fill(0);
+    let (token, cap) = (Digest::of(said.as_bytes()), cap.clone());
+    // A home whose storage is depleted is given one too: whoever opens it
+    // may be the one to take away what fills it.
+    let kept = store.write(Lane::Control, move |tx| {
+        let row = SetupRow {
+            token,
+            spent_at: None,
+            at: tx.now().0,
+        };
+        Ok::<_, Refusal>(RowsMut::of(tx.security(&cap)).put_setup(&row)?)
+    });
+    kept.await?;
+    Ok(Secret::new(said))
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -784,6 +831,8 @@ pub(crate) fn draw() -> Result<Drawn, Refusal> {
 pub struct People {
     core: Arc<Core>,
     client: Client,
+    /// The installation whoever asks came through the link by.
+    peer: Option<PeerKey>,
 }
 
 /// An account that showed itself to be who it says, at the door.
@@ -794,6 +843,12 @@ pub(crate) struct Arrival {
     pub(crate) signer: Digest,
     /// The hash of the invitation's code whoever comes brought.
     pub(crate) invitation: Option<Digest>,
+    /// The digest of the setup token they brought.
+    pub(crate) setup: Option<Digest>,
+    /// The installation their browser came through the link by.
+    pub(crate) peer: Option<PeerKey>,
+    /// The listener they came by.
+    pub(crate) ingress: Ingress,
     /// Drawn for a person and an athanor, if the account is new here.
     pub(crate) ids: [[u8; 10]; 2],
 }
@@ -836,11 +891,16 @@ fn make_athanor(
 
 impl Arrival {
     /// Lets the account in, if this home admits it: who it is of, and
-    /// whether they begin here with this. The first account a home meets is
-    /// its administrator's. After that an account comes in by the door: a
-    /// rule that allows it, or an invitation nobody has used, which is used
-    /// up here. A rule that denies it lets it in by neither. Whoever begins
-    /// here is made their athanor in the same commit.
+    /// whether they begin here with this. Whoever brings the home's setup
+    /// token administers it from then on, and the token is spent: someone
+    /// new, or someone the home lets in already. A home that was given a
+    /// token makes its first person by that token alone. One that was given
+    /// none takes the first account it meets on its own machine's listener
+    /// as its administrator's, and nobody from anywhere else. After
+    /// that an account comes in by the door: a rule that allows it, or an
+    /// invitation nobody has used, which is used up here. A rule that
+    /// denies it lets it in by none of these. Whoever begins here is made
+    /// their athanor in the same commit.
     pub(crate) fn lets_in(
         self,
         core: &Arc<Core>,
@@ -848,8 +908,11 @@ impl Arrival {
     ) -> Result<(PersonId, bool), Refusal> {
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [person, athanor] = self.ids;
-        match rows.person_of(&self.account)? {
-            Some(row) if !row.admitted => Err(NOT_ADMITTED),
+        if let Some(brought) = &self.setup {
+            self.opens(&rows, brought, now)?;
+        }
+        let (id, begins) = match rows.person_of(&self.account)? {
+            Some(row) if !row.admitted => return Err(NOT_ADMITTED),
             Some(row) => {
                 // Whoever signed is believed by what the home has read of
                 // the account by now, which may be more than they signed
@@ -863,21 +926,27 @@ impl Arrival {
                 if begins {
                     make_athanor(&rows, row.id, now, athanor)?;
                 }
-                Ok((row.id, begins))
+                (row.id, begins)
             }
             None => {
                 let first = rows.people()? == 0;
+                let at_home = self.ingress == Ingress::Loopback;
+                if first && self.setup.is_none() && (rows.setup()?.is_some() || !at_home) {
+                    return Err(NOT_SET_UP);
+                }
                 if !first {
                     // Someone new takes room that a depleted home has none
                     // of: it lets in whom it knows, and nobody besides.
                     if core.store.reserve() == ReserveState::Depleted {
                         return Err(StoreError::Depleted.into());
                     }
-                    self.comes_in(&rows, now)?;
+                    if self.setup.is_none() {
+                        self.comes_in(&rows, now)?;
+                    }
                 }
                 let row = PersonRow {
                     id: PersonId::mint(now, person),
-                    account: self.account,
+                    account: self.account.clone(),
                     administrator: first,
                     admitted: true,
                     rev: 1,
@@ -887,9 +956,64 @@ impl Arrival {
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;
-                Ok((row.id, true))
+                // The home is set up, or an invitation is used up: whoever
+                // reached it as a stranger may reach it no more.
+                core.link.changed(tx);
+                (row.id, true)
             }
+        };
+        if self.setup.is_some() {
+            self.administers(core, tx, id)?;
         }
+        if let Some(peer) = self.peer.filter(|_| begins || self.setup.is_some()) {
+            link::came_through(core, tx, &peer, id, None)?;
+        }
+        Ok((id, begins))
+    }
+
+    /// Spends the home's setup token, if `brought` is it and nobody has
+    /// spent it. An account a rule keeps out opens nothing by it.
+    fn opens(&self, rows: &RowsMut<'_, '_>, brought: &Digest, now: u64) -> Result<(), Refusal> {
+        let held = rows.setup()?.filter(|row| row.spent_at.is_none());
+        let mut held = held.ok_or(SETUP_CLOSED)?;
+        if !eq_ct(held.token.as_bytes(), brought.as_bytes()) {
+            return Err(SETUP_CLOSED);
+        }
+        if matches!(
+            rows.door(&self.account)?.map(|row| row.door),
+            Some(Door::Deny)
+        ) {
+            return Err(NOT_ADMITTED);
+        }
+        held.spent_at = Some(now);
+        Ok(rows.put_setup(&held)?)
+    }
+
+    /// Makes `person`, who brought the setup token, an administrator, and
+    /// has the door let their account in from now on. Whatever was
+    /// provisional on the link ends with the commit.
+    fn administers(
+        &self,
+        core: &Arc<Core>,
+        tx: &WriteTx<'_>,
+        person: PersonId,
+    ) -> Result<(), Refusal> {
+        let (rows, now) = (core.rows_mut(tx), tx.now().0);
+        let row = rows.person(person)?.filter(|row| !row.administrator);
+        if let Some(mut row) = row {
+            row.administrator = true;
+            // What they were admitted to before stands on the row as it was.
+            row.rev += 1;
+            rows.set_person(&row)?;
+        }
+        rows.put_door(&DoorRow {
+            id: self.account.clone(),
+            door: Door::Allow,
+            by: person,
+            at: now,
+        })?;
+        core.link.changed(tx);
+        Ok(())
     }
 
     /// Whether the door lets in an account the home has not met. An
@@ -943,6 +1067,13 @@ impl Admission {
     }
 }
 
+/// What whoever signs in brought to be let in by, as its digest.
+enum Brought {
+    Nothing,
+    Invitation(Digest),
+    Setup(Digest),
+}
+
 /// What this home asks of whoever is to sign in at `origin`.
 pub(crate) fn sign_in_at(core: &Core, origin: &str) -> Result<Request, Refusal> {
     let return_to = Address::parse(&format!("{origin}{RETURN_PATH}"));
@@ -957,14 +1088,22 @@ pub(crate) fn sign_in_at(core: &Core, origin: &str) -> Result<Request, Refusal> 
 
 impl People {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        let client = Client::default();
-        Self { core, client }
+        let (client, peer) = (Client::default(), None);
+        Self { core, client, peer }
     }
 
     /// The same for whoever reaches the home from `client`: their tries at
     /// signing in are counted by it.
     pub fn at(self, client: Client) -> Self {
         Self { client, ..self }
+    }
+
+    /// The same for whoever came through the link by the installation
+    /// `peer`: one that sets the home up or begins here by it is listed as
+    /// theirs.
+    pub fn through(self, peer: PeerKey) -> Self {
+        let peer = Some(peer);
+        Self { peer, ..self }
     }
 
     /// Asks whoever is at `origin` to sign in. The request is kept here
@@ -985,7 +1124,20 @@ impl People {
     /// Opens a session for the account that signed, if this home admits it.
     /// A person's first makes their athanor.
     pub async fn sign_in(&self, answer: SignInAnswer) -> Result<NewSession, Refusal> {
-        self.admit(answer, None).await
+        self.admit(answer, Brought::Nothing).await
+    }
+
+    /// The same for whoever opens the home's setup token, which is good
+    /// once: the account that signed administers the home from then on,
+    /// whether it is new here or the home lets it in already. Someone the
+    /// home lets in no more stays out.
+    pub async fn setup(
+        &self,
+        answer: SignInAnswer,
+        token: &Secret<String>,
+    ) -> Result<NewSession, Refusal> {
+        let brought = setup_known_by(token).ok_or(SETUP_CLOSED)?;
+        self.admit(answer, Brought::Setup(brought)).await
     }
 
     /// The same for whoever was invited: the account that signed comes in
@@ -997,20 +1149,19 @@ impl People {
         invitation: &Secret<String>,
     ) -> Result<NewSession, Refusal> {
         let brought = Digest::of(invitation.expose_secret().as_bytes());
-        self.admit(answer, Some(brought)).await
+        self.admit(answer, Brought::Invitation(brought)).await
     }
 
-    async fn admit(
-        &self,
-        answer: SignInAnswer,
-        invitation: Option<Digest>,
-    ) -> Result<NewSession, Refusal> {
+    async fn admit(&self, answer: SignInAnswer, brought: Brought) -> Result<NewSession, Refusal> {
         let core = &self.core;
-        let mut tries = vec![Tried::from(self.client, Kind::SignIn)];
-        if invitation.is_some() {
-            tries.push(Tried::from(self.client, Kind::Invitation));
-        }
-        core.count(tries).await?;
+        let (invitation, setup, kind) = match brought {
+            Brought::Nothing => (None, None, None),
+            Brought::Invitation(code) => (Some(code), None, Some(Kind::Invitation)),
+            Brought::Setup(token) => (None, Some(token), Some(Kind::Setup)),
+        };
+        let tries = [Some(Kind::SignIn), kind].into_iter().flatten();
+        let tries = tries.map(|kind| Tried::from(self.client, kind));
+        core.count(tries.collect()).await?;
         let home = Home::parse(&answer.origin).ok_or(REFUSED)?;
         let signed = parse_fragment(&answer.signed).map_err(|_| REFUSED)?;
         let given = match PageAnswer::read(&signed).map_err(|_| REFUSED)? {
@@ -1036,6 +1187,9 @@ impl People {
                 reading,
                 signer,
                 invitation,
+                setup,
+                peer: self.peer,
+                ingress: answer.ingress,
                 ids: [entropy::bytes()?, entropy::bytes()?],
             },
             address: answer.origin,

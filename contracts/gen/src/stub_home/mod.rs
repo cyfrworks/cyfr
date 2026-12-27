@@ -108,6 +108,7 @@ pub struct Heard {
 #[derive(Debug, Clone)]
 pub struct Opening {
     pub activation: String,
+    pub session_id: String,
     pub session_expires: u64,
     pub app: String,
 }
@@ -363,6 +364,7 @@ impl StubHome {
             state: Mutex::new(State {
                 opening: Opening {
                     activation: "act_01a09fee-045b-770b-b745-a62792bb8800".to_owned(),
+                    session_id: "ses_01a09fee-045b-770b-b745-a62792bb8801".to_owned(),
                     session_expires: 1_790_000_000_000,
                     app: "a1b2c3d4e5f60718".to_owned(),
                 },

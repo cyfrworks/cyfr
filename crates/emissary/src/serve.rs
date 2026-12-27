@@ -8,7 +8,7 @@
 
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
@@ -17,38 +17,42 @@ use hyper::header::{
     UPGRADE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::{HeaderMap, Request, Response, StatusCode};
+use opus::Received;
+use prima::link::PeerKey;
 use prima::op::IdempotencyKey;
 use prima::{
-    AdmissionEntry, CardId, Class, FrameId, GateRejection, Ingress, OpName, Peer, Reason, Refusal,
-    Stage,
+    AdmissionEntry, CardId, Class, FrameId, GateRejection, Ingress, OpName, Operation as _,
+    OriginRule, Peer, Reason, Refusal, Stage,
 };
-use sanctum::{Caller, Client, RawCall, SignInAnswer};
+use sanctum::ops::SessionEnd;
+use sanctum::{Caller, Client, RawCall, Tracked};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::time::timeout;
 
 use crate::asking::Asking;
 use crate::io::{self, Io, Unread, Whole};
-use crate::kernel;
-use crate::routes::{self, Admission, Door, Found};
+use crate::link::Through;
+use crate::routes::{self, Admission, Door, Found, Route, Verb};
 use crate::site::{self, ANOTHER_HOST, ANOTHER_ORIGIN, Reached};
-use crate::{AsyncConn, Home, socket};
+use crate::{AsyncConn, Home, auth, device, kernel, link, socket};
 
-/// The most a call's body spans (`emissary.md` §4.11), and a sign-in's.
+/// The most the body of a call, of a webhook's delivery and of what a chat
+/// platform posts spans (`emissary.md` §4.11).
 const MAX_CALL_BYTES: usize = 1024 * 1024;
-const MAX_SIGN_IN_BYTES: usize = 64 * 1024;
 /// How long a body may take to come.
 const BODY_WITHIN: Duration = Duration::from_secs(30);
 
-type Answer = Response<Whole>;
+pub(crate) type Answer = Response<Whole>;
 
-const NO_ROUTE: Refusal = surface(Class::NotFound, "not_found", "There is nothing here.");
+pub(crate) const NO_ROUTE: Refusal =
+    surface(Class::NotFound, "not_found", "There is nothing here.");
 const IN_A_FRAME: Refusal = surface(
     Class::Forbidden,
     "not_in_a_frame",
     "This does not open inside another page.",
 );
-const NOT_JSON: Refusal = surface(
+pub(crate) const NOT_JSON: Refusal = surface(
     Class::InvalidArgument,
     "body_unreadable",
     "The body does not read.",
@@ -68,6 +72,24 @@ const TOO_SLOW: Refusal = surface(
     "body_too_slow",
     "The body took too long to come.",
 );
+const NOT_TEXT: Refusal = surface(
+    Class::InvalidArgument,
+    "body_not_text",
+    "The body is no text.",
+);
+/// No bridge's platform posts its messages to a home: each asks its
+/// platform for them itself. Whoever posts one all the same is told what
+/// the sender of a webhook's delivery is that nothing takes.
+const NOT_TAKEN: Refusal = surface(
+    Class::Unauthenticated,
+    "delivery_refused",
+    "Nothing here takes this delivery.",
+);
+const CLOSING: Refusal = surface(
+    Class::Unavailable,
+    "home_closing",
+    "This CYFR takes nothing new just now.",
+);
 
 pub(crate) const fn surface(class: Class, reason: &'static str, message: &'static str) -> Refusal {
     Refusal::new(class, Reason::new(reason), message).at(Stage::Surface)
@@ -79,7 +101,7 @@ const CONNECTION_ALLOWLIST: HeaderName = HeaderName::from_static("connection-all
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 const CONFIRMATION: HeaderName = HeaderName::from_static("cyfr-confirmation");
 
-const JSON: &str = "application/json";
+pub(crate) const JSON: &str = "application/json";
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 const PAGE: &str = "text/html; charset=utf-8";
 /// Whatever is at a path that names what it hashes to is never anything
@@ -102,7 +124,11 @@ fn app_policy(address: &str, hash: &str) -> String {
     )
 }
 
-fn answer(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Answer {
+pub(crate) fn answer(
+    status: StatusCode,
+    content_type: &'static str,
+    body: impl Into<Bytes>,
+) -> Answer {
     let mut answer = Response::new(Whole::from(body.into()));
     *answer.status_mut() = status;
     let headers = answer.headers_mut();
@@ -140,7 +166,7 @@ fn json(status: StatusCode, body: String) -> Answer {
     with(answer(status, JSON, body), CACHE_CONTROL, "no-store")
 }
 
-fn said(value: &impl Serialize) -> Answer {
+pub(crate) fn said(value: &impl Serialize) -> Answer {
     match serde_json::to_string(value) {
         Ok(body) => json(StatusCode::OK, body),
         Err(_) => json(StatusCode::INTERNAL_SERVER_ERROR, "{}".to_owned()),
@@ -154,14 +180,28 @@ fn refused(why: &GateRejection) -> Answer {
     json(status, serde_json::to_string(why).unwrap_or_default())
 }
 
-/// The whole of `request`'s body, as JSON text.
-async fn body(request: Request<Incoming>, most: usize) -> Result<Vec<u8>, Refusal> {
+/// The whole of `request`'s body, which is of the media type `named`.
+pub(crate) async fn body_of(
+    request: Request<Incoming>,
+    named: &str,
+    most: usize,
+) -> Result<Vec<u8>, Refusal> {
     // A form some other page posts can say any other type than this.
     let typed = site::only(request.headers(), &CONTENT_TYPE).ok().flatten();
-    let named = typed.and_then(|it| it.split(';').next()).map(str::trim);
-    if !named.is_some_and(|named| named.eq_ignore_ascii_case(JSON)) {
+    let typed = typed.and_then(|it| it.split(';').next()).map(str::trim);
+    if !typed.is_some_and(|typed| typed.eq_ignore_ascii_case(named)) {
         return Err(NOT_JSON);
     }
+    whole(request, most).await
+}
+
+/// The whole of `request`'s body, as JSON text.
+pub(crate) async fn body(request: Request<Incoming>, most: usize) -> Result<Vec<u8>, Refusal> {
+    body_of(request, JSON, most).await
+}
+
+/// The whole of `request`'s body, whatever it says it is.
+async fn whole(request: Request<Incoming>, most: usize) -> Result<Vec<u8>, Refusal> {
     match timeout(BODY_WITHIN, io::read(request.into_body(), most)).await {
         Ok(Ok(body)) => Ok(body),
         Ok(Err(Unread::TooLarge)) => Err(TOO_LARGE),
@@ -176,24 +216,69 @@ fn is_framed(headers: &HeaderMap) -> bool {
     destinations.any(|it| matches!(it.as_bytes(), b"iframe" | b"frame"))
 }
 
+/// Where a request came from.
+#[derive(Clone, Copy)]
+pub(crate) struct Arrived {
+    pub(crate) ingress: Ingress,
+    /// Where whoever sent it is, for their tries to be counted by.
+    pub(crate) client: Client,
+    /// The installation it came through the link by.
+    pub(crate) through: Option<Through>,
+}
+
+impl Arrived {
+    pub(crate) fn peer(&self) -> Option<PeerKey> {
+        self.through.map(|through| through.peer)
+    }
+
+    /// Takes a socket this request becomes into account, for one that came
+    /// through the link: it ends once its installation may hold it no more.
+    fn tracked(&self, home: &Home) -> Result<Option<Tracked>, Refusal> {
+        let link = home.sanctum.link();
+        let tracked = self
+            .through
+            .map(|through| link.track(through.peer, through.joining));
+        tracked.transpose()
+    }
+}
+
+/// What a request was admitted as, for the home's counts.
+fn admitted_as(found: &Found<'_>) -> &'static str {
+    match found {
+        Found::Route(route, _) => match route.admission {
+            Admission::Entry(entry) => entry.name(),
+            Admission::Door(Door::Call) => "call",
+            Admission::Door(Door::Sync) => "sync",
+        },
+        Found::OtherVerb(_) | Found::None => "nothing",
+    }
+}
+
 /// Answers one request that came in by an ingress, from whoever is at the
 /// other end of its connection.
 pub(crate) async fn request<C: AsyncConn>(
     home: &Arc<Home>,
-    from: (Ingress, Peer),
+    (ingress, peer): (Ingress, Peer),
     request: Request<Incoming>,
 ) -> Result<Answer, Infallible> {
-    let answered = route::<C>(home, from, request).await;
-    Ok(answered.unwrap_or_else(|why| refused(&why)))
+    let began = Instant::now();
+    let path = request.uri().path().to_owned();
+    let found = routes::find(ingress, request.method(), &path);
+    let admitted = admitted_as(&found);
+    let answered = route::<C>(home, (ingress, peer), found, request).await;
+    let answered = answered.unwrap_or_else(|why| refused(&why));
+    home.counts
+        .count(admitted, answered.status(), began.elapsed());
+    Ok(answered)
 }
 
 async fn route<C: AsyncConn>(
     home: &Arc<Home>,
     (ingress, peer): (Ingress, Peer),
+    found: Found<'_>,
     request: Request<Incoming>,
 ) -> Result<Answer, GateRejection> {
-    let (path, headers) = (request.uri().path().to_owned(), request.headers());
-    let found = routes::find(request.method(), &path);
+    let headers = request.headers();
     let own_frames = matches!(
         found,
         Found::Route(route, _) if route.opens_in_a_frame()
@@ -208,35 +293,159 @@ async fn route<C: AsyncConn>(
         *elsewhere.status_mut() = StatusCode::MISDIRECTED_REQUEST;
         return Ok(elsewhere);
     };
+    let is_control = matches!(
+        found,
+        Found::Route(route, _) if route.admission == Admission::Entry(AdmissionEntry::LinkAdmit)
+    );
+    // Whatever the link service passed on is its peer's, and is held to how
+    // far that reaches before it is said whether there is such a thing.
+    let through = match ingress {
+        Ingress::Tunnel if !is_control => Some(link::admits(home, &found, headers).await?),
+        Ingress::Tunnel | Ingress::Loopback | Ingress::Proxy | Ingress::HomeSocket => None,
+    };
     let (route, rest) = match found {
         Found::Route(route, rest) => (route, rest),
-        Found::OtherVerb(verb) => {
+        Found::OtherVerb(verbs) => {
             let mut other = refused(&NO_ROUTE.into());
             *other.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
-            return Ok(with(other, ALLOW, verb));
+            return Ok(with(other, ALLOW, verbs));
         }
         Found::None => return Err(NO_ROUTE.into()),
     };
-    let from = (ingress, site::client(ingress, peer, headers));
-    match route.admission {
-        Admission::Entry(AdmissionEntry::ShellAssets) => shell(home, &reached, &path, &rest),
-        Admission::Entry(AdmissionEntry::FrameAssets) => frame(home, &reached, &rest).await,
-        Admission::Entry(AdmissionEntry::SignIn) => sign_in(home, from, &reached, request).await,
+    let arrived = Arrived {
+        ingress,
+        client: site::client(ingress, peer, headers),
+        through,
+    };
+    let entry = match route.admission {
+        Admission::Entry(entry) => entry,
         Admission::Door(Door::Call) => {
-            let asking = Asking::of(from, &reached, headers)?;
+            let asking = Asking::of(arrived, &reached, headers)?;
             let caller = asking.caller(&home.sanctum).await?;
-            call(home, &caller, &rest, request).await
+            return call(home, &asking, &caller, &rest, request).await;
         }
         Admission::Door(Door::Sync) => {
-            let asking = Asking::of(from, &reached, headers)?;
-            sync::<C>(home, asking, request)
+            let asking = Asking::of(arrived, &reached, headers)?;
+            let tracked = arrived.tracked(home)?;
+            return upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
+                kernel::carry(home, socket, early, asking, tracked)
+            });
         }
-        // None of these has a route of Emissary's (`routes::tests`).
-        Admission::Entry(
-            AdmissionEntry::ChatSignature
-            | AdmissionEntry::ChannelPairing
-            | AdmissionEntry::HostApi,
-        ) => Err(NO_ROUTE.into()),
+    };
+    let origin = held_to(route, &reached, headers)?;
+    match (entry, route.verb) {
+        (AdmissionEntry::ShellAssets, _) => shell(home, &reached, request.uri().path(), &rest),
+        // The page that posts what its address carried, the same for all.
+        (AdmissionEntry::DeviceUnlock | AdmissionEntry::OAuthCallback, Verb::Get) => {
+            shell(home, &reached, request.uri().path(), &[])
+        }
+        (AdmissionEntry::FrameAssets, _) => frame(home, &reached, &rest).await,
+        (AdmissionEntry::SignIn | AdmissionEntry::Setup | AdmissionEntry::Invite, _) => {
+            let origin = origin.ok_or(ANOTHER_ORIGIN)?;
+            auth::door(home, arrived, origin, entry, request).await
+        }
+        (AdmissionEntry::DeviceUnlock, Verb::Post) => {
+            let origin = origin.ok_or(ANOTHER_ORIGIN)?;
+            auth::unlock(home, arrived, origin, request).await
+        }
+        (AdmissionEntry::OAuthCallback, Verb::Post) => {
+            let asking = Asking::of(arrived, &reached, headers)?;
+            auth::came_back(home, &asking, request).await
+        }
+        (AdmissionEntry::DeviceChannel, _) => {
+            let at = device::At {
+                origin: reached.address(),
+                ingress,
+                client: arrived.client,
+                peer: arrived.peer(),
+                tracked: arrived.tracked(home)?,
+                joining: through.is_some_and(|through| through.joining),
+            };
+            upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
+                device::carry(home, socket, early, at)
+            })
+        }
+        (AdmissionEntry::LinkAdmit, _) => {
+            let agreed = link::agreed(home, headers)?;
+            let agreed = Some((agreed, prima::link::PROTOCOL));
+            upgraded::<C, _, _>(home, request, agreed, link::carry)
+        }
+        (AdmissionEntry::WebhookSignature, _) => hook(home, arrived, &rest, request).await,
+        // No bridge's platform posts to a home: nothing of what is posted
+        // is read.
+        (AdmissionEntry::ChatSignature, _) => Err(NOT_TAKEN.into()),
+        (AdmissionEntry::Health, _) => Ok(health(home, route.path).await),
+        (AdmissionEntry::Telemetry, _) => Ok(json(StatusCode::OK, home.counts.said(home))),
+        // Neither has a route of Emissary's (`routes::tests`).
+        (AdmissionEntry::ChannelPairing | AdmissionEntry::HostApi, _) => Err(NO_ROUTE.into()),
+    }
+}
+
+/// Holds a request to what its route's entry says of where it was made
+/// from, and answers the page it says, if it says one. What is given a
+/// credential by a browser says the home's own page. What attaches its own
+/// need say none, and one it says is the home's own. A page that is only
+/// read is held to nothing: the same bytes are everyone's.
+fn held_to(
+    route: &Route,
+    reached: &Reached,
+    headers: &HeaderMap,
+) -> Result<Option<String>, Refusal> {
+    let Admission::Entry(entry) = route.admission else {
+        return Ok(None);
+    };
+    match (entry.origin(), route.verb) {
+        (Some(OriginRule::Browser), Verb::Post) => {
+            let origin = reached.origin(headers)?.ok_or(ANOTHER_ORIGIN)?;
+            Ok(Some(origin))
+        }
+        (Some(OriginRule::Machine), _) => reached.origin(headers),
+        (Some(OriginRule::Browser), Verb::Get) | (None, _) => Ok(None),
+    }
+}
+
+/// Whether the home answers, and whether it is ready for what is asked of
+/// it: its rows read, and it takes what is new.
+async fn health(home: &Home, path: &str) -> Answer {
+    #[derive(Serialize)]
+    struct Health {
+        ok: bool,
+    }
+    let ready = async {
+        let read = home.sanctum.store().read(|_| Ok::<_, Refusal>(()));
+        !home.closing().is_cancelled() && read.await.is_ok()
+    };
+    let ok = path == "/api/health" || ready.await;
+    let mut answer = said(&Health { ok });
+    if !ok {
+        *answer.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+    }
+    answer
+}
+
+/// A webhook's delivery: its body as it came, byte for byte, and every
+/// header in the order they came. Whoever owns the webhook says whether it
+/// is taken. Whoever posts more of them than one may is refused before any
+/// is read, whichever webhook they name.
+async fn hook(
+    home: &Home,
+    arrived: Arrived,
+    rest: &[&str],
+    request: Request<Incoming>,
+) -> Result<Answer, GateRejection> {
+    home.sanctum.delivered_from(arrived.client).await?;
+    let slug = rest.first().copied().unwrap_or_default().to_owned();
+    let read = |(name, value): (&HeaderName, &HeaderValue)| {
+        Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+    };
+    let headers: Vec<_> = request.headers().iter().filter_map(read).collect();
+    let body = whole(request, MAX_CALL_BYTES).await?;
+    if std::str::from_utf8(&body).is_err() {
+        return Err(NOT_TEXT.into());
+    }
+    let received = home.opus.webhooks().receive(&slug, body, headers).await?;
+    match received {
+        Received::New | Received::Already => Ok(said(&Nothing {})),
     }
 }
 
@@ -307,54 +516,11 @@ async fn frame(home: &Home, reached: &Reached, rest: &[&str]) -> Result<Answer, 
     Ok(under(served, &policy))
 }
 
-/// What the sign-in door is asked: for what to sign, or with what was
-/// signed.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignIn {
-    #[serde(default, deserialize_with = "prima::op::present")]
-    signed: Option<String>,
-}
-
 #[derive(Serialize)]
-struct ToSign {
-    request: String,
-}
-
-#[derive(Serialize)]
-struct Nothing {}
-
-async fn sign_in(
-    home: &Home,
-    (ingress, client): (Ingress, Client),
-    reached: &Reached,
-    request: Request<Incoming>,
-) -> Result<Answer, GateRejection> {
-    // It sets a cookie, so the page that asks is the home's own.
-    let origin = reached.origin(request.headers())?.ok_or(ANOTHER_ORIGIN)?;
-    let body = body(request, MAX_SIGN_IN_BYTES).await?;
-    let SignIn { signed } = object(&body)?;
-    let people = home.sanctum.people().at(client);
-    let Some(signed) = signed else {
-        let challenge = people.challenge(&origin).await?;
-        return Ok(said(&ToSign {
-            request: challenge.request,
-        }));
-    };
-    let answer = SignInAnswer {
-        signed,
-        origin: origin.clone(),
-        ingress,
-    };
-    let session = people.sign_in(answer).await?;
-    let cookie = site::keeps(&session.token, &origin).ok_or(ANOTHER_ORIGIN)?;
-    let mut answer = said(&Nothing {});
-    answer.headers_mut().insert(SET_COOKIE, cookie);
-    Ok(answer)
-}
+pub(crate) struct Nothing {}
 
 /// The object `body` spells.
-fn object<'b, T: Deserialize<'b>>(body: &'b [u8]) -> Result<T, Refusal> {
+pub(crate) fn object<'b, T: Deserialize<'b>>(body: &'b [u8]) -> Result<T, Refusal> {
     let is_object = body.trim_ascii_start().starts_with(b"{");
     let read = is_object.then(|| serde_json::from_slice(body).ok());
     read.flatten().ok_or(NOT_JSON)
@@ -364,6 +530,7 @@ fn object<'b, T: Deserialize<'b>>(body: &'b [u8]) -> Result<T, Refusal> {
 /// headers.
 async fn call(
     home: &Home,
+    asking: &Asking,
     caller: &Caller,
     rest: &[&str],
     request: Request<Incoming>,
@@ -393,25 +560,42 @@ async fn call(
         confirmation,
         ..RawCall::new(args.into())
     };
+    let signs_out = name == SessionEnd::NAME;
     let answered = home.sanctum.gate().dispatch(caller, name, call).await?;
     let answer = Box::<str>::from(answered.answer);
-    Ok(json(StatusCode::OK, String::from(answer)))
+    let mut answer = json(StatusCode::OK, String::from(answer));
+    // The session is over: the page that held its cookie keeps it no more.
+    if let Some(page) = asking.page().filter(|_| signs_out) {
+        answer.headers_mut().insert(SET_COOKIE, site::forgets(page));
+    }
+    Ok(answer)
 }
 
-/// The one WebSocket. Whether what `asking` presented lets anyone in is said
-/// over it. Which page asks was held to before: a browser lets any page open
-/// one, and sends the home's cookie along.
-fn sync<C: AsyncConn>(
+/// Makes a request a WebSocket, which `carries` has from then on: `/sync`,
+/// a device's channel or the link's. Whether what was presented lets anyone
+/// in is said over it. Which page asks was held to before: a browser lets
+/// any page open one, and sends the home's cookie along. `agreed` is the
+/// protocol the socket speaks, where its request offered one.
+fn upgraded<C, F, W>(
     home: &Arc<Home>,
-    asking: Asking,
     mut request: Request<Incoming>,
-) -> Result<Answer, GateRejection> {
+    agreed: Option<(HeaderName, &'static str)>,
+    carries: F,
+) -> Result<Answer, GateRejection>
+where
+    C: AsyncConn,
+    F: FnOnce(Arc<Home>, C, Bytes) -> W + Send + 'static,
+    W: Future<Output = ()> + Send + 'static,
+{
     let Some(accept) = socket::accepts(request.headers()) else {
         let mut plain = refused(&NO_ROUTE.into());
         *plain.status_mut() = StatusCode::UPGRADE_REQUIRED;
         let plain = with(plain, CONNECTION, "upgrade");
         return Ok(with(plain, UPGRADE, "websocket"));
     };
+    if home.closing().is_cancelled() {
+        return Err(CLOSING.into());
+    }
     let upgraded = hyper::upgrade::on(&mut request);
     let (held, one) = (home.clone(), home.opened());
     let work = async move {
@@ -420,16 +604,20 @@ fn sync<C: AsyncConn>(
             return;
         };
         if let Ok(parts) = upgraded.downcast::<Io<C>>() {
-            kernel::carry(held, parts.io.0, parts.read_buf, asking).await;
+            carries(held, parts.io.0, parts.read_buf).await;
         }
         drop(one);
     };
-    home.tasks.effect("sync.socket", Box::pin(work));
+    home.tasks.effect("socket", Box::pin(work));
     let mut switches = Response::new(Whole::default());
     *switches.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
     switches.headers_mut().insert(SEC_WEBSOCKET_ACCEPT, accept);
     let switches = with(switches, CONNECTION, "upgrade");
-    Ok(with(switches, UPGRADE, "websocket"))
+    let switches = with(switches, UPGRADE, "websocket");
+    Ok(match agreed {
+        Some((name, protocol)) => with(switches, name, protocol),
+        None => switches,
+    })
 }
 
 #[cfg(test)]

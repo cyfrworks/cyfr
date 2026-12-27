@@ -9,6 +9,7 @@ import { Bridge } from "../src/app.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { Frames } from "../src/frames.ts";
+import { CREDIT } from "../src/sync.ts";
 import type { ToApp } from "../src/wire/port.ts";
 import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
 import "./gathered.ts";
@@ -126,10 +127,20 @@ test("a message that is none of the application's is never carried, and one that
   assert.deepEqual(told.filter((message) => message.t !== "ret"), [2, 3, 4, 5, 10, 11, 12, 6, 7, 8].map((id) => ({ t: "end", id, reason: "refused" })));
   assert.deepEqual(sent(), []);
 
-  // A place is the digits of a number a home counts in 64 bits, from the first to the last of them, and is carried as it is.
+  // A place is the digits of a number a home counts in 64 bits, from the first to the last of them, and is carried as it is. Credit is carried as far as a stream has any.
   bridge.heard({ t: "sub", id: 20, stream: "thread.events", args: { thread: "t" }, credit: 2 ** 32 - 1, cursor: "0" });
   bridge.heard({ t: "sub", id: 21, stream: "thread.events", args: { thread: "t" }, credit: 0, cursor: "18446744073709551615" });
-  assert.deepEqual(sent().map(({ cursor, credit }) => [cursor, credit]), [["0", 2 ** 32 - 1], ["18446744073709551615", 0]]);
+  assert.deepEqual(sent().map(({ cursor, credit }) => [cursor, credit]), [["0", CREDIT], ["18446744073709551615", 0]]);
+});
+
+test("a call's key is what the home takes for one, and nothing else is carried", async () => {
+  const { bridge, told, sent } = bridged();
+  const good = ["k", "!~", "x".repeat(128)];
+  const none = ["", "x".repeat(129), "a b", " k", "k\n", "ké", "k\u007f", 1, null];
+  for (const [id, idem] of [...good, ...none].entries()) bridge.heard({ t: "op", id, op: "message.send", args: {}, idem });
+  await settle();
+  assert.deepEqual(sent().map(({ idem }) => idem), good);
+  assert.deepEqual(told.map((message) => [(message as Json).id, (message as Json).refusal.reason]), none.map((_, at) => [good.length + at, "malformed"]));
 });
 
 test("no form is opened over a card that waits, whoever asks", async () => {

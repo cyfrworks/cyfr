@@ -6,6 +6,7 @@
 
 use prima::chat::Platform;
 use prima::identity::State;
+use prima::link::PeerKey;
 use prima::teller::OauthBinding;
 use prima::{FrameId, json};
 
@@ -16,9 +17,9 @@ use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
     Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
-    EntryState, FrameRow, Kept, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow, SessionRow,
-    SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, Subject, ThreadKind,
-    ThreadState,
+    EntryState, FrameRow, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, RateRow,
+    SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
+    Subject, ThreadKind, ThreadState,
 };
 use crate::tables::RowsMut;
 
@@ -457,6 +458,30 @@ fn things(
             certificate: admitted.then(|| "a certificate".to_owned()),
             signer: admitted.then(|| digest("an account's key")),
             state,
+            at: 2,
+        })?;
+    }
+    // A token nobody has opened: what a restore must not leave open.
+    rows.put_setup(&SetupRow {
+        token: digest("a setup token"),
+        spent_at: None,
+        at: 1,
+    })?;
+    // One a device said hello through, one a browser alone came through,
+    // one an earlier restore suspended, and one of a device that is let in
+    // no more.
+    let peers = [
+        (1, Some(2), false),
+        (2, None, false),
+        (3, None, true),
+        (4, Some(3), false),
+    ];
+    for (at, device, suspended) in peers {
+        rows.put_link_peer(&LinkPeerRow {
+            key: PeerKey::parse(&format!("{at:02x}").repeat(32)).expect("a tunnel key"),
+            person: me,
+            device: device.map(|at: u8| digest(&format!("device {at}"))),
+            suspended,
             at: 2,
         })?;
     }

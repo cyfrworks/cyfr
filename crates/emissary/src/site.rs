@@ -8,12 +8,15 @@
 //! lets in has to say where it was asked from, and be the home's own page.
 //! A token is attached by whoever holds it, and has nothing to say.
 
+use std::sync::Arc;
+
 use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN};
 use hyper::{HeaderMap, Uri};
 use opus::EgressPolicy;
+use prima::link::{LinkSecret, PEER_HEADER, PeerKey, SECRET_HEADER};
 use prima::secret::Secret;
 use prima::{Class, Ingress, Peer, Reason, Refusal, Stage};
-use sanctum::{Client, SessionToken};
+use sanctum::{Addresses, Client, SessionToken};
 
 use crate::shell::ShellBundle;
 
@@ -27,8 +30,21 @@ pub struct Site {
     pub directory: String,
     /// The screen's files, or none for a home that has no screen.
     pub shell: Option<ShellBundle>,
-    /// Where a chat platform may be reached.
+    /// Where a chat platform or an account's provider may be reached.
     pub egress: EgressPolicy,
+}
+
+/// What a home is told of what reaches out for it and in to it, beside how
+/// it is reached itself. A home that is told nothing has the link off, and
+/// looks names up as its machine does.
+#[derive(Default)]
+pub struct Outside {
+    /// What the link service opens its control channel with. None for a home
+    /// the link is off for: nothing opens one there.
+    pub link_secret: Option<LinkSecret>,
+    /// Where an account's provider is dialed as a person comes back from
+    /// it. None for the names the machine looks up, held to `Site::egress`.
+    pub addresses: Option<Arc<dyn Addresses>>,
 }
 
 pub(crate) const ANOTHER_HOST: Refusal = Refusal::new(
@@ -63,12 +79,36 @@ pub(crate) fn only<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Result<Opti
 /// there says. Each says the last address, and any before it was the
 /// sender's own to write.
 pub(crate) fn client(ingress: Ingress, peer: Peer, headers: &HeaderMap) -> Client {
+    // What the link service passes on is counted by the installation it is
+    // for: its own address is the same for all of them.
+    if let (Ingress::Tunnel, Some(through)) = (ingress, self::peer(headers)) {
+        return Client::Peer(through);
+    }
     let said = match ingress {
         Ingress::Proxy | Ingress::HomeSocket => headers.get_all(&FORWARDED_FOR).iter().next_back(),
         Ingress::Loopback | Ingress::Tunnel => None,
     };
     let last = said.and_then(|it| it.to_str().ok()?.rsplit(',').next()?.trim().parse().ok());
     last.map_or(Client::from(peer), Client::Address)
+}
+
+const LINK_SECRET: HeaderName = HeaderName::from_static(SECRET_HEADER);
+const LINK_PEER: HeaderName = HeaderName::from_static(PEER_HEADER);
+
+/// The one peer a request the link service passed on names, or none when it
+/// names none, two, or what is no tunnel key.
+pub(crate) fn peer(headers: &HeaderMap) -> Option<PeerKey> {
+    PeerKey::parse(only(headers, &LINK_PEER).ok()??)
+}
+
+impl Outside {
+    /// Whether a request is the link service's own, for its control
+    /// channel: it carries the link's secret once, and names no peer.
+    pub(crate) fn is_link_service(&self, headers: &HeaderMap) -> bool {
+        let presented = only(headers, &LINK_SECRET).ok().flatten();
+        let is_secret = |secret: &LinkSecret| presented.is_some_and(|it| secret.is(it));
+        !headers.contains_key(LINK_PEER) && self.link_secret.as_ref().is_some_and(is_secret)
+    }
 }
 
 /// The address one request was made to, as far as its listener believes its
@@ -105,16 +145,17 @@ impl Site {
         let mut own = self.hosts.iter().filter(|(by, _)| *by == ingress);
         let known = own.any(|(_, names)| names.iter().any(|own| own == name));
         known.then_some(())?;
-        // The hosting daemon removes whatever the outside said and says the
-        // scheme itself. Nobody else is believed about it.
+        // The proxy in front of the home, and the hosting daemon, remove
+        // whatever the outside said and say the scheme themselves, as they
+        // say where a request is from. Nobody else is believed about it.
         let scheme = match ingress {
-            Ingress::HomeSocket => match only(headers, &FORWARDED_PROTO).ok()? {
+            Ingress::Proxy | Ingress::HomeSocket => match only(headers, &FORWARDED_PROTO).ok()? {
                 None => None,
                 Some("https") => Some("https"),
                 Some("http") => Some("http"),
                 Some(_) => return None,
             },
-            Ingress::Loopback | Ingress::Proxy | Ingress::Tunnel => None,
+            Ingress::Loopback | Ingress::Tunnel => None,
         };
         Some(Reached { host, scheme })
     }
@@ -176,6 +217,14 @@ fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
 }
 
 impl Presented {
+    /// The page a session's cookie came from.
+    pub(crate) fn page(&self) -> Option<&str> {
+        match self {
+            Self::Session(_, origin) => Some(origin),
+            Self::Token(_) | Self::Nothing => None,
+        }
+    }
+
     /// What a request that was made to `reached` presents. One that says it
     /// was made from any other page than the home's own is refused, whatever
     /// it presents, and so is a cookie from what says nothing of it.
@@ -237,6 +286,18 @@ pub(crate) fn keeps(token: &SessionToken, origin: &str) -> Option<HeaderValue> {
     Some(cookie)
 }
 
+/// The header that has a browser at `origin` keep the session's cookie no
+/// more.
+pub(crate) fn forgets(origin: &str) -> HeaderValue {
+    if is_secure(origin) {
+        HeaderValue::from_static(
+            "__Host-cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/; Secure",
+        )
+    } else {
+        HeaderValue::from_static("cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +308,7 @@ mod tests {
             hosts: vec![
                 (Ingress::Loopback, names(&["localhost", "127.0.0.1"])),
                 (Ingress::HomeSocket, names(&["home.example"])),
+                (Ingress::Proxy, names(&["proxied.example"])),
             ],
             ..Site::default()
         }
@@ -290,6 +352,15 @@ mod tests {
         // Nobody stands between these and the home, whatever they say.
         for ingress in [Ingress::Loopback, Ingress::Tunnel] {
             assert_eq!(of(ingress, near, &["203.0.113.9"]), at("192.0.2.1"));
+        }
+        // What the link service passes on is its installation's, and by no
+        // other listener is a request anyone's for naming one.
+        let key = "5a".repeat(32);
+        let through = |ingress| client(ingress, near, &headers(&[(PEER_HEADER, &key)]));
+        let installation = Client::Peer(PeerKey::parse(&key).unwrap());
+        assert_eq!(through(Ingress::Tunnel), installation);
+        for ingress in [Ingress::Loopback, Ingress::Proxy, Ingress::HomeSocket] {
+            assert_eq!(through(ingress), at("192.0.2.1"));
         }
     }
 
@@ -371,15 +442,25 @@ mod tests {
     }
 
     #[test]
-    fn only_the_hosting_daemon_is_believed_about_the_scheme() {
+    fn only_whoever_stands_before_the_home_is_believed_about_the_scheme() {
         let forwarded = |ingress, host, scheme| {
             reached(ingress, &[("host", host), ("x-forwarded-proto", scheme)]).unwrap()
         };
-        let hosted = forwarded(Ingress::HomeSocket, "home.example", "https");
-        assert_eq!(hosted.address(), "https://home.example");
-        let says = |origin: &str| hosted.origin(&headers(&[("origin", origin)]));
-        assert!(says("https://home.example").is_ok());
-        assert_eq!(says("http://home.example"), Err(ANOTHER_ORIGIN));
+        // The hosting daemon, and the proxy in front of the home.
+        for (ingress, host) in [
+            (Ingress::HomeSocket, "home.example"),
+            (Ingress::Proxy, "proxied.example"),
+        ] {
+            let served = forwarded(ingress, host, "https");
+            assert_eq!(served.address(), format!("https://{host}"));
+            let says = |origin: &str| served.origin(&headers(&[("origin", origin)]));
+            assert!(says(&format!("https://{host}")).is_ok());
+            assert_eq!(says(&format!("http://{host}")), Err(ANOTHER_ORIGIN));
+            let plain = reached(ingress, &[("host", host)]).unwrap();
+            assert_eq!(plain.address(), format!("http://{host}"));
+            let none = [("host", host), ("x-forwarded-proto", "ftp")];
+            assert_eq!(reached(ingress, &none), None);
+        }
         // Anyone on this machine can say so.
         let here = forwarded(Ingress::Loopback, "localhost", "https");
         assert_eq!(here.address(), "http://localhost");
@@ -470,5 +551,53 @@ mod tests {
             "__Host-cyfr_session=t0k-en_; HttpOnly; SameSite=Strict; Path=/; Secure"
         );
         assert!(!format!("{:?}", kept(open)).contains("t0k"));
+        // What forgets one is what kept it, with nothing in it and no time
+        // left.
+        assert_eq!(
+            forgets(open),
+            "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/"
+        );
+        assert_eq!(
+            forgets(secure),
+            "__Host-cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/; Secure"
+        );
+    }
+
+    #[test]
+    fn the_link_service_is_who_carries_the_links_secret_and_names_no_peer() {
+        let (secret, key) = ("0123456789abcdef".repeat(4), "6b".repeat(32));
+        let (secret, key) = (secret.as_str(), key.as_str());
+        let linked = Outside {
+            link_secret: LinkSecret::parse(secret),
+            ..Outside::default()
+        };
+        let is = |home: &Outside, pairs: &[(&str, &str)]| home.is_link_service(&headers(pairs));
+        assert!(is(&linked, &[(SECRET_HEADER, secret)]));
+        for pairs in [
+            &[][..],
+            &[(SECRET_HEADER, "")],
+            &[(SECRET_HEADER, &secret[1..])],
+            &[(SECRET_HEADER, &secret.to_uppercase())],
+            &[(SECRET_HEADER, secret), (SECRET_HEADER, secret)],
+            &[(SECRET_HEADER, secret), (PEER_HEADER, key)],
+            &[(SECRET_HEADER, secret), (PEER_HEADER, "")],
+        ] {
+            assert!(!is(&linked, pairs), "{pairs:?}");
+        }
+        // A home the link is off for has no secret anyone could carry.
+        assert!(!is(&Outside::default(), &[(SECRET_HEADER, secret)]));
+        assert!(!is(&Outside::default(), &[]));
+
+        let named = |pairs: &[(&str, &str)]| peer(&headers(pairs));
+        let upper = key.to_uppercase();
+        assert_eq!(named(&[(PEER_HEADER, key)]), PeerKey::parse(key));
+        for pairs in [
+            &[][..],
+            &[(PEER_HEADER, upper.as_str())],
+            &[(PEER_HEADER, &key[1..])],
+            &[(PEER_HEADER, key), (PEER_HEADER, key)],
+        ] {
+            assert_eq!(named(pairs), None, "{pairs:?}");
+        }
     }
 }

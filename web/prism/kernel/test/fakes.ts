@@ -32,13 +32,17 @@ export class FakeClock implements Clock {
   }
 }
 
+/** The session a fake home's sockets are of, and another. */
+export const SESSION = "ses_01a09fee-045b-770b-b745-a62792bb8801";
+export const OTHER = "ses_01a09fee-045b-770b-b745-a62792bb8802";
+
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {
-  readonly sockets: { heard: Heard; sent: Json[]; closed: boolean }[] = [];
+  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean }[] = [];
   readonly dial: Dial = (heard) => {
-    const socket = { heard, sent: [] as Json[], closed: false };
+    const socket = { heard, sent: [] as Json[], texts: [] as string[], closed: false };
     this.sockets.push(socket);
-    return { send: (text) => void socket.sent.push(JSON.parse(text)), close: () => void (socket.closed = true) };
+    return { send: (text) => void (socket.texts.push(text), socket.sent.push(JSON.parse(text))), close: () => void (socket.closed = true) };
   };
 
   get last() {
@@ -55,9 +59,9 @@ export class FakeHome {
   }
 
   /** Opens the newest socket and greets it as a session's. */
-  greet(app = "app1", activation = "act_1"): void {
+  greet(app = "app1", activation = "act_1", session_id = SESSION): void {
     this.last.heard.open();
-    this.say({ t: "ready", activation, session_expires: 1790000000000, app });
+    this.say({ t: "ready", activation, session_id, session_expires: 1790000000000, app });
   }
 }
 

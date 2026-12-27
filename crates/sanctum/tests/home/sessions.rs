@@ -1140,6 +1140,55 @@ async fn a_lock_ends_the_one_session_it_was_signed_for() {
 }
 
 #[tokio::test]
+async fn a_device_that_proves_its_key_again_on_its_channel_goes_on_as_it_was() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    let devices = home.sanctum.devices();
+    let one = home.lets_device_in(&me, &alice).await;
+    let device = device_of(&one);
+    let unlocked = home.unlocks(&device, &alice).await;
+    let (ticket, _) = home.ticket(&device, &alice).await;
+
+    // It asks for another certificate and proves its key: the connection
+    // it has goes on, until the end of the one it is issued.
+    home.clock.advance_ms(1_000);
+    let proving = devices.again(&one.caller, None).await.unwrap();
+    let proof = alice.device_proves(proving.challenge());
+    let stands = devices.proven_again(&one.caller, proving, &proof).await;
+    let stands = stands.unwrap();
+    let issued = stands.certificate.expect("it is issued another");
+    assert_ne!(*issued, certificate_of(&one));
+    assert_eq!(stands.standing.expires_at, one.standing.expires_at + 1_000);
+    let connection = one.caller.device().unwrap();
+    assert_eq!(connection.expires_at().0, stands.standing.expires_at);
+    // What it began before stands: it acts, what it unlocked goes on, and
+    // the ticket it was issued before opens its session.
+    assert!(home.acts(&device).await);
+    assert!(home.acts(&unlocked.caller).await);
+    assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_ok());
+    // Under the certificate it has now it proves its key as often.
+    let proving = devices.again(&one.caller, Some(*issued)).await.unwrap();
+    let proof = alice.device_proves(proving.challenge());
+    let stands = devices.proven_again(&one.caller, proving, &proof).await;
+    assert!(stands.unwrap().certificate.is_none());
+    // The one before it is none it stands under.
+    let stale = devices.again(&one.caller, Some(certificate_of(&one)));
+    let proving = stale.await.unwrap();
+    let proof = alice.device_proves(proving.challenge());
+    let refused = devices.proven_again(&one.caller, proving, &proof).await;
+    assert_eq!(refused.map(drop).unwrap_err().class, Class::Stale);
+
+    // Whatever ends the device ends all of it at once, as before.
+    let (ticket, _) = home.ticket(&device, &alice).await;
+    home.removes_device(&me, &alice).await;
+    assert!(!home.acts(&device).await);
+    assert!(!home.acts(&unlocked.caller).await);
+    assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_err());
+    not_let_in(&why_not(devices.again(&one.caller, None).await));
+}
+
+#[tokio::test]
 async fn the_last_channel_of_a_device_ends_what_it_unlocked_as_it_closes() {
     let home = home();
     let me = home.alice().await;

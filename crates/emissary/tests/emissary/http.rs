@@ -309,6 +309,9 @@ async fn a_browser_signs_in_from_the_homes_own_page_and_from_no_other() {
 #[tokio::test]
 async fn a_hosted_homes_cookie_is_one_no_other_page_can_set() {
     let house = House::new();
+    // The home is set up at its own machine: nobody is its first person
+    // from anywhere else.
+    house.alice().await;
     let https = |ask: Ask| {
         ask.host("home.example")
             .header("x-forwarded-proto", "https")
@@ -486,9 +489,11 @@ async fn a_path_that_is_none_and_a_verb_it_does_not_take_are_told_apart() {
     for path in [
         "/nothing",
         "/api/v2/call/",
-        "/api/health",
+        "/api/healthz",
         "/mcp",
         "/host/v1/attach",
+        // What answers on another listener alone is nothing on this one.
+        "/link/control",
     ] {
         let gone = house.asks(Ingress::Loopback, Ask::get(path)).await;
         assert_eq!(
