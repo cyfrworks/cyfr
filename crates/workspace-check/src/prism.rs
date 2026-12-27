@@ -4,8 +4,9 @@
 //! The native client's own workspace, `apps/prism/` (VERIFICATION §5). It
 //! stands apart because what it is built of has no place in `cyfrd`'s
 //! lockfile, and is held to a contract of its own: one way into the home's
-//! workspace, and the lints, the compiler, the sources and the licenses the
-//! home's has. A tree without the folder has nothing to hold.
+//! workspace, the lints and the compiler the home's has, and its rules of what
+//! others' code may be, to the letter but for six crates. A tree without the
+//! folder has nothing to hold.
 
 use std::collections::BTreeSet;
 
@@ -20,6 +21,19 @@ pub const PRISM: &str = "apps/prism/";
 /// channel read.
 const HOST: &str = "prism-host";
 const INTO: (&str, &str) = ("prima", "crates/prima");
+
+/// The crates that Tauri 2 is built of, on every platform or on Linux, and
+/// that are under a license the home admits nothing by: each by its name, for
+/// the one license it has. A list that is any longer is a decision, and one
+/// that a pull request states (prism.md §5.5).
+const EXCEPTIONS: [(&str, &str); 6] = [
+    ("cssparser", "MPL-2.0"),
+    ("cssparser-macros", "MPL-2.0"),
+    ("dtoa-short", "MPL-2.0"),
+    ("option-ext", "MPL-2.0"),
+    ("selectors", "MPL-2.0"),
+    ("target-lexicon", "Apache-2.0 WITH LLVM-exception"),
+];
 
 /// A line for each thing that is not as it has to be.
 pub fn broken(home: &Workspace) -> Result<Vec<String>, String> {
@@ -51,8 +65,8 @@ pub fn broken(home: &Workspace) -> Result<Vec<String>, String> {
         manifest::table(&home.root, "deny.toml")?,
         manifest::table(&home.root, &format!("{PRISM}deny.toml"))?,
     );
-    let wider = admits_more(&theirs, &own).into_iter();
-    broken.extend(wider.map(|why| format!("{PRISM}deny.toml {why}")));
+    let other = other_rules(&theirs, &own).into_iter();
+    broken.extend(other.map(|why| format!("{PRISM}deny.toml {why}")));
     Ok(broken)
 }
 
@@ -89,47 +103,59 @@ fn held<'v>(manifest: &'v Table, at: &[&str]) -> Option<&'v Value> {
         .try_fold(manifest.get(*first)?, |held, name| held.get(name))
 }
 
-/// What `own` lets in that the home's rules, `theirs`, do not.
-fn admits_more(theirs: &Table, own: &Table) -> Vec<String> {
-    let mut wider = Vec::new();
-    for at in [
-        ["sources", "unknown-registry"],
-        ["sources", "unknown-git"],
-        ["advisories", "yanked"],
-    ] {
-        if held(own, &at).and_then(Value::as_str) != Some("deny") {
-            wider.push(format!("does not deny {} in [{}]", at[1], at[0]));
+/// Where `own` is not `theirs`, the home's rules: whatever they say of it, a
+/// rule that is other is one that was not decided here. The exceptions are the
+/// one thing there may be beside them.
+fn other_rules(theirs: &Table, own: &Table) -> Vec<String> {
+    let mut other = Vec::new();
+    let nothing = Table::new();
+    let part = |rules: &'_ Table, name: &str| -> Table {
+        let part = rules.get(name).and_then(Value::as_table);
+        part.unwrap_or(&nothing).clone()
+    };
+    let names = |one: &Table, two: &Table| -> BTreeSet<String> {
+        one.keys().chain(two.keys()).cloned().collect()
+    };
+    for section in names(theirs, own) {
+        let (their_part, own_part) = (part(theirs, &section), part(own, &section));
+        for rule in names(&their_part, &own_part) {
+            let is_exceptions = (&*section, &*rule) == ("licenses", "exceptions");
+            if !is_exceptions && their_part.get(&rule) != own_part.get(&rule) {
+                other.push(format!(
+                    "has another `{rule}` in [{section}] than the home's"
+                ));
+            }
         }
     }
-    let listed = |rules: &Table, at: [&str; 2]| -> BTreeSet<String> {
-        let list = held(rules, &at).and_then(Value::as_array);
-        let items = list.into_iter().flatten();
-        // A git source and an advisory may be tables that say more.
-        items
-            .map(|item| {
-                item.as_str()
-                    .map_or_else(|| format!("{item:?}"), str::to_owned)
-            })
-            .collect()
+    let exceptions = |rules: &Table| {
+        let listed = held(rules, &["licenses", "exceptions"]).and_then(Value::as_array);
+        listed.cloned().unwrap_or_default()
     };
-    for (at, admits) in [
-        (["licenses", "allow"], "the license"),
-        (["licenses", "exceptions"], "the exception"),
-        (["sources", "allow-registry"], "the registry"),
-        (["sources", "allow-git"], "the git source"),
-        (["advisories", "ignore"], "the open advisory"),
-    ] {
-        // crates.io is the registry there is where none is named.
-        let index = "https://github.com/rust-lang/crates.io-index";
-        let more = listed(own, at);
-        let more = more
-            .difference(&listed(theirs, at))
-            .cloned()
-            .collect::<Vec<_>>();
-        let more = more.into_iter().filter(|it| it != index);
-        wider.extend(more.map(|it| format!("admits {admits} {it}, and the home's does not")));
+    let known = exceptions(theirs);
+    for exception in exceptions(own) {
+        if !known.contains(&exception) && !is_one_of_six(&exception) {
+            other.push(format!(
+                "admits an exception that is none of the six: {exception:?}"
+            ));
+        }
     }
-    wider
+    other
+}
+
+/// Whether `exception` is of one crate of `EXCEPTIONS`, at whichever version,
+/// for its one license, and says nothing else.
+fn is_one_of_six(exception: &Value) -> bool {
+    let Some(said) = exception.as_table() else {
+        return false;
+    };
+    let named = said.get("crate").and_then(Value::as_str);
+    let licenses = said.get("allow").and_then(Value::as_array);
+    let licenses: Option<Vec<&str>> =
+        licenses.and_then(|all| all.iter().map(Value::as_str).collect());
+    said.len() == 2
+        && EXCEPTIONS
+            .iter()
+            .any(|(name, license)| named == Some(name) && licenses.as_deref() == Some(&[license]))
 }
 
 #[cfg(test)]
@@ -261,41 +287,97 @@ mod tests {
     }
 
     #[test]
-    fn it_lets_in_nothing_the_home_does_not() {
+    fn its_rules_of_others_code_are_the_homes() {
         let with = |from, to| with("apps/prism/deny.toml", from, to);
-        for (from, to, said) in [
+        let other = |rule: &str, section: &str| {
+            format!("apps/prism/deny.toml has another `{rule}` in [{section}] than the home's")
+        };
+        for (from, to, rule, section) in [
+            ("'Zlib'", "'Zlib', 'MPL-2.0'", "allow", "licenses"),
+            ("'Zlib'", "'GPL-3.0-or-later'", "allow", "licenses"),
+            (", 'Zlib'", "", "allow", "licenses"),
+            // What says of a crate that it has another license than it has.
             (
-                "'Zlib'",
-                "'GPL-3.0-or-later'",
-                "admits the license GPL-3.0-or-later, and the home's does not",
+                "[licenses]\n",
+                "[licenses]\nclarify = [{ crate = 'x', expression = 'MIT' }]\n",
+                "clarify",
+                "licenses",
+            ),
+            (
+                "[licenses]\n",
+                "[licenses]\nconfidence-threshold = 0.1\n",
+                "confidence-threshold",
+                "licenses",
             ),
             (
                 "unknown-git = 'deny'",
                 "unknown-git = 'warn'",
-                "does not deny unknown-git in [sources]",
+                "unknown-git",
+                "sources",
             ),
             (
                 "unknown-registry = 'deny'\n",
                 "",
-                "does not deny unknown-registry in [sources]",
-            ),
-            (
-                "yanked = 'deny'",
-                "yanked = 'deny'\nignore = ['RUSTSEC-2026-0001']",
-                "admits the open advisory RUSTSEC-2026-0001, and the home's does not",
+                "unknown-registry",
+                "sources",
             ),
             (
                 "unknown-git = 'deny'",
                 "unknown-git = 'deny'\nallow-git = ['https://example.com/a']",
-                "admits the git source https://example.com/a, and the home's does not",
+                "allow-git",
+                "sources",
+            ),
+            (
+                "yanked = 'deny'",
+                "yanked = 'deny'\nignore = ['RUSTSEC-2026-0001']",
+                "ignore",
+                "advisories",
+            ),
+            (
+                "[advisories]\n",
+                "[graph]\nexclude = ['x']\n[advisories]\n",
+                "exclude",
+                "graph",
             ),
         ] {
-            assert_eq!(with(from, to), [format!("apps/prism/deny.toml {said}")]);
+            assert_eq!(with(from, to), [other(rule, section)], "{to}");
         }
-        // Fewer licenses than the home's are no more than the home's.
-        assert_eq!(with(", 'Zlib'", ""), [""; 0]);
-        let named = "unknown-git = 'deny'\nallow-registry = \
-                     ['https://github.com/rust-lang/crates.io-index']";
-        assert_eq!(with("unknown-git = 'deny'", named), [""; 0]);
+    }
+
+    #[test]
+    fn six_crates_have_a_license_of_their_own_and_no_seventh() {
+        let with = |exceptions: &[(&str, &str)]| {
+            let listed = exceptions.iter();
+            let listed: Vec<String> = listed
+                .map(|(name, license)| format!("{{ crate = '{name}', allow = ['{license}'] }}"))
+                .collect();
+            let to = format!("[licenses]\nexceptions = [{}]\n", listed.join(", "));
+            with("apps/prism/deny.toml", "[licenses]\n", &to)
+        };
+        assert_eq!(with(&EXCEPTIONS), [""; 0]);
+        assert_eq!(with(&EXCEPTIONS[..2]), [""; 0]);
+        for none in [
+            // A seventh, and one of the six under another's license.
+            ("servo_arc", "MPL-2.0"),
+            ("cssparser", "Apache-2.0 WITH LLVM-exception"),
+            ("target-lexicon", "MPL-2.0"),
+            ("cssparser", "GPL-3.0-or-later"),
+            ("*", "MPL-2.0"),
+        ] {
+            let said = with(&[&EXCEPTIONS[..], &[none]].concat());
+            assert_eq!(said.len(), 1, "{none:?}: {said:?}");
+            assert!(said[0].contains("none of the six"), "{said:?}");
+        }
+        for whole in [
+            "'MPL-2.0'",
+            "{ allow = ['MPL-2.0'] }",
+            "{ crate = 'cssparser', allow = ['MPL-2.0', 'GPL-3.0-only'] }",
+            "{ crate = 'cssparser', allow = [] }",
+            "{ crate = 'cssparser', name = 'servo_arc', allow = ['MPL-2.0'] }",
+        ] {
+            let to = format!("[licenses]\nexceptions = [{whole}]\n");
+            let said = self::with("apps/prism/deny.toml", "[licenses]\n", &to);
+            assert_eq!(said.len(), 1, "{whole}: {said:?}");
+        }
     }
 }
