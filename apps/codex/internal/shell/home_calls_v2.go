@@ -26,14 +26,35 @@ import (
 const unlockToApprove = "Unlock this device first, then let the device in again from the page that asked."
 
 // answerNamed reads the home's answer to a call as the one named name, into
-// what: an object of that one member (contracts/catalog).
+// what: an object of that one member (contracts/catalog). Where what is a
+// struct, the answer's body is an object of the members the struct names
+// and no other, each spelled exactly as it names it: the catalog's objects
+// are closed, and a body that is not one of them is no answer.
 func answerNamed(raw json.RawMessage, name string, what any) bool {
 	var answer map[string]json.RawMessage
 	if json.Unmarshal(raw, &answer) != nil || len(answer) != 1 {
 		return false
 	}
 	body, named := answer[name]
-	return named && json.Unmarshal(body, what) == nil
+	if !named {
+		return false
+	}
+	if of := reflect.TypeOf(what).Elem(); of.Kind() == reflect.Struct {
+		var members map[string]json.RawMessage
+		if json.Unmarshal(body, &members) != nil || members == nil {
+			return false
+		}
+		declared := map[string]bool{}
+		for i := range of.NumField() {
+			declared[of.Field(i).Tag.Get("json")] = true
+		}
+		for member := range members {
+			if !declared[member] {
+				return false
+			}
+		}
+	}
+	return json.Unmarshal(body, what) == nil
 }
 
 // unlockChallenge is the challenge session.unlock answers a device that
@@ -79,6 +100,16 @@ type waitingCard struct {
 	Verdicts []string `json:"verdicts"`
 	Signing  string   `json:"signing"`
 	App      string   `json:"app"`
+	// What a card holds that this device draws nothing of: its facts and
+	// title are the CYFR's rendering of the record, which is drawn itself.
+	Title     json.RawMessage `json:"title"`
+	Facts     json.RawMessage `json:"facts"`
+	Deadline  json.RawMessage `json:"deadline"`
+	Verdict   json.RawMessage `json:"verdict"`
+	Link      json.RawMessage `json:"link"`
+	Line      json.RawMessage `json:"line"`
+	Operation json.RawMessage `json:"operation"`
+	Payload   json.RawMessage `json:"payload"`
 }
 
 // cardID is a card's id as a CYFR mints one: card_ and a UUID of version 7
@@ -92,14 +123,16 @@ const maxRevision = 1<<53 - 1
 // unknownOutcome is whether err, a call's failure, leaves this device not
 // knowing whether the CYFR did what was asked: the answer did not arrive,
 // or the CYFR says that it does not know, that it failed or stopped part
-// way, or that what the operation answered could not be read. Any other
-// refusal of the CYFR's is its word that nothing was done.
+// way, or that what the operation answered could not be read, or its
+// refusal names no class this device reads. Any other refusal of the
+// CYFR's is its word that nothing was done.
 func unknownOutcome(err error) bool {
 	var refused *IntentError
 	if !errors.As(err, &refused) {
 		return err != nil
 	}
-	return refusedAs(err, "uncertain") || refusedAs(err, "internal") || refusedAs(err, "timeout") || refusedAs(err, "cancelled")
+	class, read := refusalClass(err)
+	return !read || slices.Contains([]string{"uncertain", "internal", "timeout", "cancelled"}, class)
 }
 
 // uncertainError is a confirmation whose outcome this device does not
@@ -123,13 +156,22 @@ func (s *Shell) unconfirmed(err error) string {
 	return "CYFR did not take the confirmation: " + s.sentence(err)
 }
 
+// refusalClass is the class the CYFR's refusal of a call names, err being
+// that refusal: an object whose class, so spelled, is text. It is not read
+// where err is no refusal or its class is none.
+func refusalClass(err error) (class string, read bool) {
+	var refused *IntentError
+	var said map[string]json.RawMessage
+	if !errors.As(err, &refused) || json.Unmarshal(refused.Raw, &said) != nil || json.Unmarshal(said["class"], &class) != nil {
+		return "", false
+	}
+	return class, class != ""
+}
+
 // refusedAs is whether err is the CYFR's refusal of a call, of class.
 func refusedAs(err error, class string) bool {
-	var refused *IntentError
-	var said struct {
-		Class string `json:"class"`
-	}
-	return errors.As(err, &refused) && json.Unmarshal(refused.Raw, &said) == nil && said.Class == class
+	named, read := refusalClass(err)
+	return read && named == class
 }
 
 // pending reads the one card whose record is named ref, the record's

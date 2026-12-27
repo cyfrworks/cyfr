@@ -254,6 +254,8 @@ func TestCard_OnlyAnOpenConfirmationThisDeviceMaySignIsDrawn(t *testing.T) {
 		{"a card of a revision past the last", unreadableConfirmation, plain(map[string]any{"revision": 1 << 53})},
 		{"a card of a revision that is no integer", unreadableConfirmation, plain(map[string]any{"revision": 1.5})},
 		{"another card than the reference is of", unreadableConfirmation, plain(map[string]any{"card": otherCard})},
+		{"a card whose id is under a member in capitals", unreadableConfirmation, plain(map[string]any{"card": nil, "Card": confirmCard})},
+		{"a card with a member the catalog has none of", unreadableConfirmation, plain(map[string]any{"note": "sign this"})},
 		{"a card this device may not sign", unreadableConfirmation, plain(map[string]any{"verdicts": []any{"cancel"}})},
 		{"a card with nothing to sign", unreadableConfirmation, plain(map[string]any{"signing": ""})},
 		{"a request that is no fragment", unreadableConfirmation, plain(map[string]any{"signing": "not*a*fragment"})},
@@ -431,21 +433,26 @@ func TestCard_AnAnswerThatIsNoSettlementIsNotSaidAsConfirmedOrAsRefused(t *testi
 		return map[string]any{"settled": map[string]any{"card": card, "revision": revision, "verdict": verdict}}
 	}
 	for name, answer := range map[string]map[string]any{
-		"an empty answer":             {},
-		"an empty settlement":         {"settled": map[string]any{}},
-		"another card's settlement":   settled(otherCard, 1, "sign"),
-		"the reference for the card":  settled(confirmRef, 1, "sign"),
-		"the revision drawn":          settled(confirmCard, 0, "sign"),
-		"a revision two on":           settled(confirmCard, 2, "sign"),
-		"no revision":                 {"settled": map[string]any{"card": confirmCard, "verdict": "sign"}},
-		"a denial":                    settled(confirmCard, 1, "deny"),
-		"a cancellation":              settled(confirmCard, 1, "cancel"),
-		"a settlement under no name":  {"card": confirmCard, "revision": 1, "verdict": "sign"},
-		"a settlement beside another": {"settled": map[string]any{"card": confirmCard, "revision": 1, "verdict": "sign"}, "refused": map[string]any{}},
-		"the CYFR not knowing":        {"class": "uncertain", "message": "It may have been done."},
-		"an answer it could not read": {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong."},
-		"a call it stopped part way":  {"class": "cancelled", "message": "Stopped."},
-		"a call that took too long":   {"class": "timeout", "message": "It took too long."},
+		"an empty answer":                  {},
+		"an empty settlement":              {"settled": map[string]any{}},
+		"another card's settlement":        settled(otherCard, 1, "sign"),
+		"the reference for the card":       settled(confirmRef, 1, "sign"),
+		"the revision drawn":               settled(confirmCard, 0, "sign"),
+		"a revision two on":                settled(confirmCard, 2, "sign"),
+		"no revision":                      {"settled": map[string]any{"card": confirmCard, "verdict": "sign"}},
+		"a denial":                         settled(confirmCard, 1, "deny"),
+		"a cancellation":                   settled(confirmCard, 1, "cancel"),
+		"a settlement under no name":       {"card": confirmCard, "revision": 1, "verdict": "sign"},
+		"a settlement beside another":      {"settled": map[string]any{"card": confirmCard, "revision": 1, "verdict": "sign"}, "refused": map[string]any{}},
+		"the CYFR not knowing":             {"class": "uncertain", "message": "It may have been done."},
+		"an answer it could not read":      {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong."},
+		"a call it stopped part way":       {"class": "cancelled", "message": "Stopped."},
+		"a call that took too long":        {"class": "timeout", "message": "It took too long."},
+		"a member in capitals":             {"settled": map[string]any{"Card": confirmCard, "revision": 1, "verdict": "sign"}},
+		"a verdict in capitals":            {"settled": map[string]any{"card": confirmCard, "revision": 1, "VERDICT": "sign", "verdict": nil}},
+		"a member the catalog has none of": {"settled": map[string]any{"card": confirmCard, "revision": 1, "verdict": "sign", "note": "done"}},
+		"a revision that is text":          settled(confirmCard, "1", "sign"),
+		"a settlement that is no object":   {"settled": "sign"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home, b, p := confirmable(t)
@@ -456,6 +463,26 @@ func TestCard_AnAnswerThatIsNoSettlementIsNotSaidAsConfirmedOrAsRefused(t *testi
 			page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}}))
 			if !strings.Contains(page, unknownConfirmation) || strings.Contains(page, "Confirmed") || strings.Contains(page, "did not take") {
 				t.Fatalf("an answer that is no settlement is said as:\n%s", page)
+			}
+		})
+	}
+	// A refusal that names no class this device reads says nothing of
+	// whether the card was settled.
+	for name, refusal := range map[string]map[string]any{
+		"a refusal of no class":             {},
+		"a refusal whose class is a number": {"class": 42},
+		"a refusal whose class is empty":    {"class": "", "message": "No."},
+		"a refusal of a class in capitals":  {"Class": "forbidden", "message": "No."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, b, p := confirmable(t)
+			b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
+			home.mu.Lock()
+			home.settleRefused = refusal
+			home.mu.Unlock()
+			page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}}))
+			if !strings.Contains(page, unknownConfirmation) || strings.Contains(page, "Confirmed") || strings.Contains(page, "did not take") {
+				t.Fatalf("%s is said as:\n%s", name, page)
 			}
 		})
 	}
@@ -522,6 +549,10 @@ func TestUnlock_AnswersAreReadByTheirNames(t *testing.T) {
 		`{"ticketed":{"expires_at":1,"session_id":"ses_2","ticket":"T"}}`,
 		`{"ticketed":{"expires_at":1,"session_id":"ses_1","ticket":""}}`,
 		`{"ticketed":{"expires_at":1,"session_id":"ses_1","ticket":"T"},"challenge":{}}`,
+		`{"ticketed":{"expires_at":1,"session_id":"ses_1","Ticket":"T"}}`,
+		`{"ticketed":{"expires_at":1,"SESSION_ID":"ses_1","session_id":null,"ticket":"T"}}`,
+		`{"ticketed":{"expires_at":1,"session_id":"ses_1","ticket":"T","cookie":"c"}}`,
+		`{"ticketed":"T"}`,
 	} {
 		if _, ok := unlockTicket(json.RawMessage(raw), "ses_1"); ok {
 			t.Errorf("%s read as the ticket for ses_1", raw)
@@ -673,13 +704,17 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 		}
 	})
 	for name, answer := range map[string]map[string]any{
-		"an answer that refuses":       {"refused": map[string]any{"device": waitingRef}},
-		"an admission of another":      {"admitted": map[string]any{"device": "sha256:" + strings.Repeat("0", 64)}},
-		"an admission that names none": {"admitted": map[string]any{}},
-		"an answer of two":             {"admitted": map[string]any{"device": waitingRef}, "refused": map[string]any{"device": waitingRef}},
-		"an answer under no name":      {"device": waitingRef},
-		"the CYFR not knowing":         {"class": "uncertain", "message": "It may have been done."},
-		"an answer it could not read":  {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong."},
+		"an answer that refuses":           {"refused": map[string]any{"device": waitingRef}},
+		"an admission of another":          {"admitted": map[string]any{"device": "sha256:" + strings.Repeat("0", 64)}},
+		"an admission that names none":     {"admitted": map[string]any{}},
+		"an answer of two":                 {"admitted": map[string]any{"device": waitingRef}, "refused": map[string]any{"device": waitingRef}},
+		"an answer under no name":          {"device": waitingRef},
+		"the CYFR not knowing":             {"class": "uncertain", "message": "It may have been done."},
+		"an answer it could not read":      {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong."},
+		"a member in capitals":             {"admitted": map[string]any{"DEVICE": waitingRef}},
+		"a device in capitals beside none": {"admitted": map[string]any{"Device": waitingRef, "device": nil}},
+		"a member the catalog has none of": {"admitted": map[string]any{"device": waitingRef, "at": 1}},
+		"an admission that is no object":   {"admitted": waitingRef},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home, b, p := deviceAsked(t)
@@ -690,6 +725,26 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 			done := body(b.post("/passkey/decide", url.Values{"ref": {waitingRef}, "key": {digest}, "decision": {"approve"}, "secret": {p}}))
 			if page := b.page(); !strings.Contains(page, unknown) || strings.Contains(done, "<h1>Done</h1>") || strings.Contains(page, "Let in.") {
 				t.Fatalf("an answer that is no admission is said as:\n%s", page)
+			}
+		})
+	}
+	// A refusal that names no class this device reads says nothing of
+	// whether the device was let in.
+	for name, refusal := range map[string]map[string]any{
+		"a refusal of no class":             {},
+		"a refusal whose class is a number": {"class": 42},
+		"a refusal whose class is empty":    {"class": "", "message": "No."},
+		"a refusal of a class in capitals":  {"Class": "forbidden", "message": "No."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, b, p := deviceAsked(t)
+			b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
+			home.mu.Lock()
+			home.admitRefused = refusal
+			home.mu.Unlock()
+			b.post("/passkey/decide", url.Values{"ref": {waitingRef}, "key": {digest}, "decision": {"approve"}, "secret": {p}})
+			if page := b.page(); !strings.Contains(page, unknown) || strings.Contains(page, "was not let in") || strings.Contains(page, "Let in.") {
+				t.Fatalf("%s is said as:\n%s", name, page)
 			}
 		})
 	}

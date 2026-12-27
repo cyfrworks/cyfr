@@ -184,6 +184,9 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 			return nil, map[string]any{"class": "unauthenticated", "message": "That answer does not confirm this change"}
 		}
 		h.confirmed = append(h.confirmed, map[string]any{"ref": ref})
+		if h.settleRefused != nil {
+			return nil, h.settleRefused
+		}
 		if h.settledAs["class"] != nil {
 			return nil, h.settledAs
 		}
@@ -203,6 +206,9 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 		return map[string]any{"waiting": map[string]any{"devices": devices}}, nil
 	case "pairing.settle":
 		h.settled = append(h.settled, stringOf(args, "device")+" "+stringOf(args, "verdict"))
+		if h.admitRefused != nil {
+			return nil, h.admitRefused
+		}
 		if h.admitted["class"] != nil {
 			return nil, h.admitted
 		}

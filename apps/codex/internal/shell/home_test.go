@@ -79,6 +79,10 @@ type fakeHome struct {
 	// settledAs, when set, is what a system.settle that the CYFR took is
 	// answered in place of its settlement: a refusal where it names a class.
 	settledAs map[string]any
+	// settleRefused and admitRefused, when set, are what a system.settle
+	// the CYFR took and a pairing.settle that admits are refused with, as
+	// they are, whatever they hold.
+	settleRefused, admitRefused map[string]any
 	// admitted, when set, is what a pairing.settle that admits is answered
 	// in place of its admission: a refusal where it names a class.
 	admitted map[string]any
