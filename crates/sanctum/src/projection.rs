@@ -6,7 +6,9 @@
 //! comes back is drawn it anew.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 
 use arca::{EitherRead, Head, ReadTx, Store};
 use prima::digest::Digest;
@@ -146,15 +148,22 @@ where
                     });
                 }
                 let [one, other] = &mut self.changed;
-                tokio::select! {
-                    changed = one.changed() => changed.ok()?,
-                    changed = other.changed() => changed.ok()?,
-                }
+                either(one, other).await?;
                 // Whoever reads comes back, and is drawn it anew.
                 self.looks(false).await.ok()?;
             }
         })
     }
+}
+
+/// Waits until one of the two rises. None once either's store is gone.
+async fn either(one: &mut Receiver<u64>, other: &mut Receiver<u64>) -> Option<()> {
+    let (mut one, mut other) = (pin!(one.changed()), pin!(other.changed()));
+    let rises = std::future::poll_fn(|cx| match one.as_mut().poll(cx) {
+        Poll::Ready(changed) => Poll::Ready(changed),
+        Poll::Pending => other.as_mut().poll(cx),
+    });
+    rises.await.ok()
 }
 
 /// What `look` finds in the rows `grant` reads, drawn whole now and told as
