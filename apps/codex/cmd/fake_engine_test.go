@@ -38,6 +38,7 @@ import (
 // environment. It writes each engine call it answers to the fake docker's
 // log, as `ENGINE <call>`, so a test reads one order of both.
 type fakeStack struct {
+	homeState
 	t  *testing.T
 	mu sync.Mutex
 

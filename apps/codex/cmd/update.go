@@ -2045,7 +2045,11 @@ func (u *updater) writeScaffold() error {
 	if err := u.scaffold.Write(true); err != nil {
 		return fmt.Errorf("Writing the scaffold files failed (%v)", err)
 	}
-	fmt.Fprintf(u.out, "Scaffold files updated (%s, wit/, aqua/).\n", strings.Join(scaffold.Guides, ", "))
+	shipped := slices.Clone(scaffold.Guides)
+	for _, folder := range scaffold.Folders {
+		shipped = append(shipped, folder+"/")
+	}
+	fmt.Fprintf(u.out, "Scaffold files updated (%s).\n", strings.Join(shipped, ", "))
 	// The release's compose file names its profile through .env, which the
 	// snapshot holds as it stood, for a revert to put back.
 	held, err := access.ReadEnvValues(".env")

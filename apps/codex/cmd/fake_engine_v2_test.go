@@ -12,10 +12,17 @@ import (
 	"strings"
 )
 
-// PlaceHome writes nothing. The home is a new one where the scenario's log
-// says that no one is set up on it, and makes its setup link of the token the
-// scenario's .env has, or of one of its own.
+// homeState is what a test says of the home itself: homeFresh, that it is a
+// new one, with no database.
+type homeState struct{ homeFresh bool }
+
+// PlaceHome writes nothing. The home is a new one where the scenario says so
+// (homeFresh), or its log says that no one is set up on it: it then makes its
+// setup link of the token the scenario's .env has, or of one of its own.
 func (e *fakeEngine) PlaceHome(context.Context) (bool, error) {
+	if e.s.homeFresh {
+		return true, nil
+	}
 	fake := os.Getenv("FAKE_DOCKER_DIR")
 	log, _ := os.ReadFile(filepath.Join(fake, "logs.out"))
 	if !strings.Contains(string(log), notSetUpMarker) || strings.Contains(string(log), setUpMarker) {
