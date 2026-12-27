@@ -12,7 +12,7 @@
 # admin`, or as a person does, at its own addresses, signed in there by their
 # account's key (fixture.mjs): no file of its is read. Every cell is made, and
 # the seeded one written, before the first home is opened, since cyfr-fixture
-# never runs beside one. Six cases:
+# never runs beside one. Seven cases:
 #
 #   holds     the release is made of what it is known to be made of, with no
 #             test double in either program and cyfr-fixture nowhere
@@ -34,6 +34,11 @@
 #             were given; so does whom the door allows, and nobody else; each
 #             athanor is filled with what ships; and a tincture is served byte
 #             for byte.
+#   devices   a person's devices over the channel they speak
+#             (tests/browser/device.mjs): one whose person has a session here
+#             waits until they answer it there; it signs for a change they asked
+#             for, by the card's reference, and no other key does; one they
+#             refuse is let in no more until they sign for it.
 #   refuses   a home is not opened, exit 78 and by the reason's name, for a
 #             description with a member it does not have, for a folder others
 #             may read, while a restore was begun and is not declared, and by a
@@ -334,6 +339,13 @@ grep -qF 'probe.js' "$WORK/answer" || fail "the page of alice's tincture is not 
 [ "$(status_of "$base${page%/*}/probe.js")" = 200 ] && cmp -s "$WORK/answer" tests/browser/tinctures/frame-probe/probe.js ||
   fail "a file of alice's tincture is not the one that was written"
 say "each athanor is filled with what ships, and a tincture is served byte for byte"
+
+# --- devices ---------------------------------------------------------------
+
+step "a person's devices, over their own channel"
+CELL_ACCOUNTS="$(cell_accounts_file "$SEEDED")" node "$ROOT/tests/release-boot/devices-v2.mjs" "$SEEDED" dave <<<"${session[dave]}" ||
+  fail "dave's device is not let in, or signs, as his devices do"
+say "one waits for its person, signs for what they and it ask for, is let in no more once it is removed, and is once they sign for it"
 stops "$SEEDED"
 for kept in keyring.json floor; do [ -s "$SEEDED/teller/$kept" ] || fail "the teller made no $kept of its own"; done
 say "the teller made its own keys and its own floor"

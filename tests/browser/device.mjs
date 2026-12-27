@@ -20,11 +20,18 @@
 // the run's proxy to the CYFR's name, TLS under the run's authority
 // (/authority/authority.pem), then the request or the WebSocket upgrade.
 //
+// On V2 the wire is the same (tests/fixtures/device.json), and what
+// goes over it is not: a device its person has not answered for waits on its
+// channel (`greetDevice`) until they settle it in a session of theirs
+// (`settleDevice`), one they removed is let back in by a change they sign for
+// (`readmitDevice`), and a change of theirs is signed by a device on its card
+// (`confirmCard`), which it reads by the reference its person was handed.
+//
 // The proof uses it where a device's channel is what is proven (an intent's
 // time, a certificate's expiry, a revocation's close); a person's own
 // device steps run the real `cyfr` binary.
 
-import { createHash, generateKeyPairSync, randomBytes, sign as edSign } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign as edSign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -183,8 +190,11 @@ function frame(opcode, payload) {
 // client and certificate `admitted` names, and connects under them.
 // `intent` sends one and answers `{ok, result, error, ms}`; `asleep` stops
 // reading frames, so nothing is answered, until `wake`. `log` holds every
-// frame by direction and type, and each close and wake.
-export function channel(device, { proxyPort, base, purpose = "connect", home = base, hello = null }) {
+// frame by direction and type, and each close and wake. `upgrades` makes the
+// connection itself, as `{socket, head}`, for a proof that reaches the home
+// otherwise than through the browsers' proxy (tests/lib/home.mjs
+// `Home.upgrade`). `refused` is why a home let nobody in, `{class, message}`.
+export function channel(device, { proxyPort, base, purpose = "connect", home = base, hello = null, upgrades = () => upgrade(proxyPort, base) }) {
   const log = [];
   const waiting = new Map();
   let socket = null;
@@ -193,6 +203,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
   let socketClosed = false;
   let next = 0;
   let standing = null;
+  let refused = null;
   // The purpose the next challenge must name: the connection's own, or
   // `renew` once the device asks to renew on it.
   let expecting = purpose;
@@ -237,6 +248,9 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
         device.clientId = m.client_id;
         device.certificate = m.certificate;
         send({ type: "connect", client_id: device.clientId, certificate: device.certificate });
+        break;
+      case "refused":
+        refused = m.error;
         break;
       case "certificate":
         device.certificate = m.certificate;
@@ -289,7 +303,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
   };
 
   (async () => {
-    const up = await upgrade(proxyPort, base);
+    const up = await upgrades();
     socket = up.socket;
     buffer = Buffer.from(up.head || []);
     socket.on("data", (chunk) => { buffer = Buffer.concat([buffer, chunk]); read(); });
@@ -315,13 +329,15 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
   return {
     log, opened, closed,
     get standing() { return standing; },
-    intent(operation, args = {}) {
+    get refused() { return refused; },
+    // `confirmation` names the card its person signed for this very call.
+    intent(operation, args = {}, { confirmation } = {}) {
       const id = `int_${++next}`;
       return new Promise((resolve) => {
         const w = (answer) => resolve(answer);
         w.sent = at();
         waiting.set(id, w);
-        send({ type: "intent", id, operation, args });
+        send({ type: "intent", id, operation, args, ...(confirmation ? { confirmation_id: confirmation } : {}) });
       });
     },
     // The certificate renewed on this connection: `renew`, the challenge
@@ -365,4 +381,83 @@ export async function connectDevice(device, options) {
     outcome = await Promise.race([ch.opened.then(() => "open"), ch.closed]);
   }
   return outcome === "open" ? { channel: ch } : { code: outcome, log: ch.log };
+}
+
+// ---------------------------------------------------------------------------
+// A device of a V2 home
+// ---------------------------------------------------------------------------
+
+const WITHIN_MS = 30_000;
+
+// The device whose key the account `account` (tests/lib/accounts.mjs) lists from
+// its beginning, as `newDevice` makes one.
+export function deviceOf(account, { name = "proof test device" } = {}) {
+  const { kid, seed, public: pub } = account.device;
+  const privateKey = createPrivateKey({ key: { kty: "OKP", crv: "Ed25519", d: seed, x: pub }, format: "jwk" });
+  return { name, privateKey, pub, kid, clientId: null, certificate: null };
+}
+
+// The device's hello to a V2 home, as `helloDevice` says one, answered at once:
+// `channel`, which its person may yet have to answer for, and `outcome`, once
+// they have or need not: `{channel}` for one that stands, or `{code, refused,
+// log}` for one that was closed. A device waits ten minutes at the most, and
+// says hello again.
+export function greetDevice(device, { identifier, admission = null, ...options }) {
+  const ch = channel(device, { ...options, purpose: "connect", hello: { identifier, admission } });
+  const outcome = Promise.race([ch.opened.then(() => "open"), ch.closed])
+    .then((how) => (how === "open" ? { channel: ch } : { code: how, refused: ch.refused, log: ch.log }));
+  return { channel: ch, outcome };
+}
+
+// Has the person of `session` (tests/lib/home.mjs) answer `device`, which waits
+// for them: `admit` or `refuse`. What they are shown of it, `{device, name, at}`,
+// is `waited`. No stream says who waits, so it is asked for until it is there.
+export async function settleDevice(session, device, verdict, { timeoutMs = WITHIN_MS } = {}) {
+  for (const until = Date.now() + timeoutMs; ;) {
+    const { waiting } = await session.call("pairing.waiting", {});
+    const waited = waiting.devices.find((one) => one.device === device.kid);
+    if (waited) return { waited, ...(await session.call("pairing.settle", { device: device.kid, verdict })) };
+    if (Date.now() > until) throw new Error(`the device ${device.name} did not come to wait within ${timeoutMs} ms`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+// Has the person of `session` let `device`, which they removed or refused, back
+// in: a change they sign for. The device says hello again after.
+export const readmitDevice = (session, device) => session.confirmed("pairing.readmit", { device: device.kid });
+
+// What a person is handed to sign a card by (`prima::confirm::Reference`). It
+// finds the card for a device of theirs, and is no leave to answer it.
+export const referenceOf = (card) => `cnr_${b64url(createHash("sha256").update(`cyfr-confirmation-ref/v1${card}`).digest())}`;
+
+// The card of the reference `reference`, as `ch`'s device is shown it: `{card}`,
+// or the home's refusal, `{error}`.
+export async function readCard(ch, reference) {
+  const { result, error } = await ch.intent("system.card", { reference });
+  return error ? { error } : { card: result.card };
+}
+
+// `device` settles `card` over its channel `ch`, as it was shown it: `sign`, by
+// its own key over the card's own request, which names the CYFR `home`, or
+// `cancel`. Answers `{settled}` or `{error}`. `alters` may change the
+// signature, for a proof that a wrong one is refused.
+export async function settleCard(ch, device, card, verdict, { home, alters = (signed) => signed } = {}) {
+  let signed;
+  if (verdict === "sign") {
+    const request = JSON.parse(Buffer.from(card.signing, "base64url"));
+    signed = alters(b64url(canonical(answer(device, request, { home, purpose: "confirm" }))));
+  }
+  const { result, error } = await ch.intent("system.settle", { card: card.card, revision: card.revision, verdict, ...(signed ? { signed } : {}) });
+  return error ? { error } : result;
+}
+
+// A change that waits on the card `card`, signed on `device`: read by its
+// reference, held to be that card, and signed. Answers what the device was
+// shown and `{settled}` or `{error}`. Whoever asked for the change makes the
+// same call again, naming the card.
+export async function confirmCard(ch, device, card, options) {
+  const read = await readCard(ch, referenceOf(card));
+  if (read.error) return { shown: null, ...read };
+  if (read.card.card !== card) throw new Error("the reference finds another card than the one it was made of");
+  return { shown: read.card, ...(await settleCard(ch, device, read.card, "sign", options)) };
 }
