@@ -8,7 +8,7 @@
 // the home as that frame's, where the frame's own row decides. A call that
 // is not carried is refused to the frame that made it, and says why.
 
-import { mayRequest } from "./allow.ts";
+import { may } from "./allow.ts";
 import type { Bar } from "./bar.ts";
 import { el } from "./dom.ts";
 import type { Appearance } from "./shell.ts";
@@ -220,7 +220,7 @@ export class Frames {
         return void this.#carrier.send(frameId, message);
       case "request":
         // An app asks only for what the catalog lets an app ask. Nothing else reaches the home.
-        if (!mayRequest(message.operation)) return refuse(message.id, refused("forbidden", "not_requestable", "An app may not ask for that."));
+        if (!may("requestable", message.operation)) return refuse(message.id, refused("forbidden", "not_requestable", "An app may not ask for that."));
     }
     if (!this.#carrier.send(frameId, message)) return refuse(message.id, refused("unavailable", "not_sent", "This could not be sent to your CYFR."));
     open.asked.set(message.id, message.t === "sub" ? "stream" : "call");

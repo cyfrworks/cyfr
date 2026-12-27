@@ -26,11 +26,11 @@ export type Ready = { activation: string; session_id: string; session_expires: n
 
 export interface Hooks {
   ready(ready: Ready): void;
-  /** The session is over, or there is none. As `session_changed` it gave way to another, which `ready` tells of next. As `mismatch` the home is of another wire catalog. */
-  revoke(reason: string): void;
+  /** The session is over, or there is none. As `session_changed` it gave way to another, which `ready` tells of next. As `mismatch` the home is of another wire catalog, and of the release it names. */
+  revoke(reason: string, release?: unknown): void;
   connected(is: boolean): void;
   frame(frameId: string, msg: unknown): void;
-  /** Makes a call at the home's own door for one, for what the socket does not hold. Nothing when it was not reached. */
+  /** Makes a call at the home's own door for one, for what the socket does not hold, once the home on that socket is known. Nothing when it was not reached. */
   post(path: string, body: string, headers: Record<string, string>): Promise<Posted | undefined>;
 }
 /** What a door of the home's answered. */
@@ -94,7 +94,6 @@ export const sendable = ({ args, ...beside }: Call): boolean => written(beside) 
 /** Why what was asked is not known to be done, or not to be. */
 export const lost = () => refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.");
 export const unreadable = () => refused("corrupt", "unreadable_answer", "The answer could not be read.");
-const unsendable = () => refused("invalid_argument", "unsendable", "That is not something a request holds, or more than one holds.");
 
 export class Sync {
   #socket: Socket | undefined;
@@ -133,13 +132,18 @@ export class Sync {
     this.#end(reason);
   }
 
-  /** Ends what the session began. */
-  #end(reason: string): void {
-    this.#session = undefined;
+  /** Ends every stream there is. One that is opened as another ends is not among them. */
+  #over(reason: string): void {
     for (const [id, stream] of [...this.#streams]) {
       this.#streams.delete(id);
       stream.on.end(reason);
     }
+  }
+
+  /** Ends what the session began. */
+  #end(reason: string): void {
+    this.#session = undefined;
+    this.#over(reason);
     for (const [id, { done }] of [...this.#calls]) {
       this.#calls.delete(id);
       done({ refusal: refused("unauthenticated", reason, "The session this was asked in is over.") });
@@ -150,12 +154,13 @@ export class Sync {
    * Makes a call, and makes it again over a new socket until it is answered.
    * One the home answers `once` only is sent a single time: when its answer
    * is lost with the socket, it resolves as uncertain. One that is more
-   * than a frame holds is made at the home's door for a call.
+   * than a frame holds is made at the home's door for a call, and waits for
+   * the home on the socket to be known as any other does.
    */
   call(op: string, args: object, idem: string, confirmation?: string, once = false): Promise<Outcome> {
     const call: Call = { t: "call", id: this.#next++, op, args, idem, ...(confirmation ? { confirmation } : {}) };
     if (this.#stopped) return Promise.resolve({ refusal: refused("unauthenticated", "no_session", "You are signed out.") });
-    if (!written(call)) return this.#post(call);
+    if (!sendable(call)) return Promise.resolve({ refusal: refused("invalid_argument", "unsendable", "That is not something a request holds, or more than one holds.") });
     return new Promise((done) => {
       const asked: Asked = { call, done, once, sent: false };
       this.#calls.set(call.id, asked);
@@ -163,9 +168,7 @@ export class Sync {
     });
   }
 
-  async #post(call: Call): Promise<Outcome> {
-    if (!sendable(call)) return { refusal: unsendable() };
-    const { op, args, idem, confirmation } = call;
+  async #post({ op, args, idem, confirmation }: Call): Promise<Outcome> {
     const said = await this.#hooks.post(`/api/v2/call/${op}`, JSON.stringify(args), { "idempotency-key": String(idem), ...(confirmation ? { "cyfr-confirmation": confirmation } : {}) });
     const answer = await said?.json().catch(() => undefined);
     return said?.ok && answer !== undefined ? { ok: answer } : { refusal: readRejection(answer) ?? lost() };
@@ -257,7 +260,10 @@ export class Sync {
 
   #ask(asked: Asked): void {
     asked.sent = true;
-    this.#send(asked.call);
+    if (written(asked.call)) return this.#send(asked.call);
+    // The door answers it itself: it is made there once, and no socket that is lost asks it again.
+    this.#calls.delete(asked.call.id);
+    void this.#post(asked.call).then(asked.done);
   }
 
   #send(frame: object): void {
@@ -282,7 +288,7 @@ export class Sync {
         const { activation, session_id, session_expires, app, catalog, release } = frame;
         if (typeof activation !== "string") return;
         // Before anything is asked: a home of another catalog and this page do not read each other.
-        if (catalog !== CATALOG_DIGEST) return this.#revoked("mismatch");
+        if (catalog !== CATALOG_DIGEST) return this.#revoked("mismatch", release);
         // A home says none of these to whoever carries a chat. Here there is a session, or there is nobody.
         if (!["session_id", "session_expires", "app"].some((name) => name in frame)) return this.#revoked("no_session");
         if (typeof session_id !== "string" || !sessionId.test(session_id) || typeof session_expires !== "number" || typeof app !== "string" || typeof release !== "string") return;
@@ -294,6 +300,8 @@ export class Sync {
           this.#end("session_changed");
           this.#stopped = false;
         }
+        // Another run of the home goes on with no stream of the last one: each is over, and read again from its start.
+        if (this.#activation !== undefined && this.#activation !== activation) this.#over("activation_changed");
         [this.#session, this.#activation] = [session_id, activation];
         this.#ready = true;
         // Only a socket that held is a reason to come back quickly after the next one is lost.
@@ -346,13 +354,13 @@ export class Sync {
   }
 
   /** The session is over, or there is none. */
-  #revoked(reason: string): void {
+  #revoked(reason: string, release?: unknown): void {
     // It is over before anything that ends with it is told so: what hears a
     // stream or a call end finds no session to act in.
     this.#stopped = true;
     this.#drop();
     this.#hooks.connected(false);
-    this.#hooks.revoke(reason);
+    this.#hooks.revoke(reason, release);
     this.stop(reason);
   }
 }

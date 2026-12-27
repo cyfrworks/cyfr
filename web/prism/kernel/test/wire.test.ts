@@ -315,9 +315,10 @@ test("each exchange is what the kernel says and reads, as far as it says it", as
           const told = kernel.read();
           const ended = told.filter((it) => it.t !== "ready");
           assert.deepEqual(told.filter((it) => it.t === "ready"), [read], where);
-          // In the same session what waits is asked again. In another nothing of the last one is left to ask.
-          assert.deepEqual(ended.map((it) => [it.t, it.reason ?? it.refusal.reason]).sort(), changed ? ["end", "ret", "revoke"].map((kind) => [kind, "session_changed"]) : [], where);
-          assert.deepEqual(kernel.home.sent.slice(wrote).map((frame) => frame.t), changed ? [] : ["call", "sub"], where);
+          const another = said.activation !== hello.resume;
+          // In the same session what waits is asked again, and what was read goes on unless the home runs anew. In another nothing of the last one is left to ask.
+          assert.deepEqual(ended.map((it) => [it.t, it.reason ?? it.refusal.reason]).sort(), changed ? ["end", "ret", "revoke"].map((kind) => [kind, "session_changed"]) : another ? [["end", "activation_changed"]] : [], where);
+          assert.deepEqual(kernel.home.sent.slice(wrote).map((frame) => frame.t), changed ? [] : another ? ["call"] : ["call", "sub"], where);
         } else {
           isOver = t === "revoke";
           assert.deepEqual(kernel.read(), [read], where);

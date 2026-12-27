@@ -7,13 +7,8 @@
 // kernel may use (`kernel_only`) are on none. Until the lists are gathered,
 // nothing is on any.
 
-/** One family's list: what the kernel forwards for a frame, and what a tincture's app may ask for. */
-export interface Lists {
-  readonly operations?: readonly string[];
-  readonly http?: readonly string[];
-  readonly streams?: readonly string[];
-  readonly requestable?: readonly string[];
-}
+/** One family's lists: the operations and the streams a lower ring may name, the operations of them that the home takes at HTTP's door alone and no socket carries, and those a tincture's app may ask to do as its person, which let nobody call one. */
+export type Lists = { readonly [kind in "operations" | "http" | "streams" | "requestable"]?: readonly string[] };
 
 const held = { operations: new Set<string>(), http: new Set<string>(), streams: new Set<string>(), requestable: new Set<string>() };
 
@@ -24,15 +19,5 @@ export function gather(families: readonly Lists[]): void {
   }
 }
 
-/** Whether a lower ring may call `name`, which goes over the socket: not one that the home takes at HTTP's door alone. */
-export const mayCall = (name: string): boolean => held.operations.has(name) && !held.http.has(name);
-
-/**
- * Whether a tincture's app may ask to do `name` as its person: the catalog's
- * `requestable` operations, a list of its own and no part of what the
- * application may call.
- */
-export const mayRequest = (name: string): boolean => held.requestable.has(name);
-
-/** Whether a lower ring may read the stream `name`. */
-export const mayRead = (name: string): boolean => held.streams.has(name);
+/** Whether the catalog has `name` on the list `kind`. */
+export const may = (kind: keyof Lists, name: string): boolean => held[kind].has(name);

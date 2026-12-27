@@ -52,6 +52,11 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
+/** This page's own release, which the build gives it, and one as text that orders as versions do: before a release comes what leads up to it. */
+declare const CYFR_RELEASE: string;
+const ordered = (version: unknown) => (String(version).includes("-") ? String(version) : `${version}-zz`);
+/** Which is the older of this page and a home of another catalog, which has `release`, and what helps. */
+const older = (release: unknown) => ["Your CYFR is older than this page. Update it.", "This page and your CYFR do not match. Reload it.", "This page is older than your CYFR. Reload it."][Math.sign(ordered(release).localeCompare(ordered(CYFR_RELEASE), "en", { numeric: true })) + 1];
 /** Whether `text` spells 32 bytes, as a device's ticket and an invitation's code do. */
 const isKey = (text: string) => text.length === 43 && fromBase64Url(text)?.length === 32;
 
@@ -80,7 +85,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     browser.dial,
     {
       ready,
-      revoke(reason) {
+      revoke(reason, release) {
         // The home serves the page that goes with it, which is opened in this one's place: once, for one that comes back as it was.
         if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) return browser.store.setItem(reason, CATALOG_DIGEST), browser.leave("/");
         // The session is over first: nothing it began may load a frame or open a form from here on.
@@ -91,11 +96,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         forms.end();
         confirmations.clear();
         layer.clear();
-        stand(reason === "mismatch" ? "Reload this page to open your CYFR." : notice || undefined);
+        stand(reason === "mismatch" ? older(release) : notice || undefined);
         notice = "";
         signIn.focus();
       },
       connected(is) {
+        signOut.disabled = !is;
         status.textContent = is ? notice : "Reconnecting…";
         if (is) notice = "";
         else frames.lost();
@@ -184,15 +190,15 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         cards = undefined;
         layer.clear();
         confirmations.unheard();
-        // Past what the home replays: read what waits now, from the start.
-        if (reason === "gap") watch();
+        // Past what the home replays, or of another run of it: read what waits now, from the start.
+        if (reason === "gap" || reason === "activation_changed") watch();
       },
     });
   }
 
-  /** Loads the application the home names, unless a card is open over the one shown. */
+  /** Loads the application the home names, unless a card is open over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
   function load(): void {
-    if (signedIn.hidden || !wanted || wanted === shown?.hash || layer.open) return;
+    if (signOut.disabled || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open) return;
     unload();
     const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host: browser, tell: (message) => shown?.tell(message) });
     shown = { hash: wanted, bridge, ...mount(stage, wanted, (data) => bridge.heard(data)) };

@@ -105,13 +105,38 @@ test("a home of another catalog is opened anew once, and asked for nothing", asy
   assert.deepEqual([kernel.frames(), kernel.home.sent.map(({ t }) => t)], [[], ["hello"]]);
   kernel.end();
 
-  // The same page again, in the same tab: opening it once more would change nothing.
-  const again = await document_({ store: kernel.store });
-  again.home.last.heard.open();
-  again.home.say(another);
-  assert.deepEqual([again.left, again.home.last.closed], [[], true]);
-  assert.equal(again.status.textContent, "Reload this page to open your CYFR.");
-  again.end();
+  // The same page again, in the same tab: opening it once more would change nothing. It says which of the two is the older, and names neither where it cannot.
+  const [homes, pages, neither] = ["Your CYFR is older than this page. Update it.", "This page is older than your CYFR. Reload it.", "This page and your CYFR do not match. Reload it."];
+  for (const [release, said] of [["1.9.9", homes], ["2.0.0-alpha.12", homes], ["2.0.1", pages], ["2.0.1-alpha.1", pages], ["10.0.0", pages], ["2.10.0", pages], ["2.0.0", neither]] as const) {
+    const again = await document_({ store: kernel.store });
+    again.home.last.heard.open();
+    again.home.say({ ...another, release });
+    assert.deepEqual([again.left, again.home.last.closed], [[], true], release);
+    assert.equal(again.status.textContent, said, release);
+    again.end();
+  }
+});
+
+test("a home that runs anew is read from its start, and while it is away nobody is signed out of it", async () => {
+  const kernel = await document_();
+  kernel.home.greet("app1", "act_1");
+  const [, signOut] = kernel.own.elements as [FakeElement, FakeElement & { disabled: boolean }];
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 9, data: line });
+  assert.equal(kernel.system.open, true);
+  kernel.home.last.heard.close();
+  assert.equal(signOut.disabled, true);
+  kernel.clock.advance(250);
+  kernel.home.last.heard.open();
+  assert.equal(signOut.disabled, true);
+  kernel.home.greet("app1", "act_2");
+  assert.equal(signOut.disabled, false);
+  // No cursor of the last run, and no card of it either: the home says what waits now.
+  const reads = kernel.home.sent.filter(({ t }) => t === "sub");
+  assert.deepEqual(reads.map(({ stream, cursor }) => [stream, cursor]), [["system.cards", undefined]]);
+  assert.equal(kernel.system.open, false);
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  assert.equal(kernel.system.open, true);
+  kernel.end();
 });
 
 test("a revoke leaves no frame mounted: sign-in stands alone", async () => {

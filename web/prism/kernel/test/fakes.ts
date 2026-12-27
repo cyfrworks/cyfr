@@ -39,6 +39,8 @@ export const OTHER = "ses_01a09fee-045b-770b-b745-a62792bb8802";
 
 /** What a home that this kernel goes with says of itself. */
 export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
+// What the build gives the kernel of its own.
+(globalThis as Json).CYFR_RELEASE = BUILT.release;
 
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {

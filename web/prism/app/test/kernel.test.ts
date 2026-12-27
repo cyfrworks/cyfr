@@ -116,12 +116,16 @@ test("a stream that fell behind is read again from what the home still holds, an
   kernel.heard({ t: "ev", id: 1, seq: "8", data: said("late", "x") });
   kernel.heard({ t: "ev", id: 2, seq: "6", data: said("m6", "x") });
   assert.deepEqual(heard, [["7", "m7"], "reread", ["6", "m6"]]);
+  // Where the home was started again it is read again as well, and nothing of the last run is asked for.
+  kernel.heard({ t: "end", id: 2, reason: "activation_changed" });
+  assert.deepEqual(posted.at(-1), { t: "sub", id: 3, stream: "thread.events", args: { thread: THREAD }, credit: CREDIT });
+  assert.equal(heard.pop(), "reread");
   // Whoever stops reading stops the reading there is now.
   stop();
-  assert.deepEqual(posted.at(-1), { t: "unsub", id: 2 });
+  assert.deepEqual(posted.at(-1), { t: "unsub", id: 3 });
   kernel.follow("thread.events", { thread: THREAD }, { item() {}, reread: () => heard.push("again"), end: (reason) => heard.push(reason) });
-  kernel.heard({ t: "end", id: 3, reason: "revoked" });
-  assert.deepEqual([heard.at(-1), posted.length], ["revoked", 4]);
+  kernel.heard({ t: "end", id: 4, reason: "revoked" });
+  assert.deepEqual([heard.at(-1), posted.length], ["revoked", 5]);
 });
 
 test("the catalog has words for every operation the application may name", () => {

@@ -140,8 +140,9 @@ export class Kernel {
 
   /**
    * Reads a stream for as long as there is one. Fallen behind what the home
-   * replays (`gap`), it is read again from what the home still holds, and
-   * its reader is told first. Returns what ends the reading.
+   * replays (`gap`), or where the home was started again
+   * (`activation_changed`), it is read again from what the home still holds,
+   * and its reader is told first. Returns what ends the reading.
    */
   follow<Name extends keyof Streams>(stream: Name, subject: Streams[Name]["subject"], on: Follower<Streams[Name]["item"]>): () => void {
     let stop: () => void;
@@ -150,7 +151,7 @@ export class Kernel {
       stop = this.sub(stream, subject, {
         item: (item, seq) => on.item(item, seq),
         end: (reason) => {
-          if (reason !== "gap") return on.end(reason);
+          if (reason !== "gap" && reason !== "activation_changed") return on.end(reason);
           on.reread();
           if (!over) read();
         },
