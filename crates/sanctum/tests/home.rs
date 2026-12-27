@@ -45,9 +45,9 @@ use sanctum::testing::{
 };
 use sanctum::{
     Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, FRAMES,
-    Foundation, FrameBinding, FrameFacts, Gate, Handlers, NewFrame, Outcome, Paired, RawCall,
-    RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe,
-    Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
+    Foundation, FrameBinding, FrameFacts, Freshness, Gate, Handlers, NewFrame, Outcome, Paired,
+    RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source,
+    Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;

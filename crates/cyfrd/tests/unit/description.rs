@@ -70,11 +70,12 @@ fn written(description: &Description, told: &Value) -> Value {
     }
     let mut lists = [
         ("directory_roots", description.directory_roots.clone()),
+        ("chat_socket_roots", description.chat_socket_roots.clone()),
         ("private_hosts", description.egress.private_hosts.clone()),
         ("trusted_proxies", Vec::new()),
     ];
     let proxies = description.trusted_proxies.iter();
-    lists[2].1 = proxies.map(ToString::to_string).collect();
+    lists[3].1 = proxies.map(ToString::to_string).collect();
     for (name, list) in lists.into_iter().filter(|(_, list)| !list.is_empty()) {
         whole[name] = list.into();
     }
@@ -115,6 +116,17 @@ fn written(description: &Description, told: &Value) -> Value {
                 s3["path_style"] = true.into();
             }
             whole["blobs"] = json!({ "s3": s3 });
+        }
+    }
+    // The usual is the most there is, so one that says it outright says no
+    // other than one that says nothing.
+    let (held, usual) = (description.freshness, Freshness::default());
+    for (name, held, usual) in [
+        ("account_poll_ms", held.poll_ms(), usual.poll_ms()),
+        ("account_freshness_ms", held.lasts_ms(), usual.lasts_ms()),
+    ] {
+        if held != usual || told[name].is_u64() {
+            whole[name] = held.into();
         }
     }
     if description.limits != Limits::default() {
@@ -198,7 +210,10 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
     }
     // And each member there is is said by one of them.
     let members = [
+        "account_freshness_ms",
+        "account_poll_ms",
         "blobs",
+        "chat_socket_roots",
         "directory",
         "directory_roots",
         "discord_api",
@@ -243,6 +258,64 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
     for case in vectors.cases("descriptions_unread") {
         let read = Description::of(text_of(&case["text"]).as_bytes(), None);
         assert!(matches!(read, Err(Stop::Refused(_))), "{}", case["why"]);
+    }
+}
+
+/// A home may be told to hold an account's keys to its directory more closely
+/// than it does, and by nothing it is told less closely.
+#[test]
+fn how_an_accounts_keys_are_held_to_its_directory_is_only_ever_shortened() {
+    const POLL: &str = "account_poll_ms";
+    const LASTS: &str = "account_freshness_ms";
+    let of = |said: &[(&str, u64)]| {
+        let mut whole = least();
+        for (name, ms) in said {
+            whole[*name] = (*ms).into();
+        }
+        whole
+    };
+    let usual = Freshness::of(300_000, 86_400_000).unwrap();
+    assert_eq!(Freshness::default(), usual);
+    for (said, poll, lasts) in [
+        (&[][..], 300_000, 86_400_000),
+        (&[(POLL, 2_000)], 2_000, 86_400_000),
+        (&[(LASTS, 900_000)], 300_000, 900_000),
+        (&[(POLL, 2_000), (LASTS, 10_000)], 2_000, 10_000),
+        (&[(POLL, 20_000), (LASTS, 60_000)], 20_000, 60_000),
+        (&[(POLL, 300_000), (LASTS, 86_400_000)], 300_000, 86_400_000),
+    ] {
+        let read = described(&of(said)).ok().unwrap().freshness;
+        assert_eq!(read, Freshness::of(poll, lasts).unwrap(), "{said:?}");
+        assert!(read.poll_ms() <= usual.poll_ms() && read.lasts_ms() <= usual.lasts_ms());
+    }
+
+    let (polls, lasting) = (Freshness::POLL_MS, Freshness::LASTS_MS);
+    let between = |bounds: &RangeInclusive<u64>| {
+        let (least, most) = (bounds.start(), bounds.end());
+        format!("is not a number of milliseconds from {least} to {most}")
+    };
+    for (name, bounds) in [(POLL, &polls), (LASTS, &lasting)] {
+        for ms in [0, bounds.start() - 1, bounds.end() + 1, u64::MAX] {
+            let expected = format!("the description: {name} {}", between(bounds));
+            assert_eq!(why(&of(&[(name, ms)]), None), expected, "{ms}");
+        }
+    }
+    // Whoever lowers the one alone is told of the other, and how far it goes
+    // without.
+    let (readings, poll) = (Freshness::READINGS, usual.poll_ms());
+    let alone = readings * poll;
+    for said in [
+        &[(LASTS, alone - 1)][..],
+        &[(POLL, 20_000), (LASTS, 59_999)],
+        &[(POLL, 3_334), (LASTS, 10_000)],
+    ] {
+        let expected = format!(
+            "the description: {LASTS} is less than {readings} times {POLL}, which is {poll} \
+             where nothing is said of it: for less than {alone}, {} minutes, {POLL} is to be \
+             lowered too",
+            alone / 60_000,
+        );
+        assert_eq!(why(&of(said), None), expected, "{said:?}");
     }
 }
 

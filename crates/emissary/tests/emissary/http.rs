@@ -544,3 +544,88 @@ async fn a_path_that_is_none_and_a_verb_it_does_not_take_are_told_apart() {
         (426, Some("websocket"))
     );
 }
+
+/// A browser that came by TLS is told to come by nothing else, once, with
+/// whatever it is answered, wherever TLS ends. One that came without, one that
+/// is on the home's own machine and one that asked for no name of the home's
+/// are told nothing.
+#[tokio::test]
+async fn a_browser_that_came_by_tls_is_kept_to_it() {
+    const KEEPS: &str = "strict-transport-security";
+    let vectors = prima::testkit::own_vectors("transport_security");
+    let value = vectors.section("value").as_str();
+    let house = House::new();
+    let asks = || {
+        [
+            (200, Ask::get("/")),
+            (200, Ask::get(KERNEL_JS)),
+            (404, Ask::get("/_k/0000000000000000.js")),
+            (404, Ask::get("/nothing/is/here")),
+            (405, Ask::get("/auth/sign-in")),
+            (403, Ask::get("/").header("sec-fetch-dest", "iframe")),
+            (401, Ask::post("/api/v2/call/athanor.get", &json!({}))),
+            (426, Ask::get("/sync")),
+        ]
+    };
+    for (ingress, host) in [
+        (Ingress::HomeSocket, "home.example"),
+        (Ingress::HomeSocket, "HOME.example:8443"),
+        (Ingress::Proxy, "proxied.example"),
+    ] {
+        for (status, ask) in asks() {
+            let ask = ask.host(host).header("x-forwarded-proto", "https");
+            let reply = house.asks(ingress, ask).await;
+            assert_eq!(
+                (reply.status, reply.header(KEEPS)),
+                (status, value),
+                "{host}"
+            );
+        }
+        for (status, ask) in asks() {
+            for scheme in [None, Some("http")] {
+                let ask = ask.clone().host(host);
+                let ask = match scheme {
+                    None => ask,
+                    Some(scheme) => ask.header("x-forwarded-proto", scheme),
+                };
+                let reply = house.asks(ingress, ask).await;
+                let told = (reply.status, reply.header(KEEPS));
+                assert_eq!(told, (status, None), "{host} by {scheme:?}");
+            }
+        }
+    }
+    for (ingress, host, status) in [
+        // This machine, though somebody ends TLS on it, and a listener that
+        // believes nobody about how a request came.
+        (Ingress::Proxy, "home.localhost", 200),
+        (Ingress::Proxy, "127.0.0.1:4000", 200),
+        (Ingress::Loopback, "localhost", 200),
+        // No name of the home's there.
+        (Ingress::HomeSocket, "proxied.example", 421),
+        (Ingress::Proxy, "evil.example", 421),
+    ] {
+        let ask = Ask::get("/")
+            .host(host)
+            .header("x-forwarded-proto", "https");
+        let reply = house.asks(ingress, ask).await;
+        assert_eq!(
+            (reply.status, reply.header(KEEPS)),
+            (status, None),
+            "{host}"
+        );
+    }
+}
+
+/// What ends TLS on a machine of a home's own says the same in the home's
+/// place.
+#[test]
+fn the_shipped_proxy_says_the_same() {
+    let vectors = prima::testkit::own_vectors("transport_security");
+    let value = vectors.section("value").as_str().unwrap();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/v2/Caddyfile");
+    let file = std::fs::read_to_string(file).unwrap();
+    let says = |line: String| file.lines().filter(|it| it.trim() == line).count();
+    let set = format!("header @hsts Strict-Transport-Security \"{value}\"");
+    assert_eq!(says(set), 1);
+    assert_eq!(says("header_down -Strict-Transport-Security".to_owned()), 1);
+}

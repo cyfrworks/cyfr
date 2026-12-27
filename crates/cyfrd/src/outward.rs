@@ -66,9 +66,10 @@ const CUT: Refusal = Refusal::new(
 );
 
 /// Who is taken for who they say they are: whoever the public authorities
-/// vouch for, and `roots`, each as PEM.
-pub(crate) fn trusts(roots: &[String]) -> Result<TlsConnector, Stop> {
-    let wrong = || Stop::Refused("the description: directory_roots does not read".to_owned());
+/// vouch for, and `roots`, each as PEM, which the description has in its
+/// member `of`.
+pub(crate) fn trusts(of: &str, roots: &[String]) -> Result<TlsConnector, Stop> {
+    let wrong = || Stop::Refused(format!("the description: {of} does not read"));
     let mut store = RootCertStore::empty();
     store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     for pem in roots {
@@ -236,30 +237,40 @@ const fn method(method: dest::Method) -> Method {
     }
 }
 
-/// What sends the requests of its people that carry no credential.
+/// The name whoever is at `address` has to show, if `egress` lets `host` be
+/// there.
+fn may_be_at(
+    egress: &EgressPolicy,
+    host: &str,
+    address: IpAddr,
+) -> Result<ServerName<'static>, Refusal> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let may = egress.pick(host, [address]) == Some(address);
+    let name = ServerName::try_from(host.to_owned()).ok();
+    name.filter(|_| may).ok_or(ELSEWHERE)
+}
+
+/// What sends the requests of its people that carry no credential. Whoever
+/// answers one is vouched for by the public authorities and nobody else.
 pub(crate) struct Outward {
     egress: EgressPolicy,
     tls: TlsConnector,
 }
 
 impl Outward {
-    pub(crate) fn new(egress: EgressPolicy, tls: TlsConnector) -> Self {
-        Self { egress, tls }
+    pub(crate) fn new(egress: EgressPolicy) -> Result<Self, Stop> {
+        let tls = trusts("", &[])?;
+        Ok(Self { egress, tls })
     }
 
     /// Fails unless `request` is to an address that the one rule lets a
     /// request to its host reach, whoever decided so before.
     fn reaches(&self, url: &Uri, request: &Unattached) -> Result<ServerName<'static>, Refusal> {
-        self.may_be_at(url.host().unwrap_or_default(), request.address.ip())
-    }
-
-    /// The name whoever is at `address` has to show, if the rule lets `host`
-    /// be there.
-    fn may_be_at(&self, host: &str, address: IpAddr) -> Result<ServerName<'static>, Refusal> {
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        let may = self.egress.pick(host, [address]) == Some(address);
-        let name = ServerName::try_from(host.to_owned()).ok();
-        name.filter(|_| may).ok_or(ELSEWHERE)
+        may_be_at(
+            &self.egress,
+            url.host().unwrap_or_default(),
+            request.address.ip(),
+        )
     }
 
     /// Sends `request` to `url`, whoever is at its address.
@@ -329,22 +340,52 @@ fn takes_sockets(host: &str, port: u16) -> bool {
     port == 443 && host.ends_with(SOCKETS_BELOW)
 }
 
-/// For a chat's socket alone, whose address is all there is to say. Whatever
-/// its bridge was told, it goes to that platform over TLS at its own port,
-/// where the one rule lets it, or nowhere.
-impl Dials for Outward {
+/// What dials for a chat's socket alone, whose address is all there is to
+/// say. Whatever its bridge was told, it goes to that platform over TLS at its
+/// own port, where the one rule lets it, or nowhere. Whom it trusts beside the
+/// public authorities is its own: nothing else the home sends goes by that.
+pub(crate) struct Sockets {
+    egress: EgressPolicy,
+    tls: TlsConnector,
+}
+
+impl Sockets {
+    /// `roots` are who may vouch for the platform too, each as PEM.
+    pub(crate) fn new(egress: EgressPolicy, roots: &[String]) -> Result<Self, Stop> {
+        let tls = trusts("chat_socket_roots", roots)?;
+        Ok(Self { egress, tls })
+    }
+
+    /// The name whoever is at `address` has to show, if a socket to `host`
+    /// goes there at all.
+    fn reaches(&self, host: &str, address: SocketAddr) -> Result<ServerName<'static>, Refusal> {
+        if !takes_sockets(host, address.port()) {
+            return Err(ELSEWHERE);
+        }
+        may_be_at(&self.egress, host, address.ip())
+    }
+
+    /// A connection to `address`, once whoever is there showed that they are
+    /// `name`.
+    async fn connects(
+        &self,
+        name: ServerName<'static>,
+        address: SocketAddr,
+    ) -> Result<Connection, Refusal> {
+        let dialed = dial(address, Some((&self.tls, name))).await;
+        dialed.map_err(|_| UNSENT)
+    }
+}
+
+impl Dials for Sockets {
     fn dial<'a>(
         &'a self,
         host: &'a str,
         address: SocketAddr,
     ) -> BoxFuture<'a, Result<Connection, Refusal>> {
         Box::pin(async move {
-            if !takes_sockets(host, address.port()) {
-                return Err(ELSEWHERE);
-            }
-            let name = self.may_be_at(host, address.ip())?;
-            let dialed = dial(address, Some((&self.tls, name))).await;
-            dialed.map_err(|_| UNSENT)
+            let name = self.reaches(host, address)?;
+            self.connects(name, address).await
         })
     }
 }
