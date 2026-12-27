@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What the packaged program grants, read from the files it is built of: on
+//! any machine, whether or not one can build a window. `tests/prism-app-proof`
+//! asks the program itself.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use prism_host::commands::{Command, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of};
+use serde_json::{Value, json};
+
+fn shell(path: &str) -> PathBuf {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    here.join("../shell").join(path)
+}
+
+fn text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
+}
+
+fn json_of(path: &str) -> Value {
+    serde_json::from_str(&text(&shell(path))).unwrap_or_else(|why| panic!("{path}: {why}"))
+}
+
+fn toml_of(path: &Path) -> toml::Table {
+    toml::from_str(&text(path)).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
+}
+
+/// The names of what `folder` holds, but for what Git does not.
+fn names(folder: &str) -> BTreeSet<String> {
+    let entries = std::fs::read_dir(shell(folder)).unwrap();
+    entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+fn set<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
+    names.map(str::to_owned).into()
+}
+
+/// The permission that allows `command`, as the framework names it.
+fn permission(command: Command) -> String {
+    format!("allow-{}", command.name().replace('_', "-"))
+}
+
+#[test]
+fn each_capability_is_of_one_webview_and_its_own_commands() {
+    assert_eq!(names("capabilities"), set(["main.json", "system.json"]));
+    for label in [MAIN, SYSTEM] {
+        let capability = json_of(&format!("capabilities/{label}.json"));
+        let members: BTreeSet<String> = capability.as_object().unwrap().keys().cloned().collect();
+        // It names no remote origin and no platform it is not of.
+        let all = [
+            "description",
+            "identifier",
+            "local",
+            "permissions",
+            "webviews",
+            "windows",
+        ];
+        assert_eq!(members, set(all), "{label}");
+        assert_eq!(capability["identifier"], label);
+        assert_eq!(capability["local"], true);
+        assert_eq!(
+            capability["windows"],
+            json!([]),
+            "a window's is every WebView's in it"
+        );
+        assert_eq!(capability["webviews"], json!([label]));
+        let own = Command::ALL.into_iter().filter(|it| it.webview() == label);
+        let own: Vec<String> = own.map(permission).collect();
+        let granted: Vec<&str> = capability["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            // One with a scope is an object, and none here has any.
+            .map(|it| it.as_str().unwrap())
+            .collect();
+        assert_eq!(BTreeSet::from_iter(granted.clone()).len(), own.len());
+        assert!(
+            own.iter().all(|it| granted.contains(&it.as_str())),
+            "{label}: {granted:?}"
+        );
+        // `core:…` and a plugin's have a colon.
+        assert!(
+            !granted.iter().any(|it| it.contains(':')),
+            "{label}: {granted:?}"
+        );
+    }
+}
+
+#[test]
+fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
+    let root = names(".");
+    let configs: Vec<&String> = root.iter().filter(|it| it.starts_with("tauri.")).collect();
+    assert_eq!(
+        configs,
+        ["tauri.conf.json"],
+        "a platform's own would be merged over it"
+    );
+    let config = json_of("tauri.conf.json");
+    let app = &config["app"];
+    assert_eq!(app["withGlobalTauri"], false);
+    assert_eq!(app["windows"], json!([]), "the host has every window made");
+    assert_eq!(app["security"]["capabilities"], json!([MAIN, SYSTEM]));
+    assert_eq!(app["security"]["assetProtocol"]["enable"], false);
+    let security: BTreeSet<String> = app["security"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(security, set(["assetProtocol", "capabilities", "csp"]));
+    // The documents are the program's own, and no server's.
+    let build: BTreeSet<String> = config["build"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(build, set(["frontendDist"]));
+    assert!(
+        !config["build"]["frontendDist"]
+            .as_str()
+            .unwrap()
+            .contains(':')
+    );
+    assert!(config.get("plugins").is_none());
+}
+
+#[test]
+fn a_document_reaches_the_host_alone() {
+    let config = json_of("tauri.conf.json");
+    let policy = json!({
+        "default-src": "'none'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self'",
+        "font-src": "'self'",
+        "img-src": "blob: data:",
+        "worker-src": "blob:",
+        "connect-src": "ipc: http://ipc.localhost",
+        "frame-src": "'none'",
+        "form-action": "'none'",
+        "base-uri": "'none'",
+    });
+    assert_eq!(config["app"]["security"]["csp"], policy);
+    let documents = [MAIN, SYSTEM].map(|label| document_of(label).unwrap());
+    assert!(documents.iter().all(|it| names("documents").contains(*it)));
+    // The system document's own is narrower, and both hold there.
+    let system = text(&shell("documents").join(document_of(SYSTEM).unwrap()));
+    assert!(system.contains(
+        "default-src 'none'; script-src 'self'; style-src 'self'; \
+         connect-src ipc: http://ipc.localhost; require-trusted-types-for 'script'"
+    ));
+}
+
+#[test]
+fn every_command_is_declared_and_registered() {
+    let declared: Vec<&str> = Command::ALL.map(Command::name).to_vec();
+    let library = text(&shell("src/lib.rs"));
+    assert_eq!(handlers_of(&library).as_ref(), Some(&declared));
+    for file in names("src").iter().filter(|it| *it != "lib.rs") {
+        let source = text(&shell("src").join(file));
+        assert!(!source.contains("generate_handler!"), "{file}");
+        assert!(!source.contains("invoke_handler"), "{file}");
+    }
+    let commands = text(&shell("src/commands.rs"));
+    let defined = commands.matches("#[tauri::command").count();
+    assert_eq!(defined, declared.len());
+    // A capability made while the program runs is in no file.
+    for file in names("src") {
+        let source = text(&shell("src").join(&file));
+        assert!(!source.contains("add_capability"), "{file}");
+    }
+}
+
+/// What the build writes of the declared commands: one file each, whose
+/// permissions name that command and no other.
+#[test]
+fn each_permission_is_of_one_command() {
+    assert_eq!(names("permissions"), set(["autogenerated"]));
+    let files: BTreeSet<String> = Command::ALL
+        .iter()
+        .map(|command| format!("{}.toml", command.name()))
+        .collect();
+    assert_eq!(names("permissions/autogenerated"), files);
+    for command in Command::ALL {
+        let file = format!("permissions/autogenerated/{}.toml", command.name());
+        let file = toml_of(&shell(&file));
+        assert_eq!(
+            file.keys().collect::<Vec<_>>(),
+            ["permission"],
+            "{command:?}"
+        );
+        let of = |permission: &toml::Value, list: &str| {
+            let commands = permission.get("commands")?.get(list)?.as_array()?;
+            Some(
+                commands
+                    .iter()
+                    .map(|it| it.as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let read: BTreeMap<String, _> = file["permission"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|it| {
+                let name = it["identifier"].as_str().unwrap().to_owned();
+                (name, (of(it, "allow"), of(it, "deny")))
+            })
+            .collect();
+        let name = vec![command.name().to_owned()];
+        let allow = permission(command);
+        let deny = allow.replacen("allow", "deny", 1);
+        let all = BTreeMap::from([
+            (allow, (Some(name.clone()), None)),
+            (deny, (None, Some(name))),
+        ]);
+        assert_eq!(read, all);
+    }
+}
+
+fn workspace(path: &str) -> toml::Table {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    toml_of(&here.join("..").join(path))
+}
+
+/// The channel's transport command is outside the permission tables, so the
+/// framework is held to the one version it was read in.
+#[test]
+fn the_channels_transport_is_the_pinned_one() {
+    let manifest = workspace("Cargo.toml");
+    let tauri = manifest["workspace"]["dependencies"]["tauri"]["version"].as_str();
+    assert_eq!(tauri, Some(&*format!("={}", TRANSPORT.tauri)));
+    let lock = workspace("Cargo.lock");
+    let locked: Vec<&str> = lock["package"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|it| it["name"].as_str() == Some("tauri"))
+        .map(|it| it["version"].as_str().unwrap())
+        .collect();
+    assert_eq!(locked, [TRANSPORT.tauri]);
+    assert!(
+        !Command::ALL
+            .iter()
+            .any(|it| TRANSPORT.command.contains(it.name()))
+    );
+}
+
+/// The host has no window, one crate of the home's, and what the home's
+/// workspace holds every crate to.
+#[test]
+fn the_workspace_is_held_to_the_homes() {
+    let host = workspace("host/Cargo.toml");
+    let depends = |table: &toml::Table| -> BTreeSet<String> {
+        table["dependencies"]
+            .as_table()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+    let reviewed = [
+        "ed25519-dalek",
+        "getrandom",
+        "hpke",
+        "p256",
+        "prima",
+        "semver",
+        "serde",
+        "serde_json",
+        "zeroize",
+    ];
+    assert_eq!(depends(&host), set(reviewed));
+    let shell = depends(&workspace("shell/Cargo.toml"));
+    assert_eq!(
+        shell,
+        set(["prima", "prism-host", "semver", "tauri", "tokio", "zeroize"])
+    );
+
+    let (ours, home) = (workspace("Cargo.toml"), workspace("../../Cargo.toml"));
+    let of = |manifest: &toml::Table, name: &str| manifest["workspace"][name].clone();
+    assert_eq!(of(&ours, "lints"), of(&home, "lints"));
+    assert_eq!(of(&ours, "resolver"), of(&home, "resolver"));
+    for name in ["edition", "rust-version", "license", "publish"] {
+        assert_eq!(
+            of(&ours, "package")[name],
+            of(&home, "package")[name],
+            "{name}"
+        );
+    }
+    let (ours, home) = (of(&ours, "dependencies"), of(&home, "dependencies"));
+    for (name, dependency) in ours.as_table().unwrap() {
+        if let Some(homes) = home.get(name)
+            && dependency.get("path").is_none()
+        {
+            let version = |it: &toml::Value| it.get("version").unwrap_or(it).clone();
+            assert_eq!(version(dependency), version(homes), "{name}");
+        }
+    }
+    let (ours, home) = (workspace("deny.toml"), workspace("../../deny.toml"));
+    assert_eq!(ours, home);
+}

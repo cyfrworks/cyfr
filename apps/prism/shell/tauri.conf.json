@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CYFR",
+  "identifier": "run.cyfr.app",
+  "build": {
+    "frontendDist": "documents"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "capabilities": ["main", "system"],
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self'",
+        "font-src": "'self'",
+        "img-src": "blob: data:",
+        "worker-src": "blob:",
+        "connect-src": "ipc: http://ipc.localhost",
+        "frame-src": "'none'",
+        "form-action": "'none'",
+        "base-uri": "'none'"
+      },
+      "assetProtocol": { "enable": false }
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.png"]
+  }
+}
