@@ -178,8 +178,7 @@ impl Draft {
             Ok(()) if self.writes > bounds::MAX_WRITES => return Err(no::WRITES),
             Ok(()) => self.seals(),
             Err(stop) => {
-                self.puts.clear();
-                self.showed.clear();
+                self.unseals();
                 match stop {
                     Stop::News(news) => self.stops.hears(news),
                     Stop::Follows => {}
@@ -197,6 +196,12 @@ impl Draft {
         if !puts.is_empty() {
             self.pieces.push(Piece { puts });
         }
+    }
+
+    /// What was done since then was taken back.
+    pub(crate) fn unseals(&mut self) {
+        self.puts.clear();
+        self.showed.clear();
     }
 
     pub(crate) fn news(&self, node: &NodeId, what: &str, at: u64, by: By) -> News {
@@ -244,7 +249,7 @@ impl Draft {
 
     /// Whether `mark` is newer than what this is held against. What this very
     /// batch wrote is not.
-    fn is_newer(&self, at: u64) -> bool {
+    pub(crate) fn is_newer(&self, at: u64) -> bool {
         let (Since::Read(since) | Since::Undone(since)) = self.since;
         at > since && at != self.revision
     }
@@ -334,14 +339,12 @@ impl Draft {
         let was = node.value(what).cloned();
         let made = mark.filter(|_| was.is_some()).map(|mark| mark.made);
         if !self.is_new_here(id) {
+            let grasp = was.as_ref().and_then(|it| self.grasp(id, what, it));
             self.puts.push(Put::Value {
                 node: Was::of(node),
                 what: what.to_owned(),
                 since: made,
-                holds: was
-                    .iter()
-                    .filter_map(|it| self.grasp(id, what, it))
-                    .collect(),
+                holds: grasp.into_iter().collect(),
                 place: node.place_of(what),
                 stands: (what == "fills").then(|| self.standing(node)).flatten(),
                 value: was,
@@ -653,25 +656,52 @@ impl Draft {
         Ok(())
     }
 
-    /// What undoes the batch, in its order. A node it added goes with what
-    /// that was put inside, where the batch added that too.
+    /// What undoes the batch, in its order. A node it added is one with all it
+    /// added inside it, and goes after whatever was done once the first of them
+    /// was there.
     pub(crate) fn undoing(&mut self) -> Vec<Piece> {
-        let goes_alone = |was: &Was| {
-            let inside = self.doc.get(&was.id).map(|node| node.inside.as_ref());
-            let within = inside.is_some_and(|it| it.is_some_and(|it| self.fresh.contains(it)));
-            !within && self.fresh.contains(&was.id)
-        };
         let mut pieces = std::mem::take(&mut self.pieces);
+        let mut told = BTreeSet::new();
         for piece in &mut pieces {
-            piece.puts.retain(|put| match put {
-                Put::Remove { nodes } => nodes
-                    .iter()
-                    .all(|was| was.made != self.revision || goes_alone(was)),
+            piece.puts.retain_mut(|put| match put {
+                Put::Remove { nodes } => {
+                    // Those that an undo brought back are told all together.
+                    let [node] = &nodes[..] else {
+                        return true;
+                    };
+                    if node.made == self.revision {
+                        let top = self.top_of(&node.id);
+                        let top = top.filter(|it| told.insert(it.id.clone()));
+                        *nodes = top.map_or_else(Vec::new, |it| self.added_with(it));
+                    }
+                    !nodes.is_empty()
+                }
                 Put::Value { .. } | Put::Place { .. } | Put::Restore { .. } => true,
             });
         }
         pieces.retain(|piece| !piece.puts.is_empty());
         pieces
+    }
+
+    /// The outermost of those that the batch added and that the node `id`, one
+    /// of them, is in or is itself. None if that is gone again.
+    fn top_of(&self, id: &NodeId) -> Option<&Node> {
+        let is_own = |node: &&Node| self.fresh.contains(&node.id);
+        let node = self.doc.get(id).filter(is_own)?;
+        let above = self.doc.above(id).take_while(is_own);
+        Some(above.last().unwrap_or(node))
+    }
+
+    /// The node `top` that the batch added, with all it added inside it.
+    fn added_with(&self, top: &Node) -> Vec<Was> {
+        let is_own = |node: &&Node| self.fresh.contains(&node.id);
+        let mut found = vec![top];
+        let mut at = 0;
+        while at < found.len() {
+            found.extend(self.doc.within(Some(&found[at].id)).filter(is_own));
+            at += 1;
+        }
+        found.into_iter().map(Was::of).collect()
     }
 
     /// Puts the node `id` inside `inside` at `order`.
@@ -747,6 +777,13 @@ impl Draft {
         for (id, what) in &cleared {
             self.touches(id, what)?;
         }
+        self.goes(goes, cleared);
+        Ok(())
+    }
+
+    /// Takes out all that `follows` says goes, and clears what it says is
+    /// cleared.
+    pub(crate) fn goes(&mut self, goes: Vec<NodeId>, cleared: Vec<(NodeId, String)>) {
         for (id, what) in cleared {
             let value = self.doc.get(&id).and_then(|node| node.value(&what));
             let left = value.and_then(|value| kinds::let_go(&what, value));
@@ -766,7 +803,6 @@ impl Draft {
             self.fresh.remove(id);
             self.results.remove(id);
         }
-        Ok(())
     }
 
     /// Gives the model `id` another asset, or none: each of its overrides and

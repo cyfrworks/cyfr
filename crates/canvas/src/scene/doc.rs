@@ -233,11 +233,7 @@ impl Node {
 
     /// The property or the entry `what`: `text`, `rows.r7`, `parts.3`.
     pub(crate) fn value(&self, what: &str) -> Option<&Json> {
-        let Some((list, key)) = what.split_once('.') else {
-            return self.props().get(what);
-        };
-        let entries = self.props().get(list)?.as_array()?;
-        entries.get(kinds::place_of(list, entries, key)?)
+        kinds::value(self.props(), what)
     }
 
     /// Where the entry `what` is in its list, for one that is an entry.

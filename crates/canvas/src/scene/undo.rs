@@ -106,8 +106,8 @@ pub(crate) struct Snapshot {
     pub(crate) inside: Option<Was>,
     pub(crate) order: i64,
     pub(crate) held: Held,
-    /// What each value of it named.
-    pub(crate) holds: Vec<Grasp>,
+    /// What each value of it named, by the property that is.
+    pub(crate) holds: Vec<(String, Grasp)>,
     pub(crate) used: Option<Used>,
     /// What its shape left standing, where it has one of blocks.
     pub(crate) stands: Option<Standing>,
@@ -120,8 +120,11 @@ impl Snapshot {
         let node = draft.doc.get(id)?;
         let inside = node.inside.as_ref().and_then(|it| draft.doc.get(it));
         // Its parts are of the file it shows itself.
-        let holds = kinds::values(node.props()).filter(|(what, _)| *what != "parts");
-        let holds = holds.filter_map(|(what, value)| draft.grasp(id, what, value));
+        let holds = kinds::each(node.props()).filter(|(what, _)| !what.starts_with("parts."));
+        let holds = holds.filter_map(|(what, value)| {
+            let grasp = draft.grasp(id, &what, value)?;
+            Some((what, grasp))
+        });
         Some(Self {
             node: Was::of(node),
             kind: node.kind,
@@ -186,6 +189,8 @@ impl Snapshot {
         let marks: Map<String, Json> = marks
             .map(|(it, mark)| (it.clone(), mark_as(mark)))
             .collect();
+        let holds = self.holds.iter();
+        let holds = holds.map(|(what, grasp)| json!([what, grasp.wire()]));
         json!({
             "node": self.node.wire(),
             "kind": kinds::word(self.kind),
@@ -193,7 +198,7 @@ impl Snapshot {
             "order": self.order,
             "props": self.held.props,
             "marks": marks,
-            "holds": self.holds.iter().map(Grasp::wire).collect::<Vec<_>>(),
+            "holds": holds.collect::<Vec<_>>(),
             "used": self.used.map(|it| json!([it.people, it.last, it.by.to_string()])),
             "stands": self.stands.map(stands_as),
             "sources": sources_as(&self.sources),
@@ -222,7 +227,12 @@ impl Snapshot {
                 props: value["props"].as_object()?.clone(),
                 marks: marks.collect::<Option<_>>()?,
             },
-            holds: list(&value["holds"], Grasp::read)?,
+            holds: list(&value["holds"], |it| {
+                let [what, grasp] = it.as_array()?.as_slice() else {
+                    return None;
+                };
+                Some((what.as_str()?.to_owned(), Grasp::read(grasp)?))
+            })?,
             used,
             stands: unless_null(&value["stands"], stands_of)?,
             sources: sources_of(&value["sources"])?,
@@ -258,6 +268,15 @@ fn list<T>(value: &Json, read: impl Fn(&Json) -> Option<T>) -> Option<Vec<T>> {
 }
 
 impl Put {
+    /// Every node it is about.
+    pub(crate) fn of(&self) -> Vec<NodeId> {
+        match self {
+            Self::Value { node, .. } | Self::Place { node, .. } => vec![node.id.clone()],
+            Self::Restore { nodes } => nodes.iter().map(|it| it.node.id.clone()).collect(),
+            Self::Remove { nodes } => nodes.iter().map(|it| it.id.clone()).collect(),
+        }
+    }
+
     fn wire(&self) -> Json {
         let all = |of: &[Was]| of.iter().map(Was::wire).collect::<Vec<_>>();
         match self {

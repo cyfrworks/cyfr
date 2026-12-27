@@ -3,12 +3,16 @@
 
 //! What is so after any batches at all.
 
+use std::collections::BTreeSet;
+
 use proptest::prelude::*;
 use serde_json::json;
 
 use super::*;
 use crate::changes::change;
+use crate::scene::back::ROUNDS_TAKEN;
 use crate::scene::bounds as limits;
+use crate::scene::doc::Node;
 use crate::scene::undo::Put;
 use crate::scene::{kinds, layout};
 use crate::tables::LogRow;
@@ -23,36 +27,93 @@ fn a(sort: &'static str) -> impl Strategy<Value = String> {
     })
 }
 
-fn is_of(node: &crate::scene::doc::Node, sort: &str, in_scene: bool) -> bool {
+fn is_of(node: &Node, sort: &str, in_scene: bool) -> bool {
     match sort {
         "board" => !in_scene,
         "space" => in_scene,
         "holds" => matches!(kinds::word(node.kind), "group" | "card") && !in_scene,
+        "room" => matches!(kinds::word(node.kind), "group") && in_scene,
         "any" => true,
         kind => kinds::word(node.kind) == kind,
     }
 }
 
-/// `op` with each `@sort:nth` as the node it names on `board`.
-fn named(board: &Board, op: &Json) -> Json {
+/// Whether `node` is one that no operation names (`with_its_own`).
+fn is_apart(node: &str) -> bool {
+    node.starts_with("free")
+}
+
+/// `op` with each `@sort:nth` as the node it names on `doc`. One in three is
+/// one that was changed since the revision `since`, where any of that sort
+/// was: with that of `doc`, one that the batch itself adds or changes.
+fn named_on(doc: &Doc, since: u64, op: &Json) -> Json {
     match op {
         Json::String(text) => {
             let Some((sort, nth)) = text.strip_prefix('@').and_then(|it| it.split_once(':')) else {
                 return op.clone();
             };
-            let of = board.doc.nodes();
-            let of = of.filter(|node| is_of(node, sort, board.doc.is_in_scene(&node.id)));
-            let of: Vec<_> = of.map(|node| node.id.to_string()).collect();
             let nth: usize = nth.parse().unwrap();
-            json!(of.get(nth % of.len().max(1)).map_or("none", String::as_str))
+            let of = doc.nodes().filter(|it| !is_apart(it.id.as_str()));
+            let of = of.filter(|node| is_of(node, sort, doc.is_in_scene(&node.id)));
+            let (near, all): (Vec<_>, Vec<_>) = of.partition(|it| it.changed > since);
+            let is_near = nth.is_multiple_of(3) && !near.is_empty() || all.is_empty();
+            let of = if is_near { near } else { all };
+            json!(
+                of.get(nth % of.len().max(1))
+                    .map_or("none", |it| it.id.as_str())
+            )
         }
-        Json::Array(items) => items.iter().map(|it| named(board, it)).collect(),
+        Json::Array(items) => items.iter().map(|it| named_on(doc, since, it)).collect(),
         Json::Object(held) => held
             .iter()
-            .map(|(name, it)| (name.clone(), named(board, it)))
+            .map(|(name, it)| (name.clone(), named_on(doc, since, it)))
             .collect(),
         _ => op.clone(),
     }
+}
+
+/// `ops` with each of those as the node it names on `board`, once all before
+/// it are done.
+fn named(board: &Board, ops: &Json) -> Json {
+    let mut done: Vec<Json> = Vec::new();
+    let mut doc = board.doc.clone();
+    for op in ops.as_array().unwrap() {
+        done.push(named_on(&doc, board.revision(), op));
+        let so_far = board.tries(By::hand(person(1)), board.revision(), &json!(done));
+        if let Ok(Outcome::Done(done)) = so_far {
+            doc = done.doc;
+            doc.revision = board.revision();
+        }
+    }
+    json!(done)
+}
+
+/// The same of those that go with the ones before them, as often about what
+/// was changed since the revision `since`.
+fn going(board: &Board, since: u64, ops: &[Json]) -> Json {
+    let mut done: Vec<Json> = Vec::new();
+    let mut doc = board.doc.clone();
+    for op in ops {
+        let mut tried = done.clone();
+        tried.push(named_on(&doc, since, op));
+        let came = board.tries(By::hand(person(1)), board.revision(), &json!(tried));
+        if let Ok(Outcome::Done(after)) = came {
+            (doc, done) = (after.doc, tried);
+            doc.revision = board.revision();
+        }
+    }
+    json!(done)
+}
+
+/// `ops`, and beside them a row of a table and a note that nothing else is
+/// about: whatever becomes of the rest, the two are by themselves.
+fn with_its_own(board: &Board, ops: &Json) -> Json {
+    let (mut ops, nth) = (ops.clone(), board.revision());
+    let row = json!([{ "key": format!("r{nth}") }]);
+    let row = json!({ "set": { "node": "free", "to": { "table": { "rows": row } } } });
+    let note = note(&format!("free_{nth}"));
+    ops.as_array_mut().unwrap().extend([row, note]);
+    ops
 }
 
 fn hold(sort: &'static str) -> impl Strategy<Value = Json> {
@@ -114,6 +175,7 @@ fn solid() -> impl Strategy<Value = Json> {
         1 => Just(json!({ "solid": { "form": "wedge", "size": { "x": 1, "y": 1, "z": 1 } } })),
         1 => hold("model").prop_map(|about| json!({ "annotation": { "about": about, "text": "x" } })),
         1 => (end(), end()).prop_map(|(from, to)| json!({ "measure": { "from": from, "to": to } })),
+        1 => Just(json!({ "camera": { "eye": { "x": 0, "y": 0, "z": 9 }, "looks_at": { "x": 0, "y": 0, "z": 0 } } })),
     ]
 }
 
@@ -155,6 +217,12 @@ fn op() -> impl Strategy<Value = Json> {
         1 => set(a("slider"), (a("model"), param()).prop_map(|(node, param)| json!({ "to": { "slider": {
             "moves": { "node": node, "param": param } } } }))),
         1 => set(a("any"), prop::bool::weighted(0.3).prop_map(|locked| json!({ "locked": locked }))),
+        1 => set(a("table"), hold("any").prop_map(|about| json!({ "to": { "table": { "rows": [{ "key": "p", "about": about }] } } }))),
+        1 => set(a("scene"), a("camera").prop_map(|at| json!({ "to": { "scene": { "opens_at": at } } }))),
+        1 => set(a("measure"), a("space").prop_map(|node| json!({ "to": { "measure": {
+            "from": { "node": node, "point": { "x": 1, "y": 2, "z": 3 } } } } }))),
+        2 => (a("space"), prop_oneof![a("scene"), a("room")]).prop_map(|(node, inside)| json!({
+            "place": { "node": node, "at": { "inside": inside } } })),
         3 => (a("board"), within("holds")).prop_map(|(node, inside)| {
             let at = inside.map_or(json!({}), |inside| json!({ "inside": inside }));
             json!({ "place": { "node": node, "at": at } })
@@ -162,6 +230,19 @@ fn op() -> impl Strategy<Value = Json> {
         1 => (a("board"), a("board")).prop_map(|(node, after)| json!({ "place": { "node": node, "at": { "after": after } } })),
         3 => a("any").prop_map(|node| json!({ "remove": node })),
     ]
+}
+
+/// What a batch is put together from: one operation, or a group that it adds
+/// and what it puts into that, which may be a group it added before.
+fn step() -> impl Strategy<Value = Vec<Json>> {
+    let wraps = (60u32..64, a("board"), a("board")).prop_map(|(nth, one, other)| {
+        let group = format!("n{nth}");
+        let into =
+            |node: String| json!({ "place": { "node": node, "at": { "inside": group.clone() } } });
+        let add = json!({ "add": { "node": group.clone(), "is": { "group": {} } } });
+        vec![add, into(one), into(other)]
+    });
+    prop_oneof![4 => op().prop_map(|op| vec![op]), 1 => wraps]
 }
 
 /// One batch: by a hand or a turn, from so many revisions ago.
@@ -187,6 +268,7 @@ fn begun() -> Board {
             scene("a"), inside("a", json!({ "add": { "node": "b", "is": { "model": { "asset": "one",
                 "params": [{ "key": "p", "value": 1 }] } } } })),
             json!({ "add": { "node": "c", "is": { "group": {} } } }),
+            json!({ "add": { "node": "free", "is": { "table": { "columns": [{ "key": "c" }] } } } }),
         ]))
         .applied();
     board
@@ -255,65 +337,149 @@ fn is_whole(board: &Board) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// Of each node of `now`, all that it holds and where it is are as they are
-/// `there`, just before an undo, or as they were before what that undoes, and
-/// never what was between. Answers whether all of `pieces` went back.
-fn is_either(now: &Doc, there: &Doc, was: &Doc, pieces: &[Piece]) -> Result<bool, TestCaseError> {
-    for node in now.nodes() {
-        let of = |doc: &'_ Doc| {
-            let found = doc.get(&node.id).filter(|it| it.made == node.made);
-            found.cloned()
-        };
-        let (there, was) = (of(there), of(was));
-        let either = || [&there, &was].into_iter().flatten();
-        prop_assert!(
-            either().any(|it| it.inside == node.inside),
-            "{} place",
-            node.id
-        );
-        let all = either().flat_map(|it| kinds::each(it.props()).map(|(what, _)| what));
-        let all: std::collections::BTreeSet<String> = all.collect();
-        for (what, _) in kinds::each(node.props()) {
-            prop_assert!(all.contains(&what), "{} {}", node.id, what);
-        }
-        for what in all {
-            let is_one = either().any(|it| it.value(&what) == node.value(&what));
-            prop_assert!(is_one, "{} {}", node.id, what);
-        }
+/// What an undo left of a canvas: `now`, of what was `there` just before it
+/// and of what stood before the batch of `pieces`, which it undoes.
+struct Undone<'d> {
+    now: &'d Doc,
+    there: &'d Doc,
+    was: &'d Doc,
+    pieces: &'d [Piece],
+}
+
+impl Undone<'_> {
+    /// Every node of `doc` that is the one `made` then.
+    fn of<'d>(doc: &'d Doc, id: &NodeId, made: u64) -> Option<&'d Node> {
+        doc.get(id).filter(|it| it.made == made)
     }
-    // What goes again was not there before, whatever else was done to it.
-    let puts = || pieces.iter().flat_map(|it| &it.puts);
-    let went = |id: &NodeId| {
-        let mut goes = puts().filter_map(|put| match put {
+
+    /// Of each node, all that it holds and where it is are as they are there,
+    /// or as they were before the batch, and never what was between. What was
+    /// there before the batch and is there since is there still.
+    fn is_either(&self) -> Result<(), TestCaseError> {
+        for node in self.there.nodes() {
+            let stood = Self::of(self.was, &node.id, node.made).is_some();
+            let stays = Self::of(self.now, &node.id, node.made).is_some();
+            prop_assert!(stays || !stood, "{} went", node.id);
+        }
+        for node in self.now.nodes() {
+            let of = |doc| Self::of(doc, &node.id, node.made);
+            let either: Vec<&Node> = [of(self.there), of(self.was)]
+                .into_iter()
+                .flatten()
+                .collect();
+            let is_there = either.iter().any(|it| it.inside == node.inside);
+            prop_assert!(is_there, "{} place", node.id);
+            let all = [node].into_iter().chain(either.iter().copied());
+            let all = all.flat_map(|it| kinds::each(it.props()).map(|(what, _)| what));
+            for what in all.collect::<BTreeSet<String>>() {
+                let is_one = either.iter().any(|it| it.value(&what) == node.value(&what));
+                prop_assert!(is_one, "{} {}", node.id, what);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether what `put` puts back is back. What goes again was not there
+    /// before, whatever else was done to it.
+    fn is_back(&self, put: &Put) -> bool {
+        let puts = self.pieces.iter().flat_map(|it| &it.puts);
+        let mut goes = puts.filter_map(|put| match put {
             Put::Remove { nodes } => Some(nodes),
             _ => None,
         });
-        !now.has(id) && goes.any(|nodes| nodes.iter().any(|it| it.id == *id))
-    };
-    let is_back = |put: &Put| match put {
-        Put::Value { node, .. } | Put::Place { node, .. } if went(&node.id) => true,
-        Put::Value {
-            node, what, value, ..
-        } => {
-            let now = now.get(&node.id).filter(|it| it.made == node.made);
-            now.is_some_and(|it| it.value(what) == value.as_ref())
+        match put {
+            Put::Value { node, .. } | Put::Place { node, .. }
+                if !self.now.has(&node.id) && goes.any(|it| it.contains(node)) =>
+            {
+                true
+            }
+            Put::Value {
+                node, what, value, ..
+            } => {
+                let now = Self::of(self.now, &node.id, node.made);
+                now.is_some_and(|it| it.value(what) == value.as_ref())
+            }
+            Put::Place { node, inside, .. } => {
+                let now = Self::of(self.now, &node.id, node.made);
+                let inside = inside.as_ref().map(|it| &it.id);
+                now.is_some_and(|it| it.inside.as_ref() == inside)
+            }
+            Put::Restore { nodes } => nodes.iter().all(|it| self.now.has(&it.node.id)),
+            Put::Remove { nodes } => nodes
+                .iter()
+                .all(|it| Self::of(self.now, &it.id, it.made).is_none()),
         }
-        Put::Place { node, inside, .. } => now
-            .get(&node.id)
-            .is_some_and(|it| it.inside.as_ref() == inside.as_ref().map(|it| &it.id)),
-        Put::Restore { nodes } => nodes.iter().all(|it| now.has(&it.node.id)),
-        Put::Remove { nodes } => nodes
-            .iter()
-            .all(|it| now.get(&it.id).is_none_or(|now| now.made != it.made)),
+    }
+
+    /// Each thing that is to be back: of what a batch wrote twice the first
+    /// says what was there before it.
+    fn firsts(&self) -> impl Iterator<Item = &Put> {
+        let mut said = BTreeSet::new();
+        let puts = self.pieces.iter().flat_map(|it| &it.puts);
+        puts.filter(move |put| match put {
+            Put::Value { node, what, .. } => said.insert((node.id.clone(), what.clone())),
+            Put::Place { node, .. } => said.insert((node.id.clone(), "place".to_owned())),
+            Put::Restore { .. } | Put::Remove { .. } => true,
+        })
+    }
+
+    /// What nothing else is about goes back whatever becomes of the rest,
+    /// unless somebody was at that very thing since the revision `at`.
+    fn leaves_nothing_apart(&self, at: u64) -> Result<(), TestCaseError> {
+        for put in self.firsts() {
+            let is_apart = match put {
+                Put::Value { node, what, .. } => {
+                    let mark = self.there.get(&node.id).and_then(|it| it.mark(what));
+                    is_apart(node.id.as_str()) && mark.is_some_and(|it| it.at <= at)
+                }
+                Put::Remove { nodes } => nodes.iter().all(|it| {
+                    let there = Self::of(self.there, &it.id, it.made);
+                    is_apart(it.id.as_str()) && there.is_some_and(|it| it.changed <= at)
+                }),
+                Put::Restore { nodes } => nodes
+                    .iter()
+                    .all(|it| is_apart(it.node.id.as_str()) && !self.there.has(&it.node.id)),
+                Put::Place { .. } => false,
+            };
+            prop_assert!(
+                !is_apart || self.is_back(put),
+                "undo {}: {:?} is left",
+                at,
+                put
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Undoes the revision `at` of `board`, which `stood` has as it stood at each,
+/// and holds what comes of that to what an undo is.
+fn is_undone(board: &mut Board, stood: &mut Vec<Doc>, at: u64) -> Result<(), TestCaseError> {
+    let (before, there) = (board.timeless(), board.doc.clone());
+    let came = board.hand(json!([{ "undo": at }]));
+    prop_assert!(ROUNDS_TAKEN.get() <= 3, "{} rounds", ROUNDS_TAKEN.get());
+    let undone = Undone {
+        now: &board.doc,
+        there: &there,
+        was: &stood[at as usize - 1],
+        pieces: &board.kept[&at].1,
     };
-    // Of what a batch wrote twice the first says what was there before it.
-    let mut said = std::collections::BTreeSet::new();
-    let puts = puts().filter(|put| match put {
-        Put::Value { node, what, .. } => said.insert((node.id.clone(), what.clone())),
-        Put::Place { node, .. } => said.insert((node.id.clone(), "place".to_owned())),
-        Put::Restore { .. } | Put::Remove { .. } => true,
-    });
-    Ok(puts.filter(|put| !is_back(put)).count() == 0)
+    undone.leaves_nothing_apart(at)?;
+    match came {
+        Came::Applied(left) => {
+            is_whole(board)?;
+            undone.is_either()?;
+            let all_went = undone.firsts().all(|put| undone.is_back(put));
+            prop_assert!(all_went || !left.is_empty(), "undo {}", at);
+            stood.push(board.doc.clone());
+        }
+        Came::Changed(left) => {
+            prop_assert!(!left.is_empty() || board.kept[&at].1.is_empty());
+            prop_assert_eq!(board.timeless(), before);
+        }
+        Came::Refused(why) => prop_assert!(false, "undo {}: {}", at, why),
+    }
+    Ok(())
 }
 
 /// A quarter of what `PROPTEST_CASES` asks for: each case is many batches.
@@ -380,26 +546,47 @@ proptest! {
         let mut stood = vec![Doc::default(), board.doc.clone()];
         for (_, back, ops) in batches {
             let base = board.revision().saturating_sub(back);
-            board.does(By::hand(person(1)), base, named(&board, &json!(ops)));
+            board.does(By::hand(person(1)), base, with_its_own(&board, &named(&board, &json!(ops))));
             stood.resize(board.revision() as usize + 1, board.doc.clone());
         }
         for at in undone {
             let at = at.index(board.revision() as usize) as u64 + 1;
-            let (before, there) = (board.timeless(), board.doc.clone());
-            match board.hand(json!([{ "undo": at }])) {
-                Came::Applied(left) => {
-                    is_whole(&board)?;
-                    let was = &stood[at as usize - 1];
-                    let all_went = is_either(&board.doc, &there, was, &board.kept[&at].1)?;
-                    prop_assert!(all_went || !left.is_empty(), "undo {}", at);
-                    stood.push(board.doc.clone());
-                }
-                Came::Changed(left) => {
-                    prop_assert!(!left.is_empty() || board.kept[&at].1.is_empty());
-                    prop_assert_eq!(board.timeless(), before);
-                }
-                Came::Refused(why) => prop_assert!(false, "undo {}: {}", at, why),
+            is_undone(&mut board, &mut stood, at)?;
+        }
+    }
+
+    /// One batch that ties what it adds to what was there, then a few changes
+    /// to what it was about, and then its undo: that takes nothing that was
+    /// there before, and leaves nothing that has no part in it. So does what
+    /// undoes that, and what undoes it once more.
+    #[test]
+    fn an_undo_after_changes_to_the_same_nodes_takes_no_more_than_the_batch(
+        first in prop::collection::vec(op(), 0..12),
+        batch in prop::collection::vec(step(), 2..9),
+        since in prop::collection::vec(prop::collection::vec(op(), 1..3), 0..5),
+    ) {
+        let mut board = begun();
+        for op in first {
+            board.hand(named(&board, &json!([op])));
+        }
+        let mut stood = vec![Doc::default(); board.revision() as usize];
+        stood.push(board.doc.clone());
+        let ops = with_its_own(&board, &going(&board, board.revision(), &batch.concat()));
+        let Came::Applied(_) = board.hand(ops) else {
+            return Ok(());
+        };
+        let mut at = board.revision();
+        stood.push(board.doc.clone());
+        for ops in since {
+            let ops = going(&board, at - 1, &ops);
+            if ops != json!([]) {
+                board.does(By::hand(person(2)), board.revision(), ops);
             }
+            stood.resize(board.revision() as usize + 1, board.doc.clone());
+        }
+        for _ in 0..3 {
+            is_undone(&mut board, &mut stood, at)?;
+            at = board.revision();
         }
     }
 
@@ -486,7 +673,7 @@ proptest! {
                 stood.push(board.doc.clone());
             }
         }
-        let view = |doc: &Doc, node: &crate::scene::doc::Node| json!(view::view(doc, node).unwrap());
+        let view = |doc: &Doc, node: &Node| json!(view::view(doc, node).unwrap());
         // The first page is what the reading began with. Each after it was
         // read whenever, and so was each item, once its revision was there.
         let whenever = |nth: usize, least: usize| &stood[(least + late[nth % 32]).min(stood.len() - 1)];

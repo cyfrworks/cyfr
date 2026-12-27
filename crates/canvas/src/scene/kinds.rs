@@ -281,8 +281,17 @@ pub(crate) fn holding<'a>(what: &str, value: &'a Json) -> Option<Holding<'a>> {
 }
 
 /// The property `what` is, or the list it is an entry of.
-fn list_of(what: &str) -> &str {
+pub(crate) fn list_of(what: &str) -> &str {
     what.split_once('.').map_or(what, |(list, _)| list)
+}
+
+/// The property or the entry `what` of `props`: `text`, `rows.r7`, `parts.3`.
+pub(crate) fn value<'p>(props: &'p Map<String, Json>, what: &str) -> Option<&'p Json> {
+    let Some((list, key)) = what.split_once('.') else {
+        return props.get(what);
+    };
+    let entries = props.get(list)?.as_array()?;
+    entries.get(place_of(list, entries, key)?)
 }
 
 /// Every value of `props` on its own, with the list it is of or its own name.

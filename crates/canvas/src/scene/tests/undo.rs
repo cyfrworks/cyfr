@@ -6,6 +6,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::scene::back::ROUNDS_TAKEN;
 
 fn undo(revision: u64) -> Json {
     json!([{ "undo": revision }])
@@ -472,7 +473,10 @@ fn a_control_does_not_come_back_to_another_parameter_of_its_key() {
     board
         .does(By::hand(person(2)), 3, json!([of_model(another.clone())]))
         .applied();
-    assert_eq!(board.hand(undo(3)).applied(), told(&[("m", "params.gap")]));
+    assert_eq!(
+        board.hand(undo(3)).applied(),
+        told(&[("m", "params.gap"), ("s", "gone")])
+    );
     assert!(!board.has("s"));
     assert_eq!(value(&board, "m", "params.gap"), another["params"][0]);
     assert_eq!(value(&board, "n", "name"), Json::Null);
@@ -806,4 +810,398 @@ fn no_more_is_left_than_what_is_wrong_goes_away_without() {
     );
     let is_in = |node: &str| board.view(node).inside.unwrap();
     assert_eq!((is_in("p").as_str(), is_in("g").as_str()), ("k", "yard"));
+}
+
+/// Somebody else than who undoes.
+fn theirs(board: &mut Board, ops: Json) {
+    let base = board.revision();
+    board.does(By::hand(person(2)), base, ops).applied();
+}
+
+/// Where a node was is gone, so it stays where the batch put it, and so does
+/// what the batch added for it to be in. Nothing that was there before a batch
+/// goes with its undo.
+#[test]
+fn a_node_that_cannot_go_back_keeps_the_container_the_batch_gave_it() {
+    let drawn = || {
+        let mut board = Board::default();
+        let first = json!([group("g"), inside("g", note("n")), note("d")]);
+        board.hand(first).applied();
+        board
+    };
+    let mut board = drawn();
+    board
+        .hand(json!([group("h"), into("n", "h"), named_as("d", "New")]))
+        .applied();
+    theirs(&mut board, json!([{ "remove": "g" }]));
+    let left = told(&[("g", "gone"), ("h", "place")]);
+    assert_eq!(board.hand(undo(2)).applied(), left);
+    assert_eq!(board.view("n").inside.as_deref(), Some("h"));
+    assert_eq!(value(&board, "d", "name"), Json::Null);
+    // However deep in what the batch added it is, and whatever is in it.
+    let mut board = drawn();
+    let deep = json!([
+        group("h"),
+        inside("h", group("i")),
+        inside("i", note("own")),
+        group("k"),
+        into("k", "i"),
+        into("n", "k"),
+        note("alone")
+    ]);
+    board.hand(deep).applied();
+    theirs(&mut board, json!([{ "remove": "g" }]));
+    board.hand(undo(2)).applied();
+    for (node, container) in [("n", "k"), ("k", "i"), ("i", "h"), ("own", "i")] {
+        assert_eq!(board.view(node).inside.as_deref(), Some(container));
+    }
+    assert!(!board.has("alone"));
+    // Where it was is there: everything goes back, and all of `h` goes.
+    let mut board = drawn();
+    board.hand(json!([group("h"), into("n", "h")])).applied();
+    assert_eq!(board.hand(undo(2)).applied(), []);
+    assert!(board.view("n").inside.as_deref() == Some("g") && !board.has("h"));
+}
+
+/// The same for whatever a node is about, beside or moves: what it named is
+/// gone, so it goes on naming what the batch gave it, and that stays.
+#[test]
+fn a_node_that_cannot_go_back_keeps_what_the_batch_tied_it_to() {
+    let gap = json!({ "key": "gap", "value": 5, "least": 0, "most": 10 });
+    let model = |node: &str| {
+        let is = json!({ "recipe": { "made_with": "g", "source": "" }, "params": [gap] });
+        inside(
+            "yard",
+            json!({ "add": { "node": node, "is": { "model": is } } }),
+        )
+    };
+    let camera = |node: &str| {
+        let is =
+            json!({ "eye": { "x": 0, "y": 0, "z": 9 }, "looks_at": { "x": 0, "y": 0, "z": 0 } });
+        inside(
+            "yard",
+            json!({ "add": { "node": node, "is": { "camera": is } } }),
+        )
+    };
+    let holder = |kind: &str, is: Json| json!({ "add": { "node": "x", "is": { kind: is } } });
+    let sets =
+        |node: &str, kind: &str, is: Json| json!({ "set": { "node": node, "to": { kind: is } } });
+    let about = |node: &str| json!({ "about": { "node": node }, "text": "This" });
+    let row = |node: &str| json!({ "rows": [{ "key": "r", "about": { "node": node } }] });
+    let table = |node: &str| {
+        let mut is = row(node);
+        is["columns"] = json!([{ "key": "c" }]);
+        is
+    };
+    let moves = |node: &str| json!({ "label": "Gap", "moves": { "node": node, "param": "gap" } });
+    let ends = |node: &str| json!({ "from": { "node": node }, "to": { "node": "d" } });
+    for (was, added, first, then, (node, what)) in [
+        (
+            note("old"),
+            note("new"),
+            holder("annotation", about("old")),
+            sets("x", "annotation", about("new")),
+            ("x", "about"),
+        ),
+        (
+            note("old"),
+            note("new"),
+            holder("table", table("old")),
+            sets("x", "table", row("new")),
+            ("x", "rows.r"),
+        ),
+        (
+            note("old"),
+            note("new"),
+            holder("connector", ends("old")),
+            sets("x", "connector", ends("new")),
+            ("x", "from"),
+        ),
+        (
+            model("old"),
+            model("new"),
+            holder("slider", moves("old")),
+            sets("x", "slider", moves("new")),
+            ("x", "moves"),
+        ),
+        (
+            note("old"),
+            note("new"),
+            json!({ "add": { "node": "x", "is": { "note": { "text": "x" } },
+                "align_to": { "node": "old", "side": "below" } } }),
+            align("x", "new"),
+            ("x", "align_to"),
+        ),
+        (
+            camera("old"),
+            camera("new"),
+            sets("yard", "scene", json!({ "opens_at": "old" })),
+            sets("yard", "scene", json!({ "opens_at": "new" })),
+            ("yard", "opens_at"),
+        ),
+    ] {
+        let mut board = Board::default();
+        board
+            .hand(json!([scene("yard"), note("d"), was, first]))
+            .applied();
+        board
+            .hand(json!([added, then, named_as("d", "New"), note("alone")]))
+            .applied();
+        let given = value(&board, node, what);
+        theirs(&mut board, json!([{ "remove": "old" }]));
+        let left = board.hand(undo(2)).applied();
+        assert_eq!(left, told(&[("old", "gone"), ("new", "place")]), "{what}");
+        assert_eq!(value(&board, node, what), given, "{what}");
+        assert!(board.has("new") && !board.has("alone"), "{what}");
+        assert_eq!(value(&board, "d", "name"), Json::Null);
+    }
+}
+
+/// What is tied to something deep inside what the batch added keeps all of
+/// that, as it keeps what stands by itself.
+#[test]
+fn what_stays_keeps_what_is_inside_what_the_same_batch_added() {
+    let table = json!({ "add": { "node": "t", "is": { "table": {
+        "columns": [{ "key": "c" }], "rows": [{ "key": "r", "about": { "node": "target" } }] } } } });
+    let mut board = Board::default();
+    board
+        .hand(json!([
+            group("g"),
+            inside("g", group("within")),
+            inside("within", note("target")),
+            table,
+            group("other"),
+            inside("other", note("alone"))
+        ]))
+        .applied();
+    theirs(&mut board, json!([named_as("t", "Theirs")]));
+    assert_eq!(
+        board.hand(undo(1)).applied(),
+        told(&[("t", "name"), ("g", "place")])
+    );
+    assert_eq!(value(&board, "t", "rows.r")["about"]["node"], "target");
+    assert_eq!(board.view("target").inside.as_deref(), Some("within"));
+    assert!(!board.has("other") && !board.has("alone"));
+}
+
+/// Somebody put something of theirs into what the batch added: that stays,
+/// and is where they put it.
+#[test]
+fn what_somebody_put_into_what_a_batch_added_keeps_that() {
+    let drawn = |theirs_is: &[Json]| {
+        let mut board = Board::default();
+        board.hand(json!([note("old")])).applied();
+        let batch = json!([group("h"), inside("h", group("i")), note("alone")]);
+        board.hand(batch).applied();
+        theirs(&mut board, json!(theirs_is));
+        board
+    };
+    for (since, node) in [(inside("i", note("new")), "new"), (into("old", "i"), "old")] {
+        let mut board = drawn(&[since]);
+        assert_eq!(board.hand(undo(2)).applied(), told(&[(node, "place")]));
+        assert_eq!(board.view(node).inside.as_deref(), Some("i"));
+        assert_eq!(board.view("i").inside.as_deref(), Some("h"));
+        assert!(!board.has("alone"));
+        // It was known before, so nothing was done in vain.
+        assert_eq!(ROUNDS_TAKEN.get(), 1);
+    }
+}
+
+/// A batch that did two things to one node goes back to how that was before
+/// both. What was there in between may be gone: nobody goes back to it.
+#[test]
+fn what_was_in_between_need_not_be_there_to_go_back() {
+    let about = |node: &str| json!({ "about": { "node": node }, "text": "This" });
+    let sets = |node: &str| json!({ "set": { "node": "x", "to": { "annotation": about(node) } } });
+    let first = json!([
+        group("g"),
+        inside("g", note("n")),
+        group("h"),
+        group("k"),
+        note("old"),
+        note("mid"),
+        note("last"),
+        { "add": { "node": "x", "is": { "annotation": about("old") } } }
+    ]);
+    let (n, x) = (json!({ "remove": "n" }), json!({ "remove": "x" }));
+    for (ops, between) in [
+        (json!([into("n", "h"), into("n", "k")]), "h"),
+        (json!([into("n", "h"), n]), "h"),
+        (json!([sets("mid"), sets("last")]), "mid"),
+        (json!([sets("mid"), x]), "mid"),
+    ] {
+        let mut board = Board::default();
+        board.hand(first.clone()).applied();
+        board.hand(ops.clone()).applied();
+        theirs(&mut board, json!([{ "remove": between }]));
+        assert_eq!(board.hand(undo(2)).applied(), [], "{ops}");
+        assert_eq!(board.view("n").inside.as_deref(), Some("g"), "{ops}");
+        assert_eq!(value(&board, "x", "about")["node"], "old", "{ops}");
+    }
+}
+
+/// What a batch locked itself is not kept from its undo by that. What somebody
+/// locked since is.
+#[test]
+fn a_lock_of_the_batch_itself_keeps_nothing_it_added() {
+    let locks = |node: &str| json!({ "set": { "node": node, "locked": true } });
+    let mut board = Board::default();
+    let batch = json!([group("g"), inside("g", note("a")), locks("a"), note("b")]);
+    board.hand(batch.clone()).applied();
+    assert_eq!(board.hand(undo(1)).applied(), []);
+    assert!(["g", "a", "b"].iter().all(|it| !board.has(it)));
+    board.hand(batch).applied();
+    theirs(&mut board, json!([locks("b")]));
+    assert_eq!(board.hand(undo(3)).applied(), told(&[("b", "locked")]));
+    assert!(board.has("b") && !board.has("g"));
+}
+
+/// Whatever is in what the batch added, or tied to it, leaves that before it
+/// goes, whichever of the two the batch did first. What undoes that puts it
+/// together again.
+#[test]
+fn what_a_batch_put_together_is_taken_apart_in_whatever_order() {
+    let about = |node: &str| json!([{ "key": "r", "about": { "node": node } }]);
+    let mut board = Board::default();
+    let first = json!([
+        group("g"),
+        inside("g", note("n")),
+        note("old"),
+        connector("x", "g", "n"),
+        { "add": { "node": "t", "is": { "table": {
+            "columns": [{ "key": "c" }], "rows": about("old") } } } }
+    ]);
+    board.hand(first).applied();
+    let before = board.timeless();
+    let ends = |at: &str| json!({ "set": { "node": "x", "to": { "connector": { "to": { "node": at } } } } });
+    let row =
+        |at: &str| json!({ "set": { "node": "t", "to": { "table": { "rows": about(at) } } } });
+    for batch in [
+        json!([group("k"), into("n", "k"), group("h"), into("k", "h")]),
+        json!([note("k"), ends("k"), group("h"), into("k", "h")]),
+        json!([
+            group("k"),
+            ends("k"),
+            into("n", "k"),
+            note("own"),
+            row("own"),
+            into("own", "k"),
+            group("h"),
+            into("k", "h"),
+            group("top"),
+            into("h", "top")
+        ]),
+        json!([{ "remove": "old" }, row("g")]),
+    ] {
+        let at = board.revision() + 1;
+        board.hand(batch.clone()).applied();
+        let after = board.timeless();
+        for (nth, is) in [(0, &before), (1, &after), (2, &before)] {
+            assert_eq!(board.hand(undo(at + nth)).applied(), [], "{batch}");
+            assert_eq!(board.timeless(), *is, "{batch} {nth}");
+            assert_eq!(ROUNDS_TAKEN.get(), 1, "{batch} {nth}");
+        }
+    }
+}
+
+/// Whatever keeps a piece is known before anything is done, so all of it is
+/// done once.
+#[test]
+fn what_stays_is_known_before_anything_goes_back() {
+    let out = |node: &str| json!({ "place": { "node": node, "at": {} } });
+    let first = json!([
+        group("q"),
+        inside("q", group("p")),
+        group("r"),
+        note("x"),
+        note("d")
+    ]);
+    for (batch, since, left) in [
+        // Each would be inside the other.
+        (vec![out("p")], into("q", "p"), vec![("q", "place")]),
+        // So would these, but for what the batch itself put between them.
+        (vec![into("r", "p"), out("p")], into("q", "r"), vec![]),
+        // Somebody wrote on what has the name of one that would come back.
+        (
+            vec![json!({ "remove": "x" }), note("x")],
+            named_as("x", "Theirs"),
+            vec![("x", "name"), ("x", "gone")],
+        ),
+    ] {
+        let mut board = Board::default();
+        board.hand(first.clone()).applied();
+        let batch = [batch, vec![named_as("d", "New")]].concat();
+        board.hand(json!(batch)).applied();
+        theirs(&mut board, json!([since]));
+        assert_eq!(board.hand(undo(2)).applied(), told(&left), "{batch:?}");
+        assert_eq!(value(&board, "d", "name"), Json::Null);
+        assert_eq!(ROUNDS_TAKEN.get(), 1, "{batch:?}");
+    }
+}
+
+/// However long a chain of what needs what is, all of it stays or goes, and
+/// what has no part in it goes back. It takes no more rounds for being long.
+#[test]
+fn a_chain_of_any_length_keeps_only_what_is_in_it() {
+    let node = |nth: usize| format!("n{nth:03}");
+    for count in [2, 12, 13, 25, 200] {
+        for (is_turned, edited) in [(false, 0), (true, count - 1)] {
+            // Each is beside the next, which is added after it or before.
+            let mut all: Vec<Json> = (0..count).map(|nth| note(&node(nth))).collect();
+            if is_turned {
+                all.reverse();
+            }
+            all.push(note("alone"));
+            let aligns = (1..count).map(|nth| match is_turned {
+                false => align(&node(nth - 1), &node(nth)),
+                true => align(&node(nth), &node(nth - 1)),
+            });
+            // As many operations as one batch has.
+            let aligns: Vec<Json> = aligns.take(255 - all.len()).collect();
+            let tied = aligns.len() + 1;
+            all.extend(aligns);
+            let mut board = Board::default();
+            board.hand(json!(all)).applied();
+            let edited = if is_turned {
+                edited.min(tied - 1)
+            } else {
+                edited
+            };
+            theirs(&mut board, json!([named_as(&node(edited), "Theirs")]));
+            let left = board.hand(undo(1)).applied();
+            assert_eq!(left.len(), tied, "{count}");
+            assert!(!board.has("alone"), "{count}");
+            for nth in 0..count {
+                assert_eq!(board.has(&node(nth)), nth < tied, "{count} {nth}");
+            }
+            assert!(ROUNDS_TAKEN.get() <= 2, "{count}: {}", ROUNDS_TAKEN.get());
+        }
+    }
+}
+
+/// The same where no node is tied to the next, and it is the canvas's rules
+/// that go from one to the other: every length is measured in one scene.
+#[test]
+fn a_chain_that_the_rules_make_keeps_only_what_is_in_it() {
+    let at = |nth: usize| json!({ "node": format!("q{nth}"), "point": { "x": 0, "y": 0, "z": 0 } });
+    let count = 40;
+    let mut first = vec![scene("yard"), scene("other"), cube("alone", "yard")];
+    first.extend((0..=count).map(|nth| cube(&format!("q{nth}"), "yard")));
+    first.extend((0..count).map(|nth| {
+        let is = json!({ "from": at(nth), "to": at(nth + 1) });
+        let add = json!({ "add": { "node": format!("len{nth}"), "is": { "measure": is } } });
+        inside("yard", add)
+    }));
+    let mut board = Board::default();
+    board.hand(json!(first)).applied();
+    let mut moves = vec![into("alone", "other")];
+    moves.extend((0..=count).map(|nth| into(&format!("q{nth}"), "other")));
+    moves.extend((0..count).map(|nth| into(&format!("len{nth}"), "other")));
+    board.hand(json!(moves)).applied();
+    let first = json!({ "place": { "node": "q0", "at": { "inside": "other", "after": "q1" } } });
+    theirs(&mut board, json!([first]));
+    let left = board.hand(undo(2)).applied();
+    assert_eq!(left.len(), 2 * count + 1);
+    assert_eq!(board.view("alone").inside.as_deref(), Some("yard"));
+    assert!(ROUNDS_TAKEN.get() <= 3, "{}", ROUNDS_TAKEN.get());
 }

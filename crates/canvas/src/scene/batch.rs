@@ -103,7 +103,7 @@ pub(crate) fn apply(
     }
     if draft.stops.is_empty() {
         draft.holds_results();
-        let missing = draft.without_parts().into_iter();
+        let missing = draft.without_parts(&draft.touched).into_iter();
         let missing: Vec<_> = missing
             .map(|(id, what)| draft.news(&id, &what, 0, by))
             .collect();
@@ -491,11 +491,11 @@ impl Draft {
         self.results = results;
     }
 
-    /// Each part and each movement that the batch names of a model and that is
-    /// none of the file that model shows then.
-    pub(crate) fn without_parts(&self) -> Vec<(NodeId, String)> {
+    /// Each part and each movement that the batch names of a model, one of
+    /// `asked`, and that is none of the file that model shows then.
+    pub(crate) fn without_parts(&self, asked: &BTreeSet<NodeId>) -> Vec<(NodeId, String)> {
         let mut missing = Vec::new();
-        for node in self.touched.iter().filter_map(|id| self.doc.get(id)) {
+        for node in asked.iter().filter_map(|id| self.doc.get(id)) {
             let written = |what: &str| node.mark(what).is_some_and(|it| it.at == self.revision);
             let asset = node.text("asset").and_then(|it| self.doc.assets.get(it));
             for (what, value) in kinds::each(node.props()).filter(|(what, _)| written(what)) {
