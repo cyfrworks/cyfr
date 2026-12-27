@@ -130,7 +130,8 @@ func TestUpPrintsTheLink(t *testing.T) {
 		t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 	}
 	sel := headSelection(t, s)
-	want0 := append([]string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", sel + "up -d"}, bootLogRead(sel, linkStartedAt)...)
+	want0 := append([]string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack"}, firstStart(sel)...)
+	want0 = append(append(want0, "ENGINE start up", sel+"up -d"), bootLogRead(sel, linkStartedAt)...)
 	want0 = append(want0, sel+"exec -T cyfr bin/cyfr rpc "+linkExpr)
 	if log := s.log(); !slices.Equal(log, want0) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want0, "\n"))
@@ -426,7 +427,11 @@ func TestAccessLinkShow(t *testing.T) {
 	}
 	s.answer("logs.out", notSetUp)
 	out.Reset()
-	if err := runLink(context.Background(), "show", false, "", &out); err != nil || out.String() != linkSaid(t, linkLine, l.String()+"/setup#"+linkSetupToken) {
+	shown := l.String()
+	if saysWhoIsSetUp {
+		shown += "/setup#" + linkSetupToken
+	}
+	if err := runLink(context.Background(), "show", false, "", &out); err != nil || out.String() != linkSaid(t, linkLine, shown) {
 		t.Errorf("show on a CYFR no one is set up on answered %v:\n%s", err, out.String())
 	}
 	s.answer("rpc.out", linkMarker+"\n")
@@ -552,14 +557,15 @@ func TestAccessLinkRotateSaysWhatAnAddressChangeBreaks(t *testing.T) {
 		t.Errorf("rotate printed\n%s\nwant it to begin\n%s", out.String(), want)
 	}
 
-	// No one set up: nothing is signed in at the old address.
+	// No one set up: nothing is signed in at the old address, where CYFR says
+	// so.
 	s.answer("logs.out", notSetUp)
 	out.Reset()
 	if err := runLink(context.Background(), "rotate", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link rotate: %v", err)
 	}
-	if strings.Contains(out.String(), "The address changes, so:") {
-		t.Errorf("a rotate of a CYFR no one is set up on listed what an address change breaks:\n%s", out.String())
+	if strings.Contains(out.String(), "The address changes, so:") == saysWhoIsSetUp {
+		t.Errorf("a rotate of a CYFR no one is set up on (said %t) listed what an address change breaks:\n%s", saysWhoIsSetUp, out.String())
 	}
 	if holder := s.engine.held(); holder != "" {
 		t.Errorf("the lock is still held, by %s", holder)

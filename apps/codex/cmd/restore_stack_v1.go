@@ -204,12 +204,8 @@ func targets(mounts []composeMount) []string {
 // left as it is, a stack that ran having made it.
 func (r *restorer) makeSources() error {
 	c := r.config
-	if k := c.kept; k != nil && k.mount.Type == "bind" {
-		made, err := makeAbsent(k.mount.Source, false)
-		r.made = append(r.made, made...)
-		if err != nil {
-			return fmt.Errorf("cyfr restore could not make %s, the folder the folders programs keep are mounted from, which is not there (%v)", k.mount.Source, err)
-		}
+	if err := r.makeKeptSource(); err != nil {
+		return err
 	}
 	storage, database := c.writableMounts()
 	writable := append(storage, database...)
@@ -245,34 +241,6 @@ func (r *restorer) makeSources() error {
 		}
 	}
 	return nil
-}
-
-// makeAbsent makes p, an empty file 0600 when file or else a directory
-// 0700, its directories first, when nothing is there, and answers what it
-// may have made, the topmost first; nothing is changed where something
-// is, or where this person may not look.
-func makeAbsent(p string, file bool) ([]string, error) {
-	var made []string
-	for q := p; ; q = filepath.Dir(q) {
-		if _, err := os.Lstat(q); !errors.Is(err, fs.ErrNotExist) || filepath.Dir(q) == q {
-			break
-		}
-		made = append([]string{q}, made...)
-	}
-	if len(made) == 0 {
-		return nil, nil
-	}
-	if !file {
-		return made, os.MkdirAll(p, 0700)
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
-		return made, err
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return made, err
-	}
-	return made, f.Close()
 }
 
 // planWrite reads, as the last step before the put-back, what it writes

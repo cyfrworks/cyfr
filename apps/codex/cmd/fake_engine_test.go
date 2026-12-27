@@ -88,6 +88,7 @@ func useFakeEngine(t *testing.T) *fakeStack {
 	t.Cleanup(func() {
 		openEngine, openEngineAs, askTerminal, askInput = savedOpen, savedOpenAs, savedTerminal, savedInput
 	})
+	forgetSetup(t)
 	return installFakeEngine(t)
 }
 

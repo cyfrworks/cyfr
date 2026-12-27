@@ -318,7 +318,7 @@ func TestAccessRefusalsAreTheirSentences(t *testing.T) {
 		want    string
 	}{
 		{"a rolled-back switch", func(s *fakeStack) { s.switchReceipt = &rolled }, access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, access.Refuse(rolled.Code, rolled.Payload).Message()},
-		{"no change", nil, access.BrowserNone, accessOptions{}, "CYFR is already reached that way, at http://h-"},
+		{"no change", nil, access.BrowserNone, accessOptions{}, "CYFR is already reached that way, at " + privateStart},
 		{"an option of another kind", nil, access.BrowserNone, accessOptions{domain: "cyfr.example.com"}, access.Refuse("access_option_outside_browser", map[string]string{"option": "--domain", "browser": "none"}).Message()},
 		{"a publication for a domain", nil, access.BrowserDomain, accessOptions{domain: "cyfr.example.com", publish: access.DefaultPublish}, access.Refuse("access_option_outside_browser", map[string]string{"option": "--publish", "browser": "domain"}).Message()},
 		{"proxy with no stated trust", nil, access.BrowserProxy, accessOptions{domain: "cyfr.example.com"}, access.Refuse("access_proxy_trust_missing", nil).Message()},
@@ -372,8 +372,8 @@ func TestAccessStatusTakesNoLock(t *testing.T) {
 	for _, line := range []string{
 		"  Who can reach CYFR: only this computer\n",
 		"  Address on this computer: " + testPrivate + "\n",
-		"  cyfr (p-cyfr-1): running\n",
-		"\ncyfr: healthy\n",
+		"  " + access.CyfrService + " (p-cyfr-1): running\n",
+		"\n" + access.CyfrService + ": healthy\n",
 		"Unfinished: The change of how CYFR is reached (request " + strings.Repeat("b", 32) + ") is unfinished (stopped). Run `cyfr access --resume` to finish it.\n",
 		"Last change, 2026-10-19T08:00:00Z: The change of how CYFR is reached (request " + strings.Repeat("a", 32) + ") is done.\n",
 	} {

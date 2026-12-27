@@ -1049,8 +1049,8 @@ func browserClose(ctx context.Context, out io.Writer, addresses bool) func(stack
 			values, _ := access.ReadEnvValues(".env")
 			switch {
 			case c.fresh:
-				if setup, ok := setupLink(p.NewWords.Shared(), values); ok {
-					fmt.Fprintln(out, upThenSetup(hyperlink(out, setup)))
+				if next := upThenSetup(out, p.NewWords.Shared(), values); next != "" {
+					fmt.Fprintln(out, next)
 				}
 			case c.read == setUpNone:
 				// Over SSH the private address opens nothing where the

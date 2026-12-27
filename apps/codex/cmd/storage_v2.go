@@ -241,8 +241,8 @@ func (r *restorer) checkLayout() error {
 }
 
 // placeRestoredDatabase makes the place the put-back writes through the stack
-// ready: the snapshot's image on this machine, and data/, made where it is
-// not there. It reads whether there is a database whose holder has to be
+// ready: the snapshot's image on this machine, and data/ and the folder the
+// folders programs keep are mounted from, made where they are not there. It reads whether there is a database whose holder has to be
 // asked for, and whether the folders programs keep are there.
 func (r *restorer) placeRestoredDatabase() error {
 	if err := r.haveImage(); err != nil {
@@ -254,6 +254,9 @@ func (r *restorer) placeRestoredDatabase() error {
 			return fmt.Errorf("cyfr restore could not make %s (%v)", data, err)
 		}
 		r.made = append(r.made, data)
+	}
+	if err := r.makeKeptSource(); err != nil {
+		return err
 	}
 	free := context.WithoutCancel(r.ctx)
 	there, err := r.keptThere(free)

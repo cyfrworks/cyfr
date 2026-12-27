@@ -138,10 +138,6 @@ const (
 	snapshotImage = stackImage
 )
 
-// placingReads is how many reads through the stack place the database before
-// the stop.
-const placingReads = 2
-
 // storageRead reports whether args are tar's of the storage's archive.
 func storageRead(args []string) bool { return slices.Contains(args, "-T") }
 
@@ -239,3 +235,45 @@ func settingsWritten(t *testing.T, env string) {
 		t.Fatal("the folder entered has no setup token")
 	}
 }
+
+// templateKeys are the settings the shipped template assigns empty for a first
+// run to write.
+var templateKeys = []string{secretKeyBaseVar, keyringVar, instanceIDVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, buildsKeyVar, corsOriginsVar, appArmorEnv}
+
+// firstStart is what the engine's stand-in runs, under the selection given,
+// between the stack's check and the start of a CYFR no one is set up on.
+func firstStart(string) []string { return nil }
+
+// homeAnswers is what the real engine's stand-ins answer a call that asks of
+// the home itself, ok false for every other: this CYFR's health says all.
+func homeAnswers(access.Call) (access.Result, bool) { return access.Result{}, false }
+
+// privateStart is how the address on this computer of any CYFR starts.
+const privateStart = "http://h-"
+
+// forgetSetup ends what one run of cyfr knows of the setup link: nothing.
+func forgetSetup(*testing.T) {}
+
+// saysWhoIsSetUp is whether a running CYFR says whether anyone is set up on it.
+const saysWhoIsSetUp = true
+
+// readsBeforeStop is how many reads through the stack a snapshot takes before
+// the stop: those that place the database, and the room's measure.
+const readsBeforeStop = 3
+
+// composedSecret is the .env line of a secret of the stack's own: none, since
+// the key base reaches cyfr through the compose file.
+const composedSecret = ""
+
+// firstRuns are the ways a first run is asked for.
+var firstRuns = [][]string{{"up", "--no-pull"}, {"up", "--no-pull", "--enterprise"}}
+
+// buildsLocus has the scenario's compose file build Locus's image, as the
+// shipped one does.
+func (s *updateScenario) buildsLocus() {}
+
+// cyfrServices are the services of the scenario's stack that run CYFR's image.
+var cyfrServices = []string{"cyfr"}
+
+// saysOpen has the docker of setup's work answer for the CYFR it started.
+func (p workProject) saysOpen() {}

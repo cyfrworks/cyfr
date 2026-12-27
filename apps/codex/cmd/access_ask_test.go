@@ -62,9 +62,9 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 			if env["CYFR_BROWSER"] != c.target.Browser || env["CYFR_HOST"] != c.host {
 				t.Errorf(".env says %s at %s, want %s at %s", env["CYFR_BROWSER"], env["CYFR_HOST"], c.target.Browser, c.host)
 			}
-			l.Role, l.Secret = link.Setup, env[setupTokenVar]
+			l.Role, l.Secret = link.Setup, setupTokenOf(t)
 			if !strings.Contains(out, "\n"+l.String()+"\n") {
-				t.Errorf("the setup link printed is not the one .env's token makes after the change:\n%s", out)
+				t.Errorf("the setup link printed is not the one the setup token makes after the change:\n%s", out)
 			}
 			if holder := s.engine.held(); holder != "" {
 				t.Errorf("the lock is still held, by %s", holder)

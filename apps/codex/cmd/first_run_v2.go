@@ -149,7 +149,7 @@ func setupLink(address string, _ map[string]string) (link string, ok bool) {
 }
 
 // upThenSetup is the next step of a CYFR that never booted.
-func upThenSetup(string) string {
+func upThenSetup(io.Writer, string, map[string]string) string {
 	return "Next: cyfr up, which prints the link that sets up its first person."
 }
 

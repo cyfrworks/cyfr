@@ -761,7 +761,7 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 	network := func(name, subnet string) string {
 		return `{"Labels":{"com.docker.compose.project":"cyfr-old","com.docker.compose.network":"` + name + `"},"IPAM":{"Config":[{"Subnet":"` + subnet + `"}]}}`
 	}
-	for _, args := range [][]string{{"up", "--no-pull"}, {"up", "--no-pull", "--enterprise"}} {
+	for _, args := range firstRuns {
 		for _, c := range []struct {
 			name, want string
 			docker     func(s *updateScenario)

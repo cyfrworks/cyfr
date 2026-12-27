@@ -1055,7 +1055,7 @@ func imagesFromCompose(path string, profiles []string) []string {
 		if svc.Kind != yaml.MappingNode || !startsWith(svc, profiles) {
 			continue
 		}
-		if img := mapValue(svc, "image"); img != nil && img.Value != "" && !slices.Contains(images, img.Value) {
+		if img := serviceImage(svc, 0); img != nil && img.Value != "" && !slices.Contains(images, img.Value) {
 			images = append(images, img.Value)
 		}
 	}

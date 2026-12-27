@@ -252,10 +252,14 @@ func readSetUp(ctx context.Context, e stackEngine, head access.Head) setUp {
 	return setUpIn(res)
 }
 
-// upThenSetup is the next step of a CYFR that never booted: cyfr up, then
-// its first person set up at the setup link link.
-func upThenSetup(link string) string {
-	return "Next: cyfr up. Then open " + link + " to set up its first person."
+// upThenSetup is the next step, on out, of a CYFR at address that never
+// booted: cyfr up, then its setup link; "" with no setup token in values.
+func upThenSetup(out io.Writer, address string, values map[string]string) string {
+	link, ok := setupLink(address, values)
+	if !ok {
+		return ""
+	}
+	return "Next: cyfr up. Then open " + hyperlink(out, link) + " to set up its first person."
 }
 
 // neverBooted reports whether the CYFR in the working directory has never

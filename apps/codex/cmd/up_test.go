@@ -752,6 +752,9 @@ func (d *tailnetDocker) Run(ctx context.Context, c access.Call) (access.Result, 
 	d.mu.Lock()
 	d.calls = append(d.calls, c.Args)
 	d.mu.Unlock()
+	if res, ok := homeAnswers(c); ok {
+		return res, nil
+	}
 	line := strings.Join(c.Args, " ")
 	switch {
 	case c.Args[0] == "compose" && slices.Contains(c.Args, "config"):
@@ -762,7 +765,7 @@ func (d *tailnetDocker) Run(ctx context.Context, c access.Call) (access.Result, 
 			}
 		}
 		var stdout, stderr bytes.Buffer
-		process.Stdout, process.Stderr = &stdout, &stderr
+		process.Stdin, process.Stdout, process.Stderr = c.Stdin, &stdout, &stderr
 		err := process.Run()
 		res := access.Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 		var exit *exec.ExitError
@@ -906,9 +909,10 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.engine.startReceipt = okReceipt("start")
-			// cyfr's image no service builds; locus's, the shipped file builds.
+			// cyfr's image no service builds.
 			image := pulledImage(t, "ghcr.io/cyfrworks/cyfr:")
 			if c.buildable {
+				s.buildsLocus()
 				image = pulledImage(t, "ghcr.io/cyfrworks/cyfr-locus:")
 			}
 			s.answer("image.absent", image+"\n")
@@ -964,7 +968,11 @@ func TestAStartPullsTheImageAnOverrideNames(t *testing.T) {
 	s.engine.startReceipt = okReceipt("start")
 	base := pulledImage(t, "ghcr.io/cyfrworks/cyfr:")
 	const local = "proof/cyfr:local"
-	if err := os.WriteFile("docker-compose.override.yml", []byte("services:\n  "+access.CyfrService+":\n    image: "+local+"\n"), 0o640); err != nil {
+	override := "services:\n"
+	for _, service := range cyfrServices {
+		override += "  " + service + ":\n    image: " + local + "\n"
+	}
+	if err := os.WriteFile("docker-compose.override.yml", []byte(override), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	s.answer("image.absent", local+"\n"+base+"\n")

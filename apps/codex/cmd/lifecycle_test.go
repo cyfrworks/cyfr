@@ -149,7 +149,7 @@ func TestShippedTemplateCarriesInitsAnchors(t *testing.T) {
 			t.Errorf("the shipped template assigns %s, which none's head omits", key)
 		}
 	}
-	for _, key := range []string{secretKeyBaseVar, keyringVar, instanceIDVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, buildsKeyVar, corsOriginsVar, appArmorEnv} {
+	for _, key := range templateKeys {
 		if v, assigned := f.value(key); !assigned || v != "" || len(f.assignments(key)) != 1 {
 			t.Errorf("the shipped template does not assign %s empty on one line (%q, assigned: %v)", key, v, assigned)
 		}

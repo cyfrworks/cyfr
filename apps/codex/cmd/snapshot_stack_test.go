@@ -139,7 +139,7 @@ func (s *updateScenario) removedTheStorageRead(t *testing.T) {
 	name := regexp.MustCompile(`--name (cyfr-snapshot-read-[0-9a-f]{12})`)
 	read, last := -1, ""
 	for i, line := range log {
-		if m := name.FindStringSubmatch(line); m != nil && strings.Contains(line, "-T -") {
+		if m := name.FindStringSubmatch(line); m != nil && (strings.Contains(line, "-T -") || strings.HasSuffix(line, " "+storageAt)) {
 			read, last = i, m[1]
 		}
 	}
@@ -180,7 +180,7 @@ func TestAnInterruptLetsTheStackReadFinish(t *testing.T) {
 	standInAsRoot = func() func() {
 		// The interrupt arrives during the snapshot's first read, after
 		// those that place the database and the room's measure.
-		if reads++; reads == placingReads+2 {
+		if reads++; reads == readsBeforeStop+1 {
 			interrupt()
 		}
 		return func() {}

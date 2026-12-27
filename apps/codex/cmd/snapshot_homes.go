@@ -297,6 +297,21 @@ const keptRecordMax = 1 << 20
 // SHA-256 of their athanor's id, in lowercase hex.
 var personFolder = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// makeKeptSource makes the folder a bind the folders programs keep are on is
+// mounted from, as the person, where it is not there.
+func (r *restorer) makeKeptSource() error {
+	k := r.config.kept
+	if k == nil || k.mount.Type != "bind" {
+		return nil
+	}
+	made, err := makeAbsent(k.mount.Source, false)
+	r.made = append(r.made, made...)
+	if err != nil {
+		return fmt.Errorf("cyfr restore could not make %s, the folder the folders programs keep are mounted from, which is not there (%v)", k.mount.Source, err)
+	}
+	return nil
+}
+
 // writeHomes puts the snapshot's folders programs keep back: the part
 // opened first, so one that does not open empties nothing; the kept-homes
 // volume made where it is not there (keptPresent, read before anything

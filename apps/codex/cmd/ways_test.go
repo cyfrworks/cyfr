@@ -452,7 +452,11 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	}
 
 	s.answer("logs.out", notSetUp)
-	if setUp, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(setUp.Link, shownLink(linkLine, l.String()+"/setup#"+linkSetupToken)) {
+	toSetUp := l.String()
+	if saysWhoIsSetUp {
+		toSetUp += "/setup#" + linkSetupToken
+	}
+	if setUp, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(setUp.Link, shownLink(linkLine, toSetUp)) {
 		t.Fatalf("a look at a CYFR no one is set up on answered %+v, %v", setUp.Link, err)
 	}
 	s.answer("rpc.out", linkMarker+"\n")

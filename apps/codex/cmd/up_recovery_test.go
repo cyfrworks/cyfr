@@ -85,6 +85,9 @@ func (d *stateDocker) Run(ctx context.Context, c access.Call) (access.Result, er
 	}
 	project := access.ProjectName(".")
 	cs := d.load()
+	if res, ok := homeAnswers(c); ok {
+		return res, nil
+	}
 	switch {
 	case c.Args[0] == "compose" && slices.Contains(c.Args, "config"):
 		process := exec.CommandContext(ctx, "docker", c.Args...)
@@ -94,7 +97,7 @@ func (d *stateDocker) Run(ctx context.Context, c access.Call) (access.Result, er
 			}
 		}
 		var stdout, stderr bytes.Buffer
-		process.Stdout, process.Stderr = &stdout, &stderr
+		process.Stdin, process.Stdout, process.Stderr = c.Stdin, &stdout, &stderr
 		err := process.Run()
 		res := access.Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 		var exit *exec.ExitError

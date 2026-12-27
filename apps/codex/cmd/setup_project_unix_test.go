@@ -470,11 +470,12 @@ func TestSetupsStartRunsInTheFolderItEnteredThroughTheRealEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stack strings.Builder
-	for _, service := range stackServices {
+	for _, service := range slices.DeleteFunc(slices.Clone(stackServices), func(s string) bool { return s == "caddy" }) {
 		fmt.Fprintf(&stack, `{"name":"chosen-%s-1","service":%q,"state":"running"}`+"\n", service, service)
 	}
 	p.answer("stack.out", stack.String())
 	p.answer("inspect.out", `{"Status":"running","ExitCode":0,"Health":{"Status":"healthy"}}`)
+	p.saysOpen()
 	p.answer("config.block", "")
 	ended := make(chan error, 1)
 	go func() {

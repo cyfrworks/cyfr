@@ -76,7 +76,7 @@ func TestAccessStatusReportsTheFoldersCYFRFromAnyDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("access status answered %v", err)
 	}
-	if !strings.Contains(out, "  cyfr (p-cyfr-1): running\n") {
+	if !strings.Contains(out, "  "+access.CyfrService+" (p-cyfr-1): running\n") {
 		t.Errorf("access status printed:\n%s", out)
 	}
 	if want := []string{realPath(t, folder)}; !slices.Equal(*dirs, want) {

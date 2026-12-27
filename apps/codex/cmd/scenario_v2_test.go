@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/link"
 )
 
 // What the scenarios' cyfr asks a release, and the offline container a
@@ -163,10 +164,6 @@ const (
 	snapshotImage = locusImage
 )
 
-// placingReads is how many reads through the stack place the database and the
-// keyring before the stop.
-const placingReads = 4
-
 // storageRead reports whether args are tar's of the home's archive.
 func storageRead(args []string) bool { return args[len(args)-1] == storageAt }
 
@@ -263,4 +260,73 @@ func settingsWritten(t *testing.T, env string) {
 	if token, ok := parseEnvFile(env).value(setupTokenVar); ok {
 		t.Fatalf(".env holds a setup token, %q", token)
 	}
+}
+
+// templateKeys are the settings the shipped template assigns empty for a first
+// run to write.
+var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar, backendsKeyVar, workerRootVar, serviceKeyVar, buildsKeyVar, appArmorEnv}
+
+// firstStart is what the engine's stand-in runs, under the selection given,
+// between the stack's check and the start of a CYFR no one is set up on: its
+// setup link's making, with nobody serving it.
+func firstStart(selection string) []string {
+	return []string{selection + "run --rm --no-deps -T cyfrd admin setup-link --description " + access.HomeDescription}
+}
+
+// homeAnswers is what the real engine's stand-ins answer a call that asks of
+// the home itself, ok false for every other: it is open, and its folders are
+// written, a database among them.
+func homeAnswers(c access.Call) (access.Result, bool) {
+	line := strings.Join(c.Args, " ")
+	switch {
+	case strings.Contains(line, " admin roster "):
+		return access.Result{Stdout: []byte(`CYFR_ROSTER={"state":"open","slots":[]}` + "\n")}, true
+	case strings.HasPrefix(line, "run ") && strings.Contains(line, "target=/place "):
+		return access.Result{}, true
+	}
+	return access.Result{}, false
+}
+
+// privateStart is how the address on this computer of any CYFR starts.
+const privateStart = "http://localhost:"
+
+// forgetSetup ends what one run of cyfr knows of the setup link it made.
+func forgetSetup(t *testing.T) {
+	setupMinted = ""
+	t.Cleanup(func() { setupMinted = "" })
+}
+
+// saysWhoIsSetUp is whether a running CYFR says whether anyone is set up on it.
+const saysWhoIsSetUp = false
+
+// readsBeforeStop is how many reads through the stack a snapshot takes before
+// the stop: those that place the database and the keyring, the look for names
+// no restore writes back, and the room's two measures.
+const readsBeforeStop = 7
+
+// composedSecret is the .env line of a secret of the stack's own.
+const composedSecret = "CYFR_LOCUS_BACKENDS_KEY=" + keyBase + "\n"
+
+// firstRuns are the ways a first run is asked for.
+var firstRuns = [][]string{{"up", "--no-pull"}}
+
+// buildsLocus has the scenario's compose file build Locus's image, as a
+// person's own may.
+func (s *updateScenario) buildsLocus() {
+	s.t.Helper()
+	const pulled = "    image: ghcr.io/cyfrworks/cyfr-locus:latest\n"
+	built := strings.ReplaceAll(string(s.compose), pulled, pulled+"    build: ./locus\n")
+	if built == string(s.compose) {
+		s.t.Fatal("the scenario's stack runs no " + pulled)
+	}
+	s.edit("docker-compose.yml", built)
+}
+
+// cyfrServices are the services of the scenario's stack that run CYFR's image.
+var cyfrServices = []string{access.CyfrService, "teller"}
+
+// saysOpen has the docker of setup's work answer for the CYFR it started: it
+// is open.
+func (p workProject) saysOpen() {
+	p.answer("exec.out", `CYFR_ROSTER={"state":"open","slots":[]}`+"\n")
 }
