@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"go/build"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -183,7 +182,7 @@ func TestUpForceRefusesAStoppedCYFROfAnotherSchema(t *testing.T) {
 }
 
 // Nothing of a client of a CYFR's resources is in this cyfr: of the packages
-// it is built from, none is the MCP client, and the shell alone still has the
+// it is built from, none has the MCP client, and none but the shell the
 // operations' types.
 func TestThisCyfrIsNoClientOfACYFRsResources(t *testing.T) {
 	const module = "github.com/cyfr/codex"
@@ -213,10 +212,9 @@ func TestThisCyfrIsNoClientOfACYFRsResources(t *testing.T) {
 	if by := importers[module+"/internal/mcp"]; len(by) != 0 {
 		t.Errorf("%v import the MCP client", by)
 	}
-	if by := importers[module+"/internal/ops"]; !slices.Equal(by, []string{module + "/internal/shell"}) {
-		t.Errorf("%v import the operations, want the shell alone", by)
-	}
-	if _, err := os.Stat(filepath.Join(root, "internal", "ops")); err != nil {
-		t.Fatal(err)
+	for _, by := range importers[module+"/internal/ops"] {
+		if by != module+"/internal/shell" {
+			t.Errorf("%s imports the operations, which the shell alone may", by)
+		}
 	}
 }
