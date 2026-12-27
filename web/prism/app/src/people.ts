@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Who is who here. A home names people by their ids; an administrator may
-// also read which account each is, and nobody else learns more than an id.
+// Who is who here. A home names people by their ids. An administrator may
+// also read which account each is, and whoever shares a thread with someone
+// is told theirs there; nobody else learns more than an id.
 
 import type { AthanorGetAnswer } from "./gen/athanor.ts";
 import type { Author } from "./gen/thread.ts";
@@ -34,6 +35,11 @@ export class People {
     } catch {
       // Each stays an id.
     }
+  }
+
+  /** Remembers which account someone is, as a thread they share said. */
+  learn({ person, account }: { person: string; account: string }): void {
+    this.#accounts.set(person, account);
   }
 
   /** What `person` is called on a screen. */

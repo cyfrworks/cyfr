@@ -20,16 +20,10 @@ export interface Intake {
   public_key: string;
 }
 
-export interface Destination {
-  hosts: string[];
-  scheme: "https";
-  port: number;
-  methods: string[];
-  paths: string[];
-}
+export type Destination = ReturnType<typeof destinationOf>;
 
 /** What the person typed beside the secret. */
-export type Credential = { name: string; kind: "api_key" | "chat"; destination: Destination };
+export type Credential = { name: string; kind: "api_key" | "chat" | "signing"; destination: Destination };
 
 const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
 
@@ -39,7 +33,7 @@ const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
  * upper case, and a path without the slash it ends in, unless it is `/`.
  * The form shows this, the seal is bound to it, and the call carries it.
  */
-export function destinationOf(hosts: string, paths: string, methods: string): Destination {
+export function destinationOf(hosts: string, paths: string, methods: string) {
   return {
     hosts: list(hosts.toLowerCase()),
     scheme: "https",
@@ -60,12 +54,9 @@ export function readIntake(answer: unknown): Intake | undefined {
 
 /** A new entry's id: the form makes it, so the secret is sealed for it. */
 export function newEntry(now: number = Date.now()): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  for (let at = 0; at < 6; at++) bytes[at] = Math.floor(now / 2 ** (8 * (5 - at))) % 256;
-  bytes[6] = 0x70 | ((bytes[6] ?? 0) & 0x0f);
-  bytes[8] = 0x80 | ((bytes[8] ?? 0) & 0x3f);
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `ent_${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  const at = now.toString(16).padStart(12, "0");
+  // What is drawn of a version 7 UUID is what is drawn of a version 4 one behind its version.
+  return `ent_${at.slice(0, 8)}-${at.slice(8)}-7${crypto.randomUUID().slice(15)}`;
 }
 
 /**

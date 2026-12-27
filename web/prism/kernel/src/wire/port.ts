@@ -19,13 +19,16 @@ export type ToKernel =
   | { t: "sub"; id: number; stream: string; args: object; cursor?: string; credit: number }
   | { t: "unsub"; id: number }
   | { t: "credit"; id: number; n: number }
-  | { t: "open_frame"; id: number; entry: string; binding: FrameBinding }
+  | { t: "open_frame"; id: number; entry: string; binding: FrameBinding; subject?: Subject }
   | { t: "close_frame"; frame_id: string }
   | { t: "place_frame"; frame_id: string; rect: Rect; visible: boolean; posture?: "desk" | "hand"; covered?: Rect[] }
   | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" }
   /** An address, or plain text. */
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
-  | { t: "host"; id: number; act: "download"; arg: { kind: "file"; path: string } };
+  | { t: "host"; id: number; act: "download"; arg: Saved };
+
+/** What a person saves: a file of their own, or one attached to a message. */
+export type Saved = { kind: "file"; path: string } | { kind: "attachment"; thread: string; message: string; index: number };
 
 /** The kernel to the application. */
 export type ToApp =
@@ -49,7 +52,6 @@ export type FromFrame =
   | { t: "credential"; id: number; name: string }
   | { t: "tell"; value: unknown }
   | { t: "invoke"; id: number; ref: string; fn: string; args: object }
-  | { t: "action"; id: number; name: string; args: object }
   | { t: "request"; id: number; operation: string; args: object }
   | { t: "sub"; id: number; stream: string; subject: string | null }
   | { t: "unsub"; id: number }
@@ -80,14 +82,15 @@ const only = (held: Held, ...names: string[]) => Object.keys(held).every((name) 
 const frameId = new RegExp(`^frm_${uuidv7}$`);
 const reagent = /^r:[a-z0-9][a-z0-9._-]*:[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 
-export const isFrameId = (value: unknown): value is string => typeof value === "string" && frameId.test(value);
+const isId = (kind: RegExp, value: unknown): value is string => typeof value === "string" && kind.test(value);
+export const isFrameId = (value: unknown): value is string => isId(frameId, value);
 
 const thread = new RegExp(`^thr_${uuidv7}$`);
 const shared = new RegExp(`^sth_${uuidv7}$`);
 /** A thread named as the other kind is neither: whose it is decides who may read what is drawn of it. */
 function isBinding(value: unknown): value is FrameBinding {
   if (value === "tincture") return true;
-  return isObject(value) && Object.keys(value).length === 1 && (thread.test(String(value.thread)) || shared.test(String(value.shared)));
+  return isObject(value) && Object.keys(value).length === 1 && (isId(thread, value.thread) || isId(shared, value.shared));
 }
 
 function isRect(value: unknown): value is Rect {
@@ -107,15 +110,9 @@ export const KEY = /^[\x21-\x7e]{1,128}$/;
 /** Whether `args` is an object with nothing in it. */
 export const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0;
 
-/** The most a value a frame keeps or tells is, in bytes of its JSON. */
+/** The most a value a frame keeps or tells is, in bytes of its JSON, which all of its message is. */
 const VALUE_BYTES = 3072;
-function isValue(value: unknown): boolean {
-  try {
-    return utf8(JSON.stringify(value)).length <= VALUE_BYTES;
-  } catch {
-    return false;
-  }
-}
+const isValue = (value: unknown) => value !== undefined && utf8(JSON.stringify(value)).length <= VALUE_BYTES;
 
 /** The most a message is read of, in its parts and the letters of its text: each is a byte of its JSON at the least, and a frame of `/sync` holds no more. */
 const PARTS = 256 * 1024;
@@ -143,7 +140,8 @@ function isJson(value: unknown): boolean {
 }
 
 const item = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/.test(value);
-const operation = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+/** An operation's name: `family.action`, each lowercase words of letters and digits with one `_` between them. */
+export const OPERATION = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const SUBJECTS: readonly unknown[] = ["run", "thread", "schedule", "entry", "file"];
 const isSubject = (value: unknown) => isObject(value) && only(value, "kind", "id") && SUBJECTS.includes(value.kind) && item(value.id);
 
@@ -152,6 +150,8 @@ function isLink(value: unknown): boolean {
   const url = text(value, 4096) && /^https?:\/\//i.test(value) && URL.canParse(value) ? new URL(value) : null;
   return url !== null && url.username === "" && url.password === "";
 }
+
+const isSaved = (arg: Held) => arg.kind === "file" ? only(arg, "kind", "path") && text(arg.path, 1024) : arg.kind === "attachment" && only(arg, "kind", "thread", "message", "index") && (isId(thread, arg.thread) || isId(shared, arg.thread)) && item(arg.message) && count(arg.index);
 
 /** What a change of a card sets. A card's parameters are whatever its canvas keeps there. */
 const isEdit = (set: Held) => only(set, "title", "text", "params") && [set.title, set.text].every((words) => words === undefined || typeof words === "string");
@@ -205,7 +205,7 @@ function fromApp(m: Held): boolean {
     case "credit":
       return only(m, "t", "id", "n") && count(m.id) && credit(m.n);
     case "open_frame":
-      return only(m, "t", "id", "entry", "binding") && count(m.id) && text(m.entry, 200) && isBinding(m.binding);
+      return only(m, "t", "id", "entry", "binding", "subject") && count(m.id) && text(m.entry, 200) && isBinding(m.binding) && (m.subject === undefined || isSubject(m.subject));
     case "close_frame":
       return only(m, "t", "frame_id") && isFrameId(m.frame_id);
     case "place_frame":
@@ -221,7 +221,7 @@ function fromApp(m: Held): boolean {
       if (!count(m.id)) return false;
       if (m.act === "secret_form" || m.act === "pair_form" || m.act === "share_form") return only(m, "t", "id", "act");
       if (!only(m, "t", "id", "act", "arg")) return false;
-      return m.act === "open_link" ? isLink(m.arg) : m.act === "download" ? isObject(m.arg) && only(m.arg, "kind", "path") && m.arg.kind === "file" && text(m.arg.path, 1024) : m.act === "copy" && text(m.arg, 65_536);
+      return m.act === "open_link" ? isLink(m.arg) : m.act === "download" ? isObject(m.arg) && isSaved(m.arg) : m.act === "copy" && text(m.arg, 65_536);
     default:
       return false;
   }
@@ -237,13 +237,11 @@ function fromFrame(m: Held): boolean {
     case "credential":
       return only(m, "t", "id", "name") && count(m.id) && text(m.name, 80);
     case "tell":
-      return only(m, "t", "value") && m.value !== undefined && isValue(m.value);
+      return only(m, "t", "value") && isValue(m.value);
     case "invoke":
       return only(m, "t", "id", "ref", "fn", "args") && count(m.id) && text(m.ref, 200) && reagent.test(m.ref) && text(m.fn, 512) && isObject(m.args);
-    case "action":
-      return only(m, "t", "id", "name", "args") && count(m.id) && text(m.name, 200) && isObject(m.args);
     case "request":
-      return only(m, "t", "id", "operation", "args") && count(m.id) && text(m.operation, 127) && operation.test(m.operation) && isObject(m.args);
+      return only(m, "t", "id", "operation", "args") && count(m.id) && text(m.operation, 127) && OPERATION.test(m.operation) && isObject(m.args);
     case "sub":
       return only(m, "t", "id", "stream", "subject") && count(m.id) && text(m.stream, 200) && (m.subject === null || text(m.subject, 256));
     case "unsub":
@@ -254,7 +252,6 @@ function fromFrame(m: Held): boolean {
         count(m.id) &&
         typeof m.key === "string" &&
         /^[A-Za-z0-9_.:/-]{1,128}$/.test(m.key) &&
-        m.value !== undefined &&
         isValue(m.value) &&
         count(m.base) &&
         typeof m.send === "boolean"

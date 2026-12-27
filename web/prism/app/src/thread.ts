@@ -5,9 +5,10 @@
 // is doing, and what a person does there. All of it is the home's: a page
 // that opens reads it from the home, and one that fell behind reads it anew.
 
-import type { Attachment } from "./gen/message.ts";
+import { fromBase64, joined } from "./blobs.ts";
+import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
-import { type Kernel, Refused } from "./kernel.ts";
+import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 
 /** Something said. */
 export interface Said {
@@ -39,6 +40,32 @@ export interface State {
 
 /** What was not done, in a sentence for a person. */
 export const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
+
+/** The most bytes a file is of that a message carries. */
+export const FILE_BYTES = 344_064;
+
+/**
+ * The bytes of a file of a message's, read a piece at a time, or nothing
+ * once `over` says that nobody waits for them. It never changes, so a home
+ * that says it is longer than a message carries, or goes on from where it
+ * has been, is not read any further.
+ */
+export async function attachment(kernel: Pick<Kernel, "call">, file: FileOf, over: () => boolean): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  const pieces: Uint8Array[] = [];
+  let read = 0;
+  for (let from: number | undefined = 0; from !== undefined; ) {
+    const start: number = from;
+    const { piece }: MessageAttachmentAnswer = await kernel.call("message.attachment", { ...file, ...(start > 0 ? { from: start } : {}) });
+    if (over()) return undefined;
+    const bytes = fromBase64(piece.base64);
+    read += bytes.length;
+    const { next, size } = piece;
+    if (size > FILE_BYTES || read !== (next ?? size) || (next !== undefined && next <= start)) throw new Error("unreadable");
+    pieces.push(bytes);
+    from = next;
+  }
+  return joined(pieces);
+}
 
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;

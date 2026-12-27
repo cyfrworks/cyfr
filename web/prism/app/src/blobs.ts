@@ -21,6 +21,26 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** `pieces` as one. */
+export function joined(pieces: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const whole = new Uint8Array(pieces.reduce((sum, { length }) => sum + length, 0));
+  let at = 0;
+  for (const piece of pieces) {
+    whole.set(piece, at);
+    at += piece.length;
+  }
+  return whole;
+}
+
+/** The text `bytes` spell in UTF-8, or nothing where they spell none. */
+export function textOf(bytes: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The pictures one page shows, whose bytes are let go with it. */
 export class Pictures {
   readonly #addresses: string[] = [];

@@ -46,6 +46,8 @@ export interface StubHome {
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
+  /** What each frame that is opened from here on is told as a canvas, where it is one. */
+  set canvas(told: Json | undefined);
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a card placed, a turn. */
@@ -211,6 +213,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const used = new Set<string>();
   const thread = id("thr");
   const day = Math.floor(Date.now() / 86_400_000);
+  /** The shared threads begun here, as `shared_thread.list` has them. */
+  const sharedThreads: Json[] = [];
+  let canvas: Json | undefined;
+  /** What each message carries, by its id. */
+  const attached = new Map<string, Json[]>();
   /** The person's own threads, today's first. */
   const threads: Json[] = [{ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() }];
   let cardSeq = 0;
@@ -349,12 +356,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "channel.pair": {
         // Only a stored chat credential is a bot.
         if (entries.get(args.bot)?.kind !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
+        // One app is connected to with a token of its own, and another signs what it posts.
+        if ((args.opened_with !== undefined) !== (args.platform === "slack") || (args.signed_with !== undefined) !== (args.platform === "whatsapp")) {
+          return { refusal: refusal("invalid_argument", "channel_credentials_mismatch", "Slack is paired with a token to connect with, WhatsApp with a signing secret, and no other chat app with either.", "fresh") };
+        }
         const waits = fresh(frame, "Pair a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
           fact("Chat app", args.platform),
           fact("Bot", args.bot),
         ]);
         if (waits) return waits;
-        return { ok: { unpaired: { channel: id("std"), code: "PAIR-4729", expires_at: Date.now() + 600_000 } } };
+        return { ok: { unpaired: { channel: id("std"), code: "PAIR-4729", expires_at: Date.now() + 600_000, ...(args.signed_with ? { verify_token: "verify-0123456789-abcdef" } : {}) } } };
       }
       case "share.create": {
         const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
@@ -386,11 +397,20 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "message.send": {
         const message = id("msg");
         const of = args.thread ?? thread;
+        if (args.attachments) attached.set(message, args.attachments);
         const attachments = args.attachments?.map(({ name, media_type, base64 }: Json) => ({ name, media_type, size: Buffer.from(base64, "base64").length }));
         const seq = say({ message: { at: Date.now(), author: { person: ME }, body: args.body, id: message, ...(attachments ? { attachments } : {}) } }, of);
         // In a shared thread nobody's Aqua answers what was said to everyone.
         if (of.startsWith("thr_")) void answer(args.body, of);
         return { ok: { sent: { message, seq, thread: of } } };
+      }
+      case "message.attachment": {
+        const file = attached.get(args.message)?.[args.index];
+        if (!file) return { refusal: refusal("not_found", "no_such_attachment", "There is no such file there.", "handler") };
+        const [whole, from] = [Buffer.from(file.base64, "base64"), args.from ?? 0];
+        const piece = whole.subarray(from, from + 32_768);
+        const next = from + piece.length;
+        return { ok: { piece: { name: file.name, media_type: file.media_type, size: whole.length, base64: piece.toString("base64"), ...(next < whole.length ? { next } : {}) } } };
       }
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
@@ -405,8 +425,13 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const { thread: _, ...change } = args;
         return { ok: { updated: { thread: Object.assign(held, change) } } };
       }
-      case "shared_thread.create":
-        return { ok: { created: { thread: id("sth") } } };
+      case "shared_thread.create": {
+        const made = { thread: id("sth"), kind: "group", title: args.title, archived: false, aqua_listens: true };
+        sharedThreads.push(made);
+        return { ok: { created: { thread: made.thread } } };
+      }
+      case "shared_thread.list":
+        return { ok: { threads: { threads: sharedThreads, more: false } } };
       case "shared_thread.update":
         return { ok: { updated: { thread: args.thread } } };
       case "card.act": {
@@ -433,7 +458,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (!ENTRY.startsWith(args.entry)) return { refusal: refusal("not_found", "no_such_entry", "There is no such tincture.", "handler") };
         const frame = id("frm");
         frames.add(frame);
-        return { ok: { opened: { frame, entry: ENTRY, path: `/_t/${frame}/index.html`, title: "Weather Lookup" } } };
+        return { ok: { opened: { frame, entry: ENTRY, path: `/_t/${frame}/index.html`, title: "Weather Lookup", ...(canvas ? { canvas } : {}) } } };
       }
       default: {
         const ok = reads(op, args);
@@ -681,6 +706,9 @@ document.getElementById("sign").onclick = () => {
     opened,
     heard,
     probes,
+    set canvas(told: Json | undefined) {
+      canvas = told;
+    },
     say: (data, of) => void say(data, of),
     raise: (card) => raise(card).verdict,
     ticket() {

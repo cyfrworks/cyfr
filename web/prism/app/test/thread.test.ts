@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type State, Thread } from "../src/thread.ts";
+import { FILE_BYTES, type State, Thread, attachment } from "../src/thread.ts";
 import { FakeKernel, refusal } from "./home.ts";
 
 const OWN = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -133,4 +133,24 @@ test("a refusal is said and nothing is shown as said, a turn is stopped, and wha
   assert.deepEqual(kernel.asked("thread.stop"), [{ thread: SHARED }]);
   thread.end();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("a file of a message's is read a piece at a time and whole, and no further once nobody waits for it", async () => {
+  const of = { thread: SHARED, message: "msg_1", index: 1 };
+  const whole = new Uint8Array(70_000).map((_, at) => at % 251);
+  const piece = (bytes: Uint8Array, more: object) => ({ piece: { name: "a.bin", media_type: "x/y", size: whole.length, base64: Buffer.from(bytes).toString("base64"), ...more } });
+  const kernel = new FakeKernel({ "message.attachment": ({ from = 0 }: { from?: number }) => piece(whole.subarray(from, from + 32_768), from + 32_768 < whole.length ? { next: from + 32_768 } : {}) });
+  assert.deepEqual(await attachment(kernel.as, of, () => false), whole);
+  assert.deepEqual(kernel.asked("message.attachment"), [of, { ...of, from: 32_768 }, { ...of, from: 65_536 }]);
+
+  kernel.calls.length = 0;
+  assert.equal(await attachment(kernel.as, of, () => true), undefined);
+  assert.equal(kernel.calls.length, 1);
+
+  // One that is empty is whole at once. One of more than a message carries, or that never ends, is given up.
+  const says = (answer: object) => attachment(new FakeKernel({ "message.attachment": answer }).as, of, () => false);
+  const two = new Uint8Array(2);
+  assert.deepEqual(await says(piece(new Uint8Array(), { size: 0 })), new Uint8Array());
+  for (const answer of [piece(two, { size: FILE_BYTES + 1, next: 2 }), piece(two, { size: 9, next: 2 }), piece(two, { size: 9 }), piece(two, { size: 9, next: 4 }), piece(new Uint8Array(), { size: 9, next: 0 })]) await assert.rejects(says(answer));
+  await assert.rejects(says(refusal("piece_invalid", "Nothing is read from there.")), /./);
 });

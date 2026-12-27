@@ -12,7 +12,7 @@ export type Section = (typeof SECTIONS)[number];
 export type Place =
   /** Today's thread, where none is named. */
   | { page: "thread"; thread?: string }
-  /** A thread as a tincture draws it: `entry`, or the canvas the layout names. */
+  /** A thread as a tincture draws it: `entry`, which was asked for on it, or the canvas the layout names. */
   | { page: "canvas"; thread: string; entry?: string }
   | { page: "entries"; entry?: string }
   | { page: "automation"; run?: string }

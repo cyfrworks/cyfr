@@ -12,13 +12,9 @@ import { el } from "./dom.ts";
 import type { Forms } from "./forms.ts";
 import type { Frames } from "./frames.ts";
 import type { Browser } from "./shell.ts";
-import { type Outcome, type Sync, refused } from "./sync.ts";
-import { type FrameBinding, type ToApp, type ToKernel, count, isObject, readToKernel } from "./wire/port.ts";
+import { type Outcome, type Seq, type Sync, refused, unreadable } from "./sync.ts";
+import { type Saved, type ToApp, type ToKernel, count, isObject, readToKernel } from "./wire/port.ts";
 import type { Rejection } from "./wire/rejection.ts";
-
-const unreadable = (): Outcome => ({ refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") });
-
-const kept = () => refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.");
 
 /** What a bridge stands between. */
 export interface Between {
@@ -57,7 +53,8 @@ export class Bridge {
     }
     switch (message.t) {
       case "op":
-        return this.#answer(message.id, mayCall(message.op) ? this.#on.calls.call(message.op, { ...message.args }, message.idem) : { refusal: kept() });
+        if (!mayCall(message.op)) return this.#answer(message.id, { refusal: refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.") });
+        return this.#answer(message.id, this.#on.calls.call(message.op, { ...message.args }, message.idem));
       case "sub":
         return this.#sub(message);
       case "unsub": {
@@ -72,7 +69,7 @@ export class Bridge {
         return;
       }
       case "open_frame":
-        return this.#answer(message.id, this.#open(message.entry, message.binding));
+        return this.#answer(message.id, this.#open(message));
       case "close_frame":
         return this.#on.frames.close(message.frame_id);
       case "place_frame":
@@ -97,36 +94,24 @@ export class Bridge {
   }
 
   #sub({ id, stream, args, credit, cursor }: ToKernel & { t: "sub" }): void {
-    if (!mayRead(stream) || this.#streams.has(id)) return this.#on.tell({ t: "end", id, reason: "refused" });
-    const held = this.#on.sync.sub(
-      stream,
-      args,
-      {
-        ev: (seq, data) => this.#on.tell({ t: "ev", id, seq: String(seq), data }),
-        end: (reason) => {
-          this.#streams.delete(id);
-          this.#on.tell({ t: "end", id, reason });
-        },
-      },
-      credit,
-      cursor,
-    );
-    if (held === undefined) return this.#on.tell({ t: "end", id, reason: "refused" });
+    const end = (reason: string) => this.#on.tell({ t: "end", id, reason });
+    if (!mayRead(stream) || this.#streams.has(id)) return end("refused");
+    const ev = (seq: Seq, data: unknown) => this.#on.tell({ t: "ev", id, seq: String(seq), data });
+    const held = this.#on.sync.sub(stream, args, { ev, end: (reason) => (this.#streams.delete(id), end(reason)) }, credit, cursor);
+    if (held === undefined) return end("refused");
     this.#streams.set(id, held);
   }
 
   /** Opens a tincture: the home makes its frame's row, and the kernel its frame. */
-  async #open(entry: string, binding: FrameBinding): Promise<Outcome> {
+  async #open({ entry, binding, subject }: ToKernel & { t: "open_frame" }): Promise<Outcome> {
     const thread = binding === "tincture" ? {} : { thread: "thread" in binding ? binding.thread : binding.shared };
-    const outcome = await this.#on.sync.call("frame.open", { entry, ...thread }, crypto.randomUUID());
+    const outcome = await this.#on.sync.call("frame.open", { entry, ...thread, ...(subject ? { subject } : {}) }, crypto.randomUUID());
     if ("refusal" in outcome) return outcome;
     const opened = isObject(outcome.ok) && isObject(outcome.ok.opened) ? outcome.ok.opened : {};
     const { frame, path, title } = opened;
     // The application that asked is gone: the frame the home made for it is ended there, and never shown here.
     if (this.#ended) return { ok: this.#on.sync.frame(String(frame), { t: "close" }) };
-    if (typeof frame !== "string" || typeof path !== "string" || !this.#on.frames.open(frame, path, opened)) {
-      return unreadable();
-    }
+    if (typeof frame !== "string" || typeof path !== "string" || !this.#on.frames.open(frame, path, opened)) return { refusal: unreadable() };
     return { ok: { frame_id: frame, entry: opened.entry, title } };
   }
 
@@ -150,7 +135,11 @@ export class Bridge {
         // How much there is stands before it: what is past the box it is shown in is not copied unseen.
         const lines = message.arg.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).length;
         const long = lines > 1 ? `${lines} lines` : message.arg.length > 120 ? `${message.arg.length} characters` : "";
-        if (!(await this.#asks([long ? `Copy all of it, ${long}? Scroll to read it. ` : "Copy ", el("q", {}, message.arg)], "Copy"))) return { ok: { cancelled: {} } };
+        const box = el("q", {}, message.arg);
+        const asked = this.#asks([long ? `Copy all of it, ${long}? Scroll to read it. ` : "Copy ", box], "Copy");
+        // Letters may be so wide that few of them are more than the box shows.
+        if (!long && box.scrollHeight > box.clientHeight) box.before("all of it? Scroll to read it. ");
+        if (!(await asked)) return { ok: { cancelled: {} } };
         return this.#on.host.copy(message.arg).then(() => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", "not_copied", "This browser did not let that be copied.") }));
       }
       default:
@@ -158,27 +147,29 @@ export class Bridge {
     }
   }
 
-  /** Saves a file of the person's, once they said so in the bar. It is read of the home, whole and of one revision: its bytes are never the application's word. */
-  async #download({ path }: { path: string }): Promise<Outcome> {
-    // Its own name, with nothing in it that a screen or a disk reads as more than letters.
-    const name = path.slice(path.lastIndexOf("/") + 1).replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
+  /** Saves a file, once its person said so in the bar. It is read of the home, whole and of one revision: its bytes are never the application's word. */
+  async #download({ kind, ...of }: Saved): Promise<Outcome> {
+    let name = "";
     const pieces: (string | Uint8Array<ArrayBuffer>)[] = [];
     let first: unknown;
     for (let from: unknown = 0; from !== undefined; ) {
-      const outcome = await this.#on.sync.call("file.read", from === 0 ? { path } : { path, from }, crypto.randomUUID());
+      const outcome = await this.#on.sync.call(kind === "file" ? "file.read" : "message.attachment", from === 0 ? of : { ...of, from }, crypto.randomUUID());
       if ("refusal" in outcome || this.#ended) return outcome;
-      const { content, revision, next, size } = isObject(outcome.ok) && isObject(outcome.ok.piece) ? outcome.ok.piece : {};
+      const piece: Record<string, unknown> = isObject(outcome.ok) && isObject(outcome.ok.piece) ? outcome.ok.piece : {};
+      // What is attached to a message never changes: it is of no revision, and its piece holds its bytes itself.
+      const { content = piece, revision = kind === "file" ? undefined : 0, next, size } = piece;
       const { text, base64 } = isObject(content) ? content : {};
       const bytes = typeof base64 === "string" ? fromBase64(base64) : text;
-      if ((typeof bytes !== "string" && !(bytes instanceof Uint8Array)) || !count(size) || !count(revision) || !(next === undefined || (count(next) && next > Number(from) && next <= size))) return unreadable();
+      if ((kind === "attachment" && typeof piece.name !== "string") || (typeof bytes !== "string" && !(bytes instanceof Uint8Array)) || !count(size) || !count(revision) || !(next === undefined || (count(next) && next > Number(from) && next <= size))) return { refusal: unreadable() };
       // This page holds all of it until it is saved.
       if (size > 64_000_000) return { refusal: refused("invalid_argument", "too_large", "That file is over 64 MB, more than this page saves.") };
+      // Its own name, with nothing in it that a screen or a disk reads as more than letters.
+      name ||= String("path" in of ? of.path : piece.name).replace(/^.*\//s, "").replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
       // A card or a form may have come while it was read.
       const refusal = from === 0 ? this.#busy() : undefined;
       if (refusal) return { refusal };
       if (from === 0 && !(await this.#asks(["Save ", el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save"))) return { ok: { cancelled: {} } };
-      first ??= revision;
-      if (revision !== first) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
+      if (revision !== (first ??= revision)) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
       pieces.push(bytes as string);
       from = next;
     }

@@ -21,7 +21,7 @@ const answered = ({ call: _call, ...answer }: Json) => answer;
 test("the surface is the whole of what a shipped page may call, and its values are read and never written", async () => {
   const { cyfr, kernel } = framed({ canvas: CANVAS, thread: THREAD, subject: { kind: "file", id: "trips/lisbon.png" } });
   assert.deepEqual(Object.keys(cyfr).sort(), [
-    "action", "canvas", "card", "close", "credential", "frame", "invoke", "links", "on", "open", "openLink", "prefs", "public", "put",
+    "canvas", "card", "close", "credential", "frame", "invoke", "links", "on", "open", "openLink", "prefs", "public", "put",
     "ready", "request", "settings", "show", "stream", "subject", "tell", "thread", "title",
   ]);
   assert.deepEqual([cyfr.frame, cyfr.public, cyfr.canvas, cyfr.thread, cyfr.subject], [FRAME, null, CANVAS, THREAD, { kind: "file", id: "trips/lisbon.png" }]);
@@ -125,8 +125,6 @@ test("what the wire refuses of a page is refused in it, and nothing is sent", as
     () => cyfr.openLink("msg_1", -1, "https://example.com"),
     () => cyfr.openLink("msg_1", 7, ""),
     () => cyfr.credential(""),
-    () => cyfr.action("", {}),
-    () => cyfr.action("refresh", [] as never),
     () => cyfr.invoke("r:local.http:2.0.4", "api#fetch", { n: 1n }),
   ]) {
     await assert.rejects(wrong(), { code: "invalid_argument" }, wrong.toString());
@@ -370,16 +368,6 @@ test("a secret is asked for once at a time, and its page learns only whether one
   const again = cyfr.credential("weather-api");
   await say({ t: "result", id: (await said())[0]?.id, ok: { saved: false } });
   assert.deepEqual(await again, { saved: false });
-  kernel.close();
-});
-
-test("an action is what its manifest names, and comes back as what it returned", async () => {
-  const { cyfr, say, said, kernel } = framed();
-  const acted = cyfr.action("refresh", { days: 2 });
-  const [one] = await said();
-  assert.deepEqual(one, { t: "action", id: one?.id, name: "refresh", args: { days: 2 } });
-  await say({ t: "result", id: one?.id, ok: [1, 2] });
-  assert.deepEqual(await acted, [1, 2]);
   kernel.close();
 });
 

@@ -73,6 +73,7 @@ test("a secret is sealed to the teller under the binding the call's own argument
     { destination: { ...typed.destination, paths: [] } },
     { disclosable: true },
     { kind: "chat" },
+    { kind: "signing" },
     { revision: 2 },
     { entry: newEntry() },
     { sealed: { ...args.sealed, kid: "k2" } },
@@ -155,10 +156,62 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   await settle();
   assert.deepEqual(dialog.querySelectorAll("option").map((option) => [option.getAttribute("value"), option.textContent]), [
     ["telegram", "Telegram"],
+    ["slack", "Slack"],
+    ["discord", "Discord"],
+    ["whatsapp", "WhatsApp"],
     [put.args.entry, "OpenAI"],
   ]);
   dialog.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual([home.sent.at(-1)?.op, home.sent.at(-1)?.args], ["channel.pair", { platform: "telegram", bot: put.args.entry }]);
+});
+
+test("each chat app is paired with what it needs beside its bot, and with nothing another needs", async () => {
+  fakeDocument();
+  const { sync, home } = wired();
+  sync.start();
+  home.greet();
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const dialog = forms.dialog as unknown as FakeElement;
+  const held = [["ent_bot", "Bot", "chat"], ["ent_app", "App token", "chat"], ["ent_sign", "App secret", "signing"], ["ent_key", "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
+  held.push({ entry: "ent_old", name: "Old secret", kind: "signing", state: "revoked" });
+  /** Opens the form over `entries`, and gives what chooses an app, says what is asked, and sends it. */
+  const pair = async (entries: Json[]) => {
+    void forms.pair();
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries, more: false } } });
+    await settle();
+    const selects = () => dialog.querySelectorAll("select");
+    const choose = (at: number, value: string) => ((selects()[at] as FakeElement).value = value, selects()[at]?.dispatch("change"));
+    const labels = () => dialog.querySelectorAll("label").map((label) => [label.querySelectorAll("span")[0]?.textContent, label.querySelectorAll("option").map((option) => option.getAttribute("value"))]);
+    const send = () => (dialog.querySelectorAll("form")[0]?.dispatch("submit"), home.sent.at(-1) as Json);
+    return { choose, labels, send };
+  };
+  const cases = [
+    ["telegram", [], {}],
+    ["slack", [["Connects with", ["ent_bot", "ent_app"]]], { opened_with: "ent_app" }],
+    ["discord", [], {}],
+    ["whatsapp", [["Signed with", ["ent_sign"]]], { signed_with: "ent_sign" }],
+  ] as const;
+  for (const [platform, asks, beside] of cases) {
+    const { choose, labels, send } = await pair(held);
+    // Another was chosen first: nothing of what it needs is left.
+    for (const other of ["slack", "whatsapp", platform]) choose(0, other);
+    assert.deepEqual(labels().slice(2), asks, platform);
+    if (platform === "slack") choose(2, "ent_app");
+    const { op, args } = send();
+    assert.deepEqual([op, args], ["channel.pair", { platform, bot: "ent_bot", ...beside }]);
+  }
+  // Where there is none, none is named, and the home says what is missing.
+  const { choose, send } = await pair(held.slice(0, 1));
+  choose(0, "whatsapp");
+  assert.deepEqual(send().args, { platform: "whatsapp", bot: "ent_bot" });
+
+  // An app that posts what is written to it is given the address and the word, once: this is the one page that has them.
+  const unpaired = { channel: "std_1", code: "PAIR-4729", expires_at: 1, verify_token: "v".repeat(22) };
+  forms.done({ op: "channel.pair", args: { platform: "whatsapp" }, idem: "k" }, { ok: { unpaired } });
+  assert.equal(dialog.querySelectorAll("p")[0]?.textContent, "PAIR-4729");
+  assert.deepEqual(dialog.querySelectorAll("dd").map((said) => said.textContent), ["https://home.example/chat/whatsapp/std_1", unpaired.verify_token]);
+  forms.end();
+  assert.deepEqual(dialog.children, []);
 });
 
 test("a refusal is said in the form, and a pairing's code is shown by the kernel alone", async () => {

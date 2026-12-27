@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { utf8 } from "../src/bytes.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
 import { FakeStore, type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
@@ -444,6 +445,25 @@ test("a call that is more than a frame holds is made once at the home's own door
   assert.deepEqual(told.posted.at(-1)?.[2], { "idempotency-key": "k1", "cyfr-confirmation": confirm.card });
   assert.equal(sync.frame("frm_1", args), false);
   assert.deepEqual([home.sent.length, told.posted.length], [1, 6]);
+});
+
+test("the home's door takes a body of a megabyte, however long the call's other words are, and not one byte more", async () => {
+  const { sync, home, told } = wired();
+  sync.start();
+  home.greet();
+  told.door = { ok: true, json: async () => ({ sent: {} }) };
+  const most = 1024 * 1024;
+  const body = (bytes: number, letter = "x") => ({ body: letter.repeat((bytes - 11) / utf8(letter).length) });
+  // Counted as the bytes that are sent, and not as letters.
+  for (const args of [body(most), body(most - 1, "é")]) {
+    assert.deepEqual(await sync.call("message.send", args, "k".repeat(64), confirm.card), { ok: { sent: {} } });
+  }
+  assert.deepEqual(told.posted.map(([, sent]) => utf8(sent).length), [most, most - 1]);
+  for (const args of [body(most + 1), body(most + 1, "é")]) {
+    const { refusal } = (await sync.call("message.send", args, "k1")) as Json;
+    assert.deepEqual([refusal.class, refusal.reason], ["invalid_argument", "unsendable"]);
+  }
+  assert.deepEqual([told.posted.length, home.sent.some(({ op }) => op === "message.send")], [2, false]);
 });
 
 test("a call the home answers once is sent once: its answer lost with the socket, it is uncertain", async () => {

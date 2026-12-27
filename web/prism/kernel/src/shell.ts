@@ -17,6 +17,9 @@ import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { type ToApp, isObject } from "./wire/port.ts";
 
+/** How a person's screen shows CYFR: this screen's own, and no home's to keep. */
+export type Appearance = { mode: "light" | "dark"; accent: string; locale: string; time_zone: string; safe_areas: { top: number; right: number; bottom: number; left: number } };
+
 /** What the kernel document has of its browser. */
 export interface Browser {
   dial: Dial;
@@ -39,6 +42,8 @@ export interface Browser {
   page: string;
   /** The session is this page's: its address becomes the home's own, `/`. */
   arrived(): void;
+  /** Says how the screen looks, at once and whenever it turns light or dark. */
+  looks(hears: (appearance: Appearance) => void): void;
   /** What holds back every answer that gives something to somebody. */
   guard: Guard;
 }
@@ -113,6 +118,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       return saved;
     },
   }, new Bar(guard, () => layer.open || forms.dialog.open));
+  browser.looks((appearance) => frames.look(appearance));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
