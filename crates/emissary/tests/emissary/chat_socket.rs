@@ -339,10 +339,8 @@ async fn a_token_goes_in_by_the_teller_alone_and_where_the_bridge_says() {
         let accept = accept_of(&of("sec-websocket-key").unwrap());
         Answer::Head {
             status: 101,
-            headers: vec![
-                ("upgrade".to_owned(), "websocket".to_owned()),
-                ("sec-websocket-accept".to_owned(), accept),
-            ],
+            // The teller keeps what frames a request to itself, `upgrade` too.
+            headers: vec![("sec-websocket-accept".to_owned(), accept)],
         }
     };
     // A message in two pieces, cut where nobody would.

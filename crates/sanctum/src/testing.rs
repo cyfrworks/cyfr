@@ -22,6 +22,7 @@ use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
+use prima::net::FRAMING_HEADERS;
 use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
@@ -1857,6 +1858,11 @@ impl Wire {
     }
 
     fn answer(&mut self, answer: Answer) -> Result<Answer, WireRefusal> {
+        if let Answer::Head { headers, .. } = &answer {
+            let framing = |name: &String| FRAMING_HEADERS.contains(&&*name.to_ascii_lowercase());
+            let framing = headers.iter().find(|(name, _)| framing(name));
+            assert!(framing.is_none(), "the teller hands on no {framing:?}");
+        }
         match self.cross(End::Teller, answer.into())? {
             Frame::Control(control) => match *control {
                 prima::teller::Control::Answer(answer) => Ok(answer),
