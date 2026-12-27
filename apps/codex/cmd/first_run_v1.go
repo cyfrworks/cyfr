@@ -34,17 +34,6 @@ var (
 	schemaWanted  = regexp.MustCompile(`this release's schema is ([0-9A-Za-z]+)`)
 )
 
-// notSetUpMarker begins the line the boot of a CYFR with no person yet
-// logs (Cyfr.Application.not_set_up_marker/0), unless its setup link is
-// spent, whose line begins otherwise; setUpMarker begins the line
-// CYFR logs once it gains its first person
-// (Arca.InstallationClaims.set_up_marker/0), after which the boot's line no
-// longer stands.
-const (
-	notSetUpMarker = "[Cyfr] Not set up:"
-	setUpMarker    = "[Cyfr] Set up:"
-)
-
 // generateSecretKey returns a 64-byte cryptographically random key, base64url-encoded.
 func generateSecretKey() (string, error) {
 	b := make([]byte, 64)
@@ -263,15 +252,6 @@ func readSetUp(ctx context.Context, e stackEngine, head access.Head) setUp {
 	return setUpIn(res)
 }
 
-// setUpIn is what a cyfr log since its start, res, says of setup.
-func setUpIn(res access.Result) setUp {
-	log := string(res.Stdout) + "\n" + string(res.Stderr)
-	if notSet := strings.LastIndex(log, notSetUpMarker); notSet >= 0 && !strings.Contains(log[notSet:], setUpMarker) {
-		return setUpNone
-	}
-	return setUpDone
-}
-
 // upThenSetup is the next step of a CYFR that never booted: cyfr up, then
 // its first person set up at the setup link link.
 func upThenSetup(link string) string {
@@ -342,19 +322,3 @@ func layRest(port int, errOut io.Writer) {
 		fmt.Fprintf(errOut, "warning: could not save CLI config: %v\n", err)
 	}
 }
-
-// setUp is what the cyfr service's log since its current start says of
-// whether anyone is set up on the CYFR in the working directory.
-type setUp int
-
-const (
-	// setUpUnknown: cyfr runs, and its log could not be read.
-	setUpUnknown setUp = iota
-	// setUpStopped: no cyfr runs, so there is no log of this start.
-	setUpStopped
-	// setUpNone: the boot's not-set-up line, and no set-up line after it.
-	setUpNone
-	// setUpDone: a set-up line, or a log since the start that holds
-	// neither, since the boot logs its line only when no one exists.
-	setUpDone
-)

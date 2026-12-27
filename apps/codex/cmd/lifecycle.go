@@ -1494,6 +1494,42 @@ func composeCyfrImage(path string) string {
 	return ""
 }
 
+// notSetUpMarker begins the line the boot of a CYFR with no person yet
+// logs (Cyfr.Application.not_set_up_marker/0), unless its setup link is
+// spent, whose line begins otherwise; setUpMarker begins the line
+// CYFR logs once it gains its first person
+// (Arca.InstallationClaims.set_up_marker/0), after which the boot's line no
+// longer stands.
+const (
+	notSetUpMarker = "[Cyfr] Not set up:"
+	setUpMarker    = "[Cyfr] Set up:"
+)
+
+// setUp is what the cyfr service's log since its current start says of
+// whether anyone is set up on the CYFR in the working directory.
+type setUp int
+
+const (
+	// setUpUnknown: cyfr runs, and its log could not be read.
+	setUpUnknown setUp = iota
+	// setUpStopped: no cyfr runs, so there is no log of this start.
+	setUpStopped
+	// setUpNone: the boot's not-set-up line, and no set-up line after it.
+	setUpNone
+	// setUpDone: a set-up line, or a log since the start that holds
+	// neither, since the boot logs its line only when no one exists.
+	setUpDone
+)
+
+// setUpIn is what a cyfr log since its start, res, says of setup.
+func setUpIn(res access.Result) setUp {
+	log := string(res.Stdout) + "\n" + string(res.Stderr)
+	if notSet := strings.LastIndex(log, notSetUpMarker); notSet >= 0 && !strings.Contains(log[notSet:], setUpMarker) {
+		return setUpNone
+	}
+	return setUpDone
+}
+
 // errNoCyfrRunning is cyfrLogSinceStart's answer when no cyfr container
 // runs.
 var errNoCyfrRunning = errors.New("no cyfr container runs")

@@ -113,6 +113,7 @@ if [ "$1" = compose ]; then
     ps) case "$*" in *--format*) answer stack ;; *) answer ps ;; esac ;;
     config) case "$*" in *--services*) answer services ;; *) answer config ;; esac ;;
     run)
+      case "$*" in *" admin setup-link "*) answer setup-link ;; esac
       n="$(cat "$d/eval.live" 2>/dev/null || echo 0)"
       if [ "$n" -gt 0 ]; then
         echo $((n - 1)) > "$d/eval.live"
@@ -207,12 +208,12 @@ type updateScenario struct {
 var (
 	newScaffold = []struct{ name, content string }{
 		{"keeper.seccomp.json", `{"defaultAction":"SCMP_ACT_ERRNO","release":"0.9.0"}` + "\n"},
-		{"configuration-guide.md", "# Configuration 0.9.0\n"},
+		{aGuide, "# Configuration 0.9.0\n"},
 		{"wit/cyfr/added.wit", "package cyfr:added;\n"},
 	}
 	oldScaffold = map[string]string{
-		"keeper.seccomp.json":    `{"defaultAction":"SCMP_ACT_ERRNO","release":"0.8.0"}` + "\n",
-		"configuration-guide.md": "# Configuration 0.8.0\n",
+		"keeper.seccomp.json": `{"defaultAction":"SCMP_ACT_ERRNO","release":"0.8.0"}` + "\n",
+		aGuide:                "# Configuration 0.8.0\n",
 	}
 )
 

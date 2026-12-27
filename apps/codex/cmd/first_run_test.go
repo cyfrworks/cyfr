@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -57,17 +56,6 @@ func accessOf(t *testing.T) string {
 	t.Helper()
 	mode, _ := projectEnv(t).value("CYFR_BROWSER")
 	return mode
-}
-
-// setupTokenOf is the setup token the working directory's .env holds,
-// which must be 64 lowercase hexadecimal characters.
-func setupTokenOf(t *testing.T) string {
-	t.Helper()
-	token, _ := projectEnv(t).value(setupTokenVar)
-	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(token) {
-		t.Fatalf(".env's %s is %q, not 64 lowercase hexadecimal characters", setupTokenVar, token)
-	}
-	return token
 }
 
 // initThenPublic is a new CYFR's files from the first run, then made public at

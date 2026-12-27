@@ -104,6 +104,9 @@ var settings = slices.Concat(headKeys(), []string{
 	link.KeyVar, link.PublicVar, link.SecretVar,
 	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",
 	"CYFR_HTTP_PORT", "CYFR_HTTPS_PORT", "CYFR_RESTORE_INCOMPLETE",
+	// The CYFR app on this computer brings it to a CYFR no one is set up on.
+	// cyfr writes none: a setup link is told once.
+	"CYFR_SETUP_TOKEN",
 })
 
 // Settings are the CYFR_* names a .env may assign.

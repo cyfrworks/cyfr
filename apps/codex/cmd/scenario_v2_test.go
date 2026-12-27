@@ -8,6 +8,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -92,7 +93,9 @@ const scenarioRing = `{"primary":"k1","keys":{"k1":"keyring-secret-value"}}`
 // scenarioConfig is what compose resolves the scenario's stack to, env in
 // cyfrd's environment.
 func scenarioConfig(s *updateScenario, env map[string]string) map[string]any {
-	environment := map[string]any{}
+	// The one variable of the service's own, and one a scenario's fake Docker
+	// writes the bar beside.
+	environment := map[string]any{"SCENARIO": "1"}
 	for k, v := range env {
 		environment[k] = v
 	}
@@ -117,4 +120,23 @@ func (s *updateScenario) schemaRead(running bool) []string {
 	return append(reads,
 		"run --ulimit core=1:1 --rm --name "+testSchemaContainer+" --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/bin/cyfrd ghcr.io/cyfrworks/cyfr:latest "+testSchema,
 		"rm -f "+testSchemaContainer)
+}
+
+// testPrivateAt is a server's address on this computer, but for its port.
+const testPrivateAt = "http://localhost:"
+
+// aGuide is a file the scaffold manages beside the seccomp profiles.
+const aGuide = "wit/host.wit"
+
+// setupTokenOf is the setup token this run made, as the home answers it: 64
+// lowercase hexadecimal characters, which no file here holds.
+func setupTokenOf(t *testing.T) string {
+	t.Helper()
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(setupMinted) {
+		t.Fatalf("this run made the setup token %q, not 64 lowercase hexadecimal characters", setupMinted)
+	}
+	if env, err := os.ReadFile(".env"); err != nil || strings.Contains(string(env), setupMinted) {
+		t.Errorf(".env holds the setup token (error %v)", err)
+	}
+	return setupMinted
 }

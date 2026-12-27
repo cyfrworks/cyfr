@@ -153,27 +153,15 @@ func upThenSetup(string) string {
 	return "Next: cyfr up, which prints the link that sets up its first person."
 }
 
-// setUp is whether anyone is set up on the CYFR in the working directory, as
-// far as cyfr knows: CYFR says it in no log.
-type setUp int
-
-const (
-	// setUpUnknown: it was started before this run.
-	setUpUnknown setUp = iota
-	// setUpNone: this run starts it for the first time.
-	setUpNone
-)
-
-// readSetUp is setUp for the CYFR this run starts.
+// readSetUp is setUp for the CYFR at head as this run knows it: no one is on
+// the one it starts for the first time. cyfrd says of no other whether anyone
+// is, in its log or to whoever asks.
 func readSetUp(context.Context, stackEngine, access.Head) setUp {
 	if setupMinted != "" {
 		return setUpNone
 	}
 	return setUpUnknown
 }
-
-// setUpIn is what a log of CYFR's says of setup: nothing.
-func setUpIn(access.Result) setUp { return setUpUnknown }
 
 // bootFatalMarker matches the start of the line a program of the stack ends
 // with when it refuses to start: cyfrd's and the teller's own names, and

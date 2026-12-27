@@ -8,6 +8,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
@@ -97,3 +98,21 @@ var stackServices = []string{"caddy", "cyfr", "locus", "locus-guard"}
 // stackImage is the image the scenarios' cyfr service runs, through which
 // a snapshot reads the storage.
 const stackImage = "ghcr.io/cyfrworks/cyfr:0.8.0"
+
+// testPrivateAt is a server's address on this computer, but for its port: its
+// private name's.
+const testPrivateAt = "http://h-xeypbemm44chehc5.localhost:"
+
+// aGuide is a file the scaffold manages beside the seccomp profiles.
+const aGuide = "configuration-guide.md"
+
+// setupTokenOf is the setup token the working directory's .env holds,
+// which must be 64 lowercase hexadecimal characters.
+func setupTokenOf(t *testing.T) string {
+	t.Helper()
+	token, _ := projectEnv(t).value(setupTokenVar)
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(token) {
+		t.Fatalf(".env's %s is %q, not 64 lowercase hexadecimal characters", setupTokenVar, token)
+	}
+	return token
+}
