@@ -4,7 +4,7 @@
 //! A platform that posts what is written: how it finds that an address is a
 //! chat's, what it signs, and what of a delivery is taken.
 
-use prima::chat::Platform;
+use prima::chat::{BridgeError, Platform};
 use prima::teller::{Job, MacScheme};
 use prima::{Ingress, StandingId};
 use sanctum::testing::{bob, stop};
@@ -338,6 +338,40 @@ async fn a_notice_that_comes_twice_or_late_says_nothing_twice() {
         assert_eq!(chats.hears().await.1, said);
     }
     chats.hears_nothing().await;
+}
+
+/// A card is on its way as the platform says that a message before it did not
+/// arrive, and then does not go out itself. It is shown once its person
+/// writes, beside that message. One that did go out is not shown again.
+#[tokio::test]
+async fn a_card_that_did_not_go_out_is_shown_by_the_next_round() {
+    for why in [BridgeError::Unavailable, BridgeError::CannotWriteNow] {
+        let mut chats = Chats::posted(|custody| custody).await;
+        let channel = chats.paired_by_post().await;
+        assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+        chats.house.thread.aqua_says("One.");
+        assert_eq!(chats.hears().await.1, "One.");
+        chats.house.asks_leave(&chats.cookie, "out.example").await;
+        assert!(chats.hears().await.1.contains("out.example"));
+
+        let fails = chats.holds_the_next();
+        chats.house.asks_leave(&chats.cookie, "held.example").await;
+        let held = chats.is_sent().await;
+        assert!(held.body.contains("held.example"), "{held:?}");
+        assert_eq!(chats.posts(channel, "sent-2").await.status, 200);
+        // The next round has seen by now which cards wait.
+        chats.hears_nothing().await;
+        fails.send(why).unwrap();
+        chats.hears_nothing().await;
+
+        assert_eq!(chats.posts(channel, "77 m3 I am back").await.status, 200);
+        let mut again = [chats.is_sent().await, chats.is_sent().await];
+        again.sort_by_key(|out| out.buttons.len());
+        let [message, card] = again;
+        assert_eq!((&*message.body, message.buttons.len()), ("One.", 0));
+        assert_eq!(card, held, "{why:?}");
+        chats.hears_nothing().await;
+    }
 }
 
 /// A home has chats of more people than one, and each of them signs what is

@@ -82,7 +82,7 @@ pub(super) struct Chat {
     /// Ends one round of reading, and begins the next from what is kept.
     round: Mutex<Canceller>,
     sent: Mutex<VecDeque<Sent>>,
-    /// The cards that wait and that it was shown.
+    /// The cards that wait and that went out to it.
     shown: Mutex<BTreeSet<CardId>>,
 }
 
@@ -255,31 +255,32 @@ impl Round {
                 lock(&chat.shown).remove(&card.card);
                 continue;
             }
-            // Each is said once, however often it changes while it waits.
-            if !lock(&chat.shown).insert(card.card) {
+            // Each is shown once, however often it changes while it waits. It
+            // counts once it went out: what the round before has on its way
+            // may not, and is shown twice rather than never.
+            if lock(&chat.shown).contains(&card.card) {
                 continue;
             }
             let shown = card.shown(self.voice.channel, chat.paired.chat.clone());
             match self.shows(&shown).await {
-                Went::Out { message, wrote } => chat.remembers(Sent {
-                    message,
-                    said: What::Card(card.card),
-                    wrote,
-                }),
-                Went::Nowhere => {}
+                Went::Out { message, wrote } => {
+                    lock(&chat.shown).insert(card.card);
+                    chat.remembers(Sent {
+                        message,
+                        said: What::Card(card.card),
+                        wrote,
+                    });
+                }
+                Went::Nowhere => drop(lock(&chat.shown).insert(card.card)),
                 // What waited then may be answered by the time its person
                 // writes: those that wait still are read anew.
                 Went::Later => {
-                    lock(&chat.shown).remove(&card.card);
                     if !self.voice.may_write().await {
                         break;
                     }
                     reading.begins_anew();
                 }
-                Went::Over => {
-                    lock(&chat.shown).remove(&card.card);
-                    break;
-                }
+                Went::Over => break,
             }
         }
         if !self.voice.over.is_cancelled() {

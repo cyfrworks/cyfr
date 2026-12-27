@@ -96,18 +96,13 @@ async fn what_is_on_its_way_is_let_go_of_as_its_right_ends() {
         let idle = goes_on(&chats.house).await;
         let channel = chats.paired().await;
         assert_eq!(chats.writes("77", "Hi").await, Ok(()));
-        let mut let_go = chats.never_answers();
+        let mut held = chats.holds_the_next();
         chats.house.thread.aqua_says("Hello.");
         assert_eq!(chats.hears().await.1, "Hello.");
-        assert!(
-            let_go
-                .try_recv()
-                .is_err_and(|why| { why == tokio::sync::oneshot::error::TryRecvError::Empty })
-        );
+        assert!(!held.is_closed());
 
         ends(&chats.house.sanctum, channel, how).await;
-        let ended = timeout(WITHIN, let_go).await;
-        assert!(ended.expect(how).is_err(), "{how}");
+        timeout(WITHIN, held.closed()).await.expect(how);
         // Nothing takes its place, and nothing of the chat goes on.
         chats.house.thread.aqua_says("Too late.");
         chats.hears_nothing().await;

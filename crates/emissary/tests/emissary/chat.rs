@@ -66,9 +66,9 @@ struct Side {
     base: Option<&'static str>,
     /// Whether each asking for more is such a request too.
     asks: bool,
-    /// Kept over the next message instead of an answer to it, and dropped
-    /// once whoever sent that has let go of it.
-    keeps: Mutex<Option<oneshot::Sender<()>>>,
+    /// What the next message waits for instead of an answer: why it is not
+    /// taken.
+    holds: Mutex<Option<oneshot::Receiver<BridgeError>>>,
 }
 
 /// A request to the bot at `base`.
@@ -146,9 +146,9 @@ impl ChatBridge for Platforms {
                 return Err(why);
             }
             self.0.said.send(out).unwrap();
-            let kept = self.0.keeps.lock().unwrap().take();
-            if let Some(_kept) = kept {
-                return std::future::pending().await;
+            let held = self.0.holds.lock().unwrap().take();
+            if let Some(why) = held {
+                return Err(why.await.unwrap());
             }
             let sent = self.0.sent.fetch_add(1, Ordering::Relaxed) + 1;
             let message = format!("sent-{sent}");
@@ -249,7 +249,7 @@ impl Chats {
             took: takes,
             base,
             asks,
-            keeps: Mutex::default(),
+            holds: Mutex::default(),
         }));
         let custody = script(FakeCustody::default().answers(sealed()));
         let bridges: Vec<Box<dyn ChatBridge>> = vec![Box::new(platforms.clone())];
@@ -359,12 +359,13 @@ impl Chats {
         self.platforms.0.refuses.lock().unwrap().clear();
     }
 
-    /// The platform never answers the next message. What this answers ends
-    /// once the home has let go of it.
-    pub fn never_answers(&self) -> oneshot::Receiver<()> {
-        let (kept, let_go) = oneshot::channel();
-        *self.platforms.0.keeps.lock().unwrap() = Some(kept);
-        let_go
+    /// The next message is on its way until what this answers says why the
+    /// platform does not take it. That is closed once the home has let go of
+    /// the message.
+    pub fn holds_the_next(&self) -> oneshot::Sender<BridgeError> {
+        let (fails, why) = oneshot::channel();
+        *self.platforms.0.holds.lock().unwrap() = Some(why);
+        fails
     }
 
     /// What is sent next.
