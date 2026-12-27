@@ -129,6 +129,9 @@
 # (scripts/await-task.sh). Exits 0 when every check passed; 1 when one
 # failed or the run broke; 64 on usage or a refused prefix; 69 without a
 # prerequisite; 130, 143 and 129 on INT, TERM and HUP.
+#
+# With RELEASE_BOOT_STACK=v2 it is a server's install of a CYFR of V2, from
+# the command line alone: run-v2.sh, whose header says what it shows.
 set -uo pipefail
 
 printf '_START=%s\n' "$$"
@@ -1380,6 +1383,12 @@ active" ]' sh "$GUEST_DIR/vt-after.txt"
   proof_guest_stop "$GUEST" "$GUEST_DIR"
   part_verdict clean
 }
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  # shellcheck source=run-v2.sh
+  . "$HERE/run-v2.sh"
+  exit 1
+fi
 
 status=0
 proof_image_use

@@ -27,6 +27,9 @@ name: V2 suites
 #   slice       the slice's proof: a person, a home and its Locus, whole
 #   consent     what a person lets others do, sign in as, use and have, at homes
 #               started as they are released (tests/identity-proof and beside)
+#   hosting     the hosting daemon with real homes under it, and its image
+#   homes       two homes under one hosting daemon, kept apart, in three browsers
+#   update      a home of an older release, updated to this tree's
 #   link        the link proof: cyfr-link and tunnel admission on cyfrd
 #   compose     the Compose proof: deploy/v2/docker-compose.yml across access
 #               modes, recovery, shutdown, restore, runtime and candidate updates
@@ -1003,3 +1006,123 @@ jobs:
           RELEASE_BOOT_STACK: v2
           RELEASE_BOOT_IMAGE: cyfrd:ci
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
+
+  hosting:
+    name: The hosting daemon, with real homes
+    if: contains(format(' {0} ', inputs.suites), ' hosting ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - &hosting-go
+        name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: enterprise/go.mod
+          cache-dependency-path: enterprise/go.sum
+
+      - &hosting-node
+        name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Test that a home is made, set up, sleeps, wakes, is kept apart and is removed
+        run: tests/release-boot/enterprise.sh
+        env:
+          RELEASE_BOOT_STACK: v2
+          RELEASE_BOOT_IMAGE: cyfrd:ci
+
+      # The proof makes the hosting machine's image on the home's itself, as a
+      # release does (scripts/v2/release/rehearse.sh).
+      - name: Test that the hosting machine's image is a home's and what hosting adds
+        run: tests/release-boot/enterprise-image.sh
+        env:
+          RELEASE_BOOT_STACK: v2
+          RELEASE_BOOT_IMAGE: cyfrd:ci
+
+  homes:
+    name: Two homes under one hosting daemon
+    if: contains(format(' {0} ', inputs.suites), ' homes ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - *hosting-go
+      - *hosting-node
+
+      - name: Test that each home is its own to every browser
+        run: tests/multi-home-smoke/run.sh
+        env:
+          RELEASE_BOOT_STACK: v2
+          RELEASE_BOOT_IMAGE: cyfrd:ci
+          PROOF_OUT: ${{ runner.temp }}/proofs/multi-home-smoke
+
+  update:
+    name: An older home, updated
+    if: contains(format(' {0} ', inputs.suites), ' update ')
+    runs-on: ${{ inputs.runner }}
+    # Two images are compiled, and the older side's two beside them.
+    timeout-minutes: 45
+    env:
+      RELEASE_BOOT_STACK: v2
+    steps:
+      # The whole history: the older side is a commit of it, built from a
+      # worktree, and the pinned base is held to main's own line.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
+      # Docker names a local image by its digest there alone. It restarts the
+      # daemon, so it comes before anything is built.
+      - name: Set Docker's image store
+        run: sudo scripts/ci/containerd-image-store.sh
+
+      - name: Compile the home's image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      - name: Compile the carried image
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - *hosting-node
+
+      - name: Test what the older side is chosen by, and what the proof reads
+        run: |
+          bash tests/update-proof/choose-test.sh
+          bash tests/update-proof/lib-test.sh
+
+      - name: Test that a home of the older side has what its person had after cyfr update
+        run: tests/update-proof/run.sh --image cyfrd:ci --locus cyfr-locus:ci
+        env:
+          GH_TOKEN: ${{ github.token }}
