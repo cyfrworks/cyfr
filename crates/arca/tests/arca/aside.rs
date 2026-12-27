@@ -49,7 +49,7 @@ async fn who_has_a_home_is_told_and_nothing_is_written_for_it() {
     let before = files(&folder);
     let holder = holder_in(&folder, &clock).unwrap().unwrap();
     assert_eq!(holder.activation, opening.store.activation());
-    assert_eq!(holder.generation, Generation::FIRST);
+    assert_eq!(holder.generation, Some(Generation::FIRST));
     assert_eq!(holder.release, env!("CARGO_PKG_VERSION"));
     assert_eq!(holder.until.0, clock.now().0 + LEASE_MS);
     assert_eq!(files(&folder), before);
@@ -162,7 +162,7 @@ async fn a_home_that_is_opened_aside_does_not_hide_that_its_file_is_old() {
         aside.lease.release().await.unwrap();
     }
     let serves = opening_in(&folder, Some(served), DOMAINS, &clock);
-    let row = Generation::FIRST;
+    let row = Some(Generation::FIRST);
     let floor = served;
     assert_eq!(serves.err(), Some(OpenError::RolledBack { row, floor }));
 
@@ -177,14 +177,117 @@ async fn a_home_that_is_opened_aside_does_not_hide_that_its_file_is_old() {
     clock.pass_ms(LEASE_MS);
     let aside = opening_aside(&folder, DOMAINS, &clock);
     assert_eq!(aside.err(), Some(OpenError::Held));
+}
 
-    // A home that nobody served yet is made.
-    let fresh = Folder::new();
-    let aside = opening_aside(&fresh, DOMAINS, &clock).unwrap();
-    assert_eq!(aside.standing, FileStanding::Fresh);
+/// It may be made in the place of one that was served, and is gone.
+#[tokio::test]
+async fn a_home_that_is_made_aside_was_served_by_nobody() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    for standing in [FileStanding::Fresh, FileStanding::Continued] {
+        let aside = opening_aside(&folder, DOMAINS, &clock).unwrap();
+        assert_eq!(aside.standing, standing);
+        let holder = holder_in(&folder, &clock).unwrap().unwrap();
+        assert_eq!(holder.generation, None);
+        aside.lease.release().await.unwrap();
+    }
+    let before = files(&folder);
+    for floor in [1, 7].map(|floor| Generation::new(floor).unwrap()) {
+        let serves = opening_in(&folder, Some(floor), DOMAINS, &clock);
+        let refused = OpenError::RolledBack { row: None, floor };
+        assert_eq!(serves.err(), Some(refused));
+        assert_eq!(files(&folder), before);
+    }
+    // Where none was served, it is the first.
+    let first = opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    assert_eq!(first.store.generation(), Generation::FIRST);
+    assert_eq!(first.standing, FileStanding::Continued);
+    first.lease.release().await.unwrap();
+
+    // One that says it was restored is served past the others.
+    let folder = Folder::new();
+    let aside = opening_aside(&folder, DOMAINS, &clock).unwrap();
     aside.lease.release().await.unwrap();
-    let serves = opening_in(&fresh, None, DOMAINS, &clock).unwrap();
-    assert_eq!(serves.store.generation().get(), 2);
+    let declared = declare_restore_in(&folder, DOMAINS, &clock).unwrap();
+    let floor = Generation::new(7);
+    let serves = opening_in(&folder, floor, DOMAINS, &clock).unwrap();
+    assert_eq!(serves.standing, FileStanding::RestoreDeclared(declared));
+    assert_eq!(serves.store.generation().get(), 8);
+}
+
+/// A file of an earlier release says which migrations it had, and is as they
+/// make it. One that says otherwise is refused by whoever would open it, and
+/// is not told to be whole.
+#[tokio::test]
+async fn a_file_whose_migrations_are_not_what_made_it_is_not_whole() {
+    let (folder, clock) = closed().await;
+    let checked = || match check_in(&folder, DOMAINS, &clock) {
+        Ok(()) => None,
+        Err(OpenError::Refused { statement, why }) => Some((statement, why)),
+        Err(other) => panic!("{other:?}"),
+    };
+    let forgets = |of: &str| {
+        let (whole, kept) = (folder.join("home.db"), folder.join("kept"));
+        std::fs::copy(&whole, &kept).unwrap();
+        testkit::by_hand(&folder, &format!("DELETE FROM migrations WHERE {of}"));
+        let refused = checked().unwrap_or_else(|| panic!("without {of} it is told to be whole"));
+        std::fs::rename(&kept, &whole).unwrap();
+        refused
+    };
+    // None of a domain's, whose tables are there.
+    let (_, why) = forgets("domain = 'note_'");
+    assert!(
+        why.ends_with("is there, and no migration it had makes it"),
+        "{why}"
+    );
+    // The first, and not the one after it.
+    let none_before = "was run, and the one before it was not".to_owned();
+    let first = forgets("domain = 'note_' AND number = 1");
+    assert_eq!(first, ("0002_book_colour", none_before));
+    // The last, of which a column is there; and Arca's own, of which none is.
+    let (_, why) = forgets("domain = 'note_' AND number = 2");
+    assert!(why.contains("note_books"), "{why}");
+    forgets("domain = 'arca_' AND number = 3");
+    assert_eq!(checked(), None);
+    // Nor is one whose table is gone, though a release before had it.
+    testkit::by_hand(
+        &folder,
+        "DELETE FROM migrations WHERE domain = 'note_' AND number = 2",
+    );
+    testkit::by_hand(&folder, "DROP INDEX note_books_title");
+    let (_, why) = checked().expect("a column is there that no migration it had makes");
+    assert!(
+        why.starts_with("column of TEXT colour of note_books is there"),
+        "{why}"
+    );
+    testkit::by_hand(&folder, "ALTER TABLE note_books DROP COLUMN colour");
+    assert_eq!(checked(), None);
+    testkit::by_hand(&folder, "DROP TABLE note_marks");
+    let (_, why) = checked().unwrap();
+    assert!(
+        why.ends_with("is not there, and a migration it had makes it"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+async fn a_file_of_an_earlier_release_is_whole() {
+    let clock = testkit::clock();
+    // Before the last migration of a domain, and before there was that domain.
+    let notes = DomainSpec {
+        migrations: &NOTES.migrations[..1],
+        ..NOTES
+    };
+    for domains in [&[PEOPLE, notes][..], &[PEOPLE]] {
+        let folder = Folder::new();
+        let opening = opening_in(&folder, None, domains, &clock).unwrap();
+        opening.lease.release().await.unwrap();
+        let before = files(&folder);
+        assert_eq!(check_in(&folder, DOMAINS, &clock), Ok(()));
+        assert_eq!(files(&folder), before);
+        let opening = opening_in(&folder, None, DOMAINS, &clock).unwrap();
+        opening.lease.release().await.unwrap();
+        assert_eq!(check_in(&folder, DOMAINS, &clock), Ok(()));
+    }
 }
 
 /// Whether the home of `folder` is whole.

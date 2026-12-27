@@ -46,6 +46,12 @@ fn asks(what: &str, description: &Path) -> Came {
     came(asks.args(["admin", what, "--description"]).arg(description))
 }
 
+/// Where the home that is open here is at.
+pub(super) fn state(description: &Path) -> String {
+    let told = json_of(&asks("roster", description).out, "CYFR_ROSTER=");
+    told["state"].as_str().unwrap().to_owned()
+}
+
 /// The link the home that is open here tells, or nothing.
 pub(super) fn link_text(description: &Path) -> String {
     let told = asks("link-text", description);
@@ -313,6 +319,15 @@ fn a_home_is_checked_and_stays_as_it_is() {
     names.sort();
     assert_eq!(names, ["blobs", "home.db", "lock", "reserve"]);
 
+    // One that says it never had what its tables are there of does not open,
+    // and is not told to be whole.
+    let forgets = "DELETE FROM migrations WHERE domain = 'emissary_'";
+    arca::testkit::by_hand(&place.at("home"), forgets);
+    let forgot = asks("check", &description);
+    assert_eq!((forgot.code, &*forgot.out), (code("unfit_release"), ""));
+    let opens = runs(&["serve", "--description", description.to_str().unwrap()]);
+    assert_eq!(opens.0, code("unfit_release"), "{}", opens.1);
+
     let mut broken = before.clone();
     broken[4096..8192].fill(0xff);
     std::fs::write(&file, broken).unwrap();
@@ -408,8 +423,9 @@ fn a_home_that_nobody_serves_is_asked_for_the_link_that_sets_it_up() {
     assert_eq!((held.code, &*held.out), (75, ""));
     assert!(held.said.contains("another process holds this home"));
     started.tells(Signal::TERM);
-    // Closed, it has one again at once, and nobody else was let in.
-    let exit = json!({ "t": "exit", "generation": 2 });
+    // Closed, it has one again at once, and nobody else was let in. Whoever
+    // had it aside before served nobody: this was its first opening.
+    let exit = json!({ "t": "exit", "generation": 1 });
     assert_eq!(started.line(), Some(exit));
     assert_eq!(started.ended(), (code("drained"), String::new()));
     setup_token(&asks("setup-link", &description), "https://home.example");
@@ -425,6 +441,71 @@ fn a_home_that_nobody_serves_is_asked_for_the_link_that_sets_it_up() {
     let none = asks("setup-link", &place.describes(port(), &told));
     assert_eq!((none.code, &*none.out), (78, ""));
     assert!(none.said.contains("no browser finds this home"));
+}
+
+/// Its teller knows that it was served. What is made in its place so that it
+/// has a setup link was not, and says nothing else.
+#[test]
+fn a_home_whose_file_is_gone_is_not_served_for_having_a_setup_link() {
+    let place = Place::new();
+    let _teller = teller(&place.at("run/teller.sock"));
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    let started = Started::open(&place, &description);
+    started.tells(Signal::TERM);
+    assert_eq!(started.ended().0, 0);
+    std::fs::remove_file(place.at("home/home.db")).unwrap();
+    let serves = || {
+        let (ended, said) = Started::new(&place, &description).ended();
+        assert_eq!(ended, code("rolled_back"), "{said}");
+        assert!(
+            said.contains("is of opening 0, and 1 was already served"),
+            "{said}"
+        );
+    };
+    serves();
+    for _ in 0..2 {
+        setup_token(&asks("setup-link", &description), "https://home.example");
+        serves();
+    }
+    // Its operator says that it was put back, or made anew.
+    assert_eq!(asks("restore-declare", &description).code, 0);
+    let started = Started::open(&place, &description);
+    started.tells(Signal::TERM);
+    let exit = json!({ "t": "exit", "generation": 2 });
+    assert_eq!(started.line(), Some(exit));
+}
+
+/// Whoever reads what a command prints reads it by its lines, and what is on
+/// one is not another's to say.
+#[test]
+fn a_link_that_is_not_one_line_is_not_printed_and_not_repeated() {
+    let place = Place::new();
+    let tunnel = tunnelled(&place.at("run/cyfrd.sock"));
+    let description = place.describes(port(), &json!({ "listeners": { "tunnel": tunnel } }));
+    let home = UnixListener::bind(place.at("run/admin.sock")).unwrap();
+    for link in [
+        "cyfr://link/1/a\nCYFR_ROSTER={}",
+        "cyfr://link/1/a\r",
+        "\u{1b}cyfr://",
+    ] {
+        let tells = home.try_clone().unwrap();
+        let told = json!({ "link": link }).to_string();
+        let answers = thread::spawn(move || {
+            let (mut stream, _) = tells.accept().unwrap();
+            let mut asked = String::new();
+            BufReader::new(&stream).read_line(&mut asked).unwrap();
+            stream.write_all(told.as_bytes()).unwrap();
+            asked
+        });
+        let came = asks("link-text", &description);
+        assert_eq!(answers.join().unwrap(), "link-text\n");
+        assert_eq!((came.code, &*came.out), (70, ""));
+        assert!(
+            !came.said.contains("cyfr:") && !came.said.contains("ROSTER"),
+            "{}",
+            came.said
+        );
+    }
 }
 
 #[test]

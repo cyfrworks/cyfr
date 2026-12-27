@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use arca::{DomainSpec, FileStanding, LeaseKeeper, OpenError, SecurityCap, Store};
 use prima::teller::Opening;
-use prima::{Class, HomeId, Refusal};
+use prima::{Class, Generation, HomeId, Refusal};
 use sanctum::{Custody, Floor, Foundation, RestoreError};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -100,12 +100,14 @@ impl From<OpenError> for Stop {
             OpenError::AnotherHome => {
                 "the description: folder is another home's than home_id".to_owned()
             }
-            OpenError::RolledBack { row, floor } => format!(
-                "the home's file is of opening {}, and {} was already served: it was put back \
-                 without saying so",
-                row.get(),
-                floor.get()
-            ),
+            OpenError::RolledBack { row, floor } => {
+                let row = row.map_or(0, Generation::get);
+                format!(
+                    "the home's file is of opening {row}, and {} was already served: it was put \
+                     back, or made anew, without saying so",
+                    floor.get()
+                )
+            }
             OpenError::Absent => "there is no home in the folder".to_owned(),
             OpenError::Exposed => {
                 "the description: folder is another user's, or is not shut to every other"
@@ -250,11 +252,10 @@ pub(crate) async fn home(
             "what the last opening left cannot be settled: {why}"
         ))
     })?;
-    // Each listener is had before anything is begun: a home that cannot be
-    // reached begins nothing, and has nothing to end.
-    let listeners = Listeners::bind(&description).await?;
     home.start();
-    home.lets_in(listeners);
+    // The last there is: nothing outside reaches the home before all of it is
+    // at work. What began ends with `root` where one of these is not had.
+    home.lets_in(Listeners::bind(&description).await?);
     Ok(home)
 }
 

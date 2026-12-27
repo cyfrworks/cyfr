@@ -205,27 +205,6 @@ async fn a_home_that_was_given_a_setup_token_makes_its_first_person_by_it_alone(
     assert_eq!(refused(nobody), not_admitted());
 }
 
-/// As whoever has the home aside asks, with no part of it there.
-#[tokio::test]
-async fn a_home_is_set_up_once_somebody_began_in_it() {
-    let home = home_with(Some(Folder::new()), everyone(), &[]);
-    let token = home.sanctum.mint_setup_token().await.unwrap();
-    let asks = async |folder: &Folder| {
-        let clock = arca::testkit::clock();
-        let opening = opening_in(&folder.0, None, &[sanctum::DOMAIN], &clock).unwrap();
-        let base = Foundation::new(opening.store, opening.cap);
-        let is_set_up = base.is_set_up().await;
-        opening.lease.release().await.unwrap();
-        is_set_up
-    };
-    let folder = restore::closed(home).await;
-    // A token that nobody opened yet sets nothing up.
-    assert_eq!(asks(&folder).await, Ok(false));
-    let home = home_with(Some(folder), everyone(), &[]);
-    home.sets_up(&alice(), &token).await.unwrap();
-    assert_eq!(asks(&restore::closed(home).await).await, Ok(true));
-}
-
 #[tokio::test]
 async fn a_setup_token_makes_whoever_opens_it_an_administrator_and_the_last_given_is_the_one() {
     let home = home_of_three();

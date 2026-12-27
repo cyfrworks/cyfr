@@ -67,11 +67,11 @@ pub(crate) struct Terms<'d> {
     /// How long a transaction may run.
     pub(crate) budget: Option<Duration>,
     /// Ten random bytes for the id of the opening that gets this generation.
-    pub(crate) random: fn(Generation) -> [u8; 10],
+    pub(crate) random: fn(Option<Generation>) -> [u8; 10],
     /// What is kept free on the disk.
     pub(crate) marks: Marks,
     /// Whether the home is to be served. One that is not keeps its generation,
-    /// and is opened by nobody but whoever has its lock.
+    /// or that it has none, and is opened by nobody but whoever has its lock.
     pub(crate) serves: bool,
 }
 
@@ -495,10 +495,12 @@ fn take_open(
         Some(found) => (Some(&found.lease), found.marker),
         None => (None, None),
     };
-    let mut generation = lease::admit(row, terms.floor, marker.is_some(), &here)?;
-    if !terms.serves {
-        generation = row.map_or(Generation::FIRST, |row| row.generation);
-    }
+    let next = lease::admit(row, terms.floor, marker.is_some(), &here)?;
+    let generation = if terms.serves {
+        Some(next)
+    } else {
+        row.and_then(|row| row.generation)
+    };
     if let Some((place, lock)) = at {
         // What follows writes, though the disk be full: that is what the last
         // opening kept room for.
@@ -902,7 +904,7 @@ mod tests {
             domains: &[],
             machine,
             budget: None,
-            random: |generation| [generation.get() as u8; 10],
+            random: |generation| [generation.map_or(0, Generation::get) as u8; 10],
             marks: Marks {
                 mark: 4_096,
                 reserve: 4_096,

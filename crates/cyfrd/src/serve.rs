@@ -46,6 +46,8 @@ const QUIET_FOR: Duration = Duration::from_secs(2);
 /// how long what it does by itself may take to end after that.
 const DRAIN_WITHIN: Duration = Duration::from_secs(10);
 const SETTLE_WITHIN: Duration = Duration::from_secs(15);
+/// How long the last line may wait for whoever hears it to read the others.
+const HEARD_WITHIN: Duration = Duration::from_secs(2);
 
 /// Opens the home `source` describes and serves it until it is told to stop.
 pub(crate) fn serve(source: &str) -> Result<(), Stop> {
@@ -156,12 +158,12 @@ async fn watches(home: &Home, status: &Status) -> Infallible {
         if !rests {
             quiet = None;
             if said.take().is_some() {
-                status.say(&Line::Busy {});
+                status.say(Line::Busy {});
             }
         } else if said.is_none() {
             let since: Instant = *quiet.get_or_insert_with(Instant::now);
             if since.elapsed() >= QUIET_FOR {
-                status.say(&Line::Idle { next_wake: wakes });
+                status.say(Line::Idle { next_wake: wakes });
                 said = Some(wakes);
             }
         }
@@ -170,7 +172,7 @@ async fn watches(home: &Home, status: &Status) -> Infallible {
             _ = open.changed(), if said.is_some() => {
                 // Whoever came may be gone by now, and has been here.
                 (quiet, said) = (None, None);
-                status.say(&Line::Busy {});
+                status.say(Line::Busy {});
             }
         }
     }
@@ -240,7 +242,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         }
     };
     view.opens(home.link());
-    status.say(&Line::Ready { activation });
+    status.say(Line::Ready { activation });
 
     let ended = tokio::select! {
         lost = renews(&mut lease) => return Err(lost),
@@ -250,6 +252,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         // Whoever supervised the home is gone, and it does not go on alone.
         () = status.reader_gone() => Ok(()),
         never = watches(&home, &status) => match never {},
+        never = status.delivers() => match never {},
     };
     view.comes_to(State::Closing);
     let next_wake = tokio::select! {
@@ -257,6 +260,7 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         lost = renews(&mut lease) => return Err(lost),
         stalled = stalls(work, &root) => return Err(stalled),
         closed = closes(work, &home, &root, &mut told) => closed?,
+        never = status.delivers() => match never {},
     };
     leaves(&mut admin, &admin_at).await;
     lease
@@ -264,10 +268,12 @@ async fn keep(work: &Handle, mut description: Description) -> Result<(), Stop> {
         .await
         .map_err(|LeaseLost| Stop::Faulted("the lease was lost as the home closed".to_owned()))?;
     if ended.is_ok() {
-        status.say(&Line::Exit {
+        status.say(Line::Exit {
             next_wake,
             generation,
         });
+        // There is nothing left to do but to be heard.
+        let _ = timeout_at(Instant::now() + HEARD_WITHIN, status.is_told()).await;
     }
     ended
 }

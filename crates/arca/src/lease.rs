@@ -18,7 +18,9 @@ pub(crate) const MARGIN_MS: u64 = 1_000;
 pub(crate) struct Lease {
     /// The opening that holds the home, or none once it let go.
     pub(crate) holder: Option<Activation>,
-    pub(crate) generation: Generation,
+    /// The last that was served, or none while nobody has served the home: it
+    /// was made by one that had it aside.
+    pub(crate) generation: Option<Generation>,
     /// Rises with every write of this row.
     pub(crate) fence: u64,
     /// Which start of the machine `expires_boot_ms` counts from.
@@ -43,7 +45,8 @@ pub(crate) struct Here {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Claim {
     pub(crate) activation: Activation,
-    pub(crate) generation: Generation,
+    /// None for one that has a home aside which nobody served yet.
+    pub(crate) generation: Option<Generation>,
 }
 
 /// Why an opening does not get the home.
@@ -51,28 +54,29 @@ pub(crate) struct Claim {
 pub(crate) enum Denied {
     Held,
     RolledBack {
-        row: Generation,
+        /// None of a file that was never served.
+        row: Option<Generation>,
         floor: Generation,
     },
     /// There is no generation after the last.
     Spent,
 }
 
-/// The generation an opening of a home with `row` gets. A file with no row
-/// was never served, so where a floor is known the one that was is gone.
+/// The generation an opening that serves a home with `row` gets. A file with
+/// no row was never served, and neither was one whose row has no generation:
+/// where a floor is known, the file that was is gone.
 pub(crate) fn admit(
     row: Option<&Lease>,
     floor: Option<Generation>,
     restored: bool,
     here: &Here,
 ) -> Result<Generation, Denied> {
-    let last = row.map(|row| row.generation);
+    let last = row.and_then(|row| row.generation);
     if let Some(floor) = floor
         && last.is_none_or(|row| row < floor)
         && !restored
     {
-        let row = last.unwrap_or(Generation::FIRST);
-        return Err(Denied::RolledBack { row, floor });
+        return Err(Denied::RolledBack { row: last, floor });
     }
     let free = match row {
         // Whoever makes the file holds the lock while they do.
@@ -178,7 +182,7 @@ mod tests {
     fn claim(number: u8, of: u64) -> Claim {
         Claim {
             activation: Activation::mint(1, [number; 10]),
-            generation: generation(of),
+            generation: Some(generation(of)),
         }
     }
 
@@ -200,14 +204,25 @@ mod tests {
             Ok(generation(5))
         );
         let back = |row, floor| {
-            let (row, floor) = (generation(row), generation(floor));
+            let floor = generation(floor);
             Err(Denied::RolledBack { row, floor })
         };
-        assert_eq!(ask(Some(&held(4)), Some(5), false), back(4, 5));
+        let of = |row| Some(generation(row));
+        assert_eq!(ask(Some(&held(4)), Some(5), false), back(of(4), 5));
         assert_eq!(ask(Some(&held(4)), Some(9), true), Ok(generation(10)));
         // The file that was served is not there at all.
-        assert_eq!(ask(None, Some(1), false), back(1, 1));
+        assert_eq!(ask(None, Some(1), false), back(None, 1));
         assert_eq!(ask(None, Some(3), true), Ok(generation(4)));
+        // Nor is one that was made since, and served by nobody.
+        let aside = Claim {
+            generation: None,
+            ..claim(1, 1)
+        };
+        let aside = Lease::taken(None, aside, &here(0, true)).unwrap();
+        let aside = aside.released();
+        assert_eq!(ask(aside.as_ref(), None, false), Ok(Generation::FIRST));
+        assert_eq!(ask(aside.as_ref(), Some(1), false), back(None, 1));
+        assert_eq!(ask(aside.as_ref(), Some(3), true), Ok(generation(4)));
         let last = i64::MAX.unsigned_abs();
         assert_eq!(
             ask(Some(&held(last - 1)), None, false),
@@ -317,7 +332,7 @@ mod tests {
                         assert!(world.seen.is_none_or(|seen| generation > seen));
                         let claim = Claim {
                             activation: Activation::mint(generation.get(), [who as u8; 10]),
-                            generation,
+                            generation: Some(generation),
                         };
                         next.row = Lease::taken(world.row.as_ref(), claim, &here);
                         next.claims[who] = Some(claim);
@@ -437,7 +452,7 @@ mod tests {
                                 let activation = Activation::mint(seen, [who as u8; 10]);
                                 let claim = Claim {
                                     activation,
-                                    generation,
+                                    generation: Some(generation),
                                 };
                                 row = Lease::taken(row.as_ref(), claim, &here(locked));
                                 // The lock that has the name is its own now.

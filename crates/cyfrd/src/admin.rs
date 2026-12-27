@@ -2,13 +2,15 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a home's operator asks of it from its own machine, as its own user:
-//! `cyfrd admin`, and the socket by which two of its commands ask a home that
-//! is open. The socket speaks no HTTP, takes no argument and tells counts,
-//! ids and times. What each command prints is `cyfr`'s and `cyfr-hostd`'s to
-//! read.
+//! `cyfrd admin`, and the socket by which three of its commands ask a home
+//! that is open. The socket speaks no HTTP and takes no argument. `roster` and
+//! `dump` are told counts, ids and times, and `link-text` a credential: the
+//! link lets whoever has it reach the home. What each command prints is
+//! `cyfr`'s and `cyfr-hostd`'s to read.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::fmt::Arguments;
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixStream as StdStream;
 use std::path::Path;
@@ -16,8 +18,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use arca::{FileStanding, Holder, Opening, ReserveState, Store, schema_fingerprint};
-use prima::Ingress;
 use prima::secret::Secret;
+use prima::{Generation, Ingress};
 use rustix::process::geteuid;
 use sanctum::{Foundation, Link};
 use serde::Serialize;
@@ -162,7 +164,7 @@ pub(crate) fn admin(args: &[&str]) -> Result<(), Stop> {
     if let ["schema"] = args {
         // Asked of an image, with no home and nothing there.
         let schema = schema_fingerprint(DOMAINS);
-        return says(&format!("CYFR_SCHEMA={schema}\nCYFR_RELEASE={RELEASE}"));
+        return says(format_args!("CYFR_SCHEMA={schema}\nCYFR_RELEASE={RELEASE}"));
     }
     let [what, "--description", source] = args else {
         return Err(usage());
@@ -181,7 +183,9 @@ pub(crate) fn admin(args: &[&str]) -> Result<(), Stop> {
     does(&Description::read(source)?)
 }
 
-fn says(lines: &str) -> Result<(), Stop> {
+/// Prints `lines` as they are made up: one that has a secret is kept nowhere
+/// whole.
+fn says(lines: Arguments<'_>) -> Result<(), Stop> {
     let mut out = std::io::stdout().lock();
     let said = writeln!(out, "{lines}").and_then(|()| out.flush());
     said.map_err(|why| Stop::Faulted(format!("what was asked cannot be answered: {why}")))
@@ -194,7 +198,7 @@ fn slots(d: &Description) -> Result<Value, Stop> {
             "instance": d.home_id.to_string(),
             "node": holder.boot_id,
             "owner": holder.activation.to_string(),
-            "generation": holder.generation.get(),
+            "generation": holder.generation.map_or(0, Generation::get),
             "release": holder.release,
             "lease_until": opus::utc(holder.until.0),
         })
@@ -205,7 +209,7 @@ fn slots(d: &Description) -> Result<Value, Stop> {
 
 fn holders(d: &Description) -> Result<(), Stop> {
     let held = json!({ "release": RELEASE, "slots": slots(d)? });
-    says(&format!("CYFR_LIVE_SLOTS={held}"))
+    says(format_args!("CYFR_LIVE_SLOTS={held}"))
 }
 
 /// What the home that is open answers to `what`.
@@ -230,16 +234,16 @@ fn roster(d: &Description) -> Result<(), Stop> {
     told["owners"] = json!([told["activation"]]);
     told["release"] = RELEASE.into();
     told["slots"] = slots(d)?;
-    says(&format!("CYFR_ROSTER={told}"))
+    says(format_args!("CYFR_ROSTER={told}"))
 }
 
 fn dump(d: &Description) -> Result<(), Stop> {
-    says(&asks(d, DUMP)?.to_string())
+    says(format_args!("{}", asks(d, DUMP)?))
 }
 
 fn restore_declare(d: &Description) -> Result<(), Stop> {
     let id = Store::declare_restore(&d.folder, d.home_id, DOMAINS)?;
-    says(&format!(
+    says(format_args!(
         "CYFR_RESTORE_ID={}:{id}\nCYFR_RESTORE_DECLARED=1",
         d.home_id
     ))
@@ -247,7 +251,7 @@ fn restore_declare(d: &Description) -> Result<(), Stop> {
 
 fn check(d: &Description) -> Result<(), Stop> {
     Store::check(&d.folder, d.home_id, DOMAINS)?;
-    says("the home is whole")
+    says(format_args!("the home is whole"))
 }
 
 /// Where a browser finds the home that `d` describes: by the name whoever is
@@ -267,8 +271,9 @@ fn front(d: &Description) -> Option<String> {
     Some(format!("http://{}{port}", here.hosts.first()?))
 }
 
-/// A token that sets up the home `opening` has aside, and with it the one
-/// before is none any more.
+/// A token that makes whoever opens it an administrator of the home `opening`
+/// has aside, and its first person where there is none. With it the one before
+/// is none any more.
 async fn setup_token(opening: Opening) -> Result<Secret<String>, Stop> {
     let base = Foundation::new(opening.store, opening.cap);
     let mints = async {
@@ -278,9 +283,6 @@ async fn setup_token(opening: Opening) -> Result<Secret<String>, Stop> {
             return Err(Stop::Refused(why.to_owned()));
         }
         let unmade = |why| Stop::Faulted(format!("no setup link can be made: {why}"));
-        if base.is_set_up().await.map_err(unmade)? {
-            return Err(Stop::Refused("this home is set up already".to_owned()));
-        }
         base.mint_setup_token().await.map_err(unmade)
     };
     let token = mints.await;
@@ -297,7 +299,7 @@ fn setup_link(d: &Description) -> Result<(), Stop> {
     let token = own.block_on(async {
         setup_token(Store::open_aside(&d.folder, d.home_id, DOMAINS).await?).await
     })?;
-    says(&format!("{front}/setup#{}", token.expose_secret()))
+    says(format_args!("{front}/setup#{}", token.expose_secret()))
 }
 
 /// Nothing yet where the link service is let in and has not brought it: who
@@ -309,7 +311,12 @@ fn link_text(d: &Description) -> Result<(), Stop> {
     }
     let told = asks(d, LINK_TEXT)?;
     let link = told["link"].as_str().unwrap_or_default();
-    says(&format!("CYFR_LINK_TEXT={link}"))
+    // Whoever reads the answer reads it by its lines.
+    if link.contains(char::is_control) {
+        let why = "the home has a link that is not one line, which is not repeated";
+        return Err(Stop::Faulted(why.to_owned()));
+    }
+    says(format_args!("CYFR_LINK_TEXT={link}"))
 }
 
 #[cfg(test)]

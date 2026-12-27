@@ -39,17 +39,17 @@ const HEARD: &[(&str, &[&str])] = &[
 
 /// The records that Aqua alone is to hear of, which it does not yet: it posts
 /// no note of its own, and waits for no build.
-const AQUAS_TO_HEAR: [&str; 3] = [
+const DEFERRED_TO_HEAR: [&str; 3] = [
     "compendium.build.ended",
     "opus.schedule.fired",
     "opus.webhook.received",
 ];
 
 /// The record that Aqua is to emit, which its one consumer here waits for.
-const AQUAS_TO_EMIT: (&str, &str) = ("aqua.turn.ended", "sanctum.run");
+const DEFERRED_TO_EMIT: (&str, &str) = ("aqua.turn.ended", "sanctum.run");
 
 /// The consumers that Aqua and Memory are to have, and have not yet.
-const AQUAS_CONSUMERS: [&str; 9] = [
+const DEFERRED_CONSUMERS: [&str; 9] = [
     "aqua.fill",
     "aqua.wake",
     "aqua.work",
@@ -68,7 +68,7 @@ fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
     let mut heard = BTreeSet::new();
     for consumer in DOMAINS.iter().flat_map(|domain| domain.consumers) {
         assert!(
-            !AQUAS_CONSUMERS.contains(&consumer.name),
+            !DEFERRED_CONSUMERS.contains(&consumer.name),
             "{}",
             consumer.name
         );
@@ -79,21 +79,21 @@ fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
         let consumers = consumers.iter();
         consumers.map(move |consumer| (*kind, *consumer))
     });
-    let expected: BTreeSet<_> = expected.chain([AQUAS_TO_EMIT]).collect();
+    let expected: BTreeSet<_> = expected.chain([DEFERRED_TO_EMIT]).collect();
     assert_eq!(heard, expected);
 
     let emitted = DOMAINS.iter().flat_map(|domain| domain.emits);
     let emitted: Vec<_> = emitted.map(|kind| kind.name()).collect();
-    let known = HEARD.iter().map(|(kind, _)| *kind).chain(AQUAS_TO_HEAR);
+    let known = HEARD.iter().map(|(kind, _)| *kind).chain(DEFERRED_TO_HEAR);
     let known: BTreeSet<_> = known.collect();
     assert_eq!(emitted.len(), known.len(), "one is emitted by two");
     assert_eq!(BTreeSet::from_iter(emitted), known);
 
     // And nothing else is amiss with them, as Arca has it.
-    let mut amiss: Vec<_> = AQUAS_TO_HEAR
+    let mut amiss: Vec<_> = DEFERRED_TO_HEAR
         .map(|kind| format!("{kind} has no consumer"))
         .into();
-    let (kind, consumer) = AQUAS_TO_EMIT;
+    let (kind, consumer) = DEFERRED_TO_EMIT;
     amiss.push(format!("{consumer} waits for {kind}, which nobody emits"));
     assert_eq!(arca::unheard(DOMAINS), amiss);
 }
@@ -162,6 +162,46 @@ async fn a_restore_is_done_on_a_full_disk_and_the_home_opens() {
         is("SELECT count(*) FROM opus_live WHERE ended IS NULL"),
         "0"
     );
+}
+
+/// Nothing outside reaches a home before all of it is at work, and what is at
+/// work of one that nobody can reach ends with it.
+#[tokio::test]
+async fn a_home_is_at_work_before_it_is_listened_for() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut told = crate::description::tests::least();
+    let at = taken.local_addr().unwrap().to_string();
+    told["listeners"]["loopback"]["bind"] = at.into();
+    let mut description = crate::description::tests::described(&told).ok().unwrap();
+    let prepared = Prepared::of(&mut description).ok().unwrap();
+    let opening = arca::testkit::opening_with_domains(&arca::testkit::clock(), DOMAINS);
+    let hello = Answer::Hello {
+        v: VERSION.to_owned(),
+        floor: None,
+        intake: IntakeKey {
+            kid: "k1".to_owned(),
+            public_key: "p".repeat(87),
+        },
+    };
+    let opened = Opened {
+        store: opening.store,
+        cap: opening.cap,
+        standing: opening.standing,
+        custody: FakeCustody::default().answers(Ok(hello)).custody(),
+        patience: Patience::begins(),
+    };
+    let root = Scope::root(tokio::runtime::Handle::current());
+    let stopped = home(opened, description, prepared, root.clone()).await;
+    assert!(matches!(stopped, Err(Stop::Unavailable(_))));
+    let names = root.names();
+    let has = |of: &str| names.iter().any(|name| name.starts_with(of));
+    assert!(
+        has("files.blobs") && has("chat.gateway") && has("domains."),
+        "{names:?}"
+    );
+    assert!(!has("listeners."), "{names:?}");
+    root.close(Instant::now() + Duration::from_secs(10)).await;
+    assert_eq!(root.names(), Vec::<String>::new());
 }
 
 /// Each statement and each consumer of every domain is judged against the
@@ -267,7 +307,7 @@ fn stop(end: &str) -> Option<Stop> {
         "exposed" => OpenError::Exposed.into(),
         "denied" => OpenError::Denied.into(),
         "rolled_back" => OpenError::RolledBack {
-            row: generation(1),
+            row: None,
             floor: generation(2),
         }
         .into(),

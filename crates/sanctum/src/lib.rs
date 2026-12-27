@@ -61,7 +61,7 @@ mod vault;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use arca::{AthanorGrant, Consumer, ReadTx, SeatCheck, SecurityCap, Store, Tx, WriteTx};
+use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
@@ -212,14 +212,6 @@ impl Foundation {
         })
     }
 
-    /// Whether anybody began here: a home that was set up has its first
-    /// person.
-    pub async fn is_set_up(&self) -> Result<bool, Refusal> {
-        let cap = self.cap.clone();
-        let people = move |tx: &ReadTx<'_>| tables::Rows::of(tx.read_security(&cap)).people();
-        Ok(self.store.read(people).await? > 0)
-    }
-
     /// Gives the home a setup token in the place of any it had, and answers
     /// it, once: whoever opens it first administers the home.
     pub async fn mint_setup_token(&self) -> Result<Secret<String>, Refusal> {
@@ -332,6 +324,7 @@ impl Sanctum {
 
     /// Gives the home a setup token in the place of any it had, and answers
     /// it, once (`Foundation::mint_setup_token`).
+    #[cfg(any(test, feature = "testkit"))]
     pub async fn mint_setup_token(&self) -> Result<Secret<String>, Refusal> {
         people::mint_setup(&self.core.store, &self.core.cap).await
     }

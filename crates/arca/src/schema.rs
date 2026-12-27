@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use prima::digest::Digest;
 use rusqlite::params;
 
-use crate::db::Db;
+use crate::db::{Db, Site};
 use crate::domain::{BlobColumn, DomainSpec, Migration, SearchIndex, Table};
 use crate::guard::{Mode, OWN, SCOPE, owner};
 use crate::sql;
@@ -163,6 +163,74 @@ pub(crate) fn pending(
     let left = migrations(domains)
         .filter(|(domain, number, _)| !had.contains(&((*domain).to_owned(), *number)));
     Ok(left.collect())
+}
+
+/// What there is in a file by its kind, its name and the table it is on, and
+/// each column of a table: what migrations make, and not what Arca makes
+/// again by itself (`index`).
+fn made(db: &Db) -> rusqlite::Result<BTreeSet<[String; 3]>> {
+    let indexes = indexes(db)?;
+    let own = |name: &str| name.starts_with(HELD) || indexes.iter().any(|it| name.starts_with(it));
+    let there = "SELECT type, name, tbl_name FROM main.sqlite_schema \
+                 WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
+    let there = db.rows(there, [], |row| {
+        Ok([row.get::<_, String>(0)?, row.get(1)?, row.get(2)?])
+    })?;
+    let mut made: BTreeSet<_> = there.into_iter().filter(|it| !own(&it[1])).collect();
+    let tables: Vec<_> = made.iter().filter(|it| it[0] == "table").cloned().collect();
+    for [_, table, _] in tables {
+        for Column { name, kind, .. } in columns(db, &table)? {
+            made.insert([format!("column of {kind}"), name, table.clone()]);
+        }
+    }
+    Ok(made)
+}
+
+/// Fails unless `db`, which has not had `pending`, is a file of an earlier
+/// release: of each domain it had the first migrations there are, and it is
+/// as those make it. One that lacks another, or has what one made that it
+/// does not say it had, is a file of none.
+pub(crate) fn earlier(
+    db: &Db,
+    domains: &[DomainSpec],
+    pending: &[(&'static str, i64, &'static Migration)],
+) -> Result<(), Problem> {
+    let unread = |why| Problem::new("migrations", why);
+    let left = |of: &str, at: i64| {
+        pending
+            .iter()
+            .any(|(domain, number, _)| (*domain, *number) == (of, at))
+    };
+    let alike = Db::open(Site::Memory, db.names.clone()).map_err(unread)?;
+    for (domain, at, migration) in migrations(domains) {
+        if left(domain, at) {
+            continue;
+        }
+        if left(domain, at - 1) {
+            return Err(Problem::new(
+                migration.name,
+                "was run, and the one before it was not",
+            ));
+        }
+        let ran = migrate(&alike, (domain, at, migration), 0);
+        ran.map_err(|why| Problem::new(migration.name, why))?;
+    }
+    let (is, was) = (made(db).map_err(unread)?, made(&alike).map_err(unread)?);
+    match is.symmetric_difference(&was).next() {
+        None => Ok(()),
+        Some(one) => {
+            let [kind, name, table] = one;
+            let how = if is.contains(one) {
+                "is there, and no migration it had makes it"
+            } else {
+                "is not there, and a migration it had makes it"
+            };
+            Err(Problem::new(
+                "migrations",
+                format!("{kind} {name} of {table} {how}"),
+            ))
+        }
+    }
 }
 
 /// Runs one migration and records it, in the transaction that is open.

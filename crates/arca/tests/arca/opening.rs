@@ -109,7 +109,7 @@ async fn a_file_older_than_one_served_is_refused_with_nothing_written() {
     first.lease.release().await.unwrap();
     let before = files(&folder);
     let refused = Err(OpenError::RolledBack {
-        row: Generation::FIRST,
+        row: Some(Generation::FIRST),
         floor: Generation::new(2).unwrap(),
     });
     // Asked again, it is as old as it was.

@@ -30,7 +30,8 @@ use crate::store::{OpenError, Opening, Store, WallTime};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Holder {
     pub activation: Activation,
-    pub generation: Generation,
+    /// None of one that has a home aside which nobody served yet.
+    pub generation: Option<Generation>,
     /// Of which release it is.
     pub release: String,
     /// Which start of which machine it runs in.
@@ -74,9 +75,9 @@ impl Store {
     }
 
     /// Finds the file of `home`, in `folder`, whole, and as this release has
-    /// it: its pages, its migrations and tables, what its rows refer to, and
-    /// the bytes of every blob. Nothing is written. It is refused while
-    /// anybody has the home.
+    /// it or an earlier one had: its pages, its migrations and the tables they
+    /// make, what its rows refer to, and the bytes of every blob. Nothing is
+    /// written. It is refused while anybody has the home.
     pub fn check(
         folder: &Path,
         home: HomeId,
@@ -88,7 +89,9 @@ impl Store {
     /// Opens `home` for whoever changes it while nobody serves it, and asks
     /// no teller which opening was served last. So it keeps the generation
     /// the file has: one that rose here could hide that the file is old. A
-    /// restore that is declared stays so.
+    /// file that is made here has none, and is refused as one that is not
+    /// there is where the home was served before. A restore that is declared
+    /// stays so.
     ///
     /// It is refused while anybody has the home, however long ago they last
     /// renewed.
@@ -184,7 +187,7 @@ fn alone<'p>(
 
 /// Fails unless `db` is this home's and nobody else's by its lease, and has
 /// no migration this release does not.
-fn is_ours(db: &Db, terms: &Terms<'_>) -> Result<Generation, OpenError> {
+fn is_ours(db: &Db, terms: &Terms<'_>) -> Result<Option<Generation>, OpenError> {
     let found = open::found(db, terms)?.ok_or(OpenError::Absent)?;
     if !found.lease.is_free(&here(&*terms.machine, true)) {
         return Err(OpenError::Held);
@@ -239,6 +242,8 @@ pub(crate) fn check(place: &Path, terms: &Terms<'_>) -> Result<(), Fault> {
     let is_current = pending.is_empty();
     if is_current {
         schema::check(&db, terms.domains)?;
+    } else {
+        schema::earlier(&db, terms.domains, &pending)?;
     }
     blobs(&db, place, terms, is_current)
 }

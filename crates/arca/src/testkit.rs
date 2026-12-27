@@ -102,9 +102,10 @@ pub fn clock() -> Clock {
 
 /// Ten bytes no other opening of the same home has, though the clock show the
 /// same. They are the same in every test's fresh home.
-fn of_its_generation(generation: Generation) -> [u8; 10] {
+fn of_its_generation(generation: Option<Generation>) -> [u8; 10] {
     let mut bytes = [0; 10];
-    bytes[2..].copy_from_slice(&generation.get().to_be_bytes());
+    let generation = generation.map_or(0, Generation::get);
+    bytes[2..].copy_from_slice(&generation.to_be_bytes());
     bytes
 }
 

@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::PathBuf;
 
 use prima::task::Tasks as _;
-use sanctum::testing::{AllowGate, Directory, Parts, alice};
+use sanctum::testing::{Account, AllowGate, Directory, Parts, alice, bob};
 use sanctum::{Sanctum, SignInAnswer};
 use tokio::runtime::Handle;
 
@@ -109,7 +109,7 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
 
 /// What `setup-link` has of a home that nobody serves.
 #[tokio::test]
-async fn a_home_is_given_a_token_until_somebody_set_it_up() {
+async fn a_home_is_given_a_token_before_it_is_set_up_and_after() {
     let (place, clock) = (Place::new("sets-up"), arca::testkit::clock());
     let folder = place.0.join("home");
     let domains = &[sanctum::DOMAIN][..];
@@ -117,17 +117,17 @@ async fn a_home_is_given_a_token_until_somebody_set_it_up() {
     let serves = || {
         let opening = arca::testkit::opening_in(&folder, None, domains, &clock).unwrap();
         let parts = Parts {
-            directory: Arc::new(Directory::holding(&[&alice()])),
+            directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
         let base = Foundation::new(opening.store, opening.cap);
         (base.open(parts.ports()), opening.lease)
     };
     const ORIGIN: &str = "https://home.example";
-    let sets_up = async |sanctum: &Sanctum, token: &Secret<String>| {
+    let sets_up = async |sanctum: &Sanctum, account: Account, token: &Secret<String>| {
         let asked = sanctum.people().challenge(ORIGIN).await.unwrap();
         let answer = SignInAnswer {
-            signed: alice().passkey_signs(&asked.request),
+            signed: account.passkey_signs(&asked.request),
             origin: ORIGIN.to_owned(),
             ingress: Ingress::HomeSocket,
         };
@@ -136,33 +136,35 @@ async fn a_home_is_given_a_token_until_somebody_set_it_up() {
     // Of a home that was never opened, and again: the last is the one.
     let (first, last) = (setup_token(aside()).await, setup_token(aside()).await);
     let (sanctum, lease) = serves();
-    let closed = sets_up(&sanctum, &first.unwrap()).await.unwrap_err();
-    assert_eq!(closed.reason.as_str(), "setup_closed");
-    assert_eq!(sets_up(&sanctum, &last.unwrap()).await, Ok(()));
+    let closed = sets_up(&sanctum, alice(), &first.unwrap()).await;
+    assert_eq!(closed.unwrap_err().reason.as_str(), "setup_closed");
+    assert_eq!(sets_up(&sanctum, alice(), &last.unwrap()).await, Ok(()));
     drop(sanctum);
     lease.release().await.unwrap();
-
-    let refused = |made: Result<Secret<String>, Stop>| match made {
-        Err(Stop::Refused(why)) => why,
-        other => panic!("{:?}", other.map(drop)),
-    };
-    assert_eq!(
-        refused(setup_token(aside()).await),
-        "this home is set up already"
-    );
-    // It was let go of all the same.
-    drop(aside());
+    // She is its only administrator, and cannot sign in any more: whoever its
+    // operator gives another link to is one too.
+    let again = setup_token(aside()).await.unwrap();
+    let (sanctum, lease) = serves();
+    assert_eq!(sets_up(&sanctum, bob(), &again).await, Ok(()));
+    let spent = sets_up(&sanctum, bob(), &again).await.unwrap_err();
+    assert_eq!(spent.reason.as_str(), "setup_closed");
+    drop(sanctum);
+    lease.release().await.unwrap();
 
     // One that a declared restore would take away is not made.
     let folder = place.0.join("restored");
     let aside = || arca::testkit::opening_aside(&folder, domains, &clock).unwrap();
     aside().lease.release().await.unwrap();
     arca::testkit::declare_restore_in(&folder, domains, &clock).unwrap();
-    let why = refused(setup_token(aside()).await);
+    let Err(Stop::Refused(why)) = setup_token(aside()).await else {
+        panic!("the restore would take it away")
+    };
     assert!(
         why.starts_with("a restore of this home is declared"),
         "{why}"
     );
+    // The home was let go of all the same.
+    drop(aside());
 }
 
 #[test]

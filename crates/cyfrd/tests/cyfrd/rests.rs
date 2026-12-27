@@ -71,6 +71,63 @@ fn a_home_rests_while_nobody_is_connected_and_is_at_work_while_anybody_is() {
     assert_eq!(started.ended(), (code("drained"), String::new()));
 }
 
+/// Whoever supervises a home may read nothing for a while, and the pipe is
+/// full then. That the home is at work again is not lost: it would be closed
+/// under whoever is there.
+#[test]
+fn a_supervisor_that_is_behind_hears_that_the_home_is_at_work_all_the_same() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let place = Place::new();
+    let _teller = teller(&place.at("run/teller.sock"));
+    let at = port();
+    let description = place.describes(at, &json!({ "status_fd": 5 }));
+    let mut to = PathBuf::new();
+    let (started, read) = Started::unheard(&place, |pipe| {
+        to = pipe.to_owned();
+        serves(&description, pipe)
+    });
+    let (says, lines) = mpsc::channel();
+    let (goes_on, waits) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        for line in BufReader::new(read).lines().map(Result::unwrap) {
+            let is_idle = line == r#"{"t":"idle"}"#;
+            if !line.is_empty() && says.send(line).is_err() {
+                return;
+            }
+            // It reads nothing from here on, until it is told to.
+            if is_idle && waits.recv().is_err() {
+                return;
+            }
+        }
+    });
+    let hears = || lines.recv_timeout(WITHIN).unwrap();
+    assert!(hears().starts_with(r#"{"t":"ready""#));
+    assert_eq!(hears(), r#"{"t":"idle"}"#);
+    let mut fills = std::fs::File::options();
+    let nonblocking = i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).unwrap();
+    let mut fills = fills
+        .write(true)
+        .custom_flags(nonblocking)
+        .open(&to)
+        .unwrap();
+    for piece in [4096, 1] {
+        while fills.write(&vec![b'\n'; piece]).is_ok() {}
+    }
+    let shell = socket(at);
+    thread::sleep(QUIET);
+    // Its lease went on meanwhile, and so it is there and answers.
+    let roster = super::admin::state(&description);
+    assert_eq!(roster, "open");
+    goes_on.send(()).unwrap();
+    assert_eq!(hears(), r#"{"t":"busy"}"#);
+    drop(shell);
+    assert_eq!(hears(), r#"{"t":"idle"}"#);
+    // A last line it has no room for is waited for, and not for ever.
+    while fills.write(b"\n").is_ok() {}
+    started.tells(Signal::TERM);
+    assert_eq!(started.ended().0, code("drained"));
+}
+
 /// The link service's channel to the home that listens for it at `at`, open,
 /// with the link `brings` said over it.
 fn link_channel(at: &Path, brings: &str) -> UnixStream {
@@ -119,6 +176,20 @@ fn a_home_is_at_work_while_the_link_service_is_there_and_tells_its_link() {
     let link = || super::admin::link_text(&description);
     assert_eq!(link(), "");
     let brought = "cyfr://link/1/4000/tcpGFwW";
+    // One that would be two lines, whoever tells it, is no link: the channel
+    // is closed on whoever brings it.
+    let mut refused = link_channel(&at, "cyfr://link/1\nCYFR_ROSTER={}");
+    assert_eq!(started.any_line(), Some(busy.clone()));
+    let mut last = Vec::new();
+    let _ = refused.read_to_end(&mut last);
+    assert_eq!(
+        last[..4],
+        [0x88, 2, 0x03, 0xf0],
+        "closed with 1008: {last:?}"
+    );
+    assert_eq!(link(), "");
+    drop(refused);
+    assert_eq!(started.any_line(), Some(idle.clone()));
     let channel = link_channel(&at, brought);
     assert_eq!(started.any_line(), Some(busy));
     let until = Instant::now() + WITHIN;

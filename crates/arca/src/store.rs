@@ -85,7 +85,8 @@ pub enum OpenError {
     Denied,
     /// The file is older than one already served. Nothing was written.
     RolledBack {
-        row: Generation,
+        /// None of a file that was never served.
+        row: Option<Generation>,
         floor: Generation,
     },
     /// A newer release wrote the file: it had a migration that this one does
@@ -319,7 +320,7 @@ impl Machine for ThisMachine {
     }
 }
 
-fn random(_: Generation) -> [u8; 10] {
+fn random(_: Option<Generation>) -> [u8; 10] {
     let mut bytes = [0; 10];
     rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())
         .expect("the kernel gives ten bytes once it has started");
@@ -553,8 +554,11 @@ impl Store {
         self.0.claim.activation
     }
 
+    /// Which opening that serves the home this is, counting from the first.
+    /// One that has it aside is none, and says the last there was, or the
+    /// first that there will be.
     pub fn generation(&self) -> Generation {
-        self.0.claim.generation
+        self.0.claim.generation.unwrap_or(Generation::FIRST)
     }
 
     /// Whether the disk has room, from memory. It is looked at every few
