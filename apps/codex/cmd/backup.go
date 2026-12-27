@@ -417,7 +417,7 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	parts = append(parts, "compose")
 
-	data, err := json.MarshalIndent(snapshotManifest{
+	record := snapshotManifest{
 		Version:        release,
 		TakenAt:        now.Format(time.RFC3339),
 		Parts:          parts,
@@ -425,7 +425,11 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		Scaffold:       managed,
 		TakenBy:        u.command,
 		Complete:       true,
-	}, "", "  ")
+	}
+	if err := checkTaken(dir, record); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
 		return err
 	}

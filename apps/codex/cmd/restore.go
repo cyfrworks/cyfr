@@ -136,49 +136,67 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	case err != nil:
 		return nil, refuse("snapshot.json does not read (%v)", err)
 	}
+	s, err := checkSnapshot(dir, m)
+	var env badEnv
+	switch {
+	case errors.As(err, &env):
+		return nil, snapshotEnvRefused(dir, env.error)
+	case err != nil:
+		return nil, refuse("%v", err)
+	}
+	return s, nil
+}
+
+// badEnv is a snapshot's .env that does not read, or that the engine
+// refuses.
+type badEnv struct{ error }
+
+// checkSnapshot is readSnapshot of the parts in dir as the record m names
+// them, whether or not it is written there yet.
+func checkSnapshot(dir string, m snapshotManifest) (*snapshotFiles, error) {
 	s := &snapshotFiles{dir: dir, manifest: m, parts: map[string]bool{}}
 	switch {
 	case !m.Complete:
-		return nil, refuse("snapshot.json does not say complete")
+		return nil, errors.New("snapshot.json does not say complete")
 	case m.Version == "":
-		return nil, refuse("snapshot.json names no release")
+		return nil, errors.New("snapshot.json names no release")
 	case m.StorageAdapter != "local" && m.StorageAdapter != "s3":
-		return nil, refuse("snapshot.json's storage adapter %q is neither local nor s3", m.StorageAdapter)
+		return nil, fmt.Errorf("snapshot.json's storage adapter %q is neither local nor s3", m.StorageAdapter)
 	}
 	if _, err := time.Parse(time.RFC3339, m.TakenAt); err != nil {
-		return nil, refuse("snapshot.json's taken_at %q is no time", m.TakenAt)
+		return nil, fmt.Errorf("snapshot.json's taken_at %q is no time", m.TakenAt)
 	}
 	for _, part := range m.Parts {
 		if !slices.Contains(snapshotParts, part) {
-			return nil, refuse("snapshot.json lists %q, which is no part cyfr restore knows", part)
+			return nil, fmt.Errorf("snapshot.json lists %q, which is no part cyfr restore knows", part)
 		}
 		if s.parts[part] {
-			return nil, refuse("snapshot.json lists %q twice", part)
+			return nil, fmt.Errorf("snapshot.json lists %q twice", part)
 		}
 		s.parts[part] = true
 	}
 	if !s.parts[".env"] {
-		return nil, refuse("snapshot.json does not list the part .env")
+		return nil, errors.New("snapshot.json does not list the part .env")
 	}
 	if info, err := os.Lstat(s.path(".env")); err != nil || !info.Mode().IsRegular() {
-		return nil, refuse("its .env is not a regular file")
+		return nil, errors.New("its .env is not a regular file")
 	}
 	// Which parts it is to hold is its .env's to say, which is refused here
 	// as below where it does not read.
 	values, err := access.ReadEnvValues(s.path(".env"))
 	if err != nil {
-		return nil, snapshotEnvRefused(dir, err)
+		return nil, badEnv{err}
 	}
 	if err := checkParts(s, values); err != nil {
-		return nil, refuse("%v", err)
+		return nil, err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, refuse("the directory does not read (%v)", err)
+		return nil, fmt.Errorf("the directory does not read (%v)", err)
 	}
 	for _, entry := range entries {
 		if name := entry.Name(); name != "snapshot.json" && !s.parts[name] {
-			return nil, refuse("it holds %s, which snapshot.json does not list", name)
+			return nil, fmt.Errorf("it holds %s, which snapshot.json does not list", name)
 		}
 	}
 	for part := range s.parts {
@@ -186,33 +204,33 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 		dir := slices.Contains(folderParts, part)
 		switch {
 		case err != nil:
-			return nil, refuse("snapshot.json lists %s, which is not there", part)
+			return nil, fmt.Errorf("snapshot.json lists %s, which is not there", part)
 		case dir && !info.IsDir():
-			return nil, refuse("%s is not a directory", part)
+			return nil, fmt.Errorf("%s is not a directory", part)
 		case !dir && !info.Mode().IsRegular():
-			return nil, refuse("%s is not a regular file", part)
+			return nil, fmt.Errorf("%s is not a regular file", part)
 		}
 	}
 	if err := checkScaffoldPart(s); err != nil {
-		return nil, refuse("%v", err)
+		return nil, err
 	}
 	if err := checkContents(s); err != nil {
-		return nil, refuse("%v", err)
+		return nil, err
 	}
 	if s.parts[linkRegionPart] {
 		// The link service's own reader: what it refuses, the restored
 		// link service would not start on.
 		region, err := link.ReadRegion(s.path(linkRegionPart))
 		if err != nil {
-			return nil, refuse("its %s does not hold a relay region's number, so the link could not run on it", linkRegionPart)
+			return nil, fmt.Errorf("its %s does not hold a relay region's number, so the link could not run on it", linkRegionPart)
 		}
 		s.region = int(region)
 		compose, err := os.ReadFile(s.path("compose"))
 		if err != nil {
-			return nil, refuse("its compose file does not read (%v)", err)
+			return nil, fmt.Errorf("its compose file does not read (%v)", err)
 		}
 		if !declaredServices(compose)[linkService] {
-			return nil, refuse("it holds the link's relay region (%s), but its compose file declares no %s service to put it back for", linkRegionPart, linkService)
+			return nil, fmt.Errorf("it holds the link's relay region (%s), but its compose file declares no %s service to put it back for", linkRegionPart, linkService)
 		}
 	}
 	// The snapshot's .env becomes the project's, so it is refused before
@@ -220,7 +238,7 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	// starts: a COMPOSE_* setting in any form, then a head that does not
 	// boot.
 	if err := access.CheckEnvFile(s.path(".env")); err != nil {
-		return nil, snapshotEnvRefused(dir, err)
+		return nil, badEnv{err}
 	}
 	return s, nil
 }
@@ -1059,7 +1077,7 @@ func (r *restorer) declare() error {
 	if r.declared, err = readDeclaration(output); err != nil {
 		return fmt.Errorf("%s did not answer a declaration (%v)", declareWords, err)
 	}
-	return nil
+	return r.checkDeclared()
 }
 
 // declaredRestore is one CYFR the declaration declared the restore in.

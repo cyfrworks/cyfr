@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -56,20 +57,40 @@ var toldFiles = []string{homePart + "/" + path.Base(access.HomeDescription), tel
 // linkOwner is the link service's user, whose the relay region is.
 const linkOwner = "10003:10001"
 
-// placeDatabase reads, before anything stops, that the home has its database
-// and its teller a keyring, and refuses one that has not: a snapshot of it
-// would hold data nobody can read, or none.
+// placeDatabase reads, before anything stops, that the home and its teller
+// have the files without which a snapshot of them would hold data nobody can
+// read, or none, and refuses ones that have not. What is in them is read once
+// they are copied (checkTaken).
 func (u *updater) placeDatabase() error {
-	for _, at := range []struct{ folder, name, what string }{
-		{access.HomeFolder, path.Base(u.config.dbPath), "database"},
-		{access.TellerFolder, "keyring.json", "keyring"},
+	folders, err := u.listThroughStack(u.ctx, placeRoot, true)
+	if err != nil {
+		return u.unplaced(err)
+	}
+	for _, at := range []struct {
+		folder string
+		files  map[string]string
+	}{
+		{access.HomeFolder, map[string]string{path.Base(u.config.dbPath): "database", path.Base(access.HomeDescription): "description"}},
+		{access.TellerFolder, map[string]string{keyringFile: "keyring", floorFile: "keyring's floor"}},
 	} {
-		there, err := u.fileThroughStack(u.ctx, at.folder, at.name)
-		if err != nil || there == nil {
-			return fmt.Errorf("CYFR's %s is not at data/%s/%s, so cyfr %s cannot snapshot it (it is there once CYFR has started); %s", at.what, path.Base(at.folder), at.name, u.command, u.unchanged(nothingWasChanged))
+		var in []stackEntry
+		if slices.ContainsFunc(folders, func(e stackEntry) bool { return e.path == at.folder && e.kind == 'd' }) {
+			if in, err = u.listThroughStack(u.ctx, at.folder, true); err != nil {
+				return u.unplaced(err)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(at.files)) {
+			if !slices.ContainsFunc(in, func(e stackEntry) bool { return e.path == path.Join(at.folder, name) && e.kind == 'f' && e.size > 0 }) {
+				return fmt.Errorf("CYFR's %s is not at data/%s/%s, or there is nothing in it, so cyfr %s cannot snapshot it (it is there once CYFR has started); %s", at.files[name], path.Base(at.folder), name, u.command, u.unchanged(nothingWasChanged))
+			}
 		}
 	}
 	return nil
+}
+
+// unplaced is the refusal of a home whose folders did not read.
+func (u *updater) unplaced(err error) error {
+	return fmt.Errorf("What is in data/ could not be read through the stack (%v), so cyfr %s cannot snapshot it; %s", err, u.command, u.unchanged(nothingWasChanged))
 }
 
 // fileThroughStack is the regular file name directly in the container folder
@@ -133,7 +154,7 @@ func checkParts(s *snapshotFiles, _ map[string]string) error {
 
 // checkContents refuses a snapshot whose home would not open: a database that
 // is no SQLite file, a description of another home than .env's, or a teller's
-// folder without its keyring or its floor.
+// folder that no teller of that home reads (checkTeller).
 func checkContents(s *snapshotFiles) error {
 	home := s.path(homePart)
 	head := make([]byte, len(sqliteMagic))
@@ -163,13 +184,7 @@ func checkContents(s *snapshotFiles) error {
 	if described.HomeID == "" || described.HomeID != values[access.InstanceVar] {
 		return fmt.Errorf("its home is CYFR %q, and its .env names CYFR %q (%s)", described.HomeID, values[access.InstanceVar], access.InstanceVar)
 	}
-	for _, name := range []string{"keyring.json", "floor"} {
-		info, err := os.Lstat(filepath.Join(s.path(tellerPart), name))
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return fmt.Errorf("its %s folder holds no %s, without which nothing in its database is read again", tellerPart, name)
-		}
-	}
-	return nil
+	return checkTeller(s.path(tellerPart), described.HomeID)
 }
 
 // placed is where the put-back writes: the home's folders, always at their
@@ -387,8 +402,10 @@ func ownedArchive(out io.Writer, root *os.Root, f owned, said io.Writer) error {
 // linkRegionScript writes the region it is given, its second argument, over
 // the file it is given, its first, and gives it and its folder to the link
 // service's user: a file beside it, synced, renamed into place, and the folder
-// synced, so the region is the one before or the snapshot's whole.
-const linkRegionScript = `set -e; umask 077; f="$1"; d="${f%/*}"; t="$d/.region-restore"; trap 'rm -f "$t"' EXIT; chown ` + linkOwner + ` "$d"; chmod 0700 "$d"; printf '%s\n' "$2" >"$t"; chown ` + linkOwner + ` "$t"; sync "$t"; mv -f "$t" "$f"; sync "$d"`
+// synced, so the region is the one before or the snapshot's whole. The folder
+// is another user's to write in, so the file is made new and never through a
+// link of theirs.
+const linkRegionScript = `set -eC; umask 077; f="$1"; d="${f%/*}"; t="$d/.region-restore"; trap 'rm -f "$t"' EXIT; rm -f "$t"; chown ` + linkOwner + ` "$d"; chmod 0700 "$d"; printf '%s\n' "$2" >"$t"; chown -h ` + linkOwner + ` "$t"; sync "$t"; mv -f -T "$t" "$f"; sync "$d"`
 
 // writeLinkRegion puts the snapshot's relay region where the restored link
 // service reads it (link.RegionFile), in place of this machine's, in the
@@ -419,3 +436,32 @@ func (r *restorer) writeLinkRegion() error {
 // readerService is the service through whose image a snapshot reads the home's
 // folders and a restore writes them: cyfrd's holds no program for it.
 const readerService = "locus"
+
+// checkTaken holds a snapshot in dir to all that a restore of it would be held
+// to, before record is written there and makes it one: what a home and its
+// teller left in their folders is copied as it is, and one that would not open
+// again is worth nothing. The CYFR it was copied of is as it was, and is
+// started again.
+func checkTaken(dir string, record snapshotManifest) error {
+	if _, err := checkSnapshot(dir, record); err != nil {
+		return keptRefused{fmt.Errorf("a restore would refuse what was copied, since %w", err)}
+	}
+	return nil
+}
+
+// checkDeclared holds the declaration to the one home there is, the one whose
+// snapshot was put back: a restore declared for none, or for another, is not
+// declared.
+func (r *restorer) checkDeclared() error {
+	values, err := access.ReadEnvValues(r.snap.path(".env"))
+	if err != nil {
+		return fmt.Errorf("the snapshot's .env does not read (%v)", err)
+	}
+	own := values[access.InstanceVar]
+	if len(r.declared) != 1 || r.declared[0].instance != own {
+		said := r.declaredWords()
+		r.declared = nil
+		return fmt.Errorf("%s declared the restore %s, and it is to be declared in the one CYFR of the snapshot, and no other", declareWords, said)
+	}
+	return nil
+}

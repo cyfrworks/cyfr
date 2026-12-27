@@ -6,6 +6,7 @@ package cmd
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -41,20 +42,22 @@ func (s *updateScenario) stackReads() []string {
 	return reads
 }
 
-// archive is a tar stream of entries, each written as given.
+// archive is a tar stream of entries, each written as given, a file holding
+// what storageFiles has by its name.
 func archive(t *testing.T, entries ...*tar.Header) string {
 	t.Helper()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for _, h := range entries {
+		content := cmp.Or(storageFiles[h.Name], "bytes")
 		if h.Typeflag == tar.TypeReg && h.Size == 0 {
-			h.Size = int64(len("bytes"))
+			h.Size = int64(len(content))
 		}
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
 		}
 		if h.Typeflag == tar.TypeReg {
-			tw.Write([]byte("bytes"))
+			tw.Write([]byte(content))
 		}
 	}
 	if err := tw.Close(); err != nil {
@@ -105,7 +108,11 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 	t.Run("a pipe", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.backupScaffold()
-		s.answer("tar.out", archive(t, root, &tar.Header{Name: storageAt + "/pipe", Typeflag: tar.TypeFifo, Mode: 0o644}))
+		entries := []*tar.Header{root, {Name: storageAt + "/pipe", Typeflag: tar.TypeFifo, Mode: 0o644}}
+		for name := range storageFiles {
+			entries = append(entries, &tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o600})
+		}
+		s.answer("tar.out", archive(t, entries...))
 		out, err := s.backup()
 		if err != nil || !strings.Contains(out, "Skipped /"+storageAt+"/pipe, neither a file, a directory nor a link.\n") {
 			t.Fatalf("cyfr backup answered %v:\n%s", err, out)

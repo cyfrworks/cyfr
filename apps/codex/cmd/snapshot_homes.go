@@ -203,9 +203,9 @@ func (u *updater) checkKept() error {
 	return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasStopped))
 }
 
-// keptRefused is a refusal of the snapshot's read of the folders programs
-// keep: the update then starts the stack it stopped, as the backup does,
-// since nothing was changed.
+// keptRefused is a refusal of what a snapshot is taken of, the folders programs
+// keep or what a restore would not take back (checkTaken): the update then
+// starts the stack it stopped, as the backup does, since nothing was changed.
 type keptRefused struct{ error }
 
 func (k keptRefused) Unwrap() error { return k.error }

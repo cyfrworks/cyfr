@@ -707,3 +707,11 @@ func checkContents(s *snapshotFiles) error {
 // The link's relay region is held (linkRegionPart): it is part of the link
 // every installation saved, as the tunnel key in .env is.
 var snapshotParts = []string{"database", "database-wal", "storage", hostPart, cyfrsPart, "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}
+
+// checkTaken is asked of a snapshot in dir before record is written there: the
+// server's own boot decides on what it holds.
+func checkTaken(string, snapshotManifest) error { return nil }
+
+// checkDeclared is asked of a declaration that reads: it names every CYFR the
+// machine holds, none among them.
+func (r *restorer) checkDeclared() error { return nil }

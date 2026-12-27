@@ -302,3 +302,7 @@ const testHomeLine = ""
 
 // screenToken is the .env line of the setup token of the screen tests' folder.
 const screenToken = "CYFR_SETUP_TOKEN=the-token\n"
+
+// storageFiles are the files without which no snapshot of the storage stands,
+// by their names in its archive: none.
+var storageFiles map[string]string

@@ -6,7 +6,11 @@
 package cmd
 
 import (
+	"crypto/ecdh"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -78,10 +82,10 @@ func shippedCompose(t *testing.T) []byte {
 func scenarioData(write func(path, data string, mode os.FileMode)) {
 	write(databaseAt, sqliteBytes, 0600)
 	write(databaseAt+"-wal", "sqlite-wal", 0600)
-	write("data/home/home.json", `{"version":1,"home_id":"scenarioscenario"}`, 0400)
+	write("data/home/home.json", scenarioDescription, 0400)
 	write("data/home/blobs/ab/x", "blob", 0600)
 	write("data/teller/keyring.json", scenarioRing, 0600)
-	write("data/teller/floor", "7\n", 0600)
+	write("data/teller/floor", scenarioFloor, 0600)
 	write("data/teller/policy.json", `{"private_hosts":[],"certificate_roots":[]}`, 0400)
 	write("kept/person/work/file", "kept", 0600)
 	if err := os.Symlink("blobs/ab", filepath.Join("data", "home", "current")); err != nil {
@@ -89,9 +93,31 @@ func scenarioData(write func(path, data string, mode os.FileMode)) {
 	}
 }
 
-// scenarioRing is the scenarios' keyring, which nothing but the teller's
-// folder and its part of a snapshot ever holds.
-const scenarioRing = `{"primary":"k1","keys":{"k1":"keyring-secret-value"}}`
+// scenarioRing is the scenarios' keyring as a teller writes one, whose master
+// key scenarioMaster nothing but the teller's folder and its part of a snapshot
+// ever holds, and scenarioFloor its floor.
+var scenarioRing = tellerRing("k1", scenarioMaster, 1)
+
+const (
+	scenarioMaster = "a2V5cmluZy1zZWNyZXQtdmFsdWUtb2Ytc2NlbmFyaW8"
+	scenarioFloor  = `{"home":"scenarioscenario","generation":7}`
+	// scenarioDescription is as much of the home's description as cyfr reads.
+	scenarioDescription = `{"version":1,"home_id":"scenarioscenario"}`
+)
+
+// tellerRing is a keyring of the one master key master, labelled label, whose
+// intake key is the private key of the number scalar.
+func tellerRing(label, master string, scalar byte) string {
+	private := make([]byte, 32)
+	private[31] = scalar
+	key, err := ecdh.P256().NewPrivateKey(private)
+	if err != nil {
+		panic(err)
+	}
+	digest := sha256.Sum256(key.PublicKey().Bytes())
+	text := base64.RawURLEncoding.EncodeToString
+	return fmt.Sprintf(`{"primary":%q,"keys":{%q:%q},"intake":{%q:%q},"since":1798000000}`, label, label, master, text(digest[:9]), text(private))
+}
 
 // scenarioConfig is what compose resolves the scenario's stack to, env in
 // cyfrd's environment.
@@ -299,9 +325,9 @@ func forgetSetup(t *testing.T) {
 const saysWhoIsSetUp = false
 
 // readsBeforeStop is how many reads through the stack a snapshot takes before
-// the stop: those that place the database and the keyring, the look for names
-// no restore writes back, and the room's two measures.
-const readsBeforeStop = 7
+// the stop: the three that place what a home and its teller cannot be without,
+// the look for names no restore writes back, and the room's two measures.
+const readsBeforeStop = 6
 
 // composedSecret is the .env line of a secret of the stack's own.
 const composedSecret = "CYFR_LOCUS_BACKENDS_KEY=" + keyBase + "\n"
@@ -350,3 +376,7 @@ func ownWork(*testing.T) [][]string { return nil }
 // screenToken is the .env line of the setup token of the screen tests' folder:
 // none is kept there.
 const screenToken = ""
+
+// storageFiles are the files without which no snapshot of the home stands, by
+// their names in its archive.
+var storageFiles = map[string]string{storageAt + "/home.db": sqliteBytes, storageAt + "/home.json": scenarioDescription}
