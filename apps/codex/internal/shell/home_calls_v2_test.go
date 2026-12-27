@@ -834,12 +834,26 @@ func TestRefusal_OnlyAClassByWhichNothingIsDoneSaysSo(t *testing.T) {
 // An object is read as it was written: a member named twice, anything but
 // one object, and anything after it make it none.
 func TestReadObject_TakesNoMemberTwiceAndNothingAfter(t *testing.T) {
-	if members, ok := readObject([]byte(` {"a": {"b":1,"b":2}, "c" : [1, {"d":1}] } `)); !ok || len(members) != 2 ||
-		string(members["a"]) != `{"b":1,"b":2}` || string(members["c"]) != `[1, {"d":1}]` {
+	if members, ok := readObject([]byte(` {"a": {"b":1,"c":2}, "c" : [1, {"d":1}, {"d":1}] } `)); !ok || len(members) != 2 ||
+		string(members["a"]) != `{"b":1,"c":2}` || string(members["c"]) != `[1, {"d":1}, {"d":1}]` {
 		t.Errorf("an object reads as %s (%v)", members, ok)
 	}
 	if members, ok := readObject([]byte(`{}`)); !ok || len(members) != 0 {
 		t.Errorf("an empty object reads as %v (%v)", members, ok)
+	}
+	nested := func(depth int) string {
+		return strings.Repeat(`{"a":[`, depth) + `1` + strings.Repeat(`]}`, depth)
+	}
+	if _, ok := readObject([]byte(nested(maxDepth / 2))); !ok {
+		t.Error("an object as deep as is read is not read")
+	}
+	for _, raw := range []string{
+		`{"a":{"b":1,"b":2}}`, `{"a":{"b":1,"\u0062":1}}`, `{"a":[{"b":1},{"b":1,"b":1}]}`, `{"a":[[{"c":{"d":1,"d":1}}]]}`,
+		`{"a":1,"b":{"a":1,"c":{"a":1,"a":1}}}`, nested(maxDepth/2 + 1), `{"a":[1}`, `{"a":{"b":1]}`,
+	} {
+		if members, ok := readObject([]byte(raw)); ok {
+			t.Errorf("%.60s reads as %v", raw, members)
+		}
 	}
 	for _, raw := range []string{
 		`{"a":1,"a":1}`, `{"a":1,"b":2,"a":3}`, `{"a":1,"\u0061":2}`, `{"a":1}{"b":2}`, `{"a":1} 2`, `{"a":1}}`,
@@ -874,6 +888,35 @@ func TestAnswers_AMemberNamedTwiceIsNoAnswer(t *testing.T) {
 	var challenge json.RawMessage
 	if answerNamed(json.RawMessage(`{"challenge":{},"challenge":{}}`), "challenge", &challenge) {
 		t.Error("a challenge named twice is read")
+	}
+	// A challenge is handed on as it was written, to be read and signed: one
+	// that names a member twice, however it spells it, is handed to nobody.
+	if got, err := unlockChallenge(json.RawMessage(`{"challenge":{"purpose":"unlock","nonce":"n"}}`)); err != nil || string(got) != `{"purpose":"unlock","nonce":"n"}` {
+		t.Errorf("a challenge reads as %s (%v)", got, err)
+	}
+	for _, raw := range []string{
+		`{"challenge":{"purpose":"lock","purp\u006fse":"unlock"}}`,
+		`{"challenge":{"purpose":"unlock","purpose":"unlock"}}`,
+		`{"challenge":{"purpose":"unlock","bound":{"home":"a","home":"b"}}}`,
+	} {
+		if got, err := unlockChallenge(json.RawMessage(raw)); err == nil {
+			t.Errorf("%s is handed on as %s", raw, got)
+		}
+	}
+	var waiting struct {
+		Devices []map[string]any `json:"devices"`
+	}
+	if !answerNamed(json.RawMessage(`{"waiting":{"devices":[{"at":1,"device":"d","name":"n"},{"at":1,"device":"e","name":"n"}]}}`), "waiting", &waiting) || len(waiting.Devices) != 2 {
+		t.Error("the devices that wait are not read")
+	}
+	for _, raw := range []string{
+		`{"waiting":{"devices":[{"at":1,"device":"d","name":"Mallory","name":"n"}]}}`,
+		`{"waiting":{"devices":[{"at":1,"device":"d","name":"n"},{"at":1,"device":"e","device":"d","name":"n"}]}}`,
+		`{"waiting":{"devices":[{"at":1,"device":"d","n\u0061me":"n","name":"n"}]}}`,
+	} {
+		if answerNamed(json.RawMessage(raw), "waiting", &waiting) {
+			t.Errorf("%s is read as the devices that wait", raw)
+		}
 	}
 	for _, raw := range []string{
 		`{"class":"internal","class":"forbidden","reason":"example","message":"No.","stage":"handler"}`,
@@ -931,5 +974,35 @@ func TestAnswers_AMemberNamedTwiceLeavesTheOutcomeUnknown(t *testing.T) {
 				t.Fatalf("%s is said as:\n%s", name, page)
 			}
 		})
+	}
+}
+
+// A device that waits is offered only from a list no entry of which names
+// a member twice: of two names, or two ids, nobody says which is meant.
+func TestDevice_AnEntryThatNamesAMemberTwiceIsNotOffered(t *testing.T) {
+	for name, entry := range map[string]string{
+		"two names":             `{"at":1790000000000,"device":"` + waitingRef + `","name":"Mallory's","name":"A laptop"}`,
+		"two ids":               `{"at":1790000000000,"device":"sha256:` + strings.Repeat("0", 64) + `","device":"` + waitingRef + `","name":"A laptop"}`,
+		"a name spelled out":    `{"at":1790000000000,"device":"` + waitingRef + `","n\u0061me":"Mallory's","name":"A laptop"}`,
+		"another entry's twice": `{"at":1790000000000,"device":"` + waitingRef + `","name":"A laptop"},{"at":1,"at":2,"device":"x","name":"y"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, b, _ := deviceAsked(t)
+			home.mu.Lock()
+			home.waitingWritten = &written{answer: `{"waiting":{"devices":[` + entry + `]}}`}
+			home.mu.Unlock()
+			if page := body(b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)); strings.Contains(page, "<h1>Let ") ||
+				!strings.Contains(page, "CYFR no longer holds that request, so no device was let in.") {
+				t.Fatalf("a device was offered from a list with %s:\n%s", name, page)
+			}
+		})
+	}
+	// The same list with each member once is offered.
+	home, b, _ := deviceAsked(t)
+	home.mu.Lock()
+	home.waitingWritten = &written{answer: `{"waiting":{"devices":[{"at":1790000000000,"device":"` + waitingRef + `","name":"A laptop"}]}}`}
+	home.mu.Unlock()
+	if page := body(b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)); !strings.Contains(page, "<h1>Let A laptop in?</h1>") {
+		t.Fatalf("the device is not offered:\n%s", page)
 	}
 }

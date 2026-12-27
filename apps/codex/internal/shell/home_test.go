@@ -83,6 +83,9 @@ type fakeHome struct {
 	// system.settle the CYFR took and a pairing.settle that admits are
 	// answered or refused with.
 	settleWritten, admitWritten *written
+	// waitingWritten, when set, is the very bytes pairing.waiting is
+	// answered with.
+	waitingWritten *written
 	// settleRefused and admitRefused, when set, are what a system.settle
 	// the CYFR took and a pairing.settle that admits are refused with, as
 	// they are, whatever they hold.

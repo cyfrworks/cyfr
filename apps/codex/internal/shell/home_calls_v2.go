@@ -27,43 +27,66 @@ import (
 // device in.
 const unlockToApprove = "Unlock this device first, then let the device in again from the page that asked."
 
+// maxDepth is how deep what a CYFR writes is read: far past anything the
+// catalog has.
+const maxDepth = 64
+
+// eachMemberOnce reads one JSON value from dec and is whether no object of
+// it, at any depth to maxDepth, names a member twice.
+func eachMemberOnce(dec *json.Decoder, depth int) bool {
+	opens, err := dec.Token()
+	if err != nil || depth > maxDepth {
+		return false
+	}
+	closes := json.Delim('}')
+	switch opens {
+	case json.Delim('{'):
+		named := map[string]bool{}
+		for dec.More() {
+			name, err := dec.Token()
+			key, text := name.(string)
+			if err != nil || !text || named[key] || !eachMemberOnce(dec, depth+1) {
+				return false
+			}
+			named[key] = true
+		}
+	case json.Delim('['):
+		closes = json.Delim(']')
+		for dec.More() {
+			if !eachMemberOnce(dec, depth+1) {
+				return false
+			}
+		}
+	default:
+		return true
+	}
+	closed, err := dec.Token()
+	return err == nil && closed == closes
+}
+
 // readObject reads raw as one JSON object, each member's value as it was
-// written: no member is named twice, and nothing follows the object. A
-// reader that took the last of two members by one name would read another
-// object than the one that was sent.
+// written: no member is named twice, in it or in any object within it, and
+// nothing follows it. A reader that took the last of two members by one
+// name would read another object than the one that was sent.
 func readObject(raw []byte) (map[string]json.RawMessage, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	if opens, err := dec.Token(); err != nil || opens != json.Delim('{') {
-		return nil, false
-	}
-	members := map[string]json.RawMessage{}
-	for dec.More() {
-		name, err := dec.Token()
-		key, named := name.(string)
-		if _, twice := members[key]; err != nil || !named || twice {
-			return nil, false
-		}
-		var value json.RawMessage
-		if dec.Decode(&value) != nil {
-			return nil, false
-		}
-		members[key] = value
-	}
-	if closes, err := dec.Token(); err != nil || closes != json.Delim('}') {
+	if !eachMemberOnce(dec, 0) {
 		return nil, false
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, false
 	}
-	return members, true
+	var members map[string]json.RawMessage
+	return members, json.Unmarshal(raw, &members) == nil && members != nil
 }
 
 // answerNamed reads the home's answer to a call as the one named name, into
 // what: an object of that one member (contracts/catalog). Where what is a
 // struct, the answer's body is an object of the members the struct names
-// and no other, each spelled exactly as it names it and none twice: the
-// catalog's objects are closed, and a body that is not one of them is no
-// answer.
+// and no other, each spelled exactly as it names it: the catalog's objects
+// are closed, and a body that is not one of them is no answer. Whatever
+// what is, no object of the answer names a member twice, at any depth
+// (readObject).
 func answerNamed(raw json.RawMessage, name string, what any) bool {
 	answer, ok := readObject(raw)
 	if !ok || len(answer) != 1 {

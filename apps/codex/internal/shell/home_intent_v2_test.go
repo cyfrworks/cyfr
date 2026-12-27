@@ -212,6 +212,9 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 		at, _ := args["revision"].(json.Number).Int64()
 		return map[string]any{"settled": map[string]any{"card": args["card"], "revision": at + 1, "verdict": "sign"}}, nil
 	case "pairing.waiting":
+		if w := h.waitingWritten; w != nil {
+			return w.sent()
+		}
 		devices := []any{}
 		for _, ref := range slices.Sorted(maps.Keys(h.waiting)) {
 			devices = append(devices, h.waiting[ref])
