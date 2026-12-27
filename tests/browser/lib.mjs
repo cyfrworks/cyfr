@@ -52,6 +52,12 @@ export const { chromium, firefox, webkit } = await import("playwright-core").cat
   return { chromium: absent, firefox: absent, webkit: absent };
 });
 
+// The session cookie of a home's https address, by the release the run is of
+// (harness.sh passes RELEASE_BOOT_STACK on).
+export const SESSION_COOKIE = process.env.RELEASE_BOOT_STACK === "v2"
+  ? { name: "__Host-cyfr_session", sameSite: "Strict" }
+  : { name: "_cyfr_key", sameSite: "Lax" };
+
 export const SITE = "cyfr.test";
 export const ATTACKER = "attacker.test";
 // Where the run's authority is mounted (harness.sh `playwright_run`).
@@ -692,13 +698,13 @@ export function startReceiver() {
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A browser context signed in as the fixture's person: the session cookie
-// the server minted for the session the fixture created, as a sign-in
+// the server minted for the session the fixture created, or, on V2, the one
+// the home set when that person signed in, as a sign-in
 // leaves it (Secure on an https origin, as the server sets it there).
 export async function signedIn(browser, base, cookie) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.addCookies([{
-    name: "_cyfr_key", value: cookie, url: base, httpOnly: true, secure: new URL(base).protocol === "https:",
-    sameSite: "Lax",
+    ...SESSION_COOKIE, value: cookie, url: base, httpOnly: true, secure: new URL(base).protocol === "https:",
   }]);
   return context;
 }

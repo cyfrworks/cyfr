@@ -14,7 +14,12 @@
 # Writes frame-facts.json and frame-facts.md into BROWSER_OUT (default: the
 # scratch directory, kept with RELEASE_BOOT_KEEP=1) and prints the table.
 # Set RELEASE_BOOT_SKIP_BUILD=1 to reuse a release a previous run built.
+# With RELEASE_BOOT_STACK=v2 it is run-v2.sh, whose header says what it shows.
 set -euo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/run-v2.sh" "$@"
+fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-browser-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
