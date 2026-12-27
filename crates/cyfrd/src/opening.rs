@@ -269,4 +269,4 @@ pub(crate) async fn home(
 
 #[cfg(test)]
 #[path = "../tests/unit/opening.rs"]
-mod tests;
+pub(crate) mod tests;
