@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+//go:build !cyfr_v2
+
 package cmd
 
 import (
@@ -21,38 +23,6 @@ import (
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/release"
 )
-
-// backup runs `cyfr backup` in the scenario's project, and fails if the
-// lock is still held afterwards.
-func (s *updateScenario) backup() (string, error) {
-	s.t.Helper()
-	var out bytes.Buffer
-	err := runBackup(context.Background(), &out, &out)
-	if holder := s.engine.held(); holder != "" {
-		s.t.Errorf("the lock is still held, by %s", holder)
-	}
-	return out.String(), err
-}
-
-// sqliteDatabase is a database file as restore recognises SQLite's: its
-// header first.
-const sqliteDatabase = "SQLite format 3\x00 the scenario's database"
-
-// backupScaffold gives the scenario a SQLite database restore recognises,
-// managed scaffold files beside its own, and a person's own Aqua crew
-// member, which is no managed file.
-func (s *updateScenario) backupScaffold() {
-	s.edit("data/cyfr.db", sqliteDatabase)
-	s.edit("wit/cyfr/a.wit", "package cyfr:a;\n")
-	s.edit("aqua/aqua.md", "# soul\n")
-	s.edit("aqua/crew/mine.md", "# the person's own\n")
-}
-
-// at answers the index of the first log line starting with prefix, -1 when
-// none does.
-func at(log []string, prefix string) int {
-	return slices.IndexFunc(log, func(line string) bool { return strings.HasPrefix(line, prefix) })
-}
 
 // A running CYFR is stopped as cyfr update stops it, snapshotted into
 // backups/<timestamp>/ in the update's layout with the managed scaffold
@@ -610,38 +580,6 @@ func TestBackupLeavesOutARegionThatDoesNotRead(t *testing.T) {
 			}
 		})
 	}
-}
-
-// folderOf is every entry under dir by its path there: a file's bytes, a
-// link as "-> " and its target, a directory empty; nil where dir is not
-// there.
-func folderOf(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	got := map[string]string{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == dir {
-			return err
-		}
-		rel, _ := filepath.Rel(dir, p)
-		switch {
-		case d.IsDir():
-			got[filepath.ToSlash(rel)] = ""
-		case d.Type()&fs.ModeSymlink != 0:
-			link, _ := os.Readlink(p)
-			got[filepath.ToSlash(rel)] = "-> " + link
-		default:
-			data, _ := os.ReadFile(p)
-			got[filepath.ToSlash(rel)] = string(data)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return got
 }
 
 // hostState is a host's state as the server keeps it under data/host:

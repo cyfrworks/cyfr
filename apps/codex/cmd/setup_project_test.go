@@ -163,7 +163,7 @@ func TestAFolderThatIsGoneSaysNoCYFRIsThere(t *testing.T) {
 // made and offers no token, whatever else it says.
 func TestALookNamingNoContainerSendsNothing(t *testing.T) {
 	dir := t.TempDir()
-	env := "CYFR_BROWSER=none\nCYFR_PORT=4100\n" + setupTokenVar + "=" + testToken + "\n" + testLinkLine
+	env := "CYFR_BROWSER=none\nCYFR_PORT=4100\n" + localKeys() + testLinkLine
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func heldLauncher(t *testing.T) (starting chan struct{}, given chan context.Cont
 
 // A reading whose caller has gone starts no work, a run neither.
 func TestACancelledReadingStartsNothing(t *testing.T) {
-	for _, args := range [][]string{{workProbe}, {workLook, t.TempDir()}, {workToken, t.TempDir(), "the test"}, {workRun, t.TempDir()}} {
+	for _, args := range append([][]string{{workProbe}, {workLook, t.TempDir()}, {workRun, t.TempDir()}}, ownWork(t)...) {
 		t.Run(args[0], func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()

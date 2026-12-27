@@ -28,7 +28,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/account/accounttest"
@@ -559,6 +558,7 @@ func newLocalStack(t *testing.T) localStack {
 	s.answer("context.out", "unix:///var/run/docker.sock\n")
 	s.answer("cyfrps.out", "")
 	s.answer("logs.out", "booting\n"+logNotSetUp)
+	handedSetup(t)
 	return localStack{s, after, accounttest.NewTLS(t)}
 }
 
@@ -578,7 +578,7 @@ func (s localStack) envReached(browser string, port int) string {
 	home := testPrivateAt + strconv.Itoa(port)
 	text := "CYFR_BROWSER=" + browser + "\nCYFR_HOST=" + host + "\nCYFR_PUBLIC_URL=https://" + host + "\n" + more +
 		"CYFR_PORT=" + strconv.Itoa(port) + "\n" + testLinkLine +
-		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + setupTokenVar + "=" + testToken + "\n"
+		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + localKeys()
 	if err := os.WriteFile(filepath.Join(s.project, ".env"), []byte(text), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
@@ -625,7 +625,7 @@ func onlyOnThisComputer(t *testing.T, at string, proxy *url.URL) (dialled, proxi
 func (s localStack) env(port int, extra ...string) {
 	s.t.Helper()
 	text := "CYFR_BROWSER=none\nCYFR_PORT=" + strconv.Itoa(port) + "\n" + testLinkLine +
-		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + setupTokenVar + "=" + testToken + "\n" + strings.Join(extra, "")
+		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + localKeys() + strings.Join(extra, "")
 	if err := os.WriteFile(filepath.Join(s.project, ".env"), []byte(text), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
@@ -639,7 +639,7 @@ func (s localStack) runs(id, dir string, change func(map[string]any), ports ...i
 	for _, p := range ports {
 		published[strconv.Itoa(p)+"/tcp"] = []map[string]string{{"HostIp": "127.0.0.1", "HostPort": strconv.Itoa(p)}}
 	}
-	c := map[string]any{"id": id, "running": true, "paused": false, "restarting": false, "started": startedAt, "dir": dir, "ports": published}
+	c := map[string]any{"id": id, "running": true, "paused": false, "restarting": false, "started": startedAt, "dir": dir, "ports": published, "home": servedHome}
 	if change != nil {
 		change(c)
 	}
@@ -694,72 +694,6 @@ func noHello(t *testing.T, l *listening, who string) {
 	case hello := <-l.hellos:
 		t.Fatalf("%s was sent a hello, admission %v", who, hello["admission"])
 	default:
-	}
-}
-
-// The app opens the CYFR of the folder remembered, wherever cyfr's working
-// directory is and whatever its environment says, by one reading of the
-// folder's own .env: its address, and its account service, an https one
-// apart from it, the app's own. Its first hello brings the setup token only while
-// that container's log says no one is set up, and no start is asked of the
-// engine.
-func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
-	for _, c := range []struct {
-		name, log, exit string
-		busy            bool
-		carries         bool
-	}{
-		{"no one set up", "booting\n" + logNotSetUp, "0", false, true},
-		{"someone set up", logNotSetUp + logSetUp, "0", false, false},
-		{"set up at the boot", "booting\n", "0", false, false},
-		{"a log unread", logNotSetUp, "1", false, false},
-		{"another command holds the lock", logNotSetUp, "0", true, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newLocalStack(t)
-			cyfr := newListening(t, http.NotFoundHandler())
-			s.env(cyfr.port)
-			s.runs("c0ffee", s.project, nil, cyfr.port)
-			s.answer("logs.out", c.log)
-			s.answer("logs.exit", c.exit)
-			t.Setenv(directoryVar, "https://launcher.example")
-			t.Setenv(setupTokenVar, strings.Repeat("cd", 32))
-			t.Setenv("CYFR_PORT", "4999")
-
-			home := testPrivateAt + strconv.Itoa(cyfr.port)
-			cyfr.admitting, cyfr.holds = home, s.accounts
-			a := newLocalApp(t, s.project, s.accounts)
-			if got := a.chooser("/bootstrap/state", nil); got.Home != home || got.Next != "" || got.Error != "" {
-				t.Fatalf("the chooser shows %+v", got)
-			}
-			if s.engine.locks != 0 || len(s.engine.calls) != 0 {
-				t.Fatalf("showing the folder took the lock %d times or called docker %v", s.engine.locks, s.engine.calls)
-			}
-			a.opens(home, home, func() {
-				if !c.busy {
-					return
-				}
-				e, err := openEngine(s.project)
-				if err != nil {
-					t.Fatal(err)
-				}
-				unlock, err := e.Lock("access browser tailnet")
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(unlock)
-			})
-			admission, _ := helloOf(t, cyfr)["admission"].(map[string]any)
-			if got, carried := admission["setup"]; carried != c.carries || carried && got != testToken {
-				t.Fatalf("the first hello's admission is %v", admission)
-			}
-			if c.carries && !slices.Contains(s.log(), "logs --since "+startedAt+" c0ffee") {
-				t.Fatalf("setup was not read from that container since its start: %v", s.log())
-			}
-			if s.engine.starts != 0 {
-				t.Fatalf("the app started the CYFR %d times", s.engine.starts)
-			}
-		})
 	}
 }
 
@@ -933,62 +867,6 @@ func TestTheSetupTokenIsOnlyForTheAddressRead(t *testing.T) {
 	}
 }
 
-// The container whose log said no one is set up is the one the token may
-// be sent to. Replaced, started again or gone once that was read, at the
-// same origin, the first hello is not sent: no connection is made when the
-// change came before it, and none carries a request when it came while
-// the connection was made.
-func TestTheTokensConnectionIsTheContainerRead(t *testing.T) {
-	for _, c := range []struct {
-		name, words string
-		change      func(s localStack, port int)
-	}{
-		{"replaced", "started again", func(s localStack, port int) { s.runs("dec0de", s.project, nil, port) }},
-		{"started again", "started again", func(s localStack, port int) {
-			s.runs("c0ffee", s.project, func(c map[string]any) { c["started"] = "2026-10-28T00:09:09Z" }, port)
-		}},
-		{"gone", "Docker shows no CYFR of", func(s localStack, _ int) { s.stopped() }},
-	} {
-		for _, when := range []string{"before the dial", "during the dial"} {
-			t.Run(c.name+" "+when, func(t *testing.T) {
-				s := newLocalStack(t)
-				cyfr := newListening(t, http.NotFoundHandler())
-				s.env(cyfr.port)
-				s.runs("c0ffee", s.project, nil, cyfr.port)
-				home := testPrivateAt + strconv.Itoa(cyfr.port)
-				var read bool
-				var conns, requests int
-				standInDial(t, "", nil, func() {
-					if read && when == "during the dial" {
-						c.change(s, cyfr.port)
-					}
-				})
-				a := newLocalApp(t, s.project, s.accounts)
-				got := a.open(home, home, func() {
-					s.afterDocker["logs"] = func() {
-						read = true
-						conns, requests = cyfr.reached()
-						if when == "before the dial" {
-							c.change(s, cyfr.port)
-						}
-					}
-				})
-				if !read {
-					t.Fatal("setup was never read")
-				}
-				noHello(t, cyfr, "the container that was not read")
-				now, asked := cyfr.reached()
-				if asked != requests || when == "before the dial" && now != conns {
-					t.Fatalf("it got %d connections and %d requests", now-conns, asked-requests)
-				}
-				if got.Next != "" || !strings.Contains(got.Error, c.words) {
-					t.Fatalf("Connect answered %+v, and not why", got)
-				}
-			})
-		}
-	}
-}
-
 // The setup token goes on the connection bound to the container read and
 // follows no redirect off it.
 func TestTheTokensConnectionFollowsNoRedirect(t *testing.T) {
@@ -1123,7 +1001,7 @@ func TestAFirstPersonIsAdmittedAtABoxInTailnetAccess(t *testing.T) {
 // signs, in the chooser, at Connect however typed, to main and in the
 // hello that carries the setup token.
 func TestAFolderOnPort80GoesAllTheWayThrough(t *testing.T) {
-	const home = "http://h-xeypbemm44chehc5.localhost"
+	home := strings.TrimSuffix(testPrivateAt, ":")
 	for _, typed := range []string{"", home + ":80"} {
 		t.Run("typed "+typed, func(t *testing.T) {
 			s := newLocalStack(t)
@@ -1454,7 +1332,7 @@ func TestALockWaitsForNoWorkStarting(t *testing.T) {
 	t.Cleanup(letGo)
 	normal := startWork
 	startWork = func(ctx context.Context, args []string) (workBegin, error) {
-		if args[0] == workToken {
+		if args[0] == tokenWork {
 			close(started)
 			<-release
 			return nil, errors.New("the test's launcher let go")

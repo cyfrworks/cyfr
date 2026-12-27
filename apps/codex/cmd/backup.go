@@ -36,12 +36,8 @@ var backupCmd = &cobra.Command{
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderNeeded},
 	Short:       "Take a snapshot of CYFR into backups/ in its folder, which cyfr restore puts back",
 	GroupID:     "server",
-	Long: `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, the one cyfr update takes before it changes anything, which 'cyfr restore ~/cyfr/backups/<timestamp>' puts back, the snapshot named by its full path.
-
-The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files CYFR's folder holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it. It stays until you remove it: no update removes one.
-
-It takes the stack's lock first, and refuses before anything stops a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. A running CYFR is stopped for the snapshot, as cyfr update stops it, and started again afterwards, also when the snapshot fails; a stopped one stays stopped. A backup killed while it holds CYFR stopped leaves the start to the next cyfr command that takes the lock, which says so.`,
-	Example: "  cyfr backup",
+	Long:        backupLong,
+	Example:     "  cyfr backup",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
@@ -201,7 +197,7 @@ func managedPresent() ([]string, error) {
 			names = append(names, name)
 		}
 	}
-	for _, root := range []string{"wit", "aqua"} {
+	for _, root := range scaffold.Folders {
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				if p == root && errors.Is(err, fs.ErrNotExist) {
@@ -379,25 +375,9 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	u.toolLog = dir + ".log"
 	fmt.Fprintf(u.out, "Taking a snapshot into %s...\n", dir)
 	c := u.config
-	var parts []string
-
-	// The storage is read through the stack (readThroughStack).
-	read, err := u.readThroughStack(dir)
+	parts, err := u.readStorage(dir)
 	if err != nil {
 		return err
-	}
-	parts = append(parts, read...)
-	if c.hostState != "" {
-		if err := u.readFolder(dir, hostPart, c.hostState, "the host's state"); err != nil {
-			return err
-		}
-		parts = append(parts, hostPart)
-	}
-	if c.cyfrs != "" {
-		if err := u.readFolder(dir, cyfrsPart, c.cyfrs, "the CYFRs' folder"); err != nil {
-			return err
-		}
-		parts = append(parts, cyfrsPart)
 	}
 	if c.kept != nil {
 		if err := u.readHomes(dir); err != nil {
@@ -421,14 +401,11 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	parts = append(parts, "scaffold")
 
-	// A hosting machine's CYFRs each keep their keyring in their own
-	// secrets folder, which the storage, or the cyfrs part, holds.
-	if !c.enterprise {
-		if err := writeNewFile(filepath.Join(dir, "keyring"), []byte(c.keyring)); err != nil {
-			return err
-		}
-		parts = append(parts, "keyring")
+	keys, err := u.writeKeys(dir)
+	if err != nil {
+		return err
 	}
+	parts = append(parts, keys...)
 	if err := copyFile(".env", filepath.Join(dir, ".env")); err != nil {
 		return err
 	}
@@ -440,7 +417,7 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	parts = append(parts, "compose")
 
-	data, err := json.MarshalIndent(snapshotManifest{
+	record := snapshotManifest{
 		Version:        release,
 		TakenAt:        now.Format(time.RFC3339),
 		Parts:          parts,
@@ -448,7 +425,11 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		Scaffold:       managed,
 		TakenBy:        u.command,
 		Complete:       true,
-	}, "", "  ")
+	}
+	if err := checkTaken(dir, record); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
 		return err
 	}

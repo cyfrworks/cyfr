@@ -29,8 +29,12 @@ import (
 // from an earlier reading and nothing comes from outside the folder.
 //
 // A reading is the folder's .env read once and alone (readFolder): the
-// private address, the account service and the setup token, with no value
-// taken or interpolated from this process's environment.
+// private address, the account service and the setup token where .env keeps
+// it, with no value taken or interpolated from this process's environment.
+//
+// A reading names the CYFR by its private address, and by its id where every
+// CYFR on this computer has an address of the same form (access.HomeNamed):
+// the container that serves is then the one made for that id.
 //
 // The binding is the one way cyfr itself reaches that CYFR, the same
 // whatever browser address it has (localFolder.transport): the loopback
@@ -59,6 +63,9 @@ const directoryVar = "CYFR_DIRECTORY_URL"
 // reading names of it. Its browser address is not among it: this computer
 // reaches the CYFR at its private address whatever that is.
 type localBound struct {
+	// Home is the CYFR's id, where its address does not tell it from another
+	// (access.HomeNamed).
+	Home string `json:"home,omitempty"`
 	// Address is the private address.
 	Address   string `json:"address"`
 	Directory string `json:"directory"`
@@ -75,13 +82,14 @@ type folderLook struct {
 	// Lasting is a refusal waiting does not cure: only a new login gives
 	// this account's processes the docker group.
 	Lasting bool `json:"lasting,omitempty"`
-	// Token is the setup token, from that same reading and container,
-	// where it may be offered (lookForToken).
+	// Token is the setup token that goes with this reading, where there is
+	// one to offer (setupToken).
 	Token string `json:"token,omitempty"`
 }
 
 type localReading struct {
 	localBound
+	// token is the setup token the folder keeps, if it keeps one.
 	token string
 }
 
@@ -100,13 +108,18 @@ func readFolder(dir string) (localReading, error) {
 	if !ok {
 		return localReading{}, fmt.Errorf("%s is not an address a device can open", private)
 	}
+	home, err := access.HomeNamed(values)
+	if err != nil {
+		return localReading{}, err
+	}
 	return localReading{
 		localBound: localBound{
+			Home:      home,
 			Address:   address,
 			Directory: cmp.Or(strings.TrimSpace(values[directoryVar]), account.DefaultDirectory),
 			Port:      head.Port,
 		},
-		token: strings.TrimSpace(values[setupTokenVar]),
+		token: keptToken(values),
 	}, nil
 }
 
@@ -307,21 +320,6 @@ func (f *localFolder) replaced() error {
 	return &shell.Unbound{Sentence: fmt.Sprintf("The CYFR in %s started again while this device was connecting, so nothing was sent to it. Try again.", f.dir)}
 }
 
-// setupToken is the setup token for a first hello and the one transport
-// it may be sent by, or "": what one reading in setup's work offers
-// (lookForToken), only where that reading names the CYFR opened. The
-// transport connects to that reading's container alone, by its id and
-// start, so the token reaches no other.
-func (f *localFolder) setupToken(ctx context.Context) (string, http.RoundTripper) {
-	ctx, cancel := context.WithTimeout(ctx, localDialWithin)
-	defer cancel()
-	look, err := f.look(ctx, workToken, f.dir, f.holder)
-	if err != nil || look.Token == "" {
-		return "", nil
-	}
-	return look.Token, f.transport(&look.Container)
-}
-
 // loginMissing is Docker refusing a process that lacks the docker group
 // its account is in, which only a new login gives it.
 type loginMissing struct{ sentence string }
@@ -365,45 +363,12 @@ func lookedAt(ctx context.Context, dir string, read localReading) *folderLook {
 		look.Refused, look.Lasting = err.Error(), errors.As(err, &login)
 		return look
 	}
+	if container.Home != read.Home {
+		look.Refused = fmt.Sprintf("What runs at %s was started for another CYFR than the one .env in %s names now, so nothing was sent to it. Run cyfr up in that folder, then try again.", net.JoinHostPort("127.0.0.1", strconv.Itoa(read.Port)), dir)
+		return look
+	}
 	look.Container = container
 	return look
-}
-
-// lookForToken is lookInFolder under the stack's lock, holder its name
-// there, with the setup token where that one reading may offer it: that
-// same container's log since its start says no one is set up. The log is
-// a reason to offer the token and no more. It is a snapshot, and can lag
-// an admission that has committed: the CYFR decides again in its own
-// transaction. The lock is taken without waiting: held by a command
-// changing the stack, or with anything unread, no token is offered and
-// the door decides. .env keeps the token after setup, so it is never
-// offered for being there.
-func lookForToken(ctx context.Context, dir, holder string) (*folderLook, error) {
-	e, err := openEngine(dir)
-	if err != nil {
-		return nil, engineFailure(err)
-	}
-	unlock, err := e.Lock(holder)
-	if err != nil {
-		return nil, engineFailure(err)
-	}
-	defer unlock()
-	read, err := readFolder(dir)
-	if err != nil {
-		return nil, engineFailure(err)
-	}
-	look := lookedAt(ctx, dir, read)
-	if look.Refused != "" || read.token == "" {
-		return look, nil
-	}
-	res, err := e.Docker().Run(ctx, access.Call{
-		Args:     []string{"logs", "--since", look.Container.Started, look.Container.ID},
-		Deadline: composeRunTimeout,
-	})
-	if err == nil && res.ExitCode == 0 && setUpIn(res) == setUpNone {
-		look.Token = read.token
-	}
-	return look, nil
 }
 
 // servingIn is Docker's word for what serves dir's CYFR at port on this
@@ -425,7 +390,7 @@ func servingIn(ctx context.Context, dir string, port int) (access.Published, err
 	if !here {
 		return none, unsaid(errors.New("this Docker runs containers on another computer"))
 	}
-	c, ok, err := access.PublishedBy(ctx, docker, dir, "cyfr", port)
+	c, ok, err := access.PublishedBy(ctx, docker, dir, access.CyfrService, port)
 	switch {
 	case err != nil && refusedHere(ctx, err):
 		// This computer's own Docker refused this process, which lacks the

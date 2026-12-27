@@ -78,8 +78,8 @@ func TestUpInterruptHoldsTheLockUntilComposeEnds(t *testing.T) {
 
 // An interrupt once CYFR has begun to start, on a CYFR no one is set up on,
 // lets the start run to its end, and its last line is what a person needs
-// next there: cyfr up again, which prints the setup link the interrupt
-// kept from being said.
+// next there: the command that gives the setup link the interrupt kept from
+// being said.
 func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("ps.out", "c0ffee\n")
@@ -95,6 +95,8 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 		case <-time.After(5 * time.Second):
 		}
 	})
+	// Cobra keeps the context of the command's last run, another test's.
+	upCmd.SetContext(context.Background())
 	go func() { result <- upCmd.RunE(upCmd, nil) }()
 	for deadline := time.Now().Add(5 * time.Second); !s.hasCall(profiles + "up -d"); {
 		if time.Now().After(deadline) {
@@ -108,7 +110,7 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 	s.answer("up.release", "")
 	select {
 	case err := <-result:
-		want := "cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `cyfr up` again to print its setup link"
+		want := "cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `" + setupLinkAgain + "` " + setupLinkHow
 		if err == nil || err.Error() != want {
 			t.Fatalf("cyfr up answered %v, want %q", err, want)
 		}

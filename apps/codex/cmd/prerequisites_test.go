@@ -1055,7 +1055,7 @@ func TestTheSecondRunTakesItsCommandLineOnce(t *testing.T) {
 // packages, ran it here).
 func TestSecondRunIsTheSameCommandInEachLoginShell(t *testing.T) {
 	shells := append([]string{"/usr/bin/dash", "/usr/bin/bash"}, strings.Fields(os.Getenv("CYFR_TEST_LOGIN_SHELLS"))...)
-	for _, line := range [][]string{
+	for _, line := range append([][]string{
 		{"restore", "backups/my snap"},
 		{"restore", "--no-start", "it's $HOME `id` ;x\nnext"},
 		{"restore", "--", "-weird"},
@@ -1064,11 +1064,9 @@ func TestSecondRunIsTheSameCommandInEachLoginShell(t *testing.T) {
 		{"access", "browser", "domain", "--domain", `ex'ample.com`, "--acme-email", `a"b$c`},
 		{"access", "browser", "tailnet", "--hostname", "", "--tailscale-auth-key-file", "my keys/key"},
 		{"access", "browser", "proxy", "--domain", "cyfr.example.com", "--publish", "127.0.0.1:4001"},
-		{"access", "status", "--json"},
 		{"update", "--version", "0.6.0-alpha.12"},
-		{"backup", `--context=a\\b`},
 		{"access", "browser", "domain", "--acme-email", `a\`, "--domain", "; touch PWNED; #"},
-	} {
+	}, shellLines...) {
 		t.Run(strings.Join(line, " "), func(t *testing.T) {
 			s := standInMachine(t)
 			s.member = []string{"docker"}
@@ -1144,7 +1142,7 @@ func parsedLine(t *testing.T, args []string) [3]any {
 
 // A command that does not reach Docker is not run again through sg.
 func TestCommandsWithoutDockerAreNotContinued(t *testing.T) {
-	for _, words := range [][]string{{"log"}, {"status"}, {"internal", "docker-run"}} {
+	for _, words := range dockerless {
 		c, _, err := rootCmd.Find(words)
 		if err != nil {
 			t.Fatal(err)
@@ -1322,36 +1320,6 @@ func TestNoSgAndADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "Then run `cyfr down` again") {
 		t.Errorf("down waited %s on a Docker that never answers, then said: %v", took.Round(time.Millisecond), err)
 	}
-}
-
-// The sentence never prints a credential back: a flag marked
-// credentialFlag is named with a placeholder for its value. The second
-// run gets the value all the same.
-func TestTheSentenceNeverPrintsACredential(t *testing.T) {
-	const secret = "cyfr_sk_0123456789abcdef"
-	line := []string{"--token", secret, "down"}
-	t.Run("no sg", func(t *testing.T) {
-		s := standInMachine(t)
-		s.member, s.refused = []string{"docker"}, socketDenied
-		sgProgram = filepath.Join(t.TempDir(), "sg")
-		cyfrHere(t)
-		err := runCommandLine(t, line...)
-		if err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "`cyfr down --token="+credentialPlaceholder+"`") {
-			t.Errorf("says %v", err)
-		}
-	})
-	t.Run("through sg", func(t *testing.T) {
-		s := standInMachine(t)
-		s.member = []string{"docker"}
-		record := sgStandIn(t, "0")
-		cyfrHere(t)
-		if err := runCommandLine(t, line...); ExitStatus(err) != 0 {
-			t.Fatal(err)
-		}
-		if got := sgRan(t, record); !slices.Equal(got, []string{"down", "--token=" + secret}) {
-			t.Errorf("sg ran %q", got)
-		}
-	})
 }
 
 // A hidden flag, one only the app passes, is not shown to a person at

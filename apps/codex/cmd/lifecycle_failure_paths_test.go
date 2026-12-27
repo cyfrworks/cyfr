@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/cyfr/codex/internal/access"
 	"io"
 	"io/fs"
 	"net/http"
@@ -109,7 +110,7 @@ func TestUpAndUpdateCannotOverlapTheirDockerOperations(t *testing.T) {
 // says the stack is left stopped, never that the file is unchanged.
 func TestUpdateRefusesRestartUnderAnUnreadComposeFile(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("stop-cyfr.edit", "\nname: compose-changed-during-update\n")
+	s.answer("stop-"+access.CyfrService+".edit", "\nname: compose-changed-during-update\n")
 	out, err := s.run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "changed while cyfr update ran") {
 		t.Fatalf("the update did not detect the changed compose file: %v\n%s", err, out)

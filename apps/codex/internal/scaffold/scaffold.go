@@ -281,40 +281,13 @@ func replaceFile(root *os.Root, name string, data []byte, mode os.FileMode) erro
 	return root.Rename(tmp, name)
 }
 
-// The Aqua files the scaffold ships and owns, so `cyfr update` refreshes
-// them with each release: the soul at aqua/aqua.md, the rules default at
-// aqua/rules.md, and every file of CYFR's own pack of scrolls,
-// aqua/scrolls/cyfr/. They are the install's defaults: an athanor copies
-// them once, and an edited copy is its own. Every other pack under
-// aqua/scrolls/ is a member's own, brought in or made, and is preserved on
-// update; so is every crew member, aqua/crew/<name>.md, since none ships.
-// TestBundledPromptsMatchSeed binds the set to the seed tree the tarball
-// is packed from.
-const aquaSoul = "aqua/aqua.md"
-
-// aquaRules is the rules file a new athanor is given, beside the soul.
-const aquaRules = "aqua/rules.md"
-
-// cyfrPack is CYFR's own pack of scrolls, which ships whole.
-const cyfrPack = "aqua/scrolls/cyfr"
-
-// isManagedAqua reports whether path is one of the Aqua files the scaffold
-// ships: the soul, the rules default, or a file inside CYFR's own pack.
-func isManagedAqua(path string) bool {
-	return path == aquaSoul || path == aquaRules || strings.HasPrefix(path, cyfrPack+"/")
-}
-
 // HoldsManaged reports whether dir is a directory above managed files
 // (IsManaged) that is no managed name itself: wit/, aqua/, aqua/scrolls/
 // and CYFR's own pack. Under wit/ and inside CYFR's own pack every name is
 // managed. One that is there as a link or a file holds managed files a
 // walk that follows no link does not reach.
 func HoldsManaged(dir string) bool {
-	switch dir {
-	case "wit", path.Dir(aquaSoul), path.Dir(cyfrPack), cyfrPack:
-		return true
-	}
-	return false
+	return slices.Contains(Folders, dir) || holdsManagedAqua(dir)
 }
 
 // The seccomp profiles docker-compose.yml names beside it: the keeper's,
@@ -329,20 +302,6 @@ const (
 
 // SeccompProfiles are both, as one managed set.
 var SeccompProfiles = []string{KeeperProfile, ContainerProfile}
-
-// Guides are the guides the scaffold tarball ships at a project's root
-// (scripts/scaffold-tarball.sh's items), each managed, so `cyfr update`
-// refreshes it. `cyfr up` and `cyfr update` name them from here, and
-// TestShippedGuidesAreManaged binds the tarball's list and the repository's
-// root guides to this one.
-var Guides = []string{
-	"configuration-guide.md",
-	"reagent-guide.md",
-	"tincture-guide.md",
-	"integration-guide.md",
-	"identity-guide.md",
-	"devices-guide.md",
-}
 
 // IsManaged returns true for files that are maintained by cyfr and should be
 // overwritten during an update (guides, WIT interface definitions, the

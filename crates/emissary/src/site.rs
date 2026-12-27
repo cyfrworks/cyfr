@@ -494,6 +494,29 @@ mod tests {
         assert_eq!(here.address(), "http://localhost");
     }
 
+    /// A home in a container is published on its machine's loopback and
+    /// listens for a proxy, since nobody reaches the container's own. Whoever
+    /// comes to it there by `localhost`, with nothing before it to say another
+    /// scheme, is at the same address as by a loopback listener.
+    #[test]
+    fn a_home_published_on_its_machine_is_at_its_machines_own_address() {
+        let published = Site {
+            hosts: vec![(
+                Ingress::Proxy,
+                vec!["localhost".to_owned(), "127.0.0.1".to_owned()],
+            )],
+            ..site()
+        };
+        for host in ["localhost:4000", "127.0.0.1:4000"] {
+            let said = headers(&[("host", host), ("origin", &format!("http://{host}"))]);
+            let at = published.reached(Ingress::Proxy, &Uri::from_static("/"), &said);
+            let at = at.unwrap();
+            assert_eq!(at.address(), format!("http://{host}"));
+            assert_eq!(at.origin(&said), Ok(Some(format!("http://{host}"))));
+            assert_eq!(Some(at), reached(Ingress::Loopback, &[("host", host)]));
+        }
+    }
+
     /// What the home at `localhost:4000` finds presented, in the words of
     /// this test.
     fn presented(pairs: &[(&str, &str)]) -> Result<String, Refusal> {

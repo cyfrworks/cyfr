@@ -190,7 +190,7 @@ func TestReadEnvValues(t *testing.T) {
 // COMPOSE_* setting in any form first, then the head's boot refusal, a
 // later assignment deciding it; a coherent home's .env passes.
 func TestCheckEnvFile(t *testing.T) {
-	base := string(withLink(repoFile(t, ".env.example")))
+	base := string(shippedEnv(t))
 	for _, c := range []struct {
 		name, extra, code, sentence string
 	}{

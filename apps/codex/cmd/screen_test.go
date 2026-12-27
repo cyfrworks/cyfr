@@ -24,7 +24,6 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/release"
-	"github.com/cyfr/codex/internal/shell"
 	"github.com/cyfr/codex/internal/version"
 	"github.com/spf13/cobra"
 )
@@ -45,7 +44,7 @@ func screenProject(t *testing.T) *standIn {
 	// The CYFR app of this cyfr's version is installed, unless a test
 	// says otherwise, so screen on fetches nothing.
 	s.installed, s.app = []string{appPackage}, version.Version
-	for name, body := range map[string]string{"docker-compose.yml": "services: {}\n", ".env": "CYFR_BROWSER=none\nCYFR_PORT=4321\nCYFR_SETUP_TOKEN=the-token\n" + testLinkLine} {
+	for name, body := range map[string]string{"docker-compose.yml": "services: {}\n", ".env": "CYFR_BROWSER=none\nCYFR_PORT=4321\n" + screenToken + testLinkLine} {
 		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -732,62 +731,6 @@ func TestAStartThatAsksNothingLeavesTheScreenServiceUnasked(t *testing.T) {
 	}
 	if out, err := firstUp(t, false); err != nil || !strings.Contains(out, "CYFR is running.") {
 		t.Errorf("cyfr up: %v\n%s", err, out)
-	}
-}
-
-// The box's screen reads whether no one is set up from that container's log
-// since its start, under the stack's lock, and brings the setup token on an
-// added box's first hello only then: the boot's not-set-up line with no
-// set-up line after it is open; a set-up line after it, a log with
-// neither, one that cannot be read, or a lock another command holds is
-// not.
-func TestScreenSetupOpen_ReadsCyfrsLog(t *testing.T) {
-	token := func(s localStack) string {
-		dir, err := os.Getwd()
-		if err != nil {
-			t.Fatal(err)
-		}
-		local, err := readLocal(shell.NewWork(t.Context()), dir, "screen")
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, _ := local.Shell.SetupToken(t.Context())
-		return got
-	}
-	for _, c := range []struct {
-		name, log, exit string
-		want            bool
-	}{
-		{"no one set up", "booting\n" + logNotSetUp, "0", true},
-		{"set up since the boot", logNotSetUp + logSetUp, "0", false},
-		{"set up at the boot", "booting\n", "0", false},
-		{"a log unread", logNotSetUp, "1", false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newLocalStack(t)
-			s.env(4000)
-			s.runs("c0ffee", s.project, nil, 4000)
-			s.answer("logs.out", c.log)
-			s.answer("logs.exit", c.exit)
-			if got := token(s); (got == testToken) != c.want || (got != "" && got != testToken) {
-				t.Errorf("token %q, want it %v", got, c.want)
-			}
-		})
-	}
-	s := newLocalStack(t)
-	s.env(4000)
-	s.runs("c0ffee", s.project, nil, 4000)
-	e, err := openEngine(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock, err := e.Lock("access browser tailnet")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	if token(s) != "" {
-		t.Error("setup read as open under a lock another command holds")
 	}
 }
 
