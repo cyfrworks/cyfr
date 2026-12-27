@@ -1057,7 +1057,8 @@ fn a_request_of_an_opening_that_ended_is_not_sent() {
         rig.open(2).await;
         let reply = client.send(b"x").await;
         assert_eq!(reply.end, Heard::Refused(TellerRefusal::StaleGeneration));
-        assert!(server.did.await.unwrap(), "not a byte of it was sent");
+        // It is reset, which may be before the upstream has shaken hands too.
+        assert_ne!(server.did.await, Ok(false), "a byte of it was sent");
     });
 }
 

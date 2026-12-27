@@ -74,7 +74,7 @@ impl Teller {
             mask: &mask,
             tls: self.policy.tls(),
             response_bytes: job.limits.response_bytes,
-            leave: sent.leave.clone(),
+            leave: &self.leave,
             goes_out: || self.goes_out(job.held.binding.home, job.generation, sent),
         }
         .run(tell);

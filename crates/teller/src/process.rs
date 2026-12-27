@@ -21,6 +21,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use crate::folder::Folder;
+use crate::leaving::{self, Left};
 use crate::policy::Policy;
 use crate::teller::Teller;
 use crate::{Config, Refused, Stop, log};
@@ -65,9 +66,10 @@ pub(crate) fn harden() -> Result<(), Stop> {
 }
 
 /// As many files as the system lets this have. A job that sends something has
-/// a connection of its own beside the home's, and one more file while it asks
-/// what that is left with, and what a process begins with may be less than
-/// three for each of `MAX_CONNECTIONS`.
+/// a connection of its own beside the home's, and those that are let finish
+/// have one each and one more socket between them (`leaving.rs`): twice
+/// `MAX_CONNECTIONS`, `MAX_LEAVING` and one, which may be more than a process
+/// begins with.
 fn widen() -> Result<(), Stop> {
     let files = rustix::process::getrlimit(Resource::Nofile);
     let files = Rlimit {
@@ -126,13 +128,25 @@ pub fn serve(config: &Config) -> Result<(), Stop> {
         .enable_all()
         .build()
         .map_err(Stop::failed("starting"))?;
-    runtime.block_on(accept(config, Teller::new(folder, policy), WAITS))
+    let (leave, left) = leaving::places();
+    runtime.block_on(accept(
+        config,
+        Teller::new(folder, policy, leave),
+        left,
+        WAITS,
+    ))
 }
 
 /// Takes connections until it is told to stop, or until no job was under
 /// way for as long as it waits. A teller that has read no key has nothing
-/// to forget and waits as long as it takes.
-pub(crate) async fn accept(config: &Config, teller: Teller, waits: Waits) -> Result<(), Stop> {
+/// to forget and waits as long as it takes. No connection that is `left` is a
+/// job: what is still there as this ends has the kernel's bound.
+pub(crate) async fn accept(
+    config: &Config,
+    teller: Teller,
+    left: Left,
+    waits: Waits,
+) -> Result<(), Stop> {
     let teller = Arc::new(teller);
     let mut stop =
         signal(SignalKind::terminate()).map_err(Stop::failed("listening for SIGTERM"))?;
@@ -142,6 +156,12 @@ pub(crate) async fn accept(config: &Config, teller: Teller, waits: Waits) -> Res
         reason = "every job under way, each waited for and all ended with the process"
     )]
     let mut jobs = JoinSet::new();
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the one task that stays with what is left, which ends with the process"
+    )]
+    let mut leaving = JoinSet::new();
+    leaving.spawn(left.over());
     let mut last = Instant::now();
     loop {
         let is_idle = teller.is_warm() && jobs.is_empty();

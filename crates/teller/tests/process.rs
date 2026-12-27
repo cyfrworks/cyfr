@@ -6,17 +6,24 @@
 
 mod support;
 
+use std::cell::Cell;
 use std::fs::{File, Permissions};
 use std::io::{ErrorKind, Read as _, Write as _};
+use std::net::SocketAddr;
 use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use prima::teller::{Control, FRAME_HEAD_BYTES, Frame, Job, VERSION};
+use prima::teller::{
+    Answer, Control, End, Exchange, FRAME_HEAD_BYTES, Flow, Frame, Job, MAX_DATA_BYTES, Opening,
+    VERSION,
+};
 use support::{Scratch, home, own_user};
 use teller::{Config, testkit};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 fn socket(scratch: &Scratch) -> PathBuf {
     scratch.path().join("teller.sock")
@@ -257,8 +264,7 @@ static SIGNALS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[tokio::test]
 async fn it_stops_with_a_session_open() {
     let _alone = SIGNALS.lock().await;
-    use prima::teller::{Answer, Binding, Held, Opening};
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use prima::teller::{Binding, Held};
 
     let scratch = Scratch::new();
     let config = Config {
@@ -335,7 +341,7 @@ async fn it_stops_with_a_session_open() {
         told.elapsed()
     };
     let (idle, stop) = (Duration::from_millis(100), Duration::from_millis(500));
-    let serving = testkit::serve_oneself(&config, idle, stop);
+    let serving = testkit::serve_oneself(&config, None, idle, stop);
     let (served, took) = tokio::join!(serving, session);
     served.unwrap();
     assert!(took >= stop, "after {took:?}");
@@ -352,7 +358,7 @@ async fn it_waits_cold_and_ends_once_it_was_warm_and_idle() {
         home_uid: own_user(),
     };
     let idle = Duration::from_millis(200);
-    let serving = testkit::serve_oneself(&config, idle, idle);
+    let serving = testkit::serve_oneself(&config, None, idle, idle);
     tokio::pin!(serving);
     let cold = tokio::time::timeout(3 * idle, &mut serving).await;
     assert!(cold.is_err(), "cold, it waits");
@@ -368,4 +374,218 @@ async fn it_waits_cold_and_ends_once_it_was_warm_and_idle() {
     ));
     assert!(keyring.exists());
     assert!(!config.socket.exists());
+}
+
+/// How long a request is that `trickling` leaves in the kernel.
+const LEFT: usize = 48 * 1024;
+
+/// An upstream that answers as soon as it is asked and then takes next to
+/// nothing, a little each two seconds; and how many connections it has.
+async fn trickling() -> (SocketAddr, Rc<Cell<usize>>) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(2 * 1024).unwrap();
+    socket.bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let listener = socket.listen(1024).unwrap();
+    let address = listener.local_addr().unwrap();
+    let open = Rc::new(Cell::new(0));
+    let counts = open.clone();
+    tokio::task::spawn_local(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let open = counts.clone();
+            open.set(open.get() + 1);
+            tokio::task::spawn_local(async move {
+                let mut bytes = [0; 2 * 1024];
+                let _ = stream.read(&mut bytes).await;
+                // The kernel most likely has all of it by then. One that is
+                // answered before is reset, and is none of those counted.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+                let _ = stream.write_all(answer).await;
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    if !matches!(stream.read(&mut bytes).await, Ok(1..)) {
+                        break;
+                    }
+                }
+                open.set(open.get() - 1);
+            });
+        }
+    });
+    (address, open)
+}
+
+/// The next frame, or none once the connection is over.
+async fn hears(stream: &mut tokio::net::UnixStream) -> Option<Frame> {
+    let mut head = [0; FRAME_HEAD_BYTES];
+    stream.read_exact(&mut head).await.ok()?;
+    let (kind, length) = prima::teller::FrameKind::read(head).unwrap();
+    let mut payload = vec![0; length];
+    stream.read_exact(&mut payload).await.ok()?;
+    Some(Frame::read(kind, payload).unwrap())
+}
+
+/// What `job`, which is one frame and an answer, is answered.
+async fn answered(socket: &Path, job: Job) -> Answer {
+    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+    let frame = Frame::from(job).write().unwrap();
+    stream.write_all(&frame).await.unwrap();
+    match hears(&mut stream).await {
+        Some(Frame::Control(control)) => match *control {
+            Control::Answer(answer) => answer,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Sends `LEFT` bytes as `job`, as there is credit for them, until it is
+/// answered whole.
+async fn sends(socket: &Path, job: Job) {
+    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+    let mut exchange = Exchange::new();
+    let body = vec![b'x'; LEFT];
+    let pieces = body.chunks(MAX_DATA_BYTES);
+    let pieces = pieces.map(|piece| Frame::Data(piece.to_vec()));
+    let frames = [Frame::from(job)].into_iter().chain(pieces);
+    let mut frames = frames.chain([Frame::from(Flow::End)]).peekable();
+    loop {
+        while let Some(frame) = frames.next_if(|frame| match frame {
+            Frame::Data(bytes) => exchange.room(End::Home) >= bytes.len(),
+            Frame::Control(_) => true,
+        }) {
+            exchange.pass(End::Home, &frame).unwrap();
+            stream.write_all(&frame.write().unwrap()).await.unwrap();
+        }
+        let frame = hears(&mut stream).await.expect("it is answered");
+        exchange.pass(End::Teller, &frame).unwrap();
+        if let Frame::Control(control) = frame {
+            match *control {
+                Control::Flow(Flow::End) => return,
+                Control::Answer(Answer::Refused { why, .. }) => panic!("{why:?}"),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn greeting(opening: Option<u64>) -> Job {
+    Job::Hello {
+        v: VERSION.to_owned(),
+        home: home(),
+        opening: opening.map(|generation| Opening {
+            activation: prima::Activation::mint(1, [0; 10]),
+            generation: support::opening(generation),
+        }),
+    }
+}
+
+/// A job that sends `LEFT` bytes over plain HTTP, whose key `socket`'s teller
+/// keeps.
+async fn sending(socket: &Path) -> Job {
+    let mut key = support::binding();
+    key.destination.scheme = prima::dest::Scheme::Http;
+    key.destination.port = 80;
+    let Answer::Hello { intake, .. } = answered(socket, greeting(Some(1))).await else {
+        panic!("it is greeted");
+    };
+    let seal = Job::Seal {
+        generation: support::opening(1),
+        binding: key.clone(),
+        sealed: support::seal_as_a_browser(&intake, &key, b"{\"value\":\"sk-1\"}"),
+    };
+    let Answer::Sealed { envelope } = answered(socket, seal).await else {
+        panic!("it is kept");
+    };
+    let mut job = support::send_job("http://api.openai.com/v1/chat/completions", &[]);
+    if let Job::Send {
+        binding,
+        envelope: kept,
+        address,
+        limits,
+        ..
+    } = &mut job
+    {
+        (**binding, *kept) = (key, envelope);
+        address.set_port(80);
+        limits.request_bytes = LEFT as u64;
+    }
+    job
+}
+
+/// Runs `test` beside a teller that dials `upstream`, until the test is over
+/// or the teller has been idle for `idle`, whichever is asked for.
+fn beside<F: Future<Output = ()>>(
+    idle: Duration,
+    test: impl FnOnce(PathBuf, Rc<Cell<usize>>, tokio::task::JoinHandle<()>) -> F,
+) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let local = tokio::task::LocalSet::new();
+    local.block_on(&runtime.unwrap(), async {
+        let _alone = SIGNALS.lock().await;
+        let scratch = Scratch::new();
+        let config = Config {
+            dir: scratch.path().to_owned(),
+            socket: socket(&scratch),
+            home_uid: own_user(),
+        };
+        let (upstream, open) = trickling().await;
+        let at = config.socket.clone();
+        let serving = tokio::task::spawn_local(async move {
+            let served = testkit::serve_oneself(&config, Some(upstream), idle, idle);
+            served.await.unwrap();
+        });
+        while !at.exists() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let test = test(at, open, serving);
+        let ends = tokio::time::timeout(Duration::from_secs(30), test);
+        ends.await.expect("the test ends");
+    });
+}
+
+/// One person's requests, as many at once as `opus::places` gives them, to an
+/// upstream that keeps every connection for as long as it may: they take no
+/// place from the next, nor from anybody else.
+#[test]
+fn connections_that_are_let_finish_take_no_place_of_a_job() {
+    const JOBS: usize = 512;
+    const AT_ONCE: usize = 64;
+    beside(
+        Duration::from_secs(60),
+        |socket, open, _serving| async move {
+            let job = sending(&socket).await;
+            let socket = &*socket;
+            for _ in 0..JOBS / AT_ONCE + 1 {
+                let asked = [(); AT_ONCE].map(|()| {
+                    let (socket, job) = (socket.to_owned(), job.clone());
+                    tokio::task::spawn_local(async move { sends(&socket, job).await })
+                });
+                for sent in asked {
+                    sent.await.unwrap();
+                }
+            }
+            // The control: some of them are there yet.
+            assert!(open.get() >= AT_ONCE, "{} are open", open.get());
+            let small = answered(socket, greeting(None));
+            let small = tokio::time::timeout(Duration::from_secs(5), small).await;
+            assert!(matches!(small, Ok(Answer::Hello { .. })));
+        },
+    );
+}
+
+/// Nor do they keep its keys in memory once nobody asks for anything.
+#[test]
+fn a_connection_that_is_let_finish_keeps_no_teller_awake() {
+    beside(
+        Duration::from_millis(300),
+        |socket, open, serving| async move {
+            sends(&socket, sending(&socket).await).await;
+            assert_eq!(open.get(), 1);
+            let ended = tokio::time::timeout(Duration::from_secs(3), serving).await;
+            ended.expect("it is idle").unwrap();
+            assert_eq!(open.get(), 1, "the upstream has it yet");
+        },
+    );
 }

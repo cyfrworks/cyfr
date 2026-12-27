@@ -15,6 +15,7 @@ use tokio::net::UnixStream;
 
 use crate::folder::Folder;
 use crate::http::{Said, Sending, Upload};
+use crate::leaving::{self, Left};
 use crate::policy::Policy;
 use crate::request::Ready;
 use crate::teller::Teller;
@@ -41,20 +42,28 @@ pub fn logged() -> Vec<u8> {
 
 /// A teller that is handed its connections.
 #[derive(Clone)]
-pub struct Handed(Arc<Teller>);
+pub struct Handed(Arc<Teller>, Arc<Mutex<Option<Left>>>);
 
 impl Handed {
     /// The teller of the folder `dir`. It dials `upstream` in the place of
     /// the address a job pinned, and only after that one was judged: a
     /// test's own is one that is never dialed.
     pub fn open(dir: &Path, upstream: Option<SocketAddr>) -> Result<Self, Stop> {
-        let mut teller = teller(dir)?;
-        teller.upstream = upstream;
-        Ok(Self(Arc::new(teller)))
+        let (teller, left) = teller(dir, upstream)?;
+        Ok(Self(Arc::new(teller), Arc::new(Mutex::new(Some(left)))))
     }
 
-    /// Does the one job `stream` brings.
+    /// Does the one job `stream` brings. The first also begins what stays
+    /// with the connections they leave, on the runtime it is done by.
     pub async fn serve(&self, stream: UnixStream) {
+        let left = self.1.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(left) = left {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a test's teller has no loop of its own: this ends with it"
+            )]
+            tokio::spawn(left.over());
+        }
         self.0.serve(stream).await;
     }
 
@@ -64,17 +73,27 @@ impl Handed {
     }
 }
 
-fn teller(dir: &Path) -> Result<Teller, Stop> {
+fn teller(dir: &Path, upstream: Option<SocketAddr>) -> Result<(Teller, Left), Stop> {
     let folder = Folder::open(dir, rustix::process::geteuid().as_raw())?;
     let policy = Policy::load(&folder)?;
-    Ok(Teller::new(folder, policy))
+    let (leave, left) = leaving::places();
+    let mut teller = Teller::new(folder, policy, leave);
+    teller.upstream = upstream;
+    Ok((teller, left))
 }
 
 /// `serve` for a home that is this very user, which `serve` refuses, and
-/// with other waits than its own: for a job, and for the jobs under way.
-pub async fn serve_oneself(config: &Config, idle: Duration, stop: Duration) -> Result<(), Stop> {
+/// with other waits than its own: for a job, and for the jobs under way. It
+/// dials `upstream` as `Handed::open` has it.
+pub async fn serve_oneself(
+    config: &Config,
+    upstream: Option<SocketAddr>,
+    idle: Duration,
+    stop: Duration,
+) -> Result<(), Stop> {
     let waits = process::Waits { idle, stop };
-    process::accept(config, teller(&config.dir)?, waits).await
+    let (teller, left) = teller(&config.dir, upstream)?;
+    process::accept(config, teller, left, waits).await
 }
 
 /// Runs what a fuzz target asks, which waits for nothing but itself.
@@ -129,7 +148,7 @@ pub fn answer(credential: &str, answer: &[u8], piece: usize) -> Vec<u8> {
             mask: &mask,
             tls: Policy::nothing_more().tls(),
             response_bytes: 1024 * 1024,
-            leave: crate::leaving::of_a_job().0,
+            leave: &leaving::places().0,
             goes_out: || Ok(()),
         };
         let (tell, mut heard) = tokio::sync::mpsc::channel(1);

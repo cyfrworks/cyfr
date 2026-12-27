@@ -158,7 +158,7 @@ impl Teller {
         let tls = self.policy.tls();
         let goes_out = || self.goes_out(job.held.binding.home, job.generation, sent);
         let asked = async {
-            let upgraded = http::upgrade(ready, &mask, &tls, &sent.leave, goes_out);
+            let upgraded = http::upgrade(ready, &mask, &tls, &self.leave, goes_out);
             tokio::pin!(upgraded);
             loop {
                 tokio::select! {
