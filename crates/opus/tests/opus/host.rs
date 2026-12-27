@@ -958,6 +958,41 @@ async fn nothing_is_looked_up_for_a_credential_before_its_person_allows_it() {
     assert!(home.custody.asked().is_empty());
 }
 
+/// What another shares is used as often as its owner allows, and nobody said no
+/// to one use more: the run is told so as often as it asks, and the same
+/// number is decided anew once there is room.
+#[tokio::test]
+async fn a_share_that_is_used_up_is_said_to_be_so_and_is_nobodys_no() {
+    const SAYS: &str = "This was used as often as its owner allows in a day.";
+    let used_up = || {
+        let why = prima::Refusal::new(Class::RateLimited, sanctum::SHARE_USED_UP, SAYS);
+        LineAnswer::Refuse(why)
+    };
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let custody = FakeCustody::default().answers(Ok(head));
+    let lines = vec![used_up(), used_up(), LineAnswer::Allow];
+    let (home, mut worker) = home(lines, custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    for call_id in [CALL_ONE, CALL_TWO] {
+        let asked = models(1, call_id, "");
+        let refused = runner.call(Callback::AttachedFetch, &asked).await;
+        let (error, fields) = refused.refused();
+        assert_eq!(error, "guest_error");
+        let said = value(&fields);
+        let said = |name: &str| said.get(name).unwrap().as_text().unwrap().to_owned();
+        assert_eq!([said("type"), said("message")], ["rate_limited", SAYS]);
+    }
+    assert!(home.custody.asked().is_empty());
+    let sent = models(1, &call_id(3), "");
+    let sent = runner.call(Callback::AttachedFetch, &sent).await;
+    assert!(matches!(sent, Reply::Frames(_)), "{sent:?}");
+    assert_eq!(home.custody.asked().len(), 1);
+}
+
 #[tokio::test]
 async fn a_credential_is_not_handed_over_for_a_run_that_ended_while_its_host_was_looked_up() {
     let head = Answer::Head {

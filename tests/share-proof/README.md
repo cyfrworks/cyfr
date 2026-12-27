@@ -292,7 +292,7 @@ because the administrator allows her account.
 | `stored` | a key with no bound on its paths, and one that code may be shown, are refused as shares |
 | `shared` | sharing is signed for; with everyone, at two uses a day each and three in all, both are offered it and told whose it is, have nothing of it in their own vault, and can neither end it nor see its use |
 | `used` | each is asked whether their own run uses it; Ana's use is counted as hers, and Bea's no sends and counts nothing |
-| `capped` | Ana's third use and the fourth of all are sent nowhere and counted nowhere |
+| `capped` | Ana's third use and the fourth of all are sent nowhere and counted nowhere, however often they are tried, and each run is told that the key was used as often as its owner allows in a day |
 | `own_first` | a key of Bea's own is named before the one she is offered |
 | `audience` | shared with a thread, a key is offered to who sits in it; moved to one person by `share.audience`, which is signed for, it is out of Ana's reach though she always allowed it |
 | `seat` | leaving the thread ends her use |

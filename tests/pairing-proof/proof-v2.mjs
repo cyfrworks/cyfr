@@ -119,6 +119,8 @@ async function main(browser, proxyPort) {
   };
   const since = await removes();
   const took = await Promise.all([closes(chX, since, "x.test"), closes(chY, since, "y.test")]);
+  /** When x.test last read the account, and again every POLL_MS from then. */
+  const read = since + took[0];
   assert.deepEqual([await standing(atX), await standing(atY)], [{ [device.kid]: "removed" }, { [device.kid]: "removed" }]);
   assert.equal((await greets(onX, X).outcome).code, 4401);
   step(`remove_key: its key gone from the account, both homes end its channel, ${took.join(" and ")} ms after, though nobody tells them`);
@@ -139,6 +141,26 @@ async function main(browser, proxyPort) {
   assert.ok(chBack, "a device its person let back in does not stand");
   assert.deepEqual([await standing(atX), await standing(atY)], [{ [device.kid]: "admitted" }, { [device.kid]: "removed" }]);
   step("readmit: listed again, it is let in nowhere by that, and at the one home whose person signs for it");
+
+  // readd. Both entries land between two readings of x.test's, so it begins
+  // right after one, and the channel that is open yet says that none came.
+  const elapsed = (Date.now() - read) % POLL_MS;
+  await sleep(POLL_MS - elapsed + 1_000);
+  const taken = await removes();
+  assert.equal((await addDevice(page, keys, { directory: DIR, device })).section, "added");
+  const listed = Date.now();
+  assert.deepEqual([(await readLog(DIR, identifier)).kinds.slice(-2), await lists()], [["remove_key", "add_key"], true]);
+  assert.equal(await Promise.race([chBack.closed, sleep(0).then(() => "open")]), "open", `x.test read the account within the ${listed - taken} ms its key was gone for`);
+  const ended = await closes(chBack, listed, "x.test");
+  assert.equal((await standing(atX))[device.kid], "removed");
+  assert.equal((await greets(onX, X).outcome).code, 4401, "a device whose key was removed is let in because the account lists it again");
+  await readmits(atX);
+  const { channel: chAgain } = await greets(onX, X).outcome;
+  assert.ok(chAgain, "a device its person let back in does not stand");
+  assert.equal((await standing(atX))[device.kid], "admitted");
+  // The next reading is of the log that was read, and ends nothing.
+  assert.equal(await Promise.race([chAgain.closed, sleep(POLL_MS + READ_MS).then(() => "open")]), "open", "a device that was let back in is ended for what was read before");
+  step(`readd: its key gone for ${listed - taken} ms between two readings ends its channel ${ended} ms after, and it is out until its person signs for it again`);
 
   // restore
   const log = await readLog(DIR, identifier);

@@ -27,9 +27,12 @@ pub(crate) const NOT_SHARED: Refusal = Refusal::new(
     Reason::new("share_not_found"),
     "There is no such share.",
 );
+/// Why a share is not used once more in a day: its owner said how often it
+/// may be, and nobody was asked.
+pub const SHARE_USED_UP: Reason = Reason::new("share_used_up");
 const USED_UP: Refusal = Refusal::new(
     Class::RateLimited,
-    Reason::new("share_used_up"),
+    SHARE_USED_UP,
     "This was used as often as its owner allows in a day.",
 );
 const NOTHING: Refusal = Refusal::new(

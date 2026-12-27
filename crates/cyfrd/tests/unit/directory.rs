@@ -70,7 +70,8 @@ async fn a_page_is_asked_for_by_the_entry_before_it() {
     let (port, mut asked) = directory(PAGE, None).await;
     let directory = at(&format!("http://127.0.0.1:{port}/at"), &[]);
     for (from, after) in [(0, "-1"), (1, "0"), (7, "6")] {
-        assert_eq!(directory.log(ACCOUNT, from).await.unwrap(), b"page");
+        let page = directory.log(ACCOUNT, from).await.unwrap();
+        assert_eq!(page, Logged::Page(b"page".to_vec()));
         let request = asked.recv().await.unwrap();
         let line = format!("GET /at/directory/v1/{ACCOUNT}?after={after} HTTP/1.1\r\n");
         assert!(request.starts_with(&line), "{request}");
@@ -127,6 +128,34 @@ async fn a_directory_that_answers_no_log_is_one_that_cannot_be_read() {
     assert_eq!(nobody.log(ACCOUNT, 0).await.unwrap_err(), UNREAD);
 }
 
+/// An account is closed where its directory says so in its own words. Another
+/// answer of the kind, or one that is cut short, says of it what a name that
+/// is nobody's does.
+#[tokio::test]
+async fn an_account_is_closed_by_its_directorys_word_alone() {
+    let says = |status: &str, body: &str, length: usize| -> &'static str {
+        let head = format!("HTTP/1.1 {status}\r\ncontent-length: {length}\r\n\r\n");
+        Box::leak((head + body).into_boxed_str())
+    };
+    let gone = r#"{"error":"gone"}"#;
+    for (answer, is_closed) in [
+        (says("410 Gone", gone, 16), true),
+        (says("410 Gone", r#"{"error":"gone","at":1}"#, 23), true),
+        (says("410 Gone", "", 0), false),
+        (says("410 Gone", "gone", 4), false),
+        (says("410 Gone", r#""gone""#, 6), false),
+        (says("410 Gone", r#"{"error":"moved"}"#, 17), false),
+        (says("410 Gone", gone, 17), false),
+        (says("404 Not Found", gone, 16), false),
+    ] {
+        let (port, _asked) = directory(answer, None).await;
+        let directory = at(&format!("http://127.0.0.1:{port}"), &[]);
+        let said = directory.log(ACCOUNT, 0).await;
+        let expected = is_closed.then_some(Logged::Closed).ok_or(ACCOUNT_UNKNOWN);
+        assert_eq!(said, expected, "{answer}");
+    }
+}
+
 #[tokio::test]
 async fn a_directory_is_known_by_its_certificate_or_not_at_all() {
     let made = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
@@ -141,7 +170,8 @@ async fn a_directory_is_known_by_its_certificate_or_not_at_all() {
     let (port, mut asked) = directory(PAGE, Some(Arc::new(tls))).await;
     let address = format!("https://localhost:{port}");
     let vouched = at(&address, &[made.cert.pem()]);
-    assert_eq!(vouched.log(ACCOUNT, 0).await.unwrap(), b"page");
+    let page = vouched.log(ACCOUNT, 0).await.unwrap();
+    assert_eq!(page, Logged::Page(b"page".to_vec()));
     asked.recv().await.unwrap();
     // Nobody vouches for it, or it is vouched for under another name.
     let elsewhere = format!("https://127.0.0.1:{port}");

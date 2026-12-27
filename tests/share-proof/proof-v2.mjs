@@ -39,8 +39,17 @@ async function forgets({ session }) {
   await session.call("system.forget", { answer });
 }
 const NONE = "No credential here fits this request.";
-/** What a run is told of a use past a cap. It is what it is told of any that it is refused, so that it was a cap is told by that nobody was asked and by the count. */
-const USED_UP = "The person answered no to this call";
+/** What a run is told of a use past a cap, which is nobody's no. The reagent passes on what was said and not of what kind it is. */
+const USED_UP = "This was used as often as its owner allows in a day.";
+/** One use more of `runner`'s, and again, is refused for the cap, asks nobody, sends nothing and counts nothing. */
+async function isPast(runner, share) {
+  const before = await uses(share);
+  for (const again of [false, true]) {
+    const { card, why } = await runner.runs();
+    assert.deepEqual({ card, why }, { card: undefined, why: USED_UP }, again ? "asked again" : "asked once");
+    assert.deepEqual([called(), await uses(share)], [[], before]);
+  }
+}
 
 try {
   // people
@@ -96,16 +105,15 @@ try {
   await ana.runs();
   assert.deepEqual(called(), ["shared"]);
   // Neither is asked for a use there is none of.
-  const pastHers = await ana.runs();
-  assert.deepEqual([pastHers.why, pastHers.card, called(), await uses(share)], [USED_UP, undefined, [], [{ person: anaId, count: 2 }]]);
+  await isPast(ana, share);
+  assert.deepEqual(await uses(share), [{ person: anaId, count: 2 }]);
   await bea.runs("allow_always");
   assert.deepEqual(called(), ["shared"]);
-  const pastAll = await bea.runs();
-  assert.deepEqual([pastAll.why, pastAll.card, called()], [USED_UP, undefined, []]);
+  await isPast(bea, share);
   const counted = (await uses(share)).toSorted((a, b) => b.count - a.count);
   assert.deepEqual(counted, [{ person: anaId, count: 2 }, { person: beaId, count: 1 }]);
   assert.equal((await shares(admin)).yours[0].used_today, 3);
-  step("capped: a person's use past their own two of a day is sent nowhere, and neither is anybody's past everyone's three");
+  step("capped: a person's use past their own two of a day is sent nowhere, and neither is anybody's past everyone's three, and each run is told that it is for that");
 
   // own first
   const own = await bea.session.stores({ name: "Bea's own", fields: { value: KEYS.beas }, destination: MODELS, provider: "openai.com" });

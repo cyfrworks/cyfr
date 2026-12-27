@@ -306,7 +306,7 @@ impl Home {
         assert_eq!(removed, json!({ "removed": args }));
     }
 
-    async fn readmits_device(&self, me: &Caller, account: &Account) {
+    pub(super) async fn readmits_device(&self, me: &Caller, account: &Account) {
         let args = json!({ "device": account.device_kid() });
         let card = asked(self.asks_return(me, raw(args.clone())).await);
         answer(self.signs(me, account, card).await);

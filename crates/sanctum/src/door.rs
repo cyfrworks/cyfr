@@ -165,9 +165,9 @@ pub(crate) fn allow(
 }
 
 /// Whether the home would be left with nobody to administer it once
-/// `person` did not.
+/// `person` did not. Whoever's account is closed administers nothing.
 fn is_last(rows: &RowsMut<'_, '_>, person: &PersonRow) -> Result<bool, Refusal> {
-    let administers = person.admitted && person.administrator;
+    let administers = person.admitted && person.administrator && !person.is_closed();
     Ok(administers && rows.administrators()? <= 1)
 }
 

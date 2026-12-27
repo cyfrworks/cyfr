@@ -50,6 +50,8 @@ macro_rules! call {
     }};
 }
 
+pub(super) use call;
+
 /// What an account that signs in at the test's address hands over.
 pub(super) async fn signed(home: &Home, account: &Account) -> SignInAnswer {
     let asked = home.sanctum.people().challenge(ORIGIN).await.unwrap();
@@ -1042,7 +1044,7 @@ fn home_of_three(folder: Option<Folder>) -> Home {
 }
 
 /// Bob, whom `admin` invited, as an administrator beside her.
-async fn bob_administers(home: &Home, admin: &Caller) -> Caller {
+pub(super) async fn bob_administers(home: &Home, admin: &Caller) -> Caller {
     let bob_admin = bob_joins(home, admin).await;
     let (sanctum, him) = (home.sanctum.clone(), person_of(&bob_admin));
     let promoted = move |tx: &arca::WriteTx<'_>| testing::administers(&sanctum, tx, him, true);
