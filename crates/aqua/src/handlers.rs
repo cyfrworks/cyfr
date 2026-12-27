@@ -21,10 +21,10 @@ use crate::ops::note::{Note, NoteBy as Wrote};
 use crate::ops::thread::{Thread, ThreadEvent, ThreadKind as Kind};
 use crate::ops::{
     CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
-    CrewSetAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd, NoteAddAnswer,
-    NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate,
-    ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop,
-    ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend,
+    MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove,
+    NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{MessageRow, ThreadKind, ThreadRow};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
@@ -41,11 +41,19 @@ const NOT_BASE64: Refusal = Refusal::new(
     Reason::new("attachment_malformed"),
     "An attached file does not read.",
 );
+const NO_PIECE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("piece_invalid"),
+    "Nothing is read from there. Read on from what the piece before named.",
+);
 const NO_NOTE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("note_name_malformed"),
     "A note is named by its number.",
 );
+
+/// The most bytes of an attached file one answer has.
+const PIECE_BYTES: usize = 32 * 1024;
 
 fn sent(message: &MessageRow) -> MessageSendAnswer {
     MessageSendAnswer::Sent {
@@ -155,6 +163,47 @@ impl Aqua {
 }
 
 impl MessageHandlers for Aqua {
+    fn attachment(
+        &self,
+        call: Admitted<MessageAttachment>,
+    ) -> BoxFuture<'_, Result<MessageAttachmentAnswer, Refusal>> {
+        Box::pin(async move {
+            let from = call.args().from.unwrap_or_default();
+            let found = self.engine.store().read(move |tx| {
+                let args = call.args();
+                let (message, index) = (args.message, args.index);
+                match args.thread {
+                    at @ ThreadRef::Shared(thread) => {
+                        // They sit there now, in what reads the row.
+                        let rows = tx.shared(&call.seat(tx, thread)?);
+                        messages::attachment(&rows, at, message, index)
+                    }
+                    at @ ThreadRef::Own(_) => {
+                        let rows = tx.athanor(&call.enter(tx)?);
+                        messages::attachment(&rows, at, message, index)
+                    }
+                }
+            });
+            let (file, blob) = found.await?;
+            // No piece begins past the end, and nothing is read to say so.
+            if from > 0 && from >= file.size {
+                return Err(NO_PIECE);
+            }
+            let blobs = self.engine.store().blobs(self.quota.clone());
+            let bytes = blobs.read(&blob).await?;
+            let from = usize::try_from(from).map_err(|_| NO_PIECE)?;
+            let end = bytes.len().min(from + PIECE_BYTES);
+            let piece = bytes.get(from..end).ok_or(NO_PIECE)?;
+            Ok(MessageAttachmentAnswer::Piece {
+                base64: prima::b64::encode(piece),
+                media_type: file.media_type,
+                name: file.name,
+                next: (end < bytes.len()).then_some(end as u64),
+                size: file.size,
+            })
+        })
+    }
+
     fn send(
         &self,
         call: Admitted<MessageSend>,

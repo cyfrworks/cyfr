@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use aqua_core::TurnState;
 use arca::{Head, Record, Row, StoreError, Value, WallTime};
+use prima::digest::Digest;
 use prima::{
     Generation, MessageId, PersonId, RunId, ScopeSet, Seq, SharedThreadId, StandingId, ThreadId,
     ThreadRef, TurnId,
@@ -74,6 +75,9 @@ arca::statements! { AquaTables;
     );
     ATTACHMENTS = query "SELECT a.* FROM own_aqua_attachments a
         WHERE a.message_id = :message ORDER BY a.place";
+    ATTACHMENT = query "SELECT a.* FROM own_aqua_attachments a
+        CROSS JOIN own_aqua_messages m ON m.message_id = a.message_id
+        WHERE a.message_id = :message AND a.place = :place AND m.thread_id = :thread";
     ATTACHED_AFTER = query "SELECT a.* FROM own_aqua_attachments a
         CROSS JOIN own_aqua_messages m ON m.message_id = a.message_id
         WHERE m.thread_id = :thread AND m.seq > :after AND m.seq <= :through
@@ -367,6 +371,7 @@ pub(crate) struct AttachmentRow {
     pub(crate) name: String,
     pub(crate) media_type: String,
     pub(crate) size: u64,
+    pub(crate) digest: Digest,
 }
 
 impl Record for AttachmentRow {
@@ -376,6 +381,7 @@ impl Record for AttachmentRow {
             name: row.text("name")?.to_owned(),
             media_type: row.text("media_type")?.to_owned(),
             size: number(row, "size")?,
+            digest: Digest::parse(row.text("digest")?).map_err(|_| corrupt("digest"))?,
         })
     }
 }
