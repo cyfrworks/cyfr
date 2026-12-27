@@ -65,8 +65,9 @@ export class FakeKernel {
     this.hosted.push(["copy", text]);
     return true;
   }
-  async download(path: string): Promise<void> {
+  async download(path: string): Promise<boolean> {
     this.hosted.push(["download", path]);
+    return true;
   }
   async form(act: string): Promise<Json> {
     this.hosted.push([act]);

@@ -98,15 +98,15 @@ export class Confirmations {
     return outcome;
   }
 
-  /** Every page of the list `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
-  async list(op: string, name: string, key: string): Promise<Record<string, unknown>[] | undefined> {
+  /** Every page of the list `held` in what `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
+  async list(op: string, name: string, key: string, held = name): Promise<Record<string, unknown>[] | undefined> {
     const all: Record<string, unknown>[] = [];
     for (let more = true; more; ) {
       const outcome = await this.call(op, all.length > 0 ? { after: all.at(-1)?.[key] } : {});
       const page = "ok" in outcome && isObject(outcome.ok) ? outcome.ok[name] : undefined;
-      if (!isObject(page) || !Array.isArray(page[name])) return undefined;
-      all.push(...page[name].filter(isObject));
-      more = page.more === true && page[name].length > 0;
+      if (!isObject(page) || !Array.isArray(page[held])) return undefined;
+      all.push(...page[held].filter(isObject));
+      more = page.more === true && page[held].length > 0;
     }
     return all;
   }

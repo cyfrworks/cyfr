@@ -116,6 +116,9 @@ await proof(async (keep) => {
   await press("Open", ".row button");
   await page.waitFor(APP, "the long file", () => document.querySelector(".row strong")?.textContent === "long.txt");
   await press("Download", ".row button");
+  await barred("Save long.txt, 50 kB?");
+  await sleep(GUARD_MS);
+  await page.call(KERNEL, click, "header aside button", "Save");
   await until("the file saved", async () => (await readdir(saved)).includes("long.txt"));
   assert.ok((await readFile(join(saved, "long.txt"))).equals(FILES["data/reports/long.txt"]));
   step("a link opens and a copy is made by a click in the kernel's bar, and a file of two pieces is saved whole under its own name");

@@ -187,9 +187,9 @@ export class Kernel {
     return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
   }
 
-  /** Has the browser save the file at `path` of the person's own. */
-  async download(path: string): Promise<void> {
-    await this.#ask({ t: "host", act: "download", arg: path });
+  /** Asks to save the file at `path` of the person's own, which they allow in the kernel's bar. Resolves to whether they did. */
+  async download(path: string): Promise<boolean> {
+    return "saved" in ((await this.#ask({ t: "host", act: "download", arg: { kind: "file", path } })) as object);
   }
 
   /** One message of the kernel's. */

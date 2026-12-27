@@ -17,29 +17,23 @@ import { isObject } from "./wire/port.ts";
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
-/** The chat apps there is a bridge to, and what each is called. */
-export const PLATFORMS: Record<string, string> = { telegram: "Telegram" };
-
-function field(label: string, control: HTMLElement): HTMLElement {
-  return el("label", {}, el("span", {}, label), control);
-}
-
-function choice(options: [value: string, label: string][]): HTMLSelectElement {
-  return el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
-}
+const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
+const choice = (options: [value: string, label: string][]) => el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
 
 export class Forms {
   readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
   readonly #confirmations: Confirmations;
-  readonly #asked: () => boolean;
+  /** Whether a card waits for its person: nothing is opened over one. */
+  readonly asked: () => boolean;
+  /** What became of the last thing the open form asked. */
+  readonly status = el("p", { class: "status", role: "status" });
   /** When what gives something to somebody may be pressed: not as its page comes, nor as a card over it goes. */
   armedAt = 0;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
-  /** `asked` says whether a card waits for its person: no form is opened over one. */
   constructor(confirmations: Confirmations, asked: () => boolean) {
-    [this.#confirmations, this.#asked] = [confirmations, asked];
+    [this.#confirmations, this.asked] = [confirmations, asked];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -121,9 +115,9 @@ export class Forms {
     const before = this.#open;
     const entries = await this.#confirmations.list("vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
-    if (!entries || this.#asked() || this.#open !== before) return { state: "closed" };
+    if (!entries || this.asked() || this.#open !== before) return { state: "closed" };
     const bots = entries.filter(({ kind, state }) => kind === "chat" && state === "live");
-    const platform = choice(Object.entries(PLATFORMS));
+    const platform = choice([["telegram", "Telegram"]]);
     const bot = choice(bots.map(({ entry, name }) => [String(entry), String(name)]));
     return this.ask(
       "Pair a chat",
@@ -163,32 +157,30 @@ export class Forms {
   /** Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and resolves to how it ended. */
   ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, again?: () => void, app?: string): Promise<Filled> {
     this.end("closed", false);
-    const status = el("p", { class: "status", role: "status" });
+    this.status.textContent = "";
     const close = el("button", { type: "button", class: "safe" }, submit ? "Cancel" : "Close");
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
     const restart = el("button", { type: "button", class: "approve" }, "Start again");
     if (again) restart.addEventListener("click", again);
     const more = again ? [restart] : submit && fields.length > 0 ? [send] : [];
-    const form = el("form", { method: "dialog" }, ...fields, status, el("div", { class: "answers" }, close, ...more));
+    const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
     const live = () => this.#open?.form === form && this.dialog.open;
     close.addEventListener("click", () => void (live() && this.end()));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!submit || send.disabled) return;
       send.disabled = true;
-      const failed = (): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") });
-      void submit(live).catch(failed).then((outcome) => {
+      void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
         if (!live()) return;
         send.disabled = false;
         if (!("refusal" in outcome)) return this.end("done");
         if (outcome.refusal.class === "confirmation_required") return this.end("signing");
-        status.textContent = outcome.refusal.message;
+        this.status.textContent = outcome.refusal.message;
       });
     });
     // Whoever asks is named by the kernel, over what they ask for: it is not CYFR that wants it.
-    const from = app ? [el("p", { class: "from" }, `${app} asks you for this`)] : [];
-    this.dialog.replaceChildren(...from, el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
+    this.dialog.replaceChildren(...(app ? [el("p", { class: "from" }, `${app} asks you for this`)] : []), el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
     if (!this.dialog.open) this.dialog.showModal();
     this.armedAt = performance.now() + GUARD_MS;
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.

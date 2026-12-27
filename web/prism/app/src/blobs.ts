@@ -7,7 +7,7 @@
 import { el } from "./dom.ts";
 
 /** What is shown as a picture. One that could hold a script or an address of its own is not. */
-const PICTURES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif" };
+const PICTURES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 
 export const pictureType = (name: string): string | undefined => PICTURES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
 export const isPicture = (type: string): boolean => Object.values(PICTURES).includes(type);

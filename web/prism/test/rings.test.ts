@@ -61,7 +61,7 @@ function rings(store = new FakeStore()) {
     { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as NodeJS.Timeout) },
   );
   const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));
-  const forms = new Forms(confirmations, () => false);
+  const forms = new Forms(confirmations, () => layer.open);
   const { port1: kernelEnd, port2: appEnd } = new MessageChannel();
   const frames = new Frames(stage as unknown as HTMLElement, {
     send: (frameId, msg) => sync.frame(frameId, msg),
@@ -79,7 +79,7 @@ function rings(store = new FakeStore()) {
     state: (open, waiting) => void sys.push([open, waiting]),
     now: () => performance.now(),
   });
-  const bridge = new Bridge(sync, confirmations, frames, forms, (message) => kernelEnd.postMessage(message), () => layer.open, { copy: async () => {}, save() {} });
+  const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host: { copy: async () => {}, save() {} }, tell: (message) => kernelEnd.postMessage(message) });
   kernelEnd.onmessage = (event) => bridge.heard(event.data);
   sync.sub("system.cards", {}, { ev: (_seq, card) => layer.take(card), end() {} });
   sync.start();

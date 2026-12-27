@@ -18,14 +18,14 @@ export function bridged() {
   const told: ToApp[] = [];
   const stage = document.createElement("main");
   const store = new FakeStore();
-  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
-  const forms = new Forms(confirmations, () => false);
-  const frames = new Frames(stage as unknown as HTMLElement, { send: (frameId, msg) => sync.frame(frameId, msg), tell: (message) => void told.push(message), credential: async () => false });
   const card = { waits: false };
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
+  const forms = new Forms(confirmations, () => card.waits);
+  const frames = new Frames(stage as unknown as HTMLElement, { send: (frameId, msg) => sync.frame(frameId, msg), tell: (message) => void told.push(message), credential: async () => false });
   const copied: string[] = [];
   const saved: [name: string, bytes: Blob][] = [];
   const host = { refuses: false, copy: async (text: string) => (host.refuses ? Promise.reject(new Error("NotAllowedError")) : void copied.push(text)), save: (name: string, bytes: Blob) => void saved.push([name, bytes]) };
-  const bridge = new Bridge(sync, confirmations, frames, forms, (message) => void told.push(message), () => card.waits, host);
+  const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host, tell: (message) => void told.push(message) });
   const sent = () => home.sent.slice(1);
   /** Answers the last thing that was asked of the home. */
   const answer = async (outcome: Json) => (home.say({ t: "ret", id: home.sent.at(-1)?.id, ...outcome }), await settle());

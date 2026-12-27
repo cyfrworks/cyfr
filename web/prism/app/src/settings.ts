@@ -126,7 +126,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         row(label ?? (platform === "telegram" ? "Telegram" : "Another chat app"), [chat, reason ?? state, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · "), state !== "revoked" && page.act("channel.revoke", { channel }, again)),
       "No chat reaches your Aqua.",
     );
-    page.add(el("p", { class: "quiet" }, "Pausing a chat, and what one may allow, is under Security at the top of the screen."), el("div", { class: "acts" }, asks(ground, page, "Pair a chat", "pair_form", list)), list.element);
+    page.add(el("p", { class: "quiet" }, "Whoever writes from a chat here talks to your Aqua as you."), el("div", { class: "acts" }, asks(ground, page, "Pair a chat", "pair_form", list)), list.element);
   },
 
   devices(ground, page) {

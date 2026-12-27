@@ -62,7 +62,6 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let activation: string | undefined;
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 0;
-  let live = false;
   let signed = "";
   /** The door its button asks. */
   let door: Door = { kind: "sign_in" };
@@ -75,7 +74,6 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       ready,
       revoke() {
         // The session is over first: nothing it began may load a frame or open a form from here on.
-        live = false;
         signedIn.hidden = true;
         session++;
         wanted = undefined;
@@ -139,7 +137,6 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   }
 
   function ready(told: Ready): void {
-    live = true;
     signIn.hidden = true;
     signedIn.hidden = false;
     browser.arrived();
@@ -183,9 +180,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Loads the application the home names, unless a card is open over the one shown. */
   function load(): void {
-    if (!live || !wanted || wanted === shown?.hash || layer.open) return;
+    if (signedIn.hidden || !wanted || wanted === shown?.hash || layer.open) return;
     unload();
-    const bridge = new Bridge(sync, confirmations, frames, forms, (message) => shown?.tell(message), () => layer.open, browser);
+    const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host: browser, tell: (message) => shown?.tell(message) });
     shown = { hash: wanted, bridge, ...mount(stage, wanted, (data) => bridge.heard(data)) };
   }
 

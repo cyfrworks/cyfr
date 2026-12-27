@@ -97,12 +97,12 @@ test("what the browser is asked for goes to the kernel as it is, and what its pe
     { t: "host", id: 1, act: "open_link", arg: "https://a.example/" },
     { t: "host", id: 2, act: "open_link", arg: "https://b.example/" },
     { t: "host", id: 3, act: "copy", arg: "text" },
-    { t: "host", id: 4, act: "download", arg: "data/a" },
+    { t: "host", id: 4, act: "download", arg: { kind: "file", path: "data/a" } },
     { t: "host", id: 5, act: "share_form" },
     { t: "host", id: 6, act: "pair_form" },
   ]);
   for (const [at, ok] of [{ opened: {} }, { cancelled: {} }, { copied: {} }, { saved: {} }, { state: "done" }, { state: "closed" }].entries()) kernel.heard({ t: "ret", id: at + 1, ok });
-  assert.deepEqual(await Promise.all(asked), [true, false, true, undefined, { state: "done" }, { state: "closed" }]);
+  assert.deepEqual(await Promise.all(asked), [true, false, true, true, { state: "done" }, { state: "closed" }]);
 });
 
 test("a stream that fell behind is read again from what the home still holds, and one that is over is not", () => {
