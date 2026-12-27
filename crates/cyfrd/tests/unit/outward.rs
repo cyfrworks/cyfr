@@ -89,12 +89,34 @@ fn request(url: &str, address: SocketAddr) -> Unattached {
     }
 }
 
-fn outward(private: &[&str], roots: &[String]) -> Outward {
-    let egress = EgressPolicy {
+fn egress(private: &[&str]) -> EgressPolicy {
+    EgressPolicy {
         private_hosts: private.iter().map(|host| (*host).to_owned()).collect(),
         own: vec!["10.9.0.0/16".parse().unwrap()],
-    };
-    Outward::new(egress, trusts(roots).ok().unwrap())
+    }
+}
+
+fn outward(private: &[&str]) -> Outward {
+    Outward::new(egress(private)).ok().unwrap()
+}
+
+fn sockets(private: &[&str], roots: &[String]) -> Sockets {
+    Sockets::new(egress(private), roots).ok().unwrap()
+}
+
+/// What shows that whoever has it is `name`, by nobody's word but its own, and
+/// its certificate as PEM.
+fn shows(name: &str) -> (Arc<ServerConfig>, String) {
+    let made = rcgen::generate_simple_self_signed(vec![name.to_owned()]).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
+    let tls = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)
+        .unwrap();
+    (Arc::new(tls), made.cert.pem())
 }
 
 /// Sends `request` to a server of a test's own, which is where no request may
@@ -116,7 +138,7 @@ async fn read(answer: &mut Attached) -> Result<String, Refusal> {
 /// Where an account's provider and a chat's platform are dialed.
 #[tokio::test]
 async fn a_name_is_dialed_where_a_request_may_go_and_nowhere_else() {
-    let by = outward(&["10.0.0.7", "10.9.0.7", "127.0.0.1"], &[]);
+    let by = outward(&["10.0.0.7", "10.9.0.7", "127.0.0.1"]);
     for (host, found) in [
         ("93.184.215.14", Some("93.184.215.14:443")),
         ("10.0.0.7", Some("10.0.0.7:443")),
@@ -138,7 +160,7 @@ async fn a_name_is_dialed_where_a_request_may_go_and_nowhere_else() {
 async fn a_request_goes_out_whole_and_its_answer_comes_back_as_it_was() {
     let (at, mut asked) = server(WHOLE, false, None).await;
     let url = format!("http://localhost:{}/mcp?of=1", at.port());
-    let mut answer = sent(&outward(&[], &[]), request(&url, at)).await.unwrap();
+    let mut answer = sent(&outward(&[]), request(&url, at)).await.unwrap();
     assert_eq!(answer.status, 200);
     let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
     let headers = [
@@ -167,25 +189,20 @@ async fn a_request_goes_out_whole_and_its_answer_comes_back_as_it_was() {
 /// By its certificate, for the name the request is to, or not at all.
 #[tokio::test]
 async fn a_server_is_known_before_it_is_asked_anything() {
-    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
-    let tls = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![made.cert.der().clone()], key)
-        .unwrap();
-    let (at, mut asked) = server(WHOLE, false, Some(Arc::new(tls))).await;
+    let (tls, root) = shows("localhost");
+    let (at, mut asked) = server(WHOLE, false, Some(tls)).await;
     let url = |host: &str| format!("https://{host}:{}/", at.port());
-    let vouched = outward(&[], &[made.cert.pem()]);
+    let vouched = Outward {
+        egress: egress(&[]),
+        tls: trusts("", &[root]).ok().unwrap(),
+    };
     let mut answer = sent(&vouched, request(&url("localhost"), at)).await;
     assert_eq!(read(answer.as_mut().ok().unwrap()).await.unwrap(), "whole");
     drop(answer);
     asked.recv().await.unwrap();
     let another = request(&url("tools.example"), at);
     for (by, request) in [
-        (&outward(&[], &[]), request(&url("localhost"), at)),
+        (&outward(&[]), request(&url("localhost"), at)),
         (&vouched, another),
     ] {
         assert_eq!(sent(by, request).await.err(), Some(UNSENT));
@@ -202,7 +219,7 @@ async fn a_redirect_is_an_answer_and_is_followed_by_nobody() {
     );
     let (at, mut asked) = server(moved.leak(), false, None).await;
     let url = format!("http://localhost:{}/", at.port());
-    let mut answer = sent(&outward(&[], &[]), request(&url, at)).await.unwrap();
+    let mut answer = sent(&outward(&[]), request(&url, at)).await.unwrap();
     assert_eq!(answer.status, 307);
     let to = ("location".to_owned(), format!("http://{elsewhere}/"));
     assert_eq!(answer.headers, [to]);
@@ -213,7 +230,7 @@ async fn a_redirect_is_an_answer_and_is_followed_by_nobody() {
 
 #[tokio::test]
 async fn what_became_of_a_request_is_said_as_far_as_it_is_known() {
-    let by = outward(&[], &[]);
+    let by = outward(&[]);
     // Nobody is there, so nothing left.
     let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = nobody.local_addr().unwrap();
@@ -252,7 +269,7 @@ async fn what_became_of_a_request_is_said_as_far_as_it_is_known() {
 /// not be reached at.
 #[tokio::test]
 async fn where_a_request_may_go_is_held_to_once_more() {
-    let by = outward(&["tools.lan"], &[]);
+    let by = outward(&["tools.lan"]);
     for (url, address, may) in [
         ("https://tools.example/", "93.184.216.34:443", true),
         ("https://[2606:4700::1]/", "[2606:4700::1]:443", true),
@@ -289,7 +306,7 @@ async fn a_socket_is_dialed_to_its_platform_and_nowhere_else() {
     for host in ["wss.slack.com", "wss-primary.slack.com"] {
         assert!(takes_sockets(host, 443), "{host}");
     }
-    let by = outward(&["wss.slack.com", "chat.lan"], &[]);
+    let by = sockets(&["wss.slack.com", "chat.lan"], &[]);
     for (host, address) in [
         // Another host, or one that only looks alike.
         ("wss.chat.example", "93.184.216.34:443"),
@@ -315,4 +332,43 @@ async fn a_socket_is_dialed_to_its_platform_and_nowhere_else() {
         let dialed = by.dial(host, address.parse().unwrap()).await;
         assert_eq!(dialed.err(), Some(ELSEWHERE), "{host} at {address}");
     }
+}
+
+/// Where a platform's socket goes, and whom it is taken for there, are asked
+/// one after the other. The first lets nothing go to this machine, where the
+/// test's own platform is, so each is asked for by itself.
+#[tokio::test]
+async fn a_chats_socket_trusts_whom_its_operator_names_for_it_and_nothing_else_does() {
+    const PLATFORM: &str = "wss.slack.com";
+    let (tls, root) = shows(PLATFORM);
+    let (at, mut asked) = server(WHOLE, false, Some(tls)).await;
+    let usual = sockets(&[PLATFORM], &[]);
+    let told = sockets(&[PLATFORM], &[root]);
+    let private = "10.0.0.7:443".parse().unwrap();
+
+    // By the root it was given, and for the very name.
+    let name = told.reaches(PLATFORM, private).unwrap();
+    let mut socket = told.connects(name.clone(), at).await.ok().unwrap();
+    socket.write_all(BODY.as_bytes()).await.unwrap();
+    socket.flush().await.unwrap();
+    let mut answer = vec![0; WHOLE.len()];
+    socket.read_exact(&mut answer).await.unwrap();
+    assert_eq!(answer, WHOLE.as_bytes());
+    assert_eq!(asked.recv().await.unwrap(), BODY);
+    drop(socket);
+    // The public authorities vouch for no such platform.
+    assert_eq!(usual.reaches(PLATFORM, private), Ok(name.clone()));
+    assert_eq!(usual.connects(name, at).await.err(), Some(UNSENT));
+    // Another name of the platform's is not who is there.
+    let another = "wss-primary.slack.com";
+    let public = "93.184.216.34:443".parse().unwrap();
+    let name = told.reaches(another, public).unwrap();
+    assert_eq!(told.connects(name, at).await.err(), Some(UNSENT));
+
+    // What a person's tool server is asked goes by no root of a chat's, though
+    // it be at the same name.
+    let url = format!("https://{PLATFORM}:{}/", at.port());
+    let sent = sent(&outward(&[PLATFORM]), request(&url, at)).await;
+    assert_eq!(sent.err(), Some(UNSENT));
+    assert!(asked.try_recv().is_err(), "nothing more was asked of it");
 }
