@@ -9,8 +9,8 @@ CYFR's avatars are put together from parts: a character, its eyes, and what
 it wears. The parts that ship are beside this scroll, one SVG file each, in a
 folder for each slot. This scroll is for drawing another in their style.
 
-No screen here shows an avatar or lets one be chosen yet. Say so before you
-draw one, so that the person knows it is a picture to keep.
+No screen here shows an avatar or lets one be chosen. Say so before you draw
+one, so that the person knows it is a picture to keep.
 
 ## Drawing a part
 

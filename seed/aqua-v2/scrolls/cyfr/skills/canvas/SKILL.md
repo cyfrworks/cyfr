@@ -71,8 +71,7 @@ which others there are; `entry.activate` chooses one of them again.
 
 ### The SDK
 
-A canvas has every call the `cyfr:artisan` scroll lists but `cyfr.request`,
-and these:
+A canvas has every call the `cyfr:artisan` scroll lists, and these:
 
 - `cyfr.thread`: the thread it draws, `{kind, id, title}`, its `kind` one of `daily`, `workspace` and `shared`
 - `cyfr.canvas`: `{prefs, appearance, person}`. In a shared thread it has no `prefs`: everyone's screen there draws the same page

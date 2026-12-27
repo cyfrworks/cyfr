@@ -264,7 +264,7 @@ fn unknown(text: &str, tools: &BTreeMap<String, Takes>) -> BTreeSet<String> {
 /// Every call `text` shows with its arguments: `<tool> {…}`.
 fn calls(text: &str, tools: &BTreeMap<String, Takes>) -> Vec<(String, Value)> {
     let mut calls = Vec::new();
-    for (at, _) in text.match_indices(" {\"") {
+    for (at, _) in text.match_indices(" {") {
         let before = &text[..at];
         let name = before.rsplit(['\n', '`', ' ']).next().unwrap();
         if !tools.contains_key(name) {
@@ -372,15 +372,23 @@ fn every_call_it_shows_is_one_its_tool_takes() {
             {
                 manifest(args["content"]["text"].as_str().unwrap(), &why);
             }
+            // What a turn does itself is read as a turn reads it.
+            if of_itself().contains_key(&name) {
+                assert_eq!(refused(&name, args), None, "{why}");
+            }
             // What ships is asked for a function it has.
             let entry = args.get("entry").and_then(Value::as_str);
-            if name == "run.start" && entry == Some("r:local.http") {
-                let version = "seed/entries/local/r/http/2.0.4/cyfr-manifest.json";
-                let http = std::fs::read(root().join(version)).unwrap();
-                let http: Value = serde_json::from_slice(&http).unwrap();
+            if name == "run.start"
+                && let Some(has) = shipped_functions(entry.unwrap())
+            {
                 let function = args["function"].as_str().unwrap();
-                assert!(http["examples"][function].is_array(), "{why}: {function}");
+                assert!(has.contains(function), "{why}: {function}");
             }
+        }
+        // And so is one that is named with a function of its own.
+        for (entry, function) in functions(&text) {
+            let has = shipped_functions(&entry).expect(&entry);
+            assert!(has.contains(&function), "{path}: {entry} {function}");
         }
         for shows in text.split("```json\n").skip(1) {
             let (shows, _) = shows.split_once("\n```").unwrap();
@@ -388,6 +396,85 @@ fn every_call_it_shows_is_one_its_tool_takes() {
         }
     }
     assert!(shown > 20, "{shown}");
+}
+
+/// Why a turn takes no such call of `name`, one of those it does itself.
+fn refused(name: &str, args: &serde_json::Map<String, Value>) -> Option<String> {
+    let call = aqua_core::ToolCall {
+        id: aqua_core::CallId("c1".to_owned()),
+        operation: name.to_owned(),
+        args: serde_json::to_string(args).unwrap(),
+        provider: None,
+    };
+    match aqua_core::parse(&call) {
+        Ok(aqua_core::Parsed::Operation) => panic!("{name} is an operation"),
+        Ok(_) => None,
+        Err(why) => Some(why.reason.as_str().to_owned()),
+    }
+}
+
+/// The functions of the reagent `entry` names, by its manifest's examples of
+/// each. None for one that does not ship.
+fn shipped_functions(entry: &str) -> Option<BTreeSet<String>> {
+    let entry = EntryRef::parse(entry).unwrap();
+    let folder = root().join("seed/entries/local/r").join(entry.name());
+    if entry.namespace() != "local" || !folder.is_dir() {
+        return None;
+    }
+    let mut versions = files(&folder);
+    versions.retain(|path, _| match path.split_once('/').unwrap() {
+        (version, "cyfr-manifest.json") => entry.version().is_none_or(|it| it == version),
+        _ => false,
+    });
+    assert_eq!(versions.len(), 1, "{entry}");
+    let manifest: Value = serde_json::from_slice(versions.values().next().unwrap()).unwrap();
+    Some(
+        manifest["examples"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect(),
+    )
+}
+
+/// Each function `text` names as a reagent's own: "`r:local.http`'s
+/// `api#read`".
+fn functions(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices("`'s `api#") {
+        let entry = text[..at].rsplit('`').next().unwrap();
+        let function = text[at + "`'s `".len()..].split('`').next().unwrap();
+        found.push((entry.to_owned(), function.to_owned()));
+    }
+    found
+}
+
+/// The control: a call that no turn or reagent takes is found, however it is
+/// written.
+#[test]
+fn a_call_there_is_not_is_found_however_it_is_written() {
+    let tools = tools();
+    let text =
+        "`crew.list {}` and\n```\nnote.add {\n  \"body\": \"x\"\n}\n```\nA list {\"of\": 1}.";
+    let read = calls(text, &tools);
+    let names: Vec<_> = read.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["crew.list", "note.add"]);
+    assert_eq!(read[1].1["body"], "x");
+
+    let place = |act: &str| {
+        let args = serde_json::json!({ "kind": "question", "content": {}, "acts": [act] });
+        refused("place_card", args.as_object().unwrap())
+    };
+    assert_eq!(place("one_file"), None);
+    assert_eq!(place("One file").as_deref(), Some("arguments_malformed"));
+
+    let has = shipped_functions("r:local.github-actions").unwrap();
+    assert!(has.contains("api#look") && !has.contains("api#read"));
+    assert_eq!(shipped_functions("r:local.my-thing"), None);
+    let soul = functions(&told("aqua-v2")["aqua.md"]);
+    let look = ("r:local.github-actions".to_owned(), "api#look".to_owned());
+    assert!(soul.contains(&look), "{soul:?}");
 }
 
 /// Reads `text` as the manifest of the entry it names itself.

@@ -30,11 +30,13 @@ person's answer.
 ## A card that asks
 
 `place_card` shows a card in this thread. Its `content` is an object whose
-`title` and `text` are shown, and `acts` are its buttons, in the words the
-person reads on them:
+`title` and `text` are shown, and `acts` are its buttons, at most eight. Each
+is a short name of lower-case letters, digits, `_` and `-`, and the button
+reads as it is written: choose names that can be read, and say in the `text`
+what each one means.
 
 ```
-place_card {"kind": "question", "content": {"title": "Where should the archive live?", "text": "I recommend one file a month: it stays small and is easy to look through."}, "acts": ["One file a month", "One file", "Ask me later"]}
+place_card {"kind": "question", "content": {"title": "Where should the archive live?", "text": "- **one_file_a_month**: a new file each month. I recommend it: each stays small and is easy to look through.\n- **one_file**: everything in one place, which grows.\n- **ask_later**: I go on with the rest and ask again before I need it."}, "acts": ["one_file_a_month", "one_file", "ask_later"]}
 ```
 
 What they press comes to you as a message that names the card and the
