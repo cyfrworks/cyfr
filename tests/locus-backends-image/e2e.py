@@ -568,9 +568,9 @@ def pick_port(bind_addr):
         return sock.getsockname()[1]
 
 
-def redact_secret(value, *secrets):
+def redact_diagnostics(value, *masked):
     text = value if isinstance(value, str) else json.dumps(value, indent=2, default=str)
-    return imagesuite.scrub_secrets(text, [s for s in secrets if s])
+    return imagesuite.redact_diagnostics(text, [item for item in masked if item])
 
 
 def start_loopback_relay(target_host, target_port):
@@ -816,13 +816,13 @@ class CyfrdStack(Stack):
         super().down()
 
 
-def run_v2_helper(payload, secrets=()):
+def run_v2_helper(payload, masked=()):
     done = subprocess.run(
         ["node", V2_HELPER],
         input=json.dumps(payload), text=True, capture_output=True, check=False, timeout=120,
     )
     expect(done.returncode == 0, f"V2 helper ({payload['action']}) succeeded",
-           redact_secret(done.stdout + done.stderr, *secrets))
+           redact_diagnostics(done.stdout + done.stderr, *masked))
     return json.loads(done.stdout)
 
 
@@ -849,16 +849,16 @@ def cyfrd_controller(image):
             "canary": canary,
             "command": PROBE,
             "literal": LITERAL,
-        }, secrets=(canary, token))
+        }, masked=(canary, token))
         cookie = setup.get("cookie", "")
         stack.redact_in_logs(cookie)
-        all_secrets = (canary, token, cookie)
+        masked = (canary, token, cookie)
         expect(canary not in text_of(setup["echoed"]) and "[REDACTED]" in text_of(setup["echoed"]),
-               "the person sees the canary masked in toolserver.call echo_env", redact_secret(setup["echoed"], *all_secrets))
+               "the person sees the canary masked in toolserver.call echo_env", redact_diagnostics(setup["echoed"], *masked))
         expect(LITERAL in text_of(setup["literal"]),
-               "a literal environment variable passes through unmasked", redact_secret(setup["literal"], *all_secrets))
+               "a literal environment variable passes through unmasked", redact_diagnostics(setup["literal"], *masked))
         expect(all(name in setup["tools"] for name in ("echo_env", "fail", "run", "whoami")),
-               "toolserver.list discovers the probe program's tools", setup["tools"])
+               "toolserver.list discovers the probe program's tools", redact_diagnostics(setup["tools"], *masked))
 
         def programs():
             return [p for p in stack.pool_processes() if p["cmd"].strip() == PROBE]
@@ -874,13 +874,13 @@ def cyfrd_controller(image):
             "at": stack.cyfrd_base,
             "accounts_file": accounts_file,
             "cookie": cookie,
-        }, secrets=all_secrets)
+        }, masked=masked)
         expect("[REDACTED]" in text_of(calls["failed"]) and canary not in text_of(calls["failed"]),
-               "a tool's error through cyfrd carries the masked value and no canary", redact_secret(calls["failed"], *all_secrets))
+               "a tool's error through cyfrd carries the masked value and no canary", redact_diagnostics(calls["failed"], *masked))
         expect("[REDACTED]" in text_of(calls["ran"]) and canary not in text_of(calls["ran"]),
-               "a command's output through cyfrd carries the masked value and no canary", redact_secret(calls["ran"], *all_secrets))
-        expect(canary not in text_of(calls["who"]), "whoami carries no canary", redact_secret(calls["who"], *all_secrets))
-        expect(canary not in text_of(calls["programs"]), "program.list carries no canary", redact_secret(calls["programs"], *all_secrets))
+               "a command's output through cyfrd carries the masked value and no canary", redact_diagnostics(calls["ran"], *masked))
+        expect(canary not in text_of(calls["who"]), "whoami carries no canary", redact_diagnostics(calls["who"], *masked))
+        expect(canary not in text_of(calls["programs"]), "program.list carries no canary", redact_diagnostics(calls["programs"], *masked))
 
         time.sleep(1)
         db = stack.inspect_home_db([canary, "e2e-probe"])

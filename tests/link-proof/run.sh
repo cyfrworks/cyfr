@@ -127,7 +127,7 @@ DIR_PID="" DIR_PORT="" GATEWAY="" SETUP_TOKEN=""
 redact_text() {
   python3 -I -c '
 import re, sys
-text = sys.stdin.read()
+text = sys.stdin.buffer.read().decode("utf-8", "replace")
 text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
 text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
 text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
@@ -165,9 +165,9 @@ cleanup_step() {
     fi
     [ "$attempt" = 3 ] || sleep 5
   done
-  local shown="${err:0:600}"
+  local shown="$err"
   [ "$STACK" != v2 ] || shown="$(printf '%s' "$shown" | redact_text)"
-  echo "::error::link proof cleanup: $what failed three times, leaving the project $RUN on this host: $shown" >&2
+  echo "::error::link proof cleanup: $what failed three times, leaving the project $RUN on this host: ${shown:0:600}" >&2
   return 1
 }
 

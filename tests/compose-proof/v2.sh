@@ -255,7 +255,7 @@ cli_pid() {
 redact_text() {
   python3 -I -c '
 import re, sys
-text = sys.stdin.read()
+text = sys.stdin.buffer.read().decode("utf-8", "replace")
 text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
 text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
 text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)

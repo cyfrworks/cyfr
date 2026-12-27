@@ -497,16 +497,17 @@ def no_kills(events):
     return events["oom"] == 0 and events["oom_kill"] == 0
 
 
-def scrub_secrets(text, secrets=()):
-    """Scrubs registered secret values and common setup-token/cookie patterns from diagnostic output."""
+def redact_diagnostics(text, masked=()):
+    """Redacts registered values and setup-token/cookie patterns from diagnostic output."""
     out = str(text)
-    out = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<SECRET_REDACTED>", out)
-    out = re.sub(r"cyfr://\S+", "cyfr://<SECRET_REDACTED>", out)
-    out = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <SECRET_REDACTED>", out)
-    out = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'&,}]+", r"\1<SECRET_REDACTED>", out)
-    for secret in secrets:
-        if secret:
-            out = out.replace(secret, "<SECRET_REDACTED>")
+    out = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<REDACTED>", out)
+    out = re.sub(r"cyfr://\S+", "cyfr://<REDACTED>", out)
+    out = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <REDACTED>", out)
+    out = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'&,}]+", r"\1<REDACTED>", out)
+    out = re.sub(r'("(?:cookie|setup_token|token)"\s*:\s*")[^"]+(")', r"\1<REDACTED>\2", out)
+    for item in masked:
+        if item:
+            out = out.replace(item, "<REDACTED>")
     return out
 
 
@@ -523,7 +524,7 @@ class Stack:
     def __init__(self, project):
         self.project = PROJECT_PREFIX + project
         self.project_dir = tempfile.mkdtemp(prefix=f"{self.project}-")
-        self._redacted_secrets = []
+        self._masked = []
         _stacks.append(self)
         open(os.path.join(self.project_dir, ".env"), "w").close()
         for name, path in SECCOMP_PROFILES.items():
@@ -541,13 +542,13 @@ class Stack:
     def logs(self):
         raise NotImplementedError
 
-    def redact_in_logs(self, secret):
-        """Register a secret string to scrub from diagnostic logs printed during teardown."""
-        if secret and secret not in self._redacted_secrets:
-            self._redacted_secrets.append(secret)
+    def redact_in_logs(self, value):
+        """Register a value to mask from diagnostic logs printed during teardown."""
+        if value and value not in self._masked:
+            self._masked.append(value)
 
     def _scrub(self, text):
-        return scrub_secrets(text, getattr(self, "_redacted_secrets", ()))
+        return redact_diagnostics(text, getattr(self, "_masked", ()))
 
     def before_remove_dir(self):
         """Optional subclass hook run after `docker compose down` succeeds and before removing `project_dir`."""

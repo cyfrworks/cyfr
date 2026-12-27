@@ -1009,17 +1009,21 @@ class V2Compose(unittest.TestCase):
         self.assertIn("normal log line 2", out)
         self.assertIn("down stdout normal diagnostic", err)
         self.assertIn("down stderr normal detail", err)
-        self.assertIn("<SECRET_REDACTED>", out)
-        self.assertIn("<SECRET_REDACTED>", err)
+        self.assertIn("<REDACTED>", out)
+        self.assertIn("<REDACTED>", err)
 
-        helper_diag = imagesuite.scrub_secrets(
+        helper_diag = imagesuite.redact_diagnostics(
             f"helper failed cleanly\nhttp://localhost:4000/setup#{setup_token}\n"
-            f"cyfr_session={cookie}\nvalue={canary}\nkept context line",
+            f"cyfr_session={cookie}\nvalue={canary}\n"
+            f'{{"cookie": "unregistered_json_cookie_999", "setup_token": "unregistered_setup_888", '
+            f'"token": "unregistered_tok_777", "status": "ok", "count": 42}}\n'
+            f"kept context line",
             (canary, setup_token, cookie),
         )
-        for secret in (canary, setup_token, cookie):
-            self.assertNotIn(secret, helper_diag)
+        for item in (canary, setup_token, cookie, "unregistered_json_cookie_999", "unregistered_setup_888", "unregistered_tok_777"):
+            self.assertNotIn(item, helper_diag)
         self.assertIn("helper failed cleanly", helper_diag)
+        self.assertIn('"status": "ok", "count": 42', helper_diag)
         self.assertIn("kept context line", helper_diag)
 
 

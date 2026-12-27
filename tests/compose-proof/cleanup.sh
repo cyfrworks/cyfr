@@ -31,7 +31,11 @@ cleanup_step() {
     fi
     [ "$attempt" = 3 ] || sleep "${COMPOSE_PROOF_CLEANUP_PAUSE:-5}"
   done
-  echo "::error::compose proof cleanup: $what failed three times, leaving the project $RUN on this host: ${err:0:600}" >&2
+  local shown="$err"
+  if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ] && declare -F redact_text >/dev/null 2>&1; then
+    shown="$(printf '%s' "$shown" | redact_text)"
+  fi
+  echo "::error::compose proof cleanup: $what failed three times, leaving the project $RUN on this host: ${shown:0:600}" >&2
   return 1
 }
 
