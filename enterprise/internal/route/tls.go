@@ -295,8 +295,13 @@ func (a *ACME) Forget() error {
 		return nil
 	}
 	for _, one := range all {
-		if !a.keeps(one.Name()) {
-			err = errors.Join(err, os.Remove(filepath.Join(a.Folder, one.Name())))
+		if a.keeps(one.Name()) {
+			continue
+		}
+		// What autocert itself takes away meanwhile, a proof that the CA has
+		// asked for, is gone as it is to be.
+		if failed := os.Remove(filepath.Join(a.Folder, one.Name())); !errors.Is(failed, fs.ErrNotExist) {
+			err = errors.Join(err, failed)
 		}
 	}
 	return err

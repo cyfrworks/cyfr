@@ -335,7 +335,9 @@ try {
   await until("the Aqua's answer in the chat", async () => (await sent()).some(({ body }) => body.text === "You said: And here?"), 60_000);
   assert.equal(await home.stop(), 0);
   const status = (await home.log("cyfrd")).toString().split("\n").filter((line) => line.startsWith('{"t":')).map((line) => JSON.parse(line));
-  assert.deepEqual(status.map(({ t, generation }) => (t === "exit" ? [t, generation] : [t])), [["ready"], ["exit", 1], ["ready"], ["exit", 2]]);
+  // It says that it rests where nobody comes for a while, as before a browser that is slow to open, and that it is at work again. Whatever else it says is held to.
+  const steps = status.filter(({ t }) => t !== "idle" && t !== "busy");
+  assert.deepEqual(steps.map(({ t, generation }) => (t === "exit" ? [t, generation] : [t])), [["ready"], ["exit", 1], ["ready"], ["exit", 2]]);
   step("the home ends with 0 when it is asked to, opens again, and the same page and the same chat go on with it");
 
   // A browser's own request for an icon, the tincture's focus at load, which a frame is not given,

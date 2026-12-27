@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net"
@@ -657,6 +658,61 @@ func TestACertificateIsNotKeptForAHomeThatIsGoneByThen(t *testing.T) {
 				t.Errorf("there is kept %v, %v", all, err)
 			}
 		})
+	}
+}
+
+// asked are homes that are asked after each time by whoever does, first.
+type asked struct {
+	*names
+	after func(host string)
+}
+
+func (a asked) Named(host string) (string, store.State, bool) {
+	a.after(host)
+	return a.names.Named(host)
+}
+
+// What is gone by the time it is to be taken away, as autocert takes a proof
+// away once the CA has it, is no failure of that. Whatever else keeps a file
+// where it is is one, and keeps no other there.
+func TestWhatIsGoneAlreadyIsForgotten(t *testing.T) {
+	folder := t.TempDir()
+	proof, stays, last := filepath.Join(folder, "a.example+token"), filepath.Join(folder, "b.example"), filepath.Join(folder, "c.example")
+	taken := 0
+	certificates := &ACME{Folder: folder, Log: slog.New(slog.DiscardHandler), Names: asked{&names{}, func(host string) {
+		if host != "a.example" {
+			return
+		}
+		// It was there as the folder was read, and Forget has not come to it.
+		if err := os.Remove(proof); err != nil {
+			t.Error(err)
+		}
+		taken++
+	}}}
+	writes := func(path string) {
+		t.Helper()
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writes(proof)
+	writes(last)
+	if err := certificates.Forget(); err != nil || taken != 1 {
+		t.Errorf("%d were taken away under it, and it says %v", taken, err)
+	}
+	// A folder that something is in is taken away by nobody.
+	writes(proof)
+	writes(last)
+	if err := os.Mkdir(stays, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writes(filepath.Join(stays, "something"))
+	err := certificates.Forget()
+	if failed := new(fs.PathError); !errors.As(err, &failed) || failed.Path != stays || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("it says %v", err)
+	}
+	if left, err := os.ReadDir(folder); err != nil || len(left) != 1 || left[0].Name() != "b.example" {
+		t.Errorf("there is left %v, %v", left, err)
 	}
 }
 

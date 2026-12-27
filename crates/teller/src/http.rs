@@ -25,7 +25,6 @@ use prima::Secret;
 use prima::mask::Forms;
 use prima::net::FRAMING_HEADERS;
 use prima::teller::{MAX_DATA_BYTES, MAX_FRAME_BYTES, TellerRefusal};
-use rustix::net::sockopt;
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpSocket, TcpStream};
@@ -38,6 +37,7 @@ use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 use zeroize::Zeroizing;
 
+use crate::leaving::Leave;
 use crate::request::Ready;
 
 /// The request's body on its way from the home to the upstream. A piece of it
@@ -220,6 +220,8 @@ pub(crate) struct Sending<'a, F> {
     pub(crate) mask: &'a Forms,
     pub(crate) tls: Arc<ClientConfig>,
     pub(crate) response_bytes: u64,
+    /// Where its connection goes as it ends.
+    pub(crate) leave: &'a Leave,
     /// Asked once the connection is made, before a byte of the request goes
     /// out: whether it does. Once this says so, some of it may have.
     pub(crate) goes_out: F,
@@ -239,7 +241,7 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
 
     async fn dial(self, tell: &mpsc::Sender<Said>) -> Result<(), Failed> {
         self.upload.begun().await;
-        let (stream, ending) = connect(&self.ready, &self.tls).await?;
+        let (stream, ending) = connect(&self.ready, &self.tls, self.leave).await?;
         self.asks(stream, &ending, tell).await
     }
 
@@ -265,7 +267,6 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
         let mut driver = JoinSet::new();
         driver.spawn(connection);
         (self.goes_out)()?;
-        ending.begins();
 
         let response = sender
             .send_request(request(self.ready, self.upload.clone()))
@@ -335,9 +336,10 @@ pub(crate) async fn fetch(
     body: Zeroizing<Vec<u8>>,
     tls: &Arc<ClientConfig>,
     most: usize,
+    leave: &Leave,
     goes_out: impl Fn() -> Result<(), TellerRefusal>,
 ) -> Result<(StatusCode, Secret<Vec<u8>>), Failed> {
-    let (stream, ending) = connect(&ready, tls).await?;
+    let (stream, ending) = connect(&ready, tls, leave).await?;
     let (mut sender, connection) = speaks(stream).await?;
     #[expect(
         clippy::disallowed_types,
@@ -346,7 +348,6 @@ pub(crate) async fn fetch(
     let mut driver = JoinSet::new();
     driver.spawn(connection);
     goes_out()?;
-    ending.begins();
     let response = sender
         .send_request(request(ready, Whole::new(body)))
         .await
@@ -381,12 +382,12 @@ pub(crate) async fn upgrade(
     ready: Ready,
     mask: &Forms,
     tls: &Arc<ClientConfig>,
+    leave: &Leave,
     goes_out: impl Fn() -> Result<(), TellerRefusal>,
 ) -> Result<Upgraded, Failed> {
-    let (stream, ending) = connect(&ready, tls).await?;
+    let (stream, ending) = connect(&ready, tls, leave).await?;
     let (mut sender, mut connection) = speaks(stream).await?;
     goes_out()?;
-    ending.begins();
     let asked = sender.send_request(request(ready, Whole(None)));
     tokio::pin!(asked);
     // The connection is driven here and not by a task: once it is upgraded,
@@ -400,9 +401,9 @@ pub(crate) async fn upgrade(
     };
     let head = response.map_err(|_| Failed::Cut)?;
     let told = answer(mask, head.status(), head.headers());
-    // It has all it was asked, which had no body.
-    ending.is_clean();
     if head.status() != StatusCode::SWITCHING_PROTOCOLS {
+        // It has all it was asked, which had no body.
+        ending.is_clean();
         return Ok(Upgraded {
             head: told,
             open: None,
@@ -436,27 +437,18 @@ pub(crate) type Wire = Box<dyn Duplex>;
 /// than about this goes out in the time an upstream takes to say it has it.
 const UNSENT_BYTES: u32 = 64 * 1024;
 
-/// How long an upstream that has said all it says may take nothing of what is
-/// left for it: a lost packet or two are sent again in less.
-const UNTAKEN_MS: u32 = 5_000;
-
-/// How a connection to an upstream ends. One that is let go of while a request
-/// is on its way is reset: what the upstream has not taken by then the kernel
-/// would keep for minutes, which is the teller's own memory, for nobody. Any
-/// other is closed as one is, and has all of it sent to whoever takes it
-/// (`UNTAKEN_MS`).
+/// How a connection to an upstream ends. It is reset, whatever became of it:
+/// what the upstream has not taken by then the kernel would keep for minutes,
+/// which is the teller's own memory, for nobody. One whose request was taken
+/// and answered whole is closed instead, once whoever takes it has all of it
+/// (`leaving.rs`). A socket is never one of those.
 #[derive(Clone, Default)]
 struct Ending(Arc<AtomicBool>);
 
 impl Ending {
-    /// Some of a request may go out from here on.
-    fn begins(&self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-
     /// The request was taken, and its answer read.
     fn is_clean(&self) {
-        self.0.store(false, Ordering::Relaxed);
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
@@ -464,15 +456,16 @@ impl Ending {
 struct Dialed {
     stream: TcpStream,
     ending: Ending,
+    leave: Leave,
 }
 
 impl Drop for Dialed {
     fn drop(&mut self) {
-        // Neither fails for a socket that is open.
         if self.ending.0.load(Ordering::Relaxed) {
-            let _ = self.stream.set_zero_linger();
+            self.leave.take(&self.stream);
         } else {
-            let _ = sockopt::set_tcp_user_timeout(&self.stream, UNTAKEN_MS);
+            // It does not fail for a socket that is open.
+            let _ = self.stream.set_zero_linger();
         }
     }
 }
@@ -531,7 +524,11 @@ async fn dial(address: SocketAddr) -> io::Result<TcpStream> {
 
 /// Connects to where `ready` goes, and holds the other end to the name it
 /// is to be.
-async fn connect(ready: &Ready, tls: &Arc<ClientConfig>) -> Result<(Wire, Ending), TellerRefusal> {
+async fn connect(
+    ready: &Ready,
+    tls: &Arc<ClientConfig>,
+    leave: &Leave,
+) -> Result<(Wire, Ending), TellerRefusal> {
     let stream = dial(ready.address)
         .await
         .map_err(|_| TellerRefusal::ConnectFailed)?;
@@ -539,6 +536,7 @@ async fn connect(ready: &Ready, tls: &Arc<ClientConfig>) -> Result<(Wire, Ending
     let stream = Dialed {
         stream,
         ending: ending.clone(),
+        leave: leave.clone(),
     };
     let wire: Wire = match ready.name.clone() {
         None => Box::new(stream),
@@ -734,6 +732,7 @@ mod tests {
             mask: &mask,
             tls: Policy::nothing_more().tls(),
             response_bytes: 1024,
+            leave: &crate::leaving::places().0,
             goes_out: || Ok(()),
         };
         let (tell, _heard) = mpsc::channel(1);
