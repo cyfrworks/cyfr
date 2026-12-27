@@ -90,3 +90,31 @@ admission by invitation, and the pairing proof's (`tests/pairing-proof/`),
 devices. An externally operated account service is not provided: the one
 here is the disposable stand-in the run starts, which proves no hosted
 service.
+
+## On V2
+
+With `RELEASE_BOOT_STACK=v2`, `run.sh` is `run-v2.sh`: A is a home of `cyfrd`
+and `cyfr-teller`, the account service is the same stand-in with the pages
+`web/account/dist` holds, and `proof-v2.mjs` drives them. The account's pages
+are driven as above. The home is asked at its own doors, `/auth/*`,
+`/api/v2/call/*` and `/sync`, by the session each browser was given: nothing of
+the screen is pressed, and none of the home's rows is read.
+
+A reads the account every 5 seconds (`account_poll_ms`) and believes it for 15
+while nobody answers (`account_freshness_ms`). A key that is gone is seen by the
+next reading, so its bound is one poll and the time a reading takes. An account
+nobody can read pauses its person once it is too old to believe, so that bound
+is the freshness, one poll and the time a reading takes.
+
+| Step | What holds |
+|---|---|
+| `account` | as above |
+| `sign_in` | the setup link and the account set A up; the home names one person, its administrator, of that account, in one session at `https://a.test`; the link opens nothing a second time |
+| `refused_passkey`, `second_code` | as above |
+| `remove_key` | the phone's passkey, removed on the laptop, ends the phone's session within its bound, which its open socket is told; the laptop's goes on |
+| `recover` | "Replace everything" ends every session within the same bound; the first code and the old passkey open nothing; a passkey the new code adds signs in as the same person, with the same athanor |
+| `directory_down` | with the account service down the home goes by the keys it read last: whoever is here goes on, and a sign-in that was signed before is let in; once the account is too old to believe, and not before, both are refused, `directory_unread`; the same session goes on once the account is read again |
+| `gone` | an account that is closed for good signs in nowhere from then on, and whoever is here by it is paused within the bound of `directory_down`: a home holds its people to what it read last, and an account that is gone says nothing newer |
+
+`run-v2-lib.sh` is what the consent proofs have in common there: this one, and
+those of `tests/{join,pairing,share,file-offer,approval,handle}-proof/`.

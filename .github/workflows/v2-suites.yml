@@ -25,6 +25,8 @@ name: V2 suites
 #   chat        four paired chat transports and their channel ceilings
 #   card        card verdicts and a declared restore
 #   slice       the slice's proof: a person, a home and its Locus, whole
+#   consent     what a person lets others do, sign in as, use and have, at homes
+#               started as they are released (tests/identity-proof and beside)
 #   link        the link proof: cyfr-link and tunnel admission on cyfrd
 #   compose     the Compose proof: deploy/v2/docker-compose.yml across access
 #               modes, recovery, shutdown, restore, runtime and candidate updates
@@ -943,3 +945,61 @@ jobs:
 
       - name: Test system cards and restore
         run: tests/card-proof/run.sh
+
+  # tests/handle-proof is another of them. It runs cyfr.run itself, whose source
+  # nothing here may read, so the host's nightly has it.
+  consent:
+    name: The consent proofs (${{ matrix.of }})
+    if: contains(format(' {0} ', inputs.suites), ' consent ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - of: accounts, devices and files
+            proofs: identity join pairing file-offer
+          # Whose runs use a credential, in a Locus beside the home.
+          - of: credentials
+            proofs: approval share
+            locus: true
+    steps:
+      - *checkout
+
+      - name: Compile the image
+        uses: ./.github/actions/image-build
+        with:
+          image: cyfrd
+          write: 'false'
+
+      # What writes a home before it is opened, which is in no image, and
+      # Locus's runner and role.
+      - *rust
+      - *cargo-cache
+
+      - name: Set up Go
+        if: matrix.locus
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Test each proof on the image's programs
+        run: |
+          set -euo pipefail
+          for proof in $PROOFS; do
+            echo "::group::$proof"
+            "tests/$proof-proof/run.sh"
+            echo "::endgroup::"
+          done
+        env:
+          PROOFS: ${{ matrix.proofs }}
+          RELEASE_BOOT_STACK: v2
+          RELEASE_BOOT_IMAGE: cyfrd:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh

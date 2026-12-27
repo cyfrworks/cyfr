@@ -44,7 +44,13 @@
 # the page could then show a key the person typed, when the record says
 # the screenshot was withheld. Records and browser-process diagnostics use
 # the same rule, including the typed keys' and typed payloads' digests.
+#
+# With RELEASE_BOOT_STACK=v2 it is run-v2.sh, whose header says what it shows.
 set -euo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/run-v2.sh" "$@"
+fi
 
 # Every argument and environment check runs before WORK is made, so a
 # refused start leaves nothing behind.

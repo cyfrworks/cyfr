@@ -29,7 +29,13 @@
 # fails: the cells' servers, the fronts, the registry's and its
 # database's containers and image, the Playwright container, and the
 # scratch directory with the run's authority key, every token and cookie.
+#
+# With RELEASE_BOOT_STACK=v2 it is run-v2.sh, whose header says what it shows.
 set -euo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/run-v2.sh" "$@"
+fi
 
 if [ -z "${CYFR_RUN_DIR:-}" ]; then
   echo "handle proof: not run: CYFR_RUN_DIR names no cyfr.run checkout, and the registry is built from one" >&2
