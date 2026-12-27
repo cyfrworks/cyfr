@@ -26,7 +26,10 @@ const publishedFormat = `{"id":{{json .Id}},"running":{{json .State.Running}},"p
 
 // Published is one run of a container: which, when it started, and the home it
 // was made for where its address does not say that (publishedHome).
-type Published struct{ ID, Started, Home string }
+type Published struct {
+	ID, Started string
+	Home        string `json:",omitempty"`
+}
 
 // PublishedBy is Docker's word for which container of service, of the
 // project in dir and of no other folder's project by the same name, runs

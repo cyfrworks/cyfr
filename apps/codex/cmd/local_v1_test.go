@@ -6,6 +6,8 @@
 package cmd
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -191,5 +193,24 @@ func TestScreenSetupOpen_ReadsCyfrsLog(t *testing.T) {
 	defer unlock()
 	if token(s) != "" {
 		t.Error("setup read as open under a lock another command holds")
+	}
+}
+
+// What setup's work answers of a folder is one line, and has in it what there
+// is to say of a server here and nothing else.
+func TestALookSaysWhatThereIsOfTheFolder(t *testing.T) {
+	s := newLocalStack(t)
+	s.env(4000)
+	s.runs("c0ffee", s.project, nil, 4000)
+	// The end of its input is the work's one cancel.
+	in, asks := io.Pipe()
+	defer asks.Close()
+	var out bytes.Buffer
+	if err := runSetupWork(t.Context(), in, &out, []string{workLook, s.project}); err != nil {
+		t.Fatalf("the look answered %v\n%s", err, out.String())
+	}
+	want := `{"type":"done","look":{"bound":{"address":"` + testPrivate + `","directory":"` + s.accounts.URL() + `","port":4000},"container":{"ID":"c0ffee","Started":"` + startedAt + `"}}}` + "\n"
+	if out.String() != want {
+		t.Errorf("the look answered\n%swant\n%s", out.String(), want)
 	}
 }

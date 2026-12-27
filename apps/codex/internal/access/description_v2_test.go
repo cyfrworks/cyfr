@@ -267,9 +267,8 @@ func TestEverySettingIsInTheExample(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^#? ?([A-Z][A-Z0-9_]+)=`).FindAllStringSubmatch(example, -1) {
 		named[m[1]] = true
 	}
-	// cyfr restore's own, for as long as it runs, and what the app reads and
-	// nobody writes.
-	written := map[string]bool{"CYFR_RESTORE_INCOMPLETE": true, "CYFR_SETUP_TOKEN": true}
+	// cyfr restore's own, for as long as it runs.
+	written := map[string]bool{"CYFR_RESTORE_INCOMPLETE": true}
 	for _, h := range []Head{{Browser: BrowserTailnet, Host: "h", NodeID: "n", PublicURL: "u"}, {Browser: BrowserProxy, Publish: "p"}} {
 		for _, k := range envKeys {
 			if k.value(h) != "" && !named[k.name] {

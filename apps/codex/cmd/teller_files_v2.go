@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"unicode/utf8"
 )
 
 // The teller's files without which nothing its home keeps is read again, as
@@ -142,9 +143,10 @@ var errNoFloor = errors.New("is no floor the teller reads, and it refuses its ho
 
 // members are the members of text, one JSON object and nothing after it, each
 // named once. A teller reads its texts where they lie, so one with an escape in
-// it is none of its own.
+// it is none of its own, and neither is one that is not UTF-8, whose bad bytes
+// encoding/json would put others in the place of.
 func members(text []byte) (map[string]json.RawMessage, bool) {
-	if bytes.ContainsRune(text, '\\') {
+	if !utf8.Valid(text) || bytes.ContainsRune(text, '\\') {
 		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(text))

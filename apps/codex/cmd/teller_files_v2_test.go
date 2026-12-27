@@ -19,25 +19,26 @@ const otherHome = "anotheranotheran"
 // what is wrong with each, made of the scenarios' own.
 var (
 	brokenKeyrings = map[string]string{
-		"none":                      "{}",
-		"cut short":                 scenarioRing[:len(scenarioRing)-1],
-		"with more after it":        scenarioRing + "{}",
-		"text":                      "keys",
-		"a list":                    "[" + scenarioRing + "]",
-		"of another primary":        strings.Replace(scenarioRing, `"primary":"k1"`, `"primary":"k2"`, 1),
-		"with no primary":           strings.Replace(scenarioRing, `"primary":"k1",`, "", 1),
-		"with a member of no name":  strings.Replace(scenarioRing, `"primary"`, `"x":1,"primary"`, 1),
-		"with a member twice":       strings.Replace(scenarioRing, `"primary"`, `"primary":"k1","primary"`, 1),
-		"by another spelling":       strings.Replace(scenarioRing, `"primary"`, `"Primary"`, 1),
-		"with an escape":            strings.Replace(scenarioRing, `"primary":"k1"`, `"primary":"\u006b1"`, 1),
-		"of a short key":            strings.Replace(scenarioRing, scenarioMaster, scenarioMaster[:20], 1),
-		"of a padded key":           strings.Replace(scenarioRing, scenarioMaster, scenarioMaster+"=", 1),
-		"of a key that is no text":  strings.Replace(scenarioRing, `"`+scenarioMaster+`"`, "7", 1),
-		"with two intake keys":      strings.Replace(scenarioRing, `"intake":{`, `"intake":{"x":"AA",`, 1),
-		"with no intake key":        strings.Replace(scenarioRing, `"intake"`, `"previous"`, 1),
-		"with another's intake key": strings.Replace(scenarioRing, intakeOf(scenarioRing), intakeOf(tellerRing("k1", scenarioMaster, 2)), 1),
-		"with an empty one before":  strings.Replace(scenarioRing, `"since"`, `"previous":{},"since"`, 1),
-		"since no time":             strings.Replace(scenarioRing, `"since":1798000000`, `"since":-1`, 1),
+		"none":                         "{}",
+		"cut short":                    scenarioRing[:len(scenarioRing)-1],
+		"with more after it":           scenarioRing + "{}",
+		"text":                         "keys",
+		"a list":                       "[" + scenarioRing + "]",
+		"of another primary":           strings.Replace(scenarioRing, `"primary":"k1"`, `"primary":"k2"`, 1),
+		"with no primary":              strings.Replace(scenarioRing, `"primary":"k1",`, "", 1),
+		"with a member of no name":     strings.Replace(scenarioRing, `"primary"`, `"x":1,"primary"`, 1),
+		"with a member twice":          strings.Replace(scenarioRing, `"primary"`, `"primary":"k1","primary"`, 1),
+		"by another spelling":          strings.Replace(scenarioRing, `"primary"`, `"Primary"`, 1),
+		"with an escape":               strings.Replace(scenarioRing, `"primary":"k1"`, `"primary":"\u006b1"`, 1),
+		"of a label that is not UTF-8": strings.ReplaceAll(scenarioRing, `"k1"`, "\"k\xff\""),
+		"of a short key":               strings.Replace(scenarioRing, scenarioMaster, scenarioMaster[:20], 1),
+		"of a padded key":              strings.Replace(scenarioRing, scenarioMaster, scenarioMaster+"=", 1),
+		"of a key that is no text":     strings.Replace(scenarioRing, `"`+scenarioMaster+`"`, "7", 1),
+		"with two intake keys":         strings.Replace(scenarioRing, `"intake":{`, `"intake":{"x":"AA",`, 1),
+		"with no intake key":           strings.Replace(scenarioRing, `"intake"`, `"previous"`, 1),
+		"with another's intake key":    strings.Replace(scenarioRing, intakeOf(scenarioRing), intakeOf(tellerRing("k1", scenarioMaster, 2)), 1),
+		"with an empty one before":     strings.Replace(scenarioRing, `"since"`, `"previous":{},"since"`, 1),
+		"since no time":                strings.Replace(scenarioRing, `"since":1798000000`, `"since":-1`, 1),
 	}
 	brokenFloors = map[string]string{
 		"a number":                 "7",
@@ -49,6 +50,7 @@ var (
 		"of a home that is none":   strings.Replace(scenarioFloor, "scenarioscenario", "Scenario-1", 1),
 		"with a member of no name": strings.Replace(scenarioFloor, `"home"`, `"x":1,"home"`, 1),
 		"with more after it":       scenarioFloor + scenarioFloor,
+		"that is not UTF-8":        strings.Replace(scenarioFloor, "scenarioscenario", "scenarioscenari\xff", 1),
 	}
 )
 
@@ -114,10 +116,11 @@ func TestTheTellersFilesAreReadAsTheTellerReadsThem(t *testing.T) {
 // spoiledTellers are what may be wrong with a teller's folder, as the files it
 // is given, and what the refusal of each says.
 var spoiledTellers = map[string]struct{ file, content, says string }{
-	"a keyring that is none":    {keyringFile, brokenKeyrings["text"], "its teller/keyring.json is no keyring the teller reads"},
-	"a keyring cut short":       {keyringFile, brokenKeyrings["cut short"], "its teller/keyring.json is no keyring the teller reads"},
-	"a keyring without its key": {keyringFile, brokenKeyrings["of another primary"], "its teller/keyring.json is no keyring the teller reads"},
-	"a floor that is none":      {floorFile, brokenFloors["a number"], "its teller/floor is no floor the teller reads"},
-	"a floor cut short":         {floorFile, brokenFloors["cut short"], "its teller/floor is no floor the teller reads"},
-	"another home's floor":      {floorFile, strings.Replace(scenarioFloor, "scenarioscenario", otherHome, 1), `its teller/floor is of another CYFR, "` + otherHome + `"`},
+	"a keyring that is none":      {keyringFile, brokenKeyrings["text"], "its teller/keyring.json is no keyring the teller reads"},
+	"a keyring cut short":         {keyringFile, brokenKeyrings["cut short"], "its teller/keyring.json is no keyring the teller reads"},
+	"a keyring without its key":   {keyringFile, brokenKeyrings["of another primary"], "its teller/keyring.json is no keyring the teller reads"},
+	"a keyring that is not UTF-8": {keyringFile, brokenKeyrings["of a label that is not UTF-8"], "its teller/keyring.json is no keyring the teller reads"},
+	"a floor that is none":        {floorFile, brokenFloors["a number"], "its teller/floor is no floor the teller reads"},
+	"a floor cut short":           {floorFile, brokenFloors["cut short"], "its teller/floor is no floor the teller reads"},
+	"another home's floor":        {floorFile, strings.Replace(scenarioFloor, "scenarioscenario", otherHome, 1), `its teller/floor is of another CYFR, "` + otherHome + `"`},
 }
