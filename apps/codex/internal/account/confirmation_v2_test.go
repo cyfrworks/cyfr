@@ -197,3 +197,42 @@ func TestConfirmRequest_ATitleThatCannotBeShownIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A preview's details that hold none are no member of the record as it is
+// written back, so a record that spells them out digests as the one
+// without, and a request that carries it is digested with its record so
+// written, as a CYFR digests the request it holds.
+func TestConfirmation_EmptyDetailsAreWrittenBackAsNone(t *testing.T) {
+	v := readConfirmationVectors(t)
+	spelled := maps.Clone(v.Record)
+	preview := maps.Clone(spelled["preview"].(map[string]any))
+	preview["details"] = map[string]any{}
+	spelled["preview"] = preview
+	read, err := ReadConfirmation(spelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := read["preview"].(map[string]any)["details"]; kept || digestOf(t, read) != v.Digest {
+		t.Fatalf("the record reads back as %v, digest %s, want %s", read["preview"], digestOf(t, read), v.Digest)
+	}
+	plain, carrying := confirming(t, v.Record), confirming(t, spelled)
+	carrying["subject"] = v.Digest
+	want, err := ReadRequest(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadRequest(carrying)
+	if err != nil {
+		t.Fatalf("a request carrying the record with its empty details: %v", err)
+	}
+	a, _ := want.Digest()
+	b, _ := got.Digest()
+	if string(a) != string(b) {
+		t.Error("the request is digested with the details its record spelled out")
+	}
+	// Labels for no detail are refused, as ever.
+	preview["labels"] = []any{}
+	if _, err := ReadConfirmation(spelled); err == nil {
+		t.Error("labels of none read")
+	}
+}

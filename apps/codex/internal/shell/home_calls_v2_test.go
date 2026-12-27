@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/confirmation"
 	"github.com/cyfr/codex/internal/holder"
 	"gopkg.in/yaml.v3"
 )
@@ -248,6 +249,11 @@ func TestCard_OnlyAnOpenConfirmationThisDeviceMaySignIsDrawn(t *testing.T) {
 		{"a card named by its reference", unreadableConfirmation, plain(map[string]any{"card": confirmRef})},
 		{"a card with no id", unreadableConfirmation, plain(map[string]any{"card": ""})},
 		{"a card with no revision", unreadableConfirmation, plain(map[string]any{"revision": nil})},
+		{"a card of a revision below none", unreadableConfirmation, plain(map[string]any{"revision": -1})},
+		{"a card of the last revision, which none follows", unreadableConfirmation, plain(map[string]any{"revision": 1<<53 - 1})},
+		{"a card of a revision past the last", unreadableConfirmation, plain(map[string]any{"revision": 1 << 53})},
+		{"a card of a revision that is no integer", unreadableConfirmation, plain(map[string]any{"revision": 1.5})},
+		{"another card than the reference is of", unreadableConfirmation, plain(map[string]any{"card": otherCard})},
 		{"a card this device may not sign", unreadableConfirmation, plain(map[string]any{"verdicts": []any{"cancel"}})},
 		{"a card with nothing to sign", unreadableConfirmation, plain(map[string]any{"signing": ""})},
 		{"a request that is no fragment", unreadableConfirmation, plain(map[string]any{"signing": "not*a*fragment"})},
@@ -296,6 +302,33 @@ func TestCard_OnlyAnOpenConfirmationThisDeviceMaySignIsDrawn(t *testing.T) {
 			}
 		})
 	}
+	// A card whose id no CYFR mints is not drawn, though the reference is
+	// that id's own.
+	for name, id := range map[string]string{
+		"an id of another version": "card_01a09fee-045b-470b-b745-a62792bb8798",
+		"an id of another variant": "card_01a09fee-045b-770b-c745-a62792bb8798",
+		"an id in capitals":        "card_01A09FEE-045B-770B-B745-A62792BB8798",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, b, _ := confirmable(t)
+			ref := confirmation.Ref(id)
+			home.mu.Lock()
+			home.pending[ref] = home.pending[confirmRef]
+			home.cardSays = map[string]map[string]any{ref: {"card": id}}
+			home.mu.Unlock()
+			if page := body(b.do(http.MethodGet, "/confirm?ref="+ref, "", nil)); !strings.Contains(page, unreadableConfirmation) || strings.Contains(page, "github") {
+				t.Fatalf("the page:\n%s", page)
+			}
+		})
+	}
+	// The last revision a settlement can follow is drawn.
+	t.Run("the last revision but one", func(t *testing.T) {
+		home, b, _ := confirmable(t)
+		home.says(confirmRef, map[string]any{"revision": 1<<53 - 2})
+		if page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)); !strings.Contains(page, "Add the credential github?") {
+			t.Fatalf("the page:\n%s", page)
+		}
+	})
 	t.Run("a card the CYFR does not hold", func(t *testing.T) {
 		_, b, _ := confirmable(t)
 		if page := body(b.do(http.MethodGet, "/confirm?ref="+otherRef, "", nil)); !strings.Contains(page, gone) {
@@ -317,7 +350,6 @@ func TestCard_OnlyAnOpenConfirmationThisDeviceMaySignIsDrawn(t *testing.T) {
 // for it.
 func TestCard_AnotherQuestionThanTheOneDrawnIsNotSigned(t *testing.T) {
 	for name, change := range map[string]func(*fakeHome){
-		"another card":     func(h *fakeHome) { h.cardSays = map[string]map[string]any{confirmRef: {"card": otherCard}} },
 		"another revision": func(h *fakeHome) { h.cardSays = map[string]map[string]any{confirmRef: {"revision": 1}} },
 		"another record":   func(h *fakeHome) { h.pending[confirmRef]["preview"] = map[string]any{"resource": "gitlab"} },
 	} {
@@ -355,7 +387,6 @@ func TestCard_AStaleWindowSettlesNothing(t *testing.T) {
 	const stale = "That change is not the one this window showed any more, so nothing was signed."
 	for name, change := range map[string]func(*fakeHome){
 		"another revision": func(h *fakeHome) { h.cardSays = map[string]map[string]any{confirmRef: {"revision": 1}} },
-		"another card":     func(h *fakeHome) { h.cardSays = map[string]map[string]any{confirmRef: {"card": otherCard}} },
 		"another record":   func(h *fakeHome) { h.pending[confirmRef]["preview"] = map[string]any{"resource": "gitlab"} },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -383,6 +414,82 @@ func TestCard_AStaleWindowSettlesNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// unknownConfirmation is what the box says of a card it does not know to be
+// settled.
+const unknownConfirmation = "so it does not know whether the change was confirmed. Look at the page that asked."
+
+// A card is confirmed once the CYFR answers that very card settled, at the
+// revision after the one drawn and with the verdict sign. An answer that
+// is any other, one that does not arrive, and a refusal by which the CYFR
+// says it does not know or failed part way, are said as not knowing
+// whether the change was confirmed, which the CYFR may have recorded; only
+// its plain refusal is said as not taken.
+func TestCard_AnAnswerThatIsNoSettlementIsNotSaidAsConfirmedOrAsRefused(t *testing.T) {
+	settled := func(card string, revision any, verdict string) map[string]any {
+		return map[string]any{"settled": map[string]any{"card": card, "revision": revision, "verdict": verdict}}
+	}
+	for name, answer := range map[string]map[string]any{
+		"an empty answer":             {},
+		"an empty settlement":         {"settled": map[string]any{}},
+		"another card's settlement":   settled(otherCard, 1, "sign"),
+		"the reference for the card":  settled(confirmRef, 1, "sign"),
+		"the revision drawn":          settled(confirmCard, 0, "sign"),
+		"a revision two on":           settled(confirmCard, 2, "sign"),
+		"no revision":                 {"settled": map[string]any{"card": confirmCard, "verdict": "sign"}},
+		"a denial":                    settled(confirmCard, 1, "deny"),
+		"a cancellation":              settled(confirmCard, 1, "cancel"),
+		"a settlement under no name":  {"card": confirmCard, "revision": 1, "verdict": "sign"},
+		"a settlement beside another": {"settled": map[string]any{"card": confirmCard, "revision": 1, "verdict": "sign"}, "refused": map[string]any{}},
+		"the CYFR not knowing":        {"class": "uncertain", "message": "It may have been done."},
+		"an answer it could not read": {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong."},
+		"a call it stopped part way":  {"class": "cancelled", "message": "Stopped."},
+		"a call that took too long":   {"class": "timeout", "message": "It took too long."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, b, p := confirmable(t)
+			b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
+			home.mu.Lock()
+			home.settledAs = answer
+			home.mu.Unlock()
+			page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}}))
+			if !strings.Contains(page, unknownConfirmation) || strings.Contains(page, "Confirmed") || strings.Contains(page, "did not take") {
+				t.Fatalf("an answer that is no settlement is said as:\n%s", page)
+			}
+		})
+	}
+	t.Run("an answer that is lost", func(t *testing.T) {
+		home, b, p := confirmable(t)
+		b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
+		shown := shownOf(b, confirmRef)
+		ctx, lose := context.WithCancel(t.Context())
+		home.mu.Lock()
+		home.answering = func(op string, _ map[string]any) {
+			if op == "system.settle" {
+				lose()
+			}
+		}
+		home.mu.Unlock()
+		confirmed := b.shell.Decide(ctx, confirmRef, shown, true, []byte(p))
+		if confirmed || len(home.confirmed) != 1 {
+			t.Fatalf("confirmed %v, and the CYFR settled %d", confirmed, len(home.confirmed))
+		}
+		if page := b.page(); !strings.Contains(page, unknownConfirmation) || strings.Contains(page, "did not take") {
+			t.Fatalf("a lost answer is said as:\n%s", page)
+		}
+	})
+	t.Run("a refusal", func(t *testing.T) {
+		home, b, p := confirmable(t)
+		b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
+		home.mu.Lock()
+		home.settledAs = map[string]any{"class": "conflict", "message": "That card was answered already."}
+		home.mu.Unlock()
+		page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}}))
+		if !strings.Contains(page, "CYFR did not take the confirmation: That card was answered already.") || strings.Contains(page, unknownConfirmation) {
+			t.Fatalf("a refusal is said as:\n%s", page)
+		}
+	})
 }
 
 // The card of a change a tincture's app asked for says so.
@@ -484,6 +591,27 @@ func TestDevice_AnUnapprovedRequestLetsNothingIn(t *testing.T) {
 			}
 		})
 	}
+	// The name is the device's own word: one that reorders what is read
+	// after it, holds a control character or is longer than a name is not
+	// offered, whatever it says.
+	for name, called := range map[string]string{
+		"a name that reorders what follows": "A laptop\u202e",
+		"a name with an isolate":            "\u2066A laptop",
+		"a name of two lines":               "A laptop\nCode: 0000000000000000",
+		"a name past its bound":             strings.Repeat("a", 65),
+		"no name":                           "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, b, _ := deviceAsked(t)
+			home.mu.Lock()
+			home.waiting[waitingRef]["name"] = called
+			home.mu.Unlock()
+			if page := body(b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)); strings.Contains(page, "<h1>Let ") ||
+				!strings.Contains(page, "CYFR no longer holds that request, so no device was let in.") {
+				t.Fatalf("a device that calls itself %q was offered:\n%s", called, page)
+			}
+		})
+	}
 	t.Run("an id that is no key's", func(t *testing.T) {
 		home, b, _ := deviceAsked(t)
 		home.mu.Lock()
@@ -550,6 +678,8 @@ func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
 		"an admission that names none": {"admitted": map[string]any{}},
 		"an answer of two":             {"admitted": map[string]any{"device": waitingRef}, "refused": map[string]any{"device": waitingRef}},
 		"an answer under no name":      {"device": waitingRef},
+		"the CYFR not knowing":         {"class": "uncertain", "message": "It may have been done."},
+		"an answer it could not read":  {"class": "internal", "reason": "answer_unreadable", "message": "Something went wrong."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home, b, p := deviceAsked(t)

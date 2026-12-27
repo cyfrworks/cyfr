@@ -76,6 +76,9 @@ type fakeHome struct {
 	// cardSays is what a pending record's card says in place of what the
 	// record makes it, by ref, where the CYFR speaks in cards.
 	cardSays map[string]map[string]any
+	// settledAs, when set, is what a system.settle that the CYFR took is
+	// answered in place of its settlement: a refusal where it names a class.
+	settledAs map[string]any
 	// admitted, when set, is what a pairing.settle that admits is answered
 	// in place of its admission: a refusal where it names a class.
 	admitted map[string]any

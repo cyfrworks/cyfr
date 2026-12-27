@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/confirmation"
 )
 
 // unlockToApprove is what a locked device says where it is asked to let a
@@ -80,8 +81,47 @@ type waitingCard struct {
 	App      string   `json:"app"`
 }
 
-// cardID is a card's id as the catalog writes one: card_ and a UUID.
-var cardID = regexp.MustCompile(`^card_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+// cardID is a card's id as a CYFR mints one: card_ and a UUID of version 7
+// and RFC 9562's variant, lowercase.
+var cardID = regexp.MustCompile(`^card_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// maxRevision is the most a card's revision is (contracts/catalog): the
+// last integer every reader of JSON holds exactly.
+const maxRevision = 1<<53 - 1
+
+// unknownOutcome is whether err, a call's failure, leaves this device not
+// knowing whether the CYFR did what was asked: the answer did not arrive,
+// or the CYFR says that it does not know, that it failed or stopped part
+// way, or that what the operation answered could not be read. Any other
+// refusal of the CYFR's is its word that nothing was done.
+func unknownOutcome(err error) bool {
+	var refused *IntentError
+	if !errors.As(err, &refused) {
+		return err != nil
+	}
+	return refusedAs(err, "uncertain") || refusedAs(err, "internal") || refusedAs(err, "timeout") || refusedAs(err, "cancelled")
+}
+
+// uncertainError is a confirmation whose outcome this device does not
+// know, in the sentence that says so.
+type uncertainError string
+
+func (e uncertainError) Error() string { return string(e) }
+
+// errConfirmationUnknown is a card the CYFR may have settled: its answer
+// did not arrive, or is none this device reads as the card's settlement.
+const errConfirmationUnknown = uncertainError("CYFR's answer did not arrive as this device reads one, so it does not know whether the change was confirmed. Look at the page that asked.")
+
+// unconfirmed is what the person reads of a confirmation answer failed
+// with err for: that the CYFR did not take it, in the CYFR's words, or
+// that this device does not know whether it did.
+func (s *Shell) unconfirmed(err error) string {
+	var unknown uncertainError
+	if errors.As(err, &unknown) {
+		return string(unknown)
+	}
+	return "CYFR did not take the confirmation: " + s.sentence(err)
+}
 
 // refusedAs is whether err is the CYFR's refusal of a call, of class.
 func refusedAs(err error, class string) bool {
@@ -94,7 +134,9 @@ func refusedAs(err error, class string) bool {
 
 // pending reads the one card whose record is named ref, the record's
 // public reference, from the CYFR (system.card): what this device draws
-// before it signs. It draws a confirmation this device may sign. The
+// before it signs. The card's id is one a CYFR mints, of which ref is the
+// reference, and its revision one the catalog allows that a settlement
+// can follow. It draws a confirmation this device may sign. The
 // change's title, its operation and its preview are the record's, which
 // the card's own request carries and its digest binds, so those are what
 // is signed, and the record must name itself ref. The card's sentence and
@@ -112,7 +154,8 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 		return nil, err
 	}
 	var c waitingCard
-	if !answerNamed(raw, "card", &c) || !cardID.MatchString(c.Card) || c.Revision == nil {
+	if !answerNamed(raw, "card", &c) || !cardID.MatchString(c.Card) || confirmation.Ref(c.Card) != ref ||
+		c.Revision == nil || *c.Revision < 0 || *c.Revision >= maxRevision {
 		return nil, errUnreadableConfirmation
 	}
 	if c.Kind != "fresh_confirmation" || c.State != "open" {
@@ -177,7 +220,10 @@ func (s *Shell) stale(drawn *PendingConfirm, shown string) bool {
 // answer signs the drawn card by key (cyfr-sign-in/v1): the digest of the
 // request the card carried, which Decide found unchanged at the CYFR, and
 // settles the card, by its own id and at the revision drawn, with the
-// answer {challenge, kid, sig} (system.settle).
+// answer {challenge, kid, sig} (system.settle). The card is settled once
+// the CYFR answers so of that very card, at the revision after the one
+// drawn and with the verdict sign. An answer that does not arrive, or is
+// any other, is errConfirmationUnknown: the CYFR may have settled it.
 func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
 	drawn := s.confirm
 	if drawn == nil || drawn.Ref != ref {
@@ -191,8 +237,22 @@ func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.ch.Call(ctx, "system.settle", map[string]any{"card": drawn.card.id, "revision": drawn.card.revision, "verdict": "sign", "signed": signed})
-	return err
+	raw, err := s.ch.Call(ctx, "system.settle", map[string]any{"card": drawn.card.id, "revision": drawn.card.revision, "verdict": "sign", "signed": signed})
+	var settled struct {
+		Card     string `json:"card"`
+		Revision *int64 `json:"revision"`
+		Verdict  string `json:"verdict"`
+	}
+	switch {
+	case unknownOutcome(err):
+		return errConfirmationUnknown
+	case err != nil:
+		return err
+	case !answerNamed(raw, "settled", &settled) || settled.Card != drawn.card.id || settled.Revision == nil ||
+		*settled.Revision != drawn.card.revision+1 || settled.Verdict != "sign":
+		return errConfirmationUnknown
+	}
+	return nil
 }
 
 // same is whether the card at the CYFR is still the one drawn: its id, its
@@ -233,7 +293,9 @@ func (s *Shell) waiting(ctx context.Context, ref string) (*PendingPasskey, error
 	}
 	for _, device := range got.Devices {
 		name, _ := device["name"].(string)
-		if device["device"] != ref || name == "" || !account.IsDigest(ref) {
+		// The name is the device's own word for itself: one that cannot be
+		// shown as it is written, or is longer than a name, is not offered.
+		if device["device"] != ref || len(name) > 64 || !account.IsShown(name) || !account.IsDigest(ref) {
 			continue
 		}
 		said, err := account.JCS(device)
@@ -324,9 +386,8 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 	var admitted struct {
 		Device string `json:"device"`
 	}
-	var refused *IntentError
 	switch {
-	case errors.As(err, &refused):
+	case err != nil && !unknownOutcome(err):
 		s.say("The device was not let in: %s", s.sentence(err))
 		return false
 	case err != nil || !answerNamed(raw, "admitted", &admitted) || admitted.Device != ref:

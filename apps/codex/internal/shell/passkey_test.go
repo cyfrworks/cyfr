@@ -42,6 +42,12 @@ func shownForm(b *box, fields url.Values) url.Values {
 // it is, the record being the vectors' own.
 func atHome(_ *fakeHome, text string) string { return text }
 
+// confirmingLost is what the box says of a confirmation whose answer did
+// not arrive before its time, ended with deadline.
+func confirmingLost(deadline string) string {
+	return "CYFR did not take the confirmation: " + deadline
+}
+
 // refOf is the reference a vector's entry named given is held under.
 func refOf(given string) string { return given }
 

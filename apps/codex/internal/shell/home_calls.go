@@ -27,6 +27,12 @@ const unlockToApprove = "Unlock this device first, then approve the passkey agai
 // record's ref.
 type card struct{}
 
+// unconfirmed is what the person reads of a confirmation the CYFR did not
+// take, as answer failed with err.
+func (s *Shell) unconfirmed(err error) string {
+	return "CYFR did not take the confirmation: " + s.sentence(err)
+}
+
 // stale is whether the page that answers showed another record than the
 // one drawn now: never, as the record is read again by its ref and held to
 // the one drawn (same).

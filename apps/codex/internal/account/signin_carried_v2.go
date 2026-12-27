@@ -41,6 +41,8 @@ func readCarried(m map[string]any) error {
 		if "sha256:"+hex.EncodeToString(sum[:]) != m["subject"] {
 			return invalid("record")
 		}
+		// The request is digested with its record as it is written back.
+		m["record"] = read
 	}
 	title, titled := m["title"]
 	switch {

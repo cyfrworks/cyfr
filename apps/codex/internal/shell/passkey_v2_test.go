@@ -56,7 +56,15 @@ func atHome(home *fakeHome, text string) string {
 
 // refOf is the reference a vector's entry named given is held under: that
 // of a card made of the name.
-func refOf(given string) string { return confirmation.Ref("card of " + given) }
+func refOf(given string) string {
+	card := cardNamed(given)
+	named.Store(confirmation.Ref(card), card)
+	return confirmation.Ref(card)
+}
+
+// confirmingLost is what the box says of a confirmation whose answer did
+// not arrive before its time, ended with deadline: that it does not know.
+func confirmingLost(string) string { return unknownConfirmation }
 
 // bindShown puts in a confirmation's form what its page carries back
 // beside its ref, as the form of the page drawn now has it, unless the

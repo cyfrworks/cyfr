@@ -80,7 +80,8 @@ func IsReference(v any) bool {
 }
 
 // ReadConfirmation reads the record of a change a person is asked to
-// confirm from its JSON value, refusing one no person may be asked to
+// confirm from its JSON value, as every side writes it back and digests
+// it: a preview's details that hold none are left out. It refuses one no person may be asked to
 // sign: its fields exactly, each as its kind reads, a relying party that
 // is the home's host or a domain above it, and a preview of the record's
 // own home and operation whose every text can be shown, which names no
@@ -179,6 +180,11 @@ func readPreview(v any) (map[string]any, error) {
 		}
 		if err := readDetails(details); err != nil {
 			return nil, err
+		}
+		// A preview with no detail is written without the member, and so
+		// digested.
+		if len(details) == 0 {
+			delete(p, "details")
 		}
 	}
 	if labels, has := p["labels"]; has && !labelsEach(labels, details) {

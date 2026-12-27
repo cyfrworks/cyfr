@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cyfr/codex/internal/account"
 )
@@ -37,8 +38,18 @@ func unreadable(h *fakeHome, ref string) {
 	h.cardSays[ref] = map[string]any{"signing": "e30"}
 }
 
-// cardOf is the id of the card the CYFR raised for the pending record ref:
-// the ones the tests name, or one made of the ref.
+// cardNamed is the id of a card made of name, as a CYFR mints one.
+func cardNamed(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	hexed := hex.EncodeToString(sum[:16])
+	return "card_" + hexed[:8] + "-" + hexed[8:12] + "-7" + hexed[13:16] + "-8" + hexed[17:20] + "-" + hexed[20:32]
+}
+
+// named are the cards made of a name (refOf), by their references.
+var named sync.Map
+
+// cardOf is the id of the card the CYFR raised for the pending record ref,
+// whose reference ref is: one the tests name, or one made of a name.
 func cardOf(ref string) string {
 	switch ref {
 	case confirmRef:
@@ -46,9 +57,9 @@ func cardOf(ref string) string {
 	case otherRef:
 		return otherCard
 	}
-	sum := sha256.Sum256([]byte(ref))
-	hexed := hex.EncodeToString(sum[:16])
-	return "card_" + hexed[:8] + "-" + hexed[8:12] + "-7" + hexed[13:16] + "-8" + hexed[17:20] + "-" + hexed[20:32]
+	card, _ := named.Load(ref)
+	id, _ := card.(string)
+	return id
 }
 
 // recordOf is the record of the pending record ref as the CYFR stored it
@@ -173,7 +184,14 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 			return nil, map[string]any{"class": "unauthenticated", "message": "That answer does not confirm this change"}
 		}
 		h.confirmed = append(h.confirmed, map[string]any{"ref": ref})
-		return map[string]any{"settled": map[string]any{"card": args["card"], "revision": args["revision"], "verdict": "sign"}}, nil
+		if h.settledAs["class"] != nil {
+			return nil, h.settledAs
+		}
+		if h.settledAs != nil {
+			return h.settledAs, nil
+		}
+		at, _ := args["revision"].(json.Number).Int64()
+		return map[string]any{"settled": map[string]any{"card": args["card"], "revision": at + 1, "verdict": "sign"}}, nil
 	case "pairing.waiting":
 		devices := []any{}
 		for _, ref := range slices.Sorted(maps.Keys(h.waiting)) {

@@ -130,7 +130,7 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 		{name: "drawing a confirmation", route: "GET /confirm?ref=" + confirmRef, made: confirming(false),
 			intent: callPending, code: http.StatusOK, says: []string{deadline}},
 		{name: "confirming", route: "POST /confirm/decide", made: confirming(true),
-			intent: callAsked, code: http.StatusOK, says: []string{"CYFR did not take the confirmation: " + deadline}},
+			intent: callAsked, code: http.StatusOK, says: []string{confirmingLost(deadline)}},
 		{name: "drawing a passkey", route: "GET /passkey?ref=" + waitingRef, made: approving(false),
 			intent: "pairing.waiting", code: http.StatusOK, says: []string{`class="notice"`}},
 		{name: "approving a passkey", route: "POST /passkey/decide", made: approving(true),

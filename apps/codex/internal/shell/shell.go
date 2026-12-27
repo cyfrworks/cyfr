@@ -2789,7 +2789,7 @@ func (s *Shell) Decide(ctx context.Context, ref, shown string, confirm bool, sec
 	}
 	s.confirm = nil
 	if err != nil {
-		s.say("CYFR did not take the confirmation: %s", s.sentence(err))
+		s.say("%s", s.unconfirmed(err))
 		return
 	}
 	s.say("Confirmed on this device.")
