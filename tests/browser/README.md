@@ -216,11 +216,15 @@ same. What differs is how anybody comes to be there:
   routed name.
 - What a home starts with is written before it is opened, by `cyfr-fixture`
   (`cell_seed CELL JSON`), which signs nobody in; a home nobody was put in is
-  given a setup link, which is `CELL/setup` until its use.
+  given a setup link, which is `CELL/setup` until its use. Every cell of a run is
+  made and seeded before its first home is opened: `cyfr-fixture` never runs
+  beside one.
 - No cookie is minted. `browser_sign_in CELL NAME` signs the account `NAME` in in
   Chromium, on its own page of the directory with its passkey (`session.mjs`),
   and `server_fixture CELL person NAME` signs in as that page would, without a
-  browser. The token either answers is the cookie the home set, which
+  browser. Both are by the account alone, and a home that does not let it in so
+  refuses: a proof says when somebody comes by the setup link (`setup`,
+  `sets-up`) or an administrator's invitation (`invite`, `joins`). The token either answers is the cookie the home set, which
   `browser_cookie` passes on and `signedIn` (`lib.mjs`) gives a browser of any
   engine.
 - Once a home is open, `server_fixture` and a proof's own fixture go by its

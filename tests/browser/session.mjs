@@ -19,7 +19,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { passkeys, sessionCookie, usePasskey } from "./account.mjs";
-import { homeOf, launchBrowser, readHomes, startProxy, waitFor } from "./lib.mjs";
+import { homeOf, launchBrowser, readHomes, redact, startProxy, waitFor } from "./lib.mjs";
 
 const STEP_MS = 30_000;
 /** Each door of a home: the page it is on, and what its button says. */
@@ -53,8 +53,9 @@ export async function signIn(page, keys, home, { door = "sign_in", word = "", ti
   return { what: asked.what, ...outcome };
 }
 
-async function main([host, file, cookie]) {
+async function main([host, file, cookie], secrets) {
   const { credential, door, word } = JSON.parse(readFileSync(file, "utf8"));
+  secrets.push(credential.privateKey, word);
   const { homes, routed } = readHomes();
   const home = homeOf(homes, host);
   // The other homes of the run may not be started yet.
@@ -75,8 +76,10 @@ async function main([host, file, cookie]) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main(process.argv.slice(2)).then(() => process.exit(0), (why) => {
-    console.error(why.message);
+  // What a browser says went wrong may be the address it was at, with the word.
+  const secrets = [];
+  await main(process.argv.slice(2), secrets).then(() => process.exit(0), (why) => {
+    console.error(redact(why.message, secrets));
     process.exit(1);
   });
 }

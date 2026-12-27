@@ -10,7 +10,9 @@
 #
 # Nothing here asks a home for anything but as its operator does, by `cyfrd
 # admin`, or as a person does, at its own addresses, signed in there by their
-# account's key (fixture.mjs). Six cases, in order:
+# account's key (fixture.mjs): no file of its is read. Every cell is made, and
+# the seeded one written, before the first home is opened, since cyfr-fixture
+# never runs beside one. Six cases:
 #
 #   holds     the release is made of what it is known to be made of, with no
 #             test double in either program and cyfr-fixture nowhere
@@ -24,12 +26,14 @@
 #             status said. Its first person sets it up by the link, which is
 #             good once; another is refused until they are invited. It closes
 #             with 0, is whole, and its next opening is the next one.
-#   seeded    a home cyfr-fixture wrote: it is whole by `cyfrd`'s own reading
-#             and has no session; then the two shipped programs open it as its
-#             first opening, and the teller makes its own keys. Each person
-#             signs in and is who the fixture said, with the seats they were
-#             given; whom the door allows comes in; each athanor is filled with
-#             what ships; and a tincture is served byte for byte.
+#   seeded    a home cyfr-fixture wrote: it is whole by `cyfrd`'s own reading;
+#             then the two shipped programs open it as its first opening, and
+#             the teller makes its own keys. Each person signs in by their
+#             account alone, with nothing else to let them in, and is who the
+#             fixture said, signed in nowhere before and with the seats they
+#             were given; so does whom the door allows, and nobody else; each
+#             athanor is filled with what ships; and a tincture is served byte
+#             for byte.
 #   refuses   a home is not opened, exit 78 and by the reason's name, for a
 #             description with a member it does not have, for a folder others
 #             may read, while a restore was begun and is not declared, and by a
@@ -96,15 +100,7 @@ refusal() { field "$1" error reason 2>/dev/null || true; }
 # holds JSON EXPRESSION WHAT: fails unless the Python EXPRESSION holds of `it`.
 holds() {
   [ -n "$1" ] && python3 -I -c 'import json, sys; it = json.loads(sys.argv[1]); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" ||
-    fail "$3: ${1:-nothing was answered}"
-}
-# rows CELL SQL: what a home's file has, read by a connection of the proof's
-# own that changes nothing. The home is closed.
-rows() {
-  python3 -I -c '
-import pathlib, sqlite3, sys
-db = sqlite3.connect(pathlib.Path(sys.argv[1]).absolute().as_uri() + "?mode=ro", uri=True)
-print("\n".join(" ".join(map(str, row)) for row in db.execute(sys.argv[2])))' "$1/home/home.db" "$2"
+    fail "$3: $(outline "$1")"
 }
 # told CELL COMMAND NAME: the one line `NAME=` that `cyfrd admin COMMAND` prints.
 told() {
@@ -139,6 +135,25 @@ release_zone_free "$REL"
 [ -z "${RELEASE_BOOT_IMAGE:-}" ] || python3 -I tests/release-boot/test_seams.py --image "$RELEASE_BOOT_IMAGE"
 say "two programs with no test double, Prism and the seed, and no cyfr-fixture"
 
+# --- the cells -------------------------------------------------------------
+
+step "every cell of the run, before a home of it is opened"
+CELL="$WORK/cell"
+cell_new "$CELL"
+SEEDED="$WORK/seeded"
+cell_new "$SEEDED"
+seeded="$(cell_seed "$SEEDED" "$(python3 -I -c '
+import json, sys
+print(json.dumps({"administrator": "alice", "people": ["bob", "carol"], "allowed": ["dave"],
+  "shared_threads": [{"title": "Plans", "by": "alice", "with": ["bob"]}], "pairs": [["bob", "carol"]],
+  "entries": [{"person": "alice", "entry": "t:local.frame-probe", "from": sys.argv[1]}]}))' "$ROOT/tests/browser/tinctures/frame-probe")")"
+[ -n "$seeded" ] || fail "no home was written"
+cell_pick_port RESERVE_PORT
+PORT="$RESERVE_PORT" CELL_DIRECTORY_ADDRESS=127.78.0.3 cell_new "$WORK/reserve/cell"
+[ -z "$(ls -A "$CELL/home")" ] || fail "the home's folder has something in it before anybody opened it"
+[ "$(ls -A "$SEEDED/teller")" = policy.json ] || fail "the teller has more than its policy before it started: $(ls -A "$SEEDED/teller" | paste -sd ' ')"
+say "one nobody was put in, one cyfr-fixture wrote and one for a disk that fills, and no teller has a key"
+
 # --- reserve ---------------------------------------------------------------
 
 # A home on a disk that fills, beside the cases below: it waits for the disk
@@ -147,7 +162,6 @@ say "two programs with no test double, Prism and the seed, and no cyfr-fixture"
 reserve_case() {
   set -euo pipefail
   WORK="$WORK/reserve"
-  mkdir "$WORK"
   PORT="$RESERVE_PORT" CELL_DIRECTORY_ADDRESS=127.78.0.3
   trap 'code=$?; [ "$code" = 0 ] || tail -n 40 "$WORK/cell/boot.log" | redact_log "$WORK/cell" >&2 || true
     (server_stop) || code=1
@@ -157,7 +171,6 @@ reserve_case() {
   base="http://localhost:$PORT"
   step "a home on a disk that fills"
   RESERVE="$WORK/cell"
-  cell_new "$RESERVE"
   RESERVE_VOLUME="$V2_RUN-reserve"
   docker volume create --opt type=tmpfs --opt device=tmpfs --opt "o=size=320m,uid=$(id -u),gid=$(id -g),mode=0700" "$RESERVE_VOLUME" >/dev/null
   # The filesystem is there for as long as somebody has it.
@@ -165,7 +178,7 @@ reserve_case() {
   echo "$RESERVE_VOLUME" >"$RESERVE/home-volume"
   (umask 077 && cell_admin "$RESERVE" setup-link >"$RESERVE/setup")
   server_start "$RESERVE"
-  owner="$(field "$(asks "$RESERVE" person owner)" token)"
+  owner="$(field "$(asks "$RESERVE" sets-up owner)" token)"
   LOG_SECRETS+=("$owner")
   writes() { asks "$RESERVE" console "$owner" file.write "{\"path\":\"data/$1\",\"content\":{\"text\":\"$1\"}}"; }
   holds "$(writes before)" '"ok" in it' "a home with room takes no file"
@@ -182,7 +195,7 @@ reserve_case() {
   docker exec "$RESERVE_VOLUME" sh -c 'dd if=/dev/zero of=/disk/filler bs=1M 2>/dev/null; true'
   depleted true
   during="$(writes during)"
-  [ -n "$(refusal "$during")" ] || fail "a depleted home takes on more: $during"
+  [ -n "$(refusal "$during")" ] || fail "a depleted home takes on more: $(outline "$during")"
   holds "$(asks "$RESERVE" person owner)" 'it["administrator"]' "a depleted home does not let its person in"
   holds "$(asks "$RESERVE" console "$owner" file.read '{"path":"data/before"}')" '"ok" in it' "a depleted home is not read"
   channels="$(asks "$RESERVE" console "$owner" channel.list '{}')"
@@ -197,16 +210,12 @@ reserve_case() {
   stops "$RESERVE"
   say "it takes on more once there is room"
 }
-cell_pick_port RESERVE_PORT
 reserve_case >"$WORK/reserve.log" 2>&1 &
 RESERVE_CASE=$!
 
 # --- boots -----------------------------------------------------------------
 
 step "a home nobody was put in"
-CELL="$WORK/cell"
-cell_new "$CELL"
-[ -z "$(ls -A "$CELL/home")" ] || fail "the home's folder has something in it before anybody opened it"
 holds "$(told "$CELL" holders CYFR_LIVE_SLOTS)" 'it["slots"] == []' "a home that is not there has a holder"
 [ -z "$(ls -A "$CELL/home")" ] || fail "asking who holds a home made one"
 server_start "$CELL"
@@ -237,17 +246,18 @@ done < <(cd "$REL/share/cyfr/prism" && find _k _app -type f | sort)
 [ "$(status_of "$base/" --header 'Host: elsewhere.test')" = 421 ] || fail "it answers to a name that is not its own"
 say "it serves its screen and the $served files of it, and answers to its own names alone"
 
-first="$(asks "$CELL" person first)"
+first="$(asks "$CELL" sets-up first)"
+[ ! -e "$CELL/setup" ] || fail "the setup link is kept for another once it is used"
 token="$(field "$first" token)"
 LOG_SECRETS+=("$token")
 holds "$first" 'it["administrator"] is True and it["cookie"] == "cyfr_session"' "the first person does not administer the home they set up"
 # Another who has the same link has nothing, and neither does whoever has none.
-V2_FIXTURE="$V2_FIXTURE" node --input-type=module - "$ROOT" "$CELL" "${link#*#}" "$(cell_accounts_file "$CELL")" <<'JS' || fail "a stranger came in"
+node --input-type=module - "$ROOT" "$CELL" "${link#*#}" "$(cell_accounts_file "$CELL")" <<'JS' || fail "a stranger came in"
 import assert from "node:assert/strict";
 const [root, folder, token, accounts] = process.argv.slice(2);
 const { Cell } = await import(`${root}/tests/release-boot/fixture.mjs`);
 const cell = new Cell(folder, accounts);
-const [home, stranger] = [cell.home(), cell.accountOf("stranger")];
+const [home, stranger] = [cell.home(), await cell.accountOf("stranger")];
 const reason = (asks) => asks.then(() => "nothing", (why) => why.rejection?.reason ?? String(why));
 assert.equal(await reason(home.setUp(stranger, token)), "setup_closed");
 assert.equal(await reason(home.signIn(stranger)), "not_admitted");
@@ -255,7 +265,7 @@ assert.equal(await reason(home.join(stranger, "A".repeat(43))), "not_admitted");
 const nobody = home.session("A".repeat(43), stranger);
 assert.equal(await reason(nobody.call("athanor.get", {})), "not_signed_in");
 JS
-second="$(asks "$CELL" person second)"
+second="$(asks "$CELL" joins second "$token")"
 holds "$second" 'it["administrator"] is False' "somebody who was invited administers the home"
 again="$(asks "$CELL" person first)"
 [ "$(field "$again" user_id)" = "$(field "$first" user_id)" ] && [ "$(field "$again" token)" != "$token" ] ||
@@ -274,17 +284,8 @@ say "it closes with 0, is whole, and its next opening goes on with it"
 # --- seeded ----------------------------------------------------------------
 
 step "a home cyfr-fixture wrote"
-SEEDED="$WORK/seeded"
-cell_new "$SEEDED"
-seeded="$(cell_seed "$SEEDED" "$(python3 -I -c '
-import json, sys
-print(json.dumps({"administrator": "alice", "people": ["bob", "carol"], "allowed": ["dave"],
-  "shared_threads": [{"title": "Plans", "by": "alice", "with": ["bob"]}], "pairs": [["bob", "carol"]],
-  "entries": [{"person": "alice", "entry": "t:local.frame-probe", "from": sys.argv[1]}]}))' "$ROOT/tests/browser/tinctures/frame-probe")")"
 [ "$(cell_admin "$SEEDED" check)" = "the home is whole" ] || fail "cyfrd does not find the home whole that was written"
-[ "$(rows "$SEEDED" 'SELECT count(*) FROM sanctum_sessions')" = 0 ] || fail "somebody is signed in to a home nobody opened"
-[ "$(ls -A "$SEEDED/teller")" = policy.json ] || fail "the teller has more than its policy before it started: $(ls -A "$SEEDED/teller" | paste -sd ' ')"
-say "it is whole by cyfrd's own reading, has no session, and its teller has no key"
+say "it is whole by cyfrd's own reading"
 
 server_start "$SEEDED"
 holds "$(told "$SEEDED" roster CYFR_ROSTER)" 'it["generation"] == 1' "the first that serves it is not its first opening"
@@ -297,15 +298,23 @@ for name in alice bob carol; do
     fail "$name is another here than who was written"
   holds "$someone" "it['administrator'] is $([ "$name" = alice ] && echo True || echo False)" "$name does not stand as they were written"
 done
+# Nobody was signed in before they came: each has the one session they have now,
+# and the one device that brought them.
+for name in alice bob carol; do
+  holds "$(asks "$SEEDED" console "${session[$name]}" session.list '{}')" \
+    '[it["ok"]["listed"]["sessions"][0]["here"]] == [one["here"] for one in it["ok"]["listed"]["sessions"]] == [True] and len(it["ok"]["listed"]["devices"]) == 1' \
+    "$name was signed in somewhere before they came"
+done
 session[dave]="$(field "$(asks "$SEEDED" person dave)" token)"
 LOG_SECRETS+=("${session[dave]}")
-[ "$(rows "$SEEDED" "SELECT count(*) FROM sanctum_door WHERE kind = 'invitation'")" = 0 ] || fail "somebody came in by an invitation, and not by who they were written as"
-say "each signs in with their own key and is who was written, and whom the door allows comes in"
+if stranger="$(server_fixture "$SEEDED" person erin 2>"$WORK/refused")" && [ -n "$stranger" ]; then fail "somebody nobody let in signed in"; fi
+grep -qF 'not_admitted' "$WORK/refused" || fail "somebody nobody let in is refused for something else"
+say "each signs in by their account alone and is who was written, signed in nowhere before; so does whom the door allows, and nobody else"
 
 thread="$(field "$seeded" shared_threads 0)"
 people="$(asks "$SEEDED" console "${session[bob]}" shared_thread.people "{\"thread\":\"$thread\"}")"
 holds "$people" '"ok" in it' "bob does not sit in the thread he was seated in"
-grep -qF "$(field "$seeded" people alice person)" <<<"$people" || fail "alice is not in the thread she began: $people"
+grep -qF "$(field "$seeded" people alice person)" <<<"$people" || fail "alice is not in the thread she began: $(outline "$people")"
 [ "$(refusal "$(asks "$SEEDED" console "${session[carol]}" shared_thread.people "{\"thread\":\"$thread\"}")")" = not_found ] ||
   fail "carol reads a thread she does not sit in"
 holds "$(asks "$SEEDED" console "${session[carol]}" shared_thread.people "{\"thread\":\"$(field "$seeded" pairs 0)\"}")" '"ok" in it' "carol does not sit in the thread of her and bob"
@@ -318,7 +327,7 @@ for _ in $(seq 1 100); do
   if grep -q 'weather-lookup' <<<"$found"; then filled=yes; break; fi
   sleep 0.1
 done
-[ -n "$filled" ] || fail "dave's athanor was not filled with what ships: $found"
+[ -n "$filled" ] || fail "dave's athanor was not filled with what ships: $(outline "$found")"
 page="$(field "$(asks "$SEEDED" page "${session[alice]}" frame-probe)" path)"
 [ "$(status_of "$base$page")" = 200 ] || fail "alice's tincture has no page"
 grep -qF 'probe.js' "$WORK/answer" || fail "the page of alice's tincture is not the one written"
@@ -384,14 +393,15 @@ cell_describe "$COPY" "$(sed "s|$SEEDED|$COPY|g" "$SEEDED/home.json")"
 # The one it is a copy of is gone, so that a copy that reached it would fail.
 mv "$SEEDED" "$WORK/gone"
 
-state_of() { rows "$COPY" "SELECT state FROM sanctum_vault_entries WHERE entry_id = '$(field "$vault" id)'"; }
+# state_of TOKEN: how alice's credential stands, as she is told.
+state_of() { field "$(asks "$COPY" console "$1" vault.list "{\"entry\":\"$(field "$vault" id)\"}")" ok entry entry state; }
 server_start "$COPY"
 holds "$(told "$COPY" roster CYFR_ROSTER)" 'it["generation"] == 3' "the copy does not go on from the opening it was copied after"
 read="$(asks "$COPY" console "$alice" file.read '{"path":"data/notes/kept.txt"}')"
-grep -qF 'before the backup' <<<"$read" || fail "the copy has not what the home had: $read"
-[ "$(app)" = 200 ] || fail "the copy refuses the chat app its person let in: $(cat "$WORK/answer")"
+grep -qF 'before the backup' <<<"$read" || fail "the copy has not what the home had: $(outline "$read")"
+[ "$(app)" = 200 ] || fail "the copy refuses the chat app its person let in: $(outline "$(cat "$WORK/answer")")"
+[ "$(state_of "$alice")" = live ] || fail "the copy's credential is $(state_of "$alice")"
 stops "$COPY"
-[ "$(state_of)" = live ] || fail "the copy's credential is $(state_of)"
 say "the copy opens with the authority the backup had: a session, a credential and a chat app's token"
 
 declared="$(cell_admin "$COPY" restore-declare)"
@@ -403,8 +413,8 @@ server_start "$COPY"
 back="$(asks "$COPY" person alice)"
 [ "$(field "$back" user_id)" = "$(field "$seeded" people alice person)" ] || fail "alice is another after the restore"
 holds "$(asks "$COPY" console "$(field "$back" token)" file.read '{"path":"data/notes/kept.txt"}')" '"ok" in it' "what alice had is gone with the restore"
+[ "$(state_of "$(field "$back" token)")" = suspended ] || fail "the credential does not wait for alice after the restore"
 stops "$COPY"
-[ "$(state_of)" = suspended ] || fail "the credential is $(state_of) after the restore"
 say "declared restored, it lets in no session and no chat app, holds the credential back, and alice signs in to what she had"
 server_start "$COPY"
 holds "$(asks "$COPY" console "$(field "$back" token)" athanor.get '{}')" '"ok" in it' "the opening after a restore took away what was begun since"
@@ -413,12 +423,8 @@ say "the opening after that takes nothing more"
 
 mv "$COPY/home" "$WORK/later-home"
 cp -a "$WORK/older-home" "$COPY/home"
-cell_directory_start "$COPY"
-cell_teller_start "$COPY"
 STATUS=0
-cell_cyfr "$COPY" serve --description "$COPY/home.json" >"$WORK/refused" 2>&1 || STATUS=$?
-cell_teller_stop "$COPY"
-cell_directory_stop "$COPY"
+cell_refused "$COPY" >"$WORK/refused" 2>&1 || STATUS=$?
 refuses "a home put back beside a teller that served later ones" "was already served"
 
 wait "$RESERVE_CASE" || { RESERVE_CASE=""; cat "$WORK/reserve.log" >&2; fail "the case of a disk that fills failed"; }

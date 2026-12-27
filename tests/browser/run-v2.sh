@@ -40,6 +40,7 @@ cleanup() {
       tail -n 30 "$cell/boot.log" | redact_log "$cell" >&2 || echo "(the log could not be redacted, so it is not printed)" >&2
     done
   fi
+  rm -f "$OUT/cookies.json"
   ( server_stop ) || [ "$code" -ne 0 ] || code=1
   if [ "${RELEASE_BOOT_KEEP:-}" = 1 ]; then echo "kept $WORK"; else rm -rf "${WORK:?}"; fi
   exit "$code"
@@ -59,17 +60,18 @@ server_start "$OTHER"
 
 step "each person signs in on their account's page, with their passkey"
 declare -A cookies=()
-# signs KEY CELL NAME: keeps the cookie of the session their browser was given.
+# signs KEY CELL NAME [DOOR [TOKEN]]: keeps the cookie of the session their
+# browser was given.
 signs() {
   local answer
-  answer="$(browser_sign_in "$2" "$3")"
+  answer="$(browser_sign_in "${@:2}")"
   [ -n "$answer" ] || fail "$3 has no session at ${2##*/}"
   cookies[$1]="$(field "$answer" token)"
   LOG_SECRETS+=("${cookies[$1]}")
   printf '%s' "$answer" >"$WORK/$1.json"
 }
-signs owner "$CELL" owner
-signs guest "$CELL" guest
+signs owner "$CELL" owner setup
+signs guest "$CELL" guest invite "${cookies[owner]}"
 signs elsewhere "$OTHER" owner
 [ "$(field "$(cat "$WORK/owner.json")" administrator)" = true ] || fail "whoever opened the setup link does not administer the home"
 [ "$(field "$(cat "$WORK/guest.json")" administrator)" = false ] || fail "whoever was invited administers the home"
@@ -80,7 +82,6 @@ echo "a setup link, an invitation and an account alone: three sessions, each the
 step "each cookie in $PLAYWRIGHT_IMAGE"
 (umask 077 && printf '{"cyfr.test":["%s","%s"],"other.test":["%s"]}' "${cookies[owner]}" "${cookies[guest]}" "${cookies[elsewhere]}" >"$OUT/cookies.json")
 playwright_run browser home-facts.mjs /out/cookies.json
-rm -f "$OUT/cookies.json"
 
 server_stop
 for cell in "$CELL" "$OTHER"; do

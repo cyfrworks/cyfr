@@ -13,7 +13,11 @@
 # start, by `cyfr-fixture` (crates/cyfr-fixture), which is no part of a
 # release, or by nobody, and then its operator is given a setup link, as
 # anyone's is. Once they run, a proof uses `cyfrd admin` and the home's own
-# addresses, and signs in at them (fixture.mjs).
+# addresses, and signs in at them (fixture.mjs). The two never overlap: every
+# cell of a run is made, and seeded, before the first home of it is opened, and
+# cyfr-fixture is refused after that until all of them are stopped. The accounts
+# of a proof's people are no home's, and are made at any time
+# (tests/lib/accounts.mjs).
 #
 # A cell V2 has is
 #   home/ teller/ run/ home.json   the home, as cyfr-fixture's `cell` makes it
@@ -51,7 +55,8 @@ V2_STOP_SECONDS=40
 
 # The two programs, Prism and the seed in `$REL`, as the image has them under
 # /usr: bin/cyfrd, bin/cyfr-teller, share/cyfr/prism and share/cyfr/seed; and
-# cyfr-fixture outside of it. A reuse is held to the tree it was built from as
+# cyfr-fixture outside of it. What building a seed entry leaves in the tree is in
+# neither (Dockerfile.cyfrd.dockerignore). A reuse is held to the tree it was built from as
 # the other release's is (`release_source_matches`).
 release_build() {
   local before after
@@ -102,7 +107,8 @@ release_assemble() {
   mkdir -p "$REL/bin" "$REL/share/cyfr"
   cp "$target/$triple/release/cyfrd" "$target/$triple/release/cyfr-teller" "$REL/bin/" &&
     cp -R "$ROOT/web/prism/dist" "$REL/share/cyfr/prism" &&
-    cp -R "$ROOT/seed" "$REL/share/cyfr/seed" || fail "no release could be put at $REL"
+    tar --exclude=target --exclude=node_modules -C "$ROOT" -cf - seed | tar -C "$REL/share/cyfr" -xf - ||
+    fail "no release could be put at $REL"
   chmod -R a+rX "$REL"
 }
 
@@ -121,16 +127,16 @@ for line in sys.stdin:
 
 # The release the image `$1` holds, in `$REL`: the very bytes that would be
 # deployed. No reuse is made of it, so the tree it is from is not recorded.
-release_unpack() {
-  local image="$1" held
+release_unpack() (
+  image="$1" held=""
   rm -rf "${REL:?}" "${BUILD_PATH:?}/release-source"
   mkdir -p "$REL/share"
+  trap '[ -z "$held" ] || docker rm --force "$held" >/dev/null 2>&1' EXIT
   held="$(docker create "$image" 2>/dev/null)" || fail "there is no image $image"
   docker cp "$held:/usr/local/bin" "$REL/bin" >/dev/null &&
-    docker cp "$held:/usr/share/cyfr" "$REL/share/cyfr" >/dev/null || { docker rm "$held" >/dev/null; fail "$image holds no home's release"; }
-  docker rm "$held" >/dev/null
+    docker cp "$held:/usr/share/cyfr" "$REL/share/cyfr" >/dev/null || fail "$image holds no home's release"
   chmod -R a+rX "$REL"
-}
+)
 
 # A release of V2 holds nothing of the hosting application, and nothing that is
 # for proofs: test_seams.py holds it to the files it is made of, and each
@@ -143,8 +149,12 @@ release_zone_free() {
 # Cells
 # ---------------------------------------------------------------------------
 
+# The cells whose homes are open, or being opened, by their folders.
+declare -gA V2_OPEN=()
+
 # Asks cyfr-fixture for `$1` with the JSON on standard input: its one line.
 v2_fixture() {
+  [ "${#V2_OPEN[@]}" -eq 0 ] || fail "cyfr-fixture runs before a home is opened and never beside one: make and seed every cell first"
   "$V2_FIXTURE" "$1" || fail "cyfr-fixture $1 was refused"
 }
 
@@ -289,11 +299,18 @@ directory_shared_start() {
   done
 }
 
+# Stops it, and answers once it has ended: its state is in the scratch folder.
 directory_shared_stop() {
-  local pid
+  local pid _
   [ -n "$V2_SHARED_DIRECTORY" ] && [ -f "$V2_SHARED_DIRECTORY/pid" ] || return 0
   pid="$(cat "$V2_SHARED_DIRECTORY/pid")"
   kill "$pid" 2>/dev/null || true
+  for _ in $(seq 1 50); do
+    # One that ended is a zombie until whoever started it waits for it.
+    case "$(ps -o stat= -p "$pid" 2>/dev/null)" in '' | Z*) break ;; esac
+    sleep 0.1
+  done
+  kill -9 "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   rm -f "$V2_SHARED_DIRECTORY/pid"
 }
@@ -312,15 +329,14 @@ cell_accounts_file() {
   printf '%s/accounts/%s.json' "$WORK" "$(printf '%s' "$url" | sha256sum | cut -c1-16)"
 }
 
-# The accounts `$2...` at cell `$1`'s directory, made where there are none, and
-# written to the directory if it runs (`cell_directory_start`).
+# The accounts `$3...` at cell `$1`'s directory, made where there are none, and
+# written to the directory at `$2`, which runs, unless that is empty.
 cell_accounts() {
-  local cell="$1" stand_in=()
-  shift
-  if [ "${CELL_OFFLINE:-}" != 1 ]; then stand_in=(stand_in="$(cell_value "$cell" CYFR_STAND_IN_URL)"); fi
+  local cell="$1" stand_in="$2"
+  shift 2
   v2_json file="$(cell_accounts_file "$cell")" directory="$(cell_value "$cell" CYFR_DIRECTORY_URL)" \
-    ${stand_in[@]+"${stand_in[@]}"} names:="$(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@")" |
-    v2_fixture accounts
+    ${stand_in:+stand_in="$stand_in"} names:="$(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@")" |
+    node "$ROOT/tests/lib/accounts.mjs" || fail "the accounts of CYFR $cell were not made"
 }
 
 # Puts in cell `$1`'s home, which nobody has opened yet, what the JSON object
@@ -332,7 +348,7 @@ cell_seed() {
 import json, sys
 seeds = json.loads(sys.argv[1])
 print("\n".join([seeds["administrator"], *seeds.get("people", []), *seeds.get("allowed", [])]))' "$seeds")
-  CELL_OFFLINE=1 cell_accounts "$cell" "${names[@]}" >/dev/null
+  cell_accounts "$cell" "" "${names[@]}" >/dev/null
   printf '%s\n' "${names[@]}" >>"$cell/accounts-to-write"
   python3 -I -c '
 import json, sys
@@ -409,38 +425,51 @@ cell_teller_start() {
     fail "the teller of CYFR $cell did not start"
 }
 
+# Counts cell `$1` among the servers of the run, before anything of it is
+# started: whatever ends the run from here on stops what there is of it by then
+# (`server_halt`). Nothing follows its log yet.
+v2_opens() {
+  V2_OPEN[$1]=1
+  SERVER_CELLS+=("$1")
+  SERVER_PIDS+=("")
+}
+
+# Starts the directory cell `$1` asks, with the accounts it was seeded with.
+v2_accounts_start() {
+  local cell="$1"
+  local -a names
+  v2_directory_start "$cell"
+  [ -s "$cell/accounts-to-write" ] || return 0
+  mapfile -t names <"$cell/accounts-to-write"
+  cell_accounts "$cell" "$(cell_value "$cell" CYFR_STAND_IN_URL)" "${names[@]}" >/dev/null
+  rm "$cell/accounts-to-write"
+}
+
 # Starts the home of cell `$1`, its teller and the directory it asks, and waits
 # until it answers readiness on its own loopback listener. One that nobody was
 # put in is given a setup link first, which `$cell/setup` keeps. What ends
 # before it answers, or never does, fails the run with its log.
 server_start() {
-  local cell="$1" port
+  local cell="$1" port container
   local -a V2_RUNS=()
   port="$(cell_port "$cell")"
   [ -n "$port" ] || fail "CYFR $cell names no CYFR_PORT"
   ! curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$port/api/health" 2>/dev/null ||
     fail "something already answers on 127.0.0.1:$port — stop it before this proof"
-  v2_directory_start "$cell"
-  if [ -s "$cell/accounts-to-write" ]; then
-    local -a names
-    mapfile -t names <"$cell/accounts-to-write"
-    cell_accounts "$cell" "${names[@]}" >/dev/null
-    rm "$cell/accounts-to-write"
-  fi
+  v2_opens "$cell"
+  v2_accounts_start "$cell"
   if [ ! -e "$cell/home/home.db" ] && [ ! -e "$cell/home-volume" ]; then
     (umask 077 && cell_admin "$cell" setup-link >"$cell/setup") || fail "CYFR $cell gave its operator no setup link"
   fi
   cell_teller_start "$cell"
   v2_runs_as "$cell" "$(id -u):$(id -g)"
   v2_home_folders "$cell"
-  local container
   container="$(v2_container "$cell" cyfrd)"
   docker run --detach --name "$container" --stop-timeout "$V2_STOP_SECONDS" "${V2_RUNS[@]}" "$V2_RUNS_IN" \
     sh -c 'exec "$@" 5>&1' sh "$REL/bin/cyfrd" serve --description "$cell/home.json" >/dev/null ||
     fail "the home of CYFR $cell did not start"
   docker logs --follow "$container" >>"$cell/boot.log" 2>&1 &
-  SERVER_PIDS+=("$!")
-  SERVER_CELLS+=("$cell")
+  SERVER_PIDS[-1]="$!"
 
   local closes=$((SECONDS + READY_TIMEOUT))
   until curl -fsS -m "$READY_PROBE_SECONDS" -o "$cell/ready.json" "http://127.0.0.1:$port/api/health/ready" 2>/dev/null; do
@@ -456,19 +485,35 @@ server_start() {
   done
 }
 
-# Stops the home of cell `$2`, whose log the background job `$1` follows, then
-# its teller and its directory, and answers whether its listener is gone. What
-# the home ended with is in `$cell/exit`: 0 for one that closed.
+# Starts the home of cell `$1` for one that is to refuse: with its teller and
+# its directory there, in the foreground, until it ends, and stops them again.
+# It answers what the home ended with, and what it said is the output.
+cell_refused() {
+  local cell="$1" status=0
+  v2_opens "$cell"
+  v2_accounts_start "$cell"
+  cell_teller_start "$cell"
+  cell_cyfr "$cell" serve --description "$cell/home.json" || status=$?
+  server_stop "$cell"
+  return "$status"
+}
+
+# Stops all there is of the home of cell `$2`, whether or not all of it was
+# started: its program, whose log the background job `$1` follows if there is
+# one, its teller and its directory, and with the last home of the run the
+# directory they share. Answers whether its listener is gone. What the home
+# ended with is in `$cell/exit`: 0 for one that closed.
 server_halt() {
   local pid="$1" cell="$2" container
   container="$(v2_container "$cell" cyfrd)"
   docker stop "$container" >/dev/null 2>&1 || true
   docker inspect --format '{{.State.ExitCode}}' "$container" >"$cell/exit" 2>/dev/null || echo none >"$cell/exit"
-  wait "$pid" 2>/dev/null || true
-  docker rm --force "$container" >/dev/null 2>&1 || true
+  [ -z "$pid" ] || wait "$pid" 2>/dev/null || true
+  docker rm --force "$container" "$(v2_container "$cell" once)" >/dev/null 2>&1 || true
   cell_teller_stop "$cell"
   cell_directory_stop "$cell"
-  [ "${#SERVER_CELLS[@]}" -gt 1 ] || directory_shared_stop
+  unset "V2_OPEN[$cell]"
+  [ "${#V2_OPEN[@]}" -gt 0 ] || directory_shared_stop
   ! curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$(cell_port "$cell")/api/health" 2>/dev/null
 }
 
@@ -494,12 +539,36 @@ cell_fixture() {
   local cell="$1" file="$2" prefix="$3"
   shift 3
   [ -f "${file%.exs}.mjs" ] || fail "${file#"$ROOT"/} has no V2 side beside it"
-  V2_FIXTURE="$V2_FIXTURE" CELL_ACCOUNTS="$(cell_accounts_file "$cell")" \
+  CELL_ACCOUNTS="$(cell_accounts_file "$cell")" \
     node "${file%.exs}.mjs" "$cell" "$@" | sed -n "s/^$prefix=//p" | tail -1
 }
 
-# The account pages this tree built, for the directory's stand-in to serve.
+# What the JSON `$1` is made of, for a failure to say: its members, numbers and
+# truths, why something was refused, and of every other text how long it is. A
+# session, a token and what somebody stored are texts, so an answer of a home's
+# is printed no other way.
+outline() {
+  python3 -I -c '
+import json, sys
+SAID = {"class", "reason", "stage", "state"}
+def of(value, name=None):
+    if isinstance(value, dict): return {key: of(held, key) for key, held in value.items()}
+    if isinstance(value, list): return [of(held) for held in value[:4]] + ["..."] * (len(value) > 4)
+    if isinstance(value, str) and name not in SAID: return f"<{len(value)} characters>"
+    return value
+try: print(json.dumps(of(json.loads(sys.argv[1]))))
+except ValueError: print(f"<{len(sys.argv[1])} characters that are no JSON>")' "$1"
+}
+
+# The account pages this tree built, for the directory's stand-in to serve: V2's
+# own build of them, and where the tree has none yet the other release's, which
+# is of the same source, and which it says.
 account_pages() {
-  local dist="$ROOT/web/account/dist"
-  if [ -d "$dist" ]; then printf '%s' "$dist"; else printf '%s' "$ROOT/apps/cyfr/priv/static/account"; fi
+  local dist="$ROOT/web/account/dist" other="$ROOT/apps/cyfr/priv/static/account"
+  if [ -d "$dist" ]; then
+    printf '%s' "$dist"
+  else
+    echo "note: this tree has no web/account/dist, so the account directory serves ${other#"$ROOT"/}" >&2
+    printf '%s' "$other"
+  fi
 }

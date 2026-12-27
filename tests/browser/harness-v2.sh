@@ -49,20 +49,27 @@ browser_home() {
 
 # Signs the person of the account `$2` in at cell `$1` in a browser: by the
 # home's own page, the account's sign page of the directory and their passkey,
-# which a virtual authenticator of Chromium's holds. It answers what
-# `server_fixture CELL person` does, whose `token` is the cookie the home set.
-browser_sign_in() {
-  local cell="$1" name="$2" host cookie
+# which a virtual authenticator of Chromium's holds. They come in by their
+# account alone, or by the door `$3`: `setup`, with the link the home's operator
+# was given, or `invite`, with an invitation of the administrator whose token is
+# `$4`. It answers what `server_fixture CELL person` does, whose `token` is the
+# cookie the home set.
+#
+# Their passkey and that cookie go through the proof's output folder, which a
+# run may keep, and are gone from it however this ends.
+browser_sign_in() (
+  cell="$1" name="$2" door="${3:-sign_in}" token="${4:-}"
   host="$(cell_value "$cell" CYFR_HOST)"
   mkdir -p "$OUT"
-  (umask 077 && server_fixture "$cell" account "$name" >"$OUT/sign-in.json")
+  trap 'rm -f "$OUT/sign-in.json" "$OUT/session.cookie"' EXIT
+  (umask 077 && server_fixture "$cell" account "$name" "$door" ${token:+"$token"} >"$OUT/sign-in.json")
   [ -s "$OUT/sign-in.json" ] || fail "there is no way in for $name"
   playwright_run browser session.mjs "$host" /out/sign-in.json /out/session.cookie >&2 ||
     fail "$name was not signed in at https://$host in a browser"
-  cookie="$(cat "$OUT/session.cookie")"
-  rm -f "$OUT/session.cookie" "$OUT/sign-in.json"
-  server_fixture "$cell" signed "$name" "$cookie"
-}
+  # The link was good once, and is used now.
+  [ "$door" != setup ] || rm -f "$cell/setup"
+  server_fixture "$cell" signed "$name" "$(cat "$OUT/session.cookie")"
+)
 
 # The cookie of the session `$2` is of: the same, since that is what a session
 # is told by.

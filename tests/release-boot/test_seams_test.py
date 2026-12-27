@@ -17,6 +17,8 @@ import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE / "test_seams.py"
+# What is loaded below is the tree's, which a test leaves as it is.
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("test_seams", SCRIPT)
 seams = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(seams)

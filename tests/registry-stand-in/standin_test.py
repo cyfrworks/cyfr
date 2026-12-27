@@ -606,6 +606,8 @@ try:
     page_checks()
     if os.path.isdir(V2_PAGES):
         page_checks(V2_PAGES, "pages-v2")
+    else:
+        print("NOTE: this tree has no web/account/dist, so V2's build of the account pages was not checked")
     tls_checks()
     lifecycle_checks()
 finally:
