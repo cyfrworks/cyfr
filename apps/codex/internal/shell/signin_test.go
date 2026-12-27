@@ -817,13 +817,13 @@ func TestHeld_AChangeIsConfirmedByTheSystemsPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	home.mu.Lock()
-	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+	home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
 	home.mu.Unlock()
-	page := at(app, "/confirm?ref=cnr_1")
+	page := at(app, "/confirm?ref="+confirmRef)
 	if !strings.Contains(page, "vault.create github?") || strings.Contains(page, `name="secret"`) {
 		t.Fatalf("the confirmation's page:\n%s", page)
 	}
-	decide := url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}}
+	decide := url.Values{"ref": {confirmRef}, "decision": {"confirm"}}
 	answer = presence.ErrNotProved
 	if page := body(app.post("/confirm/decide", decide)); !strings.Contains(page, "did not get your confirmation") || home.heard(callConfirm) {
 		t.Fatalf("refused at the prompt:\n%s", page)
@@ -894,7 +894,7 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 		decide       url.Values
 		done         func(*fakeHome) bool
 	}{
-		{"/confirm", "Confirm</button>", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}},
+		{"/confirm", "Confirm</button>", url.Values{"ref": {confirmRef}, "decision": {"confirm"}},
 			func(home *fakeHome) bool { return home.heard(callConfirm) }},
 		{"/passkey", approveButton, url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}},
 			func(home *fakeHome) bool { return approved(t, home, "ada", key) }},
@@ -918,10 +918,13 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 		home.mu.Lock()
-		home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+		home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
 		home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
 		home.mu.Unlock()
 		at(app, c.page+"?ref="+c.decide.Get("ref"))
+		if c.page == "/confirm" {
+			bindShown(app, c.decide)
+		}
 		r := httptest.NewRequestWithContext(within, http.MethodPost, "http://"+Listen+c.page+"/decide", strings.NewReader(c.decide.Encode()))
 		r.Header.Set("Origin", Origin)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -943,7 +946,7 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 func TestHeld_AWindowClosedAtThePromptLeavesNoWords(t *testing.T) {
 	key := newPasskey(t)
 	for page, decide := range map[string]url.Values{
-		"/confirm": {"ref": {"cnr_1"}, "decision": {"confirm"}},
+		"/confirm": {"ref": {confirmRef}, "decision": {"confirm"}},
 		"/passkey": {"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}},
 	} {
 		window, closes := context.WithCancel(t.Context())
@@ -954,10 +957,13 @@ func TestHeld_AWindowClosedAtThePromptLeavesNoWords(t *testing.T) {
 			t.Fatal(err)
 		}
 		home.mu.Lock()
-		home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+		home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
 		home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
 		home.mu.Unlock()
 		at(app, page+"?ref="+decide.Get("ref"))
+		if page == "/confirm" {
+			bindShown(app, decide)
+		}
 		r := httptest.NewRequestWithContext(window, http.MethodPost, "http://"+Listen+page+"/decide", strings.NewReader(decide.Encode()))
 		r.Header.Set("Origin", Origin)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

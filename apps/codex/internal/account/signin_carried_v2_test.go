@@ -6,27 +6,17 @@
 package account
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"maps"
 	"strings"
 	"testing"
 )
 
-// carrying is the vectors' confirm request carrying a record, which its
-// subject digests, and a title.
+// carrying is the vectors' confirm request carrying the vectors' record,
+// which its subject digests, and a title.
 func carrying(t *testing.T) map[string]any {
 	t.Helper()
-	record := map[string]any{"operation": "vault.create", "preview": map[string]any{"athanor": "Household", "resource": "github"}}
-	raw, err := JCS(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(raw)
-	request := maps.Clone(readFragmentVectors(t).Requests["confirm"].Request)
-	request["subject"], request["record"], request["title"] = "sha256:"+hex.EncodeToString(sum[:]), record, "Add the credential"
-	return request
+	return confirming(t, readConfirmationVectors(t).Record)
 }
 
 // A confirm request carries the record its subject digests and the title
@@ -57,7 +47,7 @@ func TestConfirmRequest_CarriesItsRecordAndTitle(t *testing.T) {
 	}{
 		{"another record", func(m map[string]any) {
 			record := maps.Clone(m["record"].(map[string]any))
-			record["operation"] = "vault.delete"
+			record["action"] = "another_act"
 			m["record"] = record
 		}, "invalid_field", "record"},
 		{"a record that is no object", func(m map[string]any) { m["record"] = "sha256:00" }, "invalid_field", "record"},

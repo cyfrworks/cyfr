@@ -6,8 +6,10 @@
 package shell
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -112,8 +114,13 @@ func TestCalls_AreTheCatalogs(t *testing.T) {
 		t.Error("pairing.settle answers no admitted")
 	}
 
-	if cards, ok := system.Streams["system.cards"]; !ok || cards.Lane != "system" {
-		t.Errorf("system.cards is %+v", cards)
+	// One card is read by the reference its record carries. Where the
+	// catalog declares that read, it is held to what the shell sends and
+	// reads.
+	if one, declared := system.Operations["system.card"]; declared {
+		if _, ok := one.Answers["card"]; !ok || !slices.Equal(one.Args.Required, []string{"reference"}) {
+			t.Errorf("system.card takes %v and answers %v", one.Args.Required, slices.Collect(maps.Keys(one.Answers)))
+		}
 	}
 	has("a card", system.Defs["Card"], "card", "revision", "kind", "state", "sentence", "verdicts", "signing", "app")
 	if kinds := system.Defs["Card"].Properties["kind"].Enum; !slices.Contains(kinds, "fresh_confirmation") {
@@ -132,37 +139,49 @@ func TestCalls_AreTheCatalogs(t *testing.T) {
 	}
 }
 
-// A confirmation is settled as its card was drawn: by the card's id and
-// revision, with the verdict sign and the device's answer to the request
-// the card carried, which is its key's signature over that request's
-// digest, the record and the title it carries included.
-func TestCard_IsSettledWithTheDevicesSignatureOverItsRequest(t *testing.T) {
+// A confirmation is read as one card, by the reference its record carries,
+// and settled as that card was drawn: by the card's own id, which is not
+// the reference and which no page is told, at its revision, with the
+// verdict sign and the device's answer to the request the card carried,
+// which is its key's signature over that request's digest, the record and
+// the title it carries included.
+func TestCard_IsReadByItsReferenceAndSettledByItsOwnID(t *testing.T) {
 	home, b, p := confirmable(t)
-	home.says("cnr_1", map[string]any{"revision": 3})
-	var settled map[string]any
+	home.says(confirmRef, map[string]any{"revision": 3})
+	var read, settled map[string]any
 	home.mu.Lock()
-	request := home.signing("cnr_1")
+	request := home.signing(confirmRef)
 	home.answering = func(op string, args map[string]any) {
-		if op == "system.settle" {
+		switch op {
+		case "system.card":
+			read = args
+		case "system.settle":
 			settled = args
 		}
 	}
 	home.mu.Unlock()
-	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "Add the credential github?") ||
-		!strings.Contains(page, "CYFR keeps the credential for this athanor.") {
-		t.Fatalf("the card was not drawn from its record:\n%s", page)
+	if confirmRef == confirmCard || request["record"].(map[string]any)["id"] != confirmRef {
+		t.Fatalf("the record is named %v, its card %s", request["record"].(map[string]any)["id"], confirmCard)
 	}
-	if page := body(b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})); !strings.Contains(page, "Confirmed") {
+	page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil))
+	if !strings.Contains(page, "Add the credential github?") || !strings.Contains(page, "CYFR keeps the credential for this athanor.") ||
+		strings.Contains(page, confirmCard) {
+		t.Fatalf("the card was not drawn from its record, or its page holds its id:\n%s", page)
+	}
+	if len(read) != 1 || read["reference"] != confirmRef {
+		t.Fatalf("the card was read with %v", read)
+	}
+	if page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})); !strings.Contains(page, "Confirmed") {
 		t.Fatalf("the card was not settled:\n%s", page)
 	}
-	if settled["card"] != "cnr_1" || settled["verdict"] != "sign" || settled["revision"] != json.Number("3") || len(settled) != 4 {
+	if settled["card"] != confirmCard || settled["verdict"] != "sign" || settled["revision"] != json.Number("3") || len(settled) != 4 {
 		t.Fatalf("the card was settled with %v", settled)
 	}
 	answer, err := account.ParseFragment(stringOf(settled, "signed"))
 	if err != nil || len(answer) != 3 {
 		t.Fatalf("what was signed is no answer: %v (%v)", answer, err)
 	}
-	read, err := account.ReadRequest(normalJSON(request))
+	asked, err := account.ReadRequest(normalJSON(request))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +189,7 @@ func TestCard_IsSettledWithTheDevicesSignatureOverItsRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest, _ := read.Digest()
+	digest, _ := asked.Digest()
 	sig, _ := unb64(stringOf(answer, "sig"))
 	if answer["challenge"] != request["challenge"] || answer["kid"] != account.Kid(rec.PublicKey) ||
 		!ed25519.Verify(ed25519.PublicKey(rec.PublicKey), digest, sig) {
@@ -178,19 +197,43 @@ func TestCard_IsSettledWithTheDevicesSignatureOverItsRequest(t *testing.T) {
 	}
 }
 
+// resigned is the request of the pending record ref with its record
+// changed, its subject the changed record's own digest.
+func resigned(t *testing.T, home *fakeHome, ref string, change func(record map[string]any)) map[string]any {
+	t.Helper()
+	home.mu.Lock()
+	request := home.signing(ref)
+	home.mu.Unlock()
+	record := maps.Clone(request["record"].(map[string]any))
+	change(record)
+	raw, err := account.JCS(normalJSON(record))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	request["record"], request["subject"] = record, "sha256:"+hex.EncodeToString(sum[:])
+	return request
+}
+
 // Only an open confirmation this device may sign is drawn, and only from a
-// request that is this CYFR's, for a confirmation, and carries the record
-// its subject digests: any other card is said to be gone or unreadable,
+// card that has an id of its own and a request that is this CYFR's, for a
+// confirmation, and carries the record its subject digests, named by the
+// very reference asked for: any other is said to be gone or unreadable,
 // and nothing of it is shown or signed.
 func TestCard_OnlyAnOpenConfirmationThisDeviceMaySignIsDrawn(t *testing.T) {
 	const gone = "That change was made or ended already, so there is nothing to confirm."
 	altered := func(change func(map[string]any)) func(*testing.T, *fakeHome) map[string]any {
 		return func(t *testing.T, home *fakeHome) map[string]any {
 			home.mu.Lock()
-			request := home.signing("cnr_1")
+			request := home.signing(confirmRef)
 			home.mu.Unlock()
 			change(request)
 			return map[string]any{"signing": fragmentOf(t, request)}
+		}
+	}
+	another := func(change func(map[string]any)) func(*testing.T, *fakeHome) map[string]any {
+		return func(t *testing.T, home *fakeHome) map[string]any {
+			return map[string]any{"signing": fragmentOf(t, resigned(t, home, confirmRef, change))}
 		}
 	}
 	plain := func(says map[string]any) func(*testing.T, *fakeHome) map[string]any {
@@ -202,7 +245,9 @@ func TestCard_OnlyAnOpenConfirmationThisDeviceMaySignIsDrawn(t *testing.T) {
 	}{
 		{"a card that asks something else", gone, plain(map[string]any{"kind": "line"})},
 		{"a card that was settled", gone, plain(map[string]any{"state": "settled"})},
-		{"another card", gone, plain(map[string]any{"card": "cnr_2"})},
+		{"a card named by its reference", unreadableConfirmation, plain(map[string]any{"card": confirmRef})},
+		{"a card with no id", unreadableConfirmation, plain(map[string]any{"card": ""})},
+		{"a card with no revision", unreadableConfirmation, plain(map[string]any{"revision": nil})},
 		{"a card this device may not sign", unreadableConfirmation, plain(map[string]any{"verdicts": []any{"cancel"}})},
 		{"a card with nothing to sign", unreadableConfirmation, plain(map[string]any{"signing": ""})},
 		{"a request that is no fragment", unreadableConfirmation, plain(map[string]any{"signing": "not*a*fragment"})},
@@ -216,44 +261,125 @@ func TestCard_OnlyAnOpenConfirmationThisDeviceMaySignIsDrawn(t *testing.T) {
 			r["audience"], r["return"] = "https://mallory.example", "https://mallory.example/login"
 		})},
 		{"a record that is not the one signed", unreadableConfirmation, altered(func(r map[string]any) {
-			r["record"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "mallory"}}
+			record := maps.Clone(r["record"].(map[string]any))
+			record["action"] = "another_act"
+			r["record"] = record
 		})},
 		{"a request that carries no record", unreadableConfirmation, altered(func(r map[string]any) {
 			delete(r, "record")
 			delete(r, "title")
 		})},
+		{"a record named by another reference", unreadableConfirmation, another(func(record map[string]any) {
+			record["id"] = otherRef
+		})},
+		{"a record of another home", unreadableConfirmation, another(func(record map[string]any) {
+			preview := maps.Clone(record["preview"].(map[string]any))
+			preview["home"] = "https://mallory.example"
+			record["home"], record["rp_id"], record["preview"] = "https://mallory.example", "mallory.example", preview
+		})},
+		{"a record no person may be shown", unreadableConfirmation, another(func(record map[string]any) {
+			preview := maps.Clone(record["preview"].(map[string]any))
+			preview["resource"] = "github\u202e"
+			record["preview"] = preview
+		})},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home, b, p := confirmable(t)
-			home.says("cnr_1", c.says(t, home))
-			page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
+			home.says(confirmRef, c.says(t, home))
+			page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil))
 			if !strings.Contains(page, c.said) || strings.Contains(page, "github") || strings.Contains(page, "mallory") {
 				t.Fatalf("the page:\n%s", page)
 			}
-			b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
+			b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})
 			if home.heard("system.settle") {
 				t.Fatal("the card was settled")
 			}
 		})
 	}
+	t.Run("a card the CYFR does not hold", func(t *testing.T) {
+		_, b, _ := confirmable(t)
+		if page := body(b.do(http.MethodGet, "/confirm?ref="+otherRef, "", nil)); !strings.Contains(page, gone) {
+			t.Fatalf("the page:\n%s", page)
+		}
+	})
+	// A card's own id, and anything else that is no reference, is asked of
+	// nobody.
+	for _, ref := range []string{confirmCard, "cnr_1", ""} {
+		home, b, _ := confirmable(t)
+		if page := body(b.do(http.MethodGet, "/confirm?ref="+ref, "", nil)); !strings.Contains(page, gone) || home.heard("system.card") {
+			t.Fatalf("%q was asked of the CYFR, or not said to be gone:\n%s", ref, page)
+		}
+	}
 }
 
-// A card that is another question than the one drawn, by its revision or
-// by the request it carries, is not signed, and nothing is sent for it.
+// A card that is another question than the one drawn, by its id, its
+// revision or the request it carries, is not signed, and nothing is sent
+// for it.
 func TestCard_AnotherQuestionThanTheOneDrawnIsNotSigned(t *testing.T) {
 	for name, change := range map[string]func(*fakeHome){
-		"another revision": func(h *fakeHome) { h.cardSays = map[string]map[string]any{"cnr_1": {"revision": 1}} },
-		"another record":   func(h *fakeHome) { h.pending["cnr_1"]["preview"] = map[string]any{"resource": "gitlab"} },
+		"another card":     func(h *fakeHome) { h.cardSays = map[string]map[string]any{confirmRef: {"card": otherCard}} },
+		"another revision": func(h *fakeHome) { h.cardSays = map[string]map[string]any{confirmRef: {"revision": 1}} },
+		"another record":   func(h *fakeHome) { h.pending[confirmRef]["preview"] = map[string]any{"resource": "gitlab"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			home, b, p := confirmable(t)
-			b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+			b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 			home.mu.Lock()
 			change(home)
 			home.mu.Unlock()
-			page := body(b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}}))
+			page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}}))
 			if !strings.Contains(page, "The change CYFR holds is not the one shown, so nothing was signed.") || home.heard("system.settle") {
 				t.Fatalf("another question was signed, or not said:\n%s", page)
+			}
+		})
+	}
+}
+
+// shownIn is what the form of a drawn confirmation's page carries back.
+func shownIn(t *testing.T, page string) string {
+	t.Helper()
+	_, after, found := strings.Cut(page, `<input type="hidden" name="card" value="`)
+	shown, _, closed := strings.Cut(after, `"`)
+	if !found || !closed || shown == "" {
+		t.Fatalf("the page's form carries nothing of the card it shows:\n%s", page)
+	}
+	return shown
+}
+
+// A window answers only for the card it showed. One drawn at a revision,
+// left open while the CYFR's card became another and a newer window drew
+// that one, signs nothing and settles nothing with the form it holds, and
+// neither does a form that carries nothing of a card; the window that
+// shows the card as it is now confirms it.
+func TestCard_AStaleWindowSettlesNothing(t *testing.T) {
+	const stale = "That change is not the one this window showed any more, so nothing was signed."
+	for name, change := range map[string]func(*fakeHome){
+		"another revision": func(h *fakeHome) { h.cardSays = map[string]map[string]any{confirmRef: {"revision": 1}} },
+		"another card":     func(h *fakeHome) { h.cardSays = map[string]map[string]any{confirmRef: {"card": otherCard}} },
+		"another record":   func(h *fakeHome) { h.pending[confirmRef]["preview"] = map[string]any{"resource": "gitlab"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, b, p := confirmable(t)
+			old := shownIn(t, body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)))
+			home.mu.Lock()
+			change(home)
+			home.mu.Unlock()
+			now := shownIn(t, body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)))
+			if now == old {
+				t.Fatal("the page of another card carries back what the first did")
+			}
+			for held, form := range map[string]url.Values{
+				"the first window's": {"ref": {confirmRef}, "card": {old}, "decision": {"confirm"}, "secret": {p}},
+				"one of no card":     {"ref": {confirmRef}, "card": {""}, "decision": {"confirm"}, "secret": {p}},
+			} {
+				page := body(b.post("/confirm/decide", form))
+				if !strings.Contains(page, stale) || home.heard("system.settle") || len(home.confirmed) != 0 {
+					t.Fatalf("the form %s settled the card, or was not said to be stale:\n%s", held, page)
+				}
+			}
+			page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "card": {now}, "decision": {"confirm"}, "secret": {p}}))
+			if !strings.Contains(page, "Confirmed") || len(home.confirmed) != 1 {
+				t.Fatalf("the window that shows the card as it is did not confirm it:\n%s", page)
 			}
 		})
 	}
@@ -262,8 +388,8 @@ func TestCard_AnotherQuestionThanTheOneDrawnIsNotSigned(t *testing.T) {
 // The card of a change a tincture's app asked for says so.
 func TestCard_ATincturesAppIsNamedAsTheAsker(t *testing.T) {
 	home, b, _ := confirmable(t)
-	home.says("cnr_1", map[string]any{"app": "t:local.kanban:1.4.1"})
-	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "<dt>Asked by</dt><dd>the tincture t:local.kanban:1.4.1</dd>") {
+	home.says(confirmRef, map[string]any{"app": "t:local.kanban:1.4.1"})
+	if page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)); !strings.Contains(page, "<dt>Asked by</dt><dd>the tincture t:local.kanban:1.4.1</dd>") {
 		t.Fatalf("the page names no asker:\n%s", page)
 	}
 }
@@ -338,7 +464,7 @@ func TestDevice_AnUnapprovedRequestLetsNothingIn(t *testing.T) {
 		decision   string
 		change     func(*fakeHome)
 	}{
-		{"cancelled", "No device was let in.", "cancel", func(*fakeHome) {}},
+		{"cancelled", "No device was let in. It still waits: you can refuse it in CYFR, under Devices.", "cancel", func(*fakeHome) {}},
 		{"another name since it was drawn", "CYFR no longer holds that request, so no device was let in.", "approve", func(h *fakeHome) {
 			h.waiting[waitingRef]["name"] = "Mallory's laptop"
 		}},
@@ -391,4 +517,61 @@ func TestDevice_TheApprovalIsBoundToWhatTheCYFRSaid(t *testing.T) {
 			t.Errorf("a changed %s leaves the page's digest as it was", field)
 		}
 	}
+}
+
+// An admission whose answer does not arrive, or is none this device reads,
+// is said as not knowing whether the device was let in, which the CYFR may
+// have recorded; only the CYFR's own refusal is said as not let in.
+func TestDevice_AnAnswerThatIsNoAdmissionIsNotSaidToLetNothingIn(t *testing.T) {
+	const unknown = "so it does not know whether the device was let in. Look at your devices in CYFR."
+	digest := approvalDigest(waitingRef, account.Key{})
+	t.Run("an answer that is lost", func(t *testing.T) {
+		home, b, p := deviceAsked(t)
+		b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
+		ctx, lose := context.WithCancel(t.Context())
+		home.mu.Lock()
+		home.answering = func(op string, _ map[string]any) {
+			if op == "pairing.settle" {
+				lose()
+			}
+		}
+		home.mu.Unlock()
+		settled := b.shell.DecidePasskey(ctx, waitingRef, digest, true, []byte(p))
+		if got := home.decided(); settled || !slices.Equal(got, []string{waitingRef + " admit"}) {
+			t.Fatalf("settled %v, and CYFR heard %v", settled, got)
+		}
+		if page := b.page(); !strings.Contains(page, unknown) || strings.Contains(page, "was not let in") {
+			t.Fatalf("a lost answer is said as:\n%s", page)
+		}
+	})
+	for name, answer := range map[string]map[string]any{
+		"an answer that refuses":       {"refused": map[string]any{"device": waitingRef}},
+		"an admission of another":      {"admitted": map[string]any{"device": "sha256:" + strings.Repeat("0", 64)}},
+		"an admission that names none": {"admitted": map[string]any{}},
+		"an answer of two":             {"admitted": map[string]any{"device": waitingRef}, "refused": map[string]any{"device": waitingRef}},
+		"an answer under no name":      {"device": waitingRef},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, b, p := deviceAsked(t)
+			b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
+			home.mu.Lock()
+			home.admitted = answer
+			home.mu.Unlock()
+			done := body(b.post("/passkey/decide", url.Values{"ref": {waitingRef}, "key": {digest}, "decision": {"approve"}, "secret": {p}}))
+			if page := b.page(); !strings.Contains(page, unknown) || strings.Contains(done, "<h1>Done</h1>") || strings.Contains(page, "Let in.") {
+				t.Fatalf("an answer that is no admission is said as:\n%s", page)
+			}
+		})
+	}
+	t.Run("a refusal", func(t *testing.T) {
+		home, b, p := deviceAsked(t)
+		b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
+		home.mu.Lock()
+		home.admitted = map[string]any{"class": "forbidden", "message": "You may not let devices in here."}
+		home.mu.Unlock()
+		b.post("/passkey/decide", url.Values{"ref": {waitingRef}, "key": {digest}, "decision": {"approve"}, "secret": {p}})
+		if page := b.page(); !strings.Contains(page, "The device was not let in: You may not let devices in here.") || strings.Contains(page, unknown) {
+			t.Fatalf("a refusal is said as:\n%s", page)
+		}
+	})
 }

@@ -135,7 +135,7 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{with .Confirm.Words}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{end}}
 <dl>{{range .Fields}}<dt>{{.Label}}</dt><dd>{{range .Lines}}<div>{{.}}</div>{{end}}</dd>{{end}}{{with .Confirm.Asked}}<dt>Asked by</dt><dd>{{.}}</dd>{{end}}</dl>
 <form class="decide" method="post" action="/confirm/decide">{{template "proof"}}
-<input type="hidden" name="ref" value="{{.Confirm.Ref}}">
+<input type="hidden" name="ref" value="{{.Confirm.Ref}}">{{template "confirmation shown" .}}
 {{if not .Store}}{{template "again" .}}{{end}}
 <button name="decision" value="confirm"{{if .Store}} autofocus{{end}}>Confirm</button>
 <button name="decision" value="cancel" class="quiet" formnovalidate>Cancel</button>

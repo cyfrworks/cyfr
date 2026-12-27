@@ -2724,14 +2724,16 @@ var errNoConfirmation = errors.New("That change was made or ended already, so th
 // cannot read: a confirmation waits, and nothing of it is drawn or signed.
 var errUnreadableConfirmation = errors.New("CYFR holds a confirmation by that name that this device cannot read. Nothing is shown, and nothing is signed.")
 
-// Decide answers the drawn confirmation: cancelled, timed out or changed
-// at the CYFR since it was drawn, nothing is signed. Otherwise the PIN
+// Decide answers the drawn confirmation from the page that showed it,
+// which carries shown back: cancelled, answered by a page that showed
+// another one (stale), timed out or changed at the CYFR since it was
+// drawn, nothing is signed. Otherwise the PIN
 // opens the key afresh (the chip authorizes again; a passphrase decrypts
 // again; the system's prompt asks again, naming the change: Reason), never
 // the key this unlock holds, and that key signs the CYFR's
 // request, which answer presents. The page says what the
 // CYFR answered; confirmed is whether the CYFR took the confirmation.
-func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []byte) (confirmed bool) {
+func (s *Shell) Decide(ctx context.Context, ref, shown string, confirm bool, secret []byte) (confirmed bool) {
 	defer erase(secret)
 	ctx, give, ok := s.take(ctx)
 	if !ok {
@@ -2746,6 +2748,8 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 	case !confirm:
 		s.confirm = nil
 		s.say("Nothing was confirmed.")
+		return
+	case s.stale(drawn, shown):
 		return
 	case s.cfg.Now().Sub(drawn.drawn) >= confirmWindow:
 		s.confirm = nil

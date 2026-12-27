@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"strings"
 )
 
 // purposeCarries is what a request of each purpose may carry beside its
@@ -24,13 +23,18 @@ const maxTitleBytes = 255
 // (tests/fixtures/sign_in.json's max_fragment_bytes).
 const MaxFragmentBytes = 32768
 
-// readCarried holds a confirm request to what it carries: a record that is
-// the one its subject digests, and with a record its title.
+// readCarried holds a confirm request to what it carries: a record a
+// person may be asked to sign (ReadConfirmation) that is the one its
+// subject digests, and with a record its title, which a person is shown.
 func readCarried(m map[string]any) error {
 	record, carried := m["record"]
 	if carried {
-		raw, err := JCS(record)
-		if _, object := record.(map[string]any); !object || err != nil {
+		read, err := ReadConfirmation(record)
+		if err != nil {
+			return invalid("record")
+		}
+		raw, err := JCS(read)
+		if err != nil {
 			return invalid("record")
 		}
 		sum := sha256.Sum256(raw)
@@ -40,20 +44,12 @@ func readCarried(m map[string]any) error {
 	}
 	title, titled := m["title"]
 	switch {
-	case titled && !isTitle(title):
+	case titled && !shown(title, maxTitleBytes):
 		return invalid("title")
 	case carried && !titled:
 		return &Refusal{Reason: "missing_field", Field: "title"}
 	}
 	return nil
-}
-
-// isTitle is whether v is a title: text with no control character, of at
-// most maxTitleBytes.
-func isTitle(v any) bool {
-	s, ok := v.(string)
-	return ok && s != "" && len(s) <= maxTitleBytes &&
-		!strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 
 // Fragment is the fragment that carries a request or an answer: the

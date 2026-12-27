@@ -5,11 +5,13 @@
 
 package shell
 
-// approvalPages are the pages of a passkey a browser asks to add to the
+// approvalPages are what a drawn confirmation's form carries back beside
+// its ref, nothing, and the pages of a passkey a browser asks to add to the
 // account: what its window says once the request ended, what a plain read
 // says while one is drawn, and the request with the code this device
 // derived.
-const approvalPages = `{{define "approval ended"}}<h1>Add a passkey to your account</h1>{{end}}` +
+const approvalPages = `{{define "confirmation shown"}}{{end}}` +
+	`{{define "approval ended"}}<h1>Add a passkey to your account</h1>{{end}}` +
 	`{{define "approval open"}}<h1>A passkey request is open</h1>
 <p>It is shown in the window that asked for it.</p>{{end}}` +
 	`{{define "approval"}}<h1>Add a passkey to your account</h1>

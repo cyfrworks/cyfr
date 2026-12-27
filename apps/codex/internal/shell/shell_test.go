@@ -159,6 +159,9 @@ func (b *box) post(path string, fields url.Values) *httptest.ResponseRecorder {
 	if !fields.Has("proof") {
 		fields.Set("proof", b.proof)
 	}
+	if path == "/confirm/decide" {
+		bindShown(b, fields)
+	}
 	w := b.do(http.MethodPost, path, Origin, fields)
 	if p := proofIn(w); p != "" {
 		b.proof = p
@@ -1265,7 +1268,7 @@ func TestUnlock_AfterARestoreTheOneUnlockSaysHelloAgain(t *testing.T) {
 // restore, or asks the link; nor while a confirmation is answered.
 func TestUnlock_TheTypedSecretIsGoneBeforeAnyNetwork(t *testing.T) {
 	home, b, p := confirmable(t)
-	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 	var typed []byte
 	asked := 0
 	gone := func(where string) {
@@ -1282,7 +1285,7 @@ func TestUnlock_TheTypedSecretIsGoneBeforeAnyNetwork(t *testing.T) {
 	}
 	home.mu.Unlock()
 	typed = []byte(p)
-	b.shell.Decide(t.Context(), "cnr_1", true, typed)
+	b.shell.Decide(t.Context(), confirmRef, shownOf(b, confirmRef), true, typed)
 	if asked != 1 || len(home.confirmed) != 1 {
 		t.Fatalf("the confirmation was asked %d times, confirmed %d", asked, len(home.confirmed))
 	}
@@ -1524,7 +1527,7 @@ func confirmable(t *testing.T) (*fakeHome, *box, string) {
 	b := newBox(t, home, t.TempDir())
 	p := setUpAndOpen(t, home, b)
 	home.mu.Lock()
-	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github", "athanor": "Household"},
+	home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github", "athanor": "Household"},
 		"words": map[string]any{"title": "Add the credential", "sentence": "CYFR keeps the credential for this athanor."}}
 	home.mu.Unlock()
 	return home, b, p
@@ -1536,20 +1539,20 @@ func confirmable(t *testing.T) (*fakeHome, *box, string) {
 // nothing; the right one signs the home's challenge for that ref.
 func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 	home, b, p := confirmable(t)
-	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1&preview=pay+mallory&challenge=x", "", nil))
+	page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef+"&preview=pay+mallory&challenge=x", "", nil))
 	if !strings.Contains(page, "Add the credential github?") || strings.Contains(page, "mallory") {
 		t.Fatalf("the confirmation page:\n%s", page)
 	}
-	w := b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}})
+	w := b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}})
 	if len(home.confirmed) != 0 || !strings.Contains(body(w), "not this device") {
 		t.Fatal("a wrong passphrase confirmed, or was not said")
 	}
 	// The same confirmation read again still says the passphrase was refused.
-	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "not this device") || !strings.Contains(page, "Add the credential github?") {
+	if page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)); !strings.Contains(page, "not this device") || !strings.Contains(page, "Add the credential github?") {
 		t.Fatalf("the confirmation read again after a wrong passphrase:\n%s", page)
 	}
-	w = b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
-	if len(home.confirmed) != 1 || home.confirmed[0]["ref"] != "cnr_1" || !strings.Contains(body(w), "Confirmed on this device") {
+	w = b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})
+	if len(home.confirmed) != 1 || home.confirmed[0]["ref"] != confirmRef || !strings.Contains(body(w), "Confirmed on this device") {
 		t.Fatalf("confirmed %v", home.confirmed)
 	}
 	// Confirmed, its window closes at once: no screen is left to dismiss.
@@ -1565,15 +1568,15 @@ func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 // that one: its window shows only what it asks.
 func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) {
 	home, b, p := confirmable(t)
-	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
-	if w := b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}}); !strings.Contains(body(w), "Confirmed on this device") {
+	b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
+	if w := b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}}); !strings.Contains(body(w), "Confirmed on this device") {
 		t.Fatalf("the first confirmation was not confirmed:\n%s", body(w))
 	}
 	home.mu.Lock()
-	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
+	home.pending[otherRef] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
 		"words": map[string]any{"title": "Make the API key", "sentence": "The key acts for you until it is revoked."}}
 	home.mu.Unlock()
-	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
+	page := body(b.do(http.MethodGet, "/confirm?ref="+otherRef, "", nil))
 	if !strings.Contains(page, "Make the API key deploy?") || strings.Contains(page, "Confirmed on this device") {
 		t.Fatalf("the next confirmation opens with the last one's answer:\n%s", page)
 	}
@@ -1583,15 +1586,15 @@ func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) 
 // into, and of no other drawn after it.
 func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *testing.T) {
 	home, b, p := confirmable(t)
-	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
-	if w := b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}}); !strings.Contains(body(w), "not this device") {
+	b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
+	if w := b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}}); !strings.Contains(body(w), "not this device") {
 		t.Fatalf("a wrong passphrase was not said:\n%s", body(w))
 	}
 	home.mu.Lock()
-	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
+	home.pending[otherRef] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
 		"words": map[string]any{"title": "Make the API key", "sentence": "The key acts for you until it is revoked."}}
 	home.mu.Unlock()
-	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
+	page := body(b.do(http.MethodGet, "/confirm?ref="+otherRef, "", nil))
 	if !strings.Contains(page, "Make the API key deploy?") || strings.Contains(page, "not this device") {
 		t.Fatalf("another confirmation opens with the first one's refused passphrase:\n%s", page)
 	}
@@ -1621,7 +1624,8 @@ func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 	}
 	home, b, _ := confirmable(t)
 	for _, c := range v.Cases {
-		ref, _ := c.Entry["ref"].(string)
+		given, _ := c.Entry["ref"].(string)
+		ref := refOf(given)
 		operation, _ := c.Entry["operation"].(string)
 		home.mu.Lock()
 		home.pending[ref] = c.Entry
@@ -1640,7 +1644,7 @@ func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 		}
 		rest := page
 		for _, row := range c.Rows {
-			_, after, drawn := strings.Cut(rest, "<dt>"+row.Label+"</dt><dd><div>"+strings.Join(row.Lines, "</div><div>")+"</div></dd>")
+			_, after, drawn := strings.Cut(rest, "<dt>"+row.Label+"</dt><dd><div>"+atHome(home, strings.Join(row.Lines, "</div><div>"))+"</div></dd>")
 			if !drawn {
 				t.Fatalf("%s does not draw %q as %q, a line an item and in the preview's order:\n%s", operation, row.Lines, row.Label, page)
 			}
@@ -1658,12 +1662,12 @@ func TestConfirm_DrawsWhatARemovalOfAPersonsDiskTakes(t *testing.T) {
 		"they installed there, and those programs' sign-ins are removed from this CYFR. This " +
 		"cannot be undone."
 	home.mu.Lock()
-	home.pending["cnr_2"] = map[string]any{"operation": "programs.remove_disk", "preview": map[string]any{
+	home.pending[otherRef] = map[string]any{"operation": "programs.remove_disk", "preview": map[string]any{
 		"operation": "programs.remove_disk", "resource": "@mira", "athanor": "Household",
 		"details": map[string]any{"name": "@mira", "consequences": said},
 	}}
 	home.mu.Unlock()
-	page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil)))
+	page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref="+otherRef, "", nil)))
 	// Its preview, stored without labels, reads by the details' own names.
 	if !strings.Contains(page, "<dt>consequences</dt><dd><div>"+said+"</div></dd>") {
 		t.Fatalf("the confirmation page does not say what goes:\n%s", page)
@@ -1677,7 +1681,7 @@ func TestConfirm_DrawsWhatARemovalOfAPersonsDiskTakes(t *testing.T) {
 // to be, in a window that closes by itself and offers nothing more.
 func TestConfirm_ItsWindowTakesTheKeyboardAndGoesOnceTheChangeIsOver(t *testing.T) {
 	home, b, p := confirmable(t)
-	const again = `<meta http-equiv="refresh" content="60;url=/confirm?ref=cnr_1">`
+	again := `<meta http-equiv="refresh" content="60;url=/confirm?ref=` + confirmRef + `">`
 	asks := func(page string) {
 		t.Helper()
 		if strings.Count(page, "autofocus") != 1 || !strings.Contains(page, `autocomplete="off" autofocus></label>`) ||
@@ -1685,14 +1689,14 @@ func TestConfirm_ItsWindowTakesTheKeyboardAndGoesOnceTheChangeIsOver(t *testing.
 			t.Fatalf("the confirmation's window:\n%s", page)
 		}
 	}
-	draw := func() string { return body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)) }
+	draw := func() string { return body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)) }
 	asks(draw())
-	asks(body(b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}})))
+	asks(body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}})))
 	b.now.Add(int64(61 * time.Second))
 	asks(draw())
 
 	home.mu.Lock()
-	delete(home.pending, "cnr_1")
+	delete(home.pending, confirmRef)
 	home.mu.Unlock()
 	page := draw()
 	if !strings.Contains(page, "<script>"+closeScript+"</script>") || !strings.Contains(page, "That change was made or ended already") ||
@@ -1704,9 +1708,9 @@ func TestConfirm_ItsWindowTakesTheKeyboardAndGoesOnceTheChangeIsOver(t *testing.
 func TestConfirm_CancelTimeoutOrAChangedPreviewSignsNothing(t *testing.T) {
 	home, b, p := confirmable(t)
 	decide := func(decision string) string {
-		return body(b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {decision}, "secret": {p}}))
+		return body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {decision}, "secret": {p}}))
 	}
-	draw := func() { b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil) }
+	draw := func() { b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil) }
 
 	draw()
 	if page := decide("cancel"); len(home.confirmed) != 0 || !strings.Contains(page, "Nothing was confirmed") {
@@ -1721,7 +1725,7 @@ func TestConfirm_CancelTimeoutOrAChangedPreviewSignsNothing(t *testing.T) {
 
 	draw()
 	home.mu.Lock()
-	home.pending["cnr_1"]["preview"] = map[string]any{"resource": "gitlab", "athanor": "Household"}
+	home.pending[confirmRef]["preview"] = map[string]any{"resource": "gitlab", "athanor": "Household"}
 	home.mu.Unlock()
 	if page := decide("confirm"); len(home.confirmed) != 0 || !strings.Contains(page, "not the one shown") {
 		t.Fatal("a changed preview signed")
@@ -1733,7 +1737,7 @@ func TestConfirm_ALockedBoxFetchesNothing(t *testing.T) {
 	home, b, _ := confirmable(t)
 	b.post("/lock", nil)
 	ops := len(home.opsSeen())
-	w := b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	w := b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 	if len(home.opsSeen()) != ops || !strings.Contains(body(w), "Unlock this device first") {
 		t.Fatal("a locked box fetched a confirmation")
 	}
@@ -1748,33 +1752,11 @@ const unreadableConfirmation = "CYFR holds a confirmation by that name that this
 func TestConfirm_ARecordItCannotReadIsNotDrawn(t *testing.T) {
 	home, b, _ := confirmable(t)
 	home.mu.Lock()
-	unreadable(home, "cnr_1")
+	unreadable(home, confirmRef)
 	home.mu.Unlock()
-	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
+	page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil))
 	if !strings.Contains(page, unreadableConfirmation) || strings.Contains(page, "Add the credential") {
 		t.Fatalf("a confirmation the box cannot read was drawn, or not said:\n%s", page)
-	}
-}
-
-// A preview holding a number this box cannot read is not drawn: what the
-// page shows before a person signs is what CYFR stored, or nothing.
-func TestConfirm_APreviewNumberItCannotReadIsNotDrawn(t *testing.T) {
-	for _, count := range []string{"100", "1" + strings.Repeat("0", 310)} {
-		home, b, _ := confirmable(t)
-		home.mu.Lock()
-		home.pending["cnr_1"]["preview"].(map[string]any)["details"] = map[string]any{"count": json.Number(count)}
-		home.mu.Unlock()
-		page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
-		drawn := strings.Contains(page, "Add the credential github?")
-		if drawn && !strings.Contains(page, count) {
-			t.Errorf("a preview counting %d digits was drawn without its count:\n%s", len(count), page)
-		}
-		if len(count) == 3 && !drawn {
-			t.Errorf("a preview counting 100 was not drawn:\n%s", page)
-		}
-		if !drawn && !strings.Contains(page, unreadableConfirmation) {
-			t.Errorf("a preview counting %d digits was neither drawn nor said:\n%s", len(count), page)
-		}
 	}
 }
 
@@ -1788,25 +1770,25 @@ func TestConfirm_ARefreshItCannotReadTakesTheQuestionAway(t *testing.T) {
 		change     func(home *fakeHome)
 	}{
 		{"held and unreadable", unreadableConfirmation, func(home *fakeHome) {
-			unreadable(home, "cnr_1")
+			unreadable(home, confirmRef)
 		}},
 		{"no longer held", "That change was made or ended already, so there is nothing to confirm.", func(home *fakeHome) {
-			delete(home.pending, "cnr_1")
+			delete(home.pending, confirmRef)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home, b, p := confirmable(t)
-			if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "Add the credential github?") {
+			if page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)); !strings.Contains(page, "Add the credential github?") {
 				t.Fatalf("the confirmation was not drawn:\n%s", page)
 			}
 			home.mu.Lock()
 			tc.change(home)
 			home.mu.Unlock()
-			page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
+			page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil))
 			if !strings.Contains(page, tc.said) || strings.Contains(page, "Add the credential github?") {
 				t.Fatalf("a refresh %s did not say %q alone:\n%s", tc.name, tc.said, page)
 			}
-			b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
+			b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})
 			home.mu.Lock()
 			defer home.mu.Unlock()
 			if len(home.asked) != 0 || len(home.confirmed) != 0 {

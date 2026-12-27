@@ -7,6 +7,7 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"html"
 	"net/http"
@@ -19,6 +20,34 @@ import (
 
 	"github.com/cyfr/codex/internal/account"
 )
+
+// confirmRef and otherRef name the confirmations the tests have the CYFR
+// hold.
+const (
+	confirmRef = "cnr_1"
+	otherRef   = "cnr_2"
+)
+
+// shownOf is what the page of the confirmation drawn under ref carries
+// back beside its ref: nothing.
+func shownOf(*box, string) string { return "" }
+
+// shownForm is a confirmation's form with what its page carries back.
+func shownForm(b *box, fields url.Values) url.Values {
+	bindShown(b, fields)
+	return fields
+}
+
+// atHome is text of the vectors as a record of the CYFR home says it: as
+// it is, the record being the vectors' own.
+func atHome(_ *fakeHome, text string) string { return text }
+
+// refOf is the reference a vector's entry named given is held under.
+func refOf(given string) string { return given }
+
+// bindShown puts in a confirmation's form what its page carries back
+// beside its ref: nothing.
+func bindShown(*box, url.Values) {}
 
 // waitingRef names the passkey request the tests have the CYFR hold.
 const waitingRef = "pkw_1"
@@ -547,5 +576,27 @@ func oneStepConfirms(t *testing.T, one struct{ Query, Value, Title string }) {
 	}
 	if len(asked) != 1 {
 		t.Fatalf("the system's prompt was asked without the one step: %q", asked)
+	}
+}
+
+// A preview holding a number this box cannot read is not drawn: what the
+// page shows before a person signs is what CYFR stored, or nothing.
+func TestConfirm_APreviewNumberItCannotReadIsNotDrawn(t *testing.T) {
+	for _, count := range []string{"100", "1" + strings.Repeat("0", 310)} {
+		home, b, _ := confirmable(t)
+		home.mu.Lock()
+		home.pending[confirmRef]["preview"].(map[string]any)["details"] = map[string]any{"count": json.Number(count)}
+		home.mu.Unlock()
+		page := body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil))
+		drawn := strings.Contains(page, "Add the credential github?")
+		if drawn && !strings.Contains(page, count) {
+			t.Errorf("a preview counting %d digits was drawn without its count:\n%s", len(count), page)
+		}
+		if len(count) == 3 && !drawn {
+			t.Errorf("a preview counting 100 was not drawn:\n%s", page)
+		}
+		if !drawn && !strings.Contains(page, unreadableConfirmation) {
+			t.Errorf("a preview counting %d digits was neither drawn nor said:\n%s", len(count), page)
+		}
 	}
 }

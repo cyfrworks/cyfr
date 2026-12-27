@@ -343,7 +343,7 @@ func TestRender_NoPageWaitsForAnActionInFlight(t *testing.T) {
 	g.reached(t)
 	var page, confirm, passkey string
 	returns(t, "a page", func() { page = b.aloud() })
-	returns(t, "the confirm page", func() { confirm = body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)) })
+	returns(t, "the confirm page", func() { confirm = body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)) })
 	returns(t, "the passkey page", func() { passkey = body(b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)) })
 	returns(t, "whether it is unlocked", func() { b.shell.Unlocked() })
 	if !strings.Contains(page, `action="/unlock"`) || !strings.Contains(confirm, unlockToConfirm) || !strings.Contains(passkey, unlockToApprove) {
@@ -683,7 +683,7 @@ func TestLock_HidesTheScreenBeforeItTellsTheCYFR(t *testing.T) {
 // A confirmation a lock cut short is told neither as done nor as failed.
 func TestLock_AConfirmationItCutShortSaysNeitherDoneNorFailed(t *testing.T) {
 	home, b, p := confirmable(t)
-	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 	g := newGate(t)
 	g.shut()
 	home.mu.Lock()
@@ -695,7 +695,7 @@ func TestLock_AConfirmationItCutShortSaysNeitherDoneNorFailed(t *testing.T) {
 	home.mu.Unlock()
 	decided := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		decided <- b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
+		decided <- b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})
 	}()
 	g.reached(t)
 	locked := make(chan struct{})
@@ -739,7 +739,7 @@ func TestLock_ACancelledIntentLeavesTheChannelToTheLock(t *testing.T) {
 	called := make(chan struct{})
 	go func() {
 		defer close(called)
-		_, _ = ch.Call(ctx, callPending, map[string]any{"request": "cnr_1"})
+		_, _ = ch.Call(ctx, callPending, map[string]any{"request": confirmRef})
 	}()
 	g.reached(t)
 	cancel()

@@ -8,9 +8,13 @@ package shell
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/cyfr/codex/internal/account"
 )
@@ -18,7 +22,7 @@ import (
 // The calls a device makes of the CYFR over its channel.
 const (
 	callConfirm = "system.settle"
-	callPending = "system.cards"
+	callPending = "system.card"
 	// callAsked is the first call a device makes once the PIN opened its
 	// key to confirm.
 	callAsked = "system.settle"
@@ -33,12 +37,48 @@ func unreadable(h *fakeHome, ref string) {
 	h.cardSays[ref] = map[string]any{"signing": "e30"}
 }
 
+// cardOf is the id of the card the CYFR raised for the pending record ref:
+// the ones the tests name, or one made of the ref.
+func cardOf(ref string) string {
+	switch ref {
+	case confirmRef:
+		return confirmCard
+	case otherRef:
+		return otherCard
+	}
+	sum := sha256.Sum256([]byte(ref))
+	hexed := hex.EncodeToString(sum[:16])
+	return "card_" + hexed[:8] + "-" + hexed[8:12] + "-7" + hexed[13:16] + "-8" + hexed[17:20] + "-" + hexed[20:32]
+}
+
+// recordOf is the record of the pending record ref as the CYFR stored it
+// when it raised its card (cyfr-confirmation/v1): named by ref, of this
+// home, with the preview the test gave it, of that home and operation and
+// of the athanor Household where the test names none.
+func (h *fakeHome) recordOf(ref string) map[string]any {
+	rec := h.pending[ref]
+	preview := map[string]any{"athanor": "Household"}
+	if given, ok := rec["preview"].(map[string]any); ok {
+		maps.Copy(preview, given)
+	}
+	preview["home"], preview["operation"] = h.srv.URL, rec["operation"]
+	host, _ := url.Parse(h.srv.URL)
+	challenge := sha256.Sum256([]byte("record " + ref))
+	return map[string]any{"protocol": account.ConfirmationProtocol, "id": ref, "home": h.srv.URL, "rp_id": host.Hostname(),
+		"athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798", "person": "usr_01a09fee-0000-7000-8000-000000000001",
+		"operation": rec["operation"], "args_digest": "sha256:" + strings.Repeat("0", 64), "action": "credential_entry",
+		"preview": preview, "challenge": b64(challenge[:]), "expires_at": 4102444800000}
+}
+
 // signing is the request the card of the pending record ref has a device
 // sign, as the CYFR keeps it from when it raised the card: it carries the
 // record, whose digest is its subject, and the title of the change.
 func (h *fakeHome) signing(ref string) map[string]any {
 	rec := h.pending[ref]
-	record := map[string]any{"operation": rec["operation"], "preview": rec["preview"]}
+	record := h.recordOf(ref)
+	if whole, ok := rec["record"].(map[string]any); ok {
+		record = whole
+	}
 	raw, _ := account.JCS(normalJSON(record))
 	sum := sha256.Sum256(raw)
 	challenge := sha256.Sum256([]byte(ref))
@@ -49,6 +89,24 @@ func (h *fakeHome) signing(ref string) map[string]any {
 	return map[string]any{"protocol": account.SignInProtocol, "purpose": "confirm", "audience": h.srv.URL,
 		"challenge": b64(challenge[:]), "expires_at": 4102444800000, "return": h.srv.URL + "/login",
 		"subject": "sha256:" + hex.EncodeToString(sum[:]), "record": record, "title": title}
+}
+
+// cardFor is the card the CYFR holds for the pending record ref, as
+// system.card answers it.
+func (h *fakeHome) cardFor(ref string) map[string]any {
+	rec := h.pending[ref]
+	request := h.signing(ref)
+	signing, _ := account.Fragment(normalJSON(request))
+	card := map[string]any{"card": cardOf(ref), "revision": 0, "kind": "fresh_confirmation", "state": "open",
+		"title": request["title"], "facts": []any{}, "verdicts": []any{"cancel", "sign"}, "signing": signing}
+	if words, _ := rec["words"].(map[string]any); words != nil && words["sentence"] != nil {
+		card["sentence"] = words["sentence"]
+	}
+	if asker, _ := rec["asker"].(map[string]any); asker["kind"] == "frame" {
+		card["app"] = asker["name"]
+	}
+	maps.Copy(card, h.cardSays[ref])
+	return card
 }
 
 // normalJSON is v as it reads once sent.
@@ -91,35 +149,31 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 			return map[string]any{"locked": map[string]any{}}, nil
 		}
 		return nil, map[string]any{"class": "unauthenticated"}
-	case "system.cards":
-		cards := []any{}
-		for _, ref := range slices.Sorted(maps.Keys(h.pending)) {
-			rec := h.pending[ref]
-			request := h.signing(ref)
-			signing, _ := account.Fragment(normalJSON(request))
-			card := map[string]any{"card": ref, "revision": 0, "kind": "fresh_confirmation", "state": "open",
-				"title": request["title"], "facts": []any{}, "verdicts": []any{"cancel", "sign"}, "signing": signing}
-			if words, _ := rec["words"].(map[string]any); words != nil && words["sentence"] != nil {
-				card["sentence"] = words["sentence"]
-			}
-			if asker, _ := rec["asker"].(map[string]any); asker["kind"] == "frame" {
-				card["app"] = asker["name"]
-			}
-			maps.Copy(card, h.cardSays[ref])
-			cards = append(cards, card)
+	case "system.card":
+		ref := stringOf(args, "reference")
+		if h.pending[ref] == nil || len(args) != 1 {
+			return nil, map[string]any{"class": "not_found", "reason": "not_found", "message": "There is no such card."}
 		}
-		return map[string]any{"cards": cards}, nil
+		return map[string]any{"card": h.cardFor(ref)}, nil
 	case "system.settle":
-		ref := stringOf(args, "card")
-		if h.pending[ref] == nil {
-			return nil, map[string]any{"class": "not_found"}
+		ref := ""
+		for _, held := range slices.Sorted(maps.Keys(h.pending)) {
+			if h.cardFor(held)["card"] == args["card"] {
+				ref = held
+			}
+		}
+		if ref == "" {
+			return nil, map[string]any{"class": "not_found", "reason": "not_found", "message": "There is no such card."}
+		}
+		if revision, _ := args["revision"].(json.Number); revision.String() != fmt.Sprint(h.cardFor(ref)["revision"]) {
+			return nil, map[string]any{"class": "conflict", "message": "That card is another one now."}
 		}
 		answer, err := account.ParseFragment(stringOf(args, "signed"))
 		if err != nil || args["verdict"] != "sign" || !h.answered(h.signing(ref), answer, binding) {
 			return nil, map[string]any{"class": "unauthenticated", "message": "That answer does not confirm this change"}
 		}
 		h.confirmed = append(h.confirmed, map[string]any{"ref": ref})
-		return map[string]any{"settled": map[string]any{"card": ref, "revision": args["revision"], "verdict": "sign"}}, nil
+		return map[string]any{"settled": map[string]any{"card": args["card"], "revision": args["revision"], "verdict": "sign"}}, nil
 	case "pairing.waiting":
 		devices := []any{}
 		for _, ref := range slices.Sorted(maps.Keys(h.waiting)) {
@@ -131,6 +185,12 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 		return map[string]any{"waiting": map[string]any{"devices": devices}}, nil
 	case "pairing.settle":
 		h.settled = append(h.settled, stringOf(args, "device")+" "+stringOf(args, "verdict"))
+		if h.admitted["class"] != nil {
+			return nil, h.admitted
+		}
+		if h.admitted != nil {
+			return h.admitted, nil
+		}
 		return map[string]any{"admitted": map[string]any{"device": args["device"]}}, nil
 	}
 	return nil, map[string]any{"class": "not_found", "reason": "not_offered_here"}

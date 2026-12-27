@@ -699,17 +699,17 @@ func TestServer_ResumeTakesOnlyTheAccountsOwnCode(t *testing.T) {
 // names its reference; a plain read shows neither.
 func TestServer_APlainReadShowsNoConfirmation(t *testing.T) {
 	_, b, _ := confirmable(t)
-	drawn := b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil).Body.String()
-	if !strings.Contains(drawn, "Household") || !strings.Contains(drawn, `value="cnr_1"`) {
+	drawn := b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil).Body.String()
+	if !strings.Contains(drawn, "Household") || !strings.Contains(drawn, `value="`+confirmRef+`"`) {
 		t.Fatalf("the drawing request is not shown its confirmation:\n%s", drawn)
 	}
 	plain := b.do(http.MethodGet, "/", "", nil).Body.String()
-	if strings.Contains(plain, "Household") || strings.Contains(plain, "cnr_1") || strings.Contains(plain, "vault.create") ||
+	if strings.Contains(plain, "Household") || strings.Contains(plain, confirmRef) || strings.Contains(plain, "vault.create") ||
 		!strings.Contains(plain, "<h1>A confirmation is open</h1>") {
 		t.Fatalf("a plain read with a confirmation drawn:\n%s", plain)
 	}
-	other := b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil).Body.String()
-	if strings.Contains(other, "Household") || strings.Contains(other, "cnr_1") {
+	other := b.do(http.MethodGet, "/confirm?ref="+otherRef, "", nil).Body.String()
+	if strings.Contains(other, "Household") || strings.Contains(other, confirmRef) {
 		t.Fatalf("a request naming another reference is shown the drawn one:\n%s", other)
 	}
 }

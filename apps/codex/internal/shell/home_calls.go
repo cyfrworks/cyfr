@@ -27,6 +27,11 @@ const unlockToApprove = "Unlock this device first, then approve the passkey agai
 // record's ref.
 type card struct{}
 
+// stale is whether the page that answers showed another record than the
+// one drawn now: never, as the record is read again by its ref and held to
+// the one drawn (same).
+func (s *Shell) stale(*PendingConfirm, string) bool { return false }
+
 // unlockChallenge is the challenge session.unlock answers a device that
 // sent no proof.
 func unlockChallenge(raw json.RawMessage) (json.RawMessage, error) {

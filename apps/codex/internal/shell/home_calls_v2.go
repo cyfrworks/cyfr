@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/cyfr/codex/internal/account"
@@ -56,15 +58,17 @@ func unlockTicket(raw json.RawMessage, session string) (string, bool) {
 }
 
 // card is what a drawn confirmation keeps of the card it was read from
-// beside what it shows: the revision it is answered at, and the request
-// the card has this device sign, which carries the record it shows.
+// beside what it shows: the card's own id, which settles it and is shown
+// to nobody, the revision it is answered at, and the request the card has
+// this device sign, which carries the record it shows.
 type card struct {
+	id       string
 	revision int64
 	request  account.Request
 }
 
-// waitingCard is what this device reads of one card of system.cards
-// (contracts/catalog/system.yaml's Card).
+// waitingCard is what this device reads of one card (system.card's answer,
+// contracts/catalog/system.yaml's Card).
 type waitingCard struct {
 	Card     string   `json:"card"`
 	Revision *int64   `json:"revision"`
@@ -76,30 +80,45 @@ type waitingCard struct {
 	App      string   `json:"app"`
 }
 
-// pending reads the card ref names from the cards that wait for this
-// device's person (system.cards): what this device draws before it signs.
-// It draws a confirmation this device may sign, from the record the
-// card's own request carries and binds, so what is shown is what is
-// signed.
+// cardID is a card's id as the catalog writes one: card_ and a UUID.
+var cardID = regexp.MustCompile(`^card_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// refusedAs is whether err is the CYFR's refusal of a call, of class.
+func refusedAs(err error, class string) bool {
+	var refused *IntentError
+	var said struct {
+		Class string `json:"class"`
+	}
+	return errors.As(err, &refused) && json.Unmarshal(refused.Raw, &said) == nil && said.Class == class
+}
+
+// pending reads the one card whose record is named ref, the record's
+// public reference, from the CYFR (system.card): what this device draws
+// before it signs. It draws a confirmation this device may sign. The
+// change's title, its operation and its preview are the record's, which
+// the card's own request carries and its digest binds, so those are what
+// is signed, and the record must name itself ref. The card's sentence and
+// the tincture whose app asked are the CYFR's words beside them, which no
+// signature covers.
 func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error) {
-	raw, err := s.ch.Call(ctx, "system.cards", nil)
+	if !account.IsReference(ref) {
+		return nil, errNoConfirmation
+	}
+	raw, err := s.ch.Call(ctx, "system.card", map[string]any{"reference": ref})
+	if refusedAs(err, "not_found") {
+		return nil, errNoConfirmation
+	}
 	if err != nil {
 		return nil, err
 	}
-	var got struct {
-		Cards []waitingCard `json:"cards"`
-	}
-	if err := json.Unmarshal(raw, &got); err != nil {
+	var c waitingCard
+	if !answerNamed(raw, "card", &c) || !cardID.MatchString(c.Card) || c.Revision == nil {
 		return nil, errUnreadableConfirmation
 	}
-	at := slices.IndexFunc(got.Cards, func(c waitingCard) bool {
-		return c.Card == ref && c.Kind == "fresh_confirmation" && c.State == "open"
-	})
-	if ref == "" || at < 0 {
+	if c.Kind != "fresh_confirmation" || c.State != "open" {
 		return nil, errNoConfirmation
 	}
-	c := got.Cards[at]
-	if c.Revision == nil || !slices.Contains(c.Verdicts, "sign") {
+	if !slices.Contains(c.Verdicts, "sign") {
 		return nil, errUnreadableConfirmation
 	}
 	// The request is cyfr-sign-in/v1's own JSON, which ReadRequest reads and
@@ -116,7 +135,7 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 	operation, _ := record["operation"].(string)
 	preview, _ := record["preview"].(map[string]any)
 	title, _ := r.Map["title"].(string)
-	if operation == "" || preview == nil || title == "" {
+	if record["id"] != ref || record["home"] != s.cfg.Address || operation == "" || preview == nil || title == "" {
 		return nil, errUnreadableConfirmation
 	}
 	var asker map[string]any
@@ -124,12 +143,41 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 		asker = map[string]any{"kind": "frame", "name": c.App}
 	}
 	return &PendingConfirm{Ref: ref, Operation: operation, Preview: preview, Asker: asker,
-		Words: &Words{Title: title, Sentence: c.Sentence}, card: card{*c.Revision, r}, drawn: s.cfg.Now()}, nil
+		Words: &Words{Title: title, Sentence: c.Sentence}, card: card{c.Card, *c.Revision, r}, drawn: s.cfg.Now()}, nil
 }
 
-// answer signs the drawn card ref by key (cyfr-sign-in/v1): the digest of the
+// Bound is what the page of a drawn confirmation carries back: the digest
+// of the card's id, its revision and the digest of the request it has this
+// device sign, so that only the page that showed this very card answers it.
+func (p *PendingConfirm) Bound() string {
+	digest, err := p.card.request.Digest()
+	if err != nil {
+		return ""
+	}
+	raw, err := account.JCS(map[string]any{"card": p.card.id, "revision": json.Number(strconv.FormatInt(p.card.revision, 10)), "request": account.B64(digest)})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return account.B64(sum[:])
+}
+
+// stale is whether the page that answers showed another card than the one
+// drawn now, by what it carries back (Bound), and says so: a window drawn
+// before the card changed signs nothing.
+func (s *Shell) stale(drawn *PendingConfirm, shown string) bool {
+	bound := drawn.Bound()
+	if bound != "" && subtle.ConstantTimeCompare([]byte(bound), []byte(shown)) == 1 {
+		return false
+	}
+	s.say("That change is not the one this window showed any more, so nothing was signed. Confirm it again from the page that asked.")
+	return true
+}
+
+// answer signs the drawn card by key (cyfr-sign-in/v1): the digest of the
 // request the card carried, which Decide found unchanged at the CYFR, and
-// settles the card with the answer {challenge, kid, sig} (system.settle).
+// settles the card, by its own id and at the revision drawn, with the
+// answer {challenge, kid, sig} (system.settle).
 func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
 	drawn := s.confirm
 	if drawn == nil || drawn.Ref != ref {
@@ -143,15 +191,15 @@ func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.ch.Call(ctx, "system.settle", map[string]any{"card": ref, "revision": drawn.card.revision, "verdict": "sign", "signed": signed})
+	_, err = s.ch.Call(ctx, "system.settle", map[string]any{"card": drawn.card.id, "revision": drawn.card.revision, "verdict": "sign", "signed": signed})
 	return err
 }
 
-// same is whether the card at the CYFR is still the one drawn: its
+// same is whether the card at the CYFR is still the one drawn: its id, its
 // revision, and the request it has this device sign, whose digest covers
 // the record shown.
 func same(a, b *PendingConfirm) bool {
-	return a.card.revision == b.card.revision && reflect.DeepEqual(a.card.request.Map, b.card.request.Map)
+	return a.card.id == b.card.id && a.card.revision == b.card.revision && reflect.DeepEqual(a.card.request.Map, b.card.request.Map)
 }
 
 // PendingPasskey is a device that waits to be let in to the CYFR as this
@@ -237,7 +285,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		return false
 	case !approve:
 		s.passkey = nil
-		s.say("No device was let in.")
+		s.say("No device was let in. It still waits: you can refuse it in CYFR, under Devices.")
 		return true
 	case s.cfg.Now().Sub(drawn.drawn) >= confirmWindow:
 		s.passkey = nil
@@ -256,7 +304,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		s.say("%s", s.waitingSentence(err))
 		return false
 	}
-	fresh, err := s.fresh(ctx, s.rec, secret, "let the device "+drawn.Name+" in")
+	fresh, err := s.fresh(ctx, s.rec, secret, "let the device "+drawn.Name+", whose key's code is "+drawn.Code+", in")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		if errors.Is(err, errUnanswered) {
@@ -268,13 +316,23 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 	if !s.current() {
 		return false
 	}
-	_, err = s.ch.Call(ctx, "pairing.settle", map[string]any{"device": ref, "verdict": "admit"})
+	raw, err := s.ch.Call(ctx, "pairing.settle", map[string]any{"device": ref, "verdict": "admit"})
 	if !s.current() {
 		return false
 	}
 	s.passkey = nil
-	if err != nil {
+	var admitted struct {
+		Device string `json:"device"`
+	}
+	var refused *IntentError
+	switch {
+	case errors.As(err, &refused):
 		s.say("The device was not let in: %s", s.sentence(err))
+		return false
+	case err != nil || !answerNamed(raw, "admitted", &admitted) || admitted.Device != ref:
+		// The CYFR may have let it in: its answer did not arrive, or is
+		// none this device reads.
+		s.say("CYFR's answer did not arrive as this device reads one, so it does not know whether the device was let in. Look at your devices in CYFR.")
 		return false
 	}
 	s.say("Let in. It signs in as you now.")

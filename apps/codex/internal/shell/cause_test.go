@@ -55,12 +55,12 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 			b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), e)
 			p := setUpAndOpen(t, home, b)
 			home.mu.Lock()
-			home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+			home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
 			home.mu.Unlock()
 			if draw {
-				b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+				b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 			}
-			return made{b, url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}}}
+			return made{b, shownForm(b, url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})}
 		}
 	}
 	approving := func(draw bool) func(*testing.T, *fakeHome, func(*Config)) made {
@@ -127,7 +127,7 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 				return made{b, url.Values{"name": {"mira"}}}
 			},
 			request: anyRequest, code: http.StatusSeeOther, says: []string{"The account service could not be reached", deadline}},
-		{name: "drawing a confirmation", route: "GET /confirm?ref=cnr_1", made: confirming(false),
+		{name: "drawing a confirmation", route: "GET /confirm?ref=" + confirmRef, made: confirming(false),
 			intent: callPending, code: http.StatusOK, says: []string{deadline}},
 		{name: "confirming", route: "POST /confirm/decide", made: confirming(true),
 			intent: callAsked, code: http.StatusOK, says: []string{"CYFR did not take the confirmation: " + deadline}},

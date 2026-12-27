@@ -248,10 +248,10 @@ func certifiedLocked(t *testing.T, edit func(*Config)) (*fakeHome, *box, string)
 func confirmDrawn(t *testing.T, edit func(*Config), draw bool) (*fakeHome, *box, string) {
 	home, b, p := opened(t, edit)
 	home.mu.Lock()
-	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+	home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
 	home.mu.Unlock()
 	if draw {
-		b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+		b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 	}
 	return home, b, p
 }
@@ -291,7 +291,7 @@ func handlerCases() []handlerCase {
 		}},
 		{"GET /confirm", "", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, _ := confirmDrawn(t, e, false)
-			return scene{b: b, home: home, query: "?ref=cnr_1"}
+			return scene{b: b, home: home, query: "?ref=" + confirmRef}
 		}},
 		{"GET /confirm", "drawn again, gone", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, _ := confirmDrawn(t, e, true)
@@ -525,18 +525,18 @@ func handlerCases() []handlerCase {
 		}},
 		{"POST /confirm/decide", "confirm", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, p := confirmDrawn(t, e, true)
-			return scene{b: b, home: home, fields: url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}}}
+			return scene{b: b, home: home, fields: shownForm(b, url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})}
 		}},
 		{"POST /confirm/decide", "confirm, the change gone", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, p := confirmDrawn(t, e, true)
 			home.mu.Lock()
 			clear(home.pending)
 			home.mu.Unlock()
-			return scene{b: b, home: home, fields: url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}}}
+			return scene{b: b, home: home, fields: shownForm(b, url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})}
 		}},
 		{"POST /confirm/decide", "cancel", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, _ := confirmDrawn(t, e, true)
-			return scene{b: b, home: home, fields: url.Values{"ref": {"cnr_1"}, "decision": {"cancel"}}}
+			return scene{b: b, home: home, fields: url.Values{"ref": {confirmRef}, "decision": {"cancel"}}}
 		}},
 		{"POST /passkey/decide", "approve", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, p, key := passkeyDrawn(t, e, true)
@@ -890,18 +890,18 @@ func entries() map[string]func(b *box, ctx context.Context, p string) {
 		"Begin":       func(b *box, ctx context.Context, _ string) { b.shell.Begin(ctx) },
 		"CheckListed": func(b *box, ctx context.Context, _ string) { b.shell.CheckListed(ctx) },
 		"Create":      func(b *box, ctx context.Context, _ string) { b.shell.Create(ctx, "bob", "") },
-		"Decide":      func(b *box, ctx context.Context, p string) { b.shell.Decide(ctx, "cnr_1", true, secret(p)) },
+		"Decide":      func(b *box, ctx context.Context, p string) { b.shell.Decide(ctx, confirmRef, "", true, secret(p)) },
 		"DecidePasskey": func(b *box, ctx context.Context, p string) {
 			b.shell.DecidePasskey(ctx, waitingRef, "x", true, secret(p))
 		},
-		"Draw":           func(b *box, ctx context.Context, _ string) { b.shell.Draw(ctx, "cnr_1") },
+		"Draw":           func(b *box, ctx context.Context, _ string) { b.shell.Draw(ctx, confirmRef) },
 		"DrawPasskey":    func(b *box, ctx context.Context, _ string) { b.shell.DrawPasskey(ctx, waitingRef) },
 		"Rename":         func(b *box, ctx context.Context, _ string) { b.shell.Rename(ctx, "bob") },
 		"Resume":         func(b *box, ctx context.Context, _ string) { b.shell.Resume(ctx, "CYFR-0000") },
 		"Terms":          func(b *box, ctx context.Context, _ string) { _, _ = b.shell.Terms(ctx) },
 		"Ticket":         func(b *box, ctx context.Context, _ string) { _, _ = b.shell.Ticket(ctx, []byte(b.proof)) },
 		"asPage":         func(b *box, ctx context.Context, _ string) { b.shell.asPage(ctx, nil, func(context.Context) {}) },
-		"confirmView":    func(b *box, ctx context.Context, _ string) { b.shell.confirmView(ctx, "cnr_1") },
+		"confirmView":    func(b *box, ctx context.Context, _ string) { b.shell.confirmView(ctx, confirmRef) },
 		"createOpened":   func(b *box, ctx context.Context, p string) { b.shell.createOpened(ctx, "bob", "", secret(p)) },
 		"drawPassphrase": func(b *box, ctx context.Context, _ string) { b.shell.drawPassphrase(ctx) },
 		"enrollByPage":   func(b *box, ctx context.Context, _ string) { b.shell.enrollByPage(ctx, "bob", time.Second, nil) },

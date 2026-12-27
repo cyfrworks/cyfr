@@ -76,6 +76,9 @@ type fakeHome struct {
 	// cardSays is what a pending record's card says in place of what the
 	// record makes it, by ref, where the CYFR speaks in cards.
 	cardSays map[string]map[string]any
+	// admitted, when set, is what a pairing.settle that admits is answered
+	// in place of its admission: a refusal where it names a class.
+	admitted map[string]any
 	// ticket, when set, is what an unlock's proof is answered in place of
 	// the ticket for the session it reserved.
 	ticket func(session string) map[string]any

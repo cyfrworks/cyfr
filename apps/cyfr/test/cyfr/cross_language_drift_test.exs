@@ -422,6 +422,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "confirmation.json" => [
       {"apps/codex/cmd/consent_error_test.go", ~w(ref signal)},
+      {"apps/codex/internal/account/confirmation_v2_test.go",
+       ~w(digest record refusals variations)},
       {"apps/codex/internal/confirmation/confirmation_test.go", ~w(protocol ref)},
       {"apps/cyfr/test/cyfr_web/controllers/api_error_test.exs", ~w(signal)},
       {"apps/prima/test/prima/confirmation_test.exs",
