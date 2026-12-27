@@ -50,7 +50,7 @@ export type Event = (typeof EVENTS)[number];
 
 export interface InvokeOptions {
   /** Hears the run the call starts, as it happens. */
-  onEvent?: (event: object) => void;
+  onEvent?: ((event: object) => void) | null;
 }
 
 export interface Cyfr {
@@ -67,7 +67,7 @@ export interface Cyfr {
   title(title: string): void;
   close(): void;
   /** Calls a function of a reagent the tincture depends on, and resolves to what it returned. */
-  invoke(ref: string, fn: string, args?: object, options?: InvokeOptions): Promise<unknown>;
+  invoke(ref: string, fn: string, args?: object, options?: InvokeOptions | null): Promise<unknown>;
   /** Does what the manifest declares under `name`. */
   action(name: string, args?: object): Promise<unknown>;
   /** Reads a stream. `frame.state` and `frame.told` are every frame's, and a canvas has those its manifest declares. */
@@ -107,7 +107,7 @@ export interface Cyfr {
   credential(name: string): Promise<{ saved: boolean }>;
 }
 
-/** How long an answer that needs nobody is waited for. */
+/** How long an answer that needs nobody is waited for, once it was asked for. */
 const ANSWER_MS = 30_000;
 /** How long a person has to decide what they were asked. */
 const DECISION_MS = 10 * 60_000;
@@ -149,8 +149,9 @@ export function connect(page: Page, after: After = timer): Cyfr {
       if (isSubject(handshake.subject)) subject = Object.freeze(handshake.subject);
       drawn(handshake.canvas);
     },
-    told({ on, value }) {
-      if (on === undefined) return streams.told(value);
+    told(message) {
+      const { on, value } = message;
+      if (on === undefined) return streams.told(message);
       if (!EVENTS.includes(on as Event)) return;
       if (on === "canvas") return drawn(value);
       if (on === "subject") {
@@ -212,7 +213,6 @@ export function connect(page: Page, after: After = timer): Cyfr {
 
   /** Asks for a value: what comes back is the call's own, and a refusal rejects. */
   function call(message: Held, onEvent?: (event: object) => void): Promise<unknown> {
-    if (port.over) return Promise.reject(noFrame());
     return new Promise((resolve, reject) => {
       port.ask(message, {
         ok: resolve,
@@ -230,8 +230,7 @@ export function connect(page: Page, after: After = timer): Cyfr {
         more.came?.(outcome);
         resolve(outcome as Came);
       };
-      if (port.over) return came(CANCELLED);
-      const id = port.ask(
+      const call = port.ask(
         message,
         {
           ok: (ok) => came(outcomeOf(ok)),
@@ -240,7 +239,7 @@ export function connect(page: Page, after: After = timer): Cyfr {
           event({ requested }) {
             if (typeof requested !== "string") return;
             // A person takes as long as they take.
-            port.extend(id, DECISION_MS);
+            port.extend(call, DECISION_MS);
             more.asked?.(requested);
           },
         },
@@ -273,7 +272,8 @@ export function connect(page: Page, after: After = timer): Cyfr {
     ready: () => verb("ready"),
     title: (title) => verb("title", { title: String(title) }),
     close: () => verb("close"),
-    async invoke(ref, fn, args = {}, { onEvent } = {}) {
+    async invoke(ref, fn, args = {}, options = {}) {
+      const onEvent = options?.onEvent ?? undefined;
       const sent = copyOf(args);
       if (!isEntry(ref, "r") || !isFunction(fn) || !isObject(sent)) throw invalid("A call names a reagent, a function and its arguments.");
       if (onEvent !== undefined && typeof onEvent !== "function") throw invalid("onEvent is a function.");

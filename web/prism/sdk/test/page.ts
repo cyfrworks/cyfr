@@ -18,8 +18,8 @@ export const CANVAS = {
   person: { name: "Ada" },
 };
 
-/** A vector of the shipped wire, tests/fixtures/<name>.json. */
-export const fixture = (name: string): Json => JSON.parse(readFileSync(new URL(`../../../../tests/fixtures/${name}.json`, import.meta.url), "utf8"));
+/** A vector of the shipped wire, by its path from the root. */
+export const fixture = (path: string): Json => JSON.parse(readFileSync(new URL(`../../../../${path}`, import.meta.url), "utf8"));
 
 /** Lets everything that was posted be heard, and every promise that is ready run. */
 export async function settle(): Promise<void> {
@@ -32,7 +32,13 @@ export function page(of: Partial<Page> = {}) {
   let heard: (event: MessageEvent) => void = () => {};
   let timers: { at: number; run: () => void }[] = [];
   let now = 0;
-  const window: Page = { parent, addEventListener: (_type, listener) => void (heard = listener), ...of };
+  let listens = 0;
+  const window: Page = {
+    parent,
+    addEventListener: (_type, listener) => void ((heard = listener), listens++),
+    removeEventListener: (_type, listener) => void (listener === heard && listens--),
+    ...of,
+  };
   const cyfr = connect(window, (ms, run) => {
     const timer = { at: now + ms, run };
     timers.push(timer);
@@ -46,7 +52,7 @@ export function page(of: Partial<Page> = {}) {
     timers = timers.filter(({ at }) => at > now);
     for (const { run } of due) run();
   };
-  return { cyfr, parent, post, pass };
+  return { cyfr, parent, post, pass, listens: () => listens };
 }
 
 /** A page with its port, and the kernel's end of it. */

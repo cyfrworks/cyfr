@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { type Act, type Cyfr, EVENTS, type Page } from "../src/cyfr.ts";
 import { CANVAS, FRAME, type Json, THREAD, canvas, fixture, framed, page, settle } from "./page.ts";
 
-const wire = fixture("tincture_wire");
+const wire = fixture("tests/fixtures/tincture_wire.json");
 const shell: Json[] = wire.shell;
 const told: Json[] = wire.canvas.to_frame.valid.map(({ message }: Json) => message);
 /** An answer of the wire's, `{call, outcome, …}`, as the home gives it. */
@@ -44,7 +44,7 @@ test("each canvas the wire opens is read as it stands", async () => {
 
 test("links are found where the shipped vector says they stand", () => {
   const { cyfr, kernel } = framed();
-  const { texts } = fixture("prose_links");
+  const { texts } = fixture("tests/fixtures/prose_links.json");
   assert.ok(texts.length > 10);
   for (const { why, text, links } of texts) {
     assert.deepEqual(cyfr.links(text), links, why);
@@ -288,7 +288,7 @@ test("a key, a value and a base outside their bounds are never sent", async () =
 
 test("every value the shipped shapes take is carried as it is", async () => {
   const { cyfr, said, kernel } = framed();
-  const shapes = fixture("canvas_shape");
+  const shapes = fixture("tests/fixtures/canvas_shape.json");
   const values: unknown[] = [...shapes.shapes.valid.map(({ fixture }: Json) => fixture), ...shapes.values.flatMap(({ valid }: Json) => valid)];
   const small = values.filter((value) => JSON.stringify(value).length <= 1000);
   assert.ok(small.length > 20);

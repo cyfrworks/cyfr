@@ -97,9 +97,10 @@ export class TinctureHome {
           const held = this.#card(card) as Json;
           const answered = { question: null, waits: false, answer: { picked: picked ?? [], words: words ?? null } };
           Object.assign(held, act === "change" ? set : act === "answer" ? answered : { mark: "dropped", stands: "dropped" }, { revision: held.revision + 100 });
-          for (const [id, stream] of this.#reading) {
-            if (stream === "cards.changes") this.#say({ t: "event", id, event: { type: "event", stream, subject: null, id: null, data: { ...held } } });
-          }
+        }
+        // A home says that the thread's cards moved, and not which: whoever reads them reads them again.
+        for (const [id, stream] of this.#reading) {
+          if (stream === "cards.changes") this.#say({ t: "event", id, event: { type: "event", stream, subject: null, id: null, data: { kind: "reset", id: "daily", revision: 1 } } });
         }
         return;
       }
@@ -111,7 +112,7 @@ export class TinctureHome {
       }
       case "open_link": {
         const held = this.#card(msg.card);
-        return held?.revision === msg.revision && held?.text.includes(msg.url) ? ok({}) : refuse("not_found", "Its card holds no such link.");
+        return held?.revision === msg.revision && held?.text.includes(msg.url) ? ok({ found: {} }) : refuse("not_found", "Its card holds no such link.");
       }
       case "invoke":
         if (msg.ref !== "r:local.http:2.0.4") return refuse("forbidden", "This tincture does not name that reagent.");

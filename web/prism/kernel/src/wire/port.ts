@@ -60,7 +60,8 @@ export type Told = "installed" | "canvas" | "subject" | "posture" | "covered" | 
 
 /** The home to a tincture's frame, through the kernel. */
 export type ToFrame =
-  | { t: "told"; on?: Told; value: unknown }
+  | { t: "told"; on: Told; value: unknown }
+  | { t: "told"; value: unknown; from?: string; at?: string; revision?: number }
   | { t: "event"; id: number; event: object }
   | { t: "result"; id: number; ok: unknown }
   | { t: "result"; id: number; refusal: Rejection };
@@ -102,14 +103,31 @@ const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0
 
 /** The most a value a frame keeps or tells is, in bytes of its JSON. */
 const VALUE_BYTES = 3072;
-/** Whether `value` is one a frame may keep or tell: JSON, and no more of it than the home takes. */
-function isValue(value: unknown): boolean {
-  try {
-    const written = JSON.stringify(value);
-    return written !== undefined && utf8(written).length <= VALUE_BYTES;
-  } catch {
-    return false;
+const isValue = (value: unknown) => utf8(JSON.stringify(value)).length <= VALUE_BYTES;
+
+/** The most parts a message is read of. Each is a byte of its text at the least, and a message has no more than a frame of `/sync` holds. */
+const PARTS = 256 * 1024;
+/**
+ * Whether `value` is JSON as it stands. A port carries far more than JSON
+ * does, and what JSON would change, leave out or never end writing is no
+ * part of a message: undefined, NaN, a date, a map, half of a surrogate
+ * pair, and what holds itself.
+ */
+function isJson(value: unknown): boolean {
+  const left = [value];
+  for (let parts = 0; left.length > 0; parts++) {
+    const part = left.pop();
+    if (parts + left.length > PARTS) return false;
+    if (typeof part === "string" ? /\p{Surrogate}/u.test(part) : typeof part === "number" ? !Number.isFinite(part) : typeof part !== "boolean" && typeof part !== "object") return false;
+    if (typeof part !== "object" || part === null) continue;
+    // A hole in a list is undefined here.
+    if (Array.isArray(part)) {
+      if (part.length > PARTS) return false;
+      for (const item of part) left.push(item);
+    } else if (Object.getPrototypeOf(part) !== Object.prototype) return false;
+    else for (const [name, item] of Object.entries(part)) left.push(name, item);
   }
+  return true;
 }
 
 const item = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/.test(value);
@@ -122,6 +140,9 @@ function isLink(value: unknown): boolean {
   const url = text(value, 4096) && /^https?:\/\//i.test(value) && URL.canParse(value) ? new URL(value) : null;
   return url !== null && url.username === "" && url.password === "";
 }
+
+/** What a change of a card sets. A card's parameters are whatever its canvas keeps there. */
+const isEdit = (set: Held) => only(set, "title", "text", "params") && [set.title, set.text].every((words) => words === undefined || typeof words === "string");
 
 /** One act on one card of a thread. What it says is the home's to judge. */
 function isAct(value: unknown): value is { card: string } {
@@ -139,7 +160,7 @@ function isAct(value: unknown): value is { card: string } {
     case "dismiss":
       return only(value, "card", "act");
     case "change":
-      return only(value, "card", "act", "set", "base") && isObject(set) && !none(set) && only(set, "title", "text", "params") && count(value.base);
+      return only(value, "card", "act", "set", "base") && isObject(set) && !none(set) && isEdit(set) && count(value.base);
     default:
       return false;
   }
@@ -192,7 +213,7 @@ function fromApp(m: Held): boolean {
 
 /** `value` as a message of a frame's, or nothing. */
 export function readFromFrame(value: unknown): FromFrame | undefined {
-  return isObject(value) && fromFrame(value) ? (value as FromFrame) : undefined;
+  return isObject(value) && isJson(value) && fromFrame(value) ? (value as FromFrame) : undefined;
 }
 
 function fromFrame(m: Held): boolean {
@@ -202,7 +223,7 @@ function fromFrame(m: Held): boolean {
     case "credential":
       return only(m, "t", "id", "name") && count(m.id) && text(m.name, 80);
     case "tell":
-      return only(m, "t", "value") && isValue(m.value);
+      return only(m, "t", "value") && m.value !== undefined && isValue(m.value);
     case "invoke":
       return only(m, "t", "id", "ref", "fn", "args") && count(m.id) && text(m.ref, 200) && reagent.test(m.ref) && text(m.fn, 512) && isObject(m.args);
     case "action":
@@ -219,6 +240,7 @@ function fromFrame(m: Held): boolean {
         count(m.id) &&
         typeof m.key === "string" &&
         /^[A-Za-z0-9_.:/-]{1,128}$/.test(m.key) &&
+        m.value !== undefined &&
         isValue(m.value) &&
         count(m.base) &&
         typeof m.send === "boolean"
@@ -260,7 +282,9 @@ export function readToFrame(value: unknown): ToFrame | undefined {
 function toFrame(m: Held): boolean {
   switch (m.t) {
     case "told":
-      return only(m, "t", "on", "value") && m.value !== undefined && (m.on === undefined || m.on === "installed" || m.on === "canvas" || m.on === "subject");
+      if (m.value === undefined) return false;
+      if (m.on !== undefined) return only(m, "t", "on", "value") && (m.on === "installed" || m.on === "canvas" || m.on === "subject");
+      return only(m, "t", "value", "from", "at", "revision") && [m.from, m.at].every((said) => said === undefined || typeof said === "string") && (m.revision === undefined || count(m.revision));
     case "event":
       return only(m, "t", "id", "event") && count(m.id) && isObject(m.event);
     case "result":

@@ -37,7 +37,7 @@ function opened(seed: Seed, empty = false) {
   assert.deepEqual([frame.getAttribute("src"), frame.getAttribute("sandbox")], [`/_t/${FRAME}/${seed.page}`, "allow-scripts"]);
   const parent = {};
   let post: (event: MessageEvent) => void = () => {};
-  const cyfr = connect({ parent, addEventListener: (_type, heard) => void (post = heard) });
+  const cyfr = connect({ parent, addEventListener: (_type, heard) => void (post = heard), removeEventListener() {} });
   const load = () => {
     frame.dispatch("load");
     const [handed] = frame.posted;
@@ -57,7 +57,7 @@ function watched(cyfr: Cyfr): { sdk: Cyfr; used: Set<string> } {
 
 test("every member a shipped tincture names is one the SDK has, and its built script names it too", () => {
   assert.deepEqual(seeds.map(({ name }) => name), ["canvas", "kanban", "overview", "village", "weather-lookup"]);
-  const surface = Object.keys(connect({ parent: {}, addEventListener() {} }, () => () => {}));
+  const surface = Object.keys(connect({ parent: {}, addEventListener() {}, removeEventListener() {} }, () => () => {}));
   for (const { name, members, scripts } of seeds) {
     assert.ok(members.length >= 2, name);
     for (const member of members) {
@@ -84,7 +84,7 @@ for (const seed of seeds.filter(({ model }) => model)) {
     assert.deepEqual(state.thread, { kind: "daily", id: "daily", title: "Today" });
 
     const last = () => {
-      const { id: _id, ...msg } = home.sent.at(-1) as Json;
+      const { id: _id, ...msg } = home.sent.filter(({ t }) => t !== "sub" && t !== "unsub").at(-1) as Json;
       return msg;
     };
     /** A card as the page draws it, as far as what is pressed on it reads. */
@@ -151,6 +151,10 @@ for (const seed of seeds.filter(({ model }) => model)) {
     }
 
     // Out of sight it reads nothing, and back in it reads all of it again.
+    // Each thing that was done moved its thread's cards, which were read again. It is at rest once every stream is open.
+    const count = (t: string) => home.sent.filter((msg) => msg.t === t).length;
+    assert.ok(count("unsub") > 0);
+    await until(() => count("sub") - count("unsub") === seed.data.length);
     const before = home.sent.length;
     home.show(false);
     await until(() => home.sent.length === before + seed.data.length);

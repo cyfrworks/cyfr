@@ -19,6 +19,9 @@ export type Store = { getItem(key: string): string | null; setItem(key: string, 
 /** A call the kernel makes for itself. */
 export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 
+/** A call that was made again once its card was signed, and what it was answered. */
+export type Ended = { asked: Asked; outcome: Outcome };
+
 /** Why this page was left for the account's pages. */
 export type Handoff = Door | { kind: "confirm"; card: string; revision: number; framed?: boolean };
 /** Which of the home's doors lets its person in, with what the link to it held. */
@@ -64,6 +67,8 @@ export class Confirmations {
   readonly #store: Store;
   readonly #leave: (url: string) => void;
   readonly #pages: string;
+  /** Who waits here to hear what became of a call its card was raised for, by the card. */
+  readonly #ends = new Map<string, (ended: Ended | undefined) => void>();
 
   /** `pages` is the address of the account's pages, and `leave` goes there. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void) {
@@ -100,12 +105,40 @@ export class Confirmations {
   /** The session is over: no call it held is made in another. */
   clear(): void {
     this.#store.removeItem(WAITING);
+    for (const card of [...this.#ends.keys()]) this.#end(card, undefined);
   }
 
   /** The person said no to `card`: its call is never made. */
   forget(card: string): void {
     const { [card]: _, ...rest } = this.#waiting();
     this.#keep(rest);
+    this.#end(card, undefined);
+  }
+
+  /** Resolves once the call `card` was raised for is made again and answered, or to nothing once it will not be. */
+  ended(card: string): Promise<Ended | undefined> {
+    return new Promise((resolve) => void this.#ends.set(card, resolve));
+  }
+
+  /**
+   * What became of a card, as the stream says it. One that is waited for
+   * here and was signed on another of its person's screens, as in the CYFR
+   * app, is this tab's to go on with: the call is this tab's alone.
+   */
+  async heard({ card, state, verdict }: Card): Promise<void> {
+    if (!this.#ends.has(card) || state === "open" || state === "left") return;
+    const asked = this.#asked(card);
+    if (state !== "settled" || verdict !== "sign" || !asked) return this.forget(card);
+    const resolve = this.#ends.get(card);
+    this.#ends.delete(card);
+    const outcome = await this.#sync.call(asked.op, asked.args, asked.idem, card, ONCE.has(asked.op));
+    this.forget(card);
+    resolve?.({ asked, outcome });
+  }
+
+  #end(card: string, ended: Ended | undefined): void {
+    this.#ends.get(card)?.(ended);
+    this.#ends.delete(card);
   }
 
   /**

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { Json, Opening } from "./tincture-home.ts";
 
 const SEEDS = new URL("../../../seed/entries/local/t/", import.meta.url);
-const fixture = (name: string): Json => JSON.parse(readFileSync(new URL(`../../../tests/fixtures/${name}.json`, import.meta.url), "utf8"));
+const fixture = (path: string): Json => JSON.parse(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"));
 const files = (folder: URL): string[] => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((it) => it.isFile()).map((it) => `${it.parentPath}/${it.name}`);
 
 export interface Seed {
@@ -51,12 +51,12 @@ export const seeds: Seed[] = readdirSync(SEEDS).sort().map((name) => {
 export function opening({ name, page, data }: Seed, frame: string, link: string, empty = false): Opening {
   const path = `/_t/${frame}/${page}`;
   if (data.length === 0) return { frame, path, streams: {} };
-  const { workspace, daily } = fixture("cards_stream").bindings;
+  const { workspace, daily } = fixture("tests/fixtures/cards_stream.json").bindings;
   const own = { ...daily.picture.find(({ id }: Json) => id === "daily"), open_more: 0, at_work: [] };
   const cards = workspace.picture.map((item: Json) => (item.card_kind === "note" ? { ...item, text: `The plan is at ${link}, as agreed.` } : item));
   const streams: Record<string, Json[]> = {
     "cards.changes": empty ? [own] : [own, ...cards],
-    "runs.changes": empty ? [] : fixture("tincture_wire").stream_events["runs.changes"].map(({ event }: Json) => event),
+    "runs.changes": empty ? [] : fixture("tests/fixtures/tincture_wire.json").stream_events["runs.changes"].map(({ event }: Json) => event),
     "schedules.changes": [],
     "schedule_runs.changes": [],
     "attention.changes": [],

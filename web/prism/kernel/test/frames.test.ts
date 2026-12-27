@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 
 import { mayRequest } from "../src/allow.ts";
-import { Frames } from "../src/frames.ts";
+import { CREDENTIAL_ASKS, Frames, LINK_MS } from "../src/frames.ts";
 import { readFromFrame } from "../src/wire/port.ts";
 import { type FakeElement, type Json, fakeDocument, settle } from "./fakes.ts";
 
@@ -32,18 +32,18 @@ function managed(carried = true) {
   stage.clientHeight = 600;
   const sent: [string, Json][] = [];
   const told: Json[] = [];
-  const secrets: { name: string; end(saved: boolean): void }[] = [];
+  const secrets: { name: string; entry: string; end(saved: boolean | undefined): void }[] = [];
   const frames = new Frames(stage as unknown as HTMLElement, {
     send: (frameId, msg) => (sent.push([frameId, msg as Json]), carried),
     tell: (message) => void told.push(message),
-    credential: (name) => new Promise((end) => void secrets.push({ name, end })),
+    credential: (name, entry) => new Promise((end) => void secrets.push({ name, entry, end })),
   });
   ends.push(() => frames.closeAll());
   /** Puts the frame in its person's sight, or out of it. */
   const show = (visible = true) => frames.place(FRAME, { x: 0, y: 0, width: 100, height: 100 }, visible);
   /** Opens the frame, loads its page, and gives the page's end of the port. */
   const load = () => {
-    assert.equal(frames.open(FRAME, PAGE), true);
+    assert.equal(frames.open(FRAME, PAGE, { entry: "t:local.a:1.0.0" }), true);
     const frame = stage.elements[0] as FakeElement;
     frame.dispatch("load");
     const port = frame.posted[0]?.ports[0] as MessagePort;
@@ -148,7 +148,7 @@ test("an app's request is held to the list of what an app may ask, which is not 
 
   // A frame its person cannot see asks for nothing.
   await ask();
-  assert.deepEqual(heard.splice(0).map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason]), named.map((_, id) => ["result", id, "forbidden", "hidden"]));
+  assert.deepEqual(heard.splice(0), named.map((_, id) => ({ t: "result", id, ok: { cancelled: {} } })));
   show();
   await settle();
   heard.length = 0;
@@ -442,7 +442,7 @@ test("a link is opened by its person's press, once the home found it in its card
   assert.deepEqual([bar.hidden, answers()], [true, [[1, "not_found"]]]);
 
   await ask(2, "https://Example.com/plan?week=12");
-  frames.deliver(FRAME, { t: "result", id: 2, ok: {} });
+  frames.deliver(FRAME, { t: "result", id: 2, ok: { found: {} } });
   await settle();
   // The host it goes to is the kernel's to say, and nothing of the page's is.
   const link = bar.querySelectorAll("a")[0] as FakeElement;
@@ -459,13 +459,13 @@ test("a link is opened by its person's press, once the home found it in its card
   // Another link takes the place of one that waits, and Cancel and the frame's own end answer it.
   for (const id of [3, 4]) {
     await ask(id, `https://${id}.example`);
-    frames.deliver(FRAME, { t: "result", id, ok: {} });
+    frames.deliver(FRAME, { t: "result", id, ok: { found: {} } });
   }
   bar.querySelectorAll("button")[0]?.click();
   await settle();
   assert.deepEqual([bar.hidden, answers()], [true, [[3, "cancelled"], [4, "cancelled"]]]);
   await ask(5, "https://five.example");
-  frames.deliver(FRAME, { t: "result", id: 5, ok: {} });
+  frames.deliver(FRAME, { t: "result", id: 5, ok: { found: {} } });
   assert.equal(bar.hidden, false);
   frames.close(FRAME);
   assert.equal(bar.hidden, true);
@@ -485,11 +485,11 @@ test("a link nobody found in a card is never asked about under another call's nu
   port.postMessage({ t: "unsub", id: 2 });
   port.postMessage(link(2, "https://evil.example"));
   await settle();
-  assert.deepEqual(sent.map(([, { t, id, url }]) => [t, id, url]), [["open_link", 1, "https://a.example"], ["invoke", 2, undefined], ["unsub", 2, undefined]]);
+  assert.deepEqual(sent.map(([, { t, id, url }]) => [t, id, url]), [["open_link", 1, "https://a.example"], ["invoke", 2, undefined]]);
   assert.deepEqual(heard.splice(0).map(({ id, refusal }) => [id, refusal.reason]), [[1, "number_reused"], [2, "number_reused"]]);
-  frames.deliver(FRAME, { t: "result", id: 2, ok: {} });
+  frames.deliver(FRAME, { t: "result", id: 2, ok: { found: {} } });
   assert.equal(bar.hidden, true);
-  frames.deliver(FRAME, { t: "result", id: 1, ok: {} });
+  frames.deliver(FRAME, { t: "result", id: 1, ok: { found: {} } });
   assert.equal(bar.querySelectorAll("strong")[0]?.textContent, "a.example");
   port.close();
 });
@@ -505,7 +505,7 @@ test("a frame in sight asks its person for a secret by name, and learns only whe
   heard.length = 0;
   port.postMessage({ t: "credential", id: 2, name: "weather-api" });
   await settle();
-  assert.deepEqual([heard, secrets.map(({ name }) => name)], [[], ["weather-api"]]);
+  assert.deepEqual([heard, secrets.map(({ name, entry }) => [name, entry])], [[], [["weather-api", "t:local.a:1.0.0"]]]);
   secrets[0]?.end(true);
   await settle();
   assert.deepEqual([heard, sent, told], [[{ t: "result", id: 2, ok: { saved: true } }], [], []]);
@@ -537,4 +537,201 @@ test("a frame the home revokes loses its port before its page, and says nothing 
   frames.place(FRAME, { x: 0, y: 0, width: 10, height: 10 }, true);
   frames.deliver(FRAME, { t: "told", value: 1 });
   assert.deepEqual([sent, stage.elements.length], [[], 0]);
+});
+
+test("a link is asked about by the home's one plain word, and by nothing else it could say", async () => {
+  const { frames, bar, show, load } = managed();
+  const { port, heard } = load();
+  show();
+  await settle();
+  heard.length = 0;
+  const none = [{}, null, true, "found", [], { refused: { reason: "not_found" } }, { found: {}, refused: {} }, { opened: {} }, { cancelled: {} }];
+  for (const [id, ok] of none.entries()) {
+    port.postMessage({ t: "open_link", id, card: "msg_1", revision: 7, url: "https://a.example" });
+    await settle();
+    frames.deliver(FRAME, { t: "result", id, ok });
+    assert.equal(bar.hidden, true, JSON.stringify(ok));
+    // Nor is a second word taken on it.
+    frames.deliver(FRAME, { t: "result", id, ok: { found: {} } });
+    assert.equal(bar.hidden, true, JSON.stringify(ok));
+  }
+  await settle();
+  assert.deepEqual(heard.map(({ ok, refusal }) => ok ?? refusal.class), none.map((ok) => (ok && typeof ok === "object" && Object.keys(ok).includes("refused") ? ok : "corrupt")));
+  port.close();
+});
+
+test("a link nobody answered for in time is let go, whether the home was slow or its person", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.ok(LINK_MS < 30_000, "its page is still waiting");
+  const { frames, bar, show, load } = managed();
+  const { port, heard } = load();
+  show();
+  await settle();
+  heard.length = 0;
+  const link = async (id: number) => {
+    port.postMessage({ t: "open_link", id, card: "msg_1", revision: 7, url: "https://a.example" });
+    await settle();
+  };
+  await link(1);
+  t.mock.timers.tick(LINK_MS - 1);
+  await settle();
+  assert.deepEqual(heard, []);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.deepEqual(heard.splice(0), [{ t: "result", id: 1, ok: { cancelled: {} } }]);
+  frames.deliver(FRAME, { t: "result", id: 1, ok: { found: {} } });
+  await settle();
+  assert.deepEqual([bar.hidden, heard], [true, []]);
+  await link(2);
+  frames.deliver(FRAME, { t: "result", id: 2, ok: { found: {} } });
+  assert.equal(bar.hidden, false);
+  t.mock.timers.tick(LINK_MS);
+  await settle();
+  assert.deepEqual([bar.hidden, heard], [true, [{ t: "result", id: 2, ok: { cancelled: {} } }]]);
+  port.close();
+});
+
+test("a link is asked about only while its person sees who asks, and while the home is there", async () => {
+  const rect = { x: 0, y: 0, width: 100, height: 100 };
+  const ways: [string, (frames: Frames) => void][] = [
+    ["hidden", (frames) => frames.place(FRAME, rect, false)],
+    ["off the stage", (frames) => frames.place(FRAME, { ...rect, x: 900 }, true)],
+    ["covered whole", (frames) => frames.place(FRAME, rect, true, "desk", [{ x: -5, y: 0, width: 200, height: 100 }])],
+    ["closed", (frames) => frames.close(FRAME)],
+    ["ended by the home", (frames) => frames.deliver(FRAME, { t: "closed" })],
+    ["the socket lost", (frames) => frames.lost()],
+  ];
+  for (const [why, way] of ways) {
+    for (const shown of [false, true]) {
+      const { frames, bar, show, load } = managed();
+      const { port, heard } = load();
+      show();
+      port.postMessage({ t: "open_link", id: 1, card: "msg_1", revision: 7, url: "https://a.example" });
+      await settle();
+      if (shown) frames.deliver(FRAME, { t: "result", id: 1, ok: { found: {} } });
+      assert.equal(bar.hidden, !shown);
+      way(frames);
+      assert.equal(bar.hidden, true, why);
+      // The home's word comes too late, and is not kept for when the frame is seen again.
+      frames.deliver(FRAME, { t: "result", id: 1, ok: { found: {} } });
+      show();
+      assert.equal(bar.hidden, true, why);
+      await settle();
+      if (!/closed|ended/.test(why)) assert.deepEqual(heard.filter(({ t }) => t === "result"), [{ t: "result", id: 1, ok: { cancelled: {} } }], why);
+      frames.closeAll();
+    }
+  }
+});
+
+test("a frame covered in part is seen, and one covered whole asks its person for nothing", async () => {
+  const { frames, sent, load } = managed();
+  const { port, heard } = load();
+  const rect = { x: 0, y: 0, width: 100, height: 100 };
+  const card = (id: number) => ({ t: "card", id, acts: [{ card: "msg_1", act: "dismiss" }] });
+  frames.place(FRAME, rect, true, "desk", [{ x: 0, y: 0, width: 100, height: 99 }]);
+  port.postMessage(card(1));
+  await settle();
+  assert.equal(sent.length, 1);
+  frames.place(FRAME, rect, true, "desk", [{ x: 0, y: 0, width: 100, height: 100 }]);
+  // What covers it is what was said last, where nothing new is.
+  frames.place(FRAME, rect, true);
+  port.postMessage(card(2));
+  port.postMessage({ t: "credential", id: 3, name: "key" });
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.deepEqual(heard.filter(({ t }) => t === "result").map(({ ok }) => ok), [{ cancelled: {} }, { saved: false }]);
+  assert.deepEqual(heard.filter(({ on }) => on === "state").map(({ value }) => value), ["live", "frozen"]);
+  port.close();
+});
+
+test("a frame whose person keeps closing its form for a secret asks no more", async () => {
+  const { secrets, show, load } = managed();
+  const { port, heard } = load();
+  show();
+  await settle();
+  heard.length = 0;
+  let id = 0;
+  const ask = async (saved?: boolean) => {
+    const before = secrets.length;
+    port.postMessage({ t: "credential", id: id++, name: "key" });
+    await settle();
+    if (secrets.length > before) secrets.at(-1)?.end(saved);
+    await settle();
+    return secrets.length > before;
+  };
+  // One that could not be asked, over a card, and one that was stored, are no no's.
+  for (const saved of [undefined, true, undefined]) assert.equal(await ask(saved), true);
+  for (let closed = 0; closed < CREDENTIAL_ASKS; closed++) assert.equal(await ask(false), true);
+  for (let more = 0; more < 20; more++) assert.equal(await ask(true), false);
+  assert.deepEqual(heard.map(({ ok }) => ok.saved), [false, true, false, ...Array(CREDENTIAL_ASKS + 20).fill(false)]);
+  port.close();
+});
+
+test("what a port carries and JSON does not is no message, however it is dressed", async () => {
+  const put = { t: "put", id: 1, key: "k", value: null as unknown, base: 0, send: false };
+  const loop: Json = {};
+  loop.self = loop;
+  // Fifty lists, each twice in the next: a few bytes on a port, and more than there is room for written out.
+  let twice: unknown = [];
+  for (let deep = 0; deep < 50; deep++) twice = [twice, twice];
+  const hole = [1, 2, 3];
+  delete hole[1];
+  const none = [undefined, Number.NaN, Number.POSITIVE_INFINITY, 1n, new Date(0), new Map(), new Uint8Array(2), loop, hole, new Array(4e9), { a: undefined }, [{ a: [Number.NaN] }], "\ud800", { "\udc00": 1 }, twice];
+  for (const value of none) {
+    assert.equal(readFromFrame({ ...put, value }), undefined);
+    assert.equal(readFromFrame({ t: "tell", value }), undefined);
+    assert.equal(readFromFrame({ t: "invoke", id: 1, ref: "r:local.http:2.0.4", fn: "api#fetch", args: { value } }), undefined);
+  }
+  for (const value of [null, 0, -1.5, "é😀", [], {}, [[{ a: [null, true] }]]]) assert.ok(readFromFrame({ ...put, value }));
+  const change = (set: unknown) => ({ t: "card", id: 1, acts: [{ card: "msg_1", act: "change", set, base: 1 }] });
+  for (const set of [{ title: 7 }, { text: null }, { title: ["a"] }, { title: "a", text: { b: 1 } }, {}]) assert.equal(readFromFrame(change(set)), undefined);
+  for (const set of [{ title: "" }, { text: "b" }, { params: 0.75 }, { title: "a", text: "b", params: null }]) assert.ok(readFromFrame(change(set)));
+
+  // Over a real port, as a page would send it.
+  const { sent, load } = managed();
+  const { port, heard } = load();
+  port.postMessage({ ...put, value: { at: undefined } });
+  port.postMessage({ ...put, id: 2, value: twice });
+  await settle();
+  assert.deepEqual([sent, heard.map(({ id, refusal }) => [id, refusal.reason])], [[], [[1, "malformed"], [2, "malformed"]]]);
+  port.close();
+});
+
+test("only a stream that is read is let go, and one the home ended is read no more", async () => {
+  const { frames, sent, load } = managed();
+  const { port, heard } = load();
+  const sub = (id: number) => port.postMessage({ t: "sub", id, stream: "frame.state", subject: null });
+  sub(1);
+  port.postMessage({ t: "invoke", id: 2, ref: "r:local.http:2.0.4", fn: "api#fetch", args: {} });
+  sub(3);
+  await settle();
+  // A run may say that something of its own ended: it is a run's event, and the run goes on.
+  frames.deliver(FRAME, { t: "event", id: 2, event: { type: "ended" } });
+  frames.deliver(FRAME, { t: "event", id: 1, event: { type: "ended" } });
+  frames.deliver(FRAME, { t: "event", id: 1, event: { type: "snapshot" } });
+  frames.deliver(FRAME, { t: "event", id: 9, event: { type: "snapshot" } });
+  for (const id of [1, 2, 9, 3, 3]) port.postMessage({ t: "unsub", id });
+  await settle();
+  assert.deepEqual(sent.slice(3).map(([, msg]) => msg), [{ t: "unsub", id: 3 }]);
+  assert.deepEqual(heard.splice(0).map(({ id }) => id), [2, 1]);
+  frames.lost();
+  await settle();
+  assert.deepEqual(heard.map(({ id, refusal }) => [id, refusal.class]), [[2, "uncertain"]]);
+  port.close();
+});
+
+test("a frame that begins above or left of the stage is cut at its edge", () => {
+  const { frames, load } = managed();
+  const { frame, port } = load();
+  for (const [rect, style] of [
+    [{ x: -50, y: 10, width: 200, height: 100 }, { left: "0px", top: "10px", width: "150px", height: "100px" }],
+    [{ x: 10, y: -40, width: 200, height: 100 }, { left: "10px", top: "0px", width: "200px", height: "60px" }],
+    [{ x: -50, y: -40, width: 2000, height: 2000 }, { left: "0px", top: "0px", width: "800px", height: "600px" }],
+  ] as const) {
+    frames.place(FRAME, rect, true);
+    assert.deepEqual([frame.hidden, frame.style], [false, style]);
+  }
+  frames.place(FRAME, { x: -200, y: 0, width: 200, height: 100 }, true);
+  assert.equal(frame.hidden, true);
+  port.close();
 });

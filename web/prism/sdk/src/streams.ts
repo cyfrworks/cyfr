@@ -7,7 +7,7 @@
 // opens again a `resync` says that a fresh picture follows.
 
 import { type Held, count, isObject } from "./shapes.ts";
-import { CyfrError, type Port, type Refusal, errorOf, noFrame } from "./port.ts";
+import { type Call, CyfrError, type Port, type Refusal, errorOf, noFrame } from "./port.ts";
 
 export type StreamState = "live" | "unavailable" | "suspended" | "stale" | "denied" | "ended";
 
@@ -37,6 +37,8 @@ const FIRST_REOPEN_MS = 1_000;
 const LAST_REOPEN_MS = 30_000;
 /** How long the home has to answer that a stream is open. */
 const OPEN_MS = 30_000;
+/** How long a picture that was replaced waits to be read again: what changes at once is read once. */
+const REREAD_MS = 250;
 /** What the frames of one binding tell each other: heard by every open one, so there is nothing to ask the home for. */
 const TOLD = "frame.told";
 /** The refusals that say nothing of the stream itself: it may open later. */
@@ -52,8 +54,8 @@ interface Stream {
   state: StreamState;
   /** Whether it opened before: the page has its handle. */
   opened: boolean;
-  /** The number it was asked for under last. */
-  id: number;
+  /** The call it was asked for in last. */
+  call: Call | undefined;
   tries: number;
   stop: () => void;
   /** The revision of the picture the page holds, and that of each item it heard since. */
@@ -76,7 +78,7 @@ export class Streams {
 
   open(name: string, subject: string | null, onEvent: (event: StreamEvent) => void): Promise<StreamHandle> & { close(): void } {
     if (this.#port.over) return Object.assign(Promise.reject(noFrame()), { close() {} });
-    const stream: Stream = { name, subject, onEvent, phase: "waiting", state: "live", opened: false, id: 0, tries: 0, stop() {}, picture: -1, seen: new Map(), resolve() {}, reject() {}, ended() {} };
+    const stream: Stream = { name, subject, onEvent, phase: "waiting", state: "live", opened: false, call: undefined, tries: 0, stop() {}, picture: -1, seen: new Map(), resolve() {}, reject() {}, ended() {} };
     const closed = new Promise<void>((resolve) => void (stream.ended = resolve));
     const close = () => this.#close(stream);
     const handle: StreamHandle = {
@@ -113,10 +115,10 @@ export class Streams {
     }
   }
 
-  /** What another frame of the same binding told. */
-  told(value: unknown): void {
+  /** What another frame of the same binding told, with as much as is said of who told it and when. */
+  told({ value, from = null, at = null, revision = null }: Held): void {
     for (const stream of [...this.#streams]) {
-      if (stream.name === TOLD && stream.phase === "open") this.#hear(stream, "told", { value, from: null, at: null });
+      if (stream.name === TOLD && stream.phase === "open") this.#hear(stream, "told", { value, from, at }, at as string | null, revision as number | null);
     }
   }
 
@@ -128,7 +130,7 @@ export class Streams {
       this.#opened(stream);
       return this.#hear(stream, "snapshot", null, new Date().toISOString());
     }
-    stream.id = this.#port.ask(
+    stream.call = this.#port.ask(
       { t: "sub", stream: stream.name, subject: stream.subject },
       {
         ok: () => this.#over(stream, null),
@@ -158,13 +160,15 @@ export class Streams {
     if (type === "subscribed") {
       if (stream.phase === "asked") this.#opened(stream);
     } else if (type === "ended") {
-      this.#port.drop(stream.id);
+      if (stream.call) this.#port.drop(stream.call);
       if (said.reason === "frame_suspended" && stream.opened) return void this.#later(stream, "suspended");
       this.#over(stream, isObject(said.error) ? (said.error as unknown as Refusal) : null);
     } else if (stream.phase !== "open") {
       return;
     } else if (type === "event") {
       const { data } = said;
+      // The picture the page holds is no longer how things stand, and what follows is not said item by item: it is read again.
+      if (stream.name === "cards.changes" && isObject(data) && data.kind === "reset") return this.#reread(stream);
       const revision = isObject(data) && count(data.revision) ? data.revision : null;
       if (!this.#isNews(stream, data, revision)) return;
       const changed = isObject(data) && typeof data.at === "string" ? data.at : null;
@@ -220,6 +224,13 @@ export class Streams {
     return wait;
   }
 
+  /** Lets the stream go and reads it anew: its page hears a `resync` and a fresh picture. */
+  #reread(stream: Stream): void {
+    this.#leave(stream);
+    stream.stop();
+    Object.assign(stream, { phase: "waiting", stop: this.#port.after(REREAD_MS, () => this.#ask(stream)) });
+  }
+
   /** Lets the stream go while its canvas is out of sight. */
   #suspend(stream: Stream): void {
     this.#leave(stream);
@@ -229,10 +240,10 @@ export class Streams {
   }
 
   /** Tells the home that the stream is not read any more, where it was asked for. */
-  #leave(stream: Stream): void {
-    if (stream.name === TOLD || (stream.phase !== "asked" && stream.phase !== "open")) return;
-    this.#port.drop(stream.id);
-    this.#port.send({ t: "unsub", id: stream.id });
+  #leave({ call, phase }: Stream): void {
+    if (!call || (phase !== "asked" && phase !== "open")) return;
+    this.#port.drop(call);
+    this.#port.send({ t: "unsub", id: call.id });
   }
 
   #close(stream: Stream): void {

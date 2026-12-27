@@ -7,7 +7,7 @@
 
 import { Bridge, mount } from "./app.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { SystemLayer } from "./cards.ts";
+import { SystemLayer, readCard } from "./cards.ts";
 import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
@@ -93,7 +93,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     send: (frameId, msg) => sync.frame(frameId, msg),
     tell: (message) => shown?.tell(message),
     // No form is opened over a card, nor in place of one its person has open.
-    credential: async (name) => !layer.open && !forms.dialog.open && (await forms.secret(name)).state === "done",
+    async credential(name, app) {
+      if (layer.open || forms.dialog.open) return undefined;
+      const saved = await forms.credential(name, app);
+      // Another card may have come meanwhile. It stands over what was just said.
+      layer.raise();
+      return saved;
+    },
   });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -143,7 +149,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** Reads the cards that wait, on the lane that needs no credit. */
   function watch(): void {
     cards ??= sync.sub("system.cards", {}, {
-      ev: (_seq, card) => layer.take(card),
+      ev(_seq, item) {
+        layer.take(item);
+        const card = readCard(item);
+        if (card) void confirmations.heard(card);
+      },
       end(reason) {
         cards = undefined;
         layer.clear();

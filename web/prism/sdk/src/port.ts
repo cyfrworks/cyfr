@@ -33,6 +33,7 @@ export const noFrame = () => new CyfrError("This page is not a frame your CYFR o
 export interface Page {
   readonly parent: unknown;
   addEventListener(type: "message", heard: (event: MessageEvent) => void): void;
+  removeEventListener(type: "message", heard: (event: MessageEvent) => void): void;
   readonly document?: Document;
   getComputedStyle?(element: Element): CSSStyleDeclaration;
 }
@@ -49,6 +50,13 @@ export interface Asked {
   event?(event: Held): void;
 }
 
+/** Something asked, which has no number until it is sent: each is numbered higher than what was sent before it. */
+export interface Call {
+  id: number | undefined;
+  by: Asked;
+  stop(): void;
+}
+
 /** What the page hears of its port, beside the answers of what it asked. */
 export interface Hears {
   /** What came with the port, before anything is sent on it. */
@@ -63,7 +71,7 @@ export const HANDSHAKE_MS = 30_000;
 
 export class Port {
   readonly after: After;
-  readonly #asked = new Map<number, { by: Asked; stop: () => void }>();
+  readonly #asked = new Map<number, Call>();
   /** What waits for the port, in order, until it comes. */
   #waiting: { run(): void; never(): void }[] = [];
   #port: MessagePort | undefined;
@@ -74,16 +82,21 @@ export class Port {
 
   constructor(page: Page, after: After, hears: Hears) {
     [this.after, this.#hears] = [after, hears];
-    const stop = after(HANDSHAKE_MS, () => this.#ends(false));
-    page.addEventListener("message", ({ source, data, ports: [offered] }) => {
-      if (this.#port || this.#over || source !== page.parent || !isObject(data) || data.cyfr !== "port" || !offered) return;
+    const heard = ({ source, data, ports: [offered] }: MessageEvent) => {
+      if (this.#port || source !== page.parent || !isObject(data) || data.cyfr !== "port" || !offered) return;
       stop();
+      page.removeEventListener("message", heard);
       this.#port = offered;
       offered.onmessage = ({ data: message }) => this.#heard(message);
       offered.addEventListener("close", () => this.#ends(true));
       hears.handed(data);
       for (const { run } of this.#waiting.splice(0)) run();
+    };
+    const stop = after(HANDSHAKE_MS, () => {
+      page.removeEventListener("message", heard);
+      this.#ends(false);
     });
+    page.addEventListener("message", heard);
   }
 
   /** Whether there is no port, nor will there be. */
@@ -102,34 +115,40 @@ export class Port {
     this.once(() => this.#port?.postMessage(message));
   }
 
-  /** Asks `message` under a number of its own, and resolves to it. Without an answer in `most` ms, where it is given, none is waited for. */
-  ask(message: Held, by: Asked, most?: number): number {
-    const id = this.#next++;
-    const late = () => (this.drop(id), by.lost(this.#port !== undefined));
-    this.#asked.set(id, { by, stop: most === undefined ? () => {} : this.after(most, late) });
-    this.send({ ...message, id });
-    return id;
+  /** Asks `message` once it can be sent. Without an answer in `most` ms from then, where it is given, none is waited for. */
+  ask(message: Held, by: Asked, most?: number): Call {
+    const call: Call = { id: undefined, by, stop() {} };
+    const send = () => {
+      const id = (call.id = this.#next++);
+      this.#asked.set(id, call);
+      if (most !== undefined) this.extend(call, most);
+      this.#port?.postMessage({ ...message, id });
+    };
+    this.once(send, () => by.lost(false));
+    return call;
   }
 
-  /** Waits `most` ms from now for the answer of `id`. */
-  extend(id: number, most: number): void {
-    const held = this.#asked.get(id);
-    held?.stop();
-    if (held) held.stop = this.after(most, () => (this.drop(id), held.by.lost(true)));
+  /** Waits `most` ms from now for the answer of `call`. */
+  extend(call: Call, most: number): void {
+    call.stop();
+    call.stop = this.after(most, () => {
+      this.drop(call);
+      call.by.lost(true);
+    });
   }
 
-  /** Waits for no answer of `id` any more. */
-  drop(id: number): void {
-    this.#asked.get(id)?.stop();
-    this.#asked.delete(id);
+  /** Waits for no answer of `call` any more. */
+  drop(call: Call): void {
+    call.stop();
+    if (call.id !== undefined) this.#asked.delete(call.id);
   }
 
   #ends(sent: boolean): void {
     this.#over = true;
     for (const { never } of this.#waiting.splice(0)) never();
-    for (const [id, { by }] of [...this.#asked]) {
-      this.drop(id);
-      by.lost(sent);
+    for (const call of [...this.#asked.values()]) {
+      this.drop(call);
+      call.by.lost(sent);
     }
     this.#hears.over(sent);
   }
@@ -137,12 +156,13 @@ export class Port {
   #heard(message: unknown): void {
     if (!isObject(message)) return;
     if (message.t === "told") return this.#hears.told(message);
-    const by = this.#asked.get(message.id as number)?.by;
-    if (!by) return;
+    const call = this.#asked.get(message.id as number);
+    if (!call) return;
+    const { by } = call;
     if (message.t === "event") {
       if (isObject(message.event)) by.event?.(message.event);
     } else if (message.t === "result") {
-      this.drop(message.id as number);
+      this.drop(call);
       const { refusal } = message;
       if ("ok" in message) by.ok(message.ok);
       else by.refused(isObject(refusal) ? (refusal as unknown as Refusal) : { class: "corrupt", message: "The answer could not be read.", stage: "surface" });

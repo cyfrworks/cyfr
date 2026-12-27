@@ -5,9 +5,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { boot } from "../src/shell.ts";
-import { FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle } from "./fakes.ts";
+import { FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
+import { curve } from "./teller.ts";
 
 const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
@@ -67,10 +69,10 @@ async function openFrame(kernel: Awaited<ReturnType<typeof document_>>): Promise
   app.dispatch("load");
   const port = app.posted[0]?.ports[0] as MessagePort;
   port.postMessage({ t: "open_frame", id: 1, entry: "t:local.weather-lookup", binding: "tincture" });
-  await settle();
+  await until(() => kernel.home.sent.at(-1)?.op === "frame.open");
   const asked = kernel.home.sent.at(-1) as Json;
   kernel.home.say({ t: "ret", id: asked.id, ok: { opened: { frame: FRAME, entry: "t:local.weather-lookup:0.5.0", path: `/_t/${FRAME}/index.html`, title: "Weather Lookup" } } });
-  await settle();
+  await until(() => kernel.stage.elements.length === 2);
   return port;
 }
 
@@ -520,6 +522,7 @@ test("a tincture's ask for a secret opens the kernel's own form, and never over 
   assert.equal(kernel.form.open, true);
   const [name, secret] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
   assert.deepEqual([name.value, secret.value, heard], ["weather-api", "", []]);
+  assert.equal(kernel.form.querySelectorAll("p")[0]?.textContent, "t:local.weather-lookup:0.5.0 asks you for this");
   // Its person has a form open: another is not put in its place.
   await ask(2);
   assert.deepEqual(heard.splice(0), [{ t: "result", id: 2, ok: { saved: false } }]);
@@ -531,4 +534,117 @@ test("a tincture's ask for a secret opens the kernel's own form, and never over 
   await ask(3);
   assert.deepEqual([heard, kernel.form.open], [[{ t: "result", id: 3, ok: { saved: false } }], false]);
   kernel.end();
+});
+
+/** A tincture in its person's sight that asked for a secret, whose form its person filled in, and what its page hears. */
+async function asked() {
+  const key = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);
+  const public_key = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey)));
+  const kernel = await document_();
+  Object.assign(kernel.stage, { clientWidth: 100, clientHeight: 100 });
+  kernel.home.greet();
+  const app = await openFrame(kernel);
+  const frame = kernel.stage.elements[1] as FakeElement;
+  frame.dispatch("load");
+  const port = frame.posted[0]?.ports[0] as MessagePort;
+  const heard: Json[] = [];
+  port.onmessage = ({ data }) => void (data.t === "result" && heard.push(data.ok));
+  app.postMessage({ t: "place_frame", frame_id: FRAME, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+  await settle();
+  port.postMessage({ t: "credential", id: 1, name: "weather-api" });
+  await until(() => kernel.form.open);
+  const [, secret, hosts] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
+  [secret.value, hosts.value] = ["not-a-real-key", "wttr.in"];
+  kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+  const call = async (op: string, nth = 1) => {
+    const calls = () => kernel.home.sent.filter((frame) => frame.op === op);
+    await until(() => calls().length === nth);
+    return calls().at(-1) as Json;
+  };
+  kernel.home.say({ t: "ret", id: (await call("vault.intake")).id, ok: { intake: { home: "h", athanor: "a", kid: "k1", public_key } } });
+  const put = await call("vault.put");
+  const card = (more: Json) => kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { card: CARD, revision: 1, kind: "fresh_confirmation", title: "Store this credential", facts: [], verdicts: [], ...more } });
+  return { kernel, heard, put, call, card, stored: { ok: { stored: { entry: put.args.entry, revision: 1 } } } };
+}
+/** What the home answers a call its person has to sign for. */
+const signs = { class: "confirmation_required", reason: "sign", message: "Sign for it.", stage: "fresh", card: CARD };
+
+test("a tincture hears that its secret was stored, at once or once its person signed for it on another screen", async () => {
+  const at = await asked();
+  at.kernel.home.say({ t: "ret", id: at.put.id, ...at.stored });
+  await until(() => at.heard.length === 1);
+  assert.deepEqual(at.heard, [{ saved: true }]);
+  at.kernel.end();
+
+  const { kernel, heard, put, call, card, stored } = await asked();
+  kernel.home.say({ t: "ret", id: put.id, refusal: signs });
+  card({ state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" });
+  await until(() => kernel.system.open && !kernel.form.open);
+  assert.deepEqual(heard, [], "nobody signed yet");
+  // Signed in the CYFR app, say: the call is this page's, and is made again to the letter, naming its card.
+  card({ state: "settled", verdict: "sign", revision: 2 });
+  const again = await call("vault.put", 2);
+  assert.deepEqual([again.args, again.idem, again.confirmation], [put.args, put.idem, CARD]);
+  assert.deepEqual(heard, []);
+  kernel.home.say({ t: "ret", id: again.id, ...stored });
+  await until(() => heard.length === 1);
+  assert.deepEqual(heard, [{ saved: true }]);
+  assert.equal(kernel.form.querySelectorAll("h2")[0]?.textContent, "Stored");
+  // It is made once, however often the card is said to be settled.
+  card({ state: "settled", verdict: "sign", revision: 2 });
+  await settle();
+  assert.equal(kernel.home.sent.filter(({ op }) => op === "vault.put").length, 2);
+  kernel.end();
+});
+
+test("a tincture hears that its secret was not stored, however that came to be", async () => {
+  const ways: [string, (at: Awaited<ReturnType<typeof asked>>) => Promise<void> | void][] = [
+    ["cancelled here", async ({ kernel, call }) => {
+      kernel.system.querySelectorAll("button")[0]?.click();
+      kernel.home.say({ t: "ret", id: (await call("system.settle")).id, ok: { settled: { card: CARD, revision: 1, verdict: "cancel" } } });
+    }],
+    ["cancelled elsewhere", ({ card }) => card({ state: "settled", verdict: "cancel", revision: 2 })],
+    ["never answered", ({ card }) => card({ state: "expired", revision: 2 })],
+    ["withdrawn", ({ card }) => card({ state: "withdrawn", revision: 2 })],
+    ["signed, and refused all the same", async ({ kernel, card, call }) => {
+      card({ state: "settled", verdict: "sign", revision: 2 });
+      kernel.home.say({ t: "ret", id: (await call("vault.put", 2)).id, refusal: { class: "unavailable", reason: "teller_down", message: "Not now.", stage: "handler" } });
+    }],
+  ];
+  for (const [why, way] of ways) {
+    const at = await asked();
+    at.kernel.home.say({ t: "ret", id: at.put.id, refusal: signs });
+    at.card({ state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" });
+    await until(() => at.kernel.system.open && !at.kernel.form.open);
+    await way(at);
+    await until(() => at.heard.length === 1);
+    assert.deepEqual(at.heard, [{ saved: false }], why);
+    at.kernel.end();
+  }
+});
+
+test("that a secret was signed for elsewhere takes no form from its person, and is said beneath a card that waits", async () => {
+  const other = "card_01a09fee-045b-770b-b745-a62792bb8799";
+  for (const waits of ["form", "card"]) {
+    const { kernel, heard, put, call, card, stored } = await asked();
+    kernel.home.say({ t: "ret", id: put.id, refusal: signs });
+    card({ state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" });
+    await until(() => kernel.system.open && !kernel.form.open);
+    card({ state: "settled", verdict: "sign", revision: 2 });
+    const again = await call("vault.put", 2);
+    if (waits === "form") {
+      const app = (kernel.stage.elements[0] as FakeElement).posted[0]?.ports[0] as MessagePort;
+      app.postMessage({ t: "host", id: 5, act: "share_form" });
+      await until(() => kernel.form.open);
+    } else card({ ...line, card: other });
+    const shows = kernel.system.shows;
+    kernel.home.say({ t: "ret", id: again.id, ...stored });
+    await until(() => heard.length === 1);
+    assert.deepEqual(heard, [{ saved: true }]);
+    assert.equal(kernel.form.querySelectorAll("h2")[0]?.textContent, waits === "form" ? "Share" : "Stored");
+    // Shown again, the card is over it.
+    assert.equal(kernel.system.shows, waits === "card" ? shows + 1 : shows);
+    assert.ok((kernel.store.held.get("cyfr.entries") ?? "").includes("weather-api"));
+    kernel.end();
+  }
 });

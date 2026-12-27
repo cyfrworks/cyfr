@@ -41,6 +41,8 @@ export interface Card {
   sentence?: string;
   facts: Fact[];
   verdicts: Verdict[];
+  /** What it was answered with, once it was. */
+  verdict?: Verdict;
   /** What the account's pages sign, with `sign` among the verdicts. */
   signing?: string;
   /** Which of the lines a line is: one of `secret` asks to disclose one. */

@@ -178,11 +178,12 @@ await proof(async (keep) => {
     seen.add("card");
 
     // Out of sight it lets every stream go, and back in it draws what stands then.
-    const streams = async () => (await heard())[0].filter(({ t }) => t === "sub" || t === "unsub").map(({ t }) => t);
+    const reading = async () => (await heard())[0].reduce((open, { t }) => open + (t === "sub" ? 1 : t === "unsub" ? -1 : 0), 0);
+    await until("its cards read again", async () => (await reading()) === seed.data.length);
     await page.call(HOME, () => home.show(false));
-    await until("its streams let go", async () => (await streams()).filter((t) => t === "unsub").length === seed.data.length);
+    await until("its streams let go", async () => (await reading()) === 0);
     await page.call(HOME, () => home.show(true));
-    await until("its streams again", async () => (await streams()).filter((t) => t === "sub").length === 2 * seed.data.length);
+    await until("its streams again", async () => (await reading()) === seed.data.length);
     await page.waitFor(where, "its cards again", (title) => document.body.innerHTML.includes(title), "What comes over from the old blog?");
 
     // A thread with nothing on it offers the way to Aqua.

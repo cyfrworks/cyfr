@@ -11,8 +11,8 @@ import { test } from "node:test";
 import type { StreamEvent, StreamHandle } from "../src/cyfr.ts";
 import { type Json, canvas, fixture, framed, settle } from "./page.ts";
 
-const wire = fixture("tincture_wire");
-const cards = fixture("cards_stream");
+const wire = fixture("tests/fixtures/tincture_wire.json");
+const cards = fixture("tests/fixtures/cards_stream.json");
 /** A message of the wire's, as the event the port carries. */
 const eventOf = ({ v: _v, sub: _sub, ...message }: Json) => message;
 const of = (messages: Json[], sub: number) => messages.filter((message) => message.sub === sub).map(eventOf);
@@ -110,20 +110,33 @@ test("the cards of a thread are heard whole, as the stream's own vector has them
     await opened;
     assert.equal(heard.length, picture.length + 1, name);
     assert.deepEqual(heard.slice(0, -1), (picture as Json[]).map((data) => ({ id: null, event: "cards.changes", data, revision: data.revision, at: data.at })), name);
-    // A card heard before is no news, and one that changed is. A reset is never held back.
+    // A card heard before is no news, and one that changed is.
     const card = (picture as Json[]).find(({ kind }) => kind === "card") as Json;
     const say = (data: Json) => tell({ type: "event", stream: "cards.changes", subject: null, id: null, data });
     heard.length = 0;
     await say(card);
     await say({ ...card, revision: card.revision + 1 });
-    await say({ kind: "reset", id: "x", revision: 1 });
-    assert.deepEqual(heard.map(({ data }) => (data as Json).kind), ["card", "reset"], name);
+    assert.deepEqual(heard.map(({ data }) => (data as Json).kind), ["card"], name);
     made.kernel.close();
   }
 
   const made = await canvas();
-  const { heard } = await read(made, "cards.changes", of(wire.shared.cards_changes, 1));
-  assert.deepEqual(heard.map(({ event, data }) => [event, (data as Json | null)?.kind]), [["cards.changes", "card"], ["cards.changes", "thread"], ["snapshot", undefined], ["cards.changes", "reset"]]);
+  // The wire's own shared thread ends with a reset.
+  const { opened, heard, id } = await read(made, "cards.changes", of(wire.shared.cards_changes, 1));
+  const handle = await opened;
+  const [card] = heard as [StreamEvent];
+  assert.deepEqual(heard.splice(0).map(({ event, data }) => [event, (data as Json | null)?.kind]), [["cards.changes", "card"], ["cards.changes", "thread"], ["snapshot", undefined]]);
+  // It is no item: the stream is let go and read again, once for all that changes at once, and its page hears a fresh picture.
+  assert.deepEqual(cards.envelope.reread, ["reset"]);
+  assert.deepEqual(await made.said(), [{ t: "unsub", id }]);
+  made.pass(249);
+  assert.deepEqual([await made.said(), handle.state, heard], [[], "live", []]);
+  made.pass(1);
+  const [again] = await made.said();
+  assert.deepEqual([again?.t, again?.stream], ["sub", "cards.changes"]);
+  // The same card at the same revision is news to a picture that begins anew.
+  for (const event of [{ type: "subscribed" }, { type: "event", stream: "cards.changes", subject: null, id: null, data: card.data }, { type: "snapshot", at: "2026-12-10T09:31:01Z" }]) await made.say({ t: "event", id: again?.id, event });
+  assert.deepEqual(heard.map(({ event }) => event), ["resync", "cards.changes", "snapshot"]);
   made.kernel.close();
 });
 
@@ -131,15 +144,21 @@ test("a tell is heard by the page that listens, with nothing asked of the home f
   const made = framed();
   const heard: StreamEvent[] = [];
   const handle = await made.cyfr.stream("frame.told", null, (event) => heard.push(event));
-  const { value } = wire.state.from_frame.find(({ type }: Json) => type === "tell");
+  // As the shipped wire tells one: with who told it, and when.
+  const { value, from, at, revision } = (wire.state.to_frame as Json[]).find(({ type, stream }) => type === "event" && stream === "frame.told")?.data;
+  assert.ok(from && at && revision);
+  await made.say({ t: "told", value, from, at, revision });
   await made.say({ t: "told", value });
   assert.deepEqual(await made.said(), []);
-  assert.deepEqual(heard.map(({ event, data }) => [event, data]), [["snapshot", null], ["told", { value, from: null, at: null }]]);
-  assert.equal(typeof heard[0]?.at, "string");
+  assert.deepEqual(heard.slice(1), [
+    { id: null, event: "told", data: { value, from, at }, revision, at },
+    { id: null, event: "told", data: { value, from: null, at: null }, revision: null, at: null },
+  ]);
+  assert.deepEqual([heard[0]?.event, typeof heard[0]?.at], ["snapshot", "string"]);
   handle.close();
   await handle.closed;
   await made.say({ t: "told", value });
-  assert.deepEqual([heard.length, handle.state], [2, "ended"]);
+  assert.deepEqual([heard.length, handle.state], [3, "ended"]);
   assert.deepEqual(await made.said(), []);
   made.kernel.close();
 });
