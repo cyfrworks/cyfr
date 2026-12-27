@@ -31,7 +31,11 @@ cleanup_step() {
     fi
     [ "$attempt" = 3 ] || sleep "${COMPOSE_PROOF_CLEANUP_PAUSE:-5}"
   done
-  echo "::error::compose proof cleanup: $what failed three times, leaving the project $RUN on this host: ${err:0:600}" >&2
+  local shown="$err"
+  if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ] && declare -F redact_text >/dev/null 2>&1; then
+    shown="$(printf '%s' "$shown" | redact_text)"
+  fi
+  echo "::error::compose proof cleanup: $what failed three times, leaving the project $RUN on this host: ${shown:0:600}" >&2
   return 1
 }
 
@@ -47,7 +51,15 @@ cleanup() {
   local code=$? failed="" paused id
   if [ "$code" -ne 0 ]; then
     echo "----- the last lines of the project's logs -----" >&2
-    compose logs --no-color --tail 60 cyfr caddy tailscale >&2 2>/dev/null || true
+    if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+      if declare -F redact_text >/dev/null 2>&1; then
+        compose logs --no-color --tail 60 cyfrd teller caddy tailscale 2>/dev/null | redact_text >&2 || true
+      else
+        compose logs --no-color --tail 60 cyfrd teller caddy tailscale >&2 2>/dev/null || true
+      fi
+    else
+      compose logs --no-color --tail 60 cyfr caddy tailscale >&2 2>/dev/null || true
+    fi
   fi
   # A docker call the interrupt case paused ends first, so nothing it
   # would still do lands after the teardown.
@@ -90,7 +102,7 @@ cleanup() {
     # user; they are taken back before the scratch directory goes.
     cleanup_step "taking $WORK back from the image's user" \
       docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-chown-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --volume "$WORK:/work" \
-      --entrypoint chown "$IMAGE" -R "$(id -u):$(id -g)" /work || failed=1
+      --entrypoint chown "${CHOWN_IMAGE:-$IMAGE}" -R "$(id -u):$(id -g)" /work || failed=1
     cleanup_step "removing $WORK" rm -rf "$WORK" || failed=1
   fi
   if [ -n "$failed" ] && [ "$code" -eq 0 ]; then
@@ -128,7 +140,7 @@ sweep_dead_runs() {
     ! ps -p "$pid" >/dev/null 2>&1 || continue
     [ ! -e "$dir/kept" ] || continue
     if docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-sweep-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --volume "$dir:/work" \
-      --entrypoint chown "$IMAGE" -R "$(id -u):$(id -g)" /work >/dev/null 2>&1 && rm -rf "$dir"; then
+      --entrypoint chown "${CHOWN_IMAGE:-$IMAGE}" -R "$(id -u):$(id -g)" /work >/dev/null 2>&1 && rm -rf "$dir"; then
       removed[$run]=1
       echo "removed $dir, left by the run $pid, which is gone"
     else

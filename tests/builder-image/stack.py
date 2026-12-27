@@ -73,7 +73,7 @@ imagesuite.stop_on_signals()
 with open(os.path.join(ROOT, "tests", "fixtures", "locus_roles.json"), encoding="utf-8") as _roles:
     _TABLE = json.load(_roles)
 
-RELEASE = _TABLE["release"]
+RELEASE = imagesuite.release_of(_TABLE["release"])
 ROLE = next((role for role in _TABLE["roles"] if role["name"] == "builds"), None)
 if ROLE is None:
     sys.exit("FAIL: tests/fixtures/locus_roles.json names no builds role")
@@ -91,7 +91,7 @@ ENDPOINT_ADDRESS = RELEASE["endpoint_address"]
 STAND_IN = "cyfr-stand-in"
 BUILDS_SUBNET = RELEASE["subnet"]
 HOST_API_ADDRESS = RELEASE["host_api_address"]
-HOST_API_PORT = 4000
+HOST_API_PORT = RELEASE["host_api_port"]
 # The builds role's process, cyfr-locus's own `role builds`: its user and
 # uid, its run folder and its spawns' homes' root.
 ROLE_UID = ROLE["uid"]
@@ -195,6 +195,7 @@ class Stack(imagesuite.Stack):
     def env(self):
         return {
             **os.environ,
+            "CYFRD_IMAGE": os.environ.get("CYFRD_IMAGE", "cyfrd:unused"),
             "BUILDER_IMAGE": self.image,
             "CYFR_LOCUS_APPARMOR": imagesuite.APPARMOR,
             "CANARY_DIR": self.canary_dir,
@@ -213,7 +214,9 @@ class Stack(imagesuite.Stack):
     writable_cgroups = True
 
     def compose(self, *args, check=True):
-        files = [os.path.join(ROOT, "docker-compose.yml"), os.path.join(HERE, "compose.builds.yml")]
+        files = [self.base_compose(), os.path.join(HERE, "compose.builds.yml")]
+        if imagesuite.is_v2():
+            files.append(os.path.join(HERE, "compose.builds.v2.yml"))
         if not self.writable_cgroups:
             files.append(os.path.join(HERE, "compose.no-writable-cgroups.yml"))
         if self.names:
