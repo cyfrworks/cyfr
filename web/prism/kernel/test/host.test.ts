@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What of its browser the application may ask for: a link, a copy and a
+// file, each as the kernel does it and never as the application says it.
+
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+
+import { GUARD_MS } from "../src/cards.ts";
+import { bridged } from "./bridged.ts";
+import { type FakeElement, type Json, settle } from "./fakes.ts";
+
+const rets = (told: unknown[]) => (told as Json[]).filter(({ t }) => t === "ret").map(({ id, ok, refusal }) => [id, ok ?? refusal.reason]);
+/** Lets the guard of what the bar asks run out. */
+function pass(ms = GUARD_MS) {
+  const now = performance.now();
+  mock.method(performance, "now", () => now + ms);
+}
+const yes = (bar: FakeElement, tag: "a" | "button") => bar.querySelectorAll(tag).at(-1) as FakeElement;
+
+test("a link opens by its person's click in the kernel's bar, which names the host and nothing the application wrote", async (t) => {
+  t.after(() => mock.restoreAll());
+  const { bridge, told, bar, sent } = bridged();
+  bridge.heard({ t: "host", id: 1, act: "open_link", arg: "https://docs.example:8443/a?b=c#d" });
+  assert.deepEqual([bar.hidden, bar.querySelectorAll("p")[0]?.textContent], [false, "Open docs.example:8443 in a new tab?"]);
+  const link = yes(bar, "a");
+  assert.deepEqual(["href", "target", "rel"].map((name) => link.getAttribute(name)), ["https://docs.example:8443/a?b=c#d", "_blank", "noopener noreferrer"]);
+  // A click that was on its way before the bar was there opens nothing.
+  assert.equal(link.dispatch("click").defaultPrevented, true);
+  await settle();
+  assert.deepEqual([bar.hidden, rets(told)], [false, []]);
+  pass();
+  assert.equal(link.dispatch("click").defaultPrevented, false);
+  await settle();
+  assert.deepEqual([bar.hidden, rets(told), sent()], [true, [[1, { opened: {} }]], []]);
+});
+
+test("one thing is asked at a time, and what its person says no to is not done", async (t) => {
+  t.after(() => mock.restoreAll());
+  const { bridge, told, bar, copied } = bridged();
+  bridge.heard({ t: "host", id: 1, act: "open_link", arg: "https://a.example/" });
+  bridge.heard({ t: "host", id: 2, act: "copy", arg: "one" });
+  bridge.heard({ t: "host", id: 3, act: "copy", arg: "two" });
+  pass();
+  bar.querySelectorAll("button")[0]?.click();
+  await settle();
+  assert.deepEqual(rets(told), [[1, { cancelled: {} }], [2, { cancelled: {} }], [3, { cancelled: {} }]]);
+  assert.deepEqual([copied, bar.hidden], [[], true]);
+});
+
+test("text is copied by a click past the guard, as plain text its person was shown", async (t) => {
+  t.after(() => mock.restoreAll());
+  const { bridge, told, bar, copied, host } = bridged();
+  const long = `<img src=x onerror=alert(1)>${"x".repeat(300)}`;
+  bridge.heard({ t: "host", id: 1, act: "copy", arg: long });
+  assert.equal(bar.querySelectorAll("q")[0]?.textContent, `${long.slice(0, 160)}…`);
+  assert.deepEqual(bar.querySelectorAll("img"), []);
+  yes(bar, "button").click();
+  assert.deepEqual(copied, []);
+  pass();
+  yes(bar, "button").click();
+  await settle();
+  assert.deepEqual([copied, rets(told)], [[long], [[1, { copied: {} }]]]);
+
+  // A browser that does not let it be copied is said so.
+  host.refuses = true;
+  bridge.heard({ t: "host", id: 2, act: "copy", arg: "x" });
+  pass(GUARD_MS * 2);
+  yes(bar, "button").click();
+  await settle();
+  assert.deepEqual(rets(told).at(-1), [2, "not_copied"]);
+});
+
+test("a file is read of the home, whole and of one revision, and saved under its own name as bytes of no type", async () => {
+  const { bridge, told, sent, answer, saved } = bridged();
+  bridge.heard({ t: "host", id: 1, act: "download", arg: "data/in/page.html" });
+  await answer({ ok: { piece: { content: { text: "<h1>é" }, revision: 7, size: 10, next: 6 } } });
+  await answer({ ok: { piece: { content: { base64: Buffer.from([0, 255, 1]).toString("base64") }, revision: 7, size: 10 } } });
+  assert.deepEqual(sent().map(({ op, args }) => [op, args]), [["file.read", { path: "data/in/page.html" }], ["file.read", { path: "data/in/page.html", from: 6 }]]);
+  assert.deepEqual(rets(told), [[1, { saved: {} }]]);
+  const [[name, bytes]] = saved as [[string, Blob]];
+  assert.deepEqual([name, bytes.type, Buffer.from(await bytes.arrayBuffer())], ["page.html", "application/octet-stream", Buffer.concat([Buffer.from("<h1>é"), Buffer.from([0, 255, 1])])]);
+});
+
+test("a file that is not there, changed as it was read or does not read is saved as nothing", async () => {
+  const { bridge, told, answer, saved } = bridged();
+  const piece = (more: Json) => ({ ok: { piece: { content: { text: "a" }, revision: 1, size: 2, ...more } } });
+  const cases: [Json[], string][] = [
+    [[{ refusal: { class: "not_found", reason: "no_such_file", message: "No such file.", stage: "handler" } }], "no_such_file"],
+    [[piece({ next: 1 }), piece({ revision: 2 })], "file_changed"],
+    [[piece({ next: 1 }), piece({ next: 1 })], "unreadable_answer"],
+    [[piece({ content: { base64: "%%" } })], "unreadable_answer"],
+    [[piece({ content: {} })], "unreadable_answer"],
+    [[{ ok: {} }], "unreadable_answer"],
+  ];
+  for (const [id, [answers]] of cases.entries()) {
+    bridge.heard({ t: "host", id, act: "download", arg: "data/a" });
+    for (const outcome of answers) await answer(outcome);
+  }
+  assert.deepEqual(rets(told), cases.map(([, reason], id) => [id, reason]));
+  assert.deepEqual(saved, []);
+});
+
+test("what is no address of a page, no path and no text is refused before anyone is asked", async () => {
+  const { bridge, told, sent, bar, copied } = bridged();
+  const none: [string, unknown][] = [
+    ...["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "blob:https://a/b", "//a.example", "https://user:pass@a.example/", " https://a.example", "https://", "", 1, null, { url: "https://a.example" }].map((arg) => ["open_link", arg] as [string, unknown]),
+    ...["", 1, "x".repeat(1025)].map((arg) => ["download", arg] as [string, unknown]),
+    ...["", 1, "x".repeat(64 * 1024 + 1), undefined].map((arg) => ["copy", arg] as [string, unknown]),
+    ["paste", "x"],
+  ];
+  for (const [id, [act, arg]] of none.entries()) bridge.heard({ t: "host", id, act, arg });
+  await settle();
+  assert.deepEqual(rets(told), none.map((_, id) => [id, "malformed"]));
+  assert.deepEqual([bar.hidden, sent(), copied], [true, [], []]);
+});
+
+test("nothing is asked over a card, and what an application asked goes with it", async () => {
+  const { bridge, told, bar, card, answer, saved } = bridged();
+  card.waits = true;
+  for (const [id, act] of ["open_link", "copy", "download"].entries()) bridge.heard({ t: "host", id, act, arg: "https://a.example/" });
+  await settle();
+  assert.deepEqual(rets(told), [[0, "card_open"], [1, "card_open"], [2, "card_open"]]);
+  card.waits = false;
+  bridge.heard({ t: "host", id: 3, act: "download", arg: "data/a" });
+  bridge.heard({ t: "host", id: 4, act: "copy", arg: "x" });
+  assert.equal(bar.hidden, false);
+  bridge.end();
+  assert.equal(bar.hidden, true);
+  await answer({ ok: { piece: { content: { text: "a" }, revision: 1, size: 1 } } });
+  assert.deepEqual([rets(told).length, saved], [3, []]);
+});

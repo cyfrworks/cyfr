@@ -8,6 +8,7 @@ import families from "gathered:gen/allow";
 
 import { gather } from "./allow.ts";
 import { pagesOf } from "./confirm.ts";
+import { el } from "./dom.ts";
 import style from "./kernel.css";
 import { boot } from "./shell.ts";
 
@@ -49,6 +50,13 @@ void boot({
     if (location.pathname !== "/") history.replaceState(null, "", "/");
   },
   now: () => performance.now(),
+  copy: (text) => navigator.clipboard.writeText(text),
+  save(name, bytes) {
+    const href = URL.createObjectURL(bytes);
+    el("a", { href, download: name }).click();
+    // The browser has it by then.
+    setTimeout(() => URL.revokeObjectURL(href), 60_000);
+  },
 }).then((layer) => {
   // A card that moved, or that its person could not see, is not answered at once.
   addEventListener("resize", () => layer.rearm());

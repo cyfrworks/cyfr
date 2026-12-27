@@ -200,7 +200,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
   // Frames are the session's, and outlast a socket.
   const frames = new Set<string>();
-  const kinds = new Map<string, string>();
+  /** The credentials it holds, as it lists them. */
+  const entries = new Map<string, Json>();
   const used = new Set<string>();
   const thread = id("thr");
   let cardSeq = 0;
@@ -326,12 +327,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } catch {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
-        kinds.set(entry, kind);
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, kind, name: args.name, revision, state: "live" });
         return { ok: { stored: { entry, revision } } };
       }
+      case "vault.list":
+        return { ok: { entries: { entries: [...entries.values()], more: false } } };
       case "channel.pair": {
         // Only a stored chat credential is a bot.
-        if (kinds.get(args.bot) !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
+        if (entries.get(args.bot)?.kind !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
         const waits = fresh(frame, "Pair a chat", "Whoever sends this code to your bot can talk to your Aqua as you.", [
           fact("Chat app", args.platform),
           fact("Bot", args.bot),

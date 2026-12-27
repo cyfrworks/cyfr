@@ -51,7 +51,7 @@ function managed(carried = true) {
     port.onmessage = (event) => void heard.push(event.data);
     return { frame, port, heard };
   };
-  return { frames, stage, sent, told, secrets, bar: frames.bar as unknown as FakeElement, show, load };
+  return { frames, stage, sent, told, secrets, bar: frames.bar.element as unknown as FakeElement, show, load };
 }
 
 test("a frame is sandboxed, opens only its own page, and gets one port once", () => {

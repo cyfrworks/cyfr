@@ -88,21 +88,36 @@ export class Confirmations {
   async call(op: string, args: Record<string, unknown>, idem: string = crypto.randomUUID()): Promise<Outcome> {
     const outcome = await this.#sync.call(op, args, idem, undefined, ONCE.has(op));
     if ("refusal" in outcome && outcome.refusal.class === "confirmation_required") {
-      this.#keep({ ...this.#waiting(), [outcome.refusal.card]: { op, args, idem } });
+      try {
+        this.#keep({ ...this.#waiting(), [outcome.refusal.card]: { op, args, idem } });
+      } catch {
+        // The home has it and asks for a signature, which would be for nothing: this tab could not make the call again.
+        return { refusal: refused("unavailable", "not_kept", "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.") };
+      }
     }
     return outcome;
+  }
+
+  /** Every page of the list `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
+  async list(op: string, name: string, key: string): Promise<Record<string, unknown>[] | undefined> {
+    const all: Record<string, unknown>[] = [];
+    for (;;) {
+      const last = all.at(-1);
+      const outcome = await this.call(op, last ? { after: last[key] } : {});
+      const page = "ok" in outcome && isObject(outcome.ok) ? outcome.ok[name] : undefined;
+      if (!isObject(page) || !Array.isArray(page[name])) return undefined;
+      all.push(...page[name].filter(isObject));
+      if (page.more !== true || all.at(-1) === last) return all;
+    }
   }
 
   /** Makes a call as `call` does, and says what was heard of the cards until it was answered. */
   async heeding(op: string, args: Record<string, unknown>): Promise<{ outcome: Outcome; heard: Heard }> {
     const heard: Heard = { over: new Map(), missed: !this.#hearing };
     this.#hears.add(heard);
-    try {
-      return { outcome: await this.call(op, args), heard };
-    } finally {
-      // A call whose card this tab has no room to keep is done too.
-      this.#hears.delete(heard);
-    }
+    const outcome = await this.call(op, args);
+    this.#hears.delete(heard);
+    return { outcome, heard };
   }
 
   /** Leaves for the account's pages with what they sign. */

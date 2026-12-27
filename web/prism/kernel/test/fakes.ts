@@ -246,9 +246,10 @@ export class FakeDocument {
   };
 }
 
-/** Makes `document` a fake one, and resolves to it. */
+/** Makes `document` a fake one at an address of its own, and resolves to it. */
 export function fakeDocument(): FakeDocument {
   const document = new FakeDocument();
+  (globalThis as Json).location = { origin: "https://home.example" };
   (globalThis as Json).document = document;
   return document;
 }

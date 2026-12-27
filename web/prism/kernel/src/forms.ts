@@ -7,7 +7,7 @@
 // Submitting one is an ordinary call, which the home answers with a card
 // where its person has to sign.
 
-import type { Asked, Confirmations, Heard, Store } from "./confirm.ts";
+import type { Asked, Confirmations, Heard } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
 import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
 import { type Outcome, refused } from "./sync.ts";
@@ -16,9 +16,8 @@ import { isObject } from "./wire/port.ts";
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
-type Entry = { entry: string; name: string; kind: string };
-
-const ENTRIES = "cyfr.entries";
+/** The chat apps there is a bridge to, and what each is called. */
+export const PLATFORMS: Record<string, string> = { telegram: "Telegram" };
 
 function field(label: string, control: HTMLElement): HTMLElement {
   return el("label", {}, el("span", {}, label), control);
@@ -31,12 +30,13 @@ function choice(options: [value: string, label: string][]): HTMLSelectElement {
 export class Forms {
   readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
   readonly #confirmations: Confirmations;
-  readonly #store: Store;
+  readonly #asked: () => boolean;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
-  constructor(confirmations: Confirmations, store: Store) {
-    [this.#confirmations, this.#store] = [confirmations, store];
+  /** `asked` says whether a card waits for its person: no form is opened over one. */
+  constructor(confirmations: Confirmations, asked: () => boolean) {
+    [this.#confirmations, this.#asked] = [confirmations, asked];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.#end("closed")));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -44,10 +44,9 @@ export class Forms {
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
   }
 
-  /** The session is over: whatever was being filled in is closed, and what the tab kept of its person is dropped. */
+  /** The session is over: whatever was being filled in is closed. */
   clear(): void {
     this.#end("closed");
-    this.#store.removeItem(ENTRIES);
   }
 
   /**
@@ -63,7 +62,6 @@ export class Forms {
     const saved = ended !== undefined && !("refusal" in ended.outcome);
     // What its person has open by then is not taken from them to say so.
     if (ended && !this.dialog.open) this.done(ended.asked, ended.outcome);
-    else if (saved) this.#remember(ended.asked.args);
     return saved;
   }
 
@@ -75,7 +73,7 @@ export class Forms {
     const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });
     const paths = el("input", { autocomplete: "off", placeholder: "/v1" });
     const methods = el("input", { required: "", autocomplete: "off", value: "POST" });
-    return this.#ask(
+    return this.ask(
       "Add a credential",
       "It is sealed here, sent only over HTTPS to the addresses you name, and nobody can read it back.",
       [field("Name", name), field("Kind", kind), field("Secret", secret), field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods)],
@@ -95,8 +93,7 @@ export class Forms {
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
         const { outcome, heard } = await this.#confirmations.heeding("vault.put", args);
-        if (!("refusal" in outcome)) this.#remember(args);
-        else if (outcome.refusal.class === "confirmation_required") by?.raised(outcome.refusal.card, heard);
+        if ("refusal" in outcome && outcome.refusal.class === "confirmation_required") by?.raised(outcome.refusal.card, heard);
         return outcome;
       },
       undefined,
@@ -110,7 +107,7 @@ export class Forms {
     const audience = choice([["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
     const who = el("input", { required: "", maxlength: "200", autocomplete: "off" });
     audience.addEventListener("change", () => void (who.disabled = audience.value === "everyone"));
-    return this.#ask(
+    return this.ask(
       "Share",
       "They can use it and never see what it holds. You can end the share at any time.",
       [field("What", what), field("With", audience), field("Who, or which thread", who)],
@@ -122,12 +119,16 @@ export class Forms {
     );
   }
 
-  /** Asks which chat to pair with which bot. */
-  pair(): Promise<Filled> {
-    const bots = this.#entries().filter(({ kind }) => kind === "chat");
-    const platform = choice([["telegram", "Telegram"]]);
-    const bot = choice(bots.map(({ entry, name }) => [entry, name]));
-    return this.#ask(
+  /** Asks which chat to pair with which bot, of those whose token its person stored. */
+  async pair(): Promise<Filled> {
+    const before = this.#open;
+    const entries = await this.#confirmations.list("vault.list", "entries", "entry");
+    // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
+    if (!entries || this.#asked() || this.#open !== before) return { state: "closed" };
+    const bots = entries.filter(({ kind, state }) => kind === "chat" && state === "live");
+    const platform = choice(Object.entries(PLATFORMS));
+    const bot = choice(bots.map(({ entry, name }) => [String(entry), String(name)]));
+    return this.ask(
       "Pair a chat",
       bots.length > 0 ? "Whoever sends the code to your bot can talk to your Aqua as you." : "Add your bot's token as a credential first.",
       bots.length > 0 ? [field("Chat app", platform), field("Bot", bot)] : [],
@@ -140,37 +141,38 @@ export class Forms {
     if ("refusal" in outcome) {
       // A pairing whose answer was lost is not asked for twice: its person starts one again.
       const again = outcome.refusal.class === "uncertain" && asked?.op === "channel.pair";
-      return void this.#ask("That was not done", outcome.refusal.message, [], undefined, again ? () => void this.pair() : undefined);
+      return void this.ask("That was not done", outcome.refusal.message, [], undefined, again ? () => void this.pair() : undefined);
     }
-    const answer = isObject(outcome.ok) ? outcome.ok : {};
-    if (asked?.op === "vault.put") {
-      this.#remember(asked.args);
-      this.#say("Stored", String(asked.args.name));
-    } else if (asked?.op === "channel.pair" && isObject(answer.unpaired)) {
-      this.#say("Send this code to your bot", String(answer.unpaired.code));
-    } else if (asked?.op === "share.create") {
-      this.#say("Shared", String(asked.args.subject));
-    }
+    const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
+    const said: Record<string, [title: string, what: unknown]> = {
+      "vault.put": ["Stored", asked?.args.name],
+      "share.create": ["Shared", asked?.args.subject],
+      "channel.pair": ["Send this code to your bot", given.code],
+      "channel.create": ["Give this token to your chat app. It is shown once", given.token],
+      "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
+    };
+    const [title, what] = said[asked?.op ?? ""] ?? [];
+    if (title && what) void this.ask(title, String(what), []);
   }
 
-  /** Keeps which entry a stored secret is, so a chat can name its bot. */
-  #remember({ entry, name, kind }: Record<string, unknown>): void {
-    this.#store.setItem(ENTRIES, JSON.stringify([...this.#entries(), { entry, name, kind }]));
+  /** Asks who an invitation is for, or what a chat app is called, and says once what is given for it. */
+  async label(op: "invitation.create" | "channel.create"): Promise<void> {
+    const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
+    const [title, sentence, named] =
+      op === "invitation.create"
+        ? ["Invite someone", "Whoever opens the link first joins this CYFR.", "Who it is for"]
+        : ["Connect another chat app", "Whoever holds the token can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.", "Chat app"];
+    let answered: Outcome | undefined;
+    const args = { label: "" };
+    const { state } = await this.ask(title, sentence, [field(named, label)], async () => {
+      args.label = label.value.trim();
+      return (answered = await this.#confirmations.call(op, args));
+    });
+    if (state === "done" && answered) this.done({ op, args, idem: "" }, answered);
   }
 
-  #entries(): Entry[] {
-    try {
-      return JSON.parse(this.#store.getItem(ENTRIES) ?? "[]");
-    } catch {
-      return [];
-    }
-  }
-
-  #say(title: string, sentence: string): void {
-    void this.#ask(title, sentence, [], undefined);
-  }
-
-  #ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, again?: () => void, app?: string): Promise<Filled> {
+  /** Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and resolves to how it ended. */
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, again?: () => void, app?: string): Promise<Filled> {
     this.#end("closed", false);
     const status = el("p", { class: "status", role: "status" });
     const close = el("button", { type: "button", class: "safe" }, submit ? "Cancel" : "Close");

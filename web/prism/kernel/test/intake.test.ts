@@ -109,7 +109,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false);
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -148,7 +148,10 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   // Once the call was made again and stored, its entry is a bot a chat can name.
   forms.done({ op: "vault.put", args: { ...put.args, kind: "chat" }, idem: put.idem }, { ok: { stored: { entry: put.args.entry, revision: 1 } } });
   assert.deepEqual(dialog.querySelectorAll("h2").map((made) => made.textContent), ["Stored"]);
+  // The home says which are stored: this tab need not be the one that stored them.
   void forms.pair();
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [{ entry: put.args.entry, name: "OpenAI", kind: "chat", state: "live" }, { entry: "e2", name: "Key", kind: "api_key", state: "live" }, { entry: "e3", name: "Old bot", kind: "chat", state: "revoked" }], more: false } } });
+  await settle();
   assert.deepEqual(dialog.querySelectorAll("option").map((option) => [option.getAttribute("value"), option.textContent]), [
     ["telegram", "Telegram"],
     [put.args.entry, "OpenAI"],
@@ -163,7 +166,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false);
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -175,6 +178,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
 
   // With no bot stored there is nothing to pair, and nothing to submit.
   void forms.pair();
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
   assert.deepEqual(await filled, { state: "closed" });
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Cancel"]);
 
@@ -192,8 +196,11 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   forms.done({ op: "channel.pair", args: {}, idem: "k" }, lost);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
   dialog.querySelectorAll("button")[1]?.click();
+  assert.deepEqual(home.sent.slice(calls).map(({ op }) => op), ["vault.list"]);
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
+  await settle();
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
-  assert.equal(home.sent.length, calls);
+  assert.equal(home.sent.length, calls + 1);
 });
 
 /** The kernel's forms over a fake home. */
@@ -203,7 +210,7 @@ function forms_() {
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), store);
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false);
   const dialog = forms.dialog as unknown as FakeElement;
   const submit = () => dialog.querySelectorAll("form")[0]?.dispatch("submit");
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;

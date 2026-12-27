@@ -22,7 +22,9 @@ export type ToKernel =
   | { t: "open_frame"; id: number; entry: string; binding: FrameBinding }
   | { t: "close_frame"; frame_id: string }
   | { t: "place_frame"; frame_id: string; rect: Rect; visible: boolean; posture?: "desk" | "hand"; covered?: Rect[] }
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" };
+  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" }
+  /** An address, the path of a file of the person's, or plain text. */
+  | { t: "host"; id: number; act: "open_link" | "download" | "copy"; arg: string };
 
 /** The kernel to the application. */
 export type ToApp =
@@ -142,6 +144,8 @@ const operation = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*
 const SUBJECTS: readonly unknown[] = ["run", "thread", "schedule", "entry", "file"];
 const isSubject = (value: unknown) => isObject(value) && only(value, "kind", "id") && SUBJECTS.includes(value.kind) && item(value.id);
 
+/** The most text that is copied at once. */
+const COPIED = 64 * 1024;
 /** `value` as an address a person may be sent to: a web page's, with no one's name in it. */
 function isLink(value: unknown): boolean {
   const url = text(value, 4096) && /^https?:\/\//i.test(value) && URL.canParse(value) ? new URL(value) : null;
@@ -212,7 +216,10 @@ function fromApp(m: Held): boolean {
         (m.covered === undefined || (Array.isArray(m.covered) && m.covered.length <= 64 && m.covered.every(isRect)))
       );
     case "host":
-      return only(m, "t", "id", "act") && count(m.id) && (m.act === "secret_form" || m.act === "pair_form" || m.act === "share_form");
+      if (!count(m.id)) return false;
+      if (m.act === "secret_form" || m.act === "pair_form" || m.act === "share_form") return only(m, "t", "id", "act");
+      if (!only(m, "t", "id", "act", "arg")) return false;
+      return m.act === "open_link" ? isLink(m.arg) : m.act === "download" ? text(m.arg, 1024) : m.act === "copy" && text(m.arg, COPIED);
     default:
       return false;
   }
