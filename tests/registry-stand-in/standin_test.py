@@ -265,8 +265,8 @@ PAGE_HEADERS = {
 }
 
 
-def page_checks(folder=PAGES, name="pages"):
-    pages = StandIn(name, "--origin", "https://dir.test", "--pages", folder)
+def page_checks(folder=PAGES, bundle="pages"):
+    pages = StandIn(bundle, "--origin", "https://dir.test", "--pages", folder)
     headed = lambda headers: all(headers.get(k) == v for k, v in PAGE_HEADERS.items())
     for name, file, content_type in PAGE_NAMES:
         body = open(os.path.join(folder, file), "rb").read()
@@ -294,7 +294,7 @@ def page_checks(folder=PAGES, name="pages"):
     check(status == 405, "a POST to a page answers 405", status)
     pages.stop()
 
-    bare = StandIn("pages-none")
+    bare = StandIn(bundle + "-none")
     status, _, headers = bare.request("GET", "/account/new")
     check(status == 404 and "content-security-policy" not in headers,
           "without --pages a page name answers 404 as a route the stand-in does not own", (status, headers))
@@ -302,7 +302,7 @@ def page_checks(folder=PAGES, name="pages"):
 
     missing = os.path.join(scratch, "pages-missing")
     os.makedirs(missing, exist_ok=True)
-    refused = StandIn("pages-refused", "--pages", missing)
+    refused = StandIn(bundle + "-refused", "--pages", missing)
     code = refused.process.wait(timeout=10)
     check(code not in (0, None) and refused.port is None, "--pages naming a folder without the bundle refuses the start", code)
 
