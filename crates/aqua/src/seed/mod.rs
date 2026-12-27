@@ -125,8 +125,10 @@ fn text(path: &Path) -> Result<String, Refusal> {
     String::from_utf8(file(path, MAX_TEXT_BYTES)?).map_err(|_| UNREADABLE)
 }
 
+/// Whether they are a text of nothing but white space, in any script. What is
+/// no text says something.
 fn is_blank(bytes: &[u8]) -> bool {
-    bytes.iter().all(u8::is_ascii_whitespace)
+    std::str::from_utf8(bytes).is_ok_and(|text| text.trim().is_empty())
 }
 
 /// Whether `name` is one a file or a folder of a pack is called on every

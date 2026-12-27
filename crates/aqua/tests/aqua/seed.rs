@@ -198,12 +198,15 @@ fn a_release_that_is_not_whole_is_not_read() {
     unreadable("settings without an end", &|it| {
         it.puts("aqua.md", b"---\ntitle: Aqua\nYou are Aqua.");
     });
-    unreadable("a soul that says nothing", &|it| {
-        it.puts("aqua.md", b"---\ntitle: Aqua\n---\n \n");
-    });
-    for blank in ["rules.md", &scroll, "scrolls/cyfr/skills/web/more.md"] {
-        for nothing in [&b""[..], b" \n\t\n"] {
-            unreadable(blank, &|it| it.puts(blank, nothing));
+    for nothing in ["", " \n\t\n", "\u{a0}", "\u{2003}\n", "\u{3000}"] {
+        unreadable(&format!("a soul of {nothing:?}"), &|it| {
+            let soul = format!("---\ntitle: Aqua\n---\n{nothing}");
+            it.puts("aqua.md", soul.as_bytes());
+        });
+        for blank in ["rules.md", &scroll, "scrolls/cyfr/skills/web/more.md"] {
+            unreadable(&format!("{blank} of {nothing:?}"), &|it| {
+                it.puts(blank, nothing.as_bytes());
+            });
         }
     }
     unreadable("no text", &|it| it.puts("rules.md", &[0xff]));
