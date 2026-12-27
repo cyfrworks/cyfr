@@ -97,6 +97,17 @@ impl Aqua {
         self
     }
 
+    /// The same, bringing each athanor what is `shipped` of Aqua, where a home
+    /// is given a release at all.
+    #[must_use]
+    pub fn shipping(self, shipped: Option<seed::Shipped>) -> Self {
+        let Some(shipped) = shipped else {
+            return self;
+        };
+        let blobs = self.engine.store().blobs(self.quota.clone());
+        self.seeded_by(Arc::new(seed::Seeder::new(blobs, shipped)))
+    }
+
     /// Settles what the last opening left undone. It runs before the Gate
     /// opens, and nothing of Aqua's is owed then: a turn the home was closed
     /// on is its person's row, which is entered by the turn's own carrying

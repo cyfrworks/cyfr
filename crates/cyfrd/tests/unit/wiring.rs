@@ -300,7 +300,13 @@ async fn what_a_description_names_and_is_not_there_opens_nothing() {
     whole["seed"] = seed.to_str().into();
     let mut description = described(&whole).ok().unwrap();
     assert_eq!(
-        Prepared::of(&mut description).ok().unwrap().shipped.len(),
+        Prepared::of(&mut description)
+            .ok()
+            .unwrap()
+            .seed
+            .unwrap()
+            .0
+            .len(),
         compendium::SHIPPED.len()
     );
 }

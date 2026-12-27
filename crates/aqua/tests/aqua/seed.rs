@@ -714,7 +714,7 @@ impl Place {
 }
 
 /// What a home does as it opens.
-async fn follows(home: &Home) -> Result<usize, Unfollowed> {
+async fn opens_anew(home: &Home) -> Result<usize, Unfollowed> {
     let owed = home.sanctum.owes_follow().await?;
     home.aqua.brings(&owed).await
 }
@@ -725,7 +725,7 @@ async fn a_second_start_writes_no_blob_and_no_revision_and_a_newer_release_is_fo
     let (home, ships, lease) = place.opens(&first, Arc::new(NoQuota));
     testing::resident(&home.sanctum, me()).await;
     // It was never given anything, and catches up.
-    assert_eq!(follows(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok(0));
     assert_eq!(ships.1.load(Ordering::Relaxed), 1);
     assert_eq!(packs(&home).await[WEB], b"v1");
     drop(home);
@@ -735,7 +735,7 @@ async fn a_second_start_writes_no_blob_and_no_revision_and_a_newer_release_is_fo
     assert!(before.iter().all(|rows| !rows.is_empty()));
     for _ in 0..2 {
         let (home, ships, lease) = place.opens(&first, Arc::new(NoQuota));
-        assert_eq!(follows(&home).await, Ok(0));
+        assert_eq!(opens_anew(&home).await, Ok(0));
         assert_eq!(ships.1.load(Ordering::Relaxed), 0);
         drop(home);
         lease.release().await.unwrap();
@@ -743,7 +743,7 @@ async fn a_second_start_writes_no_blob_and_no_revision_and_a_newer_release_is_fo
     }
 
     let (home, _, _lease) = place.opens(&Release::of("v2"), Arc::new(NoQuota));
-    assert_eq!(follows(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok(0));
     assert_eq!(packs(&home).await[WEB], b"v2");
     assert_eq!(stands_at(&home, SOUL).await.content, "The soul, v2.");
 }
@@ -758,7 +758,7 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
     for person in [me(), theirs] {
         testing::resident(&home.sanctum, person).await;
     }
-    assert_eq!(follows(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok(0));
     drop(home);
     lease.release().await.unwrap();
 
@@ -769,7 +769,7 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
     };
     let mine = before(&place);
     let (home, _, lease) = place.opens(&next, Arc::new(Ceiling(Ok(1))));
-    assert_eq!(follows(&home).await, Ok(1));
+    assert_eq!(opens_anew(&home).await, Ok(1));
     assert_eq!(home.sanctum.store().parked().await, Ok(Vec::new()));
     assert_eq!(packs(&home).await[WEB], b"v1");
     drop(home);
@@ -782,7 +782,7 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
         consumer: "aqua.fill",
         athanor: athanor_of(me()),
     };
-    assert_eq!(follows(&home).await, Err(gave_up));
+    assert_eq!(opens_anew(&home).await, Err(gave_up));
     let parked = home.sanctum.store().parked().await.unwrap();
     assert_eq!(parked.len(), 1);
     drop(home);
@@ -790,7 +790,7 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
 
     // What was given up on then is not this opening's.
     let (home, _, _lease) = place.opens(&next, Arc::new(NoQuota));
-    assert_eq!(follows(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok(0));
     assert_eq!(home.sanctum.store().parked().await, Ok(parked));
     assert_eq!(packs(&home).await[WEB], b"v2");
 }

@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use aqua::Aqua;
-use aqua::seed::{Seeder, Shipped as OfAqua};
+use aqua::seed::Shipped as OfAqua;
 use aqua_memory::AquaMemory;
 use arca::{Store, StoreError, WallTime};
 use bridge_telegram::Telegram;
@@ -38,8 +38,8 @@ use crate::scope::{Policy, Scope, work};
 /// touched: a description that names what is not there opens nothing.
 pub(crate) struct Prepared {
     directory: PinnedDirectory,
-    shipped: Vec<Shipped>,
-    of_aqua: Option<OfAqua>,
+    /// What the release ships, where one is given: entries, and of Aqua.
+    seed: Option<(Vec<Shipped>, OfAqua)>,
     locus: Option<LocusEndpoint>,
     egress: EgressPolicy,
     outward: Arc<Outward>,
@@ -67,8 +67,6 @@ impl Prepared {
         let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
         let ships = |at| Ok((Shipped::all(at)?, OfAqua::read(at)?));
         let seed = d.seed.as_deref().map(ships).transpose();
-        let seed = seed.map_err(|why: Refusal| wrong("seed", &why))?;
-        let (shipped, of_aqua) = seed.unzip();
         let telegram = d.telegram_api.as_deref().unwrap_or(bridge_telegram::API);
         let telegram =
             Telegram::new(telegram.to_owned()).map_err(|why| wrong("telegram_api", &why))?;
@@ -76,8 +74,7 @@ impl Prepared {
         let hosts = d.listeners.iter().map(|it| (it.ingress, it.hosts.clone()));
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
-            shipped: shipped.unwrap_or_default(),
-            of_aqua,
+            seed: seed.map_err(|why: Refusal| wrong("seed", &why))?,
             bridges: vec![Box::new(telegram)],
             site: Site {
                 hosts: hosts.collect(),
@@ -171,7 +168,9 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         tasks: tasks.clone(),
     }));
     let builds = Arc::new(BuildClient::new(locus.clone(), sanctum.store().home()));
-    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), prepared.shipped);
+    let (shipped, of_aqua) = prepared.seed.unzip();
+    let shipped = shipped.unwrap_or_default();
+    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), shipped);
     let compendium = Arc::new(compendium.drawing(Arc::new(aqua::ports::Threads)));
     let packs = Arc::new(aqua::ports::Packs);
     let opus = Arc::new(Opus::new(
@@ -183,12 +182,8 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         prepared.outward,
         quota.clone(),
     ));
-    let blobs = sanctum.store().blobs(quota.clone());
-    let mut aqua = Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), quota);
-    if let Some(shipped) = prepared.of_aqua {
-        aqua = aqua.seeded_by(Arc::new(Seeder::new(blobs, shipped)));
-    }
-    let aqua = Arc::new(aqua);
+    let aqua = Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), quota);
+    let aqua = Arc::new(aqua.shipping(of_aqua));
     let capture = Arc::new(CaptureBridge);
     let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), capture));
     let roster = Roster::new(receiving, &sanctum, &compendium, &opus, &aqua, &aqua_memory);

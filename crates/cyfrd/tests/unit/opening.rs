@@ -388,3 +388,194 @@ fn a_bar_that_says_anything_keeps_the_home_shut() {
     use std::os::unix::ffi::OsStrExt as _;
     assert!(unbarred(Some(OsStr::from_bytes(b"\xff"))).is_err());
 }
+
+/// The seed folder of a release: this checkout's own, as a copy, with `more`
+/// written after the file at each path.
+fn releases(at: &Folder, more: &[(&str, &str)]) -> PathBuf {
+    let from = compendium::testkit::seed_folder();
+    let mut folders = vec![PathBuf::from("aqua"), PathBuf::from("entries")];
+    while let Some(folder) = folders.pop() {
+        std::fs::create_dir_all(at.0.join(&folder)).unwrap();
+        for item in std::fs::read_dir(from.join(&folder)).unwrap() {
+            let item = item.unwrap();
+            let path = folder.join(item.file_name());
+            if item.file_type().unwrap().is_dir() {
+                folders.push(path);
+            } else {
+                std::fs::copy(item.path(), at.0.join(path)).unwrap();
+            }
+        }
+    }
+    for (path, more) in more {
+        let file = at.0.join(path);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(file, text + more).unwrap();
+    }
+    std::fs::canonicalize(&at.0).unwrap()
+}
+
+fn a_folder(of: &str) -> Folder {
+    let name = format!("cyfrd-follow-{of}-{}", std::process::id());
+    Folder(std::env::temp_dir().join(name))
+}
+
+/// Opens the home in `folder` with the release in `seed`, and closes it. It
+/// answers how that went, and what had begun of it.
+async fn opens(folder: &Folder, seed: &std::path::Path) -> (Result<(), Stop>, Vec<String>) {
+    use arca::testkit::{clock, opening_in};
+    let opening = opening_in(&folder.0, None, DOMAINS, &clock()).unwrap();
+    let hello = Answer::Hello {
+        v: VERSION.to_owned(),
+        floor: None,
+        intake: IntakeKey {
+            kid: "k1".to_owned(),
+            public_key: "p".repeat(87),
+        },
+    };
+    let opened = Opened {
+        store: opening.store.clone(),
+        cap: opening.cap,
+        standing: opening.standing,
+        custody: FakeCustody::default().answers(Ok(hello)).custody(),
+        patience: Patience::begins(),
+    };
+    let mut told = crate::description::tests::least();
+    told["seed"] = seed.to_str().into();
+    let mut description = crate::description::tests::described(&told).ok().unwrap();
+    let prepared = Prepared::of(&mut description).unwrap_or_else(|why| panic!("{why}"));
+    let root = Scope::root(tokio::runtime::Handle::current());
+    let home = home(opened, description, prepared, root.clone()).await;
+    let begun = root.names();
+    let ended = match home {
+        Ok(home) => {
+            let until = Instant::now() + Duration::from_secs(20);
+            // Nobody is left owed anything.
+            while opening.store.is_behind().await != Ok(false) {
+                assert!(Instant::now() < until, "somebody is behind");
+                sleep(Duration::from_millis(20)).await;
+            }
+            drop(home);
+            Ok(())
+        }
+        Err(stop) => Err(stop),
+    };
+    root.close(Instant::now() + Duration::from_secs(10)).await;
+    opening.lease.release().await.unwrap();
+    (ended, begun)
+}
+
+/// A home in `folder` with two people nobody gave anything yet.
+async fn peopled(folder: &Folder) -> [prima::AthanorId; 2] {
+    use sanctum::testing::{Parts, athanor_of, people, resident};
+    let opening = arca::testkit::opening_in(&folder.0, None, DOMAINS, &arca::testkit::clock());
+    let opening = opening.unwrap();
+    let base = Foundation::new(opening.store, opening.cap);
+    let sanctum = base.open(Parts::default().ports());
+    let two = [0, 1].map(|nth| people().seated[nth]);
+    for person in two {
+        resident(&sanctum, person).await;
+    }
+    drop(sanctum);
+    opening.lease.release().await.unwrap();
+    two.map(athanor_of)
+}
+
+/// How many rows `of` has.
+fn rows(folder: &Folder, of: &str) -> usize {
+    let sql = format!("SELECT count(*) FROM {of}");
+    let counted = arca::testkit::read_by_hand(&folder.0, &sql);
+    counted[0][0].1.parse().unwrap()
+}
+
+/// Every athanor has the whole of the release before anybody is let in. The
+/// next opening of the same release writes no version and no blob, and one
+/// that changed what it shipped before opens nothing, and says what it is.
+#[tokio::test]
+async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_changed() {
+    let (folder, seed, other) = (a_folder("home"), a_folder("seed"), a_folder("other"));
+    peopled(&folder).await;
+    let shipped = releases(&seed, &[]);
+    let written = |folder: &Folder| {
+        ["compendium_versions", "aqua_crew_revisions", "blobs"].map(|of| rows(folder, of))
+    };
+    let (opened, _) = opens(&folder, &shipped).await;
+    assert_eq!(opened, Ok(()));
+    let first = written(&folder);
+    assert_eq!(first[0], 2 * compendium::SHIPPED.len());
+    assert!(first[1] > 2, "{first:?}");
+    let (opened, _) = opens(&folder, &shipped).await;
+    assert_eq!((opened, written(&folder)), (Ok(()), first));
+
+    let page = "entries/local/t/kanban/1.4.1/index.html";
+    let changed = releases(&other, &[(page, "<!-- one more -->")]);
+    let owed = rows(&folder, "outbox");
+    let (opened, begun) = opens(&folder, &changed).await;
+    let stop = opened.unwrap_err();
+    assert_eq!(stop.code(), 78);
+    assert!(stop.to_string().contains("t:local.kanban:1.4.1"), "{stop}");
+    // Nothing is at work, nobody is listened for, and nothing was written.
+    let at_work = |name: &&String| name.starts_with("listeners.") || name.starts_with("domains.");
+    assert_eq!(begun.iter().find(at_work), None);
+    assert_eq!((written(&folder), rows(&folder, "outbox")), (first, owed));
+    // As it was shipped, it opens again.
+    assert_eq!(opens(&folder, &shipped).await.0, Ok(()));
+}
+
+/// Either consumer that gives up on an athanor ends the opening by its name
+/// and the athanor's. What was given up on then ends no later one.
+#[tokio::test]
+async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can() {
+    let (folder, seed) = (a_folder("stuck"), a_folder("stuck-seed"));
+    let [one, other] = peopled(&folder).await;
+    let shipped = releases(&seed, &[]);
+    for (consumer, table, theirs) in [
+        ("compendium.fill", "compendium_versions", one),
+        ("aqua.fill", "aqua_crew", other),
+    ] {
+        let stuck = format!(
+            "CREATE TRIGGER stuck BEFORE INSERT ON {table} WHEN NEW.athanor_id = '{theirs}' \
+             BEGIN SELECT RAISE(ABORT, 'stuck'); END"
+        );
+        arca::testkit::by_hand(&folder.0, &stuck);
+        let (opened, begun) = opens(&folder, &shipped).await;
+        let said = format!("{consumer} could not bring this release to {theirs}");
+        assert_eq!(opened, Err(Stop::Faulted(said)));
+        assert!(!begun.iter().any(|name| name.starts_with("listeners.")));
+        arca::testkit::by_hand(&folder.0, "DROP TRIGGER stuck");
+    }
+    // The second was still owed what the first opening owed, and gave up on
+    // that as well, which ended nothing.
+    let parked = ["compendium_parked", "aqua_parked"];
+    assert_eq!(parked.map(|of| rows(&folder, of)), [1, 2]);
+    for _ in 0..2 {
+        assert_eq!(opens(&folder, &shipped).await.0, Ok(()));
+    }
+    assert_eq!(parked.map(|of| rows(&folder, of)), [1, 2]);
+    let versions = rows(&folder, "compendium_versions");
+    assert_eq!(versions, 2 * compendium::SHIPPED.len());
+}
+
+/// Nobody who is full keeps the home shut, and each is brought the release at
+/// the first opening they have room for it.
+#[tokio::test]
+async fn a_home_opens_though_everybody_in_it_is_full() {
+    let (folder, seed) = (a_folder("full"), a_folder("full-seed"));
+    peopled(&folder).await;
+    let shipped = releases(&seed, &[]);
+    let caps = r#"INSERT INTO sanctum_settings (id, settings, revision)
+        VALUES (1, '{"athanor_bytes":1}', 1)"#;
+    arca::testkit::by_hand(&folder.0, caps);
+    assert_eq!(opens(&folder, &shipped).await.0, Ok(()));
+    let held = [
+        "compendium_versions",
+        "aqua_crew",
+        "compendium_parked",
+        "aqua_parked",
+    ];
+    assert_eq!(held.map(|of| rows(&folder, of)), [0; 4]);
+    arca::testkit::by_hand(&folder.0, "DELETE FROM sanctum_settings");
+    assert_eq!(opens(&folder, &shipped).await.0, Ok(()));
+    let [versions, crew, parked @ ..] = held.map(|of| rows(&folder, of));
+    assert_eq!((versions, parked), (2 * compendium::SHIPPED.len(), [0; 2]));
+    assert!(crew > 2);
+}
