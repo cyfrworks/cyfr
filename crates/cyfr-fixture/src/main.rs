@@ -4,6 +4,9 @@
 //! `cyfr-fixture`: what a real-stack proof starts from, written before the
 //! programs that will be released open it (VERIFICATION §4.7).
 //!
+//! It runs before a home is opened and never beside one, and reaches nothing
+//! but the home's folder and the files it is told of.
+//!
 //! It goes through the doors a home has and no other. Whoever it puts in a
 //! home comes in by their device's hello, with the setup token or an
 //! invitation, and their account's log is verified as it is anywhere; what
@@ -11,7 +14,7 @@
 //! refuse, and there are things it does not do:
 //!
 //! - It signs nobody in. A home it wrote has no session, and a proof signs in
-//!   at the home itself, with the keys it is handed here.
+//!   at the home itself, with its people's own keys.
 //! - It holds no credential of anyone's. The teller makes its own keys when it
 //!   first starts, and a proof stores a credential as its person does.
 //!
@@ -25,14 +28,9 @@
 //!   directory    the account directory's address
 //!   description  whatever else home.json says (listeners, prism, seed, ...)
 //!   policy       the teller's policy.json
-//! cyfr-fixture accounts   makes accounts, or finds the ones it made
-//!   file         where they are kept with their keys, for this user alone
-//!   directory    the directory's address, which each account's log names
-//!   stand_in     where the directory is written to, or left out for nowhere
-//!   names        what the proof calls them
 //! cyfr-fixture seed       writes the home's file, which must not be there yet
 //!   cell         as above
-//!   accounts     the file of the accounts
+//!   accounts     the file of the proof's accounts (tests/lib/accounts.mjs)
 //!   administrator, people   who is in the home, by those names
 //!   allowed      whom the door lets in, who have not come yet
 //!   shared_threads   each { title, by, with }
@@ -45,7 +43,6 @@ mod accounts;
 mod cell;
 mod home;
 mod seed;
-mod stand_in;
 
 use std::fmt;
 use std::io::Read as _;
@@ -53,7 +50,7 @@ use std::process::ExitCode;
 
 use serde::de::DeserializeOwned;
 
-const USAGE: &str = "usage: cyfr-fixture <cell, accounts or seed>, with its JSON on standard input";
+const USAGE: &str = "usage: cyfr-fixture <cell or seed>, with its JSON on standard input";
 
 /// Why a command did not do what it was asked.
 #[derive(Debug)]
@@ -89,7 +86,6 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let done = match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["cell"] => asked().and_then(|it| cell::make(&it)),
-        ["accounts"] => asked().and_then(|it| accounts::make(&it)),
         ["seed"] => asked().and_then(|it| seed::seed(&it)),
         _ => {
             eprintln!("{USAGE}");

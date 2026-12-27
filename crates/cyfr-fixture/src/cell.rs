@@ -37,7 +37,7 @@ pub(crate) struct Asked {
 }
 
 /// Writes `text` to `path`, a new file of the mode `mode`.
-pub(crate) fn write(path: &Path, text: &str, mode: u32) -> Result<(), Failed> {
+fn write(path: &Path, text: &str, mode: u32) -> Result<(), Failed> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(mode);
     let written = options.open(path).and_then(|mut file| {

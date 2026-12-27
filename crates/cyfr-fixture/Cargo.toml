@@ -22,7 +22,6 @@ ed25519-dalek.workspace = true
 emissary.workspace = true
 getrandom.workspace = true
 opus.workspace = true
-p256.workspace = true
 prima.workspace = true
 sanctum.workspace = true
 serde.workspace = true

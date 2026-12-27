@@ -8,9 +8,8 @@
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 use arca::testkit::read_by_hand;
 use serde_json::{Value, json};
@@ -18,6 +17,8 @@ use serde_json::{Value, json};
 /// The root of the checkout.
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const DIRECTORY: &str = "https://dir.test";
+/// Four people's accounts there, as tests/lib/accounts.mjs makes them.
+const ACCOUNTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/accounts.json");
 
 /// One proof's folder, gone when the test is.
 struct Place(PathBuf);
@@ -47,19 +48,11 @@ impl Place {
         done("cell", &asked)
     }
 
-    fn accounts(&self, names: &[&str]) -> Value {
-        let file = self.at("accounts.json");
-        done(
-            "accounts",
-            &json!({ "file": file, "directory": DIRECTORY, "names": names }),
-        )
-    }
-
     /// What `seed` is asked here, with `more`.
     fn seeds(&self, more: &Value) -> Value {
         let mut asked = json!({
             "cell": self.at("cell"),
-            "accounts": self.at("accounts.json"),
+            "accounts": ACCOUNTS,
             "administrator": "alice",
         });
         for (name, value) in more.as_object().unwrap() {
@@ -128,49 +121,6 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
 }
 
-/// The account directory's stand-in, as a proof starts it.
-struct StandIn(Child, String);
-
-impl StandIn {
-    fn new(place: &Place) -> Self {
-        let ready = place.at("ready");
-        let started = Command::new("python3")
-            .arg("-I")
-            .arg(Path::new(ROOT).join("tests/registry-stand-in/standin.py"))
-            .args([
-                "--address",
-                "127.0.0.1",
-                "--port",
-                "0",
-                "--directory",
-                DIRECTORY,
-            ])
-            .arg("--state")
-            .arg(place.at("state.json"))
-            .arg("--ready-file")
-            .arg(&ready)
-            .stderr(Stdio::null())
-            .spawn();
-        let started = started.unwrap();
-        let until = Instant::now() + Duration::from_secs(20);
-        let port = loop {
-            match std::fs::read_to_string(&ready) {
-                Ok(port) => break port,
-                Err(_) => assert!(Instant::now() < until, "the stand-in does not serve"),
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        Self(started, format!("http://127.0.0.1:{}", port.trim()))
-    }
-}
-
-impl Drop for StandIn {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 #[test]
 fn a_cell_has_a_folder_for_each_of_its_users_and_no_key_of_its_tellers() {
     let place = Place::new();
@@ -225,55 +175,11 @@ fn described_listeners() -> Value {
 }
 
 #[test]
-fn an_account_is_kept_with_its_keys_and_its_directory_holds_its_log() {
-    let place = Place::new();
-    let stand_in = StandIn::new(&place);
-    let file = place.at("accounts.json");
-    let asked = |names: &[&str]| json!({ "file": file, "directory": DIRECTORY, "stand_in": stand_in.1, "names": names });
-    let first = done("accounts", &asked(&["alice"]));
-    assert_eq!(mode(&file), 0o600);
-    // Whoever is there already is who they were, wherever they are written.
-    let both = done("accounts", &asked(&["alice", "bob"]));
-    assert_eq!(both["alice"], first["alice"]);
-    assert_ne!(both["alice"], both["bob"]);
-
-    let held: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    let served: Value =
-        serde_json::from_slice(&std::fs::read(place.at("state.json")).unwrap()).unwrap();
-    for name in ["alice", "bob"] {
-        let identifier = both[name].as_str().unwrap();
-        let log = &held["accounts"][name]["log"];
-        assert_eq!(log.as_array().unwrap().len(), 3);
-        assert_eq!(served["logs"][identifier]["entries"], *log);
-    }
-
-    for (asked, why) in [
-        (
-            json!({ "file": file, "directory": "https://other.test", "names": [] }),
-            "are at https://dir.test",
-        ),
-        (
-            json!({ "file": file, "directory": DIRECTORY, "names": ["Not A Name"] }),
-            "no name of an account",
-        ),
-        (
-            json!({ "file": file, "directory": DIRECTORY, "stand_in": "https://cyfr.run", "names": [] }),
-            "no http address",
-        ),
-        (
-            json!({ "file": file, "directory": DIRECTORY, "stand_in": "http://192.0.2.1:80", "names": [] }),
-            "not on this machine",
-        ),
-    ] {
-        assert!(not_done("accounts", &asked).contains(why), "{why}");
-    }
-}
-
-#[test]
 fn a_seeded_home_has_its_people_and_nobody_is_signed_in_to_it() {
     let place = Place::new();
     let made = place.cell(DIRECTORY);
-    let accounts = place.accounts(&["alice", "bob", "carol", "dave"]);
+    let held: Value = serde_json::from_slice(&std::fs::read(ACCOUNTS).unwrap()).unwrap();
+    let account = |name: &str| held["accounts"][name]["identifier"].as_str().unwrap();
     let seeded = done(
         "seed",
         &place.seeds(&json!({
@@ -311,8 +217,8 @@ fn a_seeded_home_has_its_people_and_nobody_is_signed_in_to_it() {
     assert_eq!(people.len(), 3);
     for name in ["alice", "bob", "carol"] {
         let someone = &seeded["people"][name];
-        assert_eq!(someone["account"], accounts[name]);
-        let is = |row: &&Vec<String>| row[0] == accounts[name];
+        assert_eq!(someone["account"], account(name));
+        let is = |row: &&Vec<String>| row[0] == account(name);
         let row = people.iter().find(is).unwrap();
         assert_eq!(
             (someone["person"].as_str(), someone["athanor"].as_str()),
@@ -321,7 +227,7 @@ fn a_seeded_home_has_its_people_and_nobody_is_signed_in_to_it() {
         assert_eq!(row[3], if name == "alice" { "1" } else { "0" });
     }
     // One the door lets in is not there before they come.
-    let dave = accounts["dave"].as_str().unwrap();
+    let dave = account("dave");
     assert_eq!(
         place.count(&format!(
             "sanctum_door WHERE kind = 'allow' AND door_id = '{dave}'"
@@ -358,8 +264,6 @@ fn a_seeded_home_has_its_people_and_nobody_is_signed_in_to_it() {
 
     // No key of anyone's is in its file, and it is not written to twice.
     let bytes = std::fs::read(place.at("cell/home/home.db")).unwrap();
-    let held: Value =
-        serde_json::from_slice(&std::fs::read(place.at("accounts.json")).unwrap()).unwrap();
     let is_in = |text: &Value| {
         let text = text.as_str().unwrap().as_bytes();
         bytes.windows(text.len()).any(|at| at == text)
@@ -380,7 +284,6 @@ fn a_seeded_home_has_its_people_and_nobody_is_signed_in_to_it() {
 fn a_seeded_tincture_is_the_one_its_person_opens() {
     let place = Place::new();
     place.cell(DIRECTORY);
-    place.accounts(&["alice", "bob"]);
     let from = Path::new(ROOT).join("tests/browser/tinctures/frame-probe");
     let entry =
         |entry: &str| json!({ "entries": [{ "person": "alice", "entry": entry, "from": from }] });
@@ -413,7 +316,6 @@ fn what_it_is_not_to_do_it_says_and_does_not() {
 
     let place = Place::new();
     place.cell("https://other.test");
-    place.accounts(&["alice"]);
     assert!(not_done("seed", &place.seeds(&json!({}))).contains("https://other.test"));
     assert!(!place.at("cell/home/home.db").exists());
     for (more, why) in [
