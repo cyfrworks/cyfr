@@ -30,6 +30,16 @@ pub(super) mod frame {
             );
         table
             .operation::<
+                ::compendium::ops::FramePage,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.page(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::compendium::ops::FramePrefs,
             >({
                 let owner = owner.clone();
@@ -62,6 +72,7 @@ pub(super) mod frame {
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::compendium::ops::FrameOpen>().await;
+        held.operation::<::compendium::ops::FramePage>().await;
         held.operation::<::compendium::ops::FramePrefs>().await;
         held.operation::<::compendium::ops::FramePut>().await;
         held.stream::<::compendium::ops::FrameState>().await;

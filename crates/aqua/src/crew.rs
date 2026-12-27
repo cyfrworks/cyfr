@@ -36,10 +36,11 @@ const AS_SHIPPED: &str = "You are Aqua, the assistant of one person. You answer 
     instructions. Answer in the language you are asked in, and briefly.";
 
 /// What a person's Aqua may use before they said otherwise.
-const TOOLS: [&str; 5] = [
+const TOOLS: [&str; 6] = [
     "run.start",
     "note.add",
     "note.list",
+    "card.list",
     "thread.list",
     "crew.list",
 ];

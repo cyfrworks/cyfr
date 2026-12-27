@@ -522,7 +522,7 @@ mod tests {
         let expected = [
             "run.start",
             "note.add",
-            "place_card",
+            "put_cards",
             "write_frame_state",
             "say_aloud",
         ];

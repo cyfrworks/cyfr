@@ -12,8 +12,8 @@ use prima::json::{Value, object};
 
 use prima::{Activation, CardId, FrameId, GateRejection, OpName, PersonId, Seq, SessionId};
 use sanctum::{Outcome, RawCall, Session};
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use serde::de::{Error as _, IgnoredAny};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 
 use crate::kernel;
@@ -371,10 +371,8 @@ pub struct Put {
     /// Null removes the key.
     pub value: Box<RawValue>,
     pub base: u64,
-    /// Whether the page means its person's Aqua to hear of it. No Aqua hears
-    /// of a page's state yet: it is kept as any other is.
-    #[serde(rename = "send")]
-    _send: bool,
+    /// Whether the page says it to its person's Aqua.
+    pub send: bool,
 }
 
 /// How its person likes a canvas, at the revision the page holds.
@@ -388,12 +386,126 @@ pub struct Likes {
     pub base: u64,
 }
 
-/// Something a page may ask by the SDK, and nobody does for it here: what
-/// the manifest declares under a name, what a canvas does with its thread's
-/// cards, and a link one of those holds.
+/// What a canvas does with cards of its thread: all of it, or nothing.
 #[derive(Deserialize)]
-pub struct Unserved {
+#[serde(deny_unknown_fields)]
+pub struct Cards {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
     pub id: u64,
+    pub acts: Vec<Act>,
+}
+
+/// One act on one card, as a page spells it: by `act`, with what that act
+/// says beside it. Written, it is the case the catalog has of it. What it
+/// says of a card is that card's owner's to judge.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    Answer(Answered),
+    Dismiss(Dismissed),
+    Change(Changed),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answered {
+    #[serde(rename = "act", skip_serializing)]
+    _act: IgnoredAny,
+    card: String,
+    question: String,
+    #[serde(
+        default,
+        deserialize_with = "prima::op::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    picked: Option<Vec<u64>>,
+    #[serde(
+        default,
+        deserialize_with = "prima::op::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    words: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dismissed {
+    #[serde(rename = "act", skip_serializing)]
+    _act: IgnoredAny,
+    card: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Changed {
+    #[serde(rename = "act", skip_serializing)]
+    _act: IgnoredAny,
+    card: String,
+    pub set: Edit,
+    base: u64,
+}
+
+/// What a page sets of a card. What it keeps on it is any JSON, which goes as
+/// its text.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    #[serde(
+        default,
+        deserialize_with = "prima::op::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "prima::op::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "prima::op::present",
+        serialize_with = "as_text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub params: Option<Box<RawValue>>,
+}
+
+fn as_text<S: Serializer>(value: &Option<Box<RawValue>>, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(value.as_ref().map_or("null", |value| value.get()))
+}
+
+impl<'de> Deserialize<'de> for Act {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Named {
+            act: String,
+        }
+        let raw = Box::<RawValue>::deserialize(from)?;
+        let read = |text: &str| {
+            let Named { act } = serde_json::from_str(text)?;
+            Ok(match act.as_str() {
+                "answer" => Self::Answer(serde_json::from_str(text)?),
+                "dismiss" => Self::Dismiss(serde_json::from_str(text)?),
+                "change" => Self::Change(serde_json::from_str(text)?),
+                _ => return Err(serde::de::Error::custom("no act on a card")),
+            })
+        };
+        read(raw.get()).map_err(|why: serde_json::Error| D::Error::custom(why))
+    }
+}
+
+/// A link of a card, as its page read the card at `revision`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpensLink {
+    #[serde(rename = "t")]
+    _t: IgnoredAny,
+    pub id: u64,
+    pub card: String,
+    pub revision: u64,
+    pub url: String,
 }
 
 /// What a frame's message asks.
@@ -405,7 +517,8 @@ pub enum FromFrame {
     Leaves(Leaves),
     Put(Put),
     Likes(Likes),
-    Unserved(Unserved),
+    Cards(Cards),
+    OpensLink(OpensLink),
     /// Its kernel closed it.
     Close,
 }
@@ -420,9 +533,8 @@ impl FromFrame {
             "unsub" => serde_json::from_str(msg.get()).ok().map(Self::Leaves),
             "put" => serde_json::from_str(msg.get()).ok().map(Self::Put),
             "prefs" => serde_json::from_str(msg.get()).ok().map(Self::Likes),
-            "action" | "card" | "open_link" => {
-                serde_json::from_str(msg.get()).ok().map(Self::Unserved)
-            }
+            "card" => serde_json::from_str(msg.get()).ok().map(Self::Cards),
+            "open_link" => serde_json::from_str(msg.get()).ok().map(Self::OpensLink),
             "close" => Some(Self::Close),
             _ => None,
         }
@@ -436,7 +548,8 @@ impl FromFrame {
             Self::Reads(asked) => Some(asked.id),
             Self::Put(asked) => Some(asked.id),
             Self::Likes(asked) => Some(asked.id),
-            Self::Unserved(asked) => Some(asked.id),
+            Self::Cards(asked) => Some(asked.id),
+            Self::OpensLink(asked) => Some(asked.id),
             Self::Leaves(_) | Self::Tell(_) | Self::Close => None,
         }
     }
@@ -1102,10 +1215,6 @@ mod tests {
             ),
             (r#"{"t":"prefs","id":4,"document":{},"base":1}"#, Some(4)),
             (
-                r#"{"t":"action","id":5,"name":"refresh","args":{}}"#,
-                Some(5),
-            ),
-            (
                 r#"{"t":"card","id":6,"acts":[{"card":"1","act":"dismiss"}]}"#,
                 Some(6),
             ),
@@ -1126,9 +1235,35 @@ mod tests {
             r#"{"t":"put","id":3,"key":"a","value":1,"base":0,"send":false,"thread":"thr_1"}"#,
             r#"{"t":"prefs","id":4,"document":{},"base":1,"entry":"t:local.a"}"#,
             r#"{"t":"card","acts":[]}"#,
+            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"erase"}]}"#,
+            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"dismiss","base":1}]}"#,
+            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"answer","question":"q","words":null}]}"#,
+            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"change","set":{"title":null},"base":1}]}"#,
+            r#"{"t":"card","id":6,"acts":[{"card":"1","act":"change","set":{"mark":"done"},"base":1}]}"#,
+            r#"{"t":"action","id":5,"name":"refresh","args":{}}"#,
         ] {
             assert!(read(text).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn an_act_is_written_as_the_catalog_has_it() {
+        let text = r#"{"t":"card","id":6,"acts":[
+            {"card":"1","act":"answer","question":"q","picked":[0,2],"words":"Friday"},
+            {"card":"2","act":"dismiss"},
+            {"card":"3","act":"change","set":{"title":"A","params":{"n": 1.50}},"base":4}]}"#;
+        let read = FromFrame::read(&RawValue::from_string(text.to_owned()).unwrap());
+        let Some(FromFrame::Cards(cards)) = read else {
+            panic!("cards")
+        };
+        assert_eq!(
+            serde_json::to_string(&cards.acts).unwrap(),
+            concat!(
+                r#"[{"answer":{"card":"1","question":"q","picked":[0,2],"words":"Friday"}},"#,
+                r#"{"dismiss":{"card":"2"}},"#,
+                r#"{"change":{"card":"3","set":{"title":"A","params":"{\"n\": 1.50}"},"base":4}}]"#
+            )
+        );
     }
 
     #[test]

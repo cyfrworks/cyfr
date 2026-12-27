@@ -13,8 +13,8 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use compendium::ops::{
     BuildCompile, BuildToolchains, BuildValidate, EntryActivate, EntryFork, EntryInspect,
-    EntryPublish, EntryPull, EntryRemove, EntrySearch, FrameOpen, FramePrefs, FramePut, FrameState,
-    LayoutChanges, LayoutPut, RegistryDefaults, RegistrySet, SourceWrite,
+    EntryPublish, EntryPull, EntryRemove, EntrySearch, FrameOpen, FramePage, FramePrefs, FramePut,
+    FrameState, LayoutChanges, LayoutPut, RegistryDefaults, RegistrySet, SourceWrite,
 };
 use compendium::ports::Facts;
 use prima::op::{CallerClass, Effect, ScopeClass, TurnApproval};
@@ -98,12 +98,18 @@ fn held(name: &str, case: &Value, read: Result<(), GateRejection>) {
 }
 
 /// What each kind of caller is told of an operation or a stream that reads.
-fn expected(kind: CallerKind, planes: &[Plane], class: CallerClass) -> Option<(Class, Stage)> {
+fn expected(
+    kind: CallerKind,
+    planes: &[Plane],
+    class: CallerClass,
+    scope: ScopeClass,
+) -> Option<(Class, Stage)> {
     let plane = tables().plane(kind).unwrap();
     if !planes.contains(&plane) {
         Some((Class::NotFound, Stage::Known))
     } else if tables().admits(kind, class) {
-        None
+        // Nobody sits in the shared thread an example names.
+        (scope == ScopeClass::Shared).then_some((Class::NotFound, Stage::Where))
     } else if kind == CallerKind::Anonymous {
         Some((Class::Unauthenticated, Stage::Who))
     } else {
@@ -201,7 +207,7 @@ impl Homes {
             let refused = admitted.err().map(|why| (why.class(), why.stage()));
             assert_eq!(
                 refused,
-                expected(*kind, decl.planes, decl.caller),
+                expected(*kind, decl.planes, decl.caller, decl.scope),
                 "{name}: {kind:?}"
             );
         }
@@ -227,7 +233,7 @@ impl Homes {
             let refused = opened.err().map(|why| (why.class, why.stage));
             assert_eq!(
                 refused,
-                expected(*kind, decl.planes, decl.caller),
+                expected(*kind, decl.planes, decl.caller, decl.scope),
                 "{name}: {kind:?}"
             );
         }
@@ -255,6 +261,7 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     homes.operation::<FrameOpen>().await;
     homes.operation::<FramePrefs>().await;
     homes.operation::<FramePut>().await;
+    homes.operation::<FramePage>().await;
     homes.stream::<LayoutChanges>().await;
     homes.stream::<FrameState>().await;
 
@@ -284,7 +291,7 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
 fn the_six_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() {
     let catalog = compendium::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 17);
+    assert_eq!(operations.len(), 18);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()

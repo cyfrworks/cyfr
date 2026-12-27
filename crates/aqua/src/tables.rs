@@ -5,12 +5,12 @@
 
 use std::str::FromStr;
 
-use aqua_core::TurnState;
+use aqua_core::{Asks, Mark, TurnState};
 use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::digest::Digest;
 use prima::{
-    Generation, MessageId, PersonId, RunId, ScopeSet, Seq, SharedThreadId, StandingId, ThreadId,
-    ThreadRef, TurnId,
+    Generation, MessageId, PersonId, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
+    ThreadCardId, ThreadId, ThreadRef, TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -192,23 +192,46 @@ arca::statements! { AquaTables;
         where "number = :number AND gone = 0";
 
     ADD_CARD = insert aqua_cards (
-        thread_id, card, seq, person_id, turn_id, kind, acts, content, acted, acted_by,
-        revision, source_scopes, at
+        card_id, thread_id, number, seq, person_id, turn_id, kind, title, text, mark, asks,
+        choices, inside, follows, params, picked, words, answered_at, dismissed_at, closed_at,
+        revision, source_scopes, made_at, changed_at
     );
-    CARD = query "SELECT c.* FROM own_aqua_cards c
-        WHERE c.thread_id = :thread AND c.card = :card";
-    ACT_CARD = update aqua_cards
-        set "seq = :seq, acted = :acted, acted_by = :acted_by, revision = :revision"
-        where "thread_id = :thread AND card = :card";
+    SAVE_CARD = update aqua_cards
+        set "kind = :kind, title = :title, text = :text, mark = :mark, asks = :asks,
+            choices = :choices, inside = :inside, follows = :follows, params = :params,
+            picked = :picked, words = :words, answered_at = :answered_at,
+            dismissed_at = :dismissed_at, closed_at = :closed_at, revision = :revision,
+            source_scopes = :source_scopes, changed_at = :changed_at"
+        where "card_id = :card";
+    CARD = query "SELECT c.* FROM own_aqua_cards c WHERE c.card_id = :card";
     LAST_CARD = query "SELECT c.* FROM own_aqua_cards c
         WHERE c.thread_id = :thread ORDER BY c.seq DESC LIMIT 1";
     CARDS_AFTER = query "SELECT c.* FROM own_aqua_cards c
         WHERE c.thread_id = :thread AND c.seq > :after ORDER BY c.seq LIMIT :limit";
+    CARDS_OF = query "SELECT c.card_id, c.thread_id, c.number, NULL AS day, c.kind, c.mark,
+            c.asks, c.answered_at, c.dismissed_at, c.closed_at, c.inside, c.changed_at,
+            c.revision
+        FROM own_aqua_cards c
+        WHERE c.thread_id = :thread ORDER BY c.made_at, c.seq";
+    DAILY_CARDS = query "SELECT c.card_id, c.thread_id, c.number, t.day, c.kind, c.mark,
+            c.asks, c.answered_at, c.dismissed_at, c.closed_at, c.inside, c.changed_at,
+            c.revision
+        FROM own_aqua_threads t
+        CROSS JOIN own_aqua_cards c ON c.thread_id = t.thread_id
+        WHERE t.kind = 'daily' AND t.day <= :day ORDER BY c.made_at, t.day, c.seq";
+    WORKSPACE_CARDS = query "SELECT c.card_id, c.thread_id, c.number, NULL AS day, c.kind,
+            c.mark, c.asks, c.answered_at, c.dismissed_at, c.closed_at, c.inside, c.changed_at, c.revision
+        FROM own_aqua_threads t
+        CROSS JOIN own_aqua_cards c ON c.thread_id = t.thread_id
+        WHERE t.kind = 'workspace' AND t.archived = 0 ORDER BY c.made_at, c.seq";
+    WORKSPACES = query "SELECT t.* FROM own_aqua_threads t
+        WHERE t.kind = 'workspace' AND t.archived = 0 ORDER BY t.thread_id";
 }
 
 /// Rises with everything `thread.events` tells of.
 pub(crate) const EVENTS: Head = Head::new("aqua.thread.events");
-/// Rises with every thread card that is placed or used.
+/// Rises with every thread card that is put or changed, and with every thread
+/// that is made, renamed or put away: with all a canvas draws of either.
 pub(crate) const CARD_CHANGED: Head = Head::new("aqua.card.changed");
 
 /// A number as a column holds it. None of these comes near a column's end.
@@ -590,33 +613,121 @@ impl Record for NoteRow {
     }
 }
 
+/// What a person answered a card.
+#[derive(Clone)]
+pub(crate) struct Answered {
+    /// The places of what was picked among its choices.
+    pub(crate) picked: Vec<usize>,
+    pub(crate) words: String,
+    pub(crate) at: WallTime,
+}
+
+/// A thread card, whole.
+#[derive(Clone)]
 pub(crate) struct CardRow {
-    pub(crate) card: u64,
+    pub(crate) id: ThreadCardId,
+    pub(crate) thread: ThreadRef,
+    pub(crate) number: u64,
     pub(crate) seq: Seq,
+    /// Whose Aqua put it there, in which of its turns.
     pub(crate) person: PersonId,
+    pub(crate) turn: TurnId,
     pub(crate) kind: String,
-    pub(crate) acts: Vec<String>,
-    pub(crate) content: String,
-    pub(crate) acted: Option<(String, PersonId)>,
+    pub(crate) title: String,
+    pub(crate) text: String,
+    pub(crate) mark: Mark,
+    pub(crate) asks: Asks,
+    pub(crate) choices: Vec<String>,
+    pub(crate) inside: Option<ThreadCardId>,
+    pub(crate) follows: Vec<ThreadCardId>,
+    /// JSON, as its text.
+    pub(crate) params: Option<String>,
+    pub(crate) answer: Option<Answered>,
+    pub(crate) dismissed_at: Option<WallTime>,
+    pub(crate) closed_at: Option<WallTime>,
     pub(crate) revision: u64,
     /// Everything it was written from.
     pub(crate) source_scopes: ScopeSet,
+    pub(crate) made_at: WallTime,
+    pub(crate) changed_at: WallTime,
+}
+
+/// A time that may not have come.
+fn time(row: &Row<'_>, column: &'static str) -> Result<Option<WallTime>, StoreError> {
+    unless_null(row, column, || number(row, column).map(WallTime))
 }
 
 impl Record for CardRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let act = text(row, "acted")?;
-        let by = unless_null(row, "acted_by", || parsed(row, "acted_by"))?;
+        let answered = |at| {
+            Ok::<_, StoreError>(Answered {
+                picked: read_json(row, "picked")?,
+                words: row.text("words")?.to_owned(),
+                at,
+            })
+        };
         Ok(Self {
-            card: number(row, "card")?,
+            id: parsed(row, "card_id")?,
+            thread: parsed(row, "thread_id")?,
+            number: number(row, "number")?,
             seq: Seq(number(row, "seq")?),
             person: parsed(row, "person_id")?,
+            turn: parsed(row, "turn_id")?,
             kind: row.text("kind")?.to_owned(),
-            acts: read_json(row, "acts")?,
-            content: row.text("content")?.to_owned(),
-            acted: act.zip(by),
+            title: row.text("title")?.to_owned(),
+            text: row.text("text")?.to_owned(),
+            mark: Mark::parse(row.text("mark")?).ok_or(corrupt("mark"))?,
+            asks: Asks::parse(row.text("asks")?).ok_or(corrupt("asks"))?,
+            choices: read_json(row, "choices")?,
+            inside: unless_null(row, "inside", || parsed(row, "inside"))?,
+            follows: read_json(row, "follows")?,
+            params: text(row, "params")?,
+            answer: time(row, "answered_at")?.map(answered).transpose()?,
+            dismissed_at: time(row, "dismissed_at")?,
+            closed_at: time(row, "closed_at")?,
             revision: number(row, "revision")?,
             source_scopes: read_json(row, "source_scopes")?,
+            made_at: WallTime(number(row, "made_at")?),
+            changed_at: WallTime(number(row, "changed_at")?),
+        })
+    }
+}
+
+/// How a thread card stands among the others, and none of its words.
+#[derive(Clone)]
+pub(crate) struct StandsRow {
+    pub(crate) id: ThreadCardId,
+    pub(crate) thread: ThreadRef,
+    pub(crate) number: u64,
+    /// The day of its thread, where that was asked for.
+    pub(crate) day: Option<u64>,
+    pub(crate) is_task: bool,
+    pub(crate) mark: Mark,
+    /// Whether it asks something nobody answered.
+    pub(crate) asks: bool,
+    pub(crate) dismissed: bool,
+    pub(crate) closed_at: Option<WallTime>,
+    pub(crate) inside: Option<ThreadCardId>,
+    pub(crate) changed_at: WallTime,
+    pub(crate) revision: u64,
+}
+
+impl Record for StandsRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let asks = Asks::parse(row.text("asks")?).ok_or(corrupt("asks"))?;
+        Ok(Self {
+            id: parsed(row, "card_id")?,
+            thread: parsed(row, "thread_id")?,
+            number: number(row, "number")?,
+            day: unless_null(row, "day", || number(row, "day"))?,
+            is_task: row.text("kind")? == "task",
+            mark: Mark::parse(row.text("mark")?).ok_or(corrupt("mark"))?,
+            asks: asks != Asks::None && time(row, "answered_at")?.is_none(),
+            dismissed: time(row, "dismissed_at")?.is_some(),
+            closed_at: time(row, "closed_at")?,
+            inside: unless_null(row, "inside", || parsed(row, "inside"))?,
+            changed_at: WallTime(number(row, "changed_at")?),
+            revision: number(row, "revision")?,
         })
     }
 }

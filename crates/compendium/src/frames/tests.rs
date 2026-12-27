@@ -374,9 +374,19 @@ async fn what_a_visitor_keeps_is_the_owners() {
         at: 0,
         frame,
         key: "city".to_owned(),
+        send: None,
         thread: None,
         value: Some(r#""Lisbon""#.to_owned()),
     };
+    // What they keep there is said to nobody's Aqua.
+    let sent = crate::ops::FramePutArgs {
+        send: Some(true),
+        ..args.clone()
+    };
+    let call = sanctum::RawCall::of(&sent).unwrap();
+    let call = sanctum.gate().admit::<FramePut>(&visits, call).await;
+    let put = crate::ops::FrameHandlers::put(&*compendium, call.unwrap()).await;
+    assert_eq!(put.map(drop).unwrap_err().reason.as_str(), "no_aqua_here");
     let call = sanctum::RawCall::of(&args).unwrap();
     let call = sanctum.gate().admit::<FramePut>(&visits, call).await;
     let put = crate::ops::FrameHandlers::put(&*compendium, call.unwrap()).await;

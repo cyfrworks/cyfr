@@ -27,8 +27,8 @@ use serde_json::value::to_raw_value;
 
 use super::*;
 use crate::ops::{
-    FeedDelete, FeedSet, FeedSetAnswer, ScheduleList, ScheduleListAnswer, ScheduleSet,
-    ScheduleSetAnswer,
+    FeedDelete, FeedSet, FeedSetAnswer, ScheduleDelete, ScheduleList, ScheduleListAnswer,
+    ScheduleSet, ScheduleSetAnswer,
 };
 use crate::runs::{RunState, RunView};
 use crate::tables::{ADD_FEED, ADD_SCHEDULE, ADD_WEBHOOK, RESULTS, SLUG};
@@ -76,7 +76,7 @@ impl Drop for Folder {
 pub(crate) struct Home {
     pub(crate) sanctum: Arc<Sanctum>,
     pub(crate) opus: Opus,
-    clock: Clock,
+    pub(crate) clock: Clock,
     rights: Rights,
     me: PersonId,
 }
@@ -181,7 +181,10 @@ impl Home {
     }
 
     /// Sets a schedule, and says which it is and when it is due next.
-    async fn sets(&self, args: serde_json::Value) -> Result<(StandingId, Option<u64>), Refusal> {
+    pub(crate) async fn sets(
+        &self,
+        args: serde_json::Value,
+    ) -> Result<(StandingId, Option<u64>), Refusal> {
         let call = self.admits::<ScheduleSet>(args).await;
         match self.opus.schedules().set(call).await? {
             ScheduleSetAnswer::Set { schedule, next } => Ok((schedule, next)),
@@ -234,7 +237,7 @@ impl Home {
     }
 
     /// Claims what is due, until nothing is, and gives none of it out.
-    async fn claims(&self) -> Vec<RunId> {
+    pub(crate) async fn claims(&self) -> Vec<RunId> {
         let mut begun = Vec::new();
         loop {
             let due = self.due().await;
@@ -274,9 +277,20 @@ impl Home {
     /// Ends `run` as its runner does, with what its function returned.
     async fn returns(&self, run: RunId, returned: serde_json::Value) {
         let returned = json::read(returned.to_string().as_bytes()).unwrap();
-        let end = RunEnd::Completed(returned);
+        self.ends(run, RunEnd::Completed(returned)).await;
+    }
+
+    pub(crate) async fn ends(&self, run: RunId, end: RunEnd) {
         let ended = self.among(move |rows| settle(rows, run, &end, Ending::GONE));
         assert!(ended.await);
+    }
+
+    /// Ends the schedule `id`, as its person does.
+    pub(crate) async fn deletes(&self, id: StandingId) {
+        let call = self
+            .admits::<ScheduleDelete>(json!({ "schedule": id }))
+            .await;
+        self.opus.schedules().delete(call).await.unwrap();
     }
 
     /// Hands `consumer` a record of its person's athanor that `C` hears.
@@ -324,7 +338,7 @@ impl Home {
         unreachable!("nothing is owed without end")
     }
 
-    async fn places(&self, kind: StandingKind, starts: serde_json::Value) -> StandingId {
+    pub(crate) async fn places(&self, kind: StandingKind, starts: serde_json::Value) -> StandingId {
         places(&self.sanctum, self.athanor(), kind, starts).await
     }
 
@@ -387,6 +401,9 @@ pub(crate) async fn places(
                     ("call_key", Value::Null),
                     ("last_at", Value::Null),
                     ("last_run", Value::Null),
+                    ("run_count", stored(0)),
+                    ("error_count", stored(0)),
+                    ("revision", stored(1)),
                 ];
                 ScopedTx::run(&rows, ADD_SCHEDULE, row)?;
                 due_at(&rows, id, Kind::Schedule, now)?;
@@ -1345,6 +1362,7 @@ async fn nothing_is_left_of_what_started_by_itself_once_its_athanor_is_erased() 
     let left = || -> Vec<(&str, u64)> {
         let tables = [
             "opus_schedules",
+            "opus_schedule_occurrences",
             "opus_fires",
             "opus_due",
             "opus_webhooks",

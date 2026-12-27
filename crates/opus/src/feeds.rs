@@ -185,7 +185,9 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
         return Ok(None);
     }
     let (function, args) = (&feed.binding.function, &feed.binding.args);
-    let begun = acts.begins_in_time(Origin::Feed, &feed.version, function, args)?;
+    let begun = acts
+        .begins_in_time(Origin::Feed, &feed.version, function, args)?
+        .ok();
     acts.fires(&feed.when, &feed.due, due_at)?;
     acts.started(FEED_STARTED, begun.as_ref().map(|begun| begun.id))?;
     Ok(begun)

@@ -11,7 +11,6 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use arca::{EitherRead, ScopedRead, Store, StoreError, Value};
-use prima::json::Document;
 use prima::op::Stream as _;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, Seq, ThreadRef};
@@ -22,7 +21,7 @@ use crate::cards::Cards;
 use crate::engine::either;
 use crate::ops::ThreadEvents;
 use crate::ops::thread::{
-    Acted, Attached, Author, PlacedCard, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
+    Attached, Author, PlacedCard, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
 };
 use crate::tables::{
     ATTACHED_AFTER, AttachmentRow, CHANGES_AFTER, CardRow, ChangeRow, EVENTS, MESSAGES_AFTER,
@@ -144,7 +143,7 @@ fn page(
         events.push(change(&turn)?);
     }
     for card in placed {
-        events.push(card_event(card)?);
+        events.push(self::card(card));
     }
     events.sort_by_key(|event| event.seq);
     // Past its length a page of any kind may lack what comes between.
@@ -179,22 +178,17 @@ fn message(row: MessageRow, attached: Vec<AttachmentRow>) -> Event<ThreadEvent> 
     }
 }
 
-fn card_event(row: CardRow) -> Result<Event<ThreadEvent>, StoreError> {
-    let content = Document::parse(&row.content);
-    Ok(Event {
+fn card(row: CardRow) -> Event<ThreadEvent> {
+    Event {
         seq: row.seq,
         data: ThreadEvent::Card(PlacedCard {
-            acted: row.acted.map(|(act, by)| Acted { act, by }),
-            acts: row.acts,
+            at: row.made_at.0,
             author: Author::Aqua(row.person),
-            card: row.card,
-            content: content.map_err(|_| StoreError::Corrupt {
-                statement: "content",
-            })?,
-            kind: row.kind,
-            revision: row.revision,
+            card_kind: row.kind,
+            id: row.id,
+            title: row.title,
         }),
-    })
+    }
 }
 
 fn change(row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {

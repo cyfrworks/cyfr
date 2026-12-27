@@ -73,7 +73,7 @@ which others there are; `entry.activate` chooses one of them again.
 
 A canvas has every call the `cyfr:artisan` scroll lists, and these:
 
-- `cyfr.thread`: the thread it draws, `{kind, id, title}`, its `kind` one of `daily`, `workspace` and `shared`
+- `cyfr.thread`: the thread it draws, `{kind, id, title}`, its `kind` one of `daily`, `workspace`, `crew` and `shared`
 - `cyfr.canvas`: `{prefs, appearance, person}`. In a shared thread it has no `prefs`: everyone's screen there draws the same page
 - `cyfr.stream(name, subject, onEvent)` resolves once the stream is open, with a handle whose `close()` ends it and whose `state` is `live`, `unavailable`, `suspended`, `stale`, `denied` or `ended`. `onEvent` gets `{id, event, data, revision, at}`. `subject` is null for each of the streams above. Open every one the page shows at once
 - `cyfr.card(acts)` does its acts all together or none of them: `{card, act: "dismiss"}`, `{card, act: "answer", question, picked, words}` with the card's own `question`, and a change by the revision the page read. It resolves with `accepted`, or with `refused` and why

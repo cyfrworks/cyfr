@@ -8,6 +8,7 @@ use prima::{CardId, Class, MessageId, Reason, Refusal, Revision, ScopeSet, Share
 use serde::{Deserialize, Serialize};
 
 use crate::Widening;
+use crate::cards::CardEdit;
 use crate::parse::{Parsed, parse};
 
 /// A thread turns run in. A shared thread is none of these: no turn runs in
@@ -439,28 +440,19 @@ pub enum Place {
     Beside(SharedThreadId),
 }
 
-/// A thread card to place: content with acts of its own, which carries no
-/// authority.
+/// Cards to put in a thread, or to change there: all of them, or none.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CardSpec {
+pub struct CardsSpec {
     /// The call that asked for it.
     pub call: CallId,
     pub place: Place,
-    pub kind: String,
-    /// What its person may do with it, by name.
-    pub acts: Vec<String>,
-    pub content: Document,
+    pub cards: Vec<CardEdit>,
 }
 
-impl fmt::Debug for CardSpec {
+impl fmt::Debug for CardsSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "a card in {:?} of {} bytes",
-            self.place,
-            self.content.bytes()
-        )
+        write!(f, "{:?} in {:?}", self.cards, self.place)
     }
 }
 
@@ -489,7 +481,7 @@ pub enum Decision {
         thread: SharedThreadId,
         line: NewMessage,
     },
-    PlaceCard(CardSpec),
+    PutCards(CardsSpec),
     WriteFrameState {
         /// The call that asked for it.
         call: CallId,
@@ -511,7 +503,7 @@ impl Decision {
         match self {
             Self::CallTool(call) => Some(&call.id),
             Self::SayAloud { call, .. } | Self::WriteFrameState { call, .. } => Some(call),
-            Self::PlaceCard(spec) => Some(&spec.call),
+            Self::PutCards(spec) => Some(&spec.call),
             Self::CallBrain(_)
             | Self::PostMessage(_)
             | Self::RequestScopeCard(_)
@@ -524,7 +516,7 @@ impl Decision {
     fn is_aloud(&self) -> bool {
         match self {
             Self::SayAloud { .. } => true,
-            Self::PlaceCard(spec) => matches!(spec.place, Place::Beside(_)),
+            Self::PutCards(spec) => matches!(spec.place, Place::Beside(_)),
             Self::WriteFrameState { target, .. } => matches!(target.0, Place::Beside(_)),
             Self::CallBrain(_)
             | Self::CallTool(_)
@@ -743,17 +735,10 @@ impl TurnState {
                 thread: self.beside.ok_or(NOT_BESIDE)?,
                 line,
             },
-            Parsed::Place {
-                beside,
-                kind,
-                acts,
-                content,
-            } => Decision::PlaceCard(CardSpec {
+            Parsed::Put { beside, cards } => Decision::PutCards(CardsSpec {
                 call: id(),
                 place: place(beside)?,
-                kind,
-                acts,
-                content,
+                cards,
             }),
             Parsed::Write {
                 beside,
@@ -1014,7 +999,7 @@ impl TurnState {
                     | Decision::CallTool(_)
                     | Decision::PostMessage(_)
                     | Decision::SayAloud { .. }
-                    | Decision::PlaceCard(_)
+                    | Decision::PutCards(_)
                     | Decision::WriteFrameState { .. }
                     | Decision::Wait(_)
                     | Decision::EndTurn(_) => {}

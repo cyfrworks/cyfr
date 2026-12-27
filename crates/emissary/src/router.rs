@@ -12,28 +12,32 @@
 //! and never of what the message does. What an app asks its person for is
 //! raised as one card of Sanctum's, and the app hears what they decided and
 //! never what was done. What a frame tells the others open beside it is
-//! passed on and kept nowhere, and only so much of it so often. What the SDK
-//! lets a page ask and nobody does here is refused, and never left
-//! unanswered. Whoever has no session has opened no frame, and carries none.
+//! passed on and kept nowhere, and only so much of it so often. What a canvas
+//! reads and does of the thread it draws is asked of the Gate as its person,
+//! of the thread its row names, and what is its person's alone is read by no
+//! page that others look at. Whoever has no session has opened no frame, and
+//! carries none.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::WallTime;
 use compendium::ops::{FramePrefs, FramePrefsAnswer, FramePut, FramePutAnswer, FramePutArgs};
-use compendium::{Ask, Binding, FRAME_STATE, Kept};
+use compendium::{Ask, Binding, FRAME_STATE, FramePolicy, Kept};
 use opus::ops::{RunStart, RunStartAnswer};
 use opus::{RUN_ENDED, RUN_EVENTS, RunState};
 use prima::confirm::Reference;
 use prima::digest::Digest;
-use prima::json::{self, Members, Value, object};
-use prima::op::Lane;
+use prima::json::{self, Document, Members, Value, object};
+use prima::op::{Lane, Projected, ScopeClass, StreamKind};
 use prima::task::{Canceller, Token};
 use prima::{
     Class, EntryRef, FrameId, GateRejection, OpName, Operation, PersonId, Reason, Refusal,
-    Revision, RunId, Seq, SessionId, ShareId, ThreadRef,
+    Revision, RunId, Seq, SessionId, ShareId, StreamDecl, StreamName, ThreadRef,
 };
-use sanctum::{Caller, FRAMES, FrameBinding, FrameContext, RawCall, Requested, Session};
+use sanctum::{
+    Caller, FRAMES, FrameBinding, FrameContext, RawCall, RawSubject, Requested, Session,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -56,10 +60,30 @@ const UNDECLARED: Refusal = surface(
     "undeclared",
     "This tincture does not say that it reads this.",
 );
+const NOT_ITS_ACT: Refusal = surface(
+    Class::Forbidden,
+    "act_undeclared",
+    "This canvas does not say that it does this with a card.",
+);
 const NO_STREAM: Refusal = surface(
     Class::NotFound,
     "stream_not_offered",
     "There is no such stream here.",
+);
+const NOT_SHOWN_HERE: Refusal = surface(
+    Class::Forbidden,
+    "personal_stream",
+    "What is yours alone is read by a page of your own.",
+);
+const NO_THREAD: Refusal = surface(
+    Class::Forbidden,
+    "frame_without_thread",
+    "This page draws no thread.",
+);
+const STREAM_ENDED: Refusal = surface(
+    Class::Unavailable,
+    "stream_ended",
+    "This ended. Read it again.",
 );
 const NO_FRAME: Refusal = surface(
     Class::NotFound,
@@ -102,9 +126,6 @@ pub(crate) fn heard(socket: &Arc<Socket>, caller: &Caller, framed: &Framed) {
     let held = socket.clone();
     let asked = msg.id();
     let work: prima::task::BoxFuture<'static, ()> = match msg {
-        FromFrame::Unserved(asked) => {
-            return says(socket, frame, asked.id, &Err(NOT_OFFERED.into()));
-        }
         FromFrame::Leaves(left) => return socket.reading.ends(frame, left.id),
         FromFrame::Reads(asked) => {
             // One that is open waits for nothing: it takes no place of what
@@ -114,7 +135,12 @@ pub(crate) fn heard(socket: &Arc<Socket>, caller: &Caller, framed: &Framed) {
             };
             let work = async move {
                 let id = asked.id;
-                if let Some(why) = reads(&held, &session, (frame, asked), &over).await {
+                let whose = (&caller, &session);
+                let ended = match asked.stream.as_str() {
+                    STATE => reads(&held, &session, (frame, asked), &over).await,
+                    _ => projected(&held, whose, (frame, asked), &over).await,
+                };
+                if let Some(why) = ended {
                     held.reading.ends(frame, id);
                     says(&held, frame, id, &Err(why.into()));
                 }
@@ -127,6 +153,14 @@ pub(crate) fn heard(socket: &Arc<Socket>, caller: &Caller, framed: &Framed) {
         }),
         FromFrame::Likes(asked) => Box::pin(async move {
             let came = likes(&held, (&caller, &session), frame, &asked).await;
+            says(&held, frame, asked.id, &came);
+        }),
+        FromFrame::Cards(asked) => Box::pin(async move {
+            let came = cards(&held, (&caller, &session), frame, &asked).await;
+            says(&held, frame, asked.id, &came);
+        }),
+        FromFrame::OpensLink(asked) => Box::pin(async move {
+            let came = opens_link(&held, (&caller, &session), frame, &asked).await;
             says(&held, frame, asked.id, &came);
         }),
         FromFrame::Close => Box::pin(async move { close(&held, &session, frame).await }),
@@ -365,6 +399,251 @@ impl Reading {
 /// The one stream every frame has: what its binding keeps.
 const STATE: &str = "frame.state";
 
+/// What a frame's own row says of it, as far as what it reads and does of a
+/// thread is concerned.
+struct Stands {
+    policy: FramePolicy,
+    binding: FrameBinding,
+    /// Whether its person visits by what somebody shares with them.
+    visits: bool,
+}
+
+/// The frame `frame` of `session` as it stands now, if it goes on.
+async fn stands(socket: &Socket, session: &Session, frame: FrameId) -> Result<Stands, Refusal> {
+    let (home, session) = (socket.home.clone(), session.clone());
+    let read = socket.home.sanctum.store().read(move |tx| {
+        let (open, _) = home.sanctum.frames().keeps(tx, &session, frame)?;
+        let policy = home.compendium.frames().policy(tx, frame);
+        Ok::<_, Refusal>(Stands {
+            policy: policy.map_err(|why| match why.class {
+                Class::NotFound => NO_FRAME,
+                _ => why,
+            })?,
+            binding: open.binding(),
+            visits: open.share().is_some(),
+        })
+    });
+    read.await
+}
+
+impl Stands {
+    /// The thread its person draws, which no message of the frame names.
+    fn thread(&self) -> Result<ThreadRef, Refusal> {
+        match self.binding {
+            FrameBinding::Thread(thread) if !self.visits => Ok(ThreadRef::Own(thread)),
+            FrameBinding::Shared(thread) if !self.visits => Ok(ThreadRef::Shared(thread)),
+            _ => Err(NO_THREAD),
+        }
+    }
+
+    /// What the frame reads `stream` of, if it may read it at all: what is of
+    /// a thread it reads of the one it draws, and what is its person's own
+    /// only where nobody else looks at the page.
+    fn reads(&self, stream: &'static StreamDecl) -> Result<RawSubject, Refusal> {
+        if !self.policy.allows(&Ask::Stream(stream.name.as_str())) {
+            return Err(UNDECLARED);
+        }
+        if stream.kind != StreamKind::Projection {
+            return Err(NO_STREAM);
+        }
+        let subject = match stream.scope {
+            ScopeClass::Thread => object([("thread", self.thread()?.to_string().as_str().into())]),
+            ScopeClass::Athanor => {
+                let is_shared = matches!(self.binding, FrameBinding::Shared(_));
+                if is_shared || self.visits {
+                    return Err(NOT_SHOWN_HERE);
+                }
+                object([])
+            }
+            _ => return Err(NO_STREAM),
+        };
+        let subject = RawValue::from_string(json::write(&subject)).map_err(|_| UNREADABLE)?;
+        Ok(RawSubject(subject.into()))
+    }
+}
+
+/// Tells a frame what a projection shows, from its beginning and until it
+/// wants no more of it, for as long as the frame may read it. It answers why
+/// there is no more, where its frame is to be told.
+async fn projected(
+    socket: &Socket,
+    (caller, session): (&Caller, &Session),
+    (frame, asked): (FrameId, Reads),
+    over: &Token,
+) -> Option<Refusal> {
+    let gate = socket.home.sanctum.gate();
+    let mut closed = socket.home.sanctum.store().signal(FRAMES);
+    // What happens from here on is heard below.
+    closed.borrow_and_update();
+    let mut open = match stands(socket, session, frame).await {
+        Ok(open) => open,
+        Err(why) => return Some(why),
+    };
+    // What its release does not name is refused as that, whether or not there
+    // is such a stream.
+    if !open.policy.allows(&Ask::Stream(&asked.stream)) {
+        return Some(UNDECLARED);
+    }
+    let name = StreamName::parse(&asked.stream);
+    let named = name.as_ref().and_then(|name| gate.catalog().stream(name));
+    let Some(decl) = named.filter(|_| asked.subject.is_none()) else {
+        return Some(NO_STREAM);
+    };
+    let subject = match open.reads(decl) {
+        Ok(subject) => subject,
+        Err(why) => return Some(why),
+    };
+    let mut items = match gate
+        .subscribe(caller, decl.name.clone(), subject, None)
+        .await
+    {
+        Ok(subscription) => subscription.items,
+        Err(why) => return Some(why),
+    };
+    let says = |streamed: Streamed<'_>| {
+        let said = sync::frame_streamed(frame, asked.id, streamed);
+        socket.out.say(Lane::Interactive, said);
+    };
+    says(Streamed::Subscribed);
+    loop {
+        let item = tokio::select! {
+            () = over.cancelled() => return None,
+            () = socket.gone.cancelled() => return None,
+            _ = closed.changed() => {
+                closed.borrow_and_update();
+                open = match stands(socket, session, frame).await {
+                    Ok(open) => open,
+                    Err(why) => return Some(why),
+                };
+                if let Err(why) = open.reads(decl) {
+                    return Some(why);
+                }
+                continue;
+            }
+            item = items.next() => item,
+        };
+        let Some(item) = item else {
+            return Some(STREAM_ENDED);
+        };
+        let Ok(told) = serde_json::from_str::<Projected<Document>>(item.data.get()) else {
+            return Some(UNREADABLE);
+        };
+        tokio::select! {
+            () = over.cancelled() => return None,
+            () = socket.out.room(Lane::Interactive) => {}
+        }
+        match told {
+            Projected::Resync {} => says(Streamed::Resync),
+            Projected::Snapshot { at, revision } => says(Streamed::Snapshot {
+                at: &opus::utc(at),
+                revision,
+            }),
+            Projected::Item { refresh, data } => {
+                let mut data = data.value().as_object().cloned().unwrap_or_default();
+                if refresh {
+                    data.insert("refresh".to_owned(), Value::Bool(true));
+                }
+                says(Streamed::Item {
+                    stream: &asked.stream,
+                    data: Value::Object(data),
+                });
+            }
+        }
+    }
+}
+
+/// Makes the call `name` as the person whose kernel carries the frame, and
+/// answers what it was answered.
+async fn called(
+    socket: &Socket,
+    caller: &Caller,
+    name: OpName,
+    call: &impl Serialize,
+) -> Result<Value, GateRejection> {
+    let gate = socket.home.sanctum.gate();
+    let answer = gate.dispatch(caller, name, RawCall::of(call)?).await?;
+    Ok(json::read(answer.get().as_bytes()).map_err(|_| UNREADABLE)?)
+}
+
+/// Does what a canvas asks with cards of the thread it draws, as its person:
+/// all of it, if its release may do each part.
+async fn cards(
+    socket: &Socket,
+    (caller, session): (&Caller, &Session),
+    frame: FrameId,
+    asked: &sync::Cards,
+) -> Result<Value, GateRejection> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        thread: ThreadRef,
+        acts: &'a [sync::Act],
+    }
+    let open = stands(socket, session, frame).await?;
+    let acts = asked.acts.iter().flat_map(needs);
+    if !acts
+        .into_iter()
+        .all(|act| open.policy.allows(&Ask::Card(act)))
+    {
+        return Err(NOT_ITS_ACT.into());
+    }
+    let call = Args {
+        thread: open.thread()?,
+        acts: &asked.acts,
+    };
+    let came = called(socket, caller, OpName::declared("card.act"), &call).await?;
+    // A page hears of its cards by the stream it reads them by.
+    Ok(match came.get("acted") {
+        Some(_) => outcome("accepted", []),
+        None => came,
+    })
+}
+
+/// What a release has to declare for `act`. One that sets words and what the
+/// page keeps needs both.
+fn needs(act: &sync::Act) -> impl Iterator<Item = &'static str> {
+    let of = match act {
+        sync::Act::Answer(_) => [Some("answer.words"), None],
+        sync::Act::Dismiss(_) => [Some("dismiss"), None],
+        sync::Act::Change(change) => {
+            let set = &change.set;
+            let says = set.title.is_some() || set.text.is_some() || set.params.is_none();
+            [
+                says.then_some("change.words"),
+                set.params.is_some().then_some("change.params"),
+            ]
+        }
+    };
+    of.into_iter().flatten()
+}
+
+/// Whether a card of the thread a page draws holds the link it would send
+/// its person to.
+async fn opens_link(
+    socket: &Socket,
+    (caller, session): (&Caller, &Session),
+    frame: FrameId,
+    asked: &sync::OpensLink,
+) -> Result<Value, GateRejection> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        thread: ThreadRef,
+        card: &'a str,
+        revision: u64,
+        url: &'a str,
+    }
+    let open = stands(socket, session, frame).await?;
+    if !open.policy.allows(&Ask::OpenLink) {
+        return Err(UNDECLARED.into());
+    }
+    let call = Args {
+        thread: open.thread()?,
+        card: &asked.card,
+        revision: asked.revision,
+        url: &asked.url,
+    };
+    called(socket, caller, OpName::declared("card.open_link"), &call).await
+}
+
 /// What one look at what a frame's binding keeps found.
 struct Look {
     kept: Vec<Kept>,
@@ -539,6 +818,7 @@ async fn put(
         at: asked.base,
         frame,
         key: asked.key.clone(),
+        send: asked.send.then_some(true),
         thread: draws(socket, session, frame).await?,
         value: Some(asked.value.get().to_owned()).filter(|value| value != "null"),
     };
@@ -840,6 +1120,111 @@ async fn follow(
             _ = said.changed() => {}
             _ = ended.changed() => {}
             _ = closed.changed() => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use compendium::testkit::policy;
+    use opus::ops::{RunsChanges, ScheduleRunsChanges, SchedulesChanges};
+    use prima::{SharedThreadId, Stream as _, ThreadId};
+
+    use super::*;
+
+    /// A canvas whose release says that it reads and does all of this.
+    fn canvas(data: &str, acts: &str) -> FramePolicy {
+        let manifest = format!(
+            r#"{{"name":"a","publisher":"local","version":"1.0.0","tincture":{{
+                "entry":"index.html","canvas":{{"data":{data},"acts":{acts}}}}}}}"#
+        );
+        policy("t:local.a:1.0.0", &manifest)
+    }
+
+    /// A stream of a thread's, as `cards.changes` is declared.
+    const CARDS: &StreamDecl = &StreamDecl {
+        name: StreamName::declared("cards.changes"),
+        scope: ScopeClass::Thread,
+        ..*RunsChanges::DECL
+    };
+
+    /// What is a person's alone is read by their own page and by no other,
+    /// and what is a thread's by a page that draws it, whatever a release
+    /// declares: nobody else looks on, and nobody's guest is shown it.
+    #[test]
+    fn what_a_page_reads_is_held_to_who_looks_at_it() {
+        const ALL: &str =
+            r#"["runs.changes","schedules.changes","schedule_runs.changes","cards.changes"]"#;
+        let own = ThreadId::mint(1, [1; 10]);
+        let shared = SharedThreadId::mint(1, [2; 10]);
+        let bindings = [
+            (FrameBinding::Tincture, None),
+            (FrameBinding::Thread(own), Some(own.to_string())),
+            (FrameBinding::Shared(shared), Some(shared.to_string())),
+        ];
+        for (binding, thread) in bindings {
+            for visits in [false, true] {
+                let page = Stands {
+                    policy: canvas(ALL, "[]"),
+                    binding,
+                    visits,
+                };
+                let is_own = !visits && !matches!(binding, FrameBinding::Shared(_));
+                for stream in [
+                    RunsChanges::DECL,
+                    SchedulesChanges::DECL,
+                    ScheduleRunsChanges::DECL,
+                ] {
+                    let read = page.reads(stream).map(|subject| subject.0.get().to_owned());
+                    let expected = is_own.then(|| "{}".to_owned()).ok_or(NOT_SHOWN_HERE);
+                    assert_eq!(read, expected, "{} of {binding:?}, {visits}", stream.name);
+                }
+                let read = page.reads(CARDS).map(|subject| subject.0.get().to_owned());
+                let named = thread.as_ref().filter(|_| !visits);
+                let expected = named.map(|thread| format!(r#"{{"thread":"{thread}"}}"#));
+                assert_eq!(read, expected.ok_or(NO_THREAD), "{binding:?}, {visits}");
+            }
+        }
+        // What its release does not say it reads it does not read either.
+        let page = Stands {
+            policy: canvas(r#"["runs.changes"]"#, "[]"),
+            binding: FrameBinding::Thread(own),
+            visits: false,
+        };
+        assert!(page.reads(RunsChanges::DECL).is_ok());
+        assert_eq!(page.reads(CARDS).map(drop), Err(UNDECLARED));
+    }
+
+    /// Each part of an act is one a release declares, and a change of both
+    /// kinds is of both.
+    #[test]
+    fn an_act_needs_all_that_it_does_declared() {
+        let act = |text: &str| serde_json::from_str::<sync::Act>(text).unwrap();
+        for (text, needed) in [
+            (
+                r#"{"card":"c","act":"answer","question":"q","picked":[0]}"#,
+                &["answer.words"][..],
+            ),
+            (r#"{"card":"c","act":"dismiss"}"#, &["dismiss"]),
+            (
+                r#"{"card":"c","act":"change","set":{"title":"A"},"base":1}"#,
+                &["change.words"],
+            ),
+            (
+                r#"{"card":"c","act":"change","set":{"params":null},"base":1}"#,
+                &["change.params"],
+            ),
+            (
+                r#"{"card":"c","act":"change","set":{"text":"A","params":{}},"base":1}"#,
+                &["change.words", "change.params"],
+            ),
+            // One that sets nothing is let by for none of them.
+            (
+                r#"{"card":"c","act":"change","set":{},"base":1}"#,
+                &["change.words"],
+            ),
+        ] {
+            assert_eq!(needs(&act(text)).collect::<Vec<_>>(), needed, "{text}");
         }
     }
 }

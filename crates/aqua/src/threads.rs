@@ -9,9 +9,10 @@ use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use prima::{Class, Reason, Refusal, Seq, ThreadId, ThreadRef};
 use sanctum::CallKey;
 
+use crate::cards::DAY_MS;
 use crate::tables::{
-    ADD_THREAD, CardRow, ChangeRow, DAILY, LAST_CARD, LAST_CHANGE, LAST_MESSAGES, MessageRow,
-    SET_THREAD, THREAD, THREAD_MADE, THREADS, ThreadKind, ThreadRow, integer, maybe,
+    ADD_THREAD, CARD_CHANGED, CardRow, ChangeRow, DAILY, LAST_CARD, LAST_CHANGE, LAST_MESSAGES,
+    MessageRow, SET_THREAD, THREAD, THREAD_MADE, THREADS, ThreadKind, ThreadRow, integer, maybe,
 };
 
 pub(crate) const NO_THREAD: Refusal = Refusal::new(
@@ -41,7 +42,7 @@ pub(crate) fn random() -> Result<[u8; 10], Refusal> {
 }
 
 /// The place of the last thing that happened in `thread`: a message, a
-/// change of a turn or of a card. Turns are of a person's own threads alone.
+/// change of a turn, or a card that was put there. Turns are of a person's own threads alone.
 pub(crate) fn head(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Seq, Refusal> {
     let id = thread.to_string();
     let of = [("thread", Value::Text(&id))];
@@ -96,7 +97,6 @@ impl Threads {
     /// Today's Daily thread, made if this is the first that is said in it.
     /// A day is one of UTC.
     pub(crate) fn daily(rows: &AthanorTx<'_, '_>) -> Result<ThreadId, Refusal> {
-        const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
         let at = rows.now();
         let day = integer(at.0 / DAY_MS);
         if let Some(thread) = rows.one::<_, ThreadRow>(DAILY, [("day", day)])? {
@@ -146,6 +146,7 @@ impl Threads {
             ("at", integer(at.0)),
         ];
         rows.run(ADD_THREAD, row)?;
+        rows.signal(CARD_CHANGED);
         Ok(thread)
     }
 
@@ -193,6 +194,7 @@ impl Threads {
             ("archived", integer(thread.archived.into())),
         ];
         rows.run(SET_THREAD, row)?;
+        rows.signal(CARD_CHANGED);
         Ok(thread)
     }
 }

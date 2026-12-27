@@ -22,6 +22,7 @@ arca::domain! {
         compendium_registries: Athanor,
         compendium_registry_defaults: Home,
         compendium_frame_state: Either,
+        compendium_frame_sent: Athanor,
         compendium_pages: Shared,
         compendium_layouts: Athanor,
         compendium_canvas_prefs: Athanor,
@@ -154,6 +155,11 @@ arca::statements! { CompendiumTables;
     DROP_STATE = delete compendium_frame_state
         where "binding = :binding AND key <> '' AND value IS NULL AND revision <= :through";
     DROP_BINDING = delete compendium_frame_state where "binding = :binding";
+
+    SENT_KEYS = query "SELECT s.key FROM own_compendium_frame_sent s
+        WHERE s.thread_id = :thread ORDER BY s.key";
+    ADD_SENT = insert compendium_frame_sent (thread_id, key);
+    DROP_SENT = delete compendium_frame_sent where "thread_id = :thread";
 
     PAGE = query "SELECT p.entry, p.manifest, p.files_digest, p.files_bytes, p.revision
         FROM own_compendium_pages p";

@@ -19,22 +19,22 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::{
-    Actor, AthanorId, Class, EntryRef, FrameId, Operation, Reason, Refusal, Revision, ScopeId,
-    ScopeSet, SharedThreadId, ThreadId, ThreadRef,
+    Actor, AthanorId, Class, EntryRef, FrameId, Operation, PersonId, Reason, Refusal, Revision,
+    ScopeId, ScopeSet, SharedThreadId, ThreadId, ThreadRef,
 };
 use sanctum::{Admitted, Clearance, Flow, FrameBinding, Said, Widening};
 
 use crate::Core;
 use crate::entries::tincture_files;
-use crate::events::FRAME_STATE;
+use crate::events::{self, FRAME_SENT, FRAME_STATE, FrameSent};
 use crate::manifest::Manifest;
-use crate::ops::FramePut;
+use crate::ops::{FramePage, FramePageArgs, FramePut};
 use crate::rows::{CORRUPT, Columns, NOT_FOUND as NO_ENTRY, every_version, number, text_or_null};
 use crate::state::{self, Met, REMEMBERED, StateKey};
 use crate::tables::{
-    ADD_PAGE, ADD_STATE, CompendiumTables, DROP_PAGE, DROP_STATE, FIRST_SERVED, OPENED_NO_MORE,
-    OPENED_ON, PAGE, SERVED, SERVED_OF, SERVES, SERVES_NO_MORE, SET_STATE, STATE, STATE_AFTER,
-    STATE_GONE, STATE_KEPT,
+    ADD_PAGE, ADD_SENT, ADD_STATE, CompendiumTables, DROP_PAGE, DROP_SENT, DROP_STATE,
+    FIRST_SERVED, OPENED_NO_MORE, OPENED_ON, PAGE, SENT_KEYS, SERVED, SERVED_OF, SERVES,
+    SERVES_NO_MORE, SET_STATE, STATE, STATE_AFTER, STATE_GONE, STATE_KEPT,
 };
 use crate::tincture::rules::{FramePolicy, content_type};
 
@@ -238,6 +238,16 @@ pub enum PageWriter<'a, O: SetsPage> {
     Flow(&'a Said),
 }
 
+impl SetsPage for FramePage {
+    fn sets(args: &FramePageArgs) -> PageSet<'_> {
+        PageSet {
+            thread: args.thread,
+            canvas: &args.canvas,
+            at: Revision(args.at),
+        }
+    }
+}
+
 /// What a write came to.
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
@@ -295,6 +305,20 @@ impl StateRow {
         let read = |text: &String| json::read(text.as_bytes()).map_err(|_| CORRUPT);
         self.value.as_ref().map(read).transpose()
     }
+
+    /// It as whoever reads the rows of `scope` is given it.
+    fn kept(self, scope: ScopeId) -> Result<Kept, Refusal> {
+        let value = self.value()?;
+        let mut sources = self.sources;
+        sources.insert(scope);
+        Ok(Kept {
+            key: StateKey::parse(&self.key).map_err(|_| CORRUPT)?,
+            value,
+            revision: self.revision,
+            at: self.at,
+            sources,
+        })
+    }
 }
 
 struct Sum {
@@ -316,6 +340,15 @@ struct Gone(Revision);
 impl Record for Gone {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         row.count("revision").map(|it| Self(Revision(it)))
+    }
+}
+
+/// A key a page said to its person's Aqua.
+struct SentRow(String);
+
+impl Record for SentRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        row.text("key").map(|key| Self(key.to_owned()))
     }
 }
 
@@ -477,6 +510,10 @@ pub struct PageCopy {
 }
 
 impl PageCopy {
+    pub(crate) fn manifest(&self) -> Digest {
+        self.manifest.digest
+    }
+
     /// At its version.
     pub fn entry(&self) -> &EntryRef {
         &self.manifest.entry
@@ -670,20 +707,10 @@ impl Frames {
         let found: Vec<StateRow> = rows.many(STATE_AFTER, from)?;
         let mut kept = Vec::new();
         for row in found {
-            let value = row.value()?;
             // A reader from the start is told of what is there alone.
-            if value.is_none() && after == Revision(0) {
-                continue;
+            if row.value.is_some() || after != Revision(0) {
+                kept.push(row.kept(rows.scope())?);
             }
-            let mut sources = row.sources;
-            sources.insert(rows.scope());
-            kept.push(Kept {
-                key: StateKey::parse(&row.key).map_err(|_| CORRUPT)?,
-                value,
-                revision: row.revision,
-                at: row.at,
-                sources,
-            });
         }
         Ok(kept)
     }
@@ -737,6 +764,55 @@ impl Frames {
     ) -> Result<StateWrite, Refusal> {
         let flow = self.core.sanctum.flow();
         write_shared(tx, by, (key, value, at), |said| cleared(&flow, tx, said))
+    }
+
+    /// Says `key` of what a page of `thread` keeps to its person's Aqua. The
+    /// thread is owed one record until the Aqua is told, and is told each key
+    /// as it stands then.
+    pub(crate) fn sends(
+        &self,
+        tx: &AthanorTx<'_, '_>,
+        (thread, person): (ThreadId, PersonId),
+        key: &StateKey,
+        revision: Revision,
+    ) -> Result<(), Refusal> {
+        let id = thread.to_string();
+        let sent: Vec<SentRow> = tx.many(SENT_KEYS, [("thread", Column::Text(&id))])?;
+        if sent.iter().any(|SentRow(it)| it == key.as_str()) {
+            return Ok(());
+        }
+        if sent.is_empty() {
+            events::owe(tx, FRAME_SENT, &id, revision, &FrameSent { thread, person })?;
+        }
+        let row = [
+            ("thread_id", Column::Text(&id)),
+            ("key", Column::Text(key.as_str())),
+        ];
+        tx.run(ADD_SENT, row)?;
+        Ok(())
+    }
+
+    /// What pages of `thread` said to its person's Aqua and it was not told
+    /// yet, each key as it stands, for whoever tells it in `tx`.
+    pub fn takes_sent(
+        &self,
+        tx: &AthanorTx<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Vec<Kept>, Refusal> {
+        let id = thread.to_string();
+        let of = [("thread", Column::Text(&id))];
+        let sent: Vec<SentRow> = tx.many(SENT_KEYS, of)?;
+        tx.run(DROP_SENT, of)?;
+        let binding = placed(tx.scope(), &Binding::Thread(thread))?;
+        let mut kept = Vec::new();
+        for SentRow(key) in sent {
+            // One that was removed so long ago that it is forgotten says
+            // nothing any more.
+            if let Some(row) = row(tx, &binding, &key)? {
+                kept.push(row.kept(tx.scope())?);
+            }
+        }
+        Ok(kept)
     }
 
     /// The canvas version named, or the active one, to copy into a shared

@@ -76,7 +76,6 @@ pub struct FramePolicy {
     sandbox: &'static str,
     connections: &'static str,
     invokes: Vec<EntryRef>,
-    actions: Vec<String>,
     requests: Vec<OpName>,
     canvas: Option<Canvas>,
 }
@@ -88,7 +87,6 @@ pub struct FramePolicy {
 pub enum Ask<'a> {
     /// A run, as the frame's person.
     Invoke(&'a EntryRef),
-    Action(&'a str),
     Stream(&'a str),
     /// At the revision the page read.
     Put,
@@ -124,15 +122,9 @@ impl FramePolicy {
     /// has no page.
     pub(crate) fn of(manifest: &Manifest) -> Option<Self> {
         let page = manifest.page.as_ref()?;
-        let named = |ask: &String| OpName::parse(ask);
-        let is_canvas = page.canvas.is_some();
         // A canvas asks for no operation: what it may do it does.
-        let requests = manifest
-            .asks
-            .iter()
-            .filter_map(named)
-            .filter(|_| !is_canvas);
-        let actions = manifest.asks.iter().filter(|ask| named(ask).is_none());
+        let asks = manifest.asks.iter().filter(|_| page.canvas.is_none());
+        let requests = asks.filter_map(|ask| OpName::parse(ask));
         Some(Self {
             entry: manifest.entry.clone(),
             manifest: manifest.digest,
@@ -142,7 +134,6 @@ impl FramePolicy {
             sandbox: SANDBOX,
             connections: CONNECTIONS,
             invokes: manifest.invokes.clone(),
-            actions: actions.cloned().collect(),
             requests: requests.collect(),
             canvas: page.canvas.clone(),
         })
@@ -199,7 +190,6 @@ impl FramePolicy {
         let listed = |items: &[String], item: &str| items.iter().any(|it| it == item);
         match *ask {
             Ask::Invoke(reagent) => self.invokes.contains(reagent),
-            Ask::Action(name) => listed(&self.actions, name),
             Ask::Stream(name) => {
                 OWN_STREAMS.contains(&name) || canvas.is_some_and(|it| listed(&it.data, name))
             }
@@ -328,7 +318,6 @@ mod tests {
                 &Ask::Invoke(&EntryRef::parse(reagent).unwrap()),
             );
         }
-        asked("action", Some("refresh"), &Ask::Action("refresh"));
         for stream in [
             "frame.state",
             "frame.told",
@@ -421,7 +410,7 @@ mod tests {
     #[test]
     fn a_frame_asks_within_what_its_manifest_declares_and_no_further() {
         let app = policy(
-            r#"{"name":"a","publisher":"local","version":"1.0.0","asks":["refresh","schedule.create"],
+            r#"{"name":"a","publisher":"local","version":"1.0.0","asks":["schedule.create"],
                 "tincture":{"entry":"index.html"}}"#,
         );
         let (listed, other) = (
@@ -432,9 +421,6 @@ mod tests {
         assert!(app.allows(&request(&listed, true)));
         // Behind the screen, or for what its release does not name.
         assert!(!app.allows(&request(&listed, false)) && !app.allows(&request(&other, true)));
-        assert!(
-            app.allows(&Ask::Action("refresh")) && !app.allows(&Ask::Action("schedule.create"))
-        );
         assert!(!app.allows(&Ask::Credential { shown: false }));
         assert!(!app.allows(&Ask::Stream("cards.changes")) && !app.allows(&Ask::Prefs));
         assert!(!app.allows(&Ask::Title(&"x".repeat(MAX_TITLE_CHARS + 1))));

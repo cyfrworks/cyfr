@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: runs
+owner: opus
+
+streams:
+  # The newest of them, and each as it begins and ends. None says what it
+  # returned, nor a failure in words: its class and cause are all.
+  runs.changes:
+    summary: Your runs, as a canvas draws them.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/Drawn" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+
+$defs:
+  # A run, as tests/fixtures/tincture_wire.json has one.
+  Drawn: { x-document: { maxBytes: 8192 } }

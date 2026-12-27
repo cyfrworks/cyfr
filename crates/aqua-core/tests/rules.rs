@@ -5,11 +5,11 @@
 //! comes to, and as what holds of every turn whatever happens to it.
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, CardSpec, Decision, Delta, EndReason, FrameTarget,
-    MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PLACE_CARD,
-    PendingCall, Phase, Place, SAY_ALOUD, ScheduleNote, Settlement, StateKey, StepRecord,
-    StopReason, TimerId, ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget, TurnEvent,
-    TurnState, WRITE_FRAME_STATE, WaitFor, Widening, step,
+    BrainEnd, BrainRequest, CallId, CardEdit, CardOf, CardsSpec, Decision, Delta, EndReason,
+    FrameTarget, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind,
+    PUT_CARDS, PendingCall, Phase, Place, SAY_ALOUD, ScheduleNote, Settlement, StateKey,
+    StepRecord, StopReason, TimerId, ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget,
+    TurnEvent, TurnState, WRITE_FRAME_STATE, WaitFor, Widening, step,
 };
 use prima::json::{Document, Value};
 use prima::testkit::{read_back, stored};
@@ -117,7 +117,7 @@ fn fired() -> TurnEvent {
 }
 
 fn idle() -> TurnState {
-    let offered = ["run.start", SAY_ALOUD, PLACE_CARD, WRITE_FRAME_STATE];
+    let offered = ["run.start", SAY_ALOUD, PUT_CARDS, WRITE_FRAME_STATE];
     TurnState {
         phase: Phase::Idle,
         thread_kind: OwnThreadKind::Daily,
@@ -195,7 +195,7 @@ fn did(decision: &Decision) -> Did {
         Decision::CallTool(_) => Did::CallTool,
         Decision::PostMessage(_) => Did::Post,
         Decision::SayAloud { .. } => Did::Say,
-        Decision::PlaceCard(_) => Did::Place,
+        Decision::PutCards(_) => Did::Place,
         Decision::WriteFrameState { .. } => Did::Write,
         Decision::RequestScopeCard(_) => Did::AskScope,
         Decision::Wait(_) => Did::Wait,
@@ -256,7 +256,11 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
         (
             "a card to place",
             asked(),
-            TurnEvent::BrainToolCall(asks("c1", PLACE_CARD, r#"{"kind":"poll","content":{}}"#)),
+            TurnEvent::BrainToolCall(asks(
+                "c1",
+                PUT_CARDS,
+                r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#,
+            )),
             Phase::AwaitTool,
             vec![Did::Place],
         ),
@@ -587,16 +591,20 @@ fn a_turn_asked_beside_no_thread_says_nothing_aloud() {
     };
     let place = asks(
         "c2",
-        PLACE_CARD,
-        r#"{"kind":"poll","content":{},"beside":true}"#,
+        PUT_CARDS,
+        r#"{"cards":[{"card_kind":"poll","title":"Tea?"}],"beside":true}"#,
     );
     let events = [says("c1"), place].map(TurnEvent::BrainToolCall);
     let (state, decided) = after(alone.clone(), events);
     assert_eq!((decided.len(), state.pending.len()), (0, 0));
     // In its own thread it places what it likes.
-    let own = asks("c3", PLACE_CARD, r#"{"kind":"poll","content":{}}"#);
+    let own = asks(
+        "c3",
+        PUT_CARDS,
+        r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#,
+    );
     let (_, decided) = step(&alone, TurnEvent::BrainToolCall(own));
-    let [Decision::PlaceCard(CardSpec { place, .. })] = &decided[..] else {
+    let [Decision::PutCards(CardsSpec { place, .. })] = &decided[..] else {
         panic!("{decided:?}")
     };
     assert_eq!(*place, Place::Own);
@@ -985,12 +993,21 @@ fn nothing_a_brain_wrote_is_printed() {
             thread: beside(),
             line: NewMessage { body: text() },
         },
-        Decision::PlaceCard(CardSpec {
+        Decision::PutCards(CardsSpec {
             call: named(),
             place: Place::Own,
-            kind: text(),
-            acts: vec![],
-            content: answer.clone(),
+            cards: vec![CardEdit {
+                of: CardOf::New { name: Some(text()) },
+                kind: Some(text()),
+                title: Some(text()),
+                text: Some(text()),
+                mark: None,
+                asks: None,
+                choices: Some(vec![text()]),
+                inside: None,
+                after: None,
+                params: Some(answer.clone()),
+            }],
         }),
         Decision::WriteFrameState {
             call: named(),
@@ -1024,8 +1041,14 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             Just(("nothing", "{}")),
             Just((SAY_ALOUD, SAID)),
             Just((SAY_ALOUD, "{}")),
-            Just((PLACE_CARD, r#"{"kind":"poll","content":{},"beside":true}"#)),
-            Just((PLACE_CARD, r#"{"kind":"poll","content":{}}"#)),
+            Just((
+                PUT_CARDS,
+                r#"{"cards":[{"card_kind":"poll","title":"Tea?"}],"beside":true}"#
+            )),
+            Just((
+                PUT_CARDS,
+                r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#
+            )),
             Just((WRITE_FRAME_STATE, WRITTEN)),
         ],
     )

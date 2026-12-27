@@ -35,7 +35,7 @@ use super::live::{live, signs_in};
 use super::turns::{Home, calls, ended, home, lines, me, raw, says, turn};
 
 /// The call `O` of `args` as `who`, under `key`, as the Gate lets it in.
-async fn admitted<O: Operation>(
+pub(super) async fn admitted<O: Operation>(
     home: &Home,
     who: PersonId,
     key: &str,
@@ -445,58 +445,6 @@ async fn a_call_the_brain_was_not_offered_or_that_does_not_read_is_refused_and_t
     }
     assert_eq!(told.matches(r#""is-error":true"#).count(), 3, "{told}");
     assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Answered");
-}
-
-fn places(args: &Value) -> Value {
-    calls("place_card", &args.to_string())
-}
-
-#[tokio::test]
-async fn a_card_a_turn_places_is_read_in_the_thread_and_using_it_is_said_to_aqua() {
-    let poll = json!({ "kind": "poll", "content": { "q": "Tea?" }, "acts": ["yes", "no"] });
-    let script = Scripted::default()
-        .then(ended(&places(&poll)))
-        .then(ended(&says("Asked.")))
-        .then(ended(&says("Tea it is.")));
-    let home = home(script);
-    let thread = home.say("k1", "Ask me about tea").await;
-    home.carry().await;
-    let read = home.read(me(), thread).await;
-    let expected = [
-        (1, "person: Ask me about tea"),
-        (3, "card: poll"),
-        (4, "aqua: Asked."),
-        (5, "Answered"),
-    ];
-    assert_eq!(read, lines(expected));
-
-    let act =
-        |act: &str, seen: u64| json!({ "thread": thread, "card": 3, "act": act, "seen": seen });
-    // Only what the card declares is done with it.
-    let refused = refused!(&home, me(), CardHandlers::act, CardAct, act("maybe", 1));
-    assert_eq!(refused, Class::InvalidArgument);
-    let acted = op!(&home, CardHandlers::act, CardAct, "a1", act("yes", 1));
-    assert!(matches!(acted, CardActAnswer::Acted { revision: 2 }));
-    // Whoever saw it before that is told it is another by now.
-    let late = op!(&home, CardHandlers::act, CardAct, "a2", act("no", 1));
-    assert!(matches!(late, CardActAnswer::Changed { revision: 2 }));
-    // It is said to their Aqua, which answers it.
-    home.carry().await;
-    let read = home.read(me(), thread).await;
-    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
-    let after = [
-        "aqua: Asked.",
-        "Answered",
-        "card: poll yes",
-        "home: Card 3: yes.",
-        "aqua: Tea it is.",
-        "Answered",
-    ];
-    assert_eq!(said[1..], after);
-    // Nobody else uses it: it is no card of theirs.
-    let stranger = people().seated[1];
-    let refused = refused!(&home, stranger, CardHandlers::act, CardAct, act("no", 2));
-    assert_eq!(refused, Class::NotFound);
 }
 
 #[tokio::test]
@@ -1204,16 +1152,16 @@ async fn written_from(home: &Home, thread: prima::ThreadId) -> Vec<ScopeSet> {
     read.await.unwrap()
 }
 
-/// A card that was written from what another lent is pressed. What the
-/// home says of that was written from the same, and whoever answers it has
-/// read it: nothing of it is left behind with the card.
+/// A card that was written from what another lent is answered. What the home
+/// says of that was written from the same, and whoever answers it has read
+/// it: nothing of it is left behind with the card.
 #[tokio::test]
-async fn what_a_card_was_written_from_is_read_by_whoever_answers_its_press() {
+async fn what_a_card_was_written_from_is_read_by_whoever_answers_what_is_done_with_it() {
     let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
-    let poll = json!({ "kind": "poll", "content": { "q": "?" }, "acts": ["yes"] });
+    let poll = json!({ "cards": [{ "card_kind": "question", "title": "Tea?", "asks": "words" }] });
     let script = Scripted::default()
         .then(ended(&calls("note-list", "{}")))
-        .then(ended(&places(&poll)))
+        .then(ended(&calls("put_cards", &poll.to_string())))
         .then(ended(&says("Asked.")))
         .then(Ok(RunState::Running));
     let home = home(script);
@@ -1225,10 +1173,9 @@ async fn what_a_card_was_written_from_is_read_by_whoever_answers_its_press() {
     let asks = json!({ "body": "Ask me", "thread": thread });
     home.send(&person(me()), "k1", asks).await.unwrap();
     home.carry().await;
-    let read = home.read(me(), thread).await;
-    let place = read.iter().find(|(_, it)| it == "card: poll").unwrap().0;
-    let press = json!({ "thread": thread, "card": place, "act": "yes", "seen": 1 });
-    let acted = op!(&home, CardHandlers::act, CardAct, "a1", press);
+    let card = super::cards::list(&home, thread, json!({})).await.remove(0);
+    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card } }] });
+    let acted = op!(&home, CardHandlers::act, CardAct, "a1", drops);
     assert!(matches!(acted, CardActAnswer::Acted { .. }));
     let sources = written_from(&home, thread).await;
     assert!(sources.last().unwrap().contains(&lent), "{sources:?}");

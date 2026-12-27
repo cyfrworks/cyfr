@@ -71,7 +71,7 @@ async fn a_program_answers_a_turn_and_rests_for_the_threads_next() {
         .map(|it| it["name"].as_str().unwrap())
         .collect();
     assert!(
-        named.contains(&"note-add") && named.contains(&"place_card"),
+        named.contains(&"note-add") && named.contains(&"put_cards"),
         "{named:?}"
     );
 

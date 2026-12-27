@@ -8,11 +8,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use arca::{AthanorRead, Lane};
+use arca::{AthanorRead, AthanorTx, Lane};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
+use prima::json::Value;
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, Refusal, ThreadId};
+use prima::{AthanorId, EntryRef, PersonId, Refusal, Revision, ScopeSet, ThreadId};
 use sanctum::testing::NoQuota;
 use sanctum::{EntryFacts, FrameFacts, Sanctum};
 
@@ -23,8 +24,8 @@ use crate::rows::Held;
 use crate::seed::FETCHED;
 use crate::version::{Provenance, served};
 use crate::{
-    BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, Output, Shipped,
-    Toolchain, VersionId, bundle,
+    Binding, BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, FramePolicy,
+    Frames, Output, Shipped, StateKey, StateWrite, Toolchain, VersionId, bundle,
 };
 
 /// One version a shelf has, and its bytes.
@@ -217,6 +218,36 @@ impl OwnThreads for EveryThread {
             title: "Move the blog".to_owned(),
         }))
     }
+}
+
+/// Keeps `value` under `key` for the pages of `thread`, which is `person`'s
+/// own, and says it to their Aqua, as a press in one of them does.
+pub fn sends(
+    frames: &Frames,
+    tx: &AthanorTx<'_, '_>,
+    (thread, person): (ThreadId, PersonId),
+    (key, value): (&str, &Value),
+    drew_on: &ScopeSet,
+) -> Result<Revision, Refusal> {
+    let (binding, key) = (Binding::Thread(thread), StateKey::parse(key)?);
+    let at = frames.state(tx, &binding, Revision(0))?;
+    let at = at.iter().find(|it| it.key == key).map(|it| it.revision);
+    let at = at.unwrap_or_default();
+    match frames.write_own(tx, &binding, drew_on, &key, value, at)? {
+        StateWrite::Written { revision } => {
+            frames.sends(tx, (thread, person), &key, revision)?;
+            Ok(revision)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The rules of a frame of the tincture `entry`, whose manifest is
+/// `manifest`.
+pub fn policy(entry: &str, manifest: &str) -> FramePolicy {
+    let entry = EntryRef::parse(entry).expect("an entry");
+    let manifest = Manifest::read(&entry, manifest.as_bytes()).expect("a manifest");
+    FramePolicy::of(&manifest).expect("a tincture")
 }
 
 /// What the Gate is told of every entry CYFR ships.

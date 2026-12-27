@@ -15,17 +15,18 @@ use std::net::IpAddr;
 
 use arca::{Head, Lane, ScopedTx};
 use compendium::ops::{
-    BuildToolchains, EntrySearch, FrameHandlers, FrameOpen, FramePrefs, FramePut, FrameState,
-    LayoutChanges, LayoutPut, RegistrySet, SourceWrite,
+    BuildToolchains, EntrySearch, FrameHandlers, FrameOpen, FramePage, FramePrefs, FramePut,
+    FrameState, LayoutChanges, LayoutPut, RegistrySet, SourceWrite,
 };
-use compendium::testkit::FakeBuilds;
+use compendium::testkit::{EveryThread, FakeBuilds};
 use compendium::{Compendium, Shipped};
 use emissary::testkit::{Folder, prism};
 use emissary::{AsyncConn, Dials, Emissary, ShellBundle, Site};
 use opus::ops::{
     FeedList, FeedValues, FileList, FileWrite, ProgramCreate, ProgramList, ProgramOutput,
-    RunEvents, RunHandlers, RunList, RunStart, ScheduleList, ScheduleSet, ToolserverList,
-    UsageRead, WebhookList,
+    RunEvents, RunHandlers, RunList, RunStart, RunsChanges, RunsHandlers, ScheduleList,
+    ScheduleRunsChanges, ScheduleRunsHandlers, ScheduleSet, SchedulesChanges, SchedulesHandlers,
+    ToolserverList, UsageRead, WebhookList,
 };
 use opus::testkit::Scripted;
 use opus::{EgressPolicy, Opus, RUN_ENDED, RunEnd};
@@ -211,6 +212,108 @@ impl Stream for Events {
     }
 }
 
+/// What a page does with cards of its thread, and the link it opens of one,
+/// each as whoever owns them is asked.
+pub struct ActsOnCards;
+pub struct OpensLink;
+pub struct ReadsCards;
+
+/// What is asked of the cards of a thread, whatever that is.
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "Self")]
+pub struct OnCards {
+    pub thread: ThreadRef,
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, Value>,
+}
+prima::object_only!(OnCards);
+unbounded!(OnCards);
+
+impl Operation for ActsOnCards {
+    const NAME: OpName = OpName::declared("card.act");
+    const DECL: &'static OpDecl = &OpDecl {
+        name: Self::NAME,
+        caller: CallerClass::Person,
+        replay: Replay::Safe,
+        ..*Send::DECL
+    };
+    type Args = OnCards;
+    type Answer = Value;
+
+    fn thread(args: &OnCards) -> Option<ThreadRef> {
+        Some(args.thread)
+    }
+}
+
+impl Operation for OpensLink {
+    const NAME: OpName = OpName::declared("card.open_link");
+    const DECL: &'static OpDecl = &OpDecl {
+        name: Self::NAME,
+        caller: CallerClass::Person,
+        replay: Replay::Safe,
+        ..*Send::DECL
+    };
+    type Args = OnCards;
+    type Answer = Value;
+
+    fn thread(args: &OnCards) -> Option<ThreadRef> {
+        Some(args.thread)
+    }
+}
+
+impl Stream for ReadsCards {
+    const NAME: StreamName = StreamName::declared("cards.changes");
+    const DECL: &'static StreamDecl = &StreamDecl {
+        name: Self::NAME,
+        kind: StreamKind::Projection,
+        replay_items: 0,
+        ..*Events::DECL
+    };
+    type Subject = OfThread;
+    type Item = Value;
+
+    fn thread(subject: &OfThread) -> Option<ThreadRef> {
+        Some(subject.thread)
+    }
+}
+
+/// The cards of every thread: what was asked of them, and what is answered.
+#[derive(Default)]
+pub struct Cards {
+    /// Each call and each reading, by its name and with all it said.
+    asked: Mutex<Vec<(String, Value)>>,
+    /// What the next calls are answered, in order.
+    answers: Mutex<std::collections::VecDeque<Value>>,
+    /// What every reader is told, in order.
+    told: watch::Sender<Vec<Value>>,
+}
+
+impl Cards {
+    /// What was asked since this was last looked at.
+    pub fn asked(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+
+    pub fn answers(&self, next: Value) {
+        self.answers.lock().unwrap().push_back(next);
+    }
+
+    pub fn tells(&self, items: impl IntoIterator<Item = Value>) {
+        self.told.send_modify(|told| told.extend(items));
+    }
+
+    fn meets(&self, name: &str, args: &OnCards) -> Value {
+        let mut said = args.rest.clone();
+        said.insert("thread".to_owned(), json!(args.thread));
+        self.asked
+            .lock()
+            .unwrap()
+            .push((name.to_owned(), Value::Object(said)));
+        let next = self.answers.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| panic!("nobody answers {name}"))
+    }
+}
+
 /// What was said in the thread and by whom, each at its place from 1.
 pub struct Thread {
     said: watch::Sender<Vec<Value>>,
@@ -258,6 +361,29 @@ impl Thread {
     }
 }
 
+/// What `Cards::tells` told, to one reader.
+struct Drawing {
+    told: watch::Receiver<Vec<Value>>,
+    after: usize,
+    _grant: Grant<ReadsCards>,
+}
+
+impl Items<Event<Value>> for Drawing {
+    fn next(&mut self) -> BoxFuture<'_, Option<Event<Value>>> {
+        Box::pin(async move {
+            loop {
+                let next = self.told.borrow_and_update().get(self.after).cloned();
+                if let Some(data) = next {
+                    self.after += 1;
+                    let seq = Seq(self.after as u64);
+                    return Some(Event { seq, data });
+                }
+                self.told.changed().await.ok()?;
+            }
+        })
+    }
+}
+
 struct Reading {
     thread: Arc<Thread>,
     said: watch::Receiver<Vec<Value>>,
@@ -298,6 +424,7 @@ struct Parted {
     compendium: Arc<Compendium>,
     opus: Arc<Opus>,
     thread: Arc<Thread>,
+    cards: Arc<Cards>,
     /// Whether what the Gate lets through to nobody's handler is refused
     /// there, where it otherwise fails the test.
     reached: AtomicBool,
@@ -424,6 +551,23 @@ impl Handlers for Roster {
                 "frame.open" => answers!(FrameOpen, of.compendium, FrameHandlers::open),
                 "frame.prefs" => answers!(FramePrefs, of.compendium, FrameHandlers::prefs),
                 "frame.put" => answers!(FramePut, of.compendium, FrameHandlers::put),
+                "frame.page" => answers!(FramePage, of.compendium, FrameHandlers::page),
+                "card.act" => {
+                    let cards = of.cards.clone();
+                    let first = move |call: Admitted<ActsOnCards>| -> Answered<Value> {
+                        Box::pin(async move { Ok(cards.meets("card.act", call.args())) })
+                    };
+                    gate.answer::<ActsOnCards>(&caller, raw, first, unrepeatable)
+                        .await
+                }
+                "card.open_link" => {
+                    let cards = of.cards.clone();
+                    let first = move |call: Admitted<OpensLink>| -> Answered<Value> {
+                        Box::pin(async move { Ok(cards.meets("card.open_link", call.args())) })
+                    };
+                    gate.answer::<OpensLink>(&caller, raw, first, unrepeatable)
+                        .await
+                }
                 "invitation.create" => {
                     answers!(InvitationCreate, of.sanctum, InvitationHandlers::create)
                 }
@@ -494,7 +638,36 @@ impl Handlers for Roster {
         let of = self.0.get().and_then(Weak::upgrade).unwrap();
         Box::pin(async move {
             let gate = of.sanctum.gate();
+            macro_rules! draws {
+                ($stream:ty, $by:path) => {{
+                    let grant = gate.open::<$stream>(&asked.caller, asked.subject).await?;
+                    let ends = grant.ends().clone();
+                    let items = $by(&*of.opus, grant, asked.after).await?;
+                    Ok(Subscription::new(<$stream>::DECL, items.into_json(), ends))
+                }};
+            }
             match asked.name.as_str() {
+                "runs.changes" => draws!(RunsChanges, RunsHandlers::changes),
+                "schedules.changes" => draws!(SchedulesChanges, SchedulesHandlers::changes),
+                "schedule_runs.changes" => {
+                    draws!(ScheduleRunsChanges, ScheduleRunsHandlers::changes)
+                }
+                "cards.changes" => {
+                    let grant = gate
+                        .open::<ReadsCards>(&asked.caller, asked.subject)
+                        .await?;
+                    let read = json!({ "thread": grant.subject().thread });
+                    let mut met = of.cards.asked.lock().unwrap();
+                    met.push(("cards.changes".to_owned(), read));
+                    let ends = grant.ends().clone();
+                    let items = Drawing {
+                        told: of.cards.told.subscribe(),
+                        after: 0,
+                        _grant: grant,
+                    };
+                    let items = Source::new(items).into_json();
+                    Ok(Subscription::new(ReadsCards::DECL, items, ends))
+                }
                 "system.cards" => {
                     let grant = gate
                         .open::<SystemCards>(&asked.caller, asked.subject)
@@ -645,6 +818,7 @@ pub struct House {
     pub opus: Arc<Opus>,
     pub runs: Scripted,
     pub thread: Arc<Thread>,
+    pub cards: Arc<Cards>,
     pub custody: FakeCustody,
     pub directory: Arc<Directory>,
     pub clock: Clock,
@@ -676,6 +850,9 @@ impl House {
             catalog: catalog
                 .with::<Send>()
                 .with::<Stop>()
+                .with::<ActsOnCards>()
+                .with::<OpensLink>()
+                .with_stream::<ReadsCards>()
                 .with_stream::<Events>(),
             handlers: roster.clone(),
             entries: Arc::new(compendium::ports::Facts),
@@ -689,12 +866,18 @@ impl House {
         let domains = [compendium::DOMAIN, opus::DOMAIN, emissary::DOMAIN];
         let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&domains)));
         let seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed");
-        let compendium = Arc::new(Compendium::new(
+        let compendium = Compendium::new(
             sanctum.clone(),
             Arc::new(FakeBuilds::default()),
             Arc::new(NoQuota),
             Shipped::all(&seed).unwrap(),
-        ));
+        );
+        // Everyone has whichever thread of their own they name.
+        let threads = EveryThread {
+            but: None,
+            crews: None,
+        };
+        let compendium = Arc::new(compendium.drawing(Arc::new(threads)));
         compendium.start();
         let opus = Arc::new(runs.opus(sanctum.clone(), compendium.clone()));
         let thread = Arc::new(Thread {
@@ -703,11 +886,13 @@ impl House {
             revoked: Token::new(),
             sent: Mutex::default(),
         });
+        let cards = Arc::new(Cards::default());
         let parted = Arc::new(Parted {
             sanctum: sanctum.clone(),
             compendium: compendium.clone(),
             opus: opus.clone(),
             thread: thread.clone(),
+            cards: cards.clone(),
             reached: AtomicBool::new(false),
         });
         roster.0.set(Arc::downgrade(&parted)).unwrap();
@@ -742,6 +927,7 @@ impl House {
             opus,
             runs,
             thread,
+            cards,
             custody,
             directory,
             clock,

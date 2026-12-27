@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Opus's eight families, held to their catalog files at the Gate: every
+//! Opus's eleven families, held to their catalog files at the Gate: every
 //! generated example is read or refused as it says, for a caller on every
 //! plane its operation is offered on; and every operation is let through or
 //! refused for every kind of caller as `contracts/authority.json` and its
@@ -16,9 +16,9 @@ use opus::ops::{
     FeedDelete, FeedList, FeedSet, FeedValues, FileAccept, FileDecline, FileDelete, FileList,
     FileMove, FileOffer, FileOffers, FileRead, FileWithdraw, FileWrite, ProgramCreate,
     ProgramDelete, ProgramList, ProgramOutput, ProgramSession, ProgramUpdate, RunEvents, RunGet,
-    RunList, RunStart, RunStop, ScheduleDelete, ScheduleList, ScheduleSet, ToolserverCall,
-    ToolserverCreate, ToolserverDelete, ToolserverList, ToolserverUpdate, UsageRead, WebhookCreate,
-    WebhookDelete, WebhookList,
+    RunList, RunStart, RunStop, RunsChanges, ScheduleDelete, ScheduleList, ScheduleRunsChanges,
+    ScheduleSet, SchedulesChanges, ToolserverCall, ToolserverCreate, ToolserverDelete,
+    ToolserverList, ToolserverUpdate, UsageRead, WebhookCreate, WebhookDelete, WebhookList,
 };
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
 use prima::testkit::contracts_json;
@@ -36,12 +36,15 @@ use serde::de::DeserializeOwned;
 use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Value, json};
 
-const FAMILIES: [&str; 8] = [
+const FAMILIES: [&str; 11] = [
     "feed",
     "file",
     "program",
     "run",
+    "runs",
     "schedule",
+    "schedule_runs",
+    "schedules",
     "toolserver",
     "usage",
     "webhook",
@@ -257,7 +260,7 @@ impl Homes {
 }
 
 #[tokio::test]
-async fn every_example_of_the_eight_families_is_met_as_it_says_by_every_caller() {
+async fn every_example_of_the_eleven_families_is_met_as_it_says_by_every_caller() {
     let mut homes = Homes::new().await;
     homes.operation::<FeedDelete>().await;
     homes.operation::<FeedList>().await;
@@ -296,6 +299,9 @@ async fn every_example_of_the_eight_families_is_met_as_it_says_by_every_caller()
     homes.stream::<FeedValues>().await;
     homes.stream::<ProgramOutput>().await;
     homes.stream::<RunEvents>().await;
+    homes.stream::<RunsChanges>().await;
+    homes.stream::<ScheduleRunsChanges>().await;
+    homes.stream::<SchedulesChanges>().await;
 
     // And there is no other.
     let catalog = opus::ops::declare(Catalog::default());
@@ -384,7 +390,7 @@ async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
 /// contracts.md §4.6 and opus.md §3.1, §4: how many there are, who is
 /// offered each, and what is signed for.
 #[test]
-fn the_eight_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
+fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
     let catalog = opus::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
     assert_eq!(operations.len(), 34);

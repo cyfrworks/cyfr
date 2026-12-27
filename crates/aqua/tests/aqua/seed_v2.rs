@@ -85,6 +85,8 @@ impl Drop for Release {
 struct Takes {
     named: BTreeSet<String>,
     required: BTreeSet<String>,
+    /// What each item of a list it takes has.
+    of_items: BTreeSet<String>,
 }
 
 /// The operations a turn may call, as the catalog's own files declare them.
@@ -92,7 +94,11 @@ fn of_turns() -> BTreeMap<String, Takes> {
     let mut found = BTreeMap::new();
     for (path, bytes) in files(&root().join("contracts/catalog")) {
         let text = String::from_utf8(bytes).unwrap();
-        let (_, operations) = text.split_once("\noperations:\n").expect(&path);
+        // A family of streams alone has none.
+        let Some((_, operations)) = text.split_once("\noperations:\n") else {
+            assert!(text.contains("\nstreams:\n"), "{path}");
+            continue;
+        };
         let mut at: Option<(String, Takes, bool)> = None;
         let mut in_args = false;
         for line in operations.lines().chain(["end:"]) {
@@ -140,7 +146,10 @@ fn of_itself() -> BTreeMap<String, Takes> {
         let schema: Value = serde_json::from_str(&tool.parameters).unwrap();
         let named = schema["properties"].as_object().unwrap().keys().cloned();
         let required = schema["required"].as_array().unwrap().iter();
+        let arguments = schema["properties"].as_object().unwrap().values();
+        let of_items = arguments.filter_map(|it| it["items"]["properties"].as_object());
         let takes = Takes {
+            of_items: of_items.flat_map(|it| it.keys().cloned()).collect(),
             named: named.collect(),
             required: required.map(|it| it.as_str().unwrap().to_owned()).collect(),
         };
@@ -248,7 +257,10 @@ fn unknown(text: &str, tools: &BTreeMap<String, Takes>) -> BTreeSet<String> {
             unknown.insert(run.to_owned());
         }
     }
-    let arguments: BTreeSet<_> = tools.values().flat_map(|it| &it.named).collect();
+    let arguments = tools
+        .values()
+        .flat_map(|it| it.named.iter().chain(&it.of_items));
+    let arguments: BTreeSet<_> = arguments.collect();
     for (nth, span) in text.split('`').enumerate() {
         let is_one = nth % 2 == 1 && is_word(span) && span.contains('_');
         let known = tools.contains_key(span)
@@ -304,7 +316,13 @@ fn every_tool_it_names_is_one_a_turn_has() {
         assert_eq!(unknown(text, &tools), BTreeSet::new(), "{path}");
     }
     // The soul names the tools it is there to have used.
-    for named in ["run.start", "note.add", "schedule.set", "place_card"] {
+    for named in [
+        "run.start",
+        "note.add",
+        "schedule.set",
+        "put_cards",
+        "card.list",
+    ] {
         assert!(told["aqua.md"].contains(&format!("`{named}`")), "{named}");
     }
 }
@@ -462,12 +480,12 @@ fn a_call_there_is_not_is_found_however_it_is_written() {
     assert_eq!(names, ["crew.list", "note.add"]);
     assert_eq!(read[1].1["body"], "x");
 
-    let place = |act: &str| {
-        let args = serde_json::json!({ "kind": "question", "content": {}, "acts": [act] });
-        refused("place_card", args.as_object().unwrap())
+    let puts = |kind: &str| {
+        let args = serde_json::json!({ "cards": [{ "card_kind": kind, "title": "One file?" }] });
+        refused("put_cards", args.as_object().unwrap())
     };
-    assert_eq!(place("one_file"), None);
-    assert_eq!(place("One file").as_deref(), Some("arguments_malformed"));
+    assert_eq!(puts("question"), None);
+    assert_eq!(puts("A question").as_deref(), Some("arguments_malformed"));
 
     let has = shipped_functions("r:local.github-actions").unwrap();
     assert!(has.contains("api#look") && !has.contains("api#read"));

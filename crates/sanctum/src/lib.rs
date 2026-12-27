@@ -43,6 +43,7 @@ mod live;
 pub mod ops;
 mod people;
 mod ports;
+mod projection;
 mod purge;
 mod rates;
 mod reactions;
@@ -103,6 +104,7 @@ pub use ports::{
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
+pub use projection::{Picture, Telling, projects};
 pub use rates::{Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};

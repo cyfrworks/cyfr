@@ -92,6 +92,7 @@ async fn a_chat_reaches_its_persons_aqua_by_its_token_and_nothing_else() {
     // two it calls into.
     let refused = "caller_not_allowed";
     let answered = [
+        "card.act",
         "channel.create",
         "frame.open",
         "invitation.create",

@@ -9,25 +9,25 @@ use prima::json::{self, Document, Members, Value};
 use prima::model::Tool;
 use prima::{Class, OpName, Reason, Refusal, Revision};
 
+use crate::cards::{
+    self, Asks, CardEdit, CardLink, CardOf, MAX_AFTER, MAX_CARDS, MAX_CHOICE_CHARS, MAX_CHOICES,
+    MAX_KIND_CHARS, MAX_TITLE_CHARS, Mark,
+};
 use crate::turn::{MAX_MESSAGE_CHARS, NewMessage, StateKey, ToolCall};
 
 /// Says a line in the shared thread the turn was asked beside.
 pub const SAY_ALOUD: &str = "say_aloud";
-/// Places a thread card in the turn's own thread, or beside.
-pub const PLACE_CARD: &str = "place_card";
+/// Puts cards in the turn's own thread, or beside, or changes them there.
+pub const PUT_CARDS: &str = "put_cards";
 /// Writes one key of the state of the thread's page, its own or beside.
 pub const WRITE_FRAME_STATE: &str = "write_frame_state";
 
 /// The most bytes a call's name, and the arguments of a call, may be.
 pub const MAX_CALL_ID_BYTES: usize = 256;
 pub const MAX_ARGS_BYTES: usize = 262_144;
-/// The most a thread card holds, and the most it lets its person do.
-pub const MAX_CARD_BYTES: usize = 16 * 1024;
-pub const MAX_CARD_ACTS: usize = 8;
 /// The most bytes one value of a page's state is.
 pub const MAX_STATE_BYTES: usize = 3_072;
 
-const MAX_NAME_BYTES: usize = 64;
 const MAX_KEY_BYTES: usize = 128;
 
 const NO_SUCH_TOOL: Refusal = Refusal::new(
@@ -45,6 +45,11 @@ const TOO_LONG: Refusal = Refusal::new(
     Reason::new("arguments_too_long"),
     "This is more than a call holds.",
 );
+const ASKS_ALOUD: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("shared_card_asks"),
+    "A card in a shared thread asks nothing: no Aqua is told of what is done there.",
+);
 
 /// What a call asks for, once it reads.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,11 +59,10 @@ pub enum Parsed {
     Say {
         line: NewMessage,
     },
-    Place {
+    /// All of them, or none.
+    Put {
         beside: bool,
-        kind: String,
-        acts: Vec<String>,
-        content: Document,
+        cards: Vec<CardEdit>,
     },
     Write {
         beside: bool,
@@ -84,7 +88,7 @@ pub fn parse(call: &ToolCall) -> Result<Parsed, Refusal> {
     };
     match call.operation.as_str() {
         SAY_ALOUD => say(args),
-        PLACE_CARD => place(args),
+        PUT_CARDS => put(args),
         WRITE_FRAME_STATE => write(args),
         name => OpName::parse(name)
             .map(|_| Parsed::Operation)
@@ -122,7 +126,7 @@ fn document(value: &Value, most: usize) -> Result<Document, Refusal> {
 /// A short name of lower-case letters, digits, `_` and `-`.
 fn is_name(text: &str) -> bool {
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
-    (1..=MAX_NAME_BYTES).contains(&text.len()) && text.bytes().all(plain)
+    (1..=MAX_KIND_CHARS).contains(&text.len()) && text.bytes().all(plain)
 }
 
 fn say(args: &Members) -> Result<Parsed, Refusal> {
@@ -141,33 +145,163 @@ fn say(args: &Members) -> Result<Parsed, Refusal> {
     })
 }
 
-fn place(args: &Members) -> Result<Parsed, Refusal> {
-    closed(args, &["kind", "content", "acts", "beside"])?;
-    let kind = text(args, "kind")?;
-    let content = args.get("content").ok_or(MALFORMED)?;
-    content.as_object().ok_or(MALFORMED)?;
-    let acts = match args.get("acts") {
-        None => Vec::new(),
-        Some(acts) => {
-            let acts = acts.as_list().ok_or(MALFORMED)?;
-            let names = acts.iter().map(|it| it.as_text().map(str::to_owned));
-            names.collect::<Option<Vec<_>>>().ok_or(MALFORMED)?
-        }
-    };
-    let distinct = (1..acts.len()).all(|at| !acts[..at].contains(&acts[at]));
-    if !is_name(kind)
-        || acts.len() > MAX_CARD_ACTS
-        || !acts.iter().all(|it| is_name(it))
-        || !distinct
-    {
+fn put(args: &Members) -> Result<Parsed, Refusal> {
+    closed(args, &["cards", "beside"])?;
+    let beside = beside(args)?;
+    let entries = args.get("cards").and_then(Value::as_list);
+    let entries = entries.ok_or(MALFORMED)?;
+    if !(1..=MAX_CARDS).contains(&entries.len()) {
         return Err(MALFORMED);
     }
-    Ok(Parsed::Place {
-        beside: beside(args)?,
-        kind: kind.to_owned(),
-        acts,
-        content: document(content, MAX_CARD_BYTES)?,
-    })
+    let read = entries
+        .iter()
+        .map(|entry| edit(entry.as_object().ok_or(MALFORMED)?));
+    let cards = read.collect::<Result<Vec<_>, _>>()?;
+    // Each of a card of its own, by a name of its own, and what one names
+    // is there.
+    let known = |of: &CardOf| match of {
+        CardOf::Known { card, .. } => Some(CardLink::Card(*card)),
+        CardOf::New { name } => name.clone().map(CardLink::New),
+    };
+    let named: Vec<CardLink> = cards.iter().filter_map(|it| known(&it.of)).collect();
+    let distinct = (1..named.len()).all(|at| !named[..at].contains(&named[at]));
+    let mut links = cards.iter().flat_map(|it| {
+        let inside = it.inside.iter().flatten();
+        inside.chain(it.after.iter().flatten())
+    });
+    let is_there = |link: &CardLink| matches!(link, CardLink::Card(_)) || named.contains(link);
+    if !distinct || !links.all(is_there) {
+        return Err(MALFORMED);
+    }
+    if beside
+        && cards
+            .iter()
+            .any(|it| it.asks.is_some_and(|it| it != Asks::None))
+    {
+        return Err(ASKS_ALOUD);
+    }
+    Ok(Parsed::Put { beside, cards })
+}
+
+/// One entry of `put_cards`.
+fn edit(args: &Members) -> Result<CardEdit, Refusal> {
+    let known = [
+        "card",
+        "base",
+        "as",
+        "card_kind",
+        "title",
+        "text",
+        "mark",
+        "asks",
+        "choices",
+        "inside",
+        "after",
+        "params",
+    ];
+    closed(args, &known)?;
+    let of = match (args.get("card"), args.get("base"), args.get("as")) {
+        (None, None, name) => CardOf::New {
+            name: name.map(|it| own_name(it).ok_or(MALFORMED)).transpose()?,
+        },
+        (Some(card), Some(base), None) => CardOf::Known {
+            card: card
+                .as_text()
+                .and_then(|it| it.parse().ok())
+                .ok_or(MALFORMED)?,
+            base: base.as_integer().ok_or(MALFORMED)?,
+        },
+        _ => return Err(MALFORMED),
+    };
+    let words = |name: &str, fits: &dyn Fn(&str) -> bool| {
+        let read = args.get(name).map(|it| it.as_text().ok_or(MALFORMED));
+        match read.transpose()? {
+            Some(text) if !fits(text) => Err(MALFORMED),
+            text => Ok(text.map(str::to_owned)),
+        }
+    };
+    let list = |name: &str, most: usize| {
+        let read = args.get(name).map(|it| it.as_list().ok_or(MALFORMED));
+        match read.transpose()? {
+            Some(items) if items.len() > most => Err(MALFORMED),
+            items => Ok(items),
+        }
+    };
+    let choices = list("choices", MAX_CHOICES)?
+        .map(|items| {
+            let texts = items.iter().map(|it| it.as_text().map(str::to_owned));
+            let texts = texts.collect::<Option<Vec<_>>>().ok_or(MALFORMED)?;
+            let distinct = (1..texts.len()).all(|at| !texts[..at].contains(&texts[at]));
+            let fit = texts.iter().all(|it| cards::is_line(it, MAX_CHOICE_CHARS));
+            if texts.is_empty() || !distinct || !fit {
+                return Err(MALFORMED);
+            }
+            Ok(texts)
+        })
+        .transpose()?;
+    let after = list("after", MAX_AFTER)?
+        .map(|items| {
+            let links = items.iter().map(link).collect::<Option<Vec<_>>>();
+            let links = links.ok_or(MALFORMED)?;
+            let distinct = (1..links.len()).all(|at| !links[..at].contains(&links[at]));
+            if distinct { Ok(links) } else { Err(MALFORMED) }
+        })
+        .transpose()?;
+    let inside = match args.get("inside") {
+        None => None,
+        Some(it) if it.as_text() == Some("") => Some(None),
+        Some(it) => Some(Some(link(it).ok_or(MALFORMED)?)),
+    };
+    let params = args.get("params").map(|it| {
+        let read = cards::params(&json::write(it));
+        read.ok_or(MALFORMED)
+    });
+    let edit = CardEdit {
+        kind: words("card_kind", &is_name)?,
+        title: words("title", &|it| cards::is_line(it, MAX_TITLE_CHARS))?,
+        text: words("text", &cards::is_text)?,
+        mark: args
+            .get("mark")
+            .map(|it| it.as_text().and_then(Mark::parse).ok_or(MALFORMED))
+            .transpose()?,
+        asks: args
+            .get("asks")
+            .map(|it| it.as_text().and_then(Asks::parse).ok_or(MALFORMED))
+            .transpose()?,
+        choices,
+        inside,
+        after,
+        params: params.transpose()?,
+        of,
+    };
+    // What is picked, and what of, are set of a new card together, and
+    // nothing is picked of one that asks otherwise.
+    let is_new = matches!(edit.of, CardOf::New { .. });
+    let picks = edit.asks.map(Asks::picks);
+    let agrees = match (&edit.choices, picks) {
+        (Some(_), Some(false)) => false,
+        (Some(_), None) | (None, Some(true)) => !is_new,
+        _ => true,
+    };
+    let whole = !is_new || (edit.kind.is_some() && edit.title.is_some());
+    if agrees && whole {
+        Ok(edit)
+    } else {
+        Err(MALFORMED)
+    }
+}
+
+/// What a call calls a card it makes, for the rest of it to name.
+fn own_name(value: &Value) -> Option<String> {
+    let name = value.as_text()?;
+    let begins = name.starts_with(|c: char| c.is_ascii_lowercase());
+    (begins && is_name(name) && !name.contains('_')).then(|| name.to_owned())
+}
+
+/// A card there is, or one the same call makes. No name reads as an id.
+fn link(value: &Value) -> Option<CardLink> {
+    let id = value.as_text()?.parse().ok().map(CardLink::Card);
+    id.or_else(|| own_name(value).map(CardLink::New))
 }
 
 fn write(args: &Members) -> Result<Parsed, Refusal> {
@@ -199,18 +333,19 @@ pub fn tools(beside: bool) -> Vec<Tool> {
     } else {
         ""
     };
-    let place = format!(
-        r#"{{"type":"object","additionalProperties":false,"required":["kind","content"],"properties":{{"kind":{{"type":"string","description":"What kind of card it is, as a short name"}},"content":{{"type":"object","description":"What the card shows"}},"acts":{{"type":"array","items":{{"type":"string"}},"description":"What its reader may press, each a short name"}}{there}}}}}"#
+    let put = format!(
+        r#"{{"type":"object","additionalProperties":false,"required":["cards"],"properties":{{"cards":{{"type":"array","minItems":1,"maxItems":20,"items":{{"type":"object","additionalProperties":false,"properties":{{"card":{{"type":"string","description":"The id of the card to change. Left out, a new one is put, which needs card_kind and title"}},"base":{{"type":"integer","description":"The revision of the card as you read it, with card"}},"as":{{"type":"string","description":"What the rest of this call names the new card by, in inside and after: a short name like move-1"}},"card_kind":{{"type":"string","description":"task, question, note, group, or a short name of your own"}},"title":{{"type":"string","description":"One line of at most 120 characters"}},"text":{{"type":"string","description":"Markdown of at most 4096 characters; an empty one clears it"}},"mark":{{"type":"string","enum":["open","done","dropped"]}},"asks":{{"type":"string","enum":["none","one","many","words"],"description":"How it is answered: by one of its choices, by several, or in words"}},"choices":{{"type":"array","maxItems":8,"items":{{"type":"string"}},"description":"What may be picked, with asks one or many"}},"inside":{{"type":"string","description":"The card it is inside: an id, or an as of this call; an empty one takes it out"}},"after":{{"type":"array","maxItems":16,"items":{{"type":"string"}},"description":"The cards it comes after, each an id or an as of this call"}},"params":{{"description":"Any JSON but null that this thread's page keeps on the card"}}}}}}}}{there}}}}}"#
     );
     let write = format!(
         r#"{{"type":"object","additionalProperties":false,"required":["key","value","at_revision"],"properties":{{"key":{{"type":"string"}},"value":{{"description":"Any JSON value; null removes the key"}},"at_revision":{{"type":"integer","description":"The revision of the key as you read it, or 0 for one that is new"}}{there}}}}}"#
     );
     let mut tools = vec![
         tool(
-            PLACE_CARD,
-            "Place a card in this thread: something to look at and press, which carries no \
-             permission of its own.",
-            &place,
+            PUT_CARDS,
+            "Put cards in this thread, or change ones that are there: all of them, or none. A \
+             card carries no permission of its own. What you leave out of a card stays as it is. \
+             stale answers which one is another than you read, at its revision now.",
+            &put,
         ),
         tool(
             WRITE_FRAME_STATE,
@@ -250,14 +385,33 @@ mod tests {
         assert_eq!(parse(&call("run.start", "{}")), Ok(Parsed::Operation));
         let said = parse(&call(SAY_ALOUD, r#"{"body":"Hello."}"#)).unwrap();
         assert!(matches!(said, Parsed::Say { line } if line.body == "Hello."));
-        let placed = r#"{"kind":"poll","content":{"q":"Tea?"},"acts":["yes","no"],"beside":true}"#;
-        let Parsed::Place {
-            beside, kind, acts, ..
-        } = parse(&call(PLACE_CARD, placed)).unwrap()
-        else {
-            panic!("a card")
+        let put = r#"{"cards":[{"as":"move","card_kind":"group","title":"Move"},
+            {"card_kind":"question","title":"Where?","asks":"one","choices":["Fly","Netlify"],
+             "inside":"move","after":["tcd_01a09fee-045b-770b-b745-a62792bb8798"],"params":[1]},
+            {"card":"tcd_01a09fee-045b-770b-b745-a62792bb8798","base":3,"mark":"done","inside":""}]}"#;
+        let Parsed::Put { beside, cards } = parse(&call(PUT_CARDS, put)).unwrap() else {
+            panic!("cards")
         };
-        assert_eq!((beside, kind.as_str(), acts.len()), (true, "poll", 2));
+        let [group, question, known] = &cards[..] else {
+            panic!("three")
+        };
+        let new = |name: Option<&str>| CardOf::New {
+            name: name.map(str::to_owned),
+        };
+        assert_eq!(
+            (beside, &group.of, &question.of),
+            (false, &new(Some("move")), &new(None))
+        );
+        assert_eq!(
+            question.inside,
+            Some(Some(CardLink::New("move".to_owned())))
+        );
+        assert_eq!(
+            (question.asks, known.mark),
+            (Some(Asks::One), Some(Mark::Done))
+        );
+        assert_eq!((&known.inside, &known.title), (&Some(None), &None));
+        assert!(matches!(known.of, CardOf::Known { base: 3, .. }));
         let written = r#"{"key":"board/1","value":[1,2],"at_revision":3}"#;
         let Parsed::Write {
             beside,
@@ -288,13 +442,6 @@ mod tests {
             (SAY_ALOUD, r#"{"body":" "}"#),
             (SAY_ALOUD, r#"{"body":"a","thread":"x"}"#),
             (SAY_ALOUD, &long),
-            (PLACE_CARD, r#"{"kind":"Poll","content":{}}"#),
-            (PLACE_CARD, r#"{"kind":"poll","content":[]}"#),
-            (
-                PLACE_CARD,
-                r#"{"kind":"poll","content":{},"acts":["a","a"]}"#,
-            ),
-            (PLACE_CARD, r#"{"kind":"poll","content":{},"beside":"yes"}"#),
             (
                 WRITE_FRAME_STATE,
                 r#"{"key":"a b","value":1,"at_revision":0}"#,
@@ -314,6 +461,63 @@ mod tests {
             ..call("run.start", "{}")
         };
         assert!(parse(&unnamed).is_err());
+    }
+
+    #[test]
+    fn cards_that_do_not_read_are_refused_whole() {
+        const ID: &str = "tcd_01a09fee-045b-770b-b745-a62792bb8798";
+        let whole = r#"{"card_kind":"note","title":"A"}"#;
+        let many = vec![whole; MAX_CARDS + 1].join(",");
+        let long = "a".repeat(cards::MAX_TEXT_CHARS + 1);
+        let entries = [
+            String::new(),
+            many,
+            "1".to_owned(),
+            r#"{"title":"A"}"#.to_owned(),
+            r#"{"card_kind":"note"}"#.to_owned(),
+            r#"{"card_kind":"Note","title":"A"}"#.to_owned(),
+            r#"{"card_kind":"note","title":" "}"#.to_owned(),
+            r#"{"card_kind":"note","title":"A\nB"}"#.to_owned(),
+            r#"{"card_kind":"note","title":"A","base":1}"#.to_owned(),
+            r#"{"card_kind":"note","title":"A","kind":"note"}"#.to_owned(),
+            r#"{"card_kind":"note","title":"A","as":"a_b"}"#.to_owned(),
+            r#"{"card_kind":"note","title":"A","params":null}"#.to_owned(),
+            r#"{"card_kind":"note","title":"A","mark":"closed"}"#.to_owned(),
+            r#"{"card_kind":"note","title":"A","inside":"nothing"}"#.to_owned(),
+            r#"{"card_kind":"note","title":"A","after":["x"]}"#.to_owned(),
+            r#"{"card_kind":"question","title":"A","asks":"one"}"#.to_owned(),
+            r#"{"card_kind":"question","title":"A","asks":"one","choices":[]}"#.to_owned(),
+            r#"{"card_kind":"question","title":"A","asks":"one","choices":["a","a"]}"#.to_owned(),
+            r#"{"card_kind":"question","title":"A","asks":"words","choices":["a"]}"#.to_owned(),
+            r#"{"card_kind":"question","title":"A","choices":["a"]}"#.to_owned(),
+            format!(r#"{{"card_kind":"note","title":"A","text":"{long}"}}"#),
+            format!(r#"{{"card":"{ID}","title":"A"}}"#),
+            format!(r#"{{"card":"{ID}","base":1,"as":"a"}}"#),
+            format!(r#"{{"card":"{ID}","base":1}},{{"card":"{ID}","base":1}}"#),
+            r#"{"card_kind":"note","title":"A","as":"a"},{"card_kind":"note","title":"A","as":"a"}"#
+                .to_owned(),
+        ];
+        for entry in entries {
+            let args = format!(r#"{{"cards":[{entry}]}}"#);
+            assert_eq!(
+                parse(&call(PUT_CARDS, &args)),
+                Err(MALFORMED),
+                "{entry:.80}"
+            );
+        }
+        assert!(parse(&call(PUT_CARDS, &format!(r#"{{"cards":[{whole}]}}"#))).is_ok());
+    }
+
+    #[test]
+    fn a_card_beside_asks_nothing() {
+        let put = |asks: &str| {
+            let args = format!(
+                r#"{{"beside":true,"cards":[{{"card_kind":"note","title":"A","asks":"{asks}"}}]}}"#
+            );
+            parse(&call(PUT_CARDS, &args))
+        };
+        assert_eq!(put("words"), Err(ASKS_ALOUD));
+        assert!(matches!(put("none"), Ok(Parsed::Put { beside: true, .. })));
     }
 
     #[test]

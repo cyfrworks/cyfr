@@ -8,7 +8,10 @@
 
 -- `due` is when it is due and `starts` what it starts, each as JSON, and
 -- `entry` the reagent that is, at no version. `last_at` is when it last
--- started something, and `last_run` the run it did.
+-- started something, and `last_run` the run it did. `run_count` is how often
+-- it came due, and `error_count` how often it started nothing, or what it
+-- started failed. `revision` rises with every change of what is shown of it,
+-- in microseconds since 1970 where it can.
 CREATE TABLE opus_schedules (
     athanor_id  TEXT NOT NULL,
     standing_id TEXT NOT NULL,
@@ -19,8 +22,28 @@ CREATE TABLE opus_schedules (
     call_key    TEXT,
     last_at     INTEGER,
     last_run    TEXT,
+    run_count   INTEGER NOT NULL,
+    error_count INTEGER NOT NULL,
+    revision    INTEGER NOT NULL,
     PRIMARY KEY (athanor_id, standing_id)
 ) STRICT;
+
+-- The last times schedules of an athanor came due, so many of all of them:
+-- the run each started, where it started one, and the class of why it started
+-- nothing, as JSON, where it did not.
+CREATE TABLE opus_schedule_occurrences (
+    athanor_id  TEXT    NOT NULL,
+    standing_id TEXT    NOT NULL,
+    due_at      INTEGER NOT NULL,
+    fired_at    INTEGER NOT NULL,
+    run_id      TEXT,
+    refused     TEXT,
+    PRIMARY KEY (athanor_id, standing_id, due_at),
+    CHECK (run_id IS NULL OR refused IS NULL)
+) STRICT;
+
+CREATE INDEX opus_schedule_occurrences_in_order
+    ON opus_schedule_occurrences (athanor_id, fired_at, standing_id, due_at);
 
 CREATE UNIQUE INDEX opus_schedules_called ON opus_schedules (athanor_id, call_key);
 

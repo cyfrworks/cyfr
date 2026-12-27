@@ -107,6 +107,83 @@ pub mod frame {
         }
     }
     impl ::prima::op::Keyed for FrameOpen {}
+    /// Draw a shared thread with one of your canvases.
+    pub struct FramePage;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct FramePageArgs {
+        pub at: u64,
+        pub canvas: ::prima::EntryRef,
+        pub thread: ::prima::SharedThreadId,
+    }
+    ::prima::object_only!(FramePageArgs);
+    impl ::std::fmt::Debug for FramePageArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FramePageArgs")
+        }
+    }
+    impl ::prima::op::Bounded for FramePageArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            ::prima::op::check_written("canvas", &self.canvas, 5, 200)?;
+            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum FramePageAnswer {
+        #[serde(rename = "changed")]
+        Changed {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            canvas: Option<::prima::EntryRef>,
+            revision: u64,
+        },
+        #[serde(rename = "written")]
+        Written { revision: u64 },
+    }
+    ::prima::object_only!(FramePageAnswer);
+    impl ::std::fmt::Debug for FramePageAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FramePageAnswer")
+        }
+    }
+    impl ::prima::Operation for FramePage {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("frame.page");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "compendium",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Shared,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "canvas",
+                kind: "entry",
+            }),
+            labels: &[("at", "As seen"), ("canvas", "Canvas"), ("thread", "Thread")],
+            title: "Use this canvas",
+            sentence: Some(
+                "Everyone in this thread sees it drawn with your canvas from then on.",
+            ),
+        };
+        type Args = FramePageArgs;
+        type Answer = FramePageAnswer;
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(::prima::ThreadRef::Shared(args.thread))
+        }
+    }
     /// Keep how you like a canvas.
     pub struct FramePrefs;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -182,6 +259,12 @@ pub mod frame {
         pub at: u64,
         pub frame: ::prima::FrameId,
         pub key: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub send: Option<bool>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -508,6 +591,11 @@ pub mod frame {
             &self,
             call: ::sanctum::Repeat<FrameOpen>,
         ) -> ::prima::task::BoxFuture<'_, Result<FrameOpenAnswer, ::prima::Refusal>>;
+        /// Draw a shared thread with one of your canvases.
+        fn page(
+            &self,
+            call: ::sanctum::Admitted<FramePage>,
+        ) -> ::prima::task::BoxFuture<'_, Result<FramePageAnswer, ::prima::Refusal>>;
         /// Keep how you like a canvas.
         fn prefs(
             &self,
@@ -532,13 +620,14 @@ pub mod frame {
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
         catalog
             .with::<FrameOpen>()
+            .with::<FramePage>()
             .with::<FramePrefs>()
             .with::<FramePut>()
             .with_stream::<FrameState>()
     }
 }
 pub use frame::{
-    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePrefs,
-    FramePrefsAnswer, FramePrefsArgs, FramePut, FramePutAnswer, FramePutArgs, FrameState,
-    FrameStateSubject,
+    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePage, FramePageAnswer,
+    FramePageArgs, FramePrefs, FramePrefsAnswer, FramePrefsArgs, FramePut,
+    FramePutAnswer, FramePutArgs, FrameState, FrameStateSubject,
 };

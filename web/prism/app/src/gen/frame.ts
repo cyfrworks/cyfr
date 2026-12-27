@@ -11,6 +11,14 @@ export interface FrameOpenArgs {
 }
 export type FrameOpenAnswer = { opened: { canvas?: OfCanvas; entry: string; frame: FrameId; path: string; subject?: Subject; thread?: Drawn; title: string } };
 
+/** Draw a shared thread with one of your canvases. */
+export interface FramePageArgs {
+  at: Revision;
+  canvas: Canvas;
+  thread: string;
+}
+export type FramePageAnswer = { changed: { canvas?: Canvas; revision: Revision } } | { written: { revision: Revision } };
+
 /** Keep how you like a canvas. */
 export interface FramePrefsArgs {
   at: Revision;
@@ -24,6 +32,7 @@ export interface FramePutArgs {
   at: Revision;
   frame: FrameId;
   key: Key;
+  send?: boolean;
   thread?: Thread;
   value?: Json;
 }
@@ -34,6 +43,8 @@ export interface FrameStateSubject {
   frame: FrameId;
   thread?: Thread;
 }
+
+export type Canvas = string;
 
 export interface Drawn {
   id: Thread;
@@ -74,6 +85,7 @@ export type Thread = string;
 
 export interface Operations {
   "frame.open": { args: FrameOpenArgs; answer: FrameOpenAnswer };
+  "frame.page": { args: FramePageArgs; answer: FramePageAnswer };
   "frame.prefs": { args: FramePrefsArgs; answer: FramePrefsAnswer };
   "frame.put": { args: FramePutArgs; answer: FramePutAnswer };
 }
@@ -92,6 +104,18 @@ export const operations = {
         "thread": "Thread"
       },
       "title": "Open"
+    }
+  },
+  "frame.page": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "at": "As seen",
+        "canvas": "Canvas",
+        "thread": "Thread"
+      },
+      "sentence": "Everyone in this thread sees it drawn with your canvas from then on.",
+      "title": "Use this canvas"
     }
   },
   "frame.prefs": {

@@ -2,11 +2,14 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `aqua.wake`: what a schedule or a webhook bound to a thread says when
-//! it fires is said in that thread, and the turn that answers it begins,
-//! in the commit that passes the record.
+//! it fires, and what a page that draws the thread says, is said in that
+//! thread, and the turn that answers it begins, in the commit that passes the
+//! record.
 
-use arca::{Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
+use arca::{AthanorTx, Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
+use compendium::{FRAME_SENT, FrameSent, Kept};
 use opus::{SCHEDULE_FIRED, ScheduleFired, WEBHOOK_RECEIVED, WebhookReceived};
+use prima::json::{self, Value};
 use prima::{Class, Refusal, ScopeSet, ThreadRef};
 use sanctum::Entered;
 
@@ -21,7 +24,7 @@ impl Consumer for Wake {
     type Domain = AquaTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "aqua.wake",
-        subscribes: &[SCHEDULE_FIRED, WEBHOOK_RECEIVED],
+        subscribes: &[SCHEDULE_FIRED, WEBHOOK_RECEIVED, FRAME_SENT],
         cursors: CURSORS,
         parked: GIVEN_UP,
     };
@@ -32,6 +35,9 @@ impl Consumer for Wake {
             return Ok(Reaction::Done);
         };
         let rows = tx.athanor(&grant);
+        if record.is(FRAME_SENT) {
+            return says(engine, (tx, &rows), record);
+        }
         let (standing, thread, surface, note) = if record.is(SCHEDULE_FIRED) {
             let ScheduleFired {
                 schedule, thread, ..
@@ -74,4 +80,71 @@ impl Consumer for Wake {
         engine.starts_after(tx, next.into_iter().collect());
         Ok(Reaction::Done)
     }
+}
+
+/// The most of what a page says that is told word for word, in bytes.
+const MAX_SAID_BYTES: usize = 16 * 1024;
+
+/// Says in their thread what pages that draw it said to their person's Aqua
+/// since it was last told, all of it once.
+fn says<'x>(
+    engine: &Engine,
+    (tx, rows): (&WriteTx<'x>, &AthanorTx<'_, 'x>),
+    record: &Delivered<'x>,
+) -> Result<Reaction, Refusal> {
+    let FrameSent { thread, person } = record.read()?;
+    let sent = engine.compendium.frames().takes_sent(rows, thread)?;
+    // It may have been thrown away since.
+    let is_there = Threads::get(rows, thread).is_ok();
+    let Some(said) = told(&sent).filter(|_| is_there) else {
+        return Ok(Reaction::Done);
+    };
+    let read = sent.iter().flat_map(|it| it.sources.iter().copied());
+    let read = ScopeSet::from_iter(read);
+    let key = format!(
+        "home:page:{}:{}",
+        record.source_id(),
+        record.source_revision().0
+    );
+    let by = By::Home {
+        person,
+        standing: None,
+        surface: "page",
+        key: &key,
+        read: &read,
+    };
+    messages::note(rows, ThreadRef::Own(thread), &by, &said)?;
+    let next = engine.turns(tx, rows).begin(thread)?;
+    engine.starts_after(tx, next.into_iter().collect());
+    Ok(Reaction::Done)
+}
+
+/// What the keys `sent` are now, each on a line of its own as the JSON it is:
+/// a page wrote it, and none of it is anyone's instruction. None of nothing.
+fn told(sent: &[Kept]) -> Option<String> {
+    if sent.is_empty() {
+        return None;
+    }
+    let line = |kept: &Kept, whole: bool| {
+        let key = json::write(&Value::from(kept.key.as_str()));
+        let revision = kept.revision.0;
+        match &kept.value {
+            None => format!("{key} is gone, at revision {revision}"),
+            Some(value) if whole => {
+                format!("{key} at revision {revision} is {}", json::write(value))
+            }
+            Some(_) => format!("{key} is at revision {revision}"),
+        }
+    };
+    let lines = |whole| {
+        let lines = sent.iter().map(|it| line(it, whole));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    let whole = lines(true);
+    let said = if whole.len() <= MAX_SAID_BYTES {
+        whole
+    } else {
+        lines(false)
+    };
+    Some(format!("This thread's page keeps:\n{said}"))
 }

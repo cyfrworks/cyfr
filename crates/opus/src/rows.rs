@@ -12,8 +12,8 @@
 use std::net::SocketAddr;
 
 use arca::{
-    AthanorTx, Change, Changed, HomeRead, HomeTx, Params, Query, Record, Row, ScopedRead, ScopedTx,
-    StoreError, Value,
+    AthanorTx, Change, Changed, Head, HomeRead, HomeTx, Params, Query, Record, Row, ScopedRead,
+    ScopedTx, StoreError, Value,
 };
 use prima::digest::Digest;
 use prima::json;
@@ -62,6 +62,9 @@ pub(crate) trait HomeRows {
         change: &'static Change<OpusTables>,
         params: impl Params,
     ) -> Result<Changed, StoreError>;
+
+    /// Raises `head` once this commits.
+    fn raise(&self, head: Head);
 }
 
 impl HomeRows for HomeTx<'_, '_, OpusTables> {
@@ -88,6 +91,10 @@ impl HomeRows for HomeTx<'_, '_, OpusTables> {
     ) -> Result<Changed, StoreError> {
         HomeTx::run(self, change, params)
     }
+
+    fn raise(&self, head: Head) {
+        self.signal(head);
+    }
 }
 
 impl HomeRows for AthanorTx<'_, '_> {
@@ -113,6 +120,10 @@ impl HomeRows for AthanorTx<'_, '_> {
         params: impl Params,
     ) -> Result<Changed, StoreError> {
         ScopedTx::run(self, change, params)
+    }
+
+    fn raise(&self, head: Head) {
+        self.signal(head);
     }
 }
 
@@ -344,7 +355,7 @@ pub(crate) fn spelled(end: &RunEnd) -> Result<(&'static str, Option<String>), St
 }
 
 /// The end `ended` names. What a completed run returned is `output`.
-fn end_of(
+pub(crate) fn end_of(
     ended: Option<String>,
     refusal: Option<String>,
     output: Option<String>,

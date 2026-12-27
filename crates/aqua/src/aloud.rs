@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a person's Aqua says or places where others read. Each takes the
+//! What a person's Aqua says or puts where others read. Each takes the
 //! clearance its own transaction made of exactly what it writes.
 //!
 //! What was cleared to be read by everyone seated in a thread is of that
@@ -9,18 +9,18 @@
 //! read the thread. What its turn drew on stays with the turn, with its
 //! person's own rows and with the card they allowed it on.
 
-use aqua_core::{CardSpec, NewMessage};
+use aqua_core::{CardEdit, NewMessage};
 use arca::{ScopedRead, SharedTx};
 use prima::digest::Digest;
-use prima::json::{self, Value};
 use prima::{
     Class, Generation, MessageId, PersonId, Reason, Refusal, ScopeId, ScopeSet, SharedThreadId,
     ThreadRef, TurnId,
 };
 use sanctum::Cleared;
 
-use crate::cards::Cards;
+use crate::cards::{Cards, Put};
 use crate::messages::{self, By};
+use crate::tables::json as written;
 
 const NOT_CLEARED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -47,11 +47,10 @@ impl Aloud {
         Digest::of(format!("say\n{thread}\n{}", line.body).as_bytes())
     }
 
-    /// Of exactly `card`, placed in `thread`.
-    pub fn placed(thread: SharedThreadId, card: &CardSpec) -> Digest {
-        let acts = Value::List(card.acts.iter().map(|it| it.as_str().into()).collect());
-        let (acts, content) = (json::write(&acts), json::write(card.content.value()));
-        Digest::of(format!("place\n{thread}\n{}\n{acts}\n{content}", card.kind).as_bytes())
+    /// Of exactly `cards`, put in `thread`.
+    pub fn put(thread: SharedThreadId, cards: &[CardEdit]) -> Result<Digest, Refusal> {
+        let cards = written(cards)?;
+        Ok(Digest::of(format!("put\n{thread}\n{cards}").as_bytes()))
     }
 
     /// Fails unless `clear` is of `digest` and of the thread `tx` writes, by
@@ -86,18 +85,18 @@ impl Aloud {
         messages::add(tx, ThreadRef::Shared(thread), &by, &line)
     }
 
-    /// Places `card` in the thread it was cleared for, and answers its
-    /// place there.
-    pub fn place<'x>(
+    /// Puts `cards` in the thread they were cleared for, or changes them
+    /// there.
+    pub(crate) fn puts<'x>(
         tx: &SharedTx<'_, 'x>,
         clear: Cleared<'x>,
         step: &OpenStep,
-        card: &CardSpec,
-    ) -> Result<u64, Refusal> {
+        cards: &[CardEdit],
+    ) -> Result<Put, Refusal> {
         let thread = clear.thread();
-        Self::holds(tx, &clear, step, Self::placed(thread, card))?;
+        Self::holds(tx, &clear, step, Self::put(thread, cards)?)?;
         let by = (step.person, step.turn);
-        Cards::place(tx, ThreadRef::Shared(thread), by, card, &of_thread(thread))
+        Cards::put(tx, ThreadRef::Shared(thread), by, cards, &of_thread(thread))
     }
 }
 
