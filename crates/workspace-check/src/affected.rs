@@ -45,7 +45,7 @@ const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 /// the hosting daemon, what the release proofs stand on, a home's two programs
 /// as they are deployed and the slice through them all: whether it reads the
 /// wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 11] = [
+const SUITES: [(&str, bool, &[&str]); 12] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -103,6 +103,27 @@ const SUITES: [(&str, bool, &[&str]); 11] = [
         "slice",
         false,
         &["crates/cyfrd/", "scripts/v2/slice-proof/"],
+    ),
+    // The proofs of what a person consents to, and what they stand on. What of
+    // the product they are proofs of has suites of its own, as the slice has.
+    // tests/handle-proof is none of these: only the host's nightly can run it.
+    (
+        "consent",
+        false,
+        &[
+            "crates/cyfr-fixture/",
+            "tests/approval-proof/",
+            "tests/browser/",
+            "tests/file-offer-proof/",
+            "tests/identity-proof/",
+            "tests/join-proof/",
+            "tests/lib/",
+            "tests/pairing-proof/",
+            "tests/registry-stand-in/",
+            "tests/release-boot/",
+            "tests/share-proof/",
+            "web/account/",
+        ],
     ),
 ];
 
@@ -325,11 +346,17 @@ mod tests {
             ("scripts/v2/measure/measure.py", ""),
             ("scripts/v2/slice-proof/proof.mjs", "slice"),
             ("scripts/v2/harness.sh", "harness"),
-            ("tests/browser/harness-v2.sh", "harness"),
-            ("tests/lib/home.mjs", "harness"),
-            ("tests/registry-stand-in/standin.py", "harness"),
-            ("tests/release-boot/fixture-test.mjs", "harness"),
-            ("tests/release-boot/test_seams.py", "harness stack"),
+            ("tests/browser/harness-v2.sh", "consent harness"),
+            ("tests/lib/home.mjs", "consent harness"),
+            ("tests/registry-stand-in/standin.py", "consent harness"),
+            ("tests/release-boot/fixture-test.mjs", "consent harness"),
+            ("tests/release-boot/test_seams.py", "consent harness stack"),
+            ("crates/cyfr-fixture/src/seed.rs", "consent"),
+            ("tests/identity-proof/run-v2-lib.sh", "consent"),
+            ("tests/approval-proof/proof-v2.mjs", "consent"),
+            ("tests/handle-proof/run-v2.sh", ""),
+            ("tests/canvas-proof/proof.mjs", ""),
+            ("web/account/dist/new.html", "consent"),
             ("seed/aqua-v2/aqua.md", "stack"),
             ("seed/entries/local/t/canvas/0.15.6/index.html", "stack"),
             ("seed/aqua/aqua.md", ""),

@@ -116,3 +116,28 @@ frees", and `apps/arca/test/arca/file_offers_test.exs`'s "copies each file
 into the sender's snapshot, under the sender's cap, until it ends". This
 proof's cell sets no storage cap, so it shows what the cap counts, never a
 refusal.
+
+## On V2
+
+With `RELEASE_BOOT_STACK=v2`, `run.sh` is `run-v2.sh`: a home of `cyfrd` with four
+people in it, of whom the sender, the recipient and another sit in one thread.
+`proof-v2.mjs` runs on this machine; the recipient's calls go over the socket
+their client has open, and the others' by the home's door. The files are of the
+sizes above, and what each person keeps is what `athanor.get` counts. None of the
+home's rows is read, and nothing of a screen is shown here: a picker, a notice, an
+editor and what else a client draws of an offer are the client's to prove.
+
+| Step | What holds |
+|---|---|
+| `offered` | each offer grows what its sender keeps by the file's size and the recipient's by nothing, stands for seven days, and is seen alike by its two people |
+| `outsider` | the other in the thread sees no offer, and somebody outside it no thread; neither can end one, and nor can the sender take it or the recipient take it back; none is made to somebody who does not sit there, or of a file that is not there |
+| `edited` | the sender changes one file and deletes another, and the offers are as they were |
+| `withdrawn` | taken back, it is refused to the recipient, and the sender keeps its copy no more |
+| `accepted` | the copy lands in a folder of its own beside what the recipient has there, byte for byte as offered; accepting again, elsewhere, answers where it is and lands nothing; the sender cannot read it or take it back |
+| `declined` | nothing lands, and it cannot be accepted after |
+| `unseated` | an offer to somebody who loses their seat ends, and stays ended when they sit there again |
+| `storage` | the sender keeps what they changed, the recipient the one copy, and nobody else anything |
+| `again` | the home closed and opened again, the copy and the end of each offer are there |
+
+The race, the crashes and the custody of an acceptance are cases of the home's
+own suite (`crates/opus/tests/opus/files/`).
