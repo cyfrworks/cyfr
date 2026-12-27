@@ -79,6 +79,10 @@ type fakeHome struct {
 	// settledAs, when set, is what a system.settle that the CYFR took is
 	// answered in place of its settlement: a refusal where it names a class.
 	settledAs map[string]any
+	// settleWritten and admitWritten, when set, are the very bytes a
+	// system.settle the CYFR took and a pairing.settle that admits are
+	// answered or refused with.
+	settleWritten, admitWritten *written
 	// settleRefused and admitRefused, when set, are what a system.settle
 	// the CYFR took and a pairing.settle that admits are refused with, as
 	// they are, whatever they hold.
@@ -112,6 +116,9 @@ type fakeHome struct {
 	down      atomic.Bool
 	downAsked atomic.Int32
 }
+
+// written is the very bytes a call is answered with, or refused with.
+type written struct{ answer, refusal string }
 
 // fakeClient is one device admitted here: its key and the certificate it
 // connects under now.

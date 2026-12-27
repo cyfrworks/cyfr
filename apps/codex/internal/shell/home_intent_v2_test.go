@@ -38,6 +38,14 @@ func unreadable(h *fakeHome, ref string) {
 	h.cardSays[ref] = map[string]any{"signing": "e30"}
 }
 
+// sent is the bytes of w as the answer or the refusal of a call.
+func (w written) sent() (any, any) {
+	if w.refusal != "" {
+		return nil, json.RawMessage(w.refusal)
+	}
+	return json.RawMessage(w.answer), nil
+}
+
 // refuses is a refusal of class in the words message, as a CYFR writes one.
 func refuses(class, message string) map[string]any {
 	return map[string]any{"class": class, "reason": class, "message": message, "stage": "handler"}
@@ -189,6 +197,9 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 			return nil, refuses("unauthenticated", "That answer does not confirm this change")
 		}
 		h.confirmed = append(h.confirmed, map[string]any{"ref": ref})
+		if w := h.settleWritten; w != nil {
+			return w.sent()
+		}
 		if h.settleRefused != nil {
 			return nil, h.settleRefused
 		}
@@ -211,6 +222,9 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 		return map[string]any{"waiting": map[string]any{"devices": devices}}, nil
 	case "pairing.settle":
 		h.settled = append(h.settled, stringOf(args, "device")+" "+stringOf(args, "verdict"))
+		if w := h.admitWritten; w != nil {
+			return w.sent()
+		}
 		if h.admitRefused != nil {
 			return nil, h.admitRefused
 		}

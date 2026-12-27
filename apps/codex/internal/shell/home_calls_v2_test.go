@@ -779,6 +779,10 @@ func unreadRefusals() map[string]map[string]any {
 		"a refusal whose reason is empty":          set("reason", ""),
 		"a refusal with no stage":                  without("stage"),
 		"a refusal whose stage is none":            set("stage", nil),
+		"a refusal at a stage there is none of":    set("stage", "gate"),
+		"a refusal at a stage in capitals":         set("stage", "Handler"),
+		"a confirmation asked for by no card's id": whole(func(m map[string]any) { m["class"], m["card"] = "confirmation_required", "x" }),
+		"a confirmation asked for by a reference":  whole(func(m map[string]any) { m["class"], m["card"] = "confirmation_required", confirmRef }),
 		"a refusal with a member there is none of": set("note", "No."),
 		"a refusal with a card it asks nothing by": set("card", confirmCard),
 		"a confirmation asked for with no card":    set("class", "confirmation_required"),
@@ -792,6 +796,13 @@ func TestRefusal_OnlyAClassByWhichNothingIsDoneSaysSo(t *testing.T) {
 	refused := func(refusal map[string]any) error {
 		raw, _ := json.Marshal(refusal)
 		return &IntentError{Raw: raw}
+	}
+	for _, stage := range refusalStages {
+		refusal := refuses("forbidden", "No.")
+		refusal["stage"] = stage
+		if _, read := refusalClass(refused(refusal)); !read || len(refusalStages) != 12 {
+			t.Errorf("a refusal at %s, one of %d stages, is not read", stage, len(refusalStages))
+		}
 	}
 	for _, class := range definiteClasses {
 		refusal := refuses(class, "No.")
@@ -817,5 +828,108 @@ func TestRefusal_OnlyAClassByWhichNothingIsDoneSaysSo(t *testing.T) {
 	}
 	if unknownOutcome(nil) || !unknownOutcome(context.DeadlineExceeded) {
 		t.Error("no failure leaves the outcome open, or an answer that did not arrive closes it")
+	}
+}
+
+// An object is read as it was written: a member named twice, anything but
+// one object, and anything after it make it none.
+func TestReadObject_TakesNoMemberTwiceAndNothingAfter(t *testing.T) {
+	if members, ok := readObject([]byte(` {"a": {"b":1,"b":2}, "c" : [1, {"d":1}] } `)); !ok || len(members) != 2 ||
+		string(members["a"]) != `{"b":1,"b":2}` || string(members["c"]) != `[1, {"d":1}]` {
+		t.Errorf("an object reads as %s (%v)", members, ok)
+	}
+	if members, ok := readObject([]byte(`{}`)); !ok || len(members) != 0 {
+		t.Errorf("an empty object reads as %v (%v)", members, ok)
+	}
+	for _, raw := range []string{
+		`{"a":1,"a":1}`, `{"a":1,"b":2,"a":3}`, `{"a":1,"\u0061":2}`, `{"a":1}{"b":2}`, `{"a":1} 2`, `{"a":1}}`,
+		`{"a":1`, `{"a"}`, `{"a":}`, `{a:1}`, `[]`, `"a"`, `null`, `1`, ``, `{"a":1,}`,
+	} {
+		if members, ok := readObject([]byte(raw)); ok {
+			t.Errorf("%s reads as %v", raw, members)
+		}
+	}
+}
+
+// A member named twice makes an answer none and a refusal unread, at
+// either depth, whichever of the two a reader that took one would take.
+func TestAnswers_AMemberNamedTwiceIsNoAnswer(t *testing.T) {
+	var device struct {
+		Device string `json:"device"`
+	}
+	if !answerNamed(json.RawMessage(`{"admitted":{"device":"d"}}`), "admitted", &device) || device.Device != "d" {
+		t.Fatal("an admission is not read")
+	}
+	for _, raw := range []string{
+		`{"admitted":{"device":"d","device":"d"}}`,
+		`{"admitted":{"device":"e","device":"d"}}`,
+		`{"admitted":{"device":"d"},"admitted":{"device":"d"}}`,
+		`{"refused":{"device":"d"},"admitted":{"device":"d"}}`,
+		`{"admitted":{"device":"d"}} {}`,
+	} {
+		if answerNamed(json.RawMessage(raw), "admitted", &device) {
+			t.Errorf("%s is read as an admission", raw)
+		}
+	}
+	var challenge json.RawMessage
+	if answerNamed(json.RawMessage(`{"challenge":{},"challenge":{}}`), "challenge", &challenge) {
+		t.Error("a challenge named twice is read")
+	}
+	for _, raw := range []string{
+		`{"class":"internal","class":"forbidden","reason":"example","message":"No.","stage":"handler"}`,
+		`{"class":"forbidden","class":"internal","reason":"example","message":"No.","stage":"handler"}`,
+		`{"class":"forbidden","reason":"example","message":"No.","stage":"handler","stage":"handler"}`,
+		`{"class":"forbidden","reason":"example","message":"No.","stage":"handler"} {}`,
+	} {
+		err := &IntentError{Raw: json.RawMessage(raw)}
+		if class, read := refusalClass(err); read || !unknownOutcome(err) {
+			t.Errorf("%s is read as %q, or says nothing was done", raw, class)
+		}
+	}
+}
+
+// What a CYFR wrote with a member named twice says nothing of whether it
+// settled the card or let the device in, as a refusal and as an answer.
+func TestAnswers_AMemberNamedTwiceLeavesTheOutcomeUnknown(t *testing.T) {
+	const twice = `{"class":"internal","class":"forbidden","reason":"example","message":"No.","stage":"handler"}`
+	settlements := map[string]written{
+		"a refusal of two classes":          {refusal: twice},
+		"a settlement of two verdicts":      {answer: `{"settled":{"card":"` + confirmCard + `","revision":1,"verdict":"deny","verdict":"sign"}}`},
+		"a settlement of two cards":         {answer: `{"settled":{"card":"` + otherCard + `","card":"` + confirmCard + `","revision":1,"verdict":"sign"}}`},
+		"a settlement named twice":          {answer: `{"settled":{"card":"` + confirmCard + `","revision":1,"verdict":"sign"},"settled":{"card":"` + confirmCard + `","revision":1,"verdict":"sign"}}`},
+		"a settlement with something after": {answer: `[{"settled":{"card":"` + confirmCard + `","revision":1,"verdict":"sign"}}]`},
+	}
+	for name, sent := range settlements {
+		t.Run(name, func(t *testing.T) {
+			home, b, p := confirmable(t)
+			b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
+			home.mu.Lock()
+			home.settleWritten = &sent
+			home.mu.Unlock()
+			page := body(b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}}))
+			if !strings.Contains(page, unknownConfirmation) || strings.Contains(page, "Confirmed") || strings.Contains(page, "did not take") {
+				t.Fatalf("%s is said as:\n%s", name, page)
+			}
+		})
+	}
+	const unknown = "so it does not know whether the device was let in. Look at your devices in CYFR."
+	digest := approvalDigest(waitingRef, account.Key{})
+	admissions := map[string]written{
+		"a refusal of two classes": {refusal: twice},
+		"an admission of two":      {answer: `{"admitted":{"device":"sha256:` + strings.Repeat("0", 64) + `","device":"` + waitingRef + `"}}`},
+		"an admission named twice": {answer: `{"admitted":{"device":"` + waitingRef + `"},"admitted":{"device":"` + waitingRef + `"}}`},
+	}
+	for name, sent := range admissions {
+		t.Run(name, func(t *testing.T) {
+			home, b, p := deviceAsked(t)
+			b.do(http.MethodGet, "/passkey?ref="+url.QueryEscape(waitingRef), "", nil)
+			home.mu.Lock()
+			home.admitWritten = &sent
+			home.mu.Unlock()
+			b.post("/passkey/decide", url.Values{"ref": {waitingRef}, "key": {digest}, "decision": {"approve"}, "secret": {p}})
+			if page := b.page(); !strings.Contains(page, unknown) || strings.Contains(page, "was not let in") || strings.Contains(page, "Let in.") {
+				t.Fatalf("%s is said as:\n%s", name, page)
+			}
+		})
 	}
 }

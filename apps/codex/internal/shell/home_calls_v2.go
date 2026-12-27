@@ -12,6 +12,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"regexp"
 	"slices"
@@ -26,14 +27,46 @@ import (
 // device in.
 const unlockToApprove = "Unlock this device first, then let the device in again from the page that asked."
 
+// readObject reads raw as one JSON object, each member's value as it was
+// written: no member is named twice, and nothing follows the object. A
+// reader that took the last of two members by one name would read another
+// object than the one that was sent.
+func readObject(raw []byte) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if opens, err := dec.Token(); err != nil || opens != json.Delim('{') {
+		return nil, false
+	}
+	members := map[string]json.RawMessage{}
+	for dec.More() {
+		name, err := dec.Token()
+		key, named := name.(string)
+		if _, twice := members[key]; err != nil || !named || twice {
+			return nil, false
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return nil, false
+		}
+		members[key] = value
+	}
+	if closes, err := dec.Token(); err != nil || closes != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return members, true
+}
+
 // answerNamed reads the home's answer to a call as the one named name, into
 // what: an object of that one member (contracts/catalog). Where what is a
 // struct, the answer's body is an object of the members the struct names
-// and no other, each spelled exactly as it names it: the catalog's objects
-// are closed, and a body that is not one of them is no answer.
+// and no other, each spelled exactly as it names it and none twice: the
+// catalog's objects are closed, and a body that is not one of them is no
+// answer.
 func answerNamed(raw json.RawMessage, name string, what any) bool {
-	var answer map[string]json.RawMessage
-	if json.Unmarshal(raw, &answer) != nil || len(answer) != 1 {
+	answer, ok := readObject(raw)
+	if !ok || len(answer) != 1 {
 		return false
 	}
 	body, named := answer[name]
@@ -41,8 +74,8 @@ func answerNamed(raw json.RawMessage, name string, what any) bool {
 		return false
 	}
 	if of := reflect.TypeOf(what).Elem(); of.Kind() == reflect.Struct {
-		var members map[string]json.RawMessage
-		if json.Unmarshal(body, &members) != nil || members == nil {
+		members, ok := readObject(body)
+		if !ok {
 			return false
 		}
 		declared := map[string]bool{}
@@ -166,16 +199,24 @@ var (
 	openClasses = []string{"timeout", "cancelled", "uncertain", "internal"}
 )
 
+// refusalStages are the stages of a call's admission a CYFR refuses at
+// (crates/prima's Stage).
+var refusalStages = []string{"surface", "known", "shaped", "who", "whose", "where", "may", "room", "fresh", "once", "recorded", "handler"}
+
 // refusalClass is the class the CYFR's refusal of a call names, err being
-// that refusal as every surface writes one: a closed object of its class,
-// one of the classes there are, a reason, a message and the stage that
-// refused, each text so spelled and none but the message empty, and the
-// card it raised where, and only where, it asks for a confirmation. A
+// that refusal as every surface writes one: a closed object, no member
+// named twice, of its class, one of the classes there are, a reason, a
+// message and the stage that refused, one of the stages there are, each
+// text so spelled and none but the message empty, and the card it raised,
+// by a card's id, where and only where it asks for a confirmation. A
 // refusal that is any other is not read.
 func refusalClass(err error) (class string, read bool) {
 	var refused *IntentError
-	var said map[string]json.RawMessage
-	if !errors.As(err, &refused) || json.Unmarshal(refused.Raw, &said) != nil {
+	if !errors.As(err, &refused) {
+		return "", false
+	}
+	said, ok := readObject(refused.Raw)
+	if !ok {
 		return "", false
 	}
 	texts := map[string]string{}
@@ -191,8 +232,8 @@ func refusalClass(err error) (class string, read bool) {
 	card, carded := texts["card"]
 	class = texts["class"]
 	known := slices.Contains(definiteClasses, class) || slices.Contains(openClasses, class)
-	if !known || texts["reason"] == "" || texts["stage"] == "" || !messaged ||
-		carded != (class == "confirmation_required") || (carded && card == "") {
+	if !known || texts["reason"] == "" || !slices.Contains(refusalStages, texts["stage"]) || !messaged ||
+		carded != (class == "confirmation_required") || (carded && !cardID.MatchString(card)) {
 		return "", false
 	}
 	return class, true
