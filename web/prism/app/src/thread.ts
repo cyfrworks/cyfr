@@ -6,7 +6,7 @@
 // that opens reads it from the home, and one that fell behind reads it anew.
 
 import { fromBase64, joined } from "./blobs.ts";
-import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
+import type { Attachment, MessageAttachmentAnswer, Pointing } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 
@@ -100,8 +100,8 @@ export class Thread {
     this.#follow(thread);
   }
 
-  /** Says `body` here, and resolves to the message it became, or nothing where it was not said. */
-  async send(body: string, attachments: Attachment[] = [], aside = false): Promise<string | undefined> {
+  /** Says `body` here, with what its person picked out on the thread's canvas, and resolves to the message it became, or nothing where it was not said. */
+  async send(body: string, attachments: Attachment[] = [], aside = false, pointing?: Pointing): Promise<string | undefined> {
     if (this.state.sending || (body.trim() === "" && attachments.length === 0)) return undefined;
     this.#set({ sending: true, trouble: undefined, elsewhere: undefined });
     try {
@@ -111,6 +111,7 @@ export class Thread {
         ...(thread ? { thread } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(aside ? { aside } : {}),
+        ...(pointing ? { pointing } : {}),
       });
       if (this.#ended) return sent.message;
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.

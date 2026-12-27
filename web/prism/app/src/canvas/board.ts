@@ -15,7 +15,7 @@ import { when } from "../parts.ts";
 import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
-import { type Drawing, ELEMENTS, type Mounted, called, figure, mount } from "./controls.ts";
+import { type Drawing, ELEMENTS, type Mounted, called, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
 import { Outline } from "./outline.ts";
@@ -23,8 +23,8 @@ import { connectorPath, nearPath, paint, paintOver } from "./paint.ts";
 import { POINTED, pointing } from "./pick.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
-import { CanvasStore, type Notice, type Told } from "./store.ts";
-import type { CanvasPort, Did, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Rect, Where } from "./types.ts";
+import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
+import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 import { type Staging, Viewports } from "./viewport3d.ts";
 
@@ -39,8 +39,14 @@ export interface CanvasOptions {
   posture(): Posture;
   /** Opens the composer on a message to the person's own Aqua, aside the thread, with what they point at. Nothing is sent by it. */
   askAqua(pointing: Pointing): void;
-  /** What is picked out changed: it goes with the person's next words. */
-  pointed?(pointing: Pointing | undefined): void;
+  /**
+   * What is picked out changed. `by` says whose doing it is: the person's
+   * own hand, which picks out what goes with their next words, or the
+   * home's, where something that was picked out is on the canvas no more.
+   * The home's takes away from what goes with their words, and puts nothing
+   * there.
+   */
+  pointed?(pointing: Pointing | undefined, by: "hand" | "home"): void;
   clock?: Clock;
   /** What a host's build adds to what is drawn in 3D. */
   extensions?: Extensions;
@@ -69,12 +75,54 @@ const NEAR = 240;
 /** How long a notice stays. */
 const NOTICE_MS = 8000;
 
-const does = (did: Did): string => ("pressed" in did ? "Pressed" : "moved" in did ? `Moved to ${did.moved}` : "switched" in did ? (did.switched ? "Switched on" : "Switched off") : `Sent: ${did.sent.map(({ key, value }) => `${key} = ${"words" in value ? value.words : "picked" in value ? value.picked.join(", ") : value.yes ? "yes" : "no"}`).join("; ")}`);
+/**
+ * What a person did with a control, in words. An answer that picked among
+ * choices names them by their place, and a place is read as the choice
+ * standing there only where the form on this screen is the one that was
+ * sent. Using a control is a change of its node at that revision, so that
+ * is so exactly where the node's own `changed` is the sending's revision:
+ * the node is neither older than the sending nor written since. How far
+ * the canvas as a whole was read says nothing of one node, since its pages
+ * need not agree on a revision. Of any other sending the places are said
+ * as they were sent: the choices may stand in another order there, and
+ * nothing here says in which.
+ */
+function does({ did, revision }: Acted, of: NodeView | undefined): string {
+  if ("pressed" in did) return "Pressed";
+  if ("moved" in did) return `Moved to ${did.moved}`;
+  if ("switched" in did) return did.switched ? "Switched on" : "Switched off";
+  const fields = propsOf(of, "form")?.fields ?? [];
+  const asItWas = of?.changed === revision;
+  return `Sent: ${did.sent.map(({ key, value }) => {
+    const field = fields.find((one) => one.key === key);
+    return `${field ? labelOf(field) : key} = ${saidOf(value, asItWas ? field?.choices : [])}`;
+  }).join("; ")}`;
+}
 
 export function canvasView(options: CanvasOptions): CanvasView {
-  const { port, thread, shared, name } = options;
+  const { thread, shared, name } = options;
+  /** Nobody looks at it any more: nothing is read for it, and nothing that comes for it is drawn. */
+  let ended = false;
+  /**
+   * One read of the canvas is on its way at a time, whoever asks: its pages,
+   * a model's parts and what people did with a control wait for one another
+   * in the order they were asked. `still` is asked as a read's turn comes:
+   * one that nobody waits for by then is not made, and comes to nothing.
+   */
+  let reads: Promise<unknown> = Promise.resolve();
+  function queued<Is>(run: () => Promise<Is>, still?: () => boolean): Promise<Is | undefined> {
+    const turn = () => (still && !still() ? Promise.resolve(undefined) : run());
+    const next = reads.then(turn, turn);
+    reads = next.catch(() => {});
+    return next;
+  }
+  const port: CanvasPort = {
+    call: (op, args) => (op === "canvas.read" ? (queued(() => (ended ? Promise.reject(new Error("over")) : options.port.call(op, args))) as never) : options.port.call(op, args)),
+    sub: (stream, subject, on, cursor) => options.port.sub(stream, subject, on, cursor),
+    asset: (of, blob, called) => options.port.asset(of, blob, called),
+  };
   const clock = options.clock ?? CLOCK;
-  const nextFrame = options.nextFrame ?? ((run: (ms: number) => void) => void requestAnimationFrame(run));
+  const nextFrame = options.nextFrame ?? ((run: (ms: number) => void) => void globalThis.requestAnimationFrame?.(run));
   const palette = new Palette(globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true);
   const camera = new Camera();
   const gestures = new Gestures();
@@ -96,7 +144,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     listed = !listed;
     sync();
   });
-  const bar = el("header", { class: "cv-bar" }, status, button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow"), flip);
+  /** What moves the board, and is of no use while a hand reads the canvas as a column. */
+  const looks = [button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow")];
+  const bar = el("header", { class: "cv-bar" }, status, ...looks, flip);
 
   const store = new CanvasStore(port, thread, notice);
   const presence = new Presence(
@@ -112,10 +162,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let selected: NodeId[] = [];
   /** What of the first selected node was picked out, and the revision it was picked at. */
   let picked: { revision: number; pick?: Pick; row?: string } | undefined;
-  let marquee: Rect | undefined;
+  let marquee: Placed | undefined;
   let cursor: Point | undefined;
   /** What a hand holds, each where it is held and which node of its name it is. */
-  let dragging: Map<NodeId, { rect: Rect; made: number }> | undefined;
+  let dragging: Map<NodeId, { rect: Placed; made: number }> | undefined;
   let moving: { node: NodeId; value: number } | undefined;
   /** In a hand: the column of nodes, or the board. */
   let listed = true;
@@ -131,6 +181,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const pictures = new Map<NodeId, { of: string; bitmap?: ImageBitmap; why?: string }>();
   /** Which decoding of which file a picture is: a file decoded for a desk is not the one a hand holds. */
   const decoding = (blob: string) => `${blob}@${options.posture()}`;
+  /** What was last done with each control, as its home told it: for which node of the name and which revision, and the act once it is read. */
+  const lastActs = new Map<NodeId, { of: string; act?: Acted }>();
   /** What became of the last use of each control: which node of its name it was, and what is said of it. */
   const statuses = new Map<NodeId, { made: number; says: string }>();
   /** What the canvas as a whole holds past what one may: worked out once for each change. */
@@ -157,8 +209,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
     shared,
     audience: shared ? "everyone here" : "you and your Aqua",
     asks: options.asks,
-    askAqua: options.askAqua,
+    // What is asked about is picked out, so that it is asked about no longer than it is there.
+    askAqua: (about) => {
+      const [node] = about.nodes;
+      if (node !== undefined) choose(node);
+      options.askAqua(view.pointing() ?? about);
+    },
     showActs,
+    lastAct,
     select: (node, row) => choose(node, undefined, row),
     moving: (node, value) => {
       moving = value === undefined ? undefined : { node, value };
@@ -182,8 +240,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   function marks(): void {
     for (const [node, { view: drawn, made }] of mounted) {
       if (!made.remote) continue;
-      const slider = propsOf(drawn, "slider");
-      made.remote(presence.others.flatMap(({ person, now }) => (now.moves?.node === node ? [`${name(person)}: ${figure(now.moves.value, slider?.decimals, slider?.unit)}`] : [])).join(", "));
+      const read = sliderFigure(store, propsOf(drawn, "slider") ?? {});
+      made.remote(presence.others.flatMap(({ person, now }) => (now.moves?.node === node ? [`${name(person)}: ${read(now.moves.value)}`] : [])).join(", "));
     }
   }
 
@@ -205,15 +263,19 @@ export function canvasView(options: CanvasOptions): CanvasView {
         const answer = await port.call("canvas.read", { thread, of: { parts: blob }, ...(after === undefined ? {} : { after }) });
         if (!("parts" in answer)) break;
         parts.push(...answer.parts.parts);
-        if (answer.parts.next === undefined || answer.parts.next === after || answer.parts.parts.length === 0) break;
-        after = answer.parts.next;
+        // A page may name movements alone: the parts go on after it. One that brings nothing at all, or leads nowhere new, is the last.
+        const { next } = answer.parts;
+        if (next === undefined || next === after || answer.parts.parts.length + answer.parts.plays.length === 0) break;
+        after = next;
       }
       return parts;
     },
     faces: (blob, node_index) => viewports.faces(blob, node_index),
   });
 
-  const element = el("section", { class: "cv", "aria-label": "Canvas" }, bar, trouble, notices, body, outline.element);
+  /** Begins the reading again, where it ended and nothing reads it. */
+  const again = button("Read it again", () => store.open(), { class: "cv-again", hidden: "" });
+  const element = el("section", { class: "cv", "aria-label": "Canvas" }, bar, el("div", { class: "cv-banner" }, trouble, again), notices, body, outline.element);
 
   // ── what is picked out ───────────────────────────────────────
 
@@ -225,7 +287,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function chosen(): void {
     for (const [node, { made }] of mounted) made.element.classList.toggle("cv-picked", selected.includes(node));
-    options.pointed?.(view.pointing());
+    options.pointed?.(view.pointing(), "hand");
     outline.draw();
     tell();
     repaint();
@@ -257,22 +319,74 @@ export function canvasView(options: CanvasOptions): CanvasView {
     clock.after(NOTICE_MS, () => line.remove());
   }
 
+  /**
+   * Reads what people did with a control, a page at a time, until `each`
+   * has what it wants or there is no more. It is read for one node of one
+   * reading: once the canvas is looked at no more, the reading began again,
+   * the node is another, or `wanted` says nobody waits, no further page is
+   * asked for and nothing is made of one that comes. Answers whether it was
+   * read to its end.
+   */
+  async function readActs(of: NodeView, each: (page: readonly Acted[]) => void | boolean, wanted: () => boolean = () => true): Promise<boolean> {
+    const reading = store.reading;
+    const still = () => !ended && store.reading === reading && store.view(of.node)?.made === of.made && wanted();
+    const node = of.node;
+    for (let after: string | undefined; ; ) {
+      // It is asked whether it is still wanted as its turn comes, and again as its answer does.
+      const answer = await queued(() => options.port.call("canvas.read", { thread, of: { acts: node }, ...(after === undefined ? {} : { after }) }), still);
+      if (answer === undefined || !still()) return false;
+      if (!("acts" in answer) || each(answer.acts.acts) === true) return true;
+      if (answer.acts.next === undefined || answer.acts.next === after || answer.acts.acts.length === 0) return true;
+      after = answer.acts.next;
+    }
+  }
+
+  /**
+   * What was last done with a control: the act of the revision its node
+   * names as the last. It is read of the home once for each such revision,
+   * and when it is there the strip beside the control says it: the control
+   * itself is not drawn anew, so what its person types into it is not
+   * disturbed.
+   */
+  function lastAct(of: NodeView): Acted | undefined {
+    if (!of.acted) return undefined;
+    const key = `${of.made}:${of.acted.last}`;
+    const held = lastActs.get(of.node);
+    if (held?.of === key) return held.act;
+    const mine: { of: string; act?: Acted } = { of: key };
+    lastActs.set(of.node, mine);
+    const { last } = of.acted;
+    const finds = (page: readonly Acted[]): boolean => {
+      const act = page.find(({ revision }) => revision === last);
+      if (act) mine.act = act;
+      return act !== undefined;
+    };
+    const wanted = () => lastActs.get(of.node) === mine;
+    void readActs(of, finds, wanted).then(
+      (read) => {
+        const drawn = mounted.get(of.node);
+        if (read && mine.act && wanted() && drawn?.view.made === of.made && drawn.view.acted?.last === last) drawn.made.attributed();
+      },
+      () => {},
+    );
+    return undefined;
+  }
+
+  /** Counts the lists that were asked for: one that is read for an earlier asking is drawn into nothing. */
+  let listing = 0;
   async function showActs(node: NodeId): Promise<void> {
     const of = store.view(node);
+    if (!of) return;
+    const mine = ++listing;
     const list = el("ol", {});
     acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, button("Close", () => (acts.hidden = true)));
     acts.hidden = false;
     try {
-      for (let after: string | undefined; ; ) {
-        const answer = await port.call("canvas.read", { thread, of: { acts: node }, ...(after === undefined ? {} : { after }) });
-        if (!("acts" in answer)) break;
-        list.append(...answer.acts.acts.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act.did)}`)));
-        if (answer.acts.next === undefined || answer.acts.next === after || answer.acts.acts.length === 0) break;
-        after = answer.acts.next;
-      }
-      if (list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
+      const wanted = () => listing === mine && !acts.hidden;
+      const read = await readActs(of, (page) => void list.append(...page.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act, store.view(node))}`))), wanted);
+      if (read && list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
     } catch {
-      list.append(el("li", { class: "trouble" }, "That could not be read."));
+      if (!ended && listing === mine) list.append(el("li", { class: "trouble" }, "That could not be read."));
     }
   }
 
@@ -357,7 +471,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
    * that. Only that is ever cut: the strip beside a node has no part that
    * clips it, however deep the node lies.
    */
-  function place(made: Mounted, rect: Rect | undefined, flowing: boolean, seen?: Rect): void {
+  function place(made: Mounted, rect: Placed | undefined, flowing: boolean, seen?: Placed): void {
     const { style } = made.element;
     made.element.classList.toggle("cv-flowing", flowing);
     [style.left, style.top, style.width, style.height] = flowing || !rect ? ["", "", "", ""] : [`${rect.x}px`, `${rect.y}px`, `${rect.w}px`, `${rect.h}px`];
@@ -397,6 +511,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const column = hand && listed;
     flip.hidden = !hand;
     flip.textContent = listed ? "Board" : "List";
+    for (const one of looks) one.hidden = column;
     if (inspected !== undefined && !store.view(inspected)) inspected = undefined;
     alone.hidden = inspected === undefined;
     stage.hidden = column || !alone.hidden;
@@ -408,14 +523,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const near = camera.seen(size, NEAR);
     viewports.postured();
     /** What is left to be seen inside a container, in its own space: a card shows no more than itself, and a group whatever the cards around it do. */
-    const inner = (card: boolean, rect: Rect, seen?: Rect): Rect | undefined => {
+    const inner = (card: boolean, rect: Placed, seen?: Placed): Placed | undefined => {
       const moved = seen && { x: seen.x - rect.x, y: seen.y - rect.y, w: seen.w, h: seen.h };
       if (!card) return moved;
       if (!moved) return { x: 0, y: 0, w: rect.w, h: rect.h };
       const [x, y] = [Math.max(0, moved.x), Math.max(0, moved.y)];
       return { x, y, w: Math.max(0, Math.min(rect.w, moved.x + moved.w) - x), h: Math.max(0, Math.min(rect.h, moved.y + moved.h) - y) };
     };
-    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, seen?: Rect) => {
+    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, seen?: Placed) => {
       const row: HTMLElement[] = [];
       for (const of of store.inside(container)) {
         if (of.hidden) continue;
@@ -453,6 +568,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       mounted.delete(node);
       old.delete(node);
     }
+    for (const node of [...lastActs.keys()]) if (!store.view(node)) lastActs.delete(node);
     for (const node of [...pictures.keys()]) {
       if (store.view(node)) continue;
       pictures.get(node)?.bitmap?.close();
@@ -474,6 +590,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     for (const held of [dragging, pressed?.from]) for (const [node, { made }] of held ?? []) if (change.all || store.view(node)?.made !== made) held?.delete(node);
     if (change.all) {
       statuses.clear();
+      // Nothing of a reading that is over goes with anybody's words.
+      if (selected.length > 0) options.pointed?.(undefined, "home");
       selected = [];
       picked = undefined;
       fitted = false;
@@ -481,7 +599,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       // Nothing local carries over to another node of the same name.
       selected = selected.filter((node) => !change.remade.has(node));
       if (selected.length === 0 || change.remade.has(selected[0] as NodeId)) picked = undefined;
-      options.pointed?.(view.pointing());
+      options.pointed?.(view.pointing(), "home");
     }
     for (const node of change.nodes) old.add(node);
     // What shows another node's properties is drawn anew with it.
@@ -491,13 +609,17 @@ export function canvasView(options: CanvasOptions): CanvasView {
     }
     status.textContent = store.standing === "reading" ? "Reading…" : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
     trouble.textContent = store.trouble ?? "";
+    // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.
+    const ended = store.standing === "over" || store.standing === "fault";
+    again.hidden = !ended;
+    element.classList.toggle("cv-readonly", ended || store.away);
     if (store.standing === "live" && !fitted && size.width > 0) fit();
     viewports.changed(change);
     outline.draw();
     sync();
   }
 
-  function everything(): Rect | undefined {
+  function everything(): Placed | undefined {
     const all = store.inside().flatMap((of) => (of.rect && !of.hidden ? [of.rect] : []));
     if (all.length === 0) return undefined;
     const [x, y] = [Math.min(...all.map((rect) => rect.x)), Math.min(...all.map((rect) => rect.y))];
@@ -563,7 +685,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.getAttribute?.("data-node")) return over.getAttribute("data-node") as NodeId;
     return undefined;
   };
-  let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Rect; made: number }> } | undefined;
+  let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Placed; made: number }> } | undefined;
   /** Puts back what a hand held: nothing of it is written. */
   const dropped = () => {
     for (const node of dragging?.keys() ?? []) store.hold(node, undefined);
@@ -588,7 +710,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     gestures.down(event.pointerId, where, touch, below, event.button === 1 || event.altKey);
     // A mouse moves the node it went down on: it is picked at once.
     if (node !== undefined && !touch && below === "node") choose(node, undefined, undefined, event.shiftKey);
-    if (first) pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, { rect: store.view(one)?.rect as Rect, made: store.view(one)?.made as number }]] : []))) };
+    if (first) pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, { rect: store.view(one)?.rect as Placed, made: store.view(one)?.made as number }]] : []))) };
   });
 
   stage.addEventListener("pointermove", (event: PointerEvent) => {
@@ -703,6 +825,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       sync();
     },
     end() {
+      ended = true;
       observer?.disconnect();
       document.removeEventListener?.("visibilitychange", seen);
       store.end();

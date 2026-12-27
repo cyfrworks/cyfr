@@ -6,7 +6,8 @@
 // is told. Whoever was there comes in as many items as it takes, and until
 // the last of them nobody is said to be absent.
 
-import type { CanvasPort, Here, Present, Where } from "./types.ts";
+import { readPresent } from "./reads.ts";
+import type { CanvasPort, Here, Where } from "./types.ts";
 
 /** At most twenty a second. */
 export const TELL_MS = 50;
@@ -34,7 +35,7 @@ const sized = (text: string) => new TextEncoder().encode(text).length;
 
 export class Presence {
   /** This screen, once the home named it. */
-  you: string | undefined;
+  you: number | undefined;
   /** Everyone who was there as the stream opened has been told. */
   complete = false;
   /** Whether others may follow this screen's view. */
@@ -44,7 +45,7 @@ export class Presence {
   readonly #thread: string;
   readonly #changed: () => void;
   readonly #clock: Clock;
-  readonly #screens = new Map<string, Here>();
+  readonly #screens = new Map<number, Here>();
   #stop: (() => void) | undefined;
   /** Each opening has its own number: what an earlier one was told is dropped. */
   #opening = 0;
@@ -86,11 +87,13 @@ export class Presence {
     this.#changed();
   }
 
+  /** Nobody looks at it any more: nothing that waited to be told is told. */
   end(): void {
     this.#opening++;
     this.#stop?.();
     this.#stop = undefined;
-    this.#waits?.();
+    this.#forget();
+    [this.#next, this.#last] = [undefined, undefined];
   }
 
   /** Says where this screen is now: the whole of it, each time. The newest replaces what was not told yet. */
@@ -114,11 +117,23 @@ export class Presence {
     this.#waits = undefined;
   }
 
-  /** One rule, in the stream's order: each screen in `here` replaces what was held of it, and each in `left` is removed. */
-  #hear({ you, here, left, done }: Present): void {
-    if (you !== undefined) this.you = you;
-    for (const screen of here) this.#screens.set(screen.screen, screen);
+  /**
+   * One rule, in the stream's order: each screen in `left` is removed, and
+   * each in `here` replaces what was held of it. Another number of this
+   * screen's own is another reading: nobody of the one before is kept. What
+   * is no item of the stream is not taken.
+   */
+  #hear(item: unknown): void {
+    const present = readPresent(item);
+    if (!present) return;
+    const { you, here, left, done } = present;
+    if (you !== undefined && you !== this.you) {
+      this.#screens.clear();
+      this.complete = false;
+      this.you = you;
+    }
     for (const screen of left) this.#screens.delete(screen);
+    for (const screen of here) this.#screens.set(screen.screen, screen);
     if (done) this.complete = true;
     this.#changed();
     if (you !== undefined) this.#pace();

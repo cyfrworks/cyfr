@@ -23,7 +23,7 @@ import { type CanvasFit, Ledger, budgetOf, pixelRatio, preflightCanvas, prefligh
 import type { SceneInput } from "./scene3d.ts";
 import { surfacesOf } from "./sculta.ts";
 import type { CanvasStore, Told } from "./store.ts";
-import type { AssetId, Blob, CanvasPort, NodeId, Pick, Point, Rect, Surface } from "./types.ts";
+import type { AssetId, Blob, CanvasPort, NodeId, Pick, Point, Placed, Surface } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 
 /** Where a scene is looked at from: an orbit about a point, in metres and radians, with the field in degrees. */
@@ -38,7 +38,7 @@ export interface Look {
 /** One scene's part of the drawing surface, in its CSS pixels from the top left. */
 export interface Region {
   scene: NodeId;
-  rect: Rect;
+  rect: Placed;
   look: Look;
 }
 
@@ -540,7 +540,8 @@ export class Viewports {
     const drawn = models.filter((node) => !skipped.has(node.node));
     const used = [...new Set(drawn.map((node) => blobOf(node.node) as Blob))].flatMap((blob) => fileOf(blob) ?? []);
     const sum = checked(() => ({
-      geometry: plus(fit.declared_bytes, ...used.map((file) => file.geometry_bytes)),
+      // Of each file, what this screen makes of it or what its home counts, whichever is more.
+      geometry: plus(fit.declared_bytes, ...used.map((file) => Math.max(file.geometry_bytes, file.upload_bytes))),
       texture: plus(...used.map((file) => file.texture_bytes), ...[...shown.textures.keys()].map((id) => shown.charges.get(`texture:${id}`) ?? 0), ...[...pictures.values()].map((read) => read.charge)),
       // Every use of a file counts, and so does what the scene draws without one.
       triangles: plus(fit.triangles, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.triangles ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.triangles ?? 0)))),
@@ -580,7 +581,7 @@ export class Viewports {
     };
     for (const [blob, file] of files) {
       const users = models.filter((node) => blobOf(node.node) === blob && !skipped.has(node.node));
-      const came = await made(`model:${blob}`, file.geometry_bytes + file.texture_bytes, () => stage.model(file), (model) => void shown.models.set(blob, { model, file }));
+      const came = await made(`model:${blob}`, file.upload_bytes + file.texture_bytes, () => stage.model(file), (model) => void shown.models.set(blob, { model, file }));
       // What was kept is the scene's, and whatever ended the making since has let go of it with the scene.
       if (came === "stale" || stale()) return;
       if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");
@@ -731,7 +732,7 @@ export class Viewports {
       // What the press was made on is what is drawn, which may be older than the document while the scene is being made anew.
       const [picking, drawn, reading] = [++this.#picking, shown.drawn, store.reading];
       if (!drawn) return;
-      const met = within && (await this.#stage?.cast(within, { x: event.clientX - within.rect.x, y: event.clientY - within.rect.y }, (node) => this.#whole(store.asset(propsOf(store.view(node) ?? ({ is: {} } as never), "model")?.asset)?.blob ?? "")));
+      const met = within && (await this.#stage?.cast(within, { x: event.clientX - within.rect.x, y: event.clientY - within.rect.y }, (node) => this.#whole(store.asset(propsOf(store.view(node), "model")?.asset)?.blob ?? "")));
       // An answer that comes once the scene was made anew, the node is another, or a newer press was made, is of nothing on the screen.
       if (!met || this.#shown.get(scene) !== shown || picking !== this.#picking || shown.drawn !== drawn || store.reading !== reading) return;
       // It names the node that was drawn, at the revision it was drawn from: of a node that is another by now, it names nothing.

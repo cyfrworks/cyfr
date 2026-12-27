@@ -5,7 +5,7 @@
 // was on the screen and guesses nothing: a place is there only when a ray
 // met the drawing, and a place in the file only on a part that was at rest.
 
-import type { Blob, Digest, NodeId, Pick, Point, Pointing, Revision, Surface, Vec3 } from "./types.ts";
+import type { Blob, NodeId, Pick, Point, Pointing, Revision, Surface, Vector } from "./types.ts";
 
 /** The most nodes one pointing names. */
 export const POINTED = 32;
@@ -24,7 +24,7 @@ export interface Triple {
 /** Where a ray met a drawing. */
 export interface Hit {
   /** A model's asset, or a shape's geometry as the view that was drawn gave it. */
-  of: { asset: Blob } | { geometry: Digest | undefined };
+  of: { asset: Blob } | { geometry: Blob | undefined };
   /** The part that was hit: the index of its node in the file's `nodes`. */
   node_index?: number;
   part_name?: string;
@@ -39,7 +39,7 @@ export interface Hit {
   atRest: boolean;
 }
 
-const whole = ({ x, y, z }: Triple, unit: number): Vec3 => ({ x: Math.round(x * unit) || 0, y: Math.round(y * unit) || 0, z: Math.round(z * unit) || 0 });
+const whole = ({ x, y, z }: Triple, unit: number): Vector => ({ x: Math.round(x * unit) || 0, y: Math.round(y * unit) || 0, z: Math.round(z * unit) || 0 });
 
 function part(pick: Pick, of: Hit["of"], node_index?: number, part_name?: string, surface?: Surface): Pick {
   if ("asset" in of) pick.asset = of.asset;

@@ -40,5 +40,8 @@ export function times(...counts: number[]): number {
   return product;
 }
 
+/** What a table holds under a name a file wrote: its own entry, and never one every object has. */
+export const own = <Is>(table: Readonly<Record<string, Is>>, name: string | number): Is | undefined => (Object.hasOwn(table, name) ? table[name] : undefined);
+
 /** A count read from a file: a whole number that is not negative. */
 export const count = (value: unknown): number => (typeof value === "number" ? whole(value) : unfit("It holds a count that is no number."));

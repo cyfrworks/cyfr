@@ -58,6 +58,7 @@ export function workspace(port: MessagePort): void {
       copy: (text) => void kernel.copy(text).catch(says),
     },
     go,
+    posture: () => desk.posture,
     open: (tincture) => desk.open(tincture),
   };
   const threads = new Threads(ground, known);

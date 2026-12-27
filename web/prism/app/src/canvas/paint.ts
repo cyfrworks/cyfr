@@ -10,7 +10,7 @@
 import { type Camera, LEGIBLE, type Size, meets } from "./camera.ts";
 import { type Palette, isLight } from "./colours.ts";
 import type { CanvasStore } from "./store.ts";
-import type { Here, Hold, Kinds, NodeId, NodeView, Point, Rect } from "./types.ts";
+import type { Here, Hold, Kinds, NodeId, NodeView, Point, Placed } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 
 type Ink = CanvasRenderingContext2D;
@@ -23,7 +23,7 @@ export interface Painted {
   store: CanvasStore;
   palette: Palette;
   selected: readonly NodeId[];
-  marquee: Rect | undefined;
+  marquee: Placed | undefined;
   /** The other screens, and what each person is called. */
   others: readonly Here[];
   name(person: string): string;
@@ -66,7 +66,7 @@ export function connectorPath(store: CanvasStore, connector: Kinds["connector"])
   return [from, { x: middle, y: from.y }, { x: middle, y: to.y }, to];
 }
 
-function outline(ink: Ink, form: Kinds["shape"]["form"], { x, y, w, h }: Rect): void {
+function outline(ink: Ink, form: Kinds["shape"]["form"], { x, y, w, h }: Placed): void {
   ink.beginPath();
   switch (form) {
     case "ellipse":
@@ -108,7 +108,7 @@ function polygon(ink: Ink, corners: number[]): void {
 }
 
 /** Words in the middle of a rectangle, on as many lines as they need and it has room for. */
-function words(ink: Ink, text: string, { x, y, w, h }: Rect, colour: string, size = 14): void {
+function words(ink: Ink, text: string, { x, y, w, h }: Placed, colour: string, size = 14): void {
   ink.font = `${size}px ${FONT}`;
   ink.fillStyle = colour;
   ink.textAlign = "center";
@@ -194,7 +194,7 @@ function grid(ink: Ink, { camera, size, palette }: Painted): void {
 }
 
 /** Paints what a container holds, a container before what is in it, each where its rectangle puts it. */
-function inside(ink: Ink, painted: Painted, container: NodeId | undefined, origin: Point, seen: Rect): void {
+function inside(ink: Ink, painted: Painted, container: NodeId | undefined, origin: Point, seen: Placed): void {
   for (const view of painted.store.inside(container)) {
     if (view.hidden || kindOf(view) === "connector") continue;
     if (!view.rect) continue;
@@ -217,7 +217,7 @@ function inside(ink: Ink, painted: Painted, container: NodeId | undefined, origi
   for (const view of painted.store.inside(container)) if (!view.hidden && kindOf(view) === "connector") connector(ink, painted, propsOf(view, "connector") ?? {});
 }
 
-function proxy(ink: Ink, { palette, camera }: Painted, view: NodeView, rect: Rect): void {
+function proxy(ink: Ink, { palette, camera }: Painted, view: NodeView, rect: Placed): void {
   const kind = kindOf(view);
   ink.fillStyle = kind === "note" ? palette.of(propsOf(view, "note")?.fill, "yellow") : kind === "shape" ? palette.of(propsOf(view, "shape")?.fill, "raised") : palette.theme("raised");
   ink.strokeStyle = palette.theme("line");
@@ -230,7 +230,7 @@ function proxy(ink: Ink, { palette, camera }: Painted, view: NodeView, rect: Rec
   if (rect.w * camera.zoom >= 48) words(ink, view.name ?? kind, rect, palette.theme("quiet"), Math.min(rect.h / 2, 12 / camera.zoom));
 }
 
-function one(ink: Ink, painted: Painted, view: NodeView, rect: Rect): void {
+function one(ink: Ink, painted: Painted, view: NodeView, rect: Placed): void {
   const { palette, camera } = painted;
   ink.setLineDash([]);
   ink.lineWidth = 1;
@@ -284,8 +284,8 @@ function one(ink: Ink, painted: Painted, view: NodeView, rect: Rect): void {
       ink.beginPath();
       for (let at = 0; at + 1 < points.length; at += 2) ink[at === 0 ? "moveTo" : "lineTo"](rect.x + (points[at] as number), rect.y + (points[at + 1] as number));
       if (points.length === 2) ink.lineTo(rect.x + (points[0] as number) + 0.01, rect.y + (points[1] as number));
-      ink.strokeStyle = `${palette.of(stroke.line, "ink")}${stroke.pen === "highlighter" ? "66" : ""}`;
-      ink.lineWidth = stroke.width ?? (stroke.pen === "pen" ? 2 : stroke.pen === "highlighter" ? 14 : 5);
+      ink.strokeStyle = palette.of(stroke.line, "ink");
+      ink.lineWidth = stroke.width ?? (stroke.pen === "marker" ? 5 : 2);
       ink.lineCap = "round";
       ink.lineJoin = "round";
       ink.stroke();
@@ -334,11 +334,12 @@ function connector(ink: Ink, { store, palette }: Painted, joined: Kinds["connect
   const heads = joined.heads ?? "end";
   const size = 8 + (joined.width ?? 2) * 2;
   if (heads === "end" || heads === "both") head(ink, joined.form === "curve" ? { x: last.x - 1, y: last.y } : before, last, size);
-  if (heads === "start" || heads === "both") head(ink, joined.form === "curve" ? { x: first.x + 1, y: first.y } : second, first, size);
+  if (heads === "both") head(ink, joined.form === "curve" ? { x: first.x + 1, y: first.y } : second, first, size);
   if (joined.label) {
     const middle = { x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 };
     ink.font = `13px ${FONT}`;
-    const wide = ink.measureText(joined.label).width + 12;
+    // The plate is as wide as the words and their margins: they stand on one line.
+    const wide = ink.measureText(joined.label).width + 24;
     ink.fillStyle = palette.theme("ground");
     ink.fillRect(middle.x - wide / 2, middle.y - 11, wide, 22);
     words(ink, joined.label, { x: middle.x - wide / 2, y: middle.y - 11, w: wide, h: 22 }, palette.theme("ink"), 13);
@@ -362,7 +363,8 @@ function others(ink: Ink, { camera, size, ratio, store, palette, others, name }:
     for (const { node, rect } of now.drags ?? []) {
       const placed = store.place(node);
       const within = store.view(node)?.rect;
-      if (rect && placed && within) ink.strokeRect(placed.x - within.x + rect.x, placed.y - within.y + rect.y, rect.w, rect.h);
+      // What is held is drawn where it is held, at the size it has where that says none.
+      if (rect && placed && within) ink.strokeRect(placed.x - within.x + (rect.x ?? within.x), placed.y - within.y + (rect.y ?? within.y), rect.w ?? within.w, rect.h ?? within.h);
     }
   }
   ink.setTransform(ratio, 0, 0, ratio, 0, 0);

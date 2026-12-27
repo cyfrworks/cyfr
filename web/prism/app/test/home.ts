@@ -17,6 +17,8 @@ export class FakeKernel {
   readonly hosted: [act: string, arg?: string][] = [];
   readonly frames: [what: string, ...with_: unknown[]][] = [];
   readonly reading = new Map<string, Follower<any>>();
+  /** Whoever reads a stream without following it, by the stream's name. */
+  readonly heard = new Map<string, { item(item: unknown, seq: string): void }>();
   /** What each operation answers, or how it does. One with no answer here is refused. */
   answers: Record<string, unknown>;
   /** What a link, a copy and a form come to. */
@@ -50,6 +52,25 @@ export class FakeKernel {
     const key = subject.thread ?? subject.run ?? stream;
     this.reading.set(key, on);
     return () => void (this.reading.get(key) === on && this.reading.delete(key));
+  }
+
+  /** A stream that is read once and not followed: a canvas reads its own this way. */
+  sub(stream: string, subject: Json, on: { item(item: unknown, seq: string): void }): () => void {
+    this.calls.push([`sub ${stream}`, subject]);
+    this.heard.set(stream, on);
+    return () => {
+      this.calls.push([`unsub ${stream}`, subject]);
+      if (this.heard.get(stream) === on) this.heard.delete(stream);
+    };
+  }
+
+  /** Has the home say something on a stream that is read so, by its name. */
+  tells(stream: string, item: Json): void {
+    this.heard.get(stream)?.item(item, "0");
+  }
+
+  async asset(): Promise<never> {
+    throw refusal("not_found", "There is no such asset here.", "not_found");
   }
 
   /** Has the home say something on a stream, by its thread, its run or its name. */

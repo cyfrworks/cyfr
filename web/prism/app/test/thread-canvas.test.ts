@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A thread's view with its canvas: every thread draws the one its home
+// has, over the application's one way out, and what a person picks out on
+// it goes with their next words.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { NodeView } from "../src/canvas/types.ts";
+import type { Posture } from "../src/kernel.ts";
+import type { Ground } from "../src/parts.ts";
+import { People } from "../src/people.ts";
+import { type ThreadView, threadView } from "../src/thread-view.ts";
+import { OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
+import { FakeKernel } from "./home.ts";
+import { type Page, page, settle } from "./page.ts";
+
+type Json = Record<string, any>;
+const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+const SHARED = THREAD.replace("thr_", "sth_");
+const FACE = `sha256:${"ab".repeat(32)}`;
+
+/** A button somebody's Aqua drew, as a home tells it. */
+const approve: NodeView = { node: "approve", order: 0, name: "Approve", rect: { x: 0, y: 0, w: 160, h: 40 }, is: { button: { label: "Approve" } }, made: 2, changed: 3, by: { person: OTHER_PERSON, through: "aqua" }, face: FACE };
+
+/** What a thread's view stands on, over a home whose canvas holds `nodes`. */
+async function ground(nodes: NodeView[], posture: Posture = "desk", more: Record<string, unknown> = {}) {
+  page();
+  const answers: Record<string, unknown> = { "canvas.read": { canvas: { revision: 3, nodes, assets: [] } }, "message.send": ({ thread }: Json) => ({ sent: { message: "m9", seq: 9, thread: thread ?? THREAD } }), ...more };
+  const kernel = new FakeKernel(new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) }));
+  const people = new People(kernel.as);
+  await people.read();
+  kernel.calls.length = 0;
+  const made: Ground = { kernel: kernel.as, people, asks: { open() {}, copy() {} }, go() {}, posture: () => posture, open() {} };
+  return { ground: made, kernel };
+}
+async function shown(view: ThreadView): Promise<Page> {
+  for (let turn = 0; turn < 6; turn++) await settle();
+  return view.element as unknown as Page;
+}
+const streams = (kernel: FakeKernel, how: "sub" | "unsub") => kernel.calls.filter(([op]) => op.startsWith(`${how} canvas.`)).map(([op, { thread }]) => [op.slice(how.length + 1), thread]);
+const says = async (made: Page, words: string) => {
+  (made.tagged("textarea")[0] as Page).value = words;
+  made.button("Send").click();
+  for (let turn = 0; turn < 6; turn++) await settle();
+};
+
+test("a shared thread draws its canvas beside what is said, and asking one's own Aqua about a control opens the composer on words to it alone, with what was asked about", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {} }, SHARED));
+  // It is read of its home, followed from the revision its first page had, and this screen is one of those on it.
+  assert.deepEqual([kernel.asked("canvas.read"), streams(kernel, "sub")], [[{ thread: SHARED }], [["canvas.presence", SHARED], ["canvas.changes", SHARED]]]);
+  const board = made.classed("board")[0] as Page;
+  assert.equal(board.hidden, false);
+  // Who drew it and who sees it stand outside what the node itself says.
+  const strip = board.classed("cv-strip")[0] as Page;
+  assert.match(strip.textContent, /^Drawn by .+’s Aqua/);
+  assert.match(strip.textContent, /Seen by everyone here/);
+  assert.equal(board.classed("cv-content").some((content) => /Drawn by|Seen by/.test(content.textContent)), false);
+
+  const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
+  const points = made.classed("pointing")[0] as Page;
+  assert.deepEqual([aside.checked, points.hidden], [false, true]);
+  board.button("Ask my Aqua").click();
+  // Nothing is sent by it: the words are the person's to write.
+  assert.deepEqual([aside.checked, points.hidden, kernel.asked("message.send"), kernel.asked("canvas.act")], [true, false, [], []]);
+  assert.match(points.textContent, /^Goes with what you picked out on the canvas: 1 thing\./);
+  await says(made, "Should I approve this?");
+  assert.deepEqual(kernel.asked("message.send"), [{ body: "Should I approve this?", thread: SHARED, aside: true, pointing: { revision: 3, nodes: ["approve"] } }]);
+  // What is said next is said to everyone again.
+  assert.equal(aside.checked, false);
+});
+
+test("in a person's own thread nothing offers to ask an Aqua, and what is picked out goes with the next words unless its person leaves it out", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const board = made.classed("board")[0] as Page;
+  assert.match((board.classed("cv-strip")[0] as Page).textContent, /Seen by you and your Aqua/);
+  assert.throws(() => board.button("Ask my Aqua"));
+
+  // Every node is reached in the outline, by keyboard and by pointer alike.
+  const row = () => (board.classed("cv-outline")[0] as Page).tagged("li")[0] as Page;
+  assert.equal(row().textContent, "Approve, Button");
+  const points = made.classed("pointing")[0] as Page;
+  row().click();
+  assert.equal(points.hidden, false);
+  points.button("Leave it out").click();
+  assert.equal(points.hidden, true);
+  await says(made, "Never mind.");
+  row().click();
+  await says(made, "What does this do?");
+  assert.deepEqual(kernel.asked("message.send"), [{ body: "Never mind.", thread: THREAD }, { body: "What does this do?", thread: THREAD, pointing: { revision: 3, nodes: ["approve"] } }]);
+});
+
+test("today's thread draws its canvas once it is known which thread it is, and a view that ended reads no canvas", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const view = threadView(on, { known() {}, changed() {} });
+  const made = await shown(view);
+  const board = made.classed("board")[0] as Page;
+  assert.deepEqual([board.hidden, (made.classed("tabs")[0] as Page).hidden, kernel.asked("canvas.read")], [true, true, []]);
+  view.adopt(THREAD);
+  await shown(view);
+  assert.deepEqual([board.hidden, kernel.asked("canvas.read"), streams(kernel, "unsub")], [false, [{ thread: THREAD }], []]);
+  view.end?.();
+  assert.deepEqual(streams(kernel, "unsub").sort(), [["canvas.changes", THREAD], ["canvas.presence", THREAD]]);
+});
+
+test("in a hand what is said and the canvas take the screen in turn, and the canvas opens as one column of its nodes", async () => {
+  const { ground: on } = await ground([approve], "hand");
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const [panes, tabs] = [made.classed("panes")[0] as Page, made.classed("tabs")[0] as Page];
+  const pressed = () => tabs.tagged("button").map((tab) => [tab.textContent, tab.getAttribute("aria-pressed")]);
+  assert.deepEqual([panes.getAttribute("data-shows"), pressed()], ["talk", [["Messages", "true"], ["On the canvas", "false"]]]);
+  tabs.button("On the canvas").click();
+  assert.deepEqual([panes.getAttribute("data-shows"), pressed()], ["board", [["Messages", "false"], ["On the canvas", "true"]]]);
+  const board = made.classed("board")[0] as Page;
+  assert.deepEqual([(board.classed("cv-stack")[0] as Page).hidden, (board.classed("cv-stage")[0] as Page).hidden], [false, true]);
+  assert.equal((board.classed("cv-stack")[0] as Page).classed("cv-button").length, 1);
+});
+
+test("an answer to words that were on their way changes nothing of the words to come: asked of one's own Aqua meanwhile, they go to it alone, with what was asked about", async () => {
+  // The first words wait for their answer for as long as the test holds it.
+  const waits: ((sent: Json) => void)[] = [];
+  const send = ({ thread }: Json) => new Promise((resolve) => waits.push(() => resolve({ sent: { message: `m${waits.length}`, seq: 9, thread } })));
+  const { ground: on, kernel } = await ground([approve], "desk", { "message.send": send });
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {} }, SHARED));
+  const aside = made.tagged("input").find((input) => input.parentElement?.classList.contains("aside")) as Page;
+  const points = made.classed("pointing")[0] as Page;
+  await says(made, "Good morning, everyone.");
+  assert.deepEqual([kernel.asked("message.send"), waits.length], [[{ body: "Good morning, everyone.", thread: SHARED }], 1]);
+
+  // While they are on their way, the person asks their own Aqua about a control.
+  (made.classed("board")[0] as Page).button("Ask my Aqua").click();
+  assert.deepEqual([aside.checked, points.hidden], [true, false]);
+  // The earlier words are answered: that is of them, and of nothing the person chose since.
+  waits[0]?.({});
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.deepEqual([aside.checked, points.hidden], [true, false]);
+  await says(made, "Should I approve this?");
+  assert.deepEqual(kernel.asked("message.send")[1], { body: "Should I approve this?", thread: SHARED, aside: true, pointing: { revision: 3, nodes: ["approve"] } });
+  waits[1]?.({});
+  for (let turn = 0; turn < 6; turn++) await settle();
+  // Once these are answered, with nothing chosen since, the next are for everyone again, with nothing of the canvas.
+  assert.deepEqual([aside.checked, points.hidden], [false, true]);
+
+  // The same holds of a choice the person makes by the box itself.
+  await says(made, "One more thing.");
+  aside.checked = true;
+  aside.dispatch("change");
+  waits[2]?.({});
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.equal(aside.checked, true);
+});
+
+test("what was picked out goes with the words it was picked for, once: sent, it goes with no later ones until something is picked again", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const row = () => ((made.classed("board")[0] as Page).classed("cv-outline")[0] as Page).tagged("li")[0] as Page;
+  const points = made.classed("pointing")[0] as Page;
+  row().click();
+  await says(made, "What does this do?");
+  assert.equal(points.hidden, true);
+  await says(made, "And another thing.");
+  assert.deepEqual(kernel.asked("message.send"), [{ body: "What does this do?", thread: THREAD, pointing: { revision: 3, nodes: ["approve"] } }, { body: "And another thing.", thread: THREAD }]);
+});
+
+test("nothing that is on the canvas no more goes with anybody's words: a reading that begins again, and a node that is removed, take what was picked out of the composer", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {} }, SHARED));
+  const board = made.classed("board")[0] as Page;
+  const points = made.classed("pointing")[0] as Page;
+  const row = () => (board.classed("cv-outline")[0] as Page).tagged("li")[0] as Page;
+
+  // Picked from the outline, then the home says to read the canvas again.
+  row().click();
+  assert.equal(points.hidden, false);
+  kernel.tells("canvas.changes", { reread: true });
+  await shown(threadView(on, { known() {}, changed() {} }));
+  assert.equal(points.hidden, true);
+  await says(made, "After the reading began again.");
+  assert.deepEqual(kernel.asked("message.send").at(-1), { body: "After the reading began again.", thread: SHARED });
+
+  // Asked about, then the control is removed before the words are sent.
+  board.button("Ask my Aqua").click();
+  assert.equal(points.hidden, false);
+  kernel.tells("canvas.changes", { batch: { revision: 4, by: approve.by, at: 1, nodes: [], gone: [{ node: "approve", at: 4 }], assets: [] } });
+  await settle();
+  assert.equal(points.hidden, true);
+  await says(made, "About what is gone.");
+  assert.deepEqual(kernel.asked("message.send").at(-1), { body: "About what is gone.", thread: SHARED, aside: true });
+
+  // Another node under the same name is another node: what was picked of the one before goes with nothing.
+  kernel.tells("canvas.changes", { batch: { revision: 5, by: approve.by, at: 1, nodes: [{ ...approve, made: 5, changed: 5 }], gone: [], assets: [] } });
+  await settle();
+  row().click();
+  assert.equal(points.hidden, false);
+  kernel.tells("canvas.changes", { batch: { revision: 7, by: approve.by, at: 1, nodes: [{ ...approve, made: 7, changed: 7 }], gone: [{ node: "approve", at: 6 }], assets: [] } });
+  await settle();
+  assert.equal(points.hidden, true);
+});
+
+test("what leaves the canvas takes away from what goes with the next words, and puts nothing there: left out or sent, what was picked stays out when one of it is removed", async () => {
+  const note = (node: string, x: number): NodeView => ({ node, order: 1, rect: { x, y: 80, w: 100, h: 60 }, is: { note: { text: node } }, made: 2, changed: 2, by: approve.by });
+  const gone = (node: string, at: number) => ({ batch: { revision: at, by: approve.by, at: 1, nodes: [], gone: [{ node, at }], assets: [] } });
+  for (const how of ["left out", "sent", "kept"] as const) {
+    const { ground: on, kernel } = await ground([approve, note("a", 0), note("b", 200)]);
+    const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+    const board = made.classed("board")[0] as Page;
+    const points = made.classed("pointing")[0] as Page;
+    // Two notes are picked out, the second with the first.
+    const pick = (node: string, shiftKey: boolean) => (board.classed("cv-stage")[0] as Page).dispatch("pointerdown", { target: board.all.find((one) => one.getAttribute("data-node") === node)?.classed("cv-content")[0], shiftKey, pointerId: 1, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
+    pick("a", false);
+    pick("b", true);
+    assert.match(points.textContent, /2 things/);
+    if (how === "left out") points.button("Leave it out").click();
+    if (how === "sent") await says(made, "About these two.");
+    kernel.calls.length = 0;
+    // One of the two is removed by somebody else.
+    kernel.tells("canvas.changes", gone("a", 4));
+    await settle();
+    if (how === "kept") assert.match(points.textContent, /1 thing\./);
+    else assert.equal(points.hidden, true);
+    await says(made, "And then.");
+    assert.deepEqual(kernel.asked("message.send"), [how === "kept" ? { body: "And then.", thread: THREAD, pointing: { revision: 3, nodes: ["b"] } } : { body: "And then.", thread: THREAD }], how);
+  }
+});
+
+test("what the home takes out of what was picked while words are on their way is no new choice: once they are answered, nothing of it goes with the next", async () => {
+  const note = (node: string, x: number): NodeView => ({ node, order: 1, rect: { x, y: 80, w: 100, h: 60 }, is: { note: { text: node } }, made: 2, changed: 2, by: approve.by });
+  const waits: (() => void)[] = [];
+  const send = ({ thread }: Json) => new Promise((resolve) => waits.push(() => resolve({ sent: { message: "m1", seq: 9, thread } })));
+  const { ground: on, kernel } = await ground([approve, note("a", 0), note("b", 200)], "desk", { "message.send": send });
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const board = made.classed("board")[0] as Page;
+  const points = made.classed("pointing")[0] as Page;
+  const pick = (node: string, shiftKey: boolean) => (board.classed("cv-stage")[0] as Page).dispatch("pointerdown", { target: board.all.find((one) => one.getAttribute("data-node") === node)?.classed("cv-content")[0], shiftKey, pointerId: 1, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
+  pick("a", false);
+  pick("b", true);
+  await says(made, "About these two.");
+  assert.deepEqual(kernel.asked("message.send"), [{ body: "About these two.", thread: THREAD, pointing: { revision: 3, nodes: ["b", "a"] } }]);
+  // Before the words are answered, one of the two is removed by somebody else: what goes with words is the other alone.
+  kernel.tells("canvas.changes", { batch: { revision: 4, by: approve.by, at: 1, nodes: [], gone: [{ node: "a", at: 4 }], assets: [] } });
+  await settle();
+  assert.match(points.textContent, /1 thing\./);
+  // The answer comes: what was sent with those words goes with no later ones.
+  waits[0]?.();
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.equal(points.hidden, true);
+  await says(made, "And then.");
+  assert.deepEqual(kernel.asked("message.send")[1], { body: "And then.", thread: THREAD });
+});

@@ -13,8 +13,8 @@ import { when } from "../parts.ts";
 import type { Palette } from "./colours.ts";
 import { isLight } from "./colours.ts";
 import { pointing } from "./pick.ts";
-import type { CanvasStore, Outcome, Seen } from "./store.ts";
-import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Pointing, Revision, Value } from "./types.ts";
+import { type CanvasStore, type Outcome, type Seen, labelOf } from "./store.ts";
+import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Pointing, Revision, Unit, Value } from "./types.ts";
 import { ACTED, kindOf, propsOf } from "./types.ts";
 
 /** What the second layer is drawn with. */
@@ -32,6 +32,8 @@ export interface Drawing {
   askAqua(pointing: Pointing): void;
   /** Shows everyone who used a control. */
   showActs(node: NodeId): void;
+  /** What was last done with a control, once it was read of the home: a node says only how many used it, and at which revision last. */
+  lastAct(view: NodeView): Acted | undefined;
   /** Picks a node out, and a row of it. */
   select(node: NodeId, row?: string): void;
   /** A slider is held at `value`, or let go. */
@@ -55,6 +57,8 @@ export interface Mounted {
   status: HTMLElement;
   /** An input method is composing in it: it is not drawn anew under the caret. */
   composing(): boolean;
+  /** Says anew who drew it, who sees it and who used it last, in the strip alone: what the node itself says stays as it is, under whatever caret is in it. */
+  attributed(): void;
   /** Says where someone else holds a slider, before they let go. */
   remote?(says: string): void;
 }
@@ -62,8 +66,11 @@ export interface Mounted {
 /** The kinds that are elements. The others are painted. */
 export const ELEMENTS: readonly KindName[] = ["card", "table", "form", "chart", "inspector", "slider", "toggle", "button", "markdown", "note", "annotation", "group", "scene"];
 
-/** A figure as it is read: `value` with `decimals` of its digits behind the point. */
+/** A figure as it is read: `value` with `decimals` of its digits behind the point, and what it is a figure of. */
 export const figure = (value: number, decimals = 0, unit?: string): string => `${(value / 10 ** decimals).toFixed(decimals)}${unit ? ` ${unit}` : ""}`;
+const UNITS: Record<Unit, string> = { none: "", um: "µm", mm: "mm", cm: "cm", m: "m", inch: "in", deg: "°", percent: "%", count: "" };
+/** A unit of the catalog's as it is read beside a figure. */
+export const unitOf = (unit: Unit | undefined): string => (unit === undefined ? "" : UNITS[unit]);
 
 const KIND: Record<KindName, string> = {
   card: "Card",
@@ -101,25 +108,21 @@ export function called(view: NodeView): string {
 }
 export const kindName = (view: NodeView): string => KIND[kindOf(view)];
 
-const said = (value: Value): string => ("words" in value ? value.words : "picked" in value ? value.picked.join(", ") : value.yes ? "Yes" : "No");
+/** What a person did with a control, in a word. */
+const did = (act: Did): string => ("pressed" in act ? "pressed this" : "moved" in act ? "moved this" : "switched" in act ? (act.switched ? "switched this on" : "switched this off") : "sent this");
 
-/** What a person did with a control, in words. */
-function did(act: Did): string {
-  if ("pressed" in act) return "pressed this";
-  if ("moved" in act) return "moved this";
-  if ("switched" in act) return act.switched ? "switched this on" : "switched this off";
-  return "sent this";
-}
-
-/** Who drew a node and who sees it; of a control, who used it last; in a shared thread, the offer to ask one's own Aqua about it. */
+/** Who drew a node and who sees it; of a control, who used it last and when; in a shared thread, the offer to ask one's own Aqua about it. */
 function strip(view: NodeView, drawing: Drawing): HTMLElement {
   const { name, shared, audience, store } = drawing;
   const kind = kindOf(view);
   const author = view.by.through === "aqua" ? (name(view.by.person) === "You" ? "your Aqua" : `${name(view.by.person)}’s Aqua`) : name(view.by.person);
   const parts: Child[] = [el("span", { class: "cv-by" }, `Drawn by ${author}`), el("span", { class: "cv-seen" }, kind === "form" ? `Sent as you · seen by ${audience} · not for secrets` : `Seen by ${audience}`)];
-  const acted: Acted | undefined = view.acted;
+  const { acted } = view;
   if ((ACTED as readonly string[]).includes(kind)) {
-    if (acted) parts.push(el("span", { class: "cv-acted" }, `${name(acted.person)} ${did(acted.did)} · ${when(acted.at)}`), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
+    // Who used it last, what they did and when, and how many did: everyone of them is one press away.
+    const last = acted && drawing.lastAct(view);
+    const many = acted?.people === 1 ? "used by 1 person" : `used by ${acted?.people} people`;
+    if (acted) parts.push(el("span", { class: "cv-acted" }, last ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
     if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Write to your own Aqua about this, beside the thread" }));
   }
   if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));
@@ -145,51 +148,57 @@ function drawCard(card: Kinds["card"]): Child[] {
 function drawTable(view: NodeView, table: Kinds["table"], drawing: Drawing): Child[] {
   const columns = table.columns ?? [];
   const sorted = [...(table.rows ?? [])];
-  const by = table.sort_by;
-  if (by !== undefined) {
+  // A row's cells stand in the order of the columns. The column the table is sorted by is one it has.
+  const by = columns.findIndex(({ key }) => key === table.sort_by);
+  if (by >= 0) {
+    const figures = columns[by]?.holds === "figure";
     sorted.sort((one, other) => {
       const [a, b] = [one.cells?.[by] ?? "", other.cells?.[by] ?? ""];
-      return (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b))) * (table.falling ? -1 : 1);
+      const [x, y] = [Number(a), Number(b)];
+      return (figures && a !== "" && b !== "" && Number.isFinite(x) && Number.isFinite(y) ? x - y : a.localeCompare(b)) * (table.falling ? -1 : 1);
     });
   }
-  const cell = (value: string | number | undefined, column: (typeof columns)[number]) => (value === undefined ? "" : typeof value === "number" && column.is === "figure" ? figure(value, column.decimals) : String(value));
   const rows = sorted.map((row) => {
-    const made = el("tr", { tabindex: "0", "data-key": row.key }, ...columns.map((column) => el("td", { class: column.is === "figure" ? "cv-figure" : undefined }, cell(row.cells?.[column.key], column))));
+    const made = el("tr", { tabindex: "0", "data-key": row.key }, ...columns.map((column, nth) => el("td", { class: column.holds === "figure" ? "cv-figure" : undefined }, row.cells?.[nth] ?? "")));
     const pick = () => drawing.select(view.node, row.key);
     made.addEventListener("click", pick);
     made.addEventListener("keydown", (event) => event.key === "Enter" && pick());
     return made;
   });
-  return [el("table", {}, el("thead", {}, el("tr", {}, ...columns.map((column) => el("th", { scope: "col", "aria-sort": column.key === by ? (table.falling ? "descending" : "ascending") : undefined }, column.title ?? column.key)))), el("tbody", {}, ...rows))];
+  return [el("table", {}, el("thead", {}, el("tr", {}, ...columns.map((column) => el("th", { scope: "col", "aria-sort": column.key === table.sort_by ? (table.falling ? "descending" : "ascending") : undefined }, column.label ?? column.key)))), el("tbody", {}, ...rows))];
 }
 
 function drawField(view: NodeView, field: FormField, value: Value | undefined, drawing: Drawing): HTMLElement {
   const { store } = drawing;
   // What is typed here is typed into this form as it was drawn, whatever stands under its name by then.
-  const fill = (to: Value | undefined) => store.fill(view.node, seenOf(view), field.key, to);
-  const label = `${field.label}${field.needed ? " (needed)" : ""}`;
-  if (field.is === "one" || field.is === "many") {
+  const among = field.choices ?? [];
+  const fill = (to: Value | undefined) => store.fill(view.node, seenOf(view), field.key, to, among);
+  const label = `${labelOf(field)}${field.needed ? " (needed)" : ""}`;
+  // A question that does not say what it asks for takes no answer.
+  if (field.asks === undefined) return el("p", { class: "cv-field quiet" }, label);
+  if (field.asks === "one" || field.asks === "many") {
+    // A choice is answered by its place among the others, as the form lists them.
     const picked = new Set(value && "picked" in value ? value.picked : []);
-    const choices = (field.choices ?? []).map((choice) => {
-      const box = el("input", { type: field.is === "one" ? "radio" : "checkbox", name: `${view.node}.${field.key}`, "data-key": `${field.key}.${choice.key}` });
-      box.checked = picked.has(choice.key);
+    const choices = among.map((choice, at) => {
+      const box = el("input", { type: field.asks === "one" ? "radio" : "checkbox", name: `${view.node}.${field.key}`, "data-key": `${field.key}.${at}` });
+      box.checked = picked.has(at);
       box.addEventListener("change", () => {
-        if (field.is === "one") picked.clear();
-        if (box.checked) picked.add(choice.key);
-        else picked.delete(choice.key);
-        fill(picked.size > 0 ? { picked: [...picked] } : undefined);
+        if (field.asks === "one") picked.clear();
+        if (box.checked) picked.add(at);
+        else picked.delete(at);
+        fill(picked.size > 0 ? { picked: [...picked].sort((one, other) => one - other) } : undefined);
       });
-      return el("label", { class: "cv-choice" }, box, choice.label);
+      return el("label", { class: "cv-choice" }, box, choice);
     });
     return el("fieldset", { class: "cv-field" }, el("legend", {}, label), ...choices);
   }
-  if (field.is === "yes_or_no") {
+  if (field.asks === "yes_or_no") {
     const box = el("input", { type: "checkbox", "data-key": field.key });
     box.checked = value !== undefined && "yes" in value && value.yes;
     box.addEventListener("change", () => fill({ yes: box.checked }));
     return el("label", { class: "cv-field cv-choice" }, box, label);
   }
-  const input = el("input", { type: field.is === "date" ? "date" : "text", inputmode: field.is === "figure" ? "decimal" : undefined, autocomplete: "off", "data-key": field.key });
+  const input = el("input", { type: field.asks === "date" ? "date" : "text", inputmode: field.asks === "figure" ? "decimal" : undefined, autocomplete: "off", "data-key": field.key });
   input.value = value !== undefined && "words" in value ? value.words : "";
   input.addEventListener("input", () => fill(input.value === "" ? undefined : { words: input.value }));
   return el("label", { class: "cv-field" }, el("span", {}, label), input);
@@ -207,7 +216,7 @@ function drawForm(view: NodeView, form: Kinds["form"], drawing: Drawing): Child[
         { class: "cv-earlier", role: "status" },
         el("p", {}, "This form changed while you were filling it in. Read your answers over, then send."),
         draft.unsent.length > 0 && el("p", {}, "Not sent, because their questions are gone:"),
-        draft.unsent.length > 0 && el("ul", {}, ...draft.unsent.map(({ label, value }) => el("li", {}, `${label}: ${said(value)}`))),
+        draft.unsent.length > 0 && el("ul", {}, ...draft.unsent.map(({ label, says }) => el("li", {}, `${label}: ${says}`))),
         button("Got it", () => store.dismiss(view.node)),
       )
     : false;
@@ -215,17 +224,23 @@ function drawForm(view: NodeView, form: Kinds["form"], drawing: Drawing): Child[
 }
 
 /** The model's parameter a control moves, where it moves one. */
-const moved = (store: CanvasStore, moves: Kinds["slider"]["moves"]): Param | undefined => (moves ? propsOf(store.view(moves.node) ?? ({ is: {} } as NodeView), "model")?.params?.find(({ key }) => key === moves.param) : undefined);
+const moved = (store: CanvasStore, moves: Kinds["slider"]["moves"]): Param | undefined => (moves ? propsOf(store.view(moves.node), "model")?.params?.find(({ key }) => key === moves.param) : undefined);
+
+/** How a slider's figure is read: with the digits and the unit of the parameter it moves, or its own. */
+export function sliderFigure(store: CanvasStore, slider: Kinds["slider"]): (value: number) => string {
+  const of = moved(store, slider.moves) ?? slider;
+  return (value) => figure(value, of.decimals, unitOf(of.unit));
+}
 
 function drawSlider(view: NodeView, slider: Kinds["slider"], drawing: Drawing, held: HTMLElement): Child[] {
   const of = moved(drawing.store, slider.moves) ?? slider;
-  const [decimals, unit] = [of.decimals ?? 0, of.unit];
-  const range = el("input", { type: "range", min: String(of.least ?? 0), max: String(of.most ?? 100), step: String(of.step ?? 1), "data-key": "range", "aria-valuetext": figure(of.value ?? 0, decimals, unit) });
+  const read = sliderFigure(drawing.store, slider);
+  const range = el("input", { type: "range", min: String(of.least ?? 0), max: String(of.most ?? 100), step: String(of.step ?? 1), "data-key": "range", "aria-valuetext": read(of.value ?? 0) });
   range.value = String(of.value ?? 0);
-  const shown = el("output", {}, figure(of.value ?? 0, decimals, unit));
+  const shown = el("output", {}, read(of.value ?? 0));
   const told = outcome(view, drawing, slider.tells === true);
   range.addEventListener("input", () => {
-    shown.textContent = figure(Number(range.value), decimals, unit);
+    shown.textContent = read(Number(range.value));
     range.setAttribute("aria-valuetext", shown.textContent);
     drawing.moving(view.node, Math.round(Number(range.value)));
   });
@@ -238,15 +253,15 @@ function drawSlider(view: NodeView, slider: Kinds["slider"], drawing: Drawing, h
 
 function drawToggle(view: NodeView, toggle: Kinds["toggle"], drawing: Drawing): Child[] {
   const of = moved(drawing.store, toggle.moves);
-  const on = of ? of.value !== 0 : toggle.is_on === true;
+  const on = of ? (of.value ?? 0) !== 0 : toggle.is_on === true;
   const told = outcome(view, drawing, toggle.tells === true);
   return [button(toggle.label ?? "", async () => told(await drawing.store.act(view.node, seenOf(view), { switched: !on })), { role: "switch", "aria-checked": String(on), class: "cv-switch" })];
 }
 
 function drawChart(view: NodeView, chart: Kinds["chart"], drawing: Drawing): Child[] {
-  const series = chart.series ?? [];
+  const series = drawnSeries(chart);
   const along = chart.along ?? [];
-  const picture = el("canvas", { class: "cv-chart", role: "img", "aria-label": `${chart.title ?? "Chart"}: ${series.map(({ name, key }) => name ?? key).join(", ")}` });
+  const picture = el("canvas", { class: "cv-chart", role: "img", "aria-label": `${chart.title ?? "Chart"}: ${series.map(({ label }) => label).join(", ")}` });
   const [width, height] = [Math.max(120, (view.rect?.w ?? 480) - 32), Math.max(80, (view.rect?.h ?? 320) - 96)];
   picture.width = width * 2;
   picture.height = height * 2;
@@ -256,14 +271,17 @@ function drawChart(view: NodeView, chart: Kinds["chart"], drawing: Drawing): Chi
   const read = el(
     "table",
     { class: "cv-read" },
-    el("thead", {}, el("tr", {}, el("th", {}, ""), ...series.map(({ name, key }) => el("th", { scope: "col" }, name ?? key)))),
+    el("thead", {}, el("tr", {}, el("th", {}, ""), ...series.map(({ label }) => el("th", { scope: "col" }, label)))),
     el("tbody", {}, ...Array.from({ length: Math.max(along.length, ...series.map(({ values }) => values.length)) }, (_, nth) => el("tr", {}, el("th", { scope: "row" }, along[nth] ?? String(nth + 1)), ...series.map(({ values }) => el("td", {}, values[nth] === undefined ? "" : figure(values[nth], chart.decimals, chart.unit)))))),
   );
   return [chart.title !== undefined && el("h3", {}, chart.title), picture, read];
 }
 
+/** The series of a chart as they are drawn: each by its label, or its key, with the figures it has. */
+const drawnSeries = (chart: Kinds["chart"]): { label: string; values: readonly number[] }[] => (chart.series ?? []).map(({ key, label, values }) => ({ label: label ?? key, values: values ?? [] }));
+
 function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: number, height: number, palette: Palette): void {
-  const series = chart.series ?? [];
+  const series = drawnSeries(chart);
   const all = series.flatMap(({ values }) => values);
   const colours = ["blue", "orange", "green", "purple", "teal", "pink", "red", "gray"].map((name) => palette.theme(name));
   ink.scale(2, 2);
@@ -282,7 +300,7 @@ function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: n
     return;
   }
   const [least, most] = [Math.min(0, ...all), Math.max(0, ...all)];
-  const count = Math.max(...series.map(({ values }) => values.length));
+  const count = Math.max(1, ...series.map(({ values }) => values.length));
   const x = (nth: number) => (count === 1 ? width / 2 : 8 + (nth * (width - 16)) / (count - 1));
   const y = (value: number) => height - 8 - ((value - least) / (most - least || 1)) * (height - 16);
   ink.strokeStyle = palette.theme("line");
@@ -386,9 +404,15 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
     }
   }
   const body = el("div", { class: "cv-content" }, ...content);
+  let said = strip(view, drawing);
+  const attributed = () => {
+    const now = strip(view, drawing);
+    said.replaceWith(now);
+    said = now;
+  };
   const inside = el("div", { class: "cv-inside" });
   // What became of a press is said beside the control, where no rectangle is too small for it.
-  const element = el("div", { class: `cv-node cv-${kind}${tone && tone !== "plain" ? ` cv-${tone}` : ""}`, "data-node": view.node, role: "group", "aria-label": `${called(view)}, ${kindName(view)}` }, strip(view, drawing), body, inside, status);
+  const element = el("div", { class: `cv-node cv-${kind}${tone && tone !== "plain" ? ` cv-${tone}` : ""}`, "data-node": view.node, role: "group", "aria-label": `${called(view)}, ${kindName(view)}` }, said, body, inside, status);
   if (kind === "note") {
     const fill = drawing.palette.of(propsOf(view, "note")?.fill, "yellow");
     body.style.background = fill;
@@ -397,5 +421,5 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   let composing = false;
   element.addEventListener("compositionstart", () => (composing = true));
   element.addEventListener("compositionend", () => (composing = false));
-  return { element, body, inside, status, composing: () => composing, ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
+  return { element, body, inside, status, attributed, composing: () => composing, ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
 }

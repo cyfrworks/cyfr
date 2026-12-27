@@ -35,7 +35,7 @@ const square = (change: (file: GlbFile) => void = () => {}): Uint8Array => {
 
 test("a model file is one glTF 2.0 container whose lengths agree with it", () => {
   const read = inspected(square());
-  assert.deepEqual([read.triangles, read.vertices, read.geometry_bytes, read.texture_bytes, read.max_texture_edge, read.tags], [2, 4, 4 * 12 + 6 * 2 + 4 * 12, 0, 0, undefined]);
+  assert.deepEqual([read.triangles, read.vertices, read.geometry_bytes, read.texture_bytes, read.max_texture_edge, read.tags], [2, 4, 4 * 12 + 6 * 2, 0, 0, undefined]);
   const whole = square();
   assert.match(refusedBy(Uint8Array.from([...whole].with(0, 0x67).with(1, 0x67))), /not a glTF file/);
   assert.match(refusedBy(glb({ asset: {} }, undefined, { version: 1 })), /not glTF 2\.0/);
@@ -118,10 +118,10 @@ test("a model over this screen's budget is refused from its header, before anyth
   const bytes = big.done();
   // A file of 38 KiB: 920 triangles, each with points of its own.
   assert.equal(Math.round(bytes.length / 1024), 38);
-  assert.deepEqual([inspected(bytes).triangles, inspected(bytes).geometry_bytes], [920, 2760 * 12 + 2760 * 2 + 2760 * 12]);
+  assert.deepEqual([inspected(bytes).triangles, inspected(bytes).geometry_bytes], [920, 2760 * 12 + 2760 * 2]);
   assert.match(refusedBy(bytes, { ...DESK, asset_triangles: 919 }), /920 triangles, and 919 is the most/);
   assert.match(refusedBy(bytes, { ...DESK, asset_vertices: 2759 }), /2,760 points/);
-  assert.match(refusedBy(bytes, { ...DESK, asset_geometry_bytes: 71_759 }), /more memory than this screen gives one model/);
+  assert.match(refusedBy(bytes, { ...DESK, asset_geometry_bytes: 38_639 }), /more memory than this screen gives one model/);
   assert.match(refusedBy(bytes, { ...DESK, asset_bytes: bytes.length - 1 }), /larger than a canvas takes/);
   // The same mesh drawn by two parts counts twice.
   big.json.nodes.push({ mesh: 0 });
@@ -279,7 +279,7 @@ test("blocks are filled in order, a fill without a block empties, and only what 
 test("a scene is held to its sum, and what does not fit of it is a placeholder that says why", () => {
   const asset = model({}, { triangles: 300_000 });
   const of = (node: string, is: object, more: object = {}) => view(node, is as never, more);
-  const nodes = [of("a", { model: { asset: "bracket_r4" } }), of("b", { model: { asset: "bracket_r4" } }), of("gone", { model: { asset: "nowhere" } }), of("grid", { solid: { form: "sphere", size: { x: 1, y: 1, z: 1 }, again: { count: { x: 200, y: 100, z: 1 }, step: { x: 1, y: 1, z: 1 } } } }), of("box", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } })];
+  const nodes = [of("a", { model: { asset: "bracket_r4" } }), of("b", { model: { asset: "bracket_r4" } }), of("gone", { model: { asset: "nowhere" } }), of("grid", { solid: { form: "sphere", size: { x: 1, y: 1, z: 1 }, again: { x: 200, y: 100, z: 1, step: { x: 1, y: 1, z: 1 } } } }), of("box", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } })];
   const assetOf = (id: string | undefined) => (id === "bracket_r4" ? asset : undefined);
   const desk = preflightScene(nodes, assetOf, DESK, 16);
   assert.deepEqual([desk.refused, [...desk.placeholders], desk.triangles, [...desk.blobs.keys()]], [undefined, [["gone", "Its model is not on this canvas."], ["grid", "It is copied 20,000 times, and this screen draws 10,000."]], 600_012, [BLOB]]);
@@ -392,16 +392,26 @@ test("a description is held to the form glTF 2.0 gives it before anything is rea
   assert.match(refusedBy(odd), /do not end on a fourth byte/);
 });
 
-test("what a model is charged for its shape is what is made of it: its points, their order, the normals worked out, and each shape it morphs to", () => {
-  // A strip of four points is drawn as two triangles, each naming its three points.
+test("what a model is charged for its shape is each list its file holds, once, and for every part the shapes that part morphs to", () => {
+  const charged = (bytes: Uint8Array) => inspected(bytes).geometry_bytes;
+  const plain = 4 * 12 + 6 * 2;
+  // A strip of four points draws two triangles, and is charged for the order its file has.
   const strip = new GlbFile();
   strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
-  assert.deepEqual([inspected(strip.done()).triangles, inspected(strip.done()).geometry_bytes], [2, 4 * 12 + 6 * 2 + 4 * 12]);
-  // With its own normals nothing is worked out, and an attribute nothing draws by is not made.
-  const whole = square((file) => Object.assign(file.json.meshes[0].primitives[0].attributes, { NORMAL: file.list(new Float32Array(12), "VEC3"), _ID: file.list(new Float32Array(4), "SCALAR") }));
-  assert.equal(inspected(whole).geometry_bytes, 4 * 12 + 6 * 2 + 4 * 12);
-  const morphed = square((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { POSITION: file.list(new Float32Array(12), "VEC3") }]));
-  assert.equal(inspected(morphed).geometry_bytes, 4 * 12 + 6 * 2 + 4 * 12 + 2 * 4 * 12);
+  assert.deepEqual([inspected(strip.done()).triangles, charged(strip.done())], [2, 4 * 12 + 4 * 2]);
+  // Normals are charged where the file has them. So is a list nothing draws by, and one nothing names.
+  assert.equal(charged(square((file) => Object.assign(file.json.meshes[0].primitives[0].attributes, { NORMAL: file.list(new Float32Array(12), "VEC3"), _ID: file.list(new Float32Array(4), "SCALAR") }))), plain + 4 * 12 + 4 * 4);
+  assert.equal(charged(square((file) => file.list(new Float32Array(9), "VEC3"))), plain + 3 * 12);
+  // Two parts that name the same lists hold them once.
+  assert.equal(charged(square((file) => file.json.meshes[0].primitives.push({ ...file.json.meshes[0].primitives[0] }))), plain);
+  // A shape is charged as a place for every point, and what only shapes name is not charged again as a list.
+  assert.equal(charged(square((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { POSITION: file.list(new Float32Array(12), "VEC3") }]))), plain + 2 * 4 * 12);
+  // Two parts that morph by one list each have shapes of their own.
+  assert.equal(charged(square((file) => {
+    const [mesh] = file.json.meshes;
+    mesh.primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }];
+    mesh.primitives.push({ ...mesh.primitives[0] });
+  })), plain + 2 * 4 * 12);
 });
 
 test("a canvas is held to what one holds in all: sixty-four files, two hundred megabytes of them, and eight scenes", () => {
@@ -426,7 +436,7 @@ test("a scene's sum counts its shapes and the pictures of its materials, before 
   const desk = preflightScene(boxes, (id) => assets.get(id ?? ""), DESK, 16);
   assert.deepEqual([desk.refused, [...desk.textures.keys()], desk.declared_bytes], [undefined, ["wood_1", "wood_2", "wood_3", "wood_4", "wood_5"], 5 * (12 * 96 + 64)]);
   // What its solids and blocks take counts against the scene's shapes, with its models'.
-  const crowded = preflightScene([view("m", { model: { asset: "bracket_r4" } }), view("c", { solid: { form: "torus", size: { x: 1, y: 1, z: 1 }, again: { count: { x: 8, y: 8, z: 8 }, step: { x: 1, y: 1, z: 1 } } } })], () => model({}, { geometry_bytes: 96 * MiB - 100_000 }), { ...DESK, scene_geometry_bytes: 96 * MiB }, 16);
+  const crowded = preflightScene([view("m", { model: { asset: "bracket_r4" } }), view("c", { solid: { form: "torus", size: { x: 1, y: 1, z: 1 }, again: { x: 8, y: 8, z: 8, step: { x: 1, y: 1, z: 1 } } } })], () => model({}, { geometry_bytes: 96 * MiB - 100_000 }), { ...DESK, scene_geometry_bytes: 96 * MiB }, 16);
   assert.match(crowded.refused ?? "", /shapes take more memory than this screen gives one scene/);
   // A picture the canvas does not hold here is said, and the scene is drawn without it.
   const lone = preflightScene([boxes[0] as never], () => "This canvas has more than 64 files.", DESK, 16);

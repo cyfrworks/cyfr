@@ -37,7 +37,7 @@ async function ground(with_: Record<string, unknown> = {}) {
   kernel.calls.length = 0;
   const gone: Place[] = [];
   const opened: string[] = [];
-  const made: Ground = { kernel: kernel.as, people, asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), open: (tincture) => void opened.push(tincture) };
+  const made: Ground = { kernel: kernel.as, people, asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), posture: () => "desk", open: (tincture) => void opened.push(tincture) };
   return { ground: made, kernel, gone, opened };
 }
 async function shown(view: View): Promise<Page> {
