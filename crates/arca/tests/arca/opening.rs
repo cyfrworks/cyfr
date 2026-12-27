@@ -23,7 +23,7 @@ fn open(folder: &Folder, floor: Option<u64>, clock: &Clock) -> Result<Opening, O
 /// Every file of the home, but for what SQLite shares between connections,
 /// and none of its blobs. That one is not even looked at: closing it would
 /// let go of their locks.
-fn files(folder: &Folder) -> BTreeMap<String, Vec<u8>> {
+pub(crate) fn files(folder: &Folder) -> BTreeMap<String, Vec<u8>> {
     let files = std::fs::read_dir(&**folder).unwrap();
     let files = files.map(|file| file.unwrap());
     let kept = files.filter(|file| file.file_name() != "home.db-shm" && file.path().is_file());
@@ -109,7 +109,7 @@ async fn a_file_older_than_one_served_is_refused_with_nothing_written() {
     first.lease.release().await.unwrap();
     let before = files(&folder);
     let refused = Err(OpenError::RolledBack {
-        row: Generation::FIRST,
+        row: Some(Generation::FIRST),
         floor: Generation::new(2).unwrap(),
     });
     // Asked again, it is as old as it was.

@@ -29,7 +29,7 @@ hmac.workspace = true
 hpke.workspace = true
 hyper.workspace = true
 prima.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["net"] }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -13,12 +13,14 @@ use std::net::{IpAddr, SocketAddr};
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
-use opus::{EgressPolicy, LocusEndpoint};
+use opus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, EgressPolicy, LocusEndpoint};
 use prima::digest::decode_hex;
 use prima::identity::grammar::{Address, Home};
 use prima::json::{self, Members, Value};
+use prima::link::LinkSecret;
 use prima::locus::envelope;
 use prima::locus::worker::Root;
+use prima::mac::Key;
 use prima::net::{self, Blocked, Reach, Verdict};
 use prima::secret::Secret;
 use prima::{HomeId, Ingress};
@@ -122,6 +124,9 @@ pub(crate) struct Description {
     pub(crate) directory_roots: Vec<String>,
     /// One at least, and none twice.
     pub(crate) listeners: Vec<Listener>,
+    /// What the link service opens its channel with. None for a home that has
+    /// no tunnel.
+    pub(crate) link_secret: Option<LinkSecret>,
     /// Who the proxy's listener lets in. Empty for a home that has none.
     pub(crate) trusted_proxies: Vec<IpAddr>,
     /// None for the home's own folder.
@@ -133,8 +138,8 @@ pub(crate) struct Description {
     pub(crate) seed: Option<PathBuf>,
     /// Where Telegram's Bot API is, when it is not where Telegram has it.
     pub(crate) telegram_api: Option<String>,
-    /// The hosts whose private addresses the operator lets requests reach.
-    pub(crate) private_hosts: Vec<String>,
+    /// Where the home's requests may go.
+    pub(crate) egress: EgressPolicy,
     /// The descriptor its supervisor hears it on.
     pub(crate) status_fd: Option<u32>,
     /// Where the home's Locus is. None for a home that runs nothing.
@@ -237,6 +242,21 @@ fn socket_address(value: Value) -> Option<SocketAddr> {
     text(value)?.parse().ok()
 }
 
+/// The base address of a service of the island's, which is reached in the
+/// clear: a host and perhaps a port, and nobody it is asked as.
+fn in_the_clear(value: Value) -> Option<String> {
+    let url = text(value).filter(|url| !url.contains('@'))?;
+    envelope::base_url(&url)?
+        .starts_with("http://")
+        .then_some(url)
+}
+
+/// What two hold alike, as 32 bytes in hex.
+fn key(value: Value) -> Option<Key> {
+    let secret = Secret::new(text(value)?);
+    decode_hex::<32>(secret.expose_secret()).map(Secret::new)
+}
+
 /// A host's name as a browser says it: in lower case, with no port.
 fn is_host(name: &str) -> bool {
     Home::parse(&format!("http://{name}")).is_some_and(|home| home.host() == name)
@@ -284,6 +304,8 @@ const PATH: &str = "is not a path from the root";
 const SOCKET: &str = "is not a path from the root, of 107 bytes at the most";
 const ADDRESS: &str = "is not an address and a port";
 const DESCRIPTOR: &str = "is not a descriptor's number";
+const URL: &str = "is not an http address";
+const KEY: &str = "is not 32 bytes in hex";
 
 /// Certificates in PEM, one at least in each.
 fn roots(value: Value) -> Option<Vec<String>> {
@@ -433,20 +455,18 @@ impl Description {
         let directory = |value| Address::parse(&text(value)?);
         let directory = fields.need("directory", "is not an http or https address", directory)?;
 
-        let listeners = listeners(fields.need("listeners", "", Some)?)?;
+        let (listeners, link_secret) = listeners(fields.need("listeners", "", Some)?)?;
         let is_proxy = |it: &Listener| it.ingress == Ingress::Proxy;
         let trusted = "is not a list of addresses of a network of its own, each once";
         let trusted = fields.may("trusted_proxies", trusted, proxies)?;
-        match (listeners.iter().any(is_proxy), &trusted) {
-            (true, None) => {
-                let why = "is missing: a proxy is listened for, and none is trusted";
-                return Err(fields.wrong("trusted_proxies", why));
-            }
-            (false, Some(_)) => {
-                let why = "is for a proxy, and none is listened for";
-                return Err(fields.wrong("trusted_proxies", why));
-            }
-            _ => {}
+        let is_proxied = listeners.iter().any(is_proxy);
+        if is_proxied != trusted.is_some() {
+            let why = if is_proxied {
+                "is missing: a proxy is listened for, and none is trusted"
+            } else {
+                "is for a proxy, and none is listened for"
+            };
+            return Err(fields.wrong("trusted_proxies", why));
         }
 
         let private_hosts = |value| {
@@ -454,10 +474,17 @@ impl Description {
             hosts.iter().all(|host| is_host(host)).then_some(hosts)
         };
         let private_hosts = fields.may("private_hosts", HOSTS, private_hosts)?;
-        let private_hosts = private_hosts.unwrap_or_default();
-        let locus = fields.may("locus", "", Some)?;
-        let locus = locus.map(|locus| endpoint(locus, &private_hosts));
-        let (locus, host_bind) = locus.transpose()?.unzip();
+        let locus = fields.may("locus", "", Some)?.map(endpoint).transpose()?;
+        let (locus, host_bind) = locus.unzip();
+        let own = locus
+            .iter()
+            .flat_map(served)
+            .chain(host_bind.map(|it| it.ip()));
+        let own: BTreeSet<_> = own.collect();
+        let egress = EgressPolicy {
+            private_hosts: private_hosts.unwrap_or_default(),
+            own: own.into_iter().map(IpAddr::into).collect(),
+        };
         let blobs = fields.may("blobs", "", Some)?.map(blobs).transpose()?;
         let limits = fields.may("limits", "", Some)?.map(limits).transpose()?;
         let status_fd = fields.may("status_fd", DESCRIPTOR, descriptor_number)?;
@@ -476,13 +503,14 @@ impl Description {
                 .may("directory_roots", "is not a list of certificates", roots)?
                 .unwrap_or_default(),
             listeners,
+            link_secret,
             trusted_proxies: trusted.unwrap_or_default(),
             blobs,
             limits: limits.unwrap_or_default(),
             prism: fields.may("prism", PATH, path)?,
             seed: fields.may("seed", PATH, path)?,
             telegram_api: fields.may("telegram_api", "is no address", text)?,
-            private_hosts,
+            egress,
             status_fd,
             locus,
             host_bind,
@@ -491,15 +519,9 @@ impl Description {
         Ok(description)
     }
 
-    /// Where the home's requests may go.
-    pub(crate) fn egress(&self) -> EgressPolicy {
-        match &self.locus {
-            Some(locus) => locus.egress.clone(),
-            None => EgressPolicy {
-                private_hosts: self.private_hosts.clone(),
-                own: Vec::new(),
-            },
-        }
+    /// The home's own socket, for its user alone, beside the teller's.
+    pub(crate) fn admin(&self) -> PathBuf {
+        self.teller.with_file_name("admin.sock")
     }
 
     /// Fails unless the home's folder is this user's, and nobody else's.
@@ -520,16 +542,17 @@ impl Description {
     }
 }
 
-impl Listener {
-    fn name(&self) -> &'static str {
-        match self.ingress {
-            Ingress::Loopback => "loopback",
-            Ingress::Proxy => "proxy",
-            Ingress::Tunnel => "tunnel",
-            Ingress::HomeSocket => "home",
-        }
+/// What the listener that lets people in by `ingress` is called.
+pub(crate) fn name_of(ingress: Ingress) -> &'static str {
+    match ingress {
+        Ingress::Loopback => "loopback",
+        Ingress::Proxy => "proxy",
+        Ingress::Tunnel => "tunnel",
+        Ingress::HomeSocket => "home",
     }
+}
 
+impl Listener {
     /// The member that says where it is.
     pub(crate) fn member(&self) -> String {
         let at = match self.at {
@@ -537,21 +560,22 @@ impl Listener {
             At::Socket(_) => "socket",
             At::Given(_) => "fd",
         };
-        format!("listeners.{}.{at}", self.name())
+        format!("listeners.{}.{at}", name_of(self.ingress))
     }
 }
 
-/// Every listener there is, one at least.
-fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
+/// Every listener there is, one at least, and the tunnel's secret.
+fn listeners(value: Value) -> Result<(Vec<Listener>, Option<LinkSecret>), Stop> {
     let mut fields = Fields::of("listeners.", value)?;
     let mut all: Vec<Listener> = Vec::new();
-    for (name, of, ingress) in [
-        ("loopback", "listeners.loopback.", Ingress::Loopback),
-        ("proxy", "listeners.proxy.", Ingress::Proxy),
-        ("tunnel", "listeners.tunnel.", Ingress::Tunnel),
-        ("home", "listeners.home.", Ingress::HomeSocket),
+    let mut link_secret = None;
+    for (of, ingress) in [
+        ("listeners.loopback.", Ingress::Loopback),
+        ("listeners.proxy.", Ingress::Proxy),
+        ("listeners.tunnel.", Ingress::Tunnel),
+        ("listeners.home.", Ingress::HomeSocket),
     ] {
-        let Some(value) = fields.may(name, "", Some)? else {
+        let Some(value) = fields.may(name_of(ingress), "", Some)? else {
             continue;
         };
         let mut fields = Fields::of(of, value)?;
@@ -568,7 +592,12 @@ fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
                 }
                 At::Address(bind)
             }
-            Ingress::Tunnel => At::Socket(fields.need("socket", SOCKET, socket_path)?),
+            Ingress::Tunnel => {
+                let secret = |value| LinkSecret::parse(&text(value)?);
+                let why = "is not 64 lowercase hexadecimal digits";
+                link_secret = Some(fields.need("secret", why, secret)?);
+                At::Socket(fields.need("socket", SOCKET, socket_path)?)
+            }
             Ingress::HomeSocket => {
                 let given = fields.may("fd", DESCRIPTOR, descriptor_number)?;
                 match (fields.may("socket", SOCKET, socket_path)?, given) {
@@ -581,14 +610,13 @@ fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
                 }
             }
         };
-        let hosts = match ingress {
-            // Whoever is at the other end has one name for each home.
-            Ingress::HomeSocket => {
-                let one = |value| hosts(value).filter(|hosts| hosts.len() == 1);
-                fields.need("hosts", HOST, one)?
-            }
-            _ => fields.need("hosts", HOSTS, hosts)?,
+        // Whoever is at the home's socket has one name for each home.
+        let (most, why) = match ingress {
+            Ingress::HomeSocket => (1, HOST),
+            _ => (usize::MAX, HOSTS),
         };
+        let hosts = |value| hosts(value).filter(|hosts| hosts.len() <= most);
+        let hosts = fields.need("hosts", why, hosts)?;
         fields.end()?;
         let served = all.iter().flat_map(|other| &other.hosts);
         if let Some(host) = served.into_iter().find(|host| hosts.contains(host)) {
@@ -601,7 +629,7 @@ fn listeners(value: Value) -> Result<Vec<Listener>, Stop> {
     if all.is_empty() {
         return Err(refused("the description: listeners has none of them"));
     }
-    Ok(all)
+    Ok((all, link_secret))
 }
 
 /// Fails if two of `places`, each with the member that names it, are one.
@@ -686,47 +714,59 @@ fn limits(value: Value) -> Result<Limits, Stop> {
     })
 }
 
+/// Where one of a Locus's other roles is, which builds or runs programs, and
+/// what it and the home hold alike.
+fn role_of(of: &'static str, value: Value) -> Result<(String, Key), Stop> {
+    let mut fields = Fields::of(of, value)?;
+    let url = fields.need("url", URL, in_the_clear)?;
+    let key = fields.need("secret", KEY, key)?;
+    fields.end()?;
+    Ok((url, key))
+}
+
+/// The addresses `locus` answers on, which are no run's to reach.
+fn served(locus: &LocusEndpoint) -> impl Iterator<Item = IpAddr> {
+    let builds = locus.builds.iter().map(|it| &it.url);
+    let urls = builds.chain(locus.backends.iter().map(|it| &it.url));
+    urls.chain([&locus.worker]).filter_map(|url| {
+        let authority = url.trim_start_matches("http://").trim_end_matches('/');
+        let at = authority.parse::<SocketAddr>().map(|at| at.ip());
+        // It may name no port.
+        at.or_else(|_| authority.trim_matches(['[', ']']).parse())
+            .ok()
+    })
+}
+
 /// The home's Locus, and the address its runners call the home back at.
-fn endpoint(value: Value, private_hosts: &[String]) -> Result<(LocusEndpoint, SocketAddr), Stop> {
-    const URL: &str = "is not an http address";
+fn endpoint(value: Value) -> Result<(LocusEndpoint, SocketAddr), Stop> {
     let mut fields = Fields::of("locus.", value)?;
-    let url = |value| {
-        let url = text(value)?;
-        envelope::base_url(&url)?
-            .starts_with("http://")
-            .then_some(url)
-    };
-    let secret = |value: Value| {
-        let secret = Secret::new(text(value)?);
-        decode_hex::<32>(secret.expose_secret()).map(Secret::new)
-    };
-    let worker = fields.need("worker", URL, url)?;
+    let worker = fields.need("worker", URL, in_the_clear)?;
     let service = fields.need("service", "is no name", text)?;
-    let host_api = fields.need("host_api", URL, url)?;
+    let host_api = fields.need("host_api", URL, in_the_clear)?;
     let host_bind = fields.need("host_bind", ADDRESS, socket_address)?;
-    let root = Root::new(fields.need("secret", "is not 32 bytes in hex", secret)?);
+    let root = Root::new(fields.need("secret", KEY, key)?);
+    let mut beside = |name, of| {
+        let role = fields.may(name, "", Some)?;
+        role.map(|role| role_of(of, role)).transpose()
+    };
+    let builds = beside("builds", "locus.builds.")?;
+    let backends = beside("backends", "locus.backends.")?;
     // Whoever reaches it is asked for its attempt's keys, and only the
     // island's own network has a reason to reach it.
     if !is_internal(host_bind.ip()) {
         return Err(fields.wrong("host_bind", "is not an address of a network of its own"));
     }
     fields.end()?;
-    // What Locus and the home answer each other on is no run's to reach.
-    let authority = worker.trim_start_matches("http://").trim_end_matches('/');
-    let served = authority.parse::<SocketAddr>().map(|at| at.ip()).ok();
-    let own = [Some(host_bind.ip()), served].into_iter().flatten();
-    let egress = EgressPolicy {
-        private_hosts: private_hosts.to_vec(),
-        own: own.map(IpAddr::into).collect(),
-    };
     let endpoint = LocusEndpoint {
         worker,
         service,
         host_api,
         root,
-        egress,
-        builds: None,
-        backends: None,
+        builds: builds.map(|(url, key)| BuildsEndpoint { url, key }),
+        backends: backends.map(|(url, key)| BackendsEndpoint {
+            url,
+            key: BackendsKey::new(key),
+        }),
     };
     Ok((endpoint, host_bind))
 }

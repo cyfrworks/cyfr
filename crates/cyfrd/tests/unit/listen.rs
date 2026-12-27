@@ -10,6 +10,7 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use prima::task::Canceller;
 use prima::testkit::{integer, own_vectors};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
@@ -66,6 +67,8 @@ struct Open {
     root: Scope,
     at: Vec<Option<SocketAddr>>,
     came: mpsc::UnboundedReceiver<Came>,
+    /// Has the runners be taken for gone.
+    leave: Canceller,
 }
 
 impl Open {
@@ -103,10 +106,16 @@ impl Open {
             comes.send(who).unwrap();
             answers(connection)
         });
-        let connections = root.child("domains", Policy::Never);
+        let connections = root.child("connections", Policy::Never);
         let accepts = root.child("listeners", Policy::Never);
-        listeners.serve(&accepts, &connections, &answers);
-        Self { root, at, came }
+        let (leave, leaves) = Token::new();
+        listeners.serve((&accepts, &connections), &answers, &leaves);
+        Self {
+            root,
+            at,
+            came,
+            leave,
+        }
     }
 
     fn port(&self, nth: usize) -> SocketAddr {
@@ -141,7 +150,10 @@ async fn each_connection_is_sealed_with_the_listener_that_took_it() {
         "listeners": {
             "loopback": { "bind": "127.0.0.1:0", "hosts": ["localhost"] },
             "proxy": { "bind": "127.0.0.1:0", "hosts": ["home.example"] },
-            "tunnel": { "socket": place.at("cyfrd.sock"), "hosts": ["home.link.example"] },
+            "tunnel": {
+                "socket": place.at("cyfrd.sock"), "hosts": ["home.link.example"],
+                "secret": "0a".repeat(32),
+            },
             "home": { "fd": given.as_raw_fd(), "hosts": ["home-01.example"] },
         },
         "trusted_proxies": ["127.0.0.2"],
@@ -207,21 +219,27 @@ async fn nobody_but_a_trusted_proxy_comes_by_the_proxys_listener() {
 fn who_may_come_by_each_listener_is_the_kernels_to_say() {
     let at = |text: &str| Peer::Address(format!("{text}:9").parse().unwrap());
     let user = |uid| Peer::Process { uid };
+    let way = |ingress, may| Way {
+        ingress: Some(ingress),
+        may,
+    };
     let vectors = own_vectors("host_control");
     for case in vectors.cases("home_socket") {
         let [home, uid] = ["home", "uid"].map(|name| integer(&case[name]).try_into().unwrap());
-        let let_in = Way::Home(home).lets_in(&user(uid));
+        let let_in = way(Ingress::HomeSocket, May::Users(home)).lets_in(&user(uid));
         assert_eq!(let_in, case["let_in"] == true, "{}", case["why"]);
     }
     let own = 10_001;
-    let proxy = Way::Proxy(vec![
-        "10.0.0.3".parse().unwrap(),
-        "fd00::3".parse().unwrap(),
-    ]);
+    let trusted = ["10.0.0.3", "fd00::3"].map(|it| it.parse().unwrap());
+    let proxy = way(Ingress::Proxy, May::Proxies(trusted.into()));
     for (way, peer, may) in [
-        (&Way::Home(own), at("127.0.0.1"), false),
-        (&Way::Tunnel, user(own + 1), true),
-        (&Way::Loopback, at("127.0.0.1"), true),
+        (
+            &way(Ingress::HomeSocket, May::Users(own)),
+            at("127.0.0.1"),
+            false,
+        ),
+        (&way(Ingress::Tunnel, May::Anybody), user(own + 1), true),
+        (&way(Ingress::Loopback, May::Anybody), at("127.0.0.1"), true),
         (&proxy, at("10.0.0.3"), true),
         (&proxy, at("[::ffff:10.0.0.3]"), true),
         (&proxy, at("[fd00::3]"), true),
@@ -334,6 +352,45 @@ async fn a_connection_that_is_handed_on_takes_its_places_with_it() {
     }
 }
 
+/// A runner waits for its answer with its connection open, and is told so in
+/// no other way that the home closes. Whoever asks by another listener has
+/// been told by Emissary.
+#[tokio::test]
+async fn the_runners_are_taken_for_gone_and_nobody_else_is() {
+    let locus = json!({
+        "worker": "http://127.0.0.1:1", "service": "wrk_home", "host_api": "http://127.0.0.1:1",
+        "host_bind": "127.0.0.1:0", "secret": "07".repeat(32),
+    });
+    let (reads, mut read) = mpsc::unbounded_channel();
+    let told = json!({ "locus": locus });
+    let open = Open::by(&told, move |mut connection| {
+        let reads = reads.clone();
+        Box::pin(async move {
+            let _ = connection.write_all(b"!").await;
+            let _ = reads.send(connection.read_u8().await.ok());
+            // It says so as often as it is asked.
+            let again = connection.read_u8().await.ok();
+            let _ = reads.send(again);
+            // And is written to all the same.
+            let _ = connection.write_all(b"?").await;
+        })
+    });
+    let open = open.await;
+    let mut asker = from("127.0.0.1", open.port(0)).await;
+    let mut runner = from("127.0.0.1", open.port(1)).await;
+    assert!(is_in(&mut asker).await && is_in(&mut runner).await);
+    runner.write_all(b"1").await.unwrap();
+    assert_eq!(read.recv().await, Some(Some(b'1')));
+    assert!(timeout(NOTHING, read.recv()).await.is_err());
+    open.leave.cancel();
+    assert_eq!(read.recv().await, Some(None));
+    assert_eq!(runner.read_u8().await.unwrap(), b'?');
+    assert!(timeout(NOTHING, read.recv()).await.is_err());
+    asker.write_all(b"23").await.unwrap();
+    assert_eq!(read.recv().await, Some(Some(b'2')));
+    assert_eq!(read.recv().await, Some(Some(b'3')));
+}
+
 #[tokio::test]
 async fn a_descriptor_that_nobody_listens_at_is_no_listener() {
     let refused = |number: i32| {
@@ -380,7 +437,9 @@ async fn a_place_that_is_taken_is_tried_again_and_one_that_is_no_socket_is_not()
     let at = taken.local_addr().unwrap().to_string();
     let bound = binds(json!({ "loopback": { "bind": at, "hosts": ["localhost"] } })).await;
     assert!(matches!(bound, Err(Stop::Unavailable(_))), "{bound:?}");
-    let tunnel = json!({ "tunnel": { "socket": place.at("a.sock"), "hosts": ["localhost"] } });
+    let tunnel = json!({ "tunnel": {
+        "socket": place.at("a.sock"), "hosts": ["localhost"], "secret": "0a".repeat(32),
+    } });
     std::fs::write(place.at("a.sock"), "somebody's").unwrap();
     let bound = binds(tunnel.clone()).await;
     assert!(matches!(bound, Err(Stop::Refused(_))), "{bound:?}");

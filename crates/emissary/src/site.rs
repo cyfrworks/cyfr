@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN};
 use hyper::{HeaderMap, Uri};
-use opus::EgressPolicy;
 use prima::link::{LinkSecret, PEER_HEADER, PeerKey, SECRET_HEADER};
 use prima::secret::Secret;
 use prima::{Class, Ingress, Peer, Reason, Refusal, Stage};
@@ -20,31 +19,21 @@ use sanctum::{Addresses, Client, SessionToken};
 
 use crate::shell::ShellBundle;
 
-/// What a home is told of how it is reached, and of what it shows there.
-#[derive(Default)]
+/// What a home is told of how it is reached, of what it shows there, and of
+/// how it reaches whoever its people have to do with.
 pub struct Site {
     /// The names it answers to on each listener. A request for any other is
     /// somebody else's.
     pub hosts: Vec<(Ingress, Vec<String>)>,
+    /// What the link service opens its control channel with. None for a home
+    /// the link is off for: nothing opens one there.
+    pub link_secret: Option<LinkSecret>,
     /// The account directory's address, which the kernel document names.
     pub directory: String,
     /// The screen's files, or none for a home that has no screen.
     pub shell: Option<ShellBundle>,
-    /// Where a chat platform or an account's provider may be reached.
-    pub egress: EgressPolicy,
-}
-
-/// What a home is told of what reaches out for it and in to it, beside how
-/// it is reached itself. A home that is told nothing has the link off, and
-/// looks names up as its machine does.
-#[derive(Default)]
-pub struct Outside {
-    /// What the link service opens its control channel with. None for a home
-    /// the link is off for: nothing opens one there.
-    pub link_secret: Option<LinkSecret>,
-    /// Where an account's provider is dialed as a person comes back from
-    /// it. None for the names the machine looks up, held to `Site::egress`.
-    pub addresses: Option<Arc<dyn Addresses>>,
+    /// Where a chat platform or an account's provider is dialed.
+    pub addresses: Arc<dyn Addresses>,
 }
 
 pub(crate) const ANOTHER_HOST: Refusal = Refusal::new(
@@ -101,16 +90,6 @@ pub(crate) fn peer(headers: &HeaderMap) -> Option<PeerKey> {
     PeerKey::parse(only(headers, &LINK_PEER).ok()??)
 }
 
-impl Outside {
-    /// Whether a request is the link service's own, for its control
-    /// channel: it carries the link's secret once, and names no peer.
-    pub(crate) fn is_link_service(&self, headers: &HeaderMap) -> bool {
-        let presented = only(headers, &LINK_SECRET).ok().flatten();
-        let is_secret = |secret: &LinkSecret| presented.is_some_and(|it| secret.is(it));
-        !headers.contains_key(LINK_PEER) && self.link_secret.as_ref().is_some_and(is_secret)
-    }
-}
-
 /// The address one request was made to, as far as its listener believes its
 /// head.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +101,14 @@ pub(crate) struct Reached {
 }
 
 impl Site {
+    /// Whether a request is the link service's own, for its control
+    /// channel: it carries the link's secret once, and names no peer.
+    pub(crate) fn is_link_service(&self, headers: &HeaderMap) -> bool {
+        let presented = only(headers, &LINK_SECRET).ok().flatten();
+        let is_secret = |secret: &LinkSecret| presented.is_some_and(|it| secret.is(it));
+        !headers.contains_key(LINK_PEER) && self.link_secret.as_ref().is_some_and(is_secret)
+    }
+
     /// Where a request that came in by `ingress` was made to, or none when
     /// that is not a name of this home on that listener.
     pub(crate) fn reached(
@@ -300,6 +287,10 @@ pub(crate) fn forgets(origin: &str) -> HeaderValue {
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
+
+    use prima::task::BoxFuture;
+
     use super::*;
 
     fn site() -> Site {
@@ -310,7 +301,19 @@ mod tests {
                 (Ingress::HomeSocket, names(&["home.example"])),
                 (Ingress::Proxy, names(&["proxied.example"])),
             ],
-            ..Site::default()
+            link_secret: None,
+            directory: String::new(),
+            shell: None,
+            addresses: Arc::new(Nobody),
+        }
+    }
+
+    /// Nothing here dials anybody.
+    struct Nobody;
+
+    impl Addresses for Nobody {
+        fn pin<'a>(&'a self, host: &'a str, _: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+            unreachable!("{host} is dialed")
         }
     }
 
@@ -567,11 +570,11 @@ mod tests {
     fn the_link_service_is_who_carries_the_links_secret_and_names_no_peer() {
         let (secret, key) = ("0123456789abcdef".repeat(4), "6b".repeat(32));
         let (secret, key) = (secret.as_str(), key.as_str());
-        let linked = Outside {
+        let linked = Site {
             link_secret: LinkSecret::parse(secret),
-            ..Outside::default()
+            ..site()
         };
-        let is = |home: &Outside, pairs: &[(&str, &str)]| home.is_link_service(&headers(pairs));
+        let is = |home: &Site, pairs: &[(&str, &str)]| home.is_link_service(&headers(pairs));
         assert!(is(&linked, &[(SECRET_HEADER, secret)]));
         for pairs in [
             &[][..],
@@ -585,8 +588,8 @@ mod tests {
             assert!(!is(&linked, pairs), "{pairs:?}");
         }
         // A home the link is off for has no secret anyone could carry.
-        assert!(!is(&Outside::default(), &[(SECRET_HEADER, secret)]));
-        assert!(!is(&Outside::default(), &[]));
+        assert!(!is(&site(), &[(SECRET_HEADER, secret)]));
+        assert!(!is(&site(), &[]));
 
         let named = |pairs: &[(&str, &str)]| peer(&headers(pairs));
         let upper = key.to_uppercase();

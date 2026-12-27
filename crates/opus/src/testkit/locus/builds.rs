@@ -31,7 +31,7 @@ use crate::locus::builds::{
 use crate::locus::http::{Broken, Chunked, read_exactly, read_head, write_answer};
 use crate::locus::now_ms;
 use crate::ports::BuildClient;
-use crate::{BuildsEndpoint, EgressPolicy, LocusClient, LocusEndpoint};
+use crate::{BuildsEndpoint, LocusClient, LocusEndpoint};
 
 /// The key the role and its home share.
 const KEY: [u8; 32] = [9; 32];
@@ -568,7 +568,6 @@ impl BuildsRole {
             host_api: nowhere.to_owned(),
             root: Root::new(Secret::new(KEY)),
             builds: Some(self.endpoint()),
-            egress: EgressPolicy::default(),
             backends: None,
         };
         let locus = Arc::new(LocusClient::new(Some(endpoint)));

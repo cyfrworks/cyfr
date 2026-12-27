@@ -919,7 +919,6 @@ impl Devices {
             // The installation is listed with the device, once that is let
             // in.
             peer: None,
-            ingress: asking.ingress,
             ids: [entropy::bytes()?, entropy::bytes()?],
         };
         let held = core.clone();

@@ -107,7 +107,7 @@ pub(crate) fn agreed(home: &Home, headers: &HeaderMap) -> Result<HeaderName, Gat
         .filter_map(|it| it.to_str().ok())
         .flat_map(|it| it.split(','));
     let offers = offered.any(|it| it.trim() == PROTOCOL);
-    if offers && home.outside.is_link_service(headers) {
+    if offers && home.site.is_link_service(headers) {
         Ok(SEC_WEBSOCKET_PROTOCOL)
     } else {
         Err(LINK_REFUSED.into())

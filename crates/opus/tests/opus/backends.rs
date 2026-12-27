@@ -19,7 +19,7 @@ use opus::testkit::locus::backends::message::{
 use opus::testkit::locus::backends::{
     Code, Does, FakeBackends, Heard, Lifetime, MAX_CHUNK_BYTES, Operation, client_of,
 };
-use opus::{EgressPolicy, LocusClient, LocusEndpoint};
+use opus::{LocusClient, LocusEndpoint};
 use prima::digest::Digest;
 use prima::locus::pool::{Held, HolderKind, Holding};
 use prima::teller::{SessionOwner, Variable};
@@ -49,7 +49,6 @@ impl Beside {
             service: "wrk_test".to_owned(),
             host_api: "http://127.0.0.1:1".to_owned(),
             root: root(),
-            egress: EgressPolicy::default(),
             backends: Some(backends.endpoint()),
             builds: None,
         };

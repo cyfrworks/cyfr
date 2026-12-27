@@ -56,6 +56,93 @@ async fn a_home_that_does_nothing_for_as_long_as_its_lease_is_believed_ends() {
     work.shutdown_background();
 }
 
+/// A pipe that somebody hears, and what was said over it so far.
+struct Heard(std::io::PipeReader);
+
+impl Heard {
+    fn new() -> (Status, Self) {
+        use std::os::fd::AsRawFd as _;
+        let (read, write) = std::io::pipe().unwrap();
+        rustix::io::ioctl_fionbio(&read, true).unwrap();
+        let number = write.as_raw_fd().unsigned_abs();
+        (Status::open(Some(number)).ok().unwrap(), Self(read))
+    }
+
+    fn lines(&mut self) -> Vec<String> {
+        use std::io::Read as _;
+        let mut said = [0; 4096];
+        let read = self.0.read(&mut said).unwrap_or(0);
+        let said = String::from_utf8(said[..read].to_vec()).unwrap();
+        said.lines().map(str::to_owned).collect()
+    }
+}
+
+const IDLE: &str = r#"{"t":"idle"}"#;
+const BUSY: &str = r#"{"t":"busy"}"#;
+
+#[tokio::test(start_paused = true)]
+async fn a_home_says_that_it_rests_once_it_has_and_that_it_works_at_once() {
+    let (home, root) = crate::wiring::tests::opened();
+    home.settle().await.unwrap();
+    home.start();
+    let (status, mut heard) = Heard::new();
+    let (home, open) = (&home, home.open());
+    let test = async move {
+        let quiet = QUIET_FOR + 2 * LOOK_EVERY;
+        let mut waited = Duration::ZERO;
+        while heard.lines() != [IDLE] {
+            sleep(LOOK_EVERY).await;
+            waited += LOOK_EVERY;
+            assert!(waited < LONG, "it does not rest");
+        }
+        assert!(waited > QUIET_FOR);
+        // Once, however long it rests.
+        sleep(LONG).await;
+        assert_eq!(heard.lines(), Vec::<String>::new());
+
+        // Somebody came, and is heard of without a wait.
+        let work = |lasts| Box::pin(sleep(lasts));
+        let somebody = home.connects();
+        sleep(Duration::from_millis(1)).await;
+        assert_eq!(heard.lines(), [BUSY]);
+        // For less than whoever says nothing is waited for.
+        sleep(LONG / 2).await;
+        drop(somebody);
+        assert_eq!(heard.lines(), Vec::<String>::new());
+        sleep(quiet).await;
+        assert_eq!(heard.lines(), [IDLE]);
+
+        // Somebody who is gone before anyone looked was here all the same.
+        drop(home.connects());
+        assert_eq!(*open.borrow(), 0);
+        sleep(quiet).await;
+        assert_eq!(heard.lines(), [BUSY, IDLE]);
+
+        // Short pieces of work, one soon after another, are one time at work.
+        for _ in 0..20 {
+            home.begins(work(Duration::from_millis(1_100)));
+            sleep(Duration::from_millis(1_900)).await;
+        }
+        assert_eq!(heard.lines(), [BUSY]);
+        sleep(quiet).await;
+        assert_eq!(heard.lines(), [IDLE]);
+    };
+    tokio::select! {
+        never = watches(home, &status) => match never {},
+        () = test => {}
+    }
+    root.close(Instant::now() + LONG).await;
+}
+
+/// A home that nobody hears does not look whether it rests.
+#[tokio::test(start_paused = true)]
+async fn a_home_that_nobody_supervises_says_nothing_of_its_rest() {
+    let (home, _root) = crate::wiring::tests::opened();
+    let status = Status::open(None).ok().unwrap();
+    let mut watched = std::pin::pin!(watches(&home, &status));
+    assert!(timeout(LONG, &mut watched).await.is_err());
+}
+
 /// Whether a lease that `renews` renews is kept for two minutes of the home's
 /// time, on a machine whose clock, which Arca goes by, is `tenths` tenths as
 /// fast.

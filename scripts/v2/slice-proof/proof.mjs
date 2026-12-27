@@ -10,12 +10,12 @@
 //
 //   node scripts/v2/slice-proof/proof.mjs [--keep]
 //
-// They sign in; store a model's key; ask their Aqua something and let the
-// key be used; stop a turn before its answer, after it and as it comes;
-// look the weather up in a tincture; pair a chat and are answered there.
-// Then the home's memory, its folder and all that every part wrote are
-// searched for the key and the bot's token, in every form `scan.mjs` lists,
-// and the home closes and opens again.
+// They set the home up by the link its operator was given; store a model's
+// key; ask their Aqua something and let the key be used; stop a turn before
+// its answer, after it and as it comes; look the weather up in a tincture;
+// pair a chat and are answered there. Then the home's memory, its folder and
+// all that every part wrote are searched for the key and the bot's token, in
+// every form `scan.mjs` lists, and the home closes and opens again.
 //
 // It needs Docker, openssl, Chrome, Node and what builds the parts. Built,
 // it takes about a minute, and it removes all it made. One that fails says at
@@ -31,7 +31,7 @@ import { browser, click, says, until } from "../../../web/prism/test/browser.mjs
 import { APP, FORM, TINCTURE, lookUp, person, say } from "../../../web/prism/test/person.mjs";
 import { HOME, PARTS, USERS, heldIn, keeping, stack } from "./stack.mjs";
 
-const KERNEL = /^https:\/\/home\.test\/(login)?(#.*)?$/;
+const KERNEL = /^https:\/\/home\.test\/(login|setup)?(#.*)?$/;
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 const TOKEN = `${randomBytes(5).readUIntBE(0, 5)}:AA${randomBytes(25).toString("base64url")}`;
 /** The chat the world's person writes in, as Telegram's ids are sent. */
@@ -177,7 +177,7 @@ try {
   const users = Object.fromEntries(await Promise.all(Object.keys(USERS).map(async (role) => [role, await home.users(role)])));
   for (const [role, user] of Object.entries(USERS)) assert.deepEqual(users[role], [user, user, user, user], role);
 
-  // ── 1. signing in ───────────────────────────────────────────
+  // ── 1. setting the home up ──────────────────────────────────
   const { keys } = JSON.parse(await readFile(new URL("../../../tests/fixtures/directory_wire.json", import.meta.url), "utf8"));
   const passkey = keys["alice-passkey"];
   const point = Buffer.from(passkey.public, "base64url");
@@ -194,16 +194,16 @@ try {
   };
   await page.devtools("WebAuthn.addCredential", { authenticatorId, credential });
 
-  await page.goto("https://home.test/");
-  await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  await page.goto(home.setup);
+  await page.waitFor(KERNEL, "the setup button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Set up this CYFR" && !made.hidden));
   assert.equal(await page.call(KERNEL, () => document.querySelector("iframe")), null);
-  await page.call(KERNEL, click, "button", "Sign in");
+  await page.call(KERNEL, click, "button", "Set up this CYFR");
   await sign();
   const { cookies } = await page.devtools("Network.getCookies", { urls: ["https://home.test/"] });
   assert.deepEqual(cookies.map(({ name, httpOnly, secure, sameSite }) => ({ name, httpOnly, secure, sameSite })), [{ name: "__Host-cyfr_session", httpOnly: true, secure: true, sameSite: "Strict" }]);
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
   assert.equal(carried().filter(({ t }) => t === "ready").length, 1);
-  step("a passkey signs in at /: the session is a cookie no script reads, /sync says ready, and the application is mounted");
+  step("a passkey sets the home up by its operator's link: the session is a cookie no script reads, /sync says ready, and the application is mounted");
 
   // ── 2. a model's key ────────────────────────────────────────
   await store("api_key", "OpenAI", KEY, "api.openai.com");

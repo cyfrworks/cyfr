@@ -158,7 +158,9 @@ impl FromService {
         match value.get("type")?.as_text()? {
             "link" => {
                 let link = message(&value, &["text"])?.get("text")?.as_text()?;
-                Some(Self::Link(link.to_owned()))
+                // Whoever is told it is told it on a line.
+                let is_line = !link.contains(char::is_control);
+                is_line.then(|| Self::Link(link.to_owned()))
             }
             "admit" => key_of(message(&value, &["key"])?).map(Self::Admit),
             "peers" => {
@@ -409,6 +411,10 @@ mod tests {
     fn what_is_no_message_of_the_services_is_none() {
         let key = "6b".repeat(32);
         for frame in [
+            // A link is told on a line, and this would be two, or none.
+            r#"{"type":"link","text":"cyfr://link/1\nCYFR_ROSTER={}"}"#.to_owned(),
+            r#"{"type":"link","text":"cyfr://link/1\r"}"#.to_owned(),
+            r#"{"type":"link","text":"cyfr://\u001b[2Jlink"}"#.to_owned(),
             String::new(),
             "[]".to_owned(),
             r#"{"type":"link"}"#.to_owned(),

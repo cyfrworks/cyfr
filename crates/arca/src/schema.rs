@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use prima::digest::Digest;
 use rusqlite::params;
 
-use crate::db::Db;
+use crate::db::{Db, Site};
 use crate::domain::{BlobColumn, DomainSpec, Migration, SearchIndex, Table};
-use crate::guard::{Mode, OWN, SCOPE, owner};
+use crate::guard::{Mode, OWN, SCOPE, SHADOWS, owner};
 use crate::sql;
 
 /// What Arca's own migrations are recorded as.
@@ -163,6 +163,76 @@ pub(crate) fn pending(
     let left = migrations(domains)
         .filter(|(domain, number, _)| !had.contains(&((*domain).to_owned(), *number)));
     Ok(left.collect())
+}
+
+/// Every table, index and trigger there is, by its kind and its name, and what
+/// the text says that made it: its columns and every key and constraint. What
+/// Arca makes again by itself is not among them (`index`).
+fn made(db: &Db) -> rusqlite::Result<BTreeMap<String, Vec<String>>> {
+    let indexes = indexes(db)?;
+    let own = |kind: &str, name: &str| {
+        let is_part = |rest: &str| {
+            let shadow = rest.strip_prefix('_');
+            rest.is_empty()
+                || TRIGGERS.contains(&rest)
+                || shadow.is_some_and(|it| SHADOWS.contains(&it))
+        };
+        let mut parts = indexes
+            .iter()
+            .filter_map(|index| name.strip_prefix(&**index));
+        kind == "index" && name.starts_with(HELD) || parts.any(is_part)
+    };
+    let there = "SELECT type, name, sql FROM main.sqlite_schema \
+                 WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
+    let there = db.rows(there, [], |row| {
+        let [kind, name, made] = [row.get::<_, String>(0)?, row.get(1)?, row.get(2)?];
+        Ok((kind, name, made))
+    })?;
+    let there = there.into_iter().filter(|(kind, name, _)| !own(kind, name));
+    let there = there.map(|(kind, name, made)| (format!("{kind} {name}"), sql::spelled(&made)));
+    Ok(there.collect())
+}
+
+/// Fails unless `db`, which has not had `pending`, is as the migrations it
+/// says it had make it, whether they are all there are or those of an earlier
+/// release: the first ones of each domain, and nothing that is there or is
+/// not but by them.
+pub(crate) fn as_made(
+    db: &Db,
+    domains: &[DomainSpec],
+    pending: &[(&'static str, i64, &'static Migration)],
+) -> Result<(), Problem> {
+    let unread = |why| Problem::new("migrations", why);
+    let left = |of: &str, at: i64| {
+        pending
+            .iter()
+            .any(|(domain, number, _)| (*domain, *number) == (of, at))
+    };
+    let alike = Db::open(Site::Memory, db.names.clone()).map_err(unread)?;
+    for (domain, at, migration) in migrations(domains) {
+        if left(domain, at) {
+            continue;
+        }
+        if left(domain, at - 1) {
+            return Err(Problem::new(
+                migration.name,
+                "was run, and the one before it was not",
+            ));
+        }
+        let ran = migrate(&alike, (domain, at, migration), 0);
+        ran.map_err(|why| Problem::new(migration.name, why))?;
+    }
+    let (is, was) = (made(db).map_err(unread)?, made(&alike).map_err(unread)?);
+    for what in is.keys().chain(was.keys()) {
+        let how = match (is.get(what), was.get(what)) {
+            (Some(one), Some(other)) if one == other => continue,
+            (Some(_), Some(_)) => "is not as the migrations it had make it",
+            (Some(_), None) => "is there, and no migration it had makes it",
+            (None, _) => "is not there, and a migration it had makes it",
+        };
+        return Err(Problem::new("migrations", format!("{what} {how}")));
+    }
+    Ok(())
 }
 
 /// Runs one migration and records it, in the transaction that is open.

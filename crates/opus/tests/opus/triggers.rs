@@ -249,6 +249,8 @@ async fn what_is_due_is_fired_when_the_stores_clock_says_so() {
     let start = home.clock.now().0;
     let schedules = home.opus.schedules();
     assert_eq!(schedules.next_due().await, Ok(None));
+    let rests = async || (home.opus.is_busy().await, home.opus.next_wake().await);
+    assert_eq!(rests().await, (Ok(false), Ok(None)));
     let _driver = drives(&home).await;
     let mut fired = home.sanctum.store().signal(Head::of(SCHEDULE_FIRED));
     let quiet = Duration::from_secs(10 * 60);
@@ -263,11 +265,15 @@ async fn what_is_due_is_fired_when_the_stores_clock_says_so() {
     let (early, _) = sets(&home, None, note(at(start + MINUTE))).await.unwrap();
     let due = schedules.next_due().await.unwrap();
     assert_eq!(due.map(|due| due.0), Some(start + MINUTE));
+    assert_eq!(rests().await, (Ok(false), Ok(due)));
     fired.mark_unchanged();
     assert!(tokio::time::timeout(quiet, fired.changed()).await.is_err());
 
     home.clock.advance_ms(MINUTE - 1);
+    // It is due, and nothing says that it was begun.
+    assert_eq!(rests().await, (Ok(true), Ok(due)));
     fires(&mut fired).await;
+    assert_eq!(rests().await.0, Ok(false));
     let states = async || -> Vec<ScheduleState> {
         let (listed, _) = schedules_of(&home, json!({})).await;
         assert_eq!(
@@ -281,6 +287,7 @@ async fn what_is_due_is_fired_when_the_stores_clock_says_so() {
     home.clock.advance_ms(49 * MINUTE);
     fires(&mut fired).await;
     assert_eq!(states().await, [ScheduleState::Over; 2]);
+    assert_eq!(rests().await, (Ok(false), Ok(None)));
 }
 
 /// One that was put off by a clock that was ahead is due in time once the
@@ -346,6 +353,10 @@ async fn a_schedule_starts_its_reagent_for_its_person_each_time() {
     assert_eq!(schedule.starts, Started::Reagent(HTTP.parse_entry()));
     let run = home.run(last.run.unwrap()).await.unwrap();
     assert_eq!((run.origin, run.standing), (Origin::Schedule, Some(id)));
+    // It goes on, and is next due tomorrow.
+    assert_eq!(home.opus.is_busy().await, Ok(true));
+    let next = home.opus.next_wake().await.unwrap();
+    assert_eq!(next.map(|next| next.0), schedule.next);
     assert!(
         started
             .assignment
@@ -367,6 +378,8 @@ async fn a_schedule_starts_its_reagent_for_its_person_each_time() {
         RunState::Ended(RunEnd::Stopped)
     );
     ending.abort();
+    assert_eq!(home.opus.is_busy().await, Ok(false));
+    assert_eq!(home.opus.next_wake().await, Ok(None));
     assert_eq!(home.opus.schedules().next_due().await, Ok(None));
     assert_eq!(schedules_of(&home, json!({})).await.0, []);
     let gone = ends_schedule(&home, id).await.unwrap_err();

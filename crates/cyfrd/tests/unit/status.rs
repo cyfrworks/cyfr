@@ -33,12 +33,19 @@ async fn a_supervisor_is_told_in_lines_and_missed_once_it_is_gone() {
         kinds.insert(text(&case["t"]));
         let next_wake = case["next_wake"].as_u64().map(WallTime);
         match text(&case["t"]) {
-            "ready" => status.ready(Activation::parse(text(&case["activation"])).unwrap()),
-            "busy" => status.busy(),
-            "idle" => status.idle(next_wake),
+            "ready" => {
+                let activation = Activation::parse(text(&case["activation"])).unwrap();
+                status.say(Line::Ready { activation });
+            }
+            "busy" => status.say(Line::Busy {}),
+            "idle" => status.say(Line::Idle { next_wake }),
             "exit" => {
                 let generation = Generation::new(integer(&case["generation"]));
-                status.exit(next_wake, generation.unwrap());
+                let generation = generation.unwrap();
+                status.say(Line::Exit {
+                    next_wake,
+                    generation,
+                });
             }
             other => panic!("nothing says {other}"),
         }
@@ -59,7 +66,7 @@ async fn a_supervisor_is_told_in_lines_and_missed_once_it_is_gone() {
     let gone = timeout(Duration::from_secs(10), status.reader_gone());
     assert!(gone.await.is_ok());
     // What is said then is said to nobody, and stops nothing.
-    status.busy();
+    status.say(Line::Busy {});
 }
 
 #[test]
@@ -80,10 +87,57 @@ fn a_line_is_read_as_what_it_says_and_nothing_else_is_one() {
     }
 }
 
+/// Whoever supervises a home may be slow to read, and is told all the same
+/// what it is at: a home that says it rests is one to close.
+#[tokio::test]
+async fn what_the_pipe_has_no_room_for_is_said_once_it_has() {
+    use std::io::{Read as _, Write as _};
+    let (mut read, mut write) = std::io::pipe().unwrap();
+    let status = Status::open(Some(write.as_raw_fd().unsigned_abs()))
+        .ok()
+        .unwrap();
+    rustix::io::ioctl_fionbio(&write, true).unwrap();
+    let mut behind = 0;
+    for piece in [4096, 1] {
+        while let Ok(more) = write.write(&vec![b'\n'; piece]) {
+            behind += more;
+        }
+    }
+    let activation = Activation::mint(1, [1; 10]);
+    status.say(Line::Ready { activation });
+    for next_wake in [None, Some(WallTime(7))] {
+        status.say(Line::Idle { next_wake });
+        status.say(Line::Busy {});
+    }
+    let soon = Duration::from_millis(50);
+    assert!(timeout(soon, status.is_told()).await.is_err());
+    // What it was at meanwhile is said to nobody.
+    let reads = tokio::task::spawn_blocking(move || {
+        let mut said = vec![0; behind];
+        read.read_exact(&mut said).unwrap();
+        assert!(said.iter().all(|byte| *byte == b'\n'));
+        let mut lines = BufReader::new(read).lines().map(Result::unwrap);
+        [lines.next().unwrap(), lines.next().unwrap()]
+    });
+    let long = Duration::from_secs(10);
+    let lines = tokio::select! {
+        lines = timeout(long, reads) => lines.expect("it is said").unwrap(),
+        never = status.delivers() => match never {},
+    };
+    let line = |line: &Line| serde_json::to_string(line).unwrap();
+    assert_eq!(
+        lines,
+        [line(&Line::Ready { activation }), line(&Line::Busy {})]
+    );
+    assert!(timeout(long, status.is_told()).await.is_ok());
+    drop(write);
+}
+
 #[tokio::test]
 async fn a_home_nobody_supervises_misses_nobody() {
     let status = Status::open(None).ok().unwrap();
-    status.ready(Activation::mint(1, [1; 10]));
+    let activation = Activation::mint(1, [1; 10]);
+    status.say(Line::Ready { activation });
     let soon = Duration::from_millis(20);
     assert!(timeout(soon, status.reader_gone()).await.is_err());
     let file = File::open("/proc/self/exe").unwrap();

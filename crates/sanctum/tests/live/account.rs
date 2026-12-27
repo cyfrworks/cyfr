@@ -15,10 +15,8 @@ use sanctum::ops::system::Card;
 use sanctum::ops::{
     SystemCards, SystemHandlers, SystemSettle, VaultAuthorize, VaultHandlers, VaultIntake, VaultPut,
 };
-use sanctum::testing::{Directory, LiveGate, Parts, alice};
-use sanctum::{
-    Addresses, Admitted, Caller, CameBack, Outcome, RawCall, RawSubject, Sanctum, SignInAnswer,
-};
+use sanctum::testing::{Directory, LiveGate, Parts, alice, signs_in};
+use sanctum::{Addresses, Admitted, Caller, CameBack, Outcome, RawCall, RawSubject, Sanctum};
 use serde_json::{Value, json};
 
 use super::*;
@@ -175,13 +173,7 @@ async fn a_home_connects_an_account_attaches_it_and_renews_it() {
     let intake = hello.await.unwrap().intake;
 
     let people = sanctum.people();
-    let asked = people.challenge(ORIGIN).await.unwrap();
-    let session = people.sign_in(SignInAnswer {
-        signed: alice().passkey_signs(&asked.request),
-        origin: ORIGIN.to_owned(),
-        ingress: Ingress::Loopback,
-    });
-    let session = session.await.unwrap();
+    let session = signs_in(&sanctum, &alice(), ORIGIN).await.unwrap();
     let me = people.session(&session.token, ORIGIN, Ingress::Loopback);
     let me = me.await.unwrap().into();
     let home = Signed { sanctum, me };

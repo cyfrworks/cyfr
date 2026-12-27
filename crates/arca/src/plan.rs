@@ -35,6 +35,8 @@ pub(crate) struct Owed {
     pub(crate) spec: ConsumerSpec,
     /// The first record of its kinds after its cursor.
     pub(crate) next: String,
+    /// Whether there is one.
+    pub(crate) behind: String,
     /// Moves its cursor to `?2`, and never back.
     pub(crate) pass: String,
     /// Keeps the record `?2` for a person.
@@ -142,6 +144,11 @@ impl Plans {
 
     pub(crate) fn consumer(&self, spec: &ConsumerSpec) -> Option<&Owed> {
         self.owed.iter().find(|owed| owed.spec == *spec)
+    }
+
+    /// Every consumer there is.
+    pub(crate) fn consumers(&self) -> impl Iterator<Item = &Owed> {
+        self.owed.iter()
     }
 
     /// The consumers of `kind`.
@@ -481,6 +488,9 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
             "SELECT seq, scope_id, kind, source_id, source_revision, payload, at \
              FROM main.outbox WHERE kind IN ({kinds}) AND seq > {cursor} ORDER BY seq LIMIT 1"
         ),
+        behind: format!(
+            "SELECT EXISTS (SELECT 1 FROM main.outbox WHERE kind IN ({kinds}) AND seq > {cursor})"
+        ),
         pass: format!(
             "INSERT INTO main.{cursors} (consumer, seq) VALUES (?1, ?2) \
              ON CONFLICT (consumer) DO UPDATE SET seq = max(seq, excluded.seq)"
@@ -491,8 +501,16 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
             "SELECT EXISTS (SELECT 1 FROM main.{parked} WHERE consumer = ?1 AND seq = ?2)"
         ),
     };
-    let all = [&owed.next, &owed.pass, &owed.park, &owed.place];
-    for sql in all.into_iter().chain([&owed.gave_up]) {
+    let Owed {
+        next,
+        behind,
+        pass,
+        park,
+        place,
+        gave_up,
+        ..
+    } = &owed;
+    for sql in [next, behind, pass, park, place, gave_up] {
         db.judge(Mode::Own, sql, |_| ())
             .map_err(|why| why.to_string())?;
     }

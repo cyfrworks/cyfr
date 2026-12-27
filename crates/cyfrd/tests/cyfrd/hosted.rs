@@ -328,7 +328,7 @@ fn no_socket_of_the_homes_own_takes_the_place_of_the_one_it_is_handed() {
         (&place.at("also/http.sock"), "listeners.tunnel.socket"),
     ] {
         let mut told = whole.clone();
-        told["listeners"]["tunnel"] = json!({ "socket": tunnel, "hosts": ["home.link.example"] });
+        told["listeners"]["tunnel"] = tunnelled(tunnel);
         let said = refused(&place, &told, handed());
         let why = format!("listeners.home.fd is where {other} is");
         assert!(said.contains(&why), "{said}");
@@ -342,16 +342,14 @@ fn no_socket_of_the_homes_own_takes_the_place_of_the_one_it_is_handed() {
     );
     // Nor of the teller's, however it is spelled.
     let mut told = whole.clone();
-    told["listeners"]["tunnel"] =
-        json!({ "socket": place.at("also/teller.sock"), "hosts": ["home.link.example"] });
+    told["listeners"]["tunnel"] = tunnelled(&place.at("also/teller.sock"));
     let said = refused(&place, &told, handed());
     assert!(said.contains("tunnel.socket is where teller is"), "{said}");
 
     assert_eq!(inode(), made);
     // One beside it is no other's place.
     let mut told = whole;
-    told["listeners"]["tunnel"] =
-        json!({ "socket": place.at("run/cyfrd.sock"), "hosts": ["home.link.example"] });
+    told["listeners"]["tunnel"] = tunnelled(&place.at("run/cyfrd.sock"));
     let started = starts(&place, &told, handed()).ready();
     started.tells(Signal::TERM);
     assert_eq!(started.ended().0, code("drained"));

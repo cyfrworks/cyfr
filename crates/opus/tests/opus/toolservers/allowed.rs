@@ -45,7 +45,7 @@ impl Home {
     /// One whose `github` offers `get`, its person's browser, and which
     /// declaration of it there is.
     async fn with_get(worker: &str) -> (Self, Caller, String) {
-        let (home, who) = Self::live_at(worker).await;
+        let (home, who) = Self::live_at(Some(worker)).await;
         home.connects_as(&who, "github").await;
         let declared = home.says_it_has(&who, tool("get")).await;
         (home, who, declared)

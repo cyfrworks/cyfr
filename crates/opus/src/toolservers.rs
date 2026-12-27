@@ -485,7 +485,7 @@ impl ToolServers<'_> {
         let at = match at {
             At::Program(program) => At::Program(program.clone()),
             At::Url(address) => {
-                let egress = self.opus.egress()?;
+                let egress = &self.opus.egress;
                 let listed = |host: &str| {
                     let private = |it: &String| it.eq_ignore_ascii_case(host);
                     egress.private_hosts.iter().any(private)

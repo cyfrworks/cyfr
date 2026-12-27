@@ -259,13 +259,13 @@ async fn the_door_lets_in_whom_a_rule_allows_and_nobody_a_rule_denies() {
     let code = Secret::new(code);
     let by_code = people.join(signed(&home, &bob()).await, &code);
     assert_eq!(refused(by_code.await), not_admitted());
-    let rules = json!([{ "account": bob_account, "rule": "deny" }]);
+    let rules = json!([her_own(), { "account": bob_account, "rule": "deny" }]);
     assert_eq!(door(&home, &admin, "rules").await, rules);
 
     // One that allows it lets it in when it next signs in.
     let allowed = answer(call!(home, &admin, DoorAllow, DoorHandlers::allow, named()));
     assert_eq!(allowed, json!({ "allowed": { "account": bob_account } }));
-    let rules = json!([{ "account": bob_account, "rule": "allow" }]);
+    let rules = json!([her_own(), { "account": bob_account, "rule": "allow" }]);
     assert_eq!(door(&home, &admin, "rules").await, rules);
     assert!(people.sign_in(signed(&home, &bob()).await).await.is_ok());
 
@@ -713,8 +713,13 @@ async fn whoever_does_not_administer_the_home_finds_nothing_of_it() {
     }
     // Nothing was raised for any of it, and nothing changed.
     assert!(home.waiting(&member).await.is_empty());
-    assert_eq!(door(&home, &admin, "rules").await, json!([]));
+    assert_eq!(door(&home, &admin, "rules").await, json!([her_own()]));
     assert_eq!(door(&home, &admin, "invitations").await, json!([]));
+}
+
+/// The rule by which whoever set the home up is let in.
+fn her_own() -> Value {
+    json!({ "account": alice().identifier, "rule": "allow" })
 }
 
 /// The home's settings, as `admin` reads them.
@@ -1175,15 +1180,17 @@ pub(super) async fn comes_at(
     code: Option<String>,
 ) -> Caller {
     let people = home.sanctum.people();
-    let asked = people.challenge(origin).await.unwrap();
-    let answer = SignInAnswer {
-        signed: account.passkey_signs(&asked.request),
-        origin: origin.to_owned(),
-        ingress: Ingress::Loopback,
-    };
     let opened = match code {
-        Some(code) => people.join(answer, &Secret::new(code)).await,
-        None => people.sign_in(answer).await,
+        None => testing::signs_in(&home.sanctum, account, origin).await,
+        Some(code) => {
+            let asked = people.challenge(origin).await.unwrap();
+            let answer = SignInAnswer {
+                signed: account.passkey_signs(&asked.request),
+                origin: origin.to_owned(),
+                ingress: Ingress::Loopback,
+            };
+            people.join(answer, &Secret::new(code)).await
+        }
     };
     let token = opened.unwrap().token;
     let caller = people.session(&token, origin, Ingress::Loopback);
@@ -1314,13 +1321,8 @@ async fn a_home_follows_its_peoples_accounts_from_its_start_to_its_close() {
         ..Parts::default()
     });
     let people = sanctum.people();
-    let asked = people.challenge(ORIGIN).await.unwrap();
-    let signed = SignInAnswer {
-        signed: alice().passkey_signs(&asked.request),
-        origin: ORIGIN.to_owned(),
-        ingress: Ingress::Loopback,
-    };
-    let token = people.sign_in(signed).await.unwrap().token;
+    let session = testing::signs_in(&sanctum, &alice(), ORIGIN).await;
+    let token = session.unwrap().token;
     let here = async || {
         people
             .session(&token, ORIGIN, Ingress::Loopback)

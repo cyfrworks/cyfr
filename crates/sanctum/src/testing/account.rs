@@ -18,9 +18,9 @@ use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
 use prima::json;
 use prima::task::BoxFuture;
 use prima::testkit::{text, vectors};
-use prima::{Class, Reason, Refusal};
+use prima::{Class, Ingress, Reason, Refusal};
 
-use crate::DirectoryTransport;
+use crate::{DirectoryTransport, NewSession, Sanctum, SignInAnswer};
 
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
@@ -44,6 +44,35 @@ fn wire() -> &'static Wire {
 pub(super) fn seed(key: &str) -> [u8; 32] {
     let seed = b64::decode_url(text(&wire().keys[key]["seed"])).unwrap();
     seed.try_into().unwrap()
+}
+
+/// Whether anybody began at the home yet.
+pub async fn is_set_up(sanctum: &Sanctum) -> Result<bool, Refusal> {
+    let core = sanctum.core.clone();
+    let people = sanctum.store().read(move |tx| core.rows(tx).people());
+    Ok(people.await? > 0)
+}
+
+/// Signs `account` in at `origin` as its browser on the home's own machine
+/// does: by the setup token the home is given for it where nobody began there
+/// yet, and by the account alone after that.
+pub async fn signs_in(
+    sanctum: &Sanctum,
+    account: &Account,
+    origin: &str,
+) -> Result<NewSession, Refusal> {
+    let people = sanctum.people();
+    let asked = people.challenge(origin).await?;
+    let answer = SignInAnswer {
+        signed: account.passkey_signs(&asked.request),
+        origin: origin.to_owned(),
+        ingress: Ingress::Loopback,
+    };
+    if is_set_up(sanctum).await? {
+        return people.sign_in(answer).await;
+    }
+    let token = sanctum.mint_setup_token().await?;
+    people.setup(answer, &token).await
 }
 
 /// One account, with a passkey and a device of its own.
