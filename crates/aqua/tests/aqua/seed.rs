@@ -13,7 +13,7 @@ use aqua::consumers::AthanorSeeder;
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use aqua::ports::Packs;
 use aqua::seed::{Seeder, Shipped};
-use aqua::testkit::{Stands, changes_file, changes_rules, stands};
+use aqua::testkit::{Stands, changes_file, changes_rules, retires_file, stands, written};
 use aqua::{Crew, RULES, SOUL, SeedFile, Seeding};
 use arca::{AthanorTx, Lane};
 use opus::PackSource as _;
@@ -83,6 +83,23 @@ impl Release {
         std::fs::write(file, bytes).unwrap();
     }
 
+    /// The same release, with this file in it.
+    fn with(self, path: &str, bytes: &[u8]) -> Self {
+        self.puts(path, bytes);
+        self
+    }
+
+    /// The same release, without this file or this whole folder.
+    fn without(self, path: &str) -> Self {
+        let at = self.at(path);
+        if at.is_dir() {
+            std::fs::remove_dir_all(at).unwrap();
+        } else {
+            std::fs::remove_file(at).unwrap();
+        }
+        self
+    }
+
     fn read(&self) -> Result<Shipped, Refusal> {
         Shipped::read(&self.0)
     }
@@ -115,6 +132,49 @@ async fn brings(home: &Home, release: &Release) {
     let seeder = seeder(home, release.read().unwrap());
     let seeding = seeder.stage(athanor_of(me())).await.unwrap().unwrap();
     writes(home, move |rows| Crew::seed(rows, seeding)).await;
+}
+
+/// Whether `me` has all that `release` ships as it would be brought to them.
+async fn is_held(home: &Home, release: &Release) -> bool {
+    let shipped = release.read().unwrap();
+    writes(home, move |rows| {
+        let files = shipped.files().iter();
+        let files: Vec<_> = files
+            .map(|(path, bytes)| (path.as_str(), Digest::of(bytes)))
+            .collect();
+        Crew::is_held(rows, shipped.soul(), shipped.rules(), &files)
+    })
+    .await
+}
+
+/// Brings `me` `release`, which `changes` something there or finds all of it
+/// held, and answers what a session finds then. The same release once more
+/// writes nothing.
+async fn follows(home: &Home, release: &Release, changes: bool) -> BTreeMap<String, Vec<u8>> {
+    let before = writes(home, |rows| written(rows)).await;
+    assert_eq!(is_held(home, release).await, !changes);
+    brings(home, release).await;
+    let after = writes(home, |rows| written(rows)).await;
+    assert_eq!(after != before, changes);
+    for _ in 0..2 {
+        assert!(is_held(home, release).await);
+        brings(home, release).await;
+        assert_eq!(writes(home, |rows| written(rows)).await, after);
+    }
+    packs(home).await
+}
+
+/// A file of `me`'s of these bytes, as they change one or add one.
+async fn file_of(home: &Home, path: &str, bytes: &[u8]) -> SeedFile {
+    let own = athanor_of(me());
+    let blobs = home.sanctum.store().blobs(Arc::new(NoQuota));
+    let charge = blobs.charge(own, bytes.len() as u64).await.unwrap();
+    let staged = blobs.stage(ScopeId::Athanor(own), &charge, bytes.to_vec());
+    SeedFile {
+        path: path.to_owned(),
+        staged: staged.await.unwrap(),
+        charge,
+    }
 }
 
 async fn stands_at(home: &Home, name: &str) -> Stands {
@@ -350,18 +410,7 @@ async fn what_a_person_changed_is_kept_and_what_is_beside_it_follows_the_release
     let call = call.admit::<CrewSet>(&person(me()), raw(&mine, "s1")).await;
     let set = CrewHandlers::set(&*home.aqua, call.unwrap()).await;
     assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })));
-    let blobs = home.sanctum.store().blobs(Arc::new(NoQuota));
-    let charge = blobs.charge(athanor_of(me()), 5).await.unwrap();
-    let staged = blobs.stage(
-        ScopeId::Athanor(athanor_of(me())),
-        &charge,
-        b"Mine.".to_vec(),
-    );
-    let file = SeedFile {
-        path: WEB.to_owned(),
-        staged: staged.await.unwrap(),
-        charge,
-    };
+    let file = file_of(&home, WEB, b"Mine.").await;
     writes(&home, |rows| {
         changes_rules(rows, "Mine.")?;
         changes_file(rows, file)
@@ -399,6 +448,176 @@ async fn what_a_person_changed_is_kept_and_what_is_beside_it_follows_the_release
         assert_eq!(found[WEB], b"Mine.");
         assert_eq!(found[PLANNER], says.as_bytes());
     }
+}
+
+/// A second file of the scroll whose first is `WEB`.
+const MORE: &str = "cyfr/skills/web/more/links.md";
+const RECORD: &str = "cyfr/.cyfr-pack.json";
+
+/// A release of two scrolls, one of which has two files.
+fn two_files(says: &str) -> Release {
+    Release::of(says).with(&format!("scrolls/{MORE}"), says.as_bytes())
+}
+
+/// The same without the scroll that has them.
+fn no_web(says: &str) -> Release {
+    Release::of(says).without("scrolls/cyfr/skills/web")
+}
+
+fn paths(found: &BTreeMap<String, Vec<u8>>) -> Vec<&str> {
+    found.keys().map(String::as_str).collect()
+}
+
+#[tokio::test]
+async fn a_scroll_nobody_changed_is_gone_once_no_release_ships_it_until_one_does() {
+    let home = home(Scripted::default());
+    let all = [RECORD, PLANNER, WEB, MORE];
+    let found = follows(&home, &two_files("v1"), true).await;
+    assert_eq!(paths(&found), all);
+    // The same soul, rules and other scroll, and nothing of this one.
+    let found = follows(&home, &no_web("v1"), true).await;
+    assert_eq!(paths(&found), [RECORD, PLANNER]);
+    let written = writes(&home, |rows| written(rows)).await;
+    for path in [WEB, MORE] {
+        assert_eq!(written[&format!("files/{path}")], (1, true), "{path}");
+    }
+    for name in [SOUL, RULES] {
+        assert_eq!(written[name], (1, false), "{name}");
+    }
+
+    // The very same bytes are back as they were.
+    let found = follows(&home, &two_files("v1"), true).await;
+    assert_eq!(paths(&found), all);
+    assert!(found.values().skip(1).all(|bytes| bytes == b"v1"));
+    let web = stands_at(&home, &format!("files/{WEB}")).await;
+    assert_eq!((web.revision, web.is_shipped), (1, true));
+    // It goes again, and comes back as another release has it.
+    let found = follows(&home, &no_web("v2"), true).await;
+    assert_eq!(paths(&found), [RECORD, PLANNER]);
+    let found = follows(&home, &two_files("v3"), true).await;
+    assert_eq!(paths(&found), all);
+    assert_eq!((&*found[WEB], &*found[MORE]), (&b"v3"[..], &b"v3"[..]));
+    let web = stands_at(&home, &format!("files/{WEB}")).await;
+    assert_eq!((web.revision, web.is_shipped, web.offered), (2, true, None));
+}
+
+#[tokio::test]
+async fn a_scroll_its_person_changed_or_added_to_stays_whole_when_a_release_drops_it() {
+    let other = "cyfr/skills/web/mine.md";
+    for path in [MORE, other] {
+        let home = home(Scripted::default());
+        follows(&home, &two_files("v1"), true).await;
+        let file = file_of(&home, path, b"Mine.").await;
+        writes(&home, |rows| changes_file(rows, file)).await;
+        let theirs = packs(&home).await;
+        // There is nothing to do about it, at this start or at any other.
+        let found = follows(&home, &no_web("v1"), false).await;
+        assert_eq!(found, theirs, "{path}");
+        assert_eq!((&*found[WEB], &*found[path]), (&b"v1"[..], &b"Mine."[..]));
+
+        // What is beside it follows the release, and it still does not.
+        let found = follows(&home, &no_web("v2"), true).await;
+        assert_eq!(found[PLANNER], b"v2");
+        assert_eq!((&*found[WEB], &*found[path]), (&b"v1"[..], &b"Mine."[..]));
+        // One that ships it again has what they did not change follow it.
+        let found = follows(&home, &two_files("v3"), true).await;
+        assert_eq!((&*found[WEB], &*found[path]), (&b"v3"[..], &b"Mine."[..]));
+    }
+}
+
+#[tokio::test]
+async fn a_file_a_scroll_lost_is_gone_unless_its_person_changed_it() {
+    let record = "scrolls/cyfr/.cyfr-pack.json";
+    for (path, less) in [
+        (MORE, two_files("v1").without(&format!("scrolls/{MORE}"))),
+        // What is of no scroll goes by itself while its pack is shipped.
+        (RECORD, two_files("v1").without(record)),
+    ] {
+        let home = home(Scripted::default());
+        let all = follows(&home, &two_files("v1"), true).await;
+        let found = follows(&home, &less, true).await;
+        let mut rest = all.clone();
+        rest.remove(path);
+        assert_eq!(found, rest, "{path}");
+        assert_eq!(follows(&home, &two_files("v1"), true).await, all);
+
+        // Another of its files is theirs, which keeps nothing of this one.
+        let file = file_of(&home, WEB, b"Mine.").await;
+        writes(&home, |rows| changes_file(rows, file)).await;
+        let found = follows(&home, &less, true).await;
+        assert!(
+            !found.contains_key(path) && found[WEB] == b"Mine.",
+            "{path}"
+        );
+        follows(&home, &two_files("v1"), true).await;
+
+        let file = file_of(&home, path, b"This too.").await;
+        writes(&home, |rows| changes_file(rows, file)).await;
+        let found = follows(&home, &less, false).await;
+        assert_eq!(found[path], b"This too.");
+    }
+}
+
+/// A pack that is shipped no more goes with the last of its scrolls: what
+/// stands beside a scroll that stays is what that scroll was brought with.
+#[tokio::test]
+async fn a_pack_that_is_dropped_keeps_what_stands_beside_a_scroll_that_stays() {
+    let note = "other/skills/note/SKILL.md";
+    let second = "other/skills/second/SKILL.md";
+    let (record, index) = ("other/pack.json", "other/skills/index.md");
+    let both = || {
+        let release = Release::of("v1");
+        for path in [note, second, record, index] {
+            release.puts(&format!("scrolls/{path}"), b"v1");
+        }
+        release
+    };
+    for changes in [false, true] {
+        let home = home(Scripted::default());
+        follows(&home, &both(), true).await;
+        if changes {
+            let file = file_of(&home, note, b"Mine.").await;
+            writes(&home, |rows| changes_file(rows, file)).await;
+        }
+        let found = follows(&home, &Release::of("v1"), true).await;
+        let stays: &[&str] = if changes { &[record, index, note] } else { &[] };
+        assert_eq!(paths(&found), [&[RECORD, PLANNER, WEB], stays].concat());
+    }
+}
+
+#[tokio::test]
+async fn what_its_person_retired_stays_so_whatever_a_release_ships() {
+    let home = home(Scripted::default());
+    follows(&home, &two_files("v1"), true).await;
+    let file = file_of(&home, MORE, b"v1").await;
+    writes(&home, |rows| retires_file(rows, file)).await;
+    // The release that has it is held as it stands.
+    let found = follows(&home, &two_files("v1"), false).await;
+    assert_eq!(paths(&found), [RECORD, PLANNER, WEB]);
+    // The rest of the scroll goes and comes without it.
+    let found = follows(&home, &no_web("v1"), true).await;
+    assert_eq!(paths(&found), [RECORD, PLANNER]);
+    for says in ["v1", "v2"] {
+        let found = follows(&home, &two_files(says), true).await;
+        assert_eq!(paths(&found), [RECORD, PLANNER, WEB], "{says}");
+        assert_eq!(found[WEB], says.as_bytes());
+    }
+}
+
+/// What a release ships of the soul and the rules is held once it stands or
+/// is offered beside what their person wrote.
+#[tokio::test]
+async fn a_release_is_held_beside_what_its_person_changed() {
+    let home = home(Scripted::default());
+    follows(&home, &Release::of("v1"), true).await;
+    writes(&home, |rows| changes_rules(rows, "Mine.")).await;
+    follows(&home, &Release::of("v1"), false).await;
+    follows(&home, &Release::of("v2"), true).await;
+    let soul = Release::of("v2").with("aqua.md", b"---\ntitle: Aqua\n---\nAnother.");
+    follows(&home, &soul, true).await;
+    let rules = stands_at(&home, RULES).await;
+    assert_eq!((rules.content.as_str(), rules.revision), ("Mine.", 2));
+    assert_eq!(rules.offered.as_deref(), Some("The rules, v2."));
 }
 
 #[tokio::test]

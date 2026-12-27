@@ -154,25 +154,27 @@ arca::statements! { AquaTables;
     DROP_SETTLED = delete aqua_settled where "card_id = :card";
     DROP_ALL_SETTLED = delete aqua_settled where "at >= 0";
 
-    CREW = query "SELECT c.name, c.kind, c.revision, c.retired, c.shipped, c.offered,
+    CREW = query "SELECT c.name, c.kind, c.revision, c.retired, c.dropped, c.shipped, c.offered,
             r.text, r.tools, r.brain, r.digest, r.size, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
             ON r.name = c.name AND r.revision = c.revision
         WHERE c.kind = :kind AND c.name > :after ORDER BY c.name LIMIT :limit";
-    CREW_ONE = query "SELECT c.name, c.kind, c.revision, c.retired, c.shipped, c.offered,
+    CREW_ONE = query "SELECT c.name, c.kind, c.revision, c.retired, c.dropped, c.shipped, c.offered,
             r.text, r.tools, r.brain, r.digest, r.size, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
             ON r.name = c.name AND r.revision = c.revision
         WHERE c.name = :name";
     ADD_CREW = insert aqua_crew (name, kind, revision, retired, shipped, offered, at);
     SET_CREW = update aqua_crew
-        set "revision = :revision, retired = :retired, shipped = :shipped, offered = :offered,
-            at = :at"
+        set "revision = :revision, retired = :retired, dropped = 0, shipped = :shipped,
+            offered = :offered, at = :at"
+        where "name = :name";
+    DROP_CREW = update aqua_crew set "retired = :dropped, dropped = :dropped, at = :at"
         where "name = :name";
     ADD_REVISION = insert aqua_crew_revisions (
         name, revision, text, tools, brain, digest, holder, size, content, at
     );
-    CREW_AT = query "SELECT c.name, c.kind, r.revision, c.retired, c.shipped, c.offered,
+    CREW_AT = query "SELECT c.name, c.kind, r.revision, c.retired, c.dropped, c.shipped, c.offered,
             r.text, r.tools, r.brain, r.digest, r.size, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
         WHERE c.name = :name AND r.revision = :revision";
@@ -527,6 +529,8 @@ pub(crate) struct CrewRow {
     pub(crate) kind: String,
     pub(crate) revision: u64,
     pub(crate) retired: bool,
+    /// Whether a release retired it, by shipping it no more.
+    pub(crate) dropped: bool,
     /// The digest of what it shipped with.
     pub(crate) shipped: Option<String>,
     pub(crate) text: Option<String>,
@@ -545,6 +549,7 @@ impl Record for CrewRow {
             kind: row.text("kind")?.to_owned(),
             revision: number(row, "revision")?,
             retired: flag(row, "retired")?,
+            dropped: flag(row, "dropped")?,
             shipped: text(row, "shipped")?,
             text: text(row, "text")?,
             tools: text(row, "tools")?,

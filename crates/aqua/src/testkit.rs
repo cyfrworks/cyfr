@@ -102,7 +102,18 @@ pub fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusa
 
 /// The same of a file of their packs, or of one that is new.
 pub fn changes_file(rows: &AthanorTx<'_, '_>, file: SeedFile) -> Result<u64, Refusal> {
-    Crew::changes_file(rows, file)
+    Crew::changes_file(rows, file, false)
+}
+
+/// Has them retire a file of their packs, which stays what `file` is.
+pub fn retires_file(rows: &AthanorTx<'_, '_>, file: SeedFile) -> Result<u64, Refusal> {
+    Crew::changes_file(rows, file, true)
+}
+
+/// Of the soul, the rules and each file there ever was, by its name: how many
+/// revisions were written of it, and whether it is retired.
+pub fn written(rows: &impl ScopedRead) -> Result<BTreeMap<String, (u64, bool)>, Refusal> {
+    Crew::written(rows)
 }
 
 /// One of the crew at a revision: how it stands among what was shipped.
