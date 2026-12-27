@@ -236,7 +236,8 @@ impl ThreadHandlers for ScriptedThreads {
     ) -> BoxFuture<'_, Result<ThreadCreateAnswer, Refusal>> {
         let threads = self.clone();
         let answered = move |tx: &ReadTx<'_>| {
-            drop(call.read(tx)?);
+            // It is theirs to read, or nothing is answered again.
+            call.read(tx)?;
             let made = threads.kept().created.get(call.key()).copied();
             let thread = made.ok_or(Repeat::<ThreadCreate>::unanswerable())?;
             Ok(ThreadCreateAnswer::Created { thread })
