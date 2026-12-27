@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
-use prima::chat::Platform;
+use prima::chat::{Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{Method, Target};
 use prima::digest::Digest;
@@ -31,19 +31,17 @@ use crate::cards::{
     EntryField, Fact, Line, LineKind, Program, StorageAction, ToolServer, Withdrawal, preview,
     unshowable,
 };
+use crate::channels;
 use crate::custody::Reader;
 use crate::entropy;
 use crate::flow;
 use crate::frame_requests;
 use crate::gate::{Admission, Basis, Execution, Found};
 use crate::grants;
-use crate::live::whose;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, Verdict};
 use crate::people::RETURN_PATH;
-use crate::rows::{
-    AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept, StandingState,
-};
+use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
@@ -297,14 +295,6 @@ pub(crate) fn verdicts(core: &Core, row: &CardRow, surface: Surface) -> Vec<Verd
     authority::tables().verdicts(answered_as(&core.catalog, row), surface.of, now)
 }
 
-/// What a chat app is called to a person, by the word a call names it with.
-fn platform_name(word: &str) -> Option<&'static str> {
-    match word {
-        "telegram" => Some(Platform::Telegram.name()),
-        _ => None,
-    }
-}
-
 /// What a person is told of the change a signed record is for: its
 /// operation's own sentence. A pairing's names the chat app that reads what
 /// passes through it.
@@ -313,7 +303,7 @@ fn sentence_of(catalog: &Catalog, record: &Record) -> Option<String> {
     let decl = catalog.operation(&record.operation)?;
     let sentence = decl.sentence?;
     let app = match record.preview.details.get("platform") {
-        Some(Detail::Text(word)) => platform_name(word),
+        Some(Detail::Text(word)) => Platform::of(word).map(Platform::name),
         Some(Detail::List(_)) | None => None,
     };
     Some(sentence.replacen(THE_APP, app.unwrap_or(THE_APP), 1))
@@ -828,6 +818,7 @@ pub(crate) fn fresh(
         }
     }
     // Nobody is asked, or asked again, for what cannot be done.
+    channels::may_be_paired(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
@@ -2534,23 +2525,12 @@ pub(crate) fn withdraw(
     Ok(())
 }
 
-/// Whether a chat in `state` is carried: one that is paired and acts, and
-/// one that still waits to send its code. One that is suspended for
-/// anything else is carried nothing, whatever code it kept.
-fn carries(state: &StandingState, waits: bool) -> bool {
-    match state {
-        StandingState::Active => true,
-        StandingState::Suspended(reason) => waits && reason == standings::UNPAIRED,
-        StandingState::Revoked => false,
-    }
-}
-
-/// What a chat's own pairing allows: its bot's token, attached to one
-/// request to its platform.
+/// What a chat's own pairing allows: the token `credential` says, attached to
+/// one request to its platform.
 pub(crate) fn channel(
     core: &Core,
     rows: &Rows<'_, '_>,
-    standing: StandingId,
+    (standing, credential): (StandingId, Credential),
     now: u64,
 ) -> Result<Allowed, Refusal> {
     const ENDED: Refusal = Refusal::new(
@@ -2558,28 +2538,19 @@ pub(crate) fn channel(
         Reason::new("channel_ended"),
         "This chat is not paired.",
     );
-    let row = rows.standing(standing)?.ok_or(ENDED)?;
-    let channel = rows.channel(standing)?.ok_or(ENDED)?;
-    // Its person is let in, and their athanor live, as the rows have them
-    // now.
-    let person = rows.athanor(row.athanor)?.ok_or(ENDED)?.person;
-    whose(rows, person, None).map_err(|_| ENDED)?;
-    // A chat waits with whatever else its person is reached by while their
-    // account cannot be read.
-    crate::people::unpaused(rows, person, Some(standing))?;
-    let waits = channel
-        .bridged()
-        .and_then(|it| it.code.as_ref())
-        .is_some_and(|code| now < code.expires_at);
-    let bridged = channel.bridged().ok_or(ENDED)?;
-    let bot = rows.entry(bridged.bot)?.filter(|entry| {
-        entry.live() && entry.athanor == row.athanor && entry.kind == CredentialKind::Chat
-    });
-    let (true, Some(bot)) = (carries(&row.state, waits), bot) else {
-        return Err(ENDED);
+    let carried = channels::carried(rows, standing, now)?.ok_or(ENDED)?;
+    let token = match credential {
+        Credential::Bot => Some(carried.bridged.bot),
+        Credential::Opener => carried.bridged.opener,
     };
+    let token = channels::credential(
+        rows,
+        carried.athanor,
+        token.ok_or(ENDED)?,
+        CredentialKind::Chat,
+    )?;
     let line = Digest::of(standing.to_string().as_bytes());
-    attaching(core, rows, line, &bot)
+    attaching(core, rows, line, &token.ok_or(ENDED)?)
 }
 
 #[cfg(test)]
@@ -2588,18 +2559,6 @@ mod tests {
 
     use super::*;
     use crate::rows::EntryState;
-
-    #[test]
-    fn a_chat_is_carried_while_it_acts_or_waits_to_send_its_code() {
-        let suspended = |reason: &str| StandingState::Suspended(reason.to_owned());
-        assert!(carries(&StandingState::Active, false));
-        assert!(carries(&suspended("unpaired"), true));
-        assert!(!carries(&suspended("unpaired"), false));
-        for reason in ["paused", "person_denied", "athanor_archived", "restore"] {
-            assert!(!carries(&suspended(reason), true), "{reason}");
-        }
-        assert!(!carries(&StandingState::Revoked, true));
-    }
 
     fn offer(name: &str, provider: Option<&str>, preferred: bool, shared: bool) -> Offer {
         let entry = EntryRow {

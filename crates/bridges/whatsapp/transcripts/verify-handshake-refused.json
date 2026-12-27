@@ -1,0 +1,23 @@
+{
+  "about": "A GET with another verify token is refused with a 400-level status, and the challenge is not given back.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. The challenge is the documented one. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "http": {
+        "method": "GET",
+        "url": "https://bridge.example/whatsapp?hub.mode=subscribe&hub.challenge=1158201444&hub.verify_token=something-else"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "status": 403
+      }
+    }
+  ]
+}

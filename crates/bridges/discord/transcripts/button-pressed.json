@@ -1,0 +1,148 @@
+{
+  "about": "A button is pressed in a direct message and arrives as INTERACTION_CREATE, which no intent is needed for; the bot must answer over HTTP within 3 seconds or the interaction's token stops working. Type 6 only acknowledges it, and the answer is 204.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway-events#interaction-create",
+    "https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-object",
+    "https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback",
+    "https://docs.discord.com/developers/interactions/receiving-and-responding#create-interaction-response",
+    "https://docs.discord.com/developers/components/reference#button"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. The {} in the callback address is the interaction's own token, copied from d.token of the event above it; it is not the bot token, and the request has no Authorization header. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The page documents each field of an interaction and shows only a part of one for a button; this one is put together from the table of fields.",
+    "That the callback refuses or ignores an Authorization header; the page's example sends none."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "version": 1,
+          "type": 3,
+          "token": "made-up-interaction-token",
+          "message": {
+            "type": 0,
+            "tts": false,
+            "timestamp": "2026-12-27T10:02:20.300000+00:00",
+            "pinned": false,
+            "mentions": [],
+            "mention_roles": [],
+            "mention_everyone": false,
+            "id": "1310000000000000107",
+            "flags": 0,
+            "embeds": [],
+            "edited_timestamp": null,
+            "content": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+            "components": [
+              {
+                "type": 1,
+                "id": 1,
+                "components": [
+                  {
+                    "type": 2,
+                    "style": 4,
+                    "label": "Deny",
+                    "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAd3",
+                    "id": 2
+                  },
+                  {
+                    "type": 2,
+                    "style": 2,
+                    "label": "Cancel",
+                    "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAc3",
+                    "id": 3
+                  },
+                  {
+                    "type": 2,
+                    "style": 3,
+                    "label": "Allow once",
+                    "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3",
+                    "id": 4
+                  },
+                  {
+                    "type": 2,
+                    "style": 5,
+                    "label": "Open",
+                    "url": "https://assistant.example/cards/7Q2M",
+                    "id": 5
+                  }
+                ]
+              }
+            ],
+            "channel_id": "1300000000000000004",
+            "author": {
+              "id": "1300000000000000002",
+              "username": "Test Assistant",
+              "discriminator": "1234",
+              "global_name": null,
+              "avatar": null,
+              "avatar_decoration_data": null,
+              "collectibles": null,
+              "primary_guild": null,
+              "public_flags": 0,
+              "bot": true
+            },
+            "attachments": []
+          },
+          "locale": "en-GB",
+          "id": "1320000000000000201",
+          "entitlements": [],
+          "data": {
+            "id": 4,
+            "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3",
+            "component_type": 2
+          },
+          "context": 1,
+          "channel_id": "1300000000000000004",
+          "channel": {
+            "id": "1300000000000000004",
+            "type": 1,
+            "last_message_id": "1310000000000000107",
+            "flags": 0
+          },
+          "authorizing_integration_owners": {
+            "0": "0"
+          },
+          "attachment_size_limit": 10485760,
+          "application_id": "1300000000000000001",
+          "app_permissions": "442368",
+          "user": {
+            "id": "1300000000000000003",
+            "username": "made.up.robin",
+            "discriminator": "0",
+            "global_name": "Robin Vale",
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0
+          }
+        },
+        "s": 9,
+        "t": "INTERACTION_CREATE"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/interactions/1320000000000000201/made-up-interaction-token/callback",
+        "headers": {
+          "content-type": "application/json",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)",
+          "authorization": "Bot {}"
+        },
+        "body": {
+          "type": 6
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 204
+      }
+    }
+  ]
+}

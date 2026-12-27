@@ -1,0 +1,181 @@
+{
+  "about": "A card is sent as a plain_text section and an actions block with three buttons and a link button; each action_id is different within its block, and text is what notifications show.",
+  "from_docs": [
+    "https://docs.slack.dev/reference/methods/chat.postMessage",
+    "https://docs.slack.dev/reference/block-kit/blocks/actions-block",
+    "https://docs.slack.dev/reference/block-kit/block-elements/button-element",
+    "https://docs.slack.dev/reference/block-kit/composition-objects/text-object"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "channel": "D0MADEUP03",
+          "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+          "blocks": [
+            {
+              "type": "section",
+              "text": {
+                "type": "plain_text",
+                "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+                "emoji": false
+              }
+            },
+            {
+              "type": "actions",
+              "elements": [
+                {
+                  "type": "button",
+                  "action_id": "deny",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "Deny",
+                    "emoji": false
+                  },
+                  "value": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAd3"
+                },
+                {
+                  "type": "button",
+                  "action_id": "cancel",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "Cancel",
+                    "emoji": false
+                  },
+                  "value": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAc3"
+                },
+                {
+                  "type": "button",
+                  "action_id": "allow_once",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "Allow once",
+                    "emoji": false
+                  },
+                  "value": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3"
+                },
+                {
+                  "type": "button",
+                  "action_id": "open",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "Open CYFR",
+                    "emoji": false
+                  },
+                  "url": "https://assistant.example/cards/7Q2M"
+                }
+              ]
+            }
+          ],
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "mrkdwn": false,
+          "parse": "none"
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "ok": true,
+          "channel": "D0MADEUP03",
+          "ts": "1798365740.000200",
+          "message": {
+            "user": "U0MADEUP99",
+            "type": "message",
+            "ts": "1798365740.000200",
+            "bot_id": "B0MADEUP01",
+            "app_id": "A0MADEUP01",
+            "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+            "team": "T0MADEUP01",
+            "bot_profile": {
+              "id": "B0MADEUP01",
+              "app_id": "A0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "name": "Test Assistant",
+              "icons": {
+                "image_36": "https://a.slack-edge.com/80588/img/plugins/app/bot_36.png",
+                "image_48": "https://a.slack-edge.com/80588/img/plugins/app/bot_48.png",
+                "image_72": "https://a.slack-edge.com/80588/img/plugins/app/service_72.png"
+              },
+              "deleted": false,
+              "updated": 1798300000,
+              "team_id": "T0MADEUP01"
+            },
+            "blocks": [
+              {
+                "type": "section",
+                "block_id": "body",
+                "text": {
+                  "type": "plain_text",
+                  "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+                  "emoji": false
+                }
+              },
+              {
+                "type": "actions",
+                "block_id": "card-7Q2M",
+                "elements": [
+                  {
+                    "type": "button",
+                    "action_id": "deny",
+                    "text": {
+                      "type": "plain_text",
+                      "text": "Deny",
+                      "emoji": false
+                    },
+                    "value": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAd3"
+                  },
+                  {
+                    "type": "button",
+                    "action_id": "cancel",
+                    "text": {
+                      "type": "plain_text",
+                      "text": "Cancel",
+                      "emoji": false
+                    },
+                    "value": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAc3"
+                  },
+                  {
+                    "type": "button",
+                    "action_id": "allow-once",
+                    "text": {
+                      "type": "plain_text",
+                      "text": "Allow once",
+                      "emoji": false
+                    },
+                    "value": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3"
+                  },
+                  {
+                    "type": "button",
+                    "action_id": "open",
+                    "text": {
+                      "type": "plain_text",
+                      "text": "Open",
+                      "emoji": false
+                    },
+                    "url": "https://assistant.example/cards/7Q2M"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

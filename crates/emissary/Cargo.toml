@@ -19,6 +19,7 @@ testkit = ["compendium/testkit", "opus/testkit", "prima/testkit", "sanctum/testk
 [dependencies]
 arca.workspace = true
 compendium.workspace = true
+getrandom.workspace = true
 hyper = { workspace = true, features = ["server"] }
 opus.workspace = true
 prima.workspace = true

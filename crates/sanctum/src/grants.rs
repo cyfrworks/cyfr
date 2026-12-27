@@ -24,7 +24,9 @@ use prima::teller::{Binding, CredentialKind, GrantCode, Held, OauthBinding};
 use prima::{AthanorId, Class, EntryId, Generation, Reason, Refusal, StandingId};
 use tokio::sync::Mutex as Turns;
 
+use crate::authority::StandingKind;
 use crate::cards::{Allowed, Attachable, Disclosure, recipient};
+use crate::channels;
 use crate::custody::{
     Attempt, Begun, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, NOT_SIGNED, Reader,
 };
@@ -322,10 +324,18 @@ impl KeptRows {
         &self,
         look: impl FnOnce(&Rows<'_, '_>) -> Result<T, Refusal> + Send + 'static,
     ) -> BoxFuture<'_, Result<T, Refusal>> {
+        self.read_at(move |rows, _| look(rows))
+    }
+
+    /// The same, for what is so until some time.
+    fn read_at<T: Send + 'static>(
+        &self,
+        look: impl FnOnce(&Rows<'_, '_>, u64) -> Result<T, Refusal> + Send + 'static,
+    ) -> BoxFuture<'_, Result<T, Refusal>> {
         let cap = self.cap.clone();
         let read = self
             .store
-            .read(move |tx| look(&Rows::of(tx.read_security(&cap))));
+            .read(move |tx| look(&Rows::of(tx.read_security(&cap)), tx.now().0));
         Box::pin(read)
     }
 }
@@ -336,21 +346,24 @@ impl Kept for KeptRows {
     }
 
     fn signing(&self, of: StandingId) -> BoxFuture<'_, Result<Held, Refusal>> {
-        self.read(move |rows| {
+        self.read_at(move |rows, now| {
             let standing = rows.standing(of)?.ok_or(NOT_SIGNED)?;
-            let athanor = rows.athanor(standing.athanor)?.ok_or(NOT_SIGNED)?;
-            match whose(rows, athanor.person, Some(of)) {
-                // It acts no more, or its person does not.
-                Err(why) if why.class == Class::Unauthenticated => return Err(NOT_SIGNED),
-                found => drop(found?),
+            if standing.kind == StandingKind::Channel {
+                // The message that pairs a chat is signed like any after it,
+                // and comes before the chat acts.
+                let carried = channels::carried(rows, of, now)?;
+                drop(carried.ok_or(NOT_SIGNED)?);
+            } else {
+                let athanor = rows.athanor(standing.athanor)?.ok_or(NOT_SIGNED)?;
+                match whose(rows, athanor.person, Some(of)) {
+                    // It acts no more, or its person does not.
+                    Err(why) if why.class == Class::Unauthenticated => return Err(NOT_SIGNED),
+                    found => drop(found?),
+                }
             }
-            let secret = standing
-                .signing
-                .map(|entry| rows.entry(entry))
-                .transpose()?;
-            let secret = secret.flatten().filter(|row| {
-                row.live() && row.athanor == athanor.id && row.kind == CredentialKind::Signing
-            });
+            let signs = standing.signing.ok_or(NOT_SIGNED)?;
+            let kind = CredentialKind::Signing;
+            let secret = channels::credential(rows, standing.athanor, signs, kind)?;
             held(rows, &secret.ok_or(NOT_SIGNED)?)
         })
     }

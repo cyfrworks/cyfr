@@ -1,0 +1,32 @@
+{
+  "about": "A person reacts to a message in a direct message: MESSAGE_REACTION_ADD. It is sent only to a connection that asks for direct message reactions. The bridge hands nothing on and sends nothing.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway-events#message-reaction-add",
+    "https://docs.discord.com/developers/events/gateway#list-of-intents",
+    "https://docs.discord.com/developers/resources/emoji"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "user_id": "1300000000000000003",
+          "type": 0,
+          "message_id": "1310000000000000104",
+          "message_author_id": "1300000000000000002",
+          "emoji": {
+            "id": null,
+            "name": "👍"
+          },
+          "channel_id": "1300000000000000004",
+          "burst": false
+        },
+        "s": 18,
+        "t": "MESSAGE_REACTION_ADD"
+      }
+    }
+  ]
+}

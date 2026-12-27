@@ -22,7 +22,7 @@ export interface Channel {
   chat?: string;
   label?: Label;
   made_at: number;
-  platform: "telegram" | "external";
+  platform: "telegram" | "slack" | "discord" | "whatsapp" | "external";
   reason?: "unpaired" | "paused" | "restore" | "person_denied" | "athanor_archived";
   state: "active" | "suspended" | "revoked";
 }

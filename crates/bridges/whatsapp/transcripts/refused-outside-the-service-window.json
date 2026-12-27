@@ -1,0 +1,58 @@
+{
+  "about": "More than 24 hours have passed since the person last wrote, so a free-form message is refused with code 131047; only a template may be sent until they write again.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages#customer-service-windows"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The HTTP status: the page says to go by code and not by status, and gives none for this code.",
+    "The wording of message: the page says it is the code and its title, and no longer lists titles, so the documented details stand in for it here.",
+    "Whether 131047 comes in the answer, in a later status, or in both; the page says errors come either way.",
+    "That v27.0 is a released Graph API version: every WhatsApp example uses it, while the Graph API change log opened lists v26.0 as the newest."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v27.0/100000000000002/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "recipient_type": "individual",
+          "to": "+12025550143",
+          "type": "text",
+          "text": {
+            "preview_url": false,
+            "body": "Your reminder: water the plants."
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "message": "(#131047) More than 24 hours have passed since the recipient last replied to the sender number.",
+            "type": "OAuthException",
+            "code": 131047,
+            "error_data": {
+              "messaging_product": "whatsapp",
+              "details": "More than 24 hours have passed since the recipient last replied to the sender number."
+            },
+            "fbtrace_id": "MadeUpTraceId0001"
+          }
+        }
+      }
+    }
+  ]
+}

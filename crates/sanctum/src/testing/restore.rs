@@ -375,6 +375,8 @@ fn things(
                     by: Carried::Bridge(Bridged {
                         platform: Platform::Telegram,
                         bot: chat.id,
+                        opener: None,
+                        verify: None,
                         chat: paired.then(|| "chat-7".to_owned()),
                         user: paired.then(|| "user-7".to_owned()),
                         paired_by: paired.then(|| "message-7".to_owned()),

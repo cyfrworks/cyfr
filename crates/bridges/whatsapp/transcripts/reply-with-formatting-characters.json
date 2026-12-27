@@ -1,0 +1,60 @@
+{
+  "about": "A reply full of formatting characters. WhatsApp formats * _ ~ ` and a leading >, - or number by itself and says this cannot be turned off, so there is no field here that keeps the text as written.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/text-messages",
+    "https://faq.whatsapp.com/539178204879377/"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That this formatting applies to a text message sent through the API: the help page describes it for people using the apps, and the API reference says markdown is supported in the body of an interactive message and is silent on text messages.",
+    "Any way to escape the characters; no page opened gives one.",
+    "Whether < & and @ mean anything in a text message; no page opened says so.",
+    "That v27.0 is a released Graph API version: every WhatsApp example uses it, while the Graph API change log opened lists v26.0 as the newest."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v27.0/100000000000002/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "recipient_type": "individual",
+          "to": "+12025550143",
+          "type": "text",
+          "text": {
+            "preview_url": false,
+            "body": "2 * 3 < 7 & a_b_c > 1, so tell @everyone: https://example.com/a_b*c"
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "contacts": [
+            {
+              "input": "+12025550143",
+              "wa_id": "12025550143"
+            }
+          ],
+          "messages": [
+            {
+              "id": "wamid.MADEUP00000000000000000000104"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

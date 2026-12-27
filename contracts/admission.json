@@ -79,9 +79,9 @@
     },
     {
       "name": "ChatSignature",
-      "routes": ["POST /chat/<platform>/<channel_id>"],
+      "routes": ["GET /chat/<platform>/<channel_id>", "POST /chat/<platform>/<channel_id>"],
       "served_by": "emissary",
-      "decided_by": "The platform's signature over what it pushes, or the bridge's own authenticated connection to its platform.",
+      "decided_by": "The platform's signature over what it pushes, or the bridge's own authenticated connection to its platform. The GET is how WhatsApp asks whether an address is the chat's before it posts there: it is decided by the chat's own verify token, whose hash the home keeps, and is answered with the challenge it brought. It carries no message, starts nothing and lets nobody in.",
       "origin": "machine",
       "ingress": null
     },

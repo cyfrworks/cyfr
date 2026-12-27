@@ -1,0 +1,27 @@
+{
+  "about": "The version asked for in the address is not valid. Discord closes with 4012, and the bridge must not reconnect until something is changed.",
+  "from_docs": [
+    "https://docs.discord.com/developers/topics/opcodes-and-status-codes#gateway-gateway-close-event-codes",
+    "https://docs.discord.com/developers/events/gateway#identifying"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The reason text that comes with a close code; the words here are the documented description of the code.",
+    "Whether hello is sent before a connection of the wrong version is closed; none is shown."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "connect": {
+        "url": "wss://gateway.discord.gg/?v=10&encoding=json"
+      }
+    },
+    {
+      "by": "platform",
+      "close": {
+        "code": 4012,
+        "reason": "Invalid API version"
+      }
+    }
+  ]
+}

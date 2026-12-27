@@ -163,9 +163,8 @@ async fn a_call_is_answered_by_its_number_and_once_under_its_key() {
     assert_eq!(*house.thread.sent.lock().unwrap(), ["Hi", "Ho"]);
 
     // What needs its person's signature names the card that asks for it.
-    let bot = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-    let pair = json!({ "platform": "telegram", "bot": bot });
-    let asked = kernel.calls(5, "channel.pair", pair).await;
+    let chat = json!({ "label": "WeChat" });
+    let asked = kernel.calls(5, "channel.create", chat).await;
     assert_eq!(asked["refusal"]["class"], "confirmation_required");
     assert!(asked["refusal"]["card"].is_string());
 }
@@ -226,9 +225,8 @@ async fn cards_need_no_room_and_a_stream_nobody_may_read_ends() {
     kernel.says(&cards(1)).await;
     // More of them than there is any credit for.
     for n in 0..5 {
-        let bot = format!("ent_01a09fee-045b-770b-b745-a62792bb879{n}");
-        let pair = json!({ "platform": "telegram", "bot": bot });
-        house.calls(&cookie, "channel.pair", &pair).await;
+        let chat = json!({ "label": format!("Chat {n}") });
+        house.calls(&cookie, "channel.create", &chat).await;
         let ev = kernel.hears().await;
         assert_eq!((&ev["t"], &ev["id"]), (&json!("ev"), &json!(1)));
         assert_eq!(ev["data"]["state"], "open");

@@ -17,7 +17,7 @@ use crate::ops::{
 };
 use crate::rows::{Carried, ChannelRow, StandingRow, StandingState};
 use crate::standings::{ATHANOR_ARCHIVED, PAUSED, PERSON_DENIED, RESTORE, UNPAIRED};
-use crate::{Admitted, Sanctum, channels, deck, ops};
+use crate::{Admitted, Sanctum, channels, deck};
 
 /// The most chats one page of a listing holds.
 const PAGE: usize = 100;
@@ -56,6 +56,9 @@ fn listed(channel: ChannelRow, standing: &StandingRow) -> Result<Channel, Refusa
             let chat = chat.filter(|chat| !chat.is_empty());
             let platform = match bridged.platform {
                 Platform::Telegram => ChannelPlatform::Telegram,
+                Platform::Slack => ChannelPlatform::Slack,
+                Platform::Discord => ChannelPlatform::Discord,
+                Platform::WhatsApp => ChannelPlatform::Whatsapp,
             };
             (platform, None, Some(bridged.bot), chat)
         }
@@ -133,29 +136,32 @@ impl ChannelHandlers for Sanctum {
         call: Admitted<ChannelPair>,
     ) -> BoxFuture<'_, Result<ChannelPairAnswer, Refusal>> {
         Box::pin(async move {
+            let through = channels::Through::from(call.args());
             let code = channels::code()?;
+            // What is kept of either is its hash. Each is said in the
+            // answer, and nowhere else ever.
+            let posts = channels::posts(through.platform);
+            let verify = posts.then(channels::token).transpose()?;
             let drawn = channels::Drawn {
                 standing: crate::entropy::bytes()?,
                 code: channels::hashed(&code),
+                verify: verify.as_ref().map(|it| Digest::of(it.as_bytes())),
             };
             let core = self.core.clone();
             let paired = self.core.store.write(Lane::Normal, move |tx| {
                 let grant = call.enter(tx)?;
-                let of = match call.args().platform {
-                    ops::channel::Platform::Telegram => Platform::Telegram,
-                };
-                let bot = call.args().bot;
-                channels::bot(&core.rows(tx), grant.athanor(), bot)?;
+                through.is_theirs(&core.rows(tx), grant.athanor())?;
                 // Everything that could refuse the pairing has. The
                 // signature is used up in the commit that makes it.
                 drop(call.consume_confirmation(tx)?);
-                channels::pair(&core, tx, grant.athanor(), (of, bot), &drawn)
+                channels::pair(&core, tx, grant.athanor(), through, &drawn)
             });
             let paired = paired.await?;
             Ok(ChannelPairAnswer::Unpaired {
                 channel: paired.channel,
                 code,
                 expires_at: paired.expires_at,
+                verify_token: verify,
             })
         })
     }

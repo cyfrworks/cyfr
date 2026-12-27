@@ -16,6 +16,8 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::{Builder, Uuid, Variant};
 
+use crate::b64;
+
 /// Text that is no id of the kind asked for. It names the kind, never the
 /// text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,8 +43,22 @@ fn parse_uuid(prefix: &'static str, text: &str) -> Result<Uuid, InvalidId> {
         return Err(invalid);
     }
     let uuid = Uuid::try_parse(tail).map_err(|_| invalid)?;
-    let is_v7 = uuid.get_variant() == Variant::RFC4122 && uuid.get_version_num() == 7;
-    is_v7.then_some(uuid).ok_or(invalid)
+    is_minted(&uuid).then_some(uuid).ok_or(invalid)
+}
+
+/// How many characters `compact` writes.
+pub const COMPACT_CHARS: usize = 22;
+
+fn parse_compact(prefix: &'static str, text: &str) -> Result<Uuid, InvalidId> {
+    let invalid = InvalidId(prefix);
+    let bytes = b64::decode_url(text).ok_or(invalid)?;
+    let uuid = Uuid::from_slice(&bytes).map_err(|_| invalid)?;
+    is_minted(&uuid).then_some(uuid).ok_or(invalid)
+}
+
+/// Whether `uuid` is of the one kind `mint` writes.
+fn is_minted(uuid: &Uuid) -> bool {
+    uuid.get_variant() == Variant::RFC4122 && uuid.get_version_num() == 7
 }
 
 macro_rules! text_serde {
@@ -89,6 +105,17 @@ macro_rules! ids {
             /// The id `text` spells, exactly as `Display` writes it.
             pub fn parse(text: &str) -> Result<Self, InvalidId> {
                 parse_uuid(Self::PREFIX, text).map(Self)
+            }
+
+            /// The same in `COMPACT_CHARS` characters, for what has no room
+            /// for the text. It does not say which kind of id it is.
+            pub fn compact(self) -> String {
+                b64::encode_url(self.0.as_bytes())
+            }
+
+            /// The id `compact` wrote so, by whoever knows its kind.
+            pub fn parse_compact(text: &str) -> Result<Self, InvalidId> {
+                parse_compact(Self::PREFIX, text).map(Self)
             }
         }
 
