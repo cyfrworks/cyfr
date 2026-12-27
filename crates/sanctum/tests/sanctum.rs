@@ -97,6 +97,10 @@ async fn an_admitted_call_enters_its_own_athanor_and_no_other() {
         assert_eq!(seat.person(), me);
         let elsewhere = call.seat(tx, prima::SharedThreadId::mint(1, [9; 10]));
         assert_eq!(elsewhere.map(drop).unwrap_err().class, Class::NotFound);
+        let seats = call.seats(tx)?;
+        let threads: Vec<_> = seats.iter().map(arca::SeatCheck::thread).collect();
+        assert_eq!(threads, [people().thread, people().pair]);
+        assert!(seats.iter().all(|seat| seat.person() == me));
         Ok::<_, Refusal>(own)
     });
     assert_eq!(entered.await, Ok(ScopeId::Athanor(testing::athanor_of(me))));
@@ -107,9 +111,10 @@ async fn an_administrator_sits_nowhere() {
     let args: ChannelPairArgs = serde_json::from_value(pair()).unwrap();
     let caller = testing::person(people().administrator);
     let Admittance { sanctum, call } = AllowGate::admit::<ChannelPair>(&caller, &args).await;
-    let seat = sanctum
-        .store()
-        .read(move |tx| call.seat(tx, people().thread).map(drop));
+    let seat = sanctum.store().read(move |tx| {
+        assert!(call.seats(tx)?.is_empty());
+        call.seat(tx, people().thread).map(drop)
+    });
     assert_eq!(seat.await.unwrap_err().class, Class::NotFound);
 }
 

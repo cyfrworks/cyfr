@@ -182,15 +182,10 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         sanctum.clone(),
         compendium.clone(),
         opus.clone(),
-        quota.clone(),
-    ));
-    let capture = Arc::new(CaptureBridge);
-    let aqua_memory = Arc::new(AquaMemory::new(
-        sanctum.clone(),
-        opus.clone(),
-        capture,
         quota,
     ));
+    let capture = Arc::new(CaptureBridge);
+    let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), capture));
     let roster = Roster::new(receiving, &sanctum, &compendium, &opus, &aqua, &aqua_memory);
     let calls = tasks.clone();
     // It is there before the first part asks another by name.
@@ -271,8 +266,7 @@ impl Home {
         self.sanctum.settle().await?;
         self.compendium.settle().await?;
         self.opus.settle().await?;
-        self.aqua.settle().await?;
-        self.aqua_memory.settle().await
+        self.aqua.settle().await
     }
 
     /// Starts what each part does by itself, in the same order.

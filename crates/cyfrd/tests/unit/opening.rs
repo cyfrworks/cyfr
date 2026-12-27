@@ -19,11 +19,21 @@ const HEARD: &[(&str, &[&str])] = &[
     ("sanctum.athanor.made", &["compendium.fill", "opus.usage"]),
     (
         "sanctum.athanor.purging",
-        &["compendium.purge", "opus.purge", "sanctum.purge"],
+        &[
+            "aqua.memory.purge",
+            "compendium.purge",
+            "opus.purge",
+            "sanctum.purge",
+        ],
     ),
     (
         "sanctum.shared_thread.purging",
-        &["compendium.purge", "opus.purge", "sanctum.purge"],
+        &[
+            "aqua.memory.purge",
+            "compendium.purge",
+            "opus.purge",
+            "sanctum.purge",
+        ],
     ),
     (
         "sanctum.standing.changed",
@@ -33,7 +43,15 @@ const HEARD: &[(&str, &[&str])] = &[
     ("sanctum.card.settled", &["opus.card", "sanctum.frame_call"]),
     ("compendium.entry.activated", &["sanctum.entry"]),
     ("compendium.entry.removed", &["opus.entry", "sanctum.entry"]),
-    ("opus.run.ended", &["opus.feed", "sanctum.run"]),
+    (
+        "opus.run.ended",
+        &[
+            "aqua.memory",
+            "aqua.memory.publish",
+            "opus.feed",
+            "sanctum.run",
+        ],
+    ),
     ("opus.session.ended", &["sanctum.run"]),
 ];
 
@@ -45,11 +63,18 @@ const DEFERRED_TO_HEAR: [&str; 3] = [
     "opus.webhook.received",
 ];
 
-/// The record that Aqua is to emit, which its one consumer here waits for.
-const DEFERRED_TO_EMIT: (&str, &str) = ("aqua.turn.ended", "sanctum.run");
+/// The records that Aqua is to emit, each with a consumer here that waits for
+/// it.
+const DEFERRED_TO_EMIT: [(&str, &str); 5] = [
+    ("aqua.turn.ended", "sanctum.run"),
+    ("aqua.message.posted", "aqua.memory"),
+    ("aqua.turn.ended", "aqua.memory"),
+    ("aqua.message.posted", "aqua.memory.publish"),
+    ("aqua.turn.ended", "aqua.memory.publish"),
+];
 
-/// The consumers that Aqua and Memory are to have, and have not yet.
-const DEFERRED_CONSUMERS: [&str; 9] = [
+/// The consumers that Aqua is to have, and has not yet.
+const DEFERRED_CONSUMERS: [&str; 7] = [
     "aqua.fill",
     "aqua.wake",
     "aqua.work",
@@ -57,8 +82,6 @@ const DEFERRED_CONSUMERS: [&str; 9] = [
     "aqua.standing",
     "aqua.seat",
     "aqua.purge",
-    "aqua.memory",
-    "aqua.memory.purge",
 ];
 
 /// The whole of who tells whom what, both ways. A record or a consumer that
@@ -79,7 +102,7 @@ fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
         let consumers = consumers.iter();
         consumers.map(move |consumer| (*kind, *consumer))
     });
-    let expected: BTreeSet<_> = expected.chain([DEFERRED_TO_EMIT]).collect();
+    let expected: BTreeSet<_> = expected.chain(DEFERRED_TO_EMIT).collect();
     assert_eq!(heard, expected);
 
     let emitted = DOMAINS.iter().flat_map(|domain| domain.emits);
@@ -93,8 +116,9 @@ fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
     let mut amiss: Vec<_> = DEFERRED_TO_HEAR
         .map(|kind| format!("{kind} has no consumer"))
         .into();
-    let (kind, consumer) = DEFERRED_TO_EMIT;
-    amiss.push(format!("{consumer} waits for {kind}, which nobody emits"));
+    amiss.extend(
+        DEFERRED_TO_EMIT.map(|(kind, by)| format!("{by} waits for {kind}, which nobody emits")),
+    );
     assert_eq!(arca::unheard(DOMAINS), amiss);
 }
 

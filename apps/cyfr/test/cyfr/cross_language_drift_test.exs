@@ -387,7 +387,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "canvas_shape.json" => [
       {"apps/prima/test/prima/canvas/shape_test.exs",
        ~w(types max_depth reasons shapes canonical spellings times values results)},
-      {"apps/prima/test/prima/manifest/results_test.exs", ~w(values results)}
+      {"apps/prima/test/prima/manifest/results_test.exs", ~w(values results)},
+      {"web/prism/sdk/test/surface.test.ts", ~w(shapes values)}
     ],
     "cards_stream.json" => [
       {"apps/cyfr/assets/test/canvas/card_pieces.test.mjs", ~w(stream envelope bindings)},
@@ -395,7 +396,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/assets/test/canvas/overview.test.mjs", ~w(stream envelope bindings)},
       {"apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs", ~w(stream envelope bindings)},
       {"apps/cyfr/assets/test/canvas/village.test.mjs", ~w(stream envelope bindings)},
-      {"apps/cyfr/test/cyfr/providers/cards_test.exs", ~w(stream envelope bindings)}
+      {"apps/cyfr/test/cyfr/providers/cards_test.exs", ~w(stream envelope bindings)},
+      {"web/prism/sdk/test/streams.test.ts", ~w(stream envelope bindings)},
+      {"web/prism/test/tincture-seeds.ts", ~w(bindings)}
     ],
     "operation_contract.json" => [
       {"apps/codex/cmd/answer_test.go", ~w(operations)},
@@ -724,7 +727,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "prose_links.json" => [
       {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(texts)},
-      {"apps/prima/test/prima/links_test.exs", ~w(texts)}
+      {"apps/prima/test/prima/links_test.exs", ~w(texts)},
+      {"web/prism/sdk/test/surface.test.ts", ~w(texts)}
     ],
     "recovery_code.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(refused spellings valid)},
@@ -824,7 +828,12 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/opus/providers/feed_test.exs", ~w(stream_events)},
       {"apps/cyfr/test/opus/tincture_test.exs", ~w(requests answers)},
       {"apps/prima/test/prima/tincture_wire_test.exs",
-       ~w(version bearer_header route requests public_request answers refusal streams connection stream_rejections delivery shell shell_invalid canvas function_names state shared)}
+       ~w(version bearer_header route requests public_request answers refusal streams connection stream_rejections delivery shell shell_invalid canvas function_names state shared)},
+      {"web/prism/kernel/test/frames.test.ts", ~w(shell shell_invalid state)},
+      {"web/prism/sdk/test/streams.test.ts", ~w(delivery stream_rejections state shared)},
+      {"web/prism/sdk/test/surface.test.ts",
+       ~w(shell canvas shared shell_invalid function_names state)},
+      {"web/prism/test/tincture-seeds.ts", ~w(stream_events)}
     ],
     "wire_json.json" => [
       {"apps/locus/keeper/internal/wire/macenvelope/macenvelope_test.go", ~w(base64url base64)},
@@ -947,15 +956,30 @@ defmodule Cyfr.CrossLanguageDriftTest do
   end
 
   # The spellings of a read of `section` in a reader of `path`'s language.
-  defp section_reads(path, section) do
+  defp section_reads(path, vectors, section) do
     key = Regex.escape(section)
 
     case Path.extname(path) do
-      ".go" -> [~r/json:"#{key}"/]
-      ext when ext in [".py", ".sh"] -> [~r/\["#{key}"\]/, ~r/\.get\("#{key}"/]
-      ext when ext in [".mjs", ".ts"] -> [~r/\.#{key}\b/, ~r/\["#{key}"\]/]
-      ".rs" -> [~r/\["#{key}"\]/, ~r/\("#{key}"\)/]
-      _elixir -> [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/, ~r/\bcases!\("#{key}",/]
+      ".go" ->
+        [~r/json:"#{key}"/]
+
+      ext when ext in [".py", ".sh"] ->
+        [~r/\["#{key}"\]/, ~r/\.get\("#{key}"/]
+
+      ext when ext in [".mjs", ".ts"] ->
+        vector = Regex.escape(vectors)
+
+        [
+          ~r/\.#{key}\b/,
+          ~r/\["#{key}"\]/,
+          ~r/^[ \t]*const\s+\{\s*#{key}\s*\}\s*=\s*fixture\("tests\/fixtures\/#{vector}"\)/m
+        ]
+
+      ".rs" ->
+        [~r/\["#{key}"\]/, ~r/\("#{key}"\)/]
+
+      _elixir ->
+        [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/, ~r/\bcases!\("#{key}",/]
     end
   end
 
@@ -974,7 +998,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
       if(String.contains?(source, vectors), do: [], else: ["does not read #{vectors}"]) ++
         for section <- sections,
-            not Enum.any?(section_reads(file, section), &Regex.match?(&1, source)),
+            not Enum.any?(section_reads(file, vectors, section), &Regex.match?(&1, source)),
             do: "does not read #{vectors}'s #{section}"
     else
       ["is gone"]
@@ -996,6 +1020,18 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
   test "each side's test reads the shared vectors it is held to" do
     assert unread(@vector_readers) == []
+
+    destructured = ~S|const { texts } = fixture("tests/fixtures/prose_links.json")|
+
+    assert Enum.any?(
+             section_reads("reader.ts", "prose_links.json", "texts"),
+             &Regex.match?(&1, destructured)
+           )
+
+    refute Enum.any?(
+             section_reads("reader.ts", "other.json", "texts"),
+             &Regex.match?(&1, destructured)
+           )
 
     # Planted: a reader of another file, a section it does not read, and a
     # file that is gone are each reported.
