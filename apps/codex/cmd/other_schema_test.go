@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,7 +141,11 @@ func TestUpForceFinishesAnInstallThatNeverBooted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := olderFolder(t)
 			lay(s)
-			if err := upForced(t); err != nil || s.engine.starts != 1 || s.hasCall("run ") || s.hasCall("pull ") {
+			err := upForced(t)
+			asked := slices.DeleteFunc(s.log(), func(line string) bool {
+				return slices.Contains(firstStart(""), line) || !strings.HasPrefix(line, "run ")
+			})
+			if err != nil || s.engine.starts != 1 || len(asked) != 0 || s.hasCall("pull ") {
 				t.Fatalf("answered %v after %d starts:\n%s", err, s.engine.starts, strings.Join(s.log(), "\n"))
 			}
 			if got, _ := os.ReadFile("docker-compose.yml"); string(got) != composeOf(testVersion, digestCyfr, shippedCompose(t)) {

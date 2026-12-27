@@ -219,3 +219,11 @@ func servedBy(c config) string { return serveOpen(proxyPort(c)) }
 func serveOpen(proxyPort int) string {
 	return `{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://cyfr:` + strconv.Itoa(proxyPort) + `"}}}}}`
 }
+
+// publishedHome is what more is read of a published container: nothing, since a
+// server's address on this computer names it by its tunnel key.
+const publishedHome = ""
+
+// HomeNamed is the home .env's values name where an address on this computer
+// does not: none.
+func HomeNamed(map[string]string) (string, error) { return "", nil }

@@ -111,3 +111,12 @@ func proxyTrustFlags(c *cobra.Command) {
 	c.Flags().String("proxy-cidrs", "", "With proxy, the IP addresses and CIDRs your proxy connects to CYFR from, comma-separated, whose forwarded headers it trusts; written to .env as CYFR_TRUSTED_PROXY_CIDRS")
 	c.MarkFlagsMutuallyExclusive("proxy-hops", "proxy-cidrs")
 }
+
+// What cyfr up shows of itself beside its long text.
+const (
+	enterpriseUse = "On a first run, set up a hosting machine instead: many CYFRs, each at an address of its own behind your proxy, run by the enterprise image"
+	upExample     = `  cyfr up
+  cyfr up --no-interactive --no-pull
+  cyfr up --enterprise
+  cyfr up --force`
+)

@@ -98,7 +98,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 			return errors.Join(err, answerFailure(e.Start(context.WithoutCancel(ctx), "setup-link")))
 		}
 	}
-	token, minted := mintSetupToken(ctx, e, head)
+	token, minted := mintSetupToken(ctx, e)
 	if running {
 		fmt.Fprintln(out, "Starting CYFR...")
 		started := answerFailure(e.Start(context.WithoutCancel(ctx), "setup-link"))

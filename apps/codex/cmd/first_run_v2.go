@@ -88,14 +88,8 @@ var setupLinkAt = regexp.MustCompile(`(?m)^https?://\S+/setup#([0-9a-f]{64})\s*$
 // mintSetupToken has the home make a token that makes whoever opens it an
 // administrator, and its first person where there is none, with nobody
 // serving the home. The one before is none any more.
-func mintSetupToken(ctx context.Context, e stackEngine, head access.Head) (string, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), composeRunTimeout)
-	defer cancel()
-	args, err := e.ComposeArgs(ctx, head, append([]string{"run", "--rm", "--no-deps", "-T"}, offlineCommand(setupLinkExpr)...)...)
-	if err != nil {
-		return "", engineFailure(err)
-	}
-	res, err := e.Docker().Run(ctx, access.Call{Args: args, Deadline: composeRunTimeout})
+func mintSetupToken(ctx context.Context, e stackEngine) (string, error) {
+	res, err := e.MakeSetupLink(context.WithoutCancel(ctx))
 	if failed := callFailure(e.Redactor(), res, err); failed != nil {
 		if said := raisedMessage(res.Stderr); said != "" {
 			return "", errors.New(e.Redactor().Text(said))
@@ -112,7 +106,7 @@ func mintSetupToken(ctx context.Context, e stackEngine, head access.Head) (strin
 // beforeStart writes what CYFR is started with (access.PlaceHome) and, for
 // one that has never been started, has it make its setup link, which it does
 // only while nobody serves it.
-func beforeStart(ctx context.Context, e stackEngine, head access.Head, _ io.Writer) error {
+func beforeStart(ctx context.Context, e stackEngine, _ access.Head, _ io.Writer) error {
 	setupMinted = ""
 	fresh, err := e.PlaceHome(context.WithoutCancel(ctx))
 	if err != nil {
@@ -121,7 +115,7 @@ func beforeStart(ctx context.Context, e stackEngine, head access.Head, _ io.Writ
 	if !fresh {
 		return nil
 	}
-	if setupMinted, err = mintSetupToken(ctx, e, head); err != nil {
+	if setupMinted, err = mintSetupToken(ctx, e); err != nil {
 		return fmt.Errorf("CYFR did not start: its setup link could not be made (%w)", err)
 	}
 	return nil

@@ -130,6 +130,7 @@ func TestNothingBeginsOnceTheFoldersWorkEnded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, ended := range []bool{false, true} {
+				handedSetup(t)
 				begun := countedWork(t)
 				work := shell.NewWork(t.Context())
 				l, err := readLocal(work, setUpFolder(t), "the test")

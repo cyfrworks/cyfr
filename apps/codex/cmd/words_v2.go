@@ -80,3 +80,11 @@ const setupLinkLong = `Make a new setup link for the CYFR in CYFR's folder, ~/cy
 Whoever opens it signs in with their account and administers this CYFR; where nobody is set up yet, they are its first person. So it is also the way back in for an operator whose people have no administrator left. The link before it opens nothing any more. It is told to nobody but whoever runs this command, and is written nowhere.
 
 CYFR makes one only while nobody serves it (cyfrd admin setup-link), so a running CYFR is stopped for some seconds and started again: at a terminal it asks first, and --yes does not ask.`
+
+// What cyfr up shows of itself beside its long text.
+const (
+	enterpriseUse = "Sets nothing up: says what a machine that hosts many CYFRs runs instead, cyfr-hostd, and how a CYFR is made there"
+	upExample     = `  cyfr up
+  cyfr up --no-interactive --no-pull
+  cyfr up --force`
+)

@@ -75,6 +75,24 @@ const (
 	DefaultDirectory = "https://cyfr.run"
 )
 
+// homeLabel is the label that says which home cyfrd's container was made for:
+// every one of this machine's is at an address of the same form, so that the
+// address does not tell one from another (PublishedBy).
+const homeLabel = "run.cyfr.home"
+
+// publishedHome is what more is read of a published container: the home it was
+// made for.
+const publishedHome = `,"home":{{json (index .Config.Labels "` + homeLabel + `")}}`
+
+// HomeNamed is the home .env's values name, by its id.
+func HomeNamed(values map[string]string) (string, error) {
+	id := strings.TrimSpace(values[InstanceVar])
+	if id == "" {
+		return "", fmt.Errorf("its .env names no CYFR (%s)", InstanceVar)
+	}
+	return id, nil
+}
+
 // digestLabel is the label by which compose makes a container again whose
 // file (a description, a policy) is not the one it was started with.
 const digestLabel = "run.cyfr.started-with"
@@ -104,9 +122,6 @@ var settings = slices.Concat(headKeys(), []string{
 	link.KeyVar, link.PublicVar, link.SecretVar,
 	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",
 	"CYFR_HTTP_PORT", "CYFR_HTTPS_PORT", "CYFR_RESTORE_INCOMPLETE",
-	// The CYFR app on this computer brings it to a CYFR no one is set up on.
-	// cyfr writes none: a setup link is told once.
-	"CYFR_SETUP_TOKEN",
 })
 
 // Settings are the CYFR_* names a .env may assign.
@@ -177,7 +192,7 @@ func (e *Engine) overlay(h Head, c config) ([]byte, error) {
 		})
 	}
 	return yaml.Marshal(map[string]any{"services": map[string]any{
-		cyfrService:   map[string]any{"ports": ports, "labels": map[string]string{digestLabel: sha256Hex(home.description)}},
+		cyfrService:   map[string]any{"ports": ports, "labels": map[string]string{digestLabel: sha256Hex(home.description), homeLabel: home.id}},
 		tellerService: map[string]any{"labels": map[string]string{digestLabel: sha256Hex(home.policy)}},
 	}})
 }
@@ -301,6 +316,7 @@ type tellerPolicy struct {
 // home is what a start of one head writes: the home's description, the
 // teller's policy, and where the home is published.
 type home struct {
+	id                  string
 	description, policy []byte
 	published           []Listener
 }
@@ -337,7 +353,7 @@ func (e *Engine) home(h Head, c config) (home, error) {
 		return home{}, err
 	}
 	ways, err := published(h)
-	return home{description, policy, ways}, err
+	return home{d.HomeID, description, policy, ways}, err
 }
 
 // addresses are what the stack's networks fix: cyfrd's address on its own,
@@ -488,31 +504,45 @@ func privateHosts(text string) ([]string, error) {
 }
 
 // placeScript makes the home's three folders under /place, each its
-// program's own, and writes the description and the policy it is handed on
-// its standard input, one a line in base64, each whole at its name or not at
-// all. A file that is there as it should be is left. It says fresh when the
-// home has no database yet.
+// program's own, and puts the description and the policy it is handed on its
+// standard input, one a line in base64, each whole at its name or not at all.
+// A file that is there as it should be is left. It says fresh when the home
+// has no database yet.
+//
+// It runs as root, and home and teller are other users' to write in, who may
+// be at it meanwhile. So nothing is made, given away or written to by a name
+// in either: each file is made in a folder of root's own beside them, and
+// renamed to its place, which follows no link and opens nothing there.
 const placeScript = `set -eu
 umask 077
 cd /place
-folder() { [ -d "$1" ] || mkdir "$1"; chown "$2" "$1"; chmod "$3" "$1"; }
+chown 0:0 .
+chmod 0711 .
+folder() {
+  if [ -L "$1" ]; then echo "data/$1 is a link, and it is CYFR's own folder" >&2; exit 1; fi
+  [ -d "$1" ] || mkdir "$1"
+  chown "$2" "$1"
+  chmod "$3" "$1"
+}
 folder home 10001:10001 0700
 folder teller 10002:10001 0700
 folder run 0:10001 1770
+rm -rf .placing
+mkdir .placing
+trap 'rm -rf .placing' EXIT
 put() {
   read -r data
-  printf %s "$data" | base64 -d >"$1.next"
-  chown "$2" "$1.next"
-  chmod 0400 "$1.next"
-  if cmp -s "$1.next" "$1" && [ "$(stat -c %u:%g:%a "$1")" = "$2:400" ]; then rm "$1.next"; return; fi
-  sync "$1.next"
-  mv -f "$1.next" "$1"
+  next=".placing/${1##*/}"
+  printf %s "$data" | base64 -d >"$next"
+  if [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c %u:%g:%a "$1")" = "$2:400" ] && cmp -s "$next" "$1"; then return; fi
+  chown "$2" "$next"
+  chmod 0400 "$next"
+  sync "$next"
+  mv -f -T "$next" "$1"
   sync "${1%/*}"
 }
 put home/home.json 10001:10001
 put teller/policy.json 10002:10001
-chown 0:0 .
-chmod 0711 .
 [ -e home/home.db ] || echo fresh
 `
 
@@ -558,20 +588,49 @@ func (e *Engine) place(ctx context.Context, h Head, c config) (fresh bool, err e
 // CYFR, and answers whether the home has no database yet, so that whoever
 // sets it up can be asked for before anybody serves it. It requires the lock.
 func (e *Engine) PlaceHome(ctx context.Context) (fresh bool, err error) {
-	if err := e.requireLock(); err != nil {
-		return false, err
-	}
-	h, err := e.envHead()
+	h, c, err := e.lockedStack(ctx)
 	if err == nil {
-		var content []byte
-		if content, err = e.materialize(ctx, h, nil); err == nil {
-			var c config
-			if c, err = parseConfig(content); err == nil {
-				fresh, err = e.place(ctx, h, c)
-			}
-		}
+		fresh, err = e.place(ctx, h, c)
 	}
 	return fresh, e.redactor().err(err)
+}
+
+// lockedStack is .env's head and the stack it starts, for whoever holds the
+// lock.
+func (e *Engine) lockedStack(ctx context.Context) (h Head, c config, err error) {
+	if err := e.requireLock(); err != nil {
+		return h, c, err
+	}
+	if h, err = e.envHead(); err != nil {
+		return h, c, err
+	}
+	content, err := e.materialize(ctx, h, nil)
+	if err != nil {
+		return h, c, err
+	}
+	c, err = parseConfig(content)
+	return h, c, err
+}
+
+// MakeSetupLink has the home make its setup link (`cyfrd admin setup-link`),
+// which it does only while nobody serves it, and answers what came of the
+// call: the link is on its standard output. The container is cyfrd's user in
+// cyfrd's image, on no network, with the home's folder and nothing else, and
+// Docker keeps no log of what it says: the link is told once. It requires the
+// lock.
+func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
+	_, c, err := e.lockedStack(ctx)
+	if err != nil {
+		return Result{}, e.redactor().err(err)
+	}
+	image := c.Services[cyfrService].Image
+	if image == "" {
+		return Result{}, fmt.Errorf("access: the stack's configuration has no %s service with an image", cyfrService)
+	}
+	return e.docker.Run(ctx, Call{Deadline: StartDeadline, Args: append(ContainerRun(
+		"--rm", "--network", "none", "--log-driver", "none", "--user", "10001:10001", "--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges", "--read-only",
+		"--mount", "type=bind,source="+filepath.Join(e.dir, "data", "home")+",target="+HomeFolder, image), Ask("setup-link")...)})
 }
 
 // Ask is the arguments of cyfrd, after its name, that ask it what through

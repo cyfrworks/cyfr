@@ -10,11 +10,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/cyfr/codex/internal/access"
 )
 
 // homeState is what a test says of the home itself: homeFresh, that it is a
 // new one, with no database.
 type homeState struct{ homeFresh bool }
+
+// MakeSetupLink asks the scenario's docker as the engine does.
+func (e *fakeEngine) MakeSetupLink(ctx context.Context) (access.Result, error) {
+	return fakeRunner{}.Run(ctx, access.Call{Args: append(access.ContainerRun("--rm", "--log-driver", "none", stackImage), access.Ask("setup-link")...)})
+}
 
 // PlaceHome writes nothing. The home is a new one where the scenario says so
 // (homeFresh), or its log says that no one is set up on it: it then makes its

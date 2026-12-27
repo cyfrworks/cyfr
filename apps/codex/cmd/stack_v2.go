@@ -34,8 +34,6 @@ const (
 	schemaExpr = "schema"
 	// markRestoreExpr declares the restore of the home.
 	markRestoreExpr = "restore-declare"
-	// setupLinkExpr makes a link that sets the home up.
-	setupLinkExpr = "setup-link"
 )
 
 // offlineCommand is the service and the command that answer ask with nothing
@@ -232,4 +230,5 @@ func readStack(raw string) (*stackConfig, string, error) {
 // what CYFR is started with.
 type homeEngine interface {
 	PlaceHome(ctx context.Context) (fresh bool, err error)
+	MakeSetupLink(ctx context.Context) (access.Result, error)
 }

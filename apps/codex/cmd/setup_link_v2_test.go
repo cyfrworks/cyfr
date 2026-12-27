@@ -23,7 +23,7 @@ import (
 var madeToken = strings.Repeat("5e", 32)
 
 const (
-	mintCall = "run --rm --no-deps -T cyfrd admin setup-link --description /srv/cyfr/home/home.json"
+	mintCall = "run --ulimit core=1:1 --rm --log-driver none " + stackImage + " admin setup-link --description /srv/cyfr/home/home.json"
 	stopCall = "stop cyfrd"
 )
 

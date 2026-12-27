@@ -278,3 +278,27 @@ var cyfrServices = []string{"cyfr"}
 // homeState is what a test says of the home itself: nothing, since this CYFR's
 // log says it.
 type homeState struct{}
+
+// localKeys are the .env lines of a folder's CYFR on this computer that name
+// what is its own: its setup token.
+func localKeys() string { return setupTokenVar + "=" + testToken + "\n" }
+
+// servedHome is the home Docker says a container was made for: none is said.
+const servedHome = ""
+
+// handedSetup has the setup token testToken be this program's to offer: it is
+// in the folder's .env.
+func handedSetup(*testing.T) {}
+
+// tokenWork is the reading by which a first hello finds the setup token.
+const tokenWork = workToken
+
+// ownWork are the asks of setup's work this build alone has.
+func ownWork(t *testing.T) [][]string { return [][]string{{workToken, t.TempDir(), "the test"}} }
+
+// testHomeLine is the .env line that names a server by more than its tunnel
+// key: none.
+const testHomeLine = ""
+
+// screenToken is the .env line of the setup token of the screen tests' folder.
+const screenToken = "CYFR_SETUP_TOKEN=the-token\n"

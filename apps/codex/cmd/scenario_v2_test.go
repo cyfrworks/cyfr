@@ -41,8 +41,7 @@ const (
 
 // scenarioKeys are the keys the scenarios' home and its neighbours know each
 // other by.
-const scenarioKeys = "CYFR_INSTANCE_ID=scenarioscenario\n" +
-	"CYFR_LOCUS_RUNTIME_ROOT=0707070707070707070707070707070707070707070707070707070707070707\n"
+const scenarioKeys = "CYFR_LOCUS_RUNTIME_ROOT=0707070707070707070707070707070707070707070707070707070707070707\n"
 
 // scenarioEnv is the .env of the scenarios' home: public at
 // cyfr.example.com.
@@ -269,8 +268,8 @@ var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.Sec
 // firstStart is what the engine's stand-in runs, under the selection given,
 // between the stack's check and the start of a CYFR no one is set up on: its
 // setup link's making, with nobody serving it.
-func firstStart(selection string) []string {
-	return []string{selection + "run --rm --no-deps -T cyfrd admin setup-link --description " + access.HomeDescription}
+func firstStart(string) []string {
+	return []string{mintCall}
 }
 
 // homeAnswers is what the real engine's stand-ins answer a call that asks of
@@ -324,3 +323,30 @@ func (s *updateScenario) buildsLocus() {
 
 // cyfrServices are the services of the scenario's stack that run CYFR's image.
 var cyfrServices = []string{access.CyfrService, "teller"}
+
+// localKeys are the .env lines of a folder's CYFR on this computer that name
+// what is its own beside its home (testHomeLine): none.
+func localKeys() string { return "" }
+
+// testHomeLine is the .env line that names a server's home.
+const testHomeLine = "CYFR_INSTANCE_ID=" + servedHome + "\n"
+
+// servedHome is the home Docker says a container was made for.
+const servedHome = "scenarioscenario"
+
+// handedSetup has the setup token testToken be this program's to offer, as
+// after a run of setup here that had the home servedHome make it.
+func handedSetup(t *testing.T) {
+	keepSetup(workMessage{Look: &folderLook{Bound: localBound{Home: servedHome}, Token: testToken}})
+	t.Cleanup(func() { made.home, made.token, made.to = "", "", nil })
+}
+
+// tokenWork is the reading by which a first hello finds the setup token.
+const tokenWork = workLook
+
+// ownWork are the asks of setup's work this build alone has: none.
+func ownWork(*testing.T) [][]string { return nil }
+
+// screenToken is the .env line of the setup token of the screen tests' folder:
+// none is kept there.
+const screenToken = ""

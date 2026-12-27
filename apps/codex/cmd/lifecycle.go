@@ -451,7 +451,7 @@ func refuseUndeclaredRestore() error {
 
 func init() {
 	upCmd.Flags().Bool("no-pull", false, "Do not pull the stack's images: on a first run, every one; on a later start, the ones this machine lacks")
-	upCmd.Flags().Bool("enterprise", false, "On a first run, set up a hosting machine instead: many CYFRs, each at an address of its own behind your proxy, run by the enterprise image")
+	upCmd.Flags().Bool("enterprise", false, enterpriseUse)
 	upCmd.Flags().Bool("force", false, "Where CYFR is set up, lay docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release before the start (never .env or .env.example)")
 	rootCmd.AddCommand(upCmd)
 	rootCmd.AddCommand(downCmd)
@@ -1146,10 +1146,7 @@ var upCmd = &cobra.Command{
 	Short:       upShort,
 	GroupID:     "server",
 	Long:        upLong,
-	Example: `  cyfr up
-  cyfr up --no-interactive --no-pull
-  cyfr up --enterprise
-  cyfr up --force`,
+	Example:     upExample,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {

@@ -22,10 +22,11 @@ const (
 
 // publishedFormat reads of a container what PublishedBy decides on and
 // nothing more: an inspect's whole answer holds its environment.
-const publishedFormat = `{"id":{{json .Id}},"running":{{json .State.Running}},"paused":{{json .State.Paused}},"restarting":{{json .State.Restarting}},"started":{{json .State.StartedAt}},"dir":{{json (index .Config.Labels "` + labelWorkingDir + `")}},"ports":{{json .NetworkSettings.Ports}}}`
+const publishedFormat = `{"id":{{json .Id}},"running":{{json .State.Running}},"paused":{{json .State.Paused}},"restarting":{{json .State.Restarting}},"started":{{json .State.StartedAt}},"dir":{{json (index .Config.Labels "` + labelWorkingDir + `")}},"ports":{{json .NetworkSettings.Ports}}` + publishedHome + `}`
 
-// Published is one run of a container: which, and when it started.
-type Published struct{ ID, Started string }
+// Published is one run of a container: which, when it started, and the home it
+// was made for where its address does not say that (publishedHome).
+type Published struct{ ID, Started, Home string }
 
 // PublishedBy is Docker's word for which container of service, of the
 // project in dir and of no other folder's project by the same name, runs
@@ -58,7 +59,7 @@ func PublishedBy(ctx context.Context, d Docker, dir, service string, port int) (
 	number := strconv.Itoa(port)
 	for line := range strings.SplitSeq(strings.TrimSpace(seen), "\n") {
 		var c struct {
-			ID, Started, Dir            string
+			ID, Started, Dir, Home      string
 			Running, Paused, Restarting bool
 			Ports                       map[string][]struct{ HostIP, HostPort string }
 		}
@@ -74,7 +75,7 @@ func PublishedBy(ctx context.Context, d Docker, dir, service string, port int) (
 		}
 		for _, at := range c.Ports[number+"/tcp"] {
 			if at.HostIP == "127.0.0.1" && at.HostPort == number {
-				return Published{ID: c.ID, Started: c.Started}, true, nil
+				return Published{ID: c.ID, Started: c.Started, Home: c.Home}, true, nil
 			}
 		}
 	}
