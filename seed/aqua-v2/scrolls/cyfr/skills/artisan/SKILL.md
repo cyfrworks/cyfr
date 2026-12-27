@@ -13,9 +13,9 @@ scroll's.
 
 A tincture is a page that is done, made to be used and shared. It has the
 reagents its manifest names, and state of its own. It never lists the
-person's threads, runs or schedules, and reaches nothing else of CYFR's. A
-page that shows or changes what happens in the person's threads is a canvas,
-the `cyfr:canvas` scroll's.
+person's threads, runs or schedules, and reaches nothing else of CYFR's.
+What a thread shows beside what is said is its canvas, which is no page:
+you draw on it with the `cyfr:canvas` scroll's two tools.
 
 ## Working Style
 
@@ -74,6 +74,21 @@ person has:
 - `entry.inspect` names the version as the active one;
 - `run.start` of each function the page calls, with what the page would pass, answers what the page expects;
 - ask the person to open it and say what they see, and fix from there.
+
+## A page a thread opens in
+
+A tincture whose manifest carries the `tincture.canvas` block is a page the
+person's layout can open their threads in. The layout says which: `daily`
+and `workspace` each name one without its version, and follow whichever
+version is chosen after it. Change it only when the person asks:
+
+```
+layout.put {"at": 0, "document": {"version": 4, "daily": "t:local.runs", "workspace": "t:local.canvas", "postures": {}}}
+```
+
+`at` is the layout's revision, 0 where the person never arranged it. When it
+answers `changed`, it holds the layout as it stands and its revision: change
+only the key you mean in that, and put it again at that revision.
 
 ## The page
 
