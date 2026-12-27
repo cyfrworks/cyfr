@@ -770,6 +770,9 @@ test("a frame is covered by all that is over it together, and seen while any of 
     [rect(0, 0, third, 60), rect(third, 0, third, 60), rect(third + third, 0, third, 60)],
     // The second begins a hair past where the first ends, by how fractions are counted.
     [rect(0, 0, 0.3, 60), rect(0.1 + 0.2, 0, 100, 60)],
+    [rect(0, 0, 50, 60), rect(50.09, 0, 60, 60)],
+    // Four that meet at a point, each a hair short of the next.
+    [rect(0, 0, 50, 30), rect(50 + 1e-9, 0, 50, 30), rect(0, 30 + 1e-9, 50, 30), rect(50 + 1e-9, 30 + 1e-9, 50, 30)],
     // What is beside the frame takes nothing from it, and adds nothing to it.
     [rect(200, 0, 10, 60), rect(0, 90, 100, 5), rect(0, 0, 100, 60)],
   ]) {
@@ -778,6 +781,18 @@ test("a frame is covered by all that is over it together, and seen while any of 
   }
   for (const part of [
     [rect(0, 0, 50, 60), rect(51, 0, 49, 60)],
+    // One strip, 0.18 wide, however it is cut: left by two rects, by four, and with one that is as good as none across it.
+    [rect(0, 0, 50, 60), rect(50.18, 0, 50, 60)],
+    [rect(0, 0, 50, 30), rect(0, 30, 50, 30), rect(50.18, 0, 50, 30), rect(50.18, 30, 50, 30)],
+    [rect(50.09, 0, 0, 60), rect(0, 0, 50, 60), rect(50.18, 0, 50, 60)],
+    // Cut into two pieces of 0.09 each by a line nobody sees, whichever is said first.
+    [rect(50.09, 0, 1e-9, 60), rect(0, 0, 50, 60), rect(50.18, 0, 50, 60)],
+    [rect(0, 0, 50, 60), rect(50.18, 0, 50, 60), rect(50.09, 0, 1e-9, 60)],
+    // A dot in a corner, 0.18 each way.
+    [rect(0, 0, 100, 59.82), rect(0.18, 0, 100, 60)],
+    // Along the frame's length, cut in two at its middle by what covers all else.
+    [rect(0, 0, 100, 29.91), rect(0, 30.09, 100, 30)],
+    [rect(0, 0, 40, 29.91), rect(40, 0, 60, 29.91), rect(0, 30.09, 70, 30), rect(70, 30.09, 30, 30)],
     [rect(0, 0, 100, 10), rect(0, 50, 100, 10), rect(0, 0, 10, 60), rect(90, 0, 10, 60)],
     [rect(0, 0, 50, 30), rect(50, 30, 50, 30)],
     [rect(0, 0, 60, 60), rect(0, 0, 60, 60)],

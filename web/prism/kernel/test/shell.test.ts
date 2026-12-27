@@ -537,7 +537,7 @@ test("a tincture's ask for a secret opens the kernel's own form, and never over 
 });
 
 /** A tincture in its person's sight that asked for a secret, whose form its person filled in, and what its page hears. */
-async function asked() {
+async function asked(before: (kernel: Awaited<ReturnType<typeof document_>>) => void = () => {}) {
   const key = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);
   const public_key = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey)));
   const kernel = await document_();
@@ -551,6 +551,7 @@ async function asked() {
   port.onmessage = ({ data }) => void (data.t === "result" && heard.push(data.ok));
   app.postMessage({ t: "place_frame", frame_id: FRAME, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
   await settle();
+  before(kernel);
   port.postMessage({ t: "credential", id: 1, name: "weather-api" });
   await until(() => kernel.form.open);
   const [, secret, hosts] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
@@ -741,4 +742,52 @@ test("a tincture is not left waiting on a card that is heard of no more, and a c
     }
     kernel.end();
   }
+});
+
+test("a card that went by unheard before the call it was raised for is answered is not waited for, and one that is only late is", async () => {
+  const over = (at: Awaited<ReturnType<typeof asked>>, many: number) => {
+    for (let nth = 0; nth < many; nth++) at.card({ card: `card_01a09fee-045b-770b-b745-a62792bb9${String(nth).padStart(3, "0")}`, state: "expired", revision: 2 });
+  };
+  const cards = (at: Awaited<ReturnType<typeof asked>>) => at.kernel.home.sent.filter(({ stream }) => stream === "system.cards").at(-1)?.id as number;
+  const ends = (at: Awaited<ReturnType<typeof asked>>, reason: string) => at.kernel.home.say({ t: "end", id: cards(at), reason });
+  const settled = { state: "settled", verdict: "sign", revision: 2 };
+  const open = { state: "open", verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" };
+  /** Says a card on the newest stream of them, which another took the place of. */
+  const again = (at: Awaited<ReturnType<typeof asked>>, more: Json) =>
+    at.kernel.home.say({ t: "ev", id: cards(at), seq: 1, data: { card: CARD, revision: 1, kind: "fresh_confirmation", title: "Store this credential", facts: [], verdicts: [], ...more } });
+  const ways: [string, boolean, (at: Awaited<ReturnType<typeof asked>>) => void][] = [
+    ["settled in a gap", false, (at) => (at.card(open), ends(at, "gap"))],
+    ["heard of no more", false, (at) => ends(at, "closed")],
+    ["settled, and more were over since than are kept", false, (at) => (at.card(settled), over(at, 64))],
+    ["open, settled, and more were over since than are kept", false, (at) => (at.card(open), at.card(settled), over(at, 64))],
+    ["settled, and as many were over since as are kept", true, (at) => (at.card(settled), over(at, 63))],
+    ["not here yet", true, () => {}],
+    ["open, whatever else was over", true, (at) => (over(at, 60), at.card(open), over(at, 64))],
+    ["open still after a gap", true, (at) => (at.card(open), ends(at, "gap"), again(at, open))],
+  ];
+  for (const [why, waits, way] of ways) {
+    const at = await asked();
+    way(at);
+    await settle();
+    at.kernel.home.say({ t: "ret", id: at.put.id, refusal: signs });
+    await until(() => !at.kernel.form.open);
+    for (let turns = 0; turns < 5; turns++) await settle();
+    assert.deepEqual(at.heard, waits ? [] : [{ saved: false }], why);
+    if (waits) {
+      again(at, settled);
+      at.kernel.home.say({ t: "ret", id: (await at.call("vault.put", 2)).id, ...at.stored });
+      await until(() => at.heard.length === 1);
+      assert.deepEqual(at.heard, [{ saved: true }], why);
+    }
+    at.kernel.end();
+  }
+});
+
+test("a secret asked for once the cards are heard of no more is not waited for, until they are again", async () => {
+  // Its stream ended, for no gap, before anything was asked.
+  const at = await asked((kernel) => kernel.home.say({ t: "end", id: kernel.reading("system.cards"), reason: "closed" }));
+  at.kernel.home.say({ t: "ret", id: at.put.id, refusal: signs });
+  await until(() => at.heard.length === 1);
+  assert.deepEqual(at.heard, [{ saved: false }]);
+  at.kernel.end();
 });

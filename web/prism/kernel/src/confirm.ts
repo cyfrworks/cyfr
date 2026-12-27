@@ -73,6 +73,11 @@ export class Confirmations {
   readonly #waits = new Map<string, { resolve(ended: Ended | undefined): void; making: boolean }>();
   /** The last cards that were settled or ended with nobody waiting here: one may be before the call it was raised for is answered. */
   readonly #over = new Map<string, Card>();
+  /** The cards that wait for an answer, as far as the stream has said. */
+  readonly #open = new Set<string>();
+  /** Whether the cards are heard of now, and how often some may have gone by unheard: the stream ended, or more were over than are kept. */
+  #hearing = false;
+  #missed = 0;
 
   /** `pages` is the address of the account's pages, and `leave` goes there. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void) {
@@ -110,11 +115,25 @@ export class Confirmations {
   clear(): void {
     this.#store.removeItem(WAITING);
     this.#over.clear();
+    this.#open.clear();
     for (const card of [...this.#waits.keys()]) this.#end(card, undefined);
+  }
+
+  /** The cards are heard of from here on. */
+  hearing(): void {
+    this.#hearing = true;
+  }
+
+  /** How often cards may have gone by unheard, to be asked before a call one could be raised for. */
+  get missed(): number {
+    return this.#missed;
   }
 
   /** The cards are heard of no more, or not all of them: whoever waits on one is told that nothing came of it, unless its call is on its way. */
   unheard(): void {
+    this.#hearing = false;
+    this.#missed++;
+    this.#open.clear();
     for (const [card, { making }] of [...this.#waits]) if (!making) this.#end(card, undefined);
   }
 
@@ -125,12 +144,18 @@ export class Confirmations {
     this.#end(card, undefined);
   }
 
-  /** Resolves once the call `card` was raised for is made again and answered, or to nothing once it will not be. */
-  ended(card: string): Promise<Ended | undefined> {
+  /**
+   * Resolves once the call `card` was raised for is made again and
+   * answered, or to nothing once it will not be. `since` is what `missed`
+   * was before that call: a card that is not known to wait, and may have
+   * gone by since, is not waited for. One that is only not here yet is.
+   */
+  ended(card: string, since: number): Promise<Ended | undefined> {
     return new Promise((resolve) => {
       this.#waits.set(card, { resolve, making: false });
       const over = this.#over.get(card);
       if (over) void this.heard(over);
+      else if (!this.#open.has(card) && (!this.#hearing || this.#missed !== since)) this.#end(card, undefined);
     });
   }
 
@@ -141,12 +166,16 @@ export class Confirmations {
    */
   async heard(item: Card): Promise<void> {
     const { card, state, verdict } = item;
-    if (state === "open" || state === "left") return;
+    if (state === "open" || state === "left") return void this.#open.add(card);
+    this.#open.delete(card);
     const wait = this.#waits.get(card);
     if (!wait) {
       this.#over.set(card, item);
       const [oldest] = this.#over.keys();
-      if (this.#over.size > OVER && oldest) this.#over.delete(oldest);
+      if (this.#over.size > OVER && oldest) {
+        this.#over.delete(oldest);
+        this.#missed++;
+      }
       return;
     }
     if (wait.making) return;

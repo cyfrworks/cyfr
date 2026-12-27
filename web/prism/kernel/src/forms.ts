@@ -56,10 +56,10 @@ export class Forms {
    * another of their screens while this page stands.
    */
   async credential(name: string, app: string): Promise<boolean> {
-    let raised = "";
-    const { state } = await this.secret({ name, app, raised: (card) => void (raised = card) });
+    let raised: [card: string, since: number] = ["", 0];
+    const { state } = await this.secret({ name, app, raised: (...card) => void (raised = card) });
     if (state !== "signing") return state === "done";
-    const ended = await this.#confirmations.ended(raised);
+    const ended = await this.#confirmations.ended(...raised);
     const saved = ended !== undefined && !("refusal" in ended.outcome);
     // What its person has open by then is not taken from them to say so.
     if (ended && !this.dialog.open) this.done(ended.asked, ended.outcome);
@@ -68,7 +68,7 @@ export class Forms {
   }
 
   /** Asks for a new secret, seals it and stores it. `by` is the tincture that asks for one, where one does: what it calls the secret, and who hears which card is to be signed. */
-  secret(by?: { name: string; app: string; raised(card: string): void }): Promise<Filled> {
+  secret(by?: { name: string; app: string; raised(card: string, since: number): void }): Promise<Filled> {
     const name = el("input", { required: "", maxlength: "80", autocomplete: "off", value: by?.name ?? "" });
     const kind = choice([["api_key", "API key"], ["chat", "Chat bot token"]]);
     const secret = el("input", { type: "password", required: "", autocomplete: "off" });
@@ -94,9 +94,10 @@ export class Forms {
         secret.value = "";
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
+        const since = this.#confirmations.missed;
         const outcome = await this.#confirmations.call("vault.put", args);
         if (!("refusal" in outcome)) this.#remember(args);
-        else if (outcome.refusal.class === "confirmation_required") by?.raised(outcome.refusal.card);
+        else if (outcome.refusal.class === "confirmation_required") by?.raised(outcome.refusal.card, since);
         return outcome;
       },
       undefined,

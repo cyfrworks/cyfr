@@ -149,7 +149,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Reads the cards that wait, on the lane that needs no credit. */
   function watch(): void {
-    cards ??= sync.sub("system.cards", {}, {
+    if (cards !== undefined) return;
+    confirmations.hearing();
+    cards = sync.sub("system.cards", {}, {
       ev(_seq, item) {
         layer.take(item);
         const card = readCard(item);

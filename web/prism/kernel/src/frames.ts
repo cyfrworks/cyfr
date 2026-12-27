@@ -51,9 +51,15 @@ export interface Carrier {
 /** What a frame its person cannot see does not get done: each is answered as cancelled, and goes nowhere. */
 const SEEN = ["open", "open_link", "card", "prefs", "request"];
 
-/** What is thinner than this, in pixels, nobody sees: two rects that meet may miss each other by how a fraction is counted. */
-const SLIVER = 0.1;
-/** Whether `rects` together cover all of a frame `width` by `height`: each is cut out of what those before it left bare. */
+/** What is bare and thinner than this, in pixels, nobody sees: two rects that meet may miss each other by how a fraction is counted. */
+const HAIR = 0.1;
+/**
+ * Whether `rects` together cover all of a frame `width` by `height`: each is
+ * cut out of what those before it left bare, to the last fraction, and only
+ * what is bare in the end is held to a hair. The thinner sides of its pieces
+ * add up to one at the least where a square of that side is bare, however it
+ * was cut.
+ */
 function covers(rects: Rect[], width: number, height: number): boolean {
   let bare = [{ left: 0, top: 0, right: width, bottom: height }];
   for (const { x, y, width, height } of rects) {
@@ -62,10 +68,10 @@ function covers(rects: Rect[], width: number, height: number): boolean {
       const [right, bottom] = [Math.min(piece.right, x + width), Math.min(piece.bottom, y + height)];
       if (left >= right || top >= bottom) return [piece];
       const beside = [{ ...piece, bottom: top }, { ...piece, top: bottom }, { left: piece.left, top, right: left, bottom }, { left: right, top, right: piece.right, bottom }];
-      return beside.filter((made) => made.right - made.left > SLIVER && made.bottom - made.top > SLIVER);
+      return beside.filter((made) => made.right > made.left && made.bottom > made.top);
     });
   }
-  return bare.length === 0;
+  return bare.reduce((thin, { left, top, right, bottom }) => thin + Math.min(right - left, bottom - top), 0) < HAIR;
 }
 
 export class Frames {
