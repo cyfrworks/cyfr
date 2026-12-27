@@ -68,8 +68,8 @@ async fn the_process_that_runs() {
     let custody = FakeCustody::default().answers_with(Ok(head()), vec![b"{}".to_vec()]);
     let (home, browser) = Home::within(&folder, &worker.url, hosts(), custody).await;
     home.opus.start();
-    let (_ends, hears) = home.tasks.take("opus.card").unwrap();
-    tokio::spawn(hears);
+    let (ends, hears) = home.tasks.take("opus.card").unwrap();
+    let hears = tokio::spawn(hears);
     ends_there();
     let run = home.start_as(&browser, Some(KEY), OPENAI, FUNCTION, json!({}));
     let run = run.await.unwrap();
@@ -87,6 +87,11 @@ async fn the_process_that_runs() {
     let wait = r#"{"ask_no":1,"max_wait_ms":20000}"#;
     let waited = runner.call(Callback::QuestionWait, wait).await.ok();
     assert_eq!(waited, value(r#"{"answer":"allowed"}"#));
+    // Whether the wait or what hears of the answer came first is a write more
+    // or less. That is over with, and the run alone writes from here on.
+    ends.cancel();
+    hears.await.unwrap();
+    ends_there();
     let left = async {
         while home.custody.asked().is_empty() {
             tokio::task::yield_now().await;
@@ -226,7 +231,7 @@ fn a_run_is_over_and_known_from_wherever_its_process_ended() {
     ended_everywhere(&home.0, RUNS, "", |ended| {
         let how_far = runtime().block_on(goes_on(&ended.case.0, &ended.how()));
         match ended.at {
-            Some((point, _)) => came.lock().unwrap().push((how_far, point)),
+            Some(at) => came.lock().unwrap().push((how_far, at.point)),
             None => assert_eq!(how_far, Came::Returned),
         }
     });
