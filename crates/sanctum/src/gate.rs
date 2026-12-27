@@ -1590,6 +1590,19 @@ impl<O: Operation> Repeat<O> {
         self.core.read(tx, &self.basis, self.reach)
     }
 
+    /// The caller's own athanor, if the right the first call stood on stands
+    /// in `tx`: where a call that reaches a shared thread kept what it did
+    /// among its caller's own. It is read there, and nothing is written:
+    ///
+    /// ```compile_fail,E0308
+    /// fn act(call: &sanctum::Repeat<sanctum::ops::VaultPut>, tx: &arca::WriteTx<'_>) {
+    ///     let _ = call.enter(tx);
+    /// }
+    /// ```
+    pub fn enter<'x>(&self, tx: &ReadTx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
+        self.core.enter(tx, &self.basis)
+    }
+
     /// Whether the right the first call stood on stands in `tx`, for a call
     /// that reaches nobody's rows: one that administers the home.
     pub(crate) fn stands<'x>(&self, tx: &impl Tx<'x>) -> Result<(), Refusal> {
