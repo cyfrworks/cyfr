@@ -43,8 +43,8 @@ const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
 /// The suites that run a part of Prism, each carried part, the stand-in for
 /// the hosting daemon, what the release proofs stand on, a home's two programs
-/// as they are deployed and the slice through them all: whether it reads the wires, and its own
-/// files.
+/// as they are deployed and the slice through them all: whether it reads the
+/// wires, and its own files.
 const SUITES: [(&str, bool, &[&str]); 11] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
@@ -93,9 +93,13 @@ const SUITES: [(&str, bool, &[&str]); 11] = [
             "wit/",
         ],
     ),
-    // Whatever else it is a proof of runs it by its own suites, and the whole
-    // of it at each full check.
-    ("slice", false, &["scripts/v2/slice-proof/"]),
+    // Of all it is a proof of, what puts the parts together. Each part has
+    // suites of its own, and the whole of it runs at each full check.
+    (
+        "slice",
+        false,
+        &["crates/cyfrd/", "scripts/v2/slice-proof/"],
+    ),
 ];
 
 /// What the generator writes for each family into `cyfrd`: another entry of
@@ -324,7 +328,8 @@ mod tests {
             ("tests/release-boot-test.sh", ""),
             ("crates/teller/src/process.rs", "stack"),
             ("crates/prima/src/teller.rs", WIRED_AND_STACK),
-            ("crates/cyfrd/src/listen.rs", "stack"),
+            ("crates/cyfrd/src/listen.rs", "slice stack"),
+            ("crates/cyfrd/Cargo.toml", "slice stack"),
             ("crates/cyfrd/src/gen/roster/thread.rs", ""),
             ("Dockerfile.cyfrd.dockerignore", "stack"),
             ("deploy/v2/prepare.sh", "stack"),

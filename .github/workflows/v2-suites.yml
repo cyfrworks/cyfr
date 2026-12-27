@@ -263,6 +263,9 @@ jobs:
           image: cyfrd
           write: 'false'
 
+      - name: Test that it holds what a release does, and nothing else
+        run: python3 -I tests/release-boot/test_seams.py --image cyfrd:ci
+
       - name: Test it as it is deployed, and in three browsers
         run: scripts/v2/stack-smoke.sh --image cyfrd:ci --browsers
 

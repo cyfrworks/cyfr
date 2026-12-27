@@ -12,8 +12,9 @@
 # time, so what is read is the release itself.
 #
 #   - It is made of the files it is known to be made of, and no others: two
-#     programs, Prism as its manifest lists it, the seed as the tree has it
-#     and, in an image, what Dockerfile.cyfrd writes of users and licences. So
+#     programs, Prism as its manifest lists it, the seed byte for byte as the
+#     tree has it and, in an image, what Dockerfile.cyfrd writes of users and
+#     licences, and the link service with those it trusts for its relays. So
 #     cyfr-fixture is in none, under any name.
 #   - Neither program has a function of a `testkit` or `testing` module of any
 #     crate, by its symbols, which a release keeps, nor says anything that only
@@ -88,17 +89,36 @@ def of_a_program(name, data, words):
     return found
 
 
+# Where a release has each part of the tree's seed. What else is there is not
+# this release's.
+SEED = {"seed/entries/": "seed/entries/", "seed/aqua-v2/": "seed/aqua/"}
+
+
+def seed():
+    """Each file of the seed as a release has it, and the tree's that it is."""
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard", *SEED],
+                             check=True, capture_output=True, text=True).stdout.split("\0")
+    files = {}
+    for name in filter(None, tracked):
+        folder = next(it for it in SEED if name.startswith(it))
+        if (ROOT / name).is_file():
+            files[SEED[folder] + name.removeprefix(folder)] = ROOT / name
+    return files
+
+
 def shipped(prefix, manifest):
     """The files of a release under `prefix`: those Prism's manifest lists, and
-    the seed as the tree has it."""
+    the seed."""
     said = json.loads(manifest)
     app = said["app"]
     prism = ["manifest.json", said["kernel"]["document"], said["kernel"]["script"], said["sdk"]["script"]]
     prism += [app["root"] + name for name in app["files"]]
-    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "seed"],
-                             check=True, capture_output=True, text=True).stdout.split("\0")
-    seed = [name for name in tracked if name and (ROOT / name).is_file()]
-    return {f"{prefix}/prism/{name}" for name in prism} | {f"{prefix}/{name}" for name in seed}
+    return {f"{prefix}/prism/{name}" for name in prism} | {f"{prefix}/{name}" for name in seed()}
+
+
+def of_the_seed(files, read, prefix):
+    return [f"its {name} is not the tree's {path.relative_to(ROOT)}" for name, path in sorted(seed().items())
+            if f"{prefix}/{name}" in files and read(f"{prefix}/{name}") != path.read_bytes()]
 
 
 def of_the_files(files, expected):
@@ -127,7 +147,8 @@ def of_an_image(image, scratch):
     files = {member.name for member in held if not member.isdir()} - dockers
     read = lambda name: held.extractfile(name).read()
     licences = {f"usr/share/doc/cyfr/{path.name}" for path in [ROOT / "LICENSE", *(ROOT / "LICENSES").iterdir()]}
-    also = {f"usr/local/bin/{name}" for name in PROGRAMS} | {"etc/passwd", "etc/group", "etc/nsswitch.conf"} | licences
+    link = {"usr/local/bin/cyfr-link", "etc/ssl/certs/ca-certificates.crt"}
+    also = {f"usr/local/bin/{name}" for name in PROGRAMS} | {"etc/passwd", "etc/group", "etc/nsswitch.conf"} | link | licences
     return files, read, "usr/share/cyfr", also, "usr/local/bin"
 
 
@@ -140,7 +161,7 @@ def main(argv):
         manifest = f"{prefix}/prism/manifest.json"
         if manifest not in files:
             sys.exit(f"test_seams: the release has no {manifest}")
-        found = of_the_files(files, shipped(prefix, read(manifest)) | also)
+        found = of_the_files(files, shipped(prefix, read(manifest)) | also) + of_the_seed(files, read, prefix)
         words = doubles_words()
         for name in PROGRAMS:
             if f"{programs}/{name}" in files:
