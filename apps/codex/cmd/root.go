@@ -23,10 +23,7 @@ import (
 	"golang.org/x/term"
 )
 
-var (
-	flagJSON          bool
-	flagNoInteractive bool
-)
+var flagNoInteractive bool
 
 var rootCmd = &cobra.Command{
 	Use:   "cyfr",
@@ -77,7 +74,6 @@ var rootCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.PersistentFlags().BoolVar(&flagJSON, "json", false, "Output as JSON")
 	rootCmd.PersistentFlags().BoolVar(&flagNoInteractive, "no-interactive", false, "Disable interactive prompts")
 
 	rootCmd.Version = version.Version

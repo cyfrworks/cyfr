@@ -263,10 +263,6 @@ func (u *updater) readConfig() error {
 // copies it (stackConfig.cyfrs).
 const cyfrsPart = "cyfrs"
 
-// s3OutsideSnapshot is the stated limit of a snapshot of a cell whose store
-// is S3.
-const s3OutsideSnapshot = "The object store (S3) is outside the snapshot; it relies on the bucket's own versioning."
-
 // raisedMessage is the message of the first raise `bin/cyfr eval` printed
 // in streams, the rest of its line "** (<kind>) <message>"; "" for none.
 func raisedMessage(streams ...[]byte) string {
@@ -326,9 +322,42 @@ func runningCommand(expr string) []string {
 	return []string{access.CyfrService, "bin/cyfr", "rpc", expr}
 }
 
-// stackServices are the services of the bundled stack by their names.
-var stackServices = []string{access.CyfrService}
+// requiredServices are the services of the bundled stack by their names.
+var requiredServices = []string{access.CyfrService}
 
 // serviceSecrets are the settings of CYFR's service that hold a key to its
 // data, which no compose output is said with.
 var serviceSecrets = []string{keyringVar, "CYFR_SECRET_KEY_BASE"}
+
+// What declares a restore: declareWords names it in a sentence, and
+// declareByHand is the service and the command a person runs it by.
+const (
+	declareWords  = "Cyfr.Release.mark_restore/0"
+	declareByHand = access.CyfrService + " bin/cyfr eval '" + markRestoreExpr + "'"
+)
+
+// What a declared restore takes away at the next start, and what its people
+// do then.
+const (
+	restoreTakesAway = "the first start of each signs everyone out and turns off the API keys and webhooks the snapshot holds"
+	restoreNext      = "Once CYFR runs, everyone signs in again. Where the snapshot held API keys, webhooks or saved credentials of theirs, their pages say which to re-enable and which to enter again."
+)
+
+// settingPathIn answers the container path a path setting names, fallback
+// when it is unset, a relative one against the image's WORKDIR; ok is false
+// for a setting that is set but blank.
+func settingPathIn(environment map[string]*string, name, fallback string) (string, bool) {
+	value := fallback
+	if raw := environment[name]; raw != nil {
+		if value = strings.TrimSpace(*raw); value == "" {
+			return "", false
+		}
+	}
+	if !path.IsAbs(value) {
+		value = path.Join(appWorkdir, value)
+	}
+	return path.Clean(value), true
+}
+
+// homeEngine is what the engine does for this build's CYFR alone: nothing.
+type homeEngine interface{}

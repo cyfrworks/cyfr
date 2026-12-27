@@ -23,6 +23,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/release"
 )
 
 // placeDatabase reads, before anything stops, where the SQLite database
@@ -611,3 +612,94 @@ func (r *restorer) writeLinkRegion() error {
 	}
 	return nil
 }
+
+// readStorage writes CYFR's storage into the new snapshot directory dir and
+// answers the parts it wrote: what the server's storage is
+// (readThroughStack), and on S3 storage the host's state and a hosting
+// machine's CYFRs (readFolder).
+func (u *updater) readStorage(dir string) ([]string, error) {
+	c := u.config
+	parts, err := u.readThroughStack(dir)
+	if err != nil {
+		return nil, err
+	}
+	if c.hostState != "" {
+		if err := u.readFolder(dir, hostPart, c.hostState, "the host's state"); err != nil {
+			return nil, err
+		}
+		parts = append(parts, hostPart)
+	}
+	if c.cyfrs != "" {
+		if err := u.readFolder(dir, cyfrsPart, c.cyfrs, "the CYFRs' folder"); err != nil {
+			return nil, err
+		}
+		parts = append(parts, cyfrsPart)
+	}
+	return parts, nil
+}
+
+// writeKeys writes the keys to the data the snapshot dir holds beside it, and
+// answers the part it wrote, none on a hosting machine: its CYFRs each keep
+// their keyring in their own secrets folder, which the storage, or the cyfrs
+// part, holds.
+func (u *updater) writeKeys(dir string) ([]string, error) {
+	if u.config.enterprise {
+		return nil, nil
+	}
+	return []string{"keyring"}, writeNewFile(filepath.Join(dir, "keyring"), []byte(u.config.keyring))
+}
+
+// folderParts are the parts of a snapshot that are folders.
+var folderParts = []string{"storage", hostPart, cyfrsPart, "scaffold"}
+
+// checkParts refuses a snapshot whose parts are not the ones its .env's
+// values say it holds: an ordinary CYFR's, or a hosting machine's.
+func checkParts(s *snapshotFiles, values map[string]string) (err error) {
+	if s.enterprise, err = release.Enterprise(values); err != nil {
+		return err
+	}
+	required, absent := []string{"database", "scaffold", "keyring", "compose"}, []string{cyfrsPart}
+	if s.enterprise {
+		required, absent = []string{"scaffold", "compose"}, []string{"database", "database-wal", "keyring"}
+	}
+	for _, part := range absent {
+		if s.parts[part] && s.enterprise {
+			return fmt.Errorf("it is a hosting machine's (its .env sets %s=on), whose CYFRs each keep their own database and keyring under the storage root, but snapshot.json lists %s", release.EnterpriseVar, part)
+		}
+		if s.parts[part] {
+			return fmt.Errorf("it is no hosting machine's (its .env does not set %s=on), but snapshot.json lists %s", release.EnterpriseVar, part)
+		}
+	}
+	for _, part := range required {
+		if !s.parts[part] {
+			return fmt.Errorf("snapshot.json does not list the part %s", part)
+		}
+	}
+	byAdapter := []struct{ part, adapter string }{{"storage", "local"}, {hostPart, "s3"}}
+	if s.enterprise {
+		byAdapter = append(byAdapter, struct{ part, adapter string }{cyfrsPart, "s3"})
+	}
+	for _, p := range byAdapter {
+		if s.parts[p.part] != (s.manifest.StorageAdapter == p.adapter) {
+			return fmt.Errorf("its storage adapter is %s, but snapshot.json lists %s %v", s.manifest.StorageAdapter, p.part, s.parts[p.part])
+		}
+	}
+	return nil
+}
+
+// checkContents refuses a snapshot whose database or keyring does not read
+// (readDatabaseAndKeyring).
+func checkContents(s *snapshotFiles) error {
+	if s.enterprise {
+		return nil
+	}
+	return readDatabaseAndKeyring(s)
+}
+
+// snapshotParts are the parts a snapshot may hold, in the order update
+// writes them. None holds the tailnet's state volume (tailscale_state) or
+// the access engine's .cyfr/: a node's keys stay out of every backup, and a
+// restored home's node is validated against its .env before Serve opens.
+// The link's relay region is held (linkRegionPart): it is part of the link
+// every installation saved, as the tunnel key in .env is.
+var snapshotParts = []string{"database", "database-wal", "storage", hostPart, cyfrsPart, "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}

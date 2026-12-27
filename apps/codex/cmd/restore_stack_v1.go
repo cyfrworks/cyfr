@@ -69,6 +69,21 @@ type restoreWrite struct {
 	trio map[string]stackEntry
 }
 
+// placed is where the put-back writes: mounted are the cyfr service's mounts
+// as the restored compose file declares them, before they are resolved
+// (readRestoredConfig), and write what it writes through the stack
+// (planWrite).
+type placed struct {
+	mounted []composeMount
+	write   *restoreWrite
+}
+
+// placeSteps are the steps that settle where the put-back writes, once the
+// snapshot's compose file is in place.
+func (r *restorer) placeSteps() []func() error {
+	return []func() error{r.placeRestoredDatabase, r.checkLayout, r.refuseLiveMembers, r.planWrite}
+}
+
 // placeRestoredDatabase makes the place the put-back writes through the
 // stack ready, before the database's live slots are read: the snapshot's
 // image on this machine, pulled when it is not, as a start would pull it;

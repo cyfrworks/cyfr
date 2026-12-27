@@ -7,23 +7,24 @@ package cmd
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/apparmor"
+	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/release"
+	"github.com/cyfr/codex/internal/scaffold"
 )
 
 // schemaRefused and schemaWanted read the two schemas Arca names when a boot
@@ -95,20 +96,7 @@ const keyringLabel = "k1"
 // keeps its private address for good, and a .env from an earlier build is
 // not carried across.
 func stackKeys(values map[string]string, fresh bool) (map[string]string, []envChange, error) {
-	add := map[string]string{}
-	var changes []envChange
-	set := func(key, value string) {
-		add[key] = value
-		changes = append(changes, envChange{key})
-	}
-	mint := func(key string, generate func() (string, error)) error {
-		v, err := generate()
-		if err != nil {
-			return fmt.Errorf("generate %s: %w", key, err)
-		}
-		set(key, v)
-		return nil
-	}
+	keys := newKeys()
 
 	// A hosting machine's .env holds the machine's keys and none of one
 	// CYFR's: each CYFR's keyring, id, setup token and tunnel key are made
@@ -119,49 +107,23 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 	}
 
 	if values[secretKeyBaseVar] == "" {
-		if err := mint(secretKeyBaseVar, generateSecretKey); err != nil {
+		if err := keys.mint(secretKeyBaseVar, generateSecretKey); err != nil {
 			return nil, nil, err
 		}
 	}
 	if values[backendsKeyVar] == "" {
-		if err := mint(backendsKeyVar, generateHexKey); err != nil {
+		if err := keys.mint(backendsKeyVar, generateHexKey); err != nil {
 			return nil, nil, err
 		}
 	}
 	if !hosting && values[setupTokenVar] == "" {
-		if err := mint(setupTokenVar, generateHexKey); err != nil {
+		if err := keys.mint(setupTokenVar, generateHexKey); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	serviceID := values[serviceIDVar]
-	if serviceID == "" {
-		serviceID = defaultServiceID
-	} else if !serviceIDPattern.MatchString(serviceID) {
-		return nil, nil, refuseEnv("%s in .env is %q, which is not `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, so no key can be derived for it: fix the id (and the matching entry of CYFR_LOCUS_RUNTIME_WORKERS) and run cyfr up again.", serviceIDVar, serviceID)
-	}
-	rootText, serviceKeyText := values[workerRootVar], values[serviceKeyVar]
-	root, rootOK := decodeHexKey(rootText)
-	switch {
-	case rootText != "" && !rootOK:
-		return nil, nil, refuseEnv("%s in .env is not 64 hexadecimal digits, so no service key can be derived from it: replace it with `openssl rand -hex 32` and remove %s, or remove both, and run cyfr up again.", workerRootVar, serviceKeyVar)
-	case rootText == "" && serviceKeyText != "":
-		return nil, nil, refuseEnv("%s is set in .env but %s, the root it is derived from, is not: set %s to the root that key was derived from, or remove %s so cyfr up mints both.", serviceKeyVar, workerRootVar, workerRootVar, serviceKeyVar)
-	case rootText == "":
-		minted, err := generateHexKey()
-		if err != nil {
-			return nil, nil, fmt.Errorf("generate %s: %w", workerRootVar, err)
-		}
-		set(workerRootVar, minted)
-		root, _ = decodeHexKey(minted)
-		fallthrough
-	case serviceKeyText == "":
-		set(serviceKeyVar, hex.EncodeToString(workerKey(root, serviceID)))
-	default:
-		key, keyOK := decodeHexKey(serviceKeyText)
-		if !keyOK || !hmac.Equal(key, workerKey(root, serviceID)) {
-			return nil, nil, refuseEnv("%s in .env is not the key %s derives for %s %s, so cyfr and Locus's runtime role could not authenticate each other: remove %s and run cyfr up again to derive it, or set %s to the root it was derived from.", serviceKeyVar, workerRootVar, serviceIDVar, serviceID, serviceKeyVar, workerRootVar)
-		}
+	if err := keys.runtimePair(values); err != nil {
+		return nil, nil, err
 	}
 
 	// The browser CORS allowlist: assigned, whatever it says stands, and
@@ -172,25 +134,17 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 	// address they are still that one origin, so no browser client of
 	// this stack is cross-origin. Never a wildcard.
 	if _, assigned := values[corsOriginsVar]; !assigned {
-		set(corsOriginsVar, "")
+		keys.set(corsOriginsVar, "")
 	}
 
-	// The AppArmor profile the Locus services run under is cyfr's to name,
-	// so a new .env, or one that names none, names the one built into this
-	// cyfr. A name a .env holds is cyfr update's to change, with the
-	// images it names: a start under another release's profile, by cyfr
-	// up after the program alone was updated, would leave the keeper
-	// refusing its boot.
-	if (fresh && values[appArmorEnv] != apparmor.ProfileName) || values[appArmorEnv] == "" {
-		set(appArmorEnv, apparmor.ProfileName)
-	}
+	keys.profile(values, fresh)
 
 	// The keyring, minted once for a new .env: the one key to the CYFR's
 	// data, which nothing derives. A .env from an earlier build is not
 	// given one, since its data was sealed under another key; the boot
 	// refuses it, naming the setting.
 	if fresh && !hosting && values[keyringVar] == "" {
-		if err := mint(keyringVar, generateKeyring); err != nil {
+		if err := keys.mint(keyringVar, generateKeyring); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -199,37 +153,15 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 	// A .env from an earlier build is not given one; the boot refuses it,
 	// naming the setting.
 	if fresh && !hosting && values[instanceIDVar] == "" {
-		if err := mint(instanceIDVar, generateInstanceID); err != nil {
+		if err := keys.mint(instanceIDVar, generateInstanceID); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	if fresh && values[buildsKeyVar] == "" {
-		if err := mint(buildsKeyVar, generateHexKey); err != nil {
-			return nil, nil, err
-		}
+	if err := keys.freshAlone(values, fresh, hosting); err != nil {
+		return nil, nil, err
 	}
-
-	// The tunnel key, minted once for a new .env: its private half and
-	// pre-shared key, which only the link service reads, and its public
-	// half, which names the server's private address.
-	if fresh && !hosting && values[link.KeyVar] == "" && values[link.PublicVar] == "" {
-		key, public, err := link.Mint()
-		if err != nil {
-			return nil, nil, fmt.Errorf("generate %s: %w", link.KeyVar, err)
-		}
-		set(link.KeyVar, key)
-		set(link.PublicVar, public.String())
-	}
-	// The link service's key to cyfr's control channel, which the two
-	// alone read.
-	if fresh && !hosting && values[link.SecretVar] == "" {
-		if err := mint(link.SecretVar, generateHexKey); err != nil {
-			return nil, nil, err
-		}
-	}
-
-	return add, changes, nil
+	return keys.add, keys.changes, nil
 }
 
 // cyfrKeys are the settings of one CYFR's own keys, which a hosting
@@ -363,3 +295,66 @@ func neverBooted() bool {
 	_, err = os.Lstat(filepath.Join("data", "cyfr.db"))
 	return errors.Is(err, fs.ErrNotExist)
 }
+
+// devBuildNotice is what a first run of a development build ends on.
+const devBuildNotice = `
+⚠  dev build — docker-compose.yml, Caddyfile, .env.example and the bundled
+   scaffold (guides, wit/, aqua/) are only fetched for released
+   versions. Copy those files from a repo checkout, or run the server from
+   the checkout itself as CONTRIBUTING.md's "Running from source" says.
+`
+
+// beforeStart is what cyfr up does under the lock before CYFR starts:
+// nothing, since the setup token is .env's.
+func beforeStart(context.Context, stackEngine, access.Head, io.Writer) error { return nil }
+
+// startedToken is the setup token of a CYFR that was started for the first
+// time.
+func startedToken() string { return setupToken() }
+
+// The command that gives the setup link once more, and what it does.
+const (
+	setupLinkAgain = "cyfr up"
+	setupLinkHow   = "again to print its setup link"
+)
+
+// layRest lays down beside .gitignore what a CYFR in the working directory
+// and its command line need: data/ and aqua/, and the CLI's local context at
+// the loopback listener on port, the current one where it names none.
+func layRest(port int, errOut io.Writer) {
+	_ = os.MkdirAll("data", 0755)
+	_ = scaffold.MakeDir("aqua")
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(errOut, "warning: could not read CLI config: %v\n", err)
+		return
+	}
+	url := "http://127.0.0.1:" + strconv.Itoa(port)
+	_, current := cfg.Contexts[cfg.CurrentContext]
+	if local := cfg.Contexts["local"]; local != nil && local.URL == url && current {
+		return
+	}
+	cfg.Contexts["local"] = &config.Context{URL: url}
+	if !current {
+		cfg.CurrentContext = "local"
+	}
+	if err := cfg.Save(); err != nil {
+		fmt.Fprintf(errOut, "warning: could not save CLI config: %v\n", err)
+	}
+}
+
+// setUp is what the cyfr service's log since its current start says of
+// whether anyone is set up on the CYFR in the working directory.
+type setUp int
+
+const (
+	// setUpUnknown: cyfr runs, and its log could not be read.
+	setUpUnknown setUp = iota
+	// setUpStopped: no cyfr runs, so there is no log of this start.
+	setUpStopped
+	// setUpNone: the boot's not-set-up line, and no set-up line after it.
+	setUpNone
+	// setUpDone: a set-up line, or a log since the start that holds
+	// neither, since the boot logs its line only when no one exists.
+	setUpDone
+)

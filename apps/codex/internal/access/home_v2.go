@@ -55,10 +55,10 @@ const (
 	seedFolder   = "/usr/share/cyfr/seed"
 )
 
-// The ports of the stack's own networks: where cyfrd listens for this
-// machine, where its Locus's runners call it back, and Locus's roles.
+// The ports of the stack's own networks: where cyfrd's Locus's runners call it
+// back, and Locus's roles. cyfrd listens for this machine at the port it is
+// published at.
 const (
-	homePort     = 4000
 	hostAPIPort  = 4300
 	runtimePort  = 4200
 	buildsPort   = 4100
@@ -139,6 +139,16 @@ func privateAddress(_ link.Public, port int) string {
 	return "http://localhost:" + strconv.Itoa(port)
 }
 
+// checkTrust refuses a trust in a proxy, as .env's values state it, that CYFR
+// cannot hold to: it believes the last proxy in front of it, the one that
+// calls it, about who is calling, and none before that one.
+func checkTrust(values map[string]string) error {
+	if strings.TrimSpace(values["CYFR_TRUSTED_PROXY_CIDRS"]) == "" && strings.TrimSpace(values["CYFR_TRUSTED_PROXY_HOPS"]) == "1" {
+		return nil
+	}
+	return errors.New("with proxy, CYFR believes the one proxy that calls it about who is calling, and no other, so it is the only trust to state: --proxy-hops 1 (CYFR_TRUSTED_PROXY_HOPS=1 in .env, and no CYFR_TRUSTED_PROXY_CIDRS)")
+}
+
 // bootEnv is what CYFR boots with beside .env's values file: those values.
 // The engine describes the home by them, and nothing of a service's
 // environment changes a description.
@@ -160,7 +170,7 @@ func (e *Engine) overlay(h Head, c config) ([]byte, error) {
 	var ports []map[string]any
 	for _, at := range home.published {
 		ports = append(ports, map[string]any{
-			"host_ip": at.Address, "published": strconv.Itoa(at.Port), "target": strconv.Itoa(homePort), "protocol": "tcp",
+			"host_ip": at.Address, "published": strconv.Itoa(at.Port), "target": strconv.Itoa(h.Port), "protocol": "tcp",
 		})
 	}
 	return yaml.Marshal(map[string]any{"services": map[string]any{
@@ -201,7 +211,7 @@ func checkPublished(c config, b Boot) error {
 	}
 	for _, p := range cyfrd.Ports {
 		at := slices.IndexFunc(want, func(l Listener) bool {
-			return p.Target == homePort && cmp.Or(p.Protocol, "tcp") == "tcp" && p.HostIP == l.Address && p.Published == strconv.Itoa(l.Port)
+			return p.Target == b.Head.Port && cmp.Or(p.Protocol, "tcp") == "tcp" && p.HostIP == l.Address && p.Published == strconv.Itoa(l.Port)
 		})
 		if at < 0 {
 			return fmt.Errorf("access: the stack's configuration publishes %s's port %s, and it is published on this machine's own loopback alone, where cyfr publishes it. Nothing started. Remove that publication from the compose file that adds it", cyfrService, p)
@@ -400,17 +410,15 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 		// nobody else is on that network. It is a proxy's listener, since a
 		// loopback one is the container's own, which this machine cannot
 		// reach.
-		Listeners:      HomeListeners{Proxy: AddressListener{Bind: net.JoinHostPort(at.own, strconv.Itoa(homePort)), Hosts: []string{"localhost", "127.0.0.1"}}},
+		Listeners:      HomeListeners{Proxy: AddressListener{Bind: net.JoinHostPort(at.own, strconv.Itoa(h.Port)), Hosts: []string{"localhost", "127.0.0.1"}}},
 		TrustedProxies: []string{at.gateway},
 		PrivateHosts:   private, Prism: prismFolder, Seed: seedFolder,
 	}
 	name, _, _ := strings.Cut(h.Host, ":")
 	switch h.Browser {
 	case BrowserProxy:
-		// cyfrd believes the last of the proxies in front of it, whoever
-		// they are, and nobody before that one.
-		if set("CYFR_TRUSTED_PROXY_CIDRS") != "" || set("CYFR_TRUSTED_PROXY_HOPS") != "1" {
-			return Description{}, errors.New("access: with proxy, CYFR believes the one proxy that calls it about who is calling, and .env states another trust. Nothing started. Run `cyfr access browser proxy` with --proxy-hops 1")
+		if err := checkTrust(values); err != nil {
+			return Description{}, err
 		}
 		d.Listeners.Proxy.Hosts = append(d.Listeners.Proxy.Hosts, name)
 	case BrowserDomain, BrowserTailnet:

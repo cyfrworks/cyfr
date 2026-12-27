@@ -26,6 +26,7 @@ import (
 )
 
 var (
+	flagJSON     bool
 	flagURL      string
 	flagContext  string
 	flagToken    string
@@ -49,6 +50,7 @@ joined, or HTTPS off; the message says what to do);
 )
 
 func init() {
+	rootCmd.PersistentFlags().BoolVar(&flagJSON, "json", false, "Output as JSON")
 	rootCmd.PersistentFlags().StringVar(&flagURL, "url", "", "Override server URL")
 	rootCmd.PersistentFlags().StringVar(&flagContext, "context", "", "Use specific context")
 	rootCmd.PersistentFlags().StringVar(&flagToken, "token", "",

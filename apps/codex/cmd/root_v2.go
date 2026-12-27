@@ -25,6 +25,10 @@ func init() {
 	rootCmd.AddGroup(&cobra.Group{ID: "server", Title: "Server:"})
 }
 
+// forAPerson words a problem every command meets alike: each is worded where
+// it is found.
+func forAPerson(err error) error { return err }
+
 // sayFailure prints a command's failure and answers it as it was said.
 func sayFailure(err error) error {
 	sayError(err)

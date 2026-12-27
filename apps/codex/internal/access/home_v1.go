@@ -31,6 +31,10 @@ const readsEnvFile = true
 // nothing, since CYFR refuses what it does not know itself.
 func checkSettings(map[string]string) error { return nil }
 
+// checkTrust is what of a trust in a proxy that .env can state CYFR cannot
+// hold to: nothing, since it reads both kinds.
+func checkTrust(map[string]string) error { return nil }
+
 // privateAddress is the address the server the tunnel key public names has on
 // this computer.
 func privateAddress(public link.Public, port int) string { return public.Address(port) }

@@ -38,27 +38,10 @@ var restoreCmd = &cobra.Command{
 	Use:         "restore <snapshot>",
 	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded, pathArgsAnnotation: "yes"},
 	Short:       "Put a snapshot from backups/ back with the stack stopped, and declare the restore",
-	Long: `Put back a snapshot 'cyfr update' or 'cyfr backup' took (backups/<timestamp>/ in CYFR's folder) and declare the restore, so the next start signs everyone out and turns off the API keys and webhooks the snapshot holds until a person re-enables them, but leaves each program's own sign-in, which comes back live with the folders programs keep.
-
-It replaces everything this CYFR holds now: work made since the snapshot is gone, so run 'cyfr backup' first to keep it. At a terminal, cyfr restore says so and asks you to type the name of CYFR's folder before it stops anything; anything else typed changes nothing. A script, with no terminal, is asked nothing.
-
-1. Read the snapshot: snapshot.json must be there and say complete, its parts must be exactly what the directory holds, a relay region it holds must be one the link runs on, and its .env must be one cyfr can start CYFR from (no COMPOSE_* setting, and access settings that agree); an incomplete snapshot, a layout cyfr restore cannot invert or a .env cyfr refuses refuses before anything stops. So does a folder of CYFR's or of its scaffold this account cannot write, and a scaffold file whose path leads outside CYFR's folder.
-2. Take the stack's lock, finishing a change an interrupted command left; cancel a tailnet join that waits for approval; then stop this host's stack, timing each service.
-3. Bar CYFR from starting: set CYFR_RESTORE_INCOMPLETE=<snapshot> in .env, synced, and remove the stopped cyfr container, so every start of the cyfr service until the restore is declared is a new container that reads the setting and refuses (the image's entrypoint), and 'cyfr up' and 'cyfr update' refuse it too.
-4. Put the snapshot's .env (with the setting) back and its docker-compose.yml beside the project's, and read the configuration they give cyfr: the setting must reach the cyfr service, the database, the storage root and every bind mounted under it must be where the snapshot can be put back, the keyring must be the snapshot's (on a hosting machine, CYFR_ENTERPRISE=on, there is no one database or keyring: each CYFR's lie in its own folder under the storage root), and the snapshot must hold the folders programs keep exactly where its Locus service mounts them: a snapshot taken before a snapshot held them is refused here, since putting it back would leave every program's folder and its sign-in as they are now. Only then does the snapshot's docker-compose.yml replace the project's, the seccomp profiles the snapshot holds with it, since its services name them, so the compose file in place delivers the setting at every step and each one-off container it runs has its profile. A refusal here puts those files back as they were, which lifts the bar.
-5. Read the database's live slots offline, in the snapshot's image (on a hosting machine, every CYFR's): a live server on any host refuses, naming the CYFR whose file it holds, whatever its release, since it could write the database being put back.
-6. Put the scaffold files back as they stood before the update (the seccomp profiles among them), then the storage root, each bind mounted under it at its own source (on S3 storage, the host's state in data/host and a hosting machine's CYFRs in data/cyfrs, which the storage root holds otherwise; a hosting machine's CYFRs, each its database with its -wal and -shm, its storage and its secrets, come back with the storage root), then the folders programs keep and every person's /work (the homes volume emptied, then written back whole, its owners, modes and links as they were), then the database (the SQLite file; a hosting machine has none of its own), then the relay region the link ran on, when the snapshot holds one, in place of this machine's, so every link an installation saved stays good. The storage root, the folders programs keep and the SQLite file are written through the stack, as the snapshot read them: one-off containers of the snapshot's image (pulled first when this machine has none), the binds they replace writable and every other mount of the cyfr service read only, with no network, from what cyfr streams them of the snapshot; the declaration's run hands them to the image's user, as every start does. The relay region is written by a one-off container of the snapshot's link service, as that service's user, in the volume it alone mounts. cyfr itself runs as you, so the restore needs no sudo where the server's container owns ./data.
-7. Declare the restore in every CYFR the machine holds: bin/cyfr eval 'Cyfr.Release.mark_restore()' in the snapshot's image, which prints a line for each CYFR it declared the restore in and then their count, then take CYFR_RESTORE_INCOMPLETE out of .env. A restore that is not declared in every CYFR never starts, and run again it puts every part back and declares every one again.
-8. Forget the record of the machine's last tailnet join, since the snapshot's .env names its own tailnet machine, then start the stack as every cyfr start runs, waiting for cyfr's health, unless --no-start.
-
-A snapshot's .env is the machine's it was taken on: the restored .env takes this machine's devices at each of CYFR_LOCUS_KVM and CYFR_LOCUS_TUN the snapshot's assigns, /dev/kvm and /dev/net/tun only where the .env before the restore named both and this machine still has both, both empty otherwise. A restore never first runs each person's programs in a computer of their own: before anything stops it says that 'cyfr update' turns that on, where this machine could, and that a program whose folder was made in a person's own computer does not start, where this machine no longer has the devices.
-
-A restored .env names the AppArmor profile of the snapshot's release, which an update since may have taken off the machine; where this machine enforces AppArmor and has not loaded it, the restore says so before it starts the stack, with the command that loads it through that release's own cyfr ('cyfr apparmor-profile | sudo sh -c ...' run by the cyfr of the restored release, which the install script installs with CYFR_VERSION=<release>).
-
-Exit status 3: the restore is declared and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it (not the one the snapshot's .env names, not joined, or HTTPS off); the message says what to do. A failure leaves the stack stopped and says what to do; from step 3 until the declaration, a crash leaves it barred, and 'cyfr restore <snapshot>' run again puts every part back from the start. An object store (S3) is outside the snapshot: objects written since it was taken stay, and objects deleted since come back only from the bucket's own versioning.`,
-	GroupID: "server",
-	Example: "  cyfr restore ~/cyfr/backups/20261016T120000Z",
-	Args:    cobra.ExactArgs(1),
+	Long:        restoreLong,
+	GroupID:     "server",
+	Example:     "  cyfr restore ~/cyfr/backups/20261016T120000Z",
+	Args:        cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runRestore(cmd.Context(), args[0], !restoreNoStart, cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},
@@ -85,14 +68,6 @@ const (
 	restoreBarrier = "CYFR_RESTORE_INCOMPLETE"
 )
 
-// snapshotParts are the parts a snapshot may hold, in the order update
-// writes them. None holds the tailnet's state volume (tailscale_state) or
-// the access engine's .cyfr/: a node's keys stay out of every backup, and a
-// restored home's node is validated against its .env before Serve opens.
-// The link's relay region is held (linkRegionPart): it is part of the link
-// every installation saved, as the tunnel key in .env is.
-var snapshotParts = []string{"database", "database-wal", "storage", hostPart, cyfrsPart, "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}
-
 // restoredSignIns is the declared restore's one exception, said once: a
 // program's own sign-in is no credential CYFR holds, so the restore cannot
 // suspend it, and it comes back live with the folder that holds it.
@@ -103,7 +78,7 @@ const restoredSignIns = "Every program's sign-in in the folders programs keep is
 // (PrismWeb.SystemLayer.RestoreChecklist).
 func (r *restorer) sayNext() {
 	if len(r.declared) > 0 {
-		fmt.Fprintln(r.out, "Once CYFR runs, everyone signs in again. Where the snapshot held API keys, webhooks or saved credentials of theirs, their pages say which to re-enable and which to enter again.")
+		fmt.Fprintln(r.out, restoreNext)
 	}
 }
 
@@ -188,40 +163,14 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	if info, err := os.Lstat(s.path(".env")); err != nil || !info.Mode().IsRegular() {
 		return nil, refuse("its .env is not a regular file")
 	}
-	// Whether it is a hosting machine's is its .env's to say, which is
-	// refused here as below where it does not read.
+	// Which parts it is to hold is its .env's to say, which is refused here
+	// as below where it does not read.
 	values, err := access.ReadEnvValues(s.path(".env"))
 	if err != nil {
 		return nil, snapshotEnvRefused(dir, err)
 	}
-	if s.enterprise, err = release.Enterprise(values); err != nil {
+	if err := checkParts(s, values); err != nil {
 		return nil, refuse("%v", err)
-	}
-	required, absent := []string{"database", "scaffold", "keyring", "compose"}, []string{cyfrsPart}
-	if s.enterprise {
-		required, absent = []string{"scaffold", "compose"}, []string{"database", "database-wal", "keyring"}
-	}
-	for _, part := range absent {
-		if s.parts[part] && s.enterprise {
-			return nil, refuse("it is a hosting machine's (its .env sets %s=on), whose CYFRs each keep their own database and keyring under the storage root, but snapshot.json lists %s", release.EnterpriseVar, part)
-		}
-		if s.parts[part] {
-			return nil, refuse("it is no hosting machine's (its .env does not set %s=on), but snapshot.json lists %s", release.EnterpriseVar, part)
-		}
-	}
-	for _, part := range required {
-		if !s.parts[part] {
-			return nil, refuse("snapshot.json does not list the part %s", part)
-		}
-	}
-	byAdapter := []struct{ part, adapter string }{{"storage", "local"}, {hostPart, "s3"}}
-	if s.enterprise {
-		byAdapter = append(byAdapter, struct{ part, adapter string }{cyfrsPart, "s3"})
-	}
-	for _, p := range byAdapter {
-		if s.parts[p.part] != (m.StorageAdapter == p.adapter) {
-			return nil, refuse("its storage adapter is %s, but snapshot.json lists %s %v", m.StorageAdapter, p.part, s.parts[p.part])
-		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -234,7 +183,7 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	}
 	for part := range s.parts {
 		info, err := os.Lstat(s.path(part))
-		dir := part == "storage" || part == hostPart || part == cyfrsPart || part == "scaffold"
+		dir := slices.Contains(folderParts, part)
 		switch {
 		case err != nil:
 			return nil, refuse("snapshot.json lists %s, which is not there", part)
@@ -247,10 +196,8 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	if err := checkScaffoldPart(s); err != nil {
 		return nil, refuse("%v", err)
 	}
-	if !s.enterprise {
-		if err := readDatabaseAndKeyring(s); err != nil {
-			return nil, refuse("%v", err)
-		}
+	if err := checkContents(s); err != nil {
+		return nil, refuse("%v", err)
 	}
 	if s.parts[linkRegionPart] {
 		// The link service's own reader: what it refuses, the restored
@@ -519,11 +466,9 @@ type restorer struct {
 	// declared are the CYFRs the declaration declared the restore in,
 	// each with its restore id, in the order it marked them.
 	declared []declaredRestore
-	// mounted are the cyfr service's mounts as the restored compose file
-	// declares them, before they are resolved (readRestoredConfig).
-	mounted []composeMount
-	// write is what the put-back writes through the stack (planWrite).
-	write *restoreWrite
+	// placed is what the steps of this build's put-back (placeSteps) learn
+	// of where it writes.
+	placed
 	// barredBy is the snapshot the bar in .env named when this restore
 	// began, empty for none: a restore of it cut short left the bar, and
 	// may have left the SQLite file it wrote in place half written.
@@ -581,8 +526,8 @@ func (r *restorer) run() error {
 	// What the put-back writes through the stack is read last, after the
 	// live read, whose offline run may touch the database's files, and
 	// nothing after it until the put-back runs a container.
-	steps := []func() error{r.holdConfigFiles, r.freeNetworks, r.raiseBarrier, r.putConfigFiles, r.readRestoredConfig, r.publishCompose, r.placeRestoredDatabase, r.checkLayout, r.refuseLiveMembers, r.planWrite}
-	for _, step := range steps {
+	steps := []func() error{r.holdConfigFiles, r.freeNetworks, r.raiseBarrier, r.putConfigFiles, r.readRestoredConfig, r.publishCompose}
+	for _, step := range append(steps, r.placeSteps()...) {
 		err := step()
 		if err == nil && r.ctx.Err() != nil {
 			err = errors.New("cyfr restore was interrupted")
@@ -598,7 +543,7 @@ func (r *restorer) run() error {
 		return fmt.Errorf("Putting the snapshot back failed: %v.\nThe stack is left stopped and is not declared restored, so it stays barred from starting (%s in .env); docker-compose.yml, .env and the seccomp profiles are the snapshot's. Fix the cause and run 'cyfr restore %s' again, which puts every part back from the start", r.redactor().Text(err.Error()), restoreBarrier, r.snap.dir)
 	}
 	if err := r.declare(); err != nil {
-		return fmt.Errorf("Every part of the snapshot is back, but the restore could not be declared: %v.\nThe stack is left stopped and barred from starting undeclared (%s in .env). Fix the cause and run 'cyfr restore %s' again, or declare it by hand with:\n  docker compose run --rm --no-deps -T -e %s= cyfr bin/cyfr eval '%s'\nthen take the %s line out of .env", r.redactor().Text(err.Error()), restoreBarrier, r.snap.dir, restoreBarrier, markRestoreExpr, restoreBarrier)
+		return fmt.Errorf("Every part of the snapshot is back, but the restore could not be declared: %v.\nThe stack is left stopped and barred from starting undeclared (%s in .env). Fix the cause and run 'cyfr restore %s' again, or declare it by hand with:\n  docker compose run --rm --no-deps -T -e %s= %s\nthen take the %s line out of .env", r.redactor().Text(err.Error()), restoreBarrier, r.snap.dir, restoreBarrier, declareByHand, restoreBarrier)
 	}
 	if err := r.lowerBarrier(); err != nil {
 		return fmt.Errorf("The restore %s is declared, but %s could not be taken out of .env (%v); take that line out of .env and start the stack with 'cyfr up'", r.declaredWords(), restoreBarrier, err)
@@ -606,7 +551,7 @@ func (r *restorer) run() error {
 	if len(r.declared) == 0 {
 		fmt.Fprintf(r.out, "Declared restore %s: this machine holds none.\n", r.declaredWords())
 	} else {
-		fmt.Fprintf(r.out, "Declared restore %s; the first start of each signs everyone out and turns off the API keys and webhooks the snapshot holds.\n", r.declaredWords())
+		fmt.Fprintf(r.out, "Declared restore %s; %s.\n", r.declaredWords(), restoreTakesAway)
 	}
 	if r.config.kept != nil {
 		fmt.Fprintln(r.out, restoredSignIns)
@@ -645,7 +590,7 @@ func (r *restorer) run() error {
 		if stopErr := r.stopFailedStart(ctx); stopErr != nil {
 			message = fmt.Sprintf("The restored stack did not start (%v), and %v; stop it with 'cyfr down'", err, stopErr)
 		}
-		return fmt.Errorf("%s.\nThe restore %s is declared and the next start takes it; read its log with 'docker compose logs cyfr', fix the cause and run 'cyfr up'", message, r.declaredWords())
+		return fmt.Errorf("%s.\nThe restore %s is declared and the next start takes it; read its log with 'docker compose logs "+access.CyfrService+"', fix the cause and run 'cyfr up'", message, r.declaredWords())
 	}
 	fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s.\n", m.Version, m.taken(), r.declaredWords())
 	r.sayNext()
@@ -1101,18 +1046,18 @@ func (r *restorer) refuseLiveMembers() error {
 // linkService is the compose service that runs the link, cyfr-link.
 const linkService = "link"
 
-// declare runs mark_restore in the snapshot's image against the restored
-// storage and reads the CYFRs it declared the restore in
+// declare asks the snapshot's image to declare the restore over the restored
+// storage (markRestoreExpr) and reads the CYFRs it declared it in
 // (readDeclaration).
 func (r *restorer) declare() error {
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
 	output, err := r.offlineRead(ctx, markRestoreExpr)
 	if err != nil {
-		return fmt.Errorf("Cyfr.Release.mark_restore/0 failed in release %s's image (%v)", r.snap.manifest.Version, err)
+		return fmt.Errorf("%s failed in release %s's image (%v)", declareWords, r.snap.manifest.Version, err)
 	}
 	if r.declared, err = readDeclaration(output); err != nil {
-		return fmt.Errorf("Cyfr.Release.mark_restore/0 did not answer a declaration (%v)", err)
+		return fmt.Errorf("%s did not answer a declaration (%v)", declareWords, err)
 	}
 	return nil
 }
@@ -1120,8 +1065,8 @@ func (r *restorer) declare() error {
 // declaredRestore is one CYFR the declaration declared the restore in.
 type declaredRestore struct{ instance, restore string }
 
-// readDeclaration reads what Cyfr.Release.mark_restore/0 printed, the
-// declaration's wire (tests/fixtures/restore_barrier.json): any number of
+// readDeclaration reads what the declaration (declareWords) printed, its
+// wire (tests/fixtures/restore_barrier.json): any number of
 // lines restoreDeclared<CYFR id>:<restore id>, each id restoreIDPattern's
 // and no CYFR twice, then exactly one restoreCount<n>, n their number
 // written as a number is, and none of either after it; other lines are
@@ -1175,11 +1120,10 @@ func (r *restorer) declaredWords() string {
 	return strings.Join(names, ", ")
 }
 
-// offlineRead runs expr through `bin/cyfr eval` offline (offlineEval) and
-// answers what it printed, its own lines redacted on to errOut as
-// dockerOutput writes them. A run that fails answers an error that carries
-// the release's own refusal, the message of the raise eval printed
-// (raisedMessage), redacted, so the command's refusal says what the
+// offlineRead asks expr offline (offlineEval) and answers what it printed,
+// its own lines redacted on to errOut as dockerOutput writes them. A run that
+// fails answers an error that carries the release's own refusal, the message
+// it ended with (raisedMessage), redacted, so the command's refusal says what the
 // release said and what to do, not only that it failed.
 func (u *updater) offlineRead(ctx context.Context, expr string) (string, error) {
 	args, err := u.offlineEval(ctx, expr)
