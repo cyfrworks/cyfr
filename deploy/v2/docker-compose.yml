@@ -110,7 +110,7 @@ services:
   # one way out of its space, by rules it installs before it is healthy.
   locus-guard:
     profiles: ["locus"]
-    image: &locus ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
+    image: ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
     # The roles' ports, in the network that they share.
     expose:
       - "4100"
@@ -168,7 +168,7 @@ services:
   # the image's own Dockerfile.locus and of apps/locus.
   locus:
     profiles: ["locus"]
-    image: *locus
+    image: ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
     init: true
     cap_drop:
       - ALL

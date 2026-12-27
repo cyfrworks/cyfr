@@ -49,6 +49,10 @@ var ownedFolders = []owned{
 	{tellerPart, access.TellerFolder, 10002, 10001, "the keys' folder"},
 }
 
+// toldFiles are the files by which cyfr tells a program what it is started
+// with, which it takes from one that not even it can write.
+var toldFiles = []string{homePart + "/" + path.Base(access.HomeDescription), tellerPart + "/policy.json"}
+
 // linkOwner is the link service's user, whose the relay region is.
 const linkOwner = "10003:10001"
 
@@ -323,7 +327,8 @@ func (r *restorer) writeOwned(f owned) error {
 // ownedArchive writes into out the archive of the snapshot's part root as the
 // folder f: built by cyfr, since the person may have edited the snapshot, each
 // name under the folder's own, never through a link, the folders 0700 and the
-// files 0600, all of f's user. What is neither a file, a folder nor a link is
+// files 0600 or, for what a program is started with, 0400 (toldFiles), all of
+// f's user. What is neither a file, a folder nor a link is
 // left out and said.
 func ownedArchive(out io.Writer, root *os.Root, f owned, said io.Writer) error {
 	tw := tar.NewWriter(out)
@@ -347,6 +352,9 @@ func ownedArchive(out io.Writer, root *os.Root, f owned, said io.Writer) error {
 			h.Typeflag, h.Linkname, h.Mode = tar.TypeSymlink, target, 0o777
 		case mode.IsRegular():
 			h.Typeflag, h.Mode, h.Size = tar.TypeReg, 0o600, info.Size()
+			if slices.Contains(toldFiles, path.Join(f.part, rel)) {
+				h.Mode = 0o400
+			}
 		default:
 			fmt.Fprintf(said, "Skipped %s, neither a file, a directory nor a link.\n", path.Join(f.part, rel))
 			return nil

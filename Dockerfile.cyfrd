@@ -84,6 +84,9 @@ COPY --from=files /root-of/ /
 COPY LICENSE LICENSES/ /usr/share/doc/cyfr/
 COPY --from=programs /out/ /usr/local/bin/
 COPY --from=link /out/ /usr/local/bin/
+# Who vouches for the relays, which the link service alone asks: cyfrd and the
+# teller have theirs in them.
+COPY --from=link /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=prism /src/dist/ /usr/share/cyfr/prism/
 COPY seed/ /usr/share/cyfr/seed/
 ENV PATH=/usr/local/bin

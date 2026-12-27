@@ -128,8 +128,8 @@ func TestRecoveryOfAnEnvEditedMidSwitch(t *testing.T) {
 	}{
 		{"started", edited, true, func(s string) string { return strings.Replace(s, "CYFR_PORT=4000", "CYFR_PORT=4100", 1) }, false, baseStack},
 		{"not_running", edited, false, func(s string) string { return strings.Replace(s, "CYFR_PORT=4000", "CYFR_PORT=4100", 1) }, false, nil},
-		{"failed", edited, true, func(s string) string { return strings.Replace(s, "CYFR_PORT=4000", "CYFR_PORT=4100", 1) }, true, slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == "cyfr" })},
-		{"incoherent", "", true, func(s string) string { return strings.Replace(s, "CYFR_BROWSER=none", "CYFR_BROWSER=sideways", 1) }, false, slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == "cyfr" })},
+		{"failed", edited, true, func(s string) string { return strings.Replace(s, "CYFR_PORT=4000", "CYFR_PORT=4100", 1) }, true, slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == cyfrService })},
+		{"incoherent", "", true, func(s string) string { return strings.Replace(s, "CYFR_BROWSER=none", "CYFR_BROWSER=sideways", 1) }, false, slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == cyfrService })},
 	} {
 		t.Run(c.then, func(t *testing.T) {
 			h := newHome(t)
@@ -199,7 +199,7 @@ func TestLateDaemonCompletionConverges(t *testing.T) {
 		// second.
 		if !landed && removed && reads == 1 && c.Args[0] == "ps" && strings.Contains(c.String(), labelProject) {
 			landed = true
-			h.fake.st.Containers["cyfr"] = &fakeContainer{Name: "cyfr", Service: "cyfr", State: "running", Health: "healthy"}
+			h.fake.st.Containers[cyfrName] = &fakeContainer{Name: cyfrName, Service: cyfrService, State: "running", Health: "healthy"}
 		}
 		return nil
 	}
@@ -212,7 +212,7 @@ func TestLateDaemonCompletionConverges(t *testing.T) {
 	}
 	rms := 0
 	for _, c := range h.fake.calls() {
-		if c.Args[0] == "rm" && slices.Contains(c.Args, "cyfr") && !strings.Contains(c.DotEnv, "CYFR_BROWSER=domain") {
+		if c.Args[0] == "rm" && slices.Contains(c.Args, cyfrName) && !strings.Contains(c.DotEnv, "CYFR_BROWSER=domain") {
 			rms++
 		}
 	}
@@ -363,7 +363,7 @@ func TestRecoveryKeepsAnIncoherentEdit(t *testing.T) {
 			if h.env() != edit {
 				t.Errorf("recovery rewrote the edited .env:\n%s", h.env())
 			}
-			if slices.Contains(h.fake.runningServices(), "cyfr") {
+			if slices.Contains(h.fake.runningServices(), cyfrService) {
 				t.Error("cyfr runs on an incoherent .env")
 			}
 		})
@@ -389,7 +389,7 @@ func TestRecoveryResolvesAHeadCorrectedAfterAcceptance(t *testing.T) {
 		{"corrected, accepted", "journal:switch:accepted", true, true, "started", baseStack},
 		{"corrected, stopped", "journal:switch:stopped", true, true, "started", baseStack},
 		{"corrected, not running", "journal:switch:accepted", false, true, "not_running", nil},
-		{"still incoherent", "journal:switch:accepted", true, false, "", slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == "cyfr" })},
+		{"still incoherent", "journal:switch:accepted", true, false, "", slices.DeleteFunc(slices.Clone(baseStack), func(s string) bool { return s == cyfrService })},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHome(t)
@@ -487,7 +487,7 @@ func TestRecoveryConvergesUnderAComposeSettingInEnv(t *testing.T) {
 			if reads < 4 {
 				t.Errorf("the stop was not verified by two reads: %d", reads)
 			}
-			if running := h.fake.runningServices(); slices.Contains(running, "cyfr") || slices.Contains(running, "caddy") {
+			if running := h.fake.runningServices(); slices.Contains(running, cyfrService) || slices.Contains(running, "caddy") {
 				t.Errorf("running %v", running)
 			}
 			if j, _ := e.readJournal(); j == nil {

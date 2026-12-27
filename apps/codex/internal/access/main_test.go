@@ -66,8 +66,8 @@ func newHome(t *testing.T) *testHome {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, "docker-compose.yml"), repoFile(t, "docker-compose.yml"))
-	writeFile(t, filepath.Join(dir, ".env"), withLink(repoFile(t, ".env.example")))
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), shippedStack(t))
+	writeFile(t, filepath.Join(dir, ".env"), shippedEnv(t))
 	// The container profile the scaffold lays down beside the compose file,
 	// which the tailnet join's container runs under.
 	writeFile(t, filepath.Join(dir, "container.seccomp.json"), repoFile(t, "apps/locus/keeper/seccomp/container.json"))
@@ -219,10 +219,9 @@ func (h *testHome) assertConverged(want ...string) {
 // id is a request id, the n-th of a test.
 func id(n int) string { return fmt.Sprintf("%032x", n) }
 
-// baseStack, domainStack and tailnetStack are the services each kind
-// runs, as docker-compose.yml has them: baseStack is none's and proxy's.
+// domainStack and tailnetStack are the services each kind runs, as
+// docker-compose.yml has them: baseStack is none's and proxy's.
 var (
-	baseStack    = []string{"cyfr", "locus", "locus-guard"}
 	domainStack  = append(slices.Clone(baseStack), "caddy")
 	tailnetStack = append(slices.Clone(baseStack), "tailscale")
 )

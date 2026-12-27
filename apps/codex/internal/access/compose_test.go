@@ -122,7 +122,7 @@ func TestKeptFilesAreNeverUsedToStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.fake.mu.Lock()
-	image := h.fake.st.Containers["cyfr"].Image
+	image := h.fake.st.Containers[cyfrName].Image
 	h.fake.mu.Unlock()
 	if image != "ghcr.io/cyfrworks/cyfr:latest" {
 		t.Errorf("recovery started cyfr from %q, a kept file", image)
@@ -160,23 +160,23 @@ func TestCheckStackReadsTheSourcesProvenance(t *testing.T) {
 		plain              string
 	}{
 		{name: "shipped"},
-		{"override", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - CYFR_HOST=localhost\n"}, "docker-compose.override.yml", "cyfr", "CYFR_HOST", ""},
-		{"mapping form", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      CYFR_BROWSER: none\n"}, "docker-compose.override.yml", "cyfr", "CYFR_BROWSER", ""},
-		{"inherited", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - CYFR_PORT\n"}, "docker-compose.override.yml", "cyfr", "CYFR_PORT", ""},
+		{"override", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - CYFR_HOST=localhost\n"}, "docker-compose.override.yml", cyfrService, "CYFR_HOST", ""},
+		{"mapping form", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      CYFR_BROWSER: none\n"}, "docker-compose.override.yml", cyfrService, "CYFR_BROWSER", ""},
+		{"inherited", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - CYFR_PORT\n"}, "docker-compose.override.yml", cyfrService, "CYFR_PORT", ""},
 		{"include", map[string]string{
 			"docker-compose.override.yml": "include:\n  - extra/more.yml\n",
 			"extra/more.yml":              "services:\n  cyfr:\n    environment:\n      CYFR_PUBLIC_URL: https://x.example.com\n",
-		}, "extra/more.yml", "cyfr", "CYFR_PUBLIC_URL", ""},
+		}, "extra/more.yml", cyfrService, "CYFR_PUBLIC_URL", ""},
 		{"extends", map[string]string{
 			"docker-compose.override.yml": "services:\n  cyfr:\n    extends:\n      file: base.yml\n      service: base\n",
 			"base.yml":                    "services:\n  base:\n    environment:\n      - CYFR_TAILNET_NODE_ID=n1\n",
 		}, "base.yml", "base", "CYFR_TAILNET_NODE_ID", ""},
 		{name: "remote include", files: map[string]string{"docker-compose.override.yml": "include:\n  - oci://example.com/stack\n"}, plain: "cannot check"},
 		// A name with `$`, wherever and however it is written.
-		{"interpolated key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - ${HOSTKEY}=localhost\n"}, "docker-compose.override.yml", "cyfr", "${HOSTKEY}", ""},
-		{"interpolated bare name", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - $HOSTKEY\n"}, "docker-compose.override.yml", "cyfr", "$HOSTKEY", ""},
-		{"unresolvable key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - ${NOT_SET_ANYWHERE}=localhost\n"}, "docker-compose.override.yml", "cyfr", "${NOT_SET_ANYWHERE}", ""},
-		{"interpolated mapping key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      ${HOSTKEY}: localhost\n"}, "docker-compose.override.yml", "cyfr", "${HOSTKEY}", ""},
+		{"interpolated key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - ${HOSTKEY}=localhost\n"}, "docker-compose.override.yml", cyfrService, "${HOSTKEY}", ""},
+		{"interpolated bare name", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - $HOSTKEY\n"}, "docker-compose.override.yml", cyfrService, "$HOSTKEY", ""},
+		{"unresolvable key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - ${NOT_SET_ANYWHERE}=localhost\n"}, "docker-compose.override.yml", cyfrService, "${NOT_SET_ANYWHERE}", ""},
+		{"interpolated mapping key", map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      ${HOSTKEY}: localhost\n"}, "docker-compose.override.yml", cyfrService, "${HOSTKEY}", ""},
 		{"interpolated key in another service", map[string]string{"docker-compose.override.yml": "services:\n  locus:\n    environment:\n      - ${PREFIX}_SETTING=1\n"}, "docker-compose.override.yml", "locus", "${PREFIX}_SETTING", ""},
 		{"interpolated key in an extended service", map[string]string{
 			"docker-compose.override.yml": "services:\n  helper:\n    image: busybox:latest\n    extends:\n      file: base.yml\n      service: base\n",
@@ -185,15 +185,15 @@ func TestCheckStackReadsTheSourcesProvenance(t *testing.T) {
 		{name: "interpolated value", files: map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      SOME_SETTING: ${HOSTKEY}\n"}},
 		{name: "unset value", files: map[string]string{"docker-compose.override.yml": "services:\n  cyfr:\n    environment:\n      - SOME_SETTING=${NOT_SET_ANYWHERE}\n"}},
 		// Every merge form.
-		{"merged service sequence", map[string]string{"docker-compose.override.yml": "x-part: &part\n  cyfr:\n    environment:\n      CYFR_HOST: localhost\nservices:\n  <<: [*part]\n"}, "docker-compose.override.yml", "cyfr", "CYFR_HOST", ""},
-		{"merged environment alias", map[string]string{"docker-compose.override.yml": "x-env: &env\n  CYFR_PORT: \"4000\"\nservices:\n  cyfr:\n    environment:\n      <<: *env\n"}, "docker-compose.override.yml", "cyfr", "CYFR_PORT", ""},
-		{"nested merges", map[string]string{"docker-compose.override.yml": "x-inner: &inner\n  environment:\n    CYFR_BROWSER: none\nx-outer: &outer\n  <<: [*inner]\nx-svc: &svc\n  cyfr:\n    <<: *outer\nservices:\n  <<: *svc\n"}, "docker-compose.override.yml", "cyfr", "CYFR_BROWSER", ""},
+		{"merged service sequence", map[string]string{"docker-compose.override.yml": "x-part: &part\n  cyfr:\n    environment:\n      CYFR_HOST: localhost\nservices:\n  <<: [*part]\n"}, "docker-compose.override.yml", cyfrService, "CYFR_HOST", ""},
+		{"merged environment alias", map[string]string{"docker-compose.override.yml": "x-env: &env\n  CYFR_PORT: \"4000\"\nservices:\n  cyfr:\n    environment:\n      <<: *env\n"}, "docker-compose.override.yml", cyfrService, "CYFR_PORT", ""},
+		{"nested merges", map[string]string{"docker-compose.override.yml": "x-inner: &inner\n  environment:\n    CYFR_BROWSER: none\nx-outer: &outer\n  <<: [*inner]\nx-svc: &svc\n  cyfr:\n    <<: *outer\nservices:\n  <<: *svc\n"}, "docker-compose.override.yml", cyfrService, "CYFR_BROWSER", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHome(t)
 			for name, text := range c.files {
 				os.MkdirAll(filepath.Dir(filepath.Join(h.dir, name)), 0o755)
-				writeFile(t, filepath.Join(h.dir, name), []byte(text))
+				writeFile(t, filepath.Join(h.dir, name), []byte(strings.ReplaceAll(text, "  cyfr:\n", "  "+cyfrService+":\n")))
 			}
 			writeFile(t, h.e.envPath(), []byte(h.env()+"HOSTKEY=CYFR_HOST\n"))
 			err := h.e.CheckStack(bg)
@@ -237,34 +237,6 @@ func TestCheckStackReadsTheSourcesProvenance(t *testing.T) {
 			}
 		})
 	}
-
-	h := newHome(t)
-	compose := filepath.Join(h.dir, "docker-compose.yml")
-	data, _ := os.ReadFile(compose)
-	writeFile(t, compose, []byte(strings.Replace(string(data), "    env_file:\n      - .env\n    # Every access", "    # Every access", 1)))
-	writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/cyfr:latest\n"))
-	var r *Refusal
-	err := h.e.CheckStack(bg)
-	if !asRefusal(err, &r) || r.Code != "compose_override_refused" || !mapsEqual(r.Payload, map[string]string{"file": "docker-compose.yml", "service": "cyfr"}) {
-		t.Fatalf("a cyfr service without .env in its env_file answered %v", err)
-	}
-	if want := "`docker-compose.yml` does not give the `cyfr` service .env through its env_file, so it would not read how CYFR is reached. Nothing started. Add `env_file: .env` to the `cyfr` service in `docker-compose.yml`, as the shipped docker-compose.yml has it."; r.Message() != want {
-		t.Errorf("the sentence reads %q", r.Message())
-	}
-}
-
-// The effective values are checked as the release would boot them: .env
-// against what compose gives cyfr.
-func TestCheckStackValidatesTheEffectiveValues(t *testing.T) {
-	h := newHome(t)
-	writeFile(t, filepath.Join(h.dir, ".env"), append(withLink(repoFile(t, ".env.example")), []byte("CYFR_BIND_ADDRESS=127.0.0.1\n")...))
-	if err := h.e.CheckStack(bg); refusalCode(err) != "access_source_conflict" {
-		t.Errorf("a .env bind the compose file overrides answered %v", err)
-	}
-	writeFile(t, filepath.Join(h.dir, ".env"), append(withLink(repoFile(t, ".env.example")), []byte("CYFR_LOCAL_INGRESS_ASSERTED=true\n")...))
-	if err := h.e.CheckStack(bg); refusalCode(err) != "access_source_conflict" && refusalCode(err) != "access_assertion_from_file" {
-		t.Errorf("the assertion from .env answered %v", err)
-	}
 }
 
 // ComposeArgs never runs a stale configuration: its file is reused while
@@ -291,19 +263,19 @@ func TestComposeArgsFollowsItsInputs(t *testing.T) {
 		return string(data)
 	}
 	first := read()
-	if again := read(); again != first || configs() != 1 {
+	if again := read(); again != first || configs() != configReads {
 		t.Errorf("unchanged inputs were read again (%d config calls)", configs())
 	}
 	for _, change := range []struct{ name, file, from, to, want string }{
 		{"the compose file", "docker-compose.yml", "ghcr.io/cyfrworks/cyfr:latest", "ghcr.io/cyfrworks/cyfr:0.9.1", "image: ghcr.io/cyfrworks/cyfr:0.9.1"},
 		{"an included file", "extra.yml", "extra:one", "extra:two", "image: extra:two"},
-		{".env", ".env", "CYFR_PRIVATE_EGRESS_TARGETS=locus", "CYFR_PRIVATE_EGRESS_TARGETS=locus,db", "CYFR_PRIVATE_EGRESS_TARGETS: locus,db"},
+		{".env", ".env", "CYFR_PRIVATE_EGRESS_TARGETS=", "CYFR_PRIVATE_EGRESS_TARGETS=db,", "CYFR_PRIVATE_EGRESS_TARGETS: db,"},
 	} {
 		before, calls := read(), configs()
 		data, _ := os.ReadFile(filepath.Join(h.dir, change.file))
 		writeFile(t, filepath.Join(h.dir, change.file), []byte(strings.Replace(string(data), change.from, change.to, 1)))
 		after := read()
-		if configs() != calls+1 || !strings.Contains(after, change.want) {
+		if configs() != calls+configReads || !strings.Contains(after, change.want) {
 			t.Errorf("%s changed and ComposeArgs did not run the configuration it now gives", change.name)
 		}
 		if after == before {

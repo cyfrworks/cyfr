@@ -197,7 +197,7 @@ func managedPresent() ([]string, error) {
 			names = append(names, name)
 		}
 	}
-	for _, root := range []string{"wit", "aqua"} {
+	for _, root := range scaffold.Folders {
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				if p == root && errors.Is(err, fs.ErrNotExist) {

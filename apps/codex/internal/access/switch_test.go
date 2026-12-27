@@ -163,7 +163,7 @@ func TestRollbackStopsTheTargetBeforeRestoringTheOldHead(t *testing.T) {
 	}
 	between := calls[unhealthy:restored]
 	stop := slices.IndexFunc(between, func(c fakeCall) bool {
-		return c.Args[0] == "stop" && slices.Contains(c.Args, "cyfr") && slices.Contains(c.Args, "home-caddy-1")
+		return c.Args[0] == "stop" && slices.Contains(c.Args, cyfrName) && slices.Contains(c.Args, "home-caddy-1")
 	})
 	if stop < 0 {
 		t.Errorf("the target's proxy and cyfr were not stopped before .env was restored: %v", between)
@@ -199,7 +199,7 @@ func TestFailedStopIsUncertainThenResumeConverges(t *testing.T) {
 	if refusalCode(err) != "access_uncertain" || rc.State != "accepted" || rc.Phase != "uncertain" {
 		t.Fatalf("switch answered %+v, %v", rc, err)
 	}
-	if !slices.Contains(rc.Observed, "cyfr") || !strings.Contains(rc.Payload["observed"], "cyfr") {
+	if !slices.Contains(rc.Observed, cyfrService) || !strings.Contains(rc.Payload["observed"], "cyfr") {
 		t.Errorf("uncertain names %v / %q, not cyfr", rc.Observed, rc.Payload["observed"])
 	}
 	if h.env() != old {
