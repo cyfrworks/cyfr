@@ -10,9 +10,9 @@ use prima::json::{self, Value as Json};
 use prima::{Refusal, Revision, ScopeSet};
 
 use crate::tables::{
-    ADD_ITEM, ADD_SOURCES, DROP_ITEM, DROP_SOURCES, DROP_VECTOR, FORGET, FORGOTTEN, FREE_NUMBER,
-    ForgottenRow, HEARD, HEARD_LAST, ITEM, ItemRow, LAST_PLACE, LEARN_AGAIN, PlaceRow,
-    SAME_SOURCES, SourcesRow, integer, json,
+    ADD_ITEM, ADD_SOURCES, DROP_ITEM, DROP_SOURCES, DROP_VECTOR, FORGET, FORGOTTEN, ForgottenRow,
+    HEARD, HEARD_LAST, ITEM, ItemRow, LAST_PLACE, LEARN_AGAIN, NEXT_NUMBER, PlaceRow, SAME_SOURCES,
+    SourcesRow, integer, json,
 };
 
 /// The most characters kept of anything. A message has no more.
@@ -213,8 +213,8 @@ fn numbered(rows: &impl ScopedTx, scopes: &ScopeSet) -> Result<u64, Refusal> {
     if let Some(there) = there {
         return Ok(there.number);
     }
-    let free: Option<PlaceRow> = rows.one(FREE_NUMBER, ())?;
-    let number = free.ok_or(StoreError::Internal)?.0;
+    let next: Option<PlaceRow> = rows.one(NEXT_NUMBER, ())?;
+    let number = next.ok_or(StoreError::Internal)?.0;
     rows.run(ADD_SOURCES, [("number", integer(number)), of])?;
     Ok(number)
 }
@@ -431,40 +431,6 @@ mod tests {
         file.does(|rows| Learned::from(said).keep(rows, AT)).await;
         let number = read_by_hand(&file.0, "SELECT number FROM aqua_memory_sources");
         assert_eq!(number[0][0].1, "1");
-    }
-
-    /// Each new set has the least number that is free, wherever that is.
-    #[tokio::test]
-    async fn a_number_that_is_free_is_given_again() {
-        let file = File::new("numbers");
-        let keeps = async |number: u64| {
-            let said = message_of(number, "said", threads([number]));
-            file.does(move |rows| Learned::from(said).keep(rows, AT))
-                .await;
-        };
-        let gives_up = async |number: u64| {
-            let id = message_of(number, "", ScopeSet::new()).id.to_string();
-            file.does(move |rows| forgets(rows, &id).map(drop)).await;
-        };
-        let numbers = || {
-            let sql = "SELECT s.number FROM aqua_memory_items i
-                JOIN aqua_memory_sources s ON s.number = i.sources ORDER BY i.place";
-            let rows = read_by_hand(&file.0, sql).into_iter();
-            rows.map(|row| row[0].1.clone())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        for number in 1..=5 {
-            keeps(number).await;
-        }
-        assert_eq!(numbers(), "1 2 3 4 5");
-        for number in [1, 3, 4] {
-            gives_up(number).await;
-        }
-        for number in 6..=9 {
-            keeps(number).await;
-        }
-        assert_eq!(numbers(), "2 5 1 3 4 6");
     }
 
     /// A set goes as the last thing of it is written from another.

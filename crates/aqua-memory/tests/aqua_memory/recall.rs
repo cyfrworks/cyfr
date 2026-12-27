@@ -275,14 +275,14 @@ async fn what_was_forgotten_says_nothing_of_what_is_learned_since() {
     let memory = home.memory(source);
     home.says(own(), [message_id(1), message_id(2)]).await;
     memory.catches_up().await.unwrap();
-    let this = json!({ "memory": message_id(1).to_string() });
+    let this = json!({ "memory": message_id(2).to_string() });
     assert_eq!(home.forgets(&memory, me(), this).await, Ok(true));
     home.says(own(), [message_id(3), message_id(4)]).await;
     memory.catches_up().await.unwrap();
-    let found = ["from nowhere", "from the pair", "from the studio again"];
+    let found = ["from nowhere", "from the studio", "from the studio again"];
     assert_eq!(home.texts(&memory, me(), "from").await, found);
     home.rights.unseat(me(), studio());
-    assert_eq!(home.texts(&memory, me(), "from").await, found[..2]);
+    assert_eq!(home.texts(&memory, me(), "from").await, found[..1]);
 }
 
 #[tokio::test]

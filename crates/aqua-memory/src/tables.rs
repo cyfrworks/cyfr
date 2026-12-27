@@ -65,32 +65,27 @@ arca::statements! { AquaMemoryTables;
         WHERE s.source_scopes = :source_scopes";
     SOURCES = query "SELECT s.number, s.source_scopes FROM own_aqua_memory_sources s
         ORDER BY s.number";
-    // The least number that no set has. They are looked through only where
-    // one between them is free.
-    FREE_NUMBER = query "SELECT CASE
-            WHEN count(*) = coalesce(max(s.number), 0) THEN count(*) + 1
-            WHEN min(s.number) > 1 THEN 1
-            ELSE (SELECT t.number + 1 FROM own_aqua_memory_sources t
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM own_aqua_memory_sources n WHERE n.number = t.number + 1
-                ) ORDER BY t.number LIMIT 1)
-        END AS place FROM own_aqua_memory_sources s";
+    // Found by the key's end alone, however many sets there are. One that is
+    // free between them stays so.
+    NEXT_NUMBER = query "SELECT coalesce(max(s.number), 0) + 1 AS place
+        FROM own_aqua_memory_sources s";
     // A set that nothing is written from any more.
     DROP_SOURCES = delete aqua_memory_sources where "number = :number AND NOT EXISTS (
         SELECT 1 FROM own_aqua_memory_items i WHERE i.sources = :number
     )";
-    // `:shown` has a byte for each set of sources, at the place of its number:
-    // 1 where what was written from it is shown. What is not is left out
-    // before any limit, and takes no place that something else would have.
+    // `:ids` are the numbers of the sets that are shown where `:want` is 1, and
+    // of those that are not where it is 0, each between commas. What is not
+    // shown is left out before any limit, and takes no place that something
+    // else would have.
     LISTED = query "SELECT i.* FROM own_aqua_memory_items i
         WHERE i.place < :place AND i.published_fence IS NOT NULL
-            AND hex(substr(:shown, i.sources, 1)) = '01'
+            AND (instr(:ids, ',' || i.sources || ',') > 0) = :want
         ORDER BY i.place DESC LIMIT :limit";
     RECALL = search aqua_memory_fts for ":words" in "own_aqua_memory_items i"
-        where "hex(substr(:shown, i.sources, 1)) = '01'" limit 50;
+        where "(instr(:ids, ',' || i.sources || ',') > 0) = :want" limit 50;
     VECTORS = query "SELECT v.source_event, v.vector FROM own_aqua_memory_vectors v
         CROSS JOIN own_aqua_memory_items i ON i.source_event = v.source_event
-        WHERE v.embedder = :embedder AND hex(substr(:shown, i.sources, 1)) = '01'
+        WHERE v.embedder = :embedder AND (instr(:ids, ',' || i.sources || ',') > 0) = :want
         ORDER BY v.place DESC LIMIT 1000";
 
     ADD_VECTOR = insert aqua_memory_vectors (source_event, place, embedder, vector);
@@ -200,8 +195,8 @@ impl Record for ForgottenRow {
     }
 }
 
-/// A place in a scope: of the last thing learned there, or of a set's number
-/// that is free.
+/// A place in a scope: of the last thing learned there, or the number of the
+/// next set.
 pub(crate) struct PlaceRow(pub(crate) u64);
 
 impl Record for PlaceRow {

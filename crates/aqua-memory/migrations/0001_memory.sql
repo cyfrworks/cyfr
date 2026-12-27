@@ -2,7 +2,7 @@
 -- Copyright 2026 CYFR Works Inc.
 
 -- Every set of scopes that something remembered was written from, numbered in
--- the scope it is remembered in: each new one by the least number that is free.
+-- the scope it is remembered in: each new one after the last there is.
 -- Few things have a set of their own, and which sets may be shown is decided
 -- once for each and not for each thing. A set goes with the last thing of it.
 CREATE TABLE aqua_memory_sources (
