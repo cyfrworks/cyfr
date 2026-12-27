@@ -26,9 +26,10 @@ const OF_EVERY_CRATE: [&str; 8] = [
 /// Files outside of a crate, and the crates that read them. The rules of
 /// authority are compiled into Sanctum, which decides by them, and the
 /// generator reads them each time it reads the catalog, which it holds to
-/// them.
+/// them. What a change of any contract affects is this crate's to say, and its
+/// tests hold what it says to the contracts that are there.
 const READ_BY: [(&str, &[&str]); 4] = [
-    ("contracts/", &["contracts-gen"]),
+    ("contracts/", &["contracts-gen", "workspace-check"]),
     ("contracts/authority.json", &["sanctum"]),
     ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
     ("seed/", &["aqua", "compendium", "opus"]),
@@ -41,10 +42,10 @@ const READ_BY: [(&str, &[&str]); 4] = [
 const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
 /// The suites that run a part of Prism, each carried part, the stand-in for
-/// the hosting daemon, what the release proofs stand on and a home's two
-/// programs as they are deployed: whether it reads the wires, and its own
+/// the hosting daemon, what the release proofs stand on, a home's two programs
+/// as they are deployed and the slice through them all: whether it reads the wires, and its own
 /// files.
-const SUITES: [(&str, bool, &[&str]); 10] = [
+const SUITES: [(&str, bool, &[&str]); 11] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -92,6 +93,9 @@ const SUITES: [(&str, bool, &[&str]); 10] = [
             "wit/",
         ],
     ),
+    // Whatever else it is a proof of runs it by its own suites, and the whole
+    // of it at each full check.
+    ("slice", false, &["scripts/v2/slice-proof/"]),
 ];
 
 /// What the generator writes for each family into `cyfrd`: another entry of
@@ -193,7 +197,7 @@ mod tests {
     /// The changed crates, those to check and the suites.
     fn with(paths: &[&str], contract: bool) -> [String; 3] {
         let scratch = Scratch::new("affected");
-        let crates: [(&str, &str, &[&str]); 6] = [
+        let crates: [(&str, &str, &[&str]); 7] = [
             ("prima", "crates/prima", &[]),
             ("sanctum", "crates/sanctum", &["prima"]),
             ("aqua-core", "crates/aqua-core", &["prima"]),
@@ -204,6 +208,7 @@ mod tests {
                 &["aqua", "aqua-core", "sanctum", "prima"],
             ),
             ("contracts-gen", "contracts/gen", &[]),
+            ("workspace-check", "crates/workspace-check", &[]),
         ];
         let folders: Vec<&str> = crates.iter().map(|(_, folder, _)| *folder).collect();
         scratch.write(
@@ -227,7 +232,7 @@ mod tests {
 
     const WIRED: &str = "codex harness keeper prism-kernel runner";
     const WIRED_AND_STACK: &str = "codex harness keeper prism-kernel runner stack";
-    const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum";
+    const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum workspace-check";
 
     #[test]
     fn a_crate_is_checked_with_those_that_depend_on_it_directly() {
@@ -235,14 +240,14 @@ mod tests {
             ("crates/aqua-core/src/turn.rs", "aqua aqua-core cyfrd"),
             ("crates/aqua/src/lib.rs", "aqua cyfrd"),
             ("crates/cyfrd/src/main.rs", "cyfrd"),
-            ("contracts/gen/src/main.rs", "contracts-gen"),
+            ("contracts/gen/src/main.rs", "contracts-gen workspace-check"),
             (
                 "contracts/generated/conformance/thread.json",
-                "contracts-gen cyfrd",
+                "contracts-gen cyfrd workspace-check",
             ),
             (
                 "contracts/authority.json",
-                "aqua contracts-gen cyfrd sanctum",
+                "aqua contracts-gen cyfrd sanctum workspace-check",
             ),
             ("Cargo.lock", ALL),
             ("crates/build/index.rs", ALL),
@@ -254,15 +259,17 @@ mod tests {
     }
 
     /// Sanctum is built from the rules of authority and the generator holds
-    /// the catalog to them: a change of them is a change of both, and of no
-    /// other crate. The catalog beside them is the generator's to read.
+    /// the catalog to them: a change of them is a change of both, and of what
+    /// reads every contract. The catalog beside them is the generator's to
+    /// read, and this crate's to say whom it affects.
     #[test]
     fn the_rules_of_authority_change_whoever_reads_them() {
         let said = of(&["contracts/authority.json"]);
-        assert_eq!(said[0], "contracts-gen sanctum");
-        assert_eq!(said[1], "aqua contracts-gen cyfrd sanctum");
+        assert_eq!(said[0], "contracts-gen sanctum workspace-check");
+        assert_eq!(said[1], "aqua contracts-gen cyfrd sanctum workspace-check");
         let beside = of(&["contracts/catalog/thread.yaml"]);
-        assert_eq!(beside[..2], ["contracts-gen", "contracts-gen"]);
+        let readers = "contracts-gen workspace-check";
+        assert_eq!(beside[..2], [readers, readers]);
     }
 
     /// The catalog's examples are what each surface is held to: the program
@@ -270,7 +277,7 @@ mod tests {
     #[test]
     fn the_examples_change_whoever_is_held_to_them() {
         let said = of(&["contracts/generated/conformance/thread.json"]);
-        assert_eq!(said[0], "contracts-gen cyfrd emissary");
+        assert_eq!(said[0], "contracts-gen cyfrd emissary workspace-check");
     }
 
     #[test]
@@ -308,6 +315,7 @@ mod tests {
             ("scripts/v2/rings.sh", "prism-rings"),
             ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
             ("scripts/v2/measure/measure.py", ""),
+            ("scripts/v2/slice-proof/proof.mjs", "slice"),
             ("scripts/v2/harness.sh", "harness"),
             ("tests/browser/harness-v2.sh", "harness"),
             ("tests/lib/home.mjs", "harness"),
