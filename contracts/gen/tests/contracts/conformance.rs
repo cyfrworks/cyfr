@@ -881,6 +881,74 @@ fn every_call_is_taken_or_refused_as_its_owner_declared_it() {
     );
 }
 
+/// The places of `kind` that a caller may fill, each by the names that lead
+/// to it. What is within itself is followed once.
+fn places<'f>(
+    family: &'f Family,
+    kind: &'f Type,
+    at: &str,
+    within: &[&'f str],
+) -> BTreeSet<String> {
+    let mut within = within.to_vec();
+    if let Type::Ref(name) = kind {
+        if within.contains(&name.as_str()) {
+            return BTreeSet::new();
+        }
+        within.push(name);
+    }
+    let members: Vec<(&str, &Type)> = match family.resolved(kind) {
+        Type::Object(object) => {
+            let fields = object.fields.iter();
+            fields.map(|it| (it.name.as_str(), &it.kind)).collect()
+        }
+        Type::OneOf(cases) => cases.iter().map(|(name, held)| (&**name, held)).collect(),
+        Type::List { items, .. } => return places(family, items, at, &within),
+        _ => Vec::new(),
+    };
+    let mut found = BTreeSet::new();
+    for (name, held) in members {
+        let at = format!("{at}.{name}");
+        found.extend(places(family, held, &at, &within));
+        found.insert(at);
+    }
+    found
+}
+
+/// The places that `value` fills.
+fn filled(value: &Value, at: &str, found: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(members) => {
+            for (name, held) in members {
+                let at = format!("{at}.{name}");
+                filled(held, &at, found);
+                found.insert(at);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|held| filled(held, at, found)),
+        _ => {}
+    }
+}
+
+/// Whatever a caller may say, at each place where they may say it, is said in
+/// an example that is accepted: also where a shape is met a second time.
+#[test]
+fn whatever_a_call_may_have_is_accepted_somewhere() {
+    let suite = Suite::catalog();
+    let mut missing = Vec::new();
+    for (family, op, examples) in suite.operations() {
+        let mut found = BTreeSet::new();
+        let calls = examples["calls"].as_array().unwrap().iter();
+        for case in calls.filter(|case| case["expect"] == "accepted") {
+            filled(&spelled(&case["args"]), "", &mut found);
+        }
+        let args = Type::Object(op.args.clone());
+        let all = places(family, &args, "", &[]);
+        let all = all.difference(&found);
+        missing.extend(all.map(|at| format!("{}{at}", op.name)));
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
 /// What comes to a door and is no call of it.
 #[test]
 fn a_door_answers_what_is_no_call_too() {

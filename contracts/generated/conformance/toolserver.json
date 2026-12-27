@@ -423,6 +423,38 @@
         },
         {
           "args": {
+            "at": {
+              "url": {
+                "attached": {
+                  "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                  "header": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "template": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                "url": {
+                  "$repeat": [
+                    "a",
+                    512
+                  ]
+                }
+              }
+            },
+            "server": "a"
+          },
+          "expect": "accepted",
+          "why": "at url with all it may have"
+        },
+        {
+          "args": {
+            "at": {
+              "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "server": "a"
+          },
+          "expect": "accepted",
+          "why": "at program with all it may have"
+        },
+        {
+          "args": {
             "at": "url",
             "server": "a"
           },
@@ -1644,6 +1676,40 @@
           },
           "expect": "refused",
           "why": "at two of its cases"
+        },
+        {
+          "args": {
+            "at": {
+              "url": {
+                "attached": {
+                  "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                  "header": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "template": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                "url": {
+                  "$repeat": [
+                    "a",
+                    512
+                  ]
+                }
+              }
+            },
+            "seen": 1,
+            "server": "a"
+          },
+          "expect": "accepted",
+          "why": "at url with all it may have"
+        },
+        {
+          "args": {
+            "at": {
+              "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "seen": 1,
+            "server": "a"
+          },
+          "expect": "accepted",
+          "why": "at program with all it may have"
         },
         {
           "args": {

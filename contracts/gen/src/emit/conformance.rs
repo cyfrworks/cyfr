@@ -5,8 +5,8 @@
 //! call that is well formed, one that breaks each rule its schema states,
 //! those its family wrote by hand, and each answer at its least and its most.
 //!
-//! What breaks a shape that several places name is told where it is met first,
-//! and of each of the others that it holds that shape and no text.
+//! What breaks a shape that several places name is told where it is met first.
+//! Each of the others holds one that has all it may, and no text.
 //!
 //! A long text is written `{"$repeat": [text, times]}`, and a list of one
 //! item many times `{"$repeat": [[item], times]}`.
@@ -191,7 +191,9 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
     if let (Type::Ref(name), Type::Object(_) | Type::OneOf(_)) = (kind, is)
         && !told.insert(name)
     {
-        return vec![refused("a text", json!("x"))];
+        let mut edges = populated(family, kind);
+        edges.push(refused("a text", json!("x")));
+        return edges;
     }
     match is {
         Type::Text {
@@ -276,6 +278,7 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
                 let both = Map::from_iter([sampled(first), sampled(second)]);
                 edges.push(refused("two of its cases", both.into()));
             }
+            edges.extend(populated(family, is));
             for (name, kind) in cases {
                 edges.push(refused("a case by its name alone", json!(name)));
                 edges.extend(
@@ -295,6 +298,20 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
             ),
         ],
         Type::Ref(_) => unreachable!("a resolved type is no reference"),
+    }
+}
+
+/// `kind` with all it may have, and each of its cases so where it has some.
+fn populated(family: &Family, kind: &Type) -> Vec<Edge> {
+    let whole = |value| Edge::new("with all it may have", value, true);
+    match family.resolved(kind) {
+        Type::OneOf(cases) => cases
+            .iter()
+            .map(|(name, held)| {
+                whole(sample(family, held, Size::Most)).within(name, |value| json!({ name: value }))
+            })
+            .collect(),
+        kind => vec![whole(sample(family, kind, Size::Most))],
     }
 }
 

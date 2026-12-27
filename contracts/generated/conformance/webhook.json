@@ -754,6 +754,48 @@
               "header": "a"
             },
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "input": {}
+              }
+            },
+            "title": "a"
+          },
+          "expect": "accepted",
+          "why": "starts reagent with all it may have"
+        },
+        {
+          "args": {
+            "sent": {
+              "delivery": "a",
+              "header": "a"
+            },
+            "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "starts": {
+              "thread": {
+                "note": {
+                  "$repeat": [
+                    "a",
+                    512
+                  ]
+                },
+                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+              }
+            },
+            "title": "a"
+          },
+          "expect": "accepted",
+          "why": "starts thread with all it may have"
+        },
+        {
+          "args": {
+            "sent": {
+              "delivery": "a",
+              "header": "a"
+            },
+            "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "starts": "reagent",
             "title": "a"
           },

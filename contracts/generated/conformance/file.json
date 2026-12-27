@@ -2227,6 +2227,36 @@
         },
         {
           "args": {
+            "content": {
+              "text": {
+                "$repeat": [
+                  "a",
+                  917504
+                ]
+              }
+            },
+            "path": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "content text with all it may have"
+        },
+        {
+          "args": {
+            "content": {
+              "base64": {
+                "$repeat": [
+                  "a",
+                  917504
+                ]
+              }
+            },
+            "path": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "content base64 with all it may have"
+        },
+        {
+          "args": {
             "content": "text",
             "path": "aaaaa"
           },

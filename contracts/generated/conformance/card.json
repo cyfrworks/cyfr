@@ -211,6 +211,79 @@
         {
           "args": {
             "acts": [
+              {
+                "answer": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "picked": {
+                    "$repeat": [
+                      [
+                        7
+                      ],
+                      8
+                    ]
+                  },
+                  "question": "aaaaaaaaaaaaaaaa",
+                  "words": {
+                    "$repeat": [
+                      "a",
+                      4096
+                    ]
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "acts with an item answer with all it may have"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "change": {
+                  "base": 9007199254740991,
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "set": {
+                    "params": {
+                      "$repeat": [
+                        "a",
+                        4096
+                      ]
+                    },
+                    "text": {
+                      "$repeat": [
+                        "a",
+                        4096
+                      ]
+                    },
+                    "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "acts with an item change with all it may have"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "acts with an item dismiss with all it may have"
+        },
+        {
+          "args": {
+            "acts": [
               "answer"
             ],
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"

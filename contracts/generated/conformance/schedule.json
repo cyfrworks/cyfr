@@ -629,6 +629,50 @@
         },
         {
           "args": {
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "accepted",
+          "why": "starts reagent with all it may have"
+        },
+        {
+          "args": {
+            "starts": {
+              "thread": {
+                "note": {
+                  "$repeat": [
+                    "a",
+                    4096
+                  ]
+                },
+                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "accepted",
+          "why": "starts thread with all it may have"
+        },
+        {
+          "args": {
             "starts": "reagent",
             "title": "a",
             "when": {
@@ -1591,6 +1635,43 @@
           },
           "expect": "refused",
           "why": "when two of its cases"
+        },
+        {
+          "args": {
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "zone": 840
+              }
+            }
+          },
+          "expect": "accepted",
+          "why": "when cron with all it may have"
+        },
+        {
+          "args": {
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "at": 9007199254740991
+            }
+          },
+          "expect": "accepted",
+          "why": "when at with all it may have"
         },
         {
           "args": {

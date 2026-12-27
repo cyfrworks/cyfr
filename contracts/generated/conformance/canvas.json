@@ -161,6 +161,66 @@
         },
         {
           "args": {
+            "did": {
+              "pressed": {}
+            },
+            "node": "a",
+            "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "did pressed with all it may have"
+        },
+        {
+          "args": {
+            "did": {
+              "moved": 9007199254740991
+            },
+            "node": "a",
+            "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "did moved with all it may have"
+        },
+        {
+          "args": {
+            "did": {
+              "switched": true
+            },
+            "node": "a",
+            "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "did switched with all it may have"
+        },
+        {
+          "args": {
+            "did": {
+              "sent": {
+                "$repeat": [
+                  [
+                    {
+                      "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "value": {
+                        "yes": true
+                      }
+                    }
+                  ],
+                  16
+                ]
+              }
+            },
+            "node": "a",
+            "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "did sent with all it may have"
+        },
+        {
+          "args": {
             "did": "pressed",
             "node": "a",
             "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -585,6 +645,75 @@
           },
           "expect": "refused",
           "why": "did sent with an item value two of its cases"
+        },
+        {
+          "args": {
+            "did": {
+              "sent": [
+                {
+                  "key": "a",
+                  "value": {
+                    "words": {
+                      "$repeat": [
+                        "a",
+                        2000
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "node": "a",
+            "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "did sent with an item value words with all it may have"
+        },
+        {
+          "args": {
+            "did": {
+              "sent": [
+                {
+                  "key": "a",
+                  "value": {
+                    "picked": {
+                      "$repeat": [
+                        [
+                          31
+                        ],
+                        32
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "node": "a",
+            "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "did sent with an item value picked with all it may have"
+        },
+        {
+          "args": {
+            "did": {
+              "sent": [
+                {
+                  "key": "a",
+                  "value": {
+                    "yes": true
+                  }
+                }
+              ]
+            },
+            "node": "a",
+            "seen": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "did sent with an item value yes with all it may have"
         },
         {
           "args": {
@@ -1491,6 +1620,197 @@
           },
           "expect": "refused",
           "why": "ops with an item two of its cases"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "align_to": {
+                    "gap": 2000,
+                    "line_up": "end",
+                    "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "side": "over"
+                  },
+                  "at": {
+                    "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "inside": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "is": {
+                    "measure": {
+                      "along": "z",
+                      "from": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "to": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  },
+                  "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "rect": {
+                    "h": 20000,
+                    "w": 20000,
+                    "x": 1000000,
+                    "y": 1000000
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "align_to": {
+                    "gap": 2000,
+                    "line_up": "end",
+                    "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "side": "over"
+                  },
+                  "hidden": true,
+                  "locked": true,
+                  "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "rect": {
+                    "h": 20000,
+                    "w": 20000,
+                    "x": 1000000,
+                    "y": 1000000
+                  },
+                  "to": {
+                    "measure": {
+                      "along": "z",
+                      "from": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "to": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  },
+                  "without": {
+                    "$repeat": [
+                      [
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      ],
+                      32
+                    ]
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "place": {
+                  "at": {
+                    "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "inside": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item place with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "remove": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item remove with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "bring": {
+                  "asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "file": {
+                    "$repeat": [
+                      "a",
+                      1024
+                    ]
+                  },
+                  "seen": 9007199254740991
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item bring with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "undo": 9007199254740991
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item undo with all it may have"
         },
         {
           "args": {
@@ -2609,6 +2929,909 @@
           },
           "expect": "refused",
           "why": "ops with an item add is two of its cases"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "card": {
+                      "layout": {
+                        "columns": 24,
+                        "flow": "grid",
+                        "gap": 2000,
+                        "line_up": "stretch",
+                        "pad": 2000
+                      },
+                      "shows": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          4096
+                        ]
+                      },
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "tone": "bad"
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is card with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "table": {
+                      "columns": {
+                        "$repeat": [
+                          [
+                            {
+                              "holds": "date",
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                            }
+                          ],
+                          24
+                        ]
+                      },
+                      "falling": true,
+                      "rows": {
+                        "$repeat": [
+                          [
+                            {
+                              "about": {
+                                "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "node_index": 4095,
+                                "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "point": {
+                                  "x": 10000000000,
+                                  "y": 10000000000,
+                                  "z": 10000000000
+                                },
+                                "side": "left"
+                              },
+                              "cells": {
+                                "$repeat": [
+                                  [
+                                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                                  ],
+                                  24
+                                ]
+                              },
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                            }
+                          ],
+                          200
+                        ]
+                      },
+                      "sort_by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is table with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "form": {
+                      "fields": {
+                        "$repeat": [
+                          [
+                            {
+                              "asks": "yes_or_no",
+                              "choices": {
+                                "$repeat": [
+                                  [
+                                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                                  ],
+                                  32
+                                ]
+                              },
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "needed": true
+                            }
+                          ],
+                          16
+                        ]
+                      },
+                      "send": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is form with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "chart": {
+                      "along": {
+                        "$repeat": [
+                          [
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                          ],
+                          200
+                        ]
+                      },
+                      "decimals": 6,
+                      "drawn_as": "pie",
+                      "series": {
+                        "$repeat": [
+                          [
+                            {
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "values": {
+                                "$repeat": [
+                                  [
+                                    9007199254740991
+                                  ],
+                                  200
+                                ]
+                              }
+                            }
+                          ],
+                          8
+                        ]
+                      },
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "unit": "aaaaaaaaaaaaaaaa"
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is chart with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "inspector": {
+                      "of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "shows": {
+                        "$repeat": [
+                          [
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                          ],
+                          32
+                        ]
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is inspector with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "slider": {
+                      "decimals": 6,
+                      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "least": 9007199254740991,
+                      "most": 9007199254740991,
+                      "moves": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "param": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      },
+                      "step": 9007199254740991,
+                      "tells": true,
+                      "unit": "count",
+                      "value": 9007199254740991
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is slider with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "toggle": {
+                      "is_on": true,
+                      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "moves": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "param": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      },
+                      "tells": true
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is toggle with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "button": {
+                      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "tone": "bad"
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is button with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "markdown": {
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          16384
+                        ]
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is markdown with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "group": {
+                      "fill": "aaaaaaaaaaaaaaaa",
+                      "layout": {
+                        "columns": 24,
+                        "flow": "grid",
+                        "gap": 2000,
+                        "line_up": "stretch",
+                        "pad": 2000
+                      },
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      },
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is group with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "shape": {
+                      "dashed": true,
+                      "fill": "aaaaaaaaaaaaaaaa",
+                      "form": "slanted",
+                      "line": "aaaaaaaaaaaaaaaa",
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          1024
+                        ]
+                      },
+                      "width": 64
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is shape with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "note": {
+                      "fill": "aaaaaaaaaaaaaaaa",
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          4096
+                        ]
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is note with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "connector": {
+                      "dashed": true,
+                      "form": "curve",
+                      "from": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "heads": "both",
+                      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "line": "aaaaaaaaaaaaaaaa",
+                      "to": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "width": 64
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is connector with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "stroke": {
+                      "line": "aaaaaaaaaaaaaaaa",
+                      "pen": "marker",
+                      "points": {
+                        "$repeat": [
+                          [
+                            20000
+                          ],
+                          2000
+                        ]
+                      },
+                      "width": 64
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is stroke with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "image": {
+                      "asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "fit": "cover",
+                      "says": {
+                        "$repeat": [
+                          "a",
+                          512
+                        ]
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is image with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "annotation": {
+                      "about": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "resolved": true,
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          1024
+                        ]
+                      },
+                      "tone": "bad"
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is annotation with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "scene": {
+                      "ground": "floor",
+                      "opens_at": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "sky": "aaaaaaaaaaaaaaaa",
+                      "unit": "inch"
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is scene with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "solid": {
+                      "again": {
+                        "step": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "x": 10000,
+                        "y": 10000,
+                        "z": 10000
+                      },
+                      "form": "wedge",
+                      "material": {
+                        "blocky": true,
+                        "color": "aaaaaaaaaaaaaaaa",
+                        "glow": "aaaaaaaaaaaaaaaa",
+                        "metal": 1000,
+                        "opacity": 1000,
+                        "rough": 1000,
+                        "texture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      },
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      },
+                      "size": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is solid with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "voxels": {
+                      "blocks": {
+                        "$repeat": [
+                          [
+                            {
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "material": {
+                                "blocky": true,
+                                "color": "aaaaaaaaaaaaaaaa",
+                                "glow": "aaaaaaaaaaaaaaaa",
+                                "metal": 1000,
+                                "opacity": 1000,
+                                "rough": 1000,
+                                "texture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                              }
+                            }
+                          ],
+                          64
+                        ]
+                      },
+                      "edge": 10000000000,
+                      "fills": {
+                        "$repeat": [
+                          [
+                            {
+                              "block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "from": {
+                                "x": 255,
+                                "y": 255,
+                                "z": 255
+                              },
+                              "to": {
+                                "x": 255,
+                                "y": 255,
+                                "z": 255
+                              }
+                            }
+                          ],
+                          300
+                        ]
+                      },
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is voxels with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "model": {
+                      "asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "face": "surprised",
+                      "made_from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "params": {
+                        "$repeat": [
+                          [
+                            {
+                              "decimals": 6,
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "least": 9007199254740991,
+                              "most": 9007199254740991,
+                              "step": 9007199254740991,
+                              "unit": "count",
+                              "value": 9007199254740991
+                            }
+                          ],
+                          64
+                        ]
+                      },
+                      "parts": {
+                        "$repeat": [
+                          [
+                            {
+                              "hidden": true,
+                              "material": {
+                                "blocky": true,
+                                "color": "aaaaaaaaaaaaaaaa",
+                                "glow": "aaaaaaaaaaaaaaaa",
+                                "metal": 1000,
+                                "opacity": 1000,
+                                "rough": 1000,
+                                "texture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                              },
+                              "node_index": 4095,
+                              "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                            }
+                          ],
+                          64
+                        ]
+                      },
+                      "plays": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      },
+                      "recipe": {
+                        "made_with": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "source": {
+                          "$repeat": [
+                            "a",
+                            16384
+                          ]
+                        }
+                      },
+                      "watches_you": true
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is model with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "light": {
+                      "color": "aaaaaaaaaaaaaaaa",
+                      "cone": 90000,
+                      "form": "spot",
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      },
+                      "strength": 100000
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is light with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "camera": {
+                      "eye": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      },
+                      "field": 120000,
+                      "looks_at": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is camera with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "measure": {
+                      "along": "z",
+                      "from": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "to": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is measure with all it may have"
         },
         {
           "args": {
@@ -11618,6 +12841,29 @@
                 "add": {
                   "is": {
                     "toggle": {
+                      "moves": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "param": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is toggle moves with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "toggle": {
                       "moves": "x"
                     }
                   },
@@ -12447,6 +13693,32 @@
                 "add": {
                   "is": {
                     "group": {
+                      "layout": {
+                        "columns": 24,
+                        "flow": "grid",
+                        "gap": 2000,
+                        "line_up": "stretch",
+                        "pad": 2000
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is group layout with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "group": {
                       "layout": "x"
                     }
                   },
@@ -12592,6 +13864,32 @@
           },
           "expect": "refused",
           "why": "ops with an item add is group pose at null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "group": {
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        }
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is group pose at with all it may have"
         },
         {
           "args": {
@@ -14820,6 +16118,36 @@
                 "add": {
                   "is": {
                     "connector": {
+                      "from": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is connector from with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "connector": {
                       "from": "x"
                     }
                   },
@@ -15205,6 +16533,36 @@
           },
           "expect": "refused",
           "why": "ops with an item add is connector to null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "connector": {
+                      "to": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is connector to with all it may have"
         },
         {
           "args": {
@@ -16522,6 +17880,36 @@
                 "add": {
                   "is": {
                     "annotation": {
+                      "about": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is annotation about with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "annotation": {
                       "about": "x"
                     }
                   },
@@ -17589,6 +18977,35 @@
           },
           "expect": "refused",
           "why": "ops with an item add is solid again step null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "solid": {
+                      "again": {
+                        "step": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "x": 1,
+                        "y": 1,
+                        "z": 1
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is solid again step with all it may have"
         },
         {
           "args": {
@@ -19252,6 +20669,38 @@
                 "add": {
                   "is": {
                     "solid": {
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is solid pose with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "solid": {
                       "pose": "x"
                     }
                   },
@@ -19301,6 +20750,30 @@
           },
           "expect": "refused",
           "why": "ops with an item add is solid size null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "solid": {
+                      "size": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is solid size with all it may have"
         },
         {
           "args": {
@@ -19803,6 +21276,39 @@
           },
           "expect": "refused",
           "why": "ops with an item add is voxels blocks with an item material null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "voxels": {
+                      "blocks": [
+                        {
+                          "key": "a",
+                          "material": {
+                            "blocky": true,
+                            "color": "aaaaaaaaaaaaaaaa",
+                            "glow": "aaaaaaaaaaaaaaaa",
+                            "metal": 1000,
+                            "opacity": 1000,
+                            "rough": 1000,
+                            "texture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is voxels blocks with an item material with all it may have"
         },
         {
           "args": {
@@ -21172,6 +22678,39 @@
                             "y": 0,
                             "z": 0
                           },
+                          "to": {
+                            "x": 255,
+                            "y": 255,
+                            "z": 255
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is voxels fills with an item to with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "voxels": {
+                      "fills": [
+                        {
+                          "from": {
+                            "x": 0,
+                            "y": 0,
+                            "z": 0
+                          },
                           "to": "x"
                         }
                       ]
@@ -21245,6 +22784,38 @@
           },
           "expect": "refused",
           "why": "ops with an item add is voxels pose null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "voxels": {
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is voxels pose with all it may have"
         },
         {
           "args": {
@@ -23387,6 +24958,39 @@
                     "model": {
                       "parts": [
                         {
+                          "material": {
+                            "blocky": true,
+                            "color": "aaaaaaaaaaaaaaaa",
+                            "glow": "aaaaaaaaaaaaaaaa",
+                            "metal": 1000,
+                            "opacity": 1000,
+                            "rough": 1000,
+                            "texture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                          },
+                          "node_index": 0
+                        }
+                      ]
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is model parts with an item material with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "model": {
+                      "parts": [
+                        {
                           "material": "x",
                           "node_index": 0
                         }
@@ -23870,6 +25474,38 @@
           },
           "expect": "refused",
           "why": "ops with an item add is model pose null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "model": {
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is model pose with all it may have"
         },
         {
           "args": {
@@ -24815,6 +26451,38 @@
                 "add": {
                   "is": {
                     "light": {
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is light pose with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "light": {
                       "pose": "x"
                     }
                   },
@@ -25075,6 +26743,30 @@
                 "add": {
                   "is": {
                     "camera": {
+                      "eye": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is camera eye with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "camera": {
                       "eye": "x"
                     }
                   },
@@ -25242,6 +26934,30 @@
           },
           "expect": "refused",
           "why": "ops with an item add is camera looks_at null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "camera": {
+                      "looks_at": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is camera looks_at with all it may have"
         },
         {
           "args": {
@@ -25505,6 +27221,36 @@
                 "add": {
                   "is": {
                     "measure": {
+                      "from": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is measure from with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "measure": {
                       "from": "x"
                     }
                   },
@@ -25554,6 +27300,36 @@
           },
           "expect": "refused",
           "why": "ops with an item add is measure to null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "add": {
+                  "is": {
+                    "measure": {
+                      "to": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item add is measure to with all it may have"
         },
         {
           "args": {
@@ -26552,6 +28328,27 @@
             "ops": [
               {
                 "set": {
+                  "align_to": {
+                    "gap": 2000,
+                    "line_up": "end",
+                    "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "side": "over"
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set align_to with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
                   "align_to": "x",
                   "node": "a"
                 }
@@ -26877,6 +28674,27 @@
               {
                 "set": {
                   "node": "a",
+                  "rect": {
+                    "h": 20000,
+                    "w": 20000,
+                    "x": 1000000,
+                    "y": 1000000
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set rect with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
                   "rect": "x"
                 }
               }
@@ -26916,6 +28734,909 @@
           },
           "expect": "refused",
           "why": "ops with an item set to null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "card": {
+                      "layout": {
+                        "columns": 24,
+                        "flow": "grid",
+                        "gap": 2000,
+                        "line_up": "stretch",
+                        "pad": 2000
+                      },
+                      "shows": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          4096
+                        ]
+                      },
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "tone": "bad"
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to card with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "table": {
+                      "columns": {
+                        "$repeat": [
+                          [
+                            {
+                              "holds": "date",
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                            }
+                          ],
+                          24
+                        ]
+                      },
+                      "falling": true,
+                      "rows": {
+                        "$repeat": [
+                          [
+                            {
+                              "about": {
+                                "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "node_index": 4095,
+                                "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "point": {
+                                  "x": 10000000000,
+                                  "y": 10000000000,
+                                  "z": 10000000000
+                                },
+                                "side": "left"
+                              },
+                              "cells": {
+                                "$repeat": [
+                                  [
+                                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                                  ],
+                                  24
+                                ]
+                              },
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                            }
+                          ],
+                          200
+                        ]
+                      },
+                      "sort_by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to table with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "form": {
+                      "fields": {
+                        "$repeat": [
+                          [
+                            {
+                              "asks": "yes_or_no",
+                              "choices": {
+                                "$repeat": [
+                                  [
+                                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                                  ],
+                                  32
+                                ]
+                              },
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "needed": true
+                            }
+                          ],
+                          16
+                        ]
+                      },
+                      "send": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to form with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "chart": {
+                      "along": {
+                        "$repeat": [
+                          [
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                          ],
+                          200
+                        ]
+                      },
+                      "decimals": 6,
+                      "drawn_as": "pie",
+                      "series": {
+                        "$repeat": [
+                          [
+                            {
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "values": {
+                                "$repeat": [
+                                  [
+                                    9007199254740991
+                                  ],
+                                  200
+                                ]
+                              }
+                            }
+                          ],
+                          8
+                        ]
+                      },
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "unit": "aaaaaaaaaaaaaaaa"
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to chart with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "inspector": {
+                      "of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "shows": {
+                        "$repeat": [
+                          [
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                          ],
+                          32
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to inspector with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "slider": {
+                      "decimals": 6,
+                      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "least": 9007199254740991,
+                      "most": 9007199254740991,
+                      "moves": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "param": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      },
+                      "step": 9007199254740991,
+                      "tells": true,
+                      "unit": "count",
+                      "value": 9007199254740991
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to slider with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "toggle": {
+                      "is_on": true,
+                      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "moves": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "param": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      },
+                      "tells": true
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to toggle with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "button": {
+                      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "tone": "bad"
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to button with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "markdown": {
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          16384
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to markdown with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "group": {
+                      "fill": "aaaaaaaaaaaaaaaa",
+                      "layout": {
+                        "columns": 24,
+                        "flow": "grid",
+                        "gap": 2000,
+                        "line_up": "stretch",
+                        "pad": 2000
+                      },
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      },
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to group with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "shape": {
+                      "dashed": true,
+                      "fill": "aaaaaaaaaaaaaaaa",
+                      "form": "slanted",
+                      "line": "aaaaaaaaaaaaaaaa",
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          1024
+                        ]
+                      },
+                      "width": 64
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to shape with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "note": {
+                      "fill": "aaaaaaaaaaaaaaaa",
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          4096
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to note with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "connector": {
+                      "dashed": true,
+                      "form": "curve",
+                      "from": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "heads": "both",
+                      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "line": "aaaaaaaaaaaaaaaa",
+                      "to": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "width": 64
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to connector with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "stroke": {
+                      "line": "aaaaaaaaaaaaaaaa",
+                      "pen": "marker",
+                      "points": {
+                        "$repeat": [
+                          [
+                            20000
+                          ],
+                          2000
+                        ]
+                      },
+                      "width": 64
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to stroke with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "image": {
+                      "asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "fit": "cover",
+                      "says": {
+                        "$repeat": [
+                          "a",
+                          512
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to image with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "annotation": {
+                      "about": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "resolved": true,
+                      "text": {
+                        "$repeat": [
+                          "a",
+                          1024
+                        ]
+                      },
+                      "tone": "bad"
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to annotation with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "scene": {
+                      "ground": "floor",
+                      "opens_at": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "sky": "aaaaaaaaaaaaaaaa",
+                      "unit": "inch"
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to scene with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "solid": {
+                      "again": {
+                        "step": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "x": 10000,
+                        "y": 10000,
+                        "z": 10000
+                      },
+                      "form": "wedge",
+                      "material": {
+                        "blocky": true,
+                        "color": "aaaaaaaaaaaaaaaa",
+                        "glow": "aaaaaaaaaaaaaaaa",
+                        "metal": 1000,
+                        "opacity": 1000,
+                        "rough": 1000,
+                        "texture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      },
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      },
+                      "size": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to solid with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "voxels": {
+                      "blocks": {
+                        "$repeat": [
+                          [
+                            {
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "material": {
+                                "blocky": true,
+                                "color": "aaaaaaaaaaaaaaaa",
+                                "glow": "aaaaaaaaaaaaaaaa",
+                                "metal": 1000,
+                                "opacity": 1000,
+                                "rough": 1000,
+                                "texture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                              }
+                            }
+                          ],
+                          64
+                        ]
+                      },
+                      "edge": 10000000000,
+                      "fills": {
+                        "$repeat": [
+                          [
+                            {
+                              "block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "from": {
+                                "x": 255,
+                                "y": 255,
+                                "z": 255
+                              },
+                              "to": {
+                                "x": 255,
+                                "y": 255,
+                                "z": 255
+                              }
+                            }
+                          ],
+                          300
+                        ]
+                      },
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to voxels with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "model": {
+                      "asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "face": "surprised",
+                      "made_from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "params": {
+                        "$repeat": [
+                          [
+                            {
+                              "decimals": 6,
+                              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                              "least": 9007199254740991,
+                              "most": 9007199254740991,
+                              "step": 9007199254740991,
+                              "unit": "count",
+                              "value": 9007199254740991
+                            }
+                          ],
+                          64
+                        ]
+                      },
+                      "parts": {
+                        "$repeat": [
+                          [
+                            {
+                              "hidden": true,
+                              "material": {
+                                "blocky": true,
+                                "color": "aaaaaaaaaaaaaaaa",
+                                "glow": "aaaaaaaaaaaaaaaa",
+                                "metal": 1000,
+                                "opacity": 1000,
+                                "rough": 1000,
+                                "texture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                              },
+                              "node_index": 4095,
+                              "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                            }
+                          ],
+                          64
+                        ]
+                      },
+                      "plays": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      },
+                      "recipe": {
+                        "made_with": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "source": {
+                          "$repeat": [
+                            "a",
+                            16384
+                          ]
+                        }
+                      },
+                      "watches_you": true
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to model with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "light": {
+                      "color": "aaaaaaaaaaaaaaaa",
+                      "cone": 90000,
+                      "form": "spot",
+                      "pose": {
+                        "at": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "scale": 1000000,
+                        "turn": {
+                          "x": 360000,
+                          "y": 360000,
+                          "z": 360000
+                        }
+                      },
+                      "strength": 100000
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to light with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "camera": {
+                      "eye": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      },
+                      "field": 120000,
+                      "looks_at": {
+                        "x": 10000000000,
+                        "y": 10000000000,
+                        "z": 10000000000
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to camera with all it may have"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "set": {
+                  "node": "a",
+                  "to": {
+                    "measure": {
+                      "along": "z",
+                      "from": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      },
+                      "to": {
+                        "node": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "node_index": 4095,
+                        "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "point": {
+                          "x": 10000000000,
+                          "y": 10000000000,
+                          "z": 10000000000
+                        },
+                        "side": "left"
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item set to measure with all it may have"
         },
         {
           "args": {
@@ -27181,6 +29902,25 @@
           },
           "expect": "refused",
           "why": "ops with an item place at null"
+        },
+        {
+          "args": {
+            "base": 0,
+            "ops": [
+              {
+                "place": {
+                  "at": {
+                    "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "inside": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "node": "a"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "ops with an item place at with all it may have"
         },
         {
           "args": {
@@ -28668,6 +31408,103 @@
           },
           "expect": "refused",
           "why": "of two of its cases"
+        },
+        {
+          "args": {
+            "of": {
+              "outline": {}
+            },
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "of outline with all it may have"
+        },
+        {
+          "args": {
+            "of": {
+              "nodes": {
+                "$repeat": [
+                  [
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  ],
+                  64
+                ]
+              }
+            },
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "of nodes with all it may have"
+        },
+        {
+          "args": {
+            "of": {
+              "pointed": {
+                "nodes": {
+                  "$repeat": [
+                    [
+                      "bracket"
+                    ],
+                    32
+                  ]
+                },
+                "pick": {
+                  "asset": "sha256:9f2c1b7e0d4a6385c9e1f0a7b3d25846e7c8091a2b3c4d5e6f708192a3b4c5d6",
+                  "geometry": "sha256:41d7a90c5be2f6381c07d9e4ab52f8036e1d9c7b84a05f3e2d6c1b0a9f8e7d65",
+                  "node_index": 4095,
+                  "normal": {
+                    "x": 0,
+                    "y": 0,
+                    "z": 1000000
+                  },
+                  "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "point": {
+                    "x": 10000000000,
+                    "y": 10000000000,
+                    "z": 10000000000
+                  },
+                  "surface": {
+                    "form": "torus",
+                    "index": 65535
+                  },
+                  "world": {
+                    "x": 10000000000,
+                    "y": 10000000000,
+                    "z": 10000000000
+                  }
+                },
+                "revision": 9007199254740991,
+                "row": "r7",
+                "spot": {
+                  "x": 1000000,
+                  "y": 1000000
+                }
+              }
+            },
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "of pointed with all it may have"
+        },
+        {
+          "args": {
+            "of": {
+              "acts": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "of acts with all it may have"
+        },
+        {
+          "args": {
+            "of": {
+              "parts": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "of parts with all it may have"
         },
         {
           "args": {
@@ -32053,6 +34890,42 @@
         {
           "args": {
             "now": {
+              "cursor": {
+                "board": {
+                  "x": 1000000,
+                  "y": 1000000
+                }
+              }
+            },
+            "screen": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "now cursor board with all it may have"
+        },
+        {
+          "args": {
+            "now": {
+              "cursor": {
+                "scene": {
+                  "point": {
+                    "x": 10000000000,
+                    "y": 10000000000,
+                    "z": 10000000000
+                  },
+                  "scene": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              }
+            },
+            "screen": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "now cursor scene with all it may have"
+        },
+        {
+          "args": {
+            "now": {
               "cursor": "board"
             },
             "screen": 1,
@@ -33236,6 +36109,28 @@
           },
           "expect": "refused",
           "why": "now drags with an item pose at null"
+        },
+        {
+          "args": {
+            "now": {
+              "drags": [
+                {
+                  "node": "a",
+                  "pose": {
+                    "at": {
+                      "x": 10000000000,
+                      "y": 10000000000,
+                      "z": 10000000000
+                    }
+                  }
+                }
+              ]
+            },
+            "screen": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "now drags with an item pose at with all it may have"
         },
         {
           "args": {
@@ -34807,6 +37702,50 @@
         {
           "args": {
             "now": {
+              "view": {
+                "board": {
+                  "center": {
+                    "x": 1000000,
+                    "y": 1000000
+                  },
+                  "zoom": 100000
+                }
+              }
+            },
+            "screen": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "now view board with all it may have"
+        },
+        {
+          "args": {
+            "now": {
+              "view": {
+                "scene": {
+                  "eye": {
+                    "x": 10000000000,
+                    "y": 10000000000,
+                    "z": 10000000000
+                  },
+                  "looks_at": {
+                    "x": 10000000000,
+                    "y": 10000000000,
+                    "z": 10000000000
+                  },
+                  "scene": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              }
+            },
+            "screen": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "now view scene with all it may have"
+        },
+        {
+          "args": {
+            "now": {
               "view": "board"
             },
             "screen": 1,
@@ -34884,6 +37823,25 @@
           },
           "expect": "refused",
           "why": "now view board center null"
+        },
+        {
+          "args": {
+            "now": {
+              "view": {
+                "board": {
+                  "center": {
+                    "x": 1000000,
+                    "y": 1000000
+                  },
+                  "zoom": 1
+                }
+              }
+            },
+            "screen": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "now view board center with all it may have"
         },
         {
           "args": {
@@ -35135,6 +38093,31 @@
             "now": {
               "view": {
                 "scene": {
+                  "eye": {
+                    "x": 10000000000,
+                    "y": 10000000000,
+                    "z": 10000000000
+                  },
+                  "looks_at": {
+                    "x": -10000000000,
+                    "y": -10000000000,
+                    "z": -10000000000
+                  },
+                  "scene": "a"
+                }
+              }
+            },
+            "screen": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "now view scene eye with all it may have"
+        },
+        {
+          "args": {
+            "now": {
+              "view": {
+                "scene": {
                   "eye": "x",
                   "looks_at": {
                     "x": -10000000000,
@@ -35191,6 +38174,31 @@
           },
           "expect": "refused",
           "why": "now view scene looks_at null"
+        },
+        {
+          "args": {
+            "now": {
+              "view": {
+                "scene": {
+                  "eye": {
+                    "x": -10000000000,
+                    "y": -10000000000,
+                    "z": -10000000000
+                  },
+                  "looks_at": {
+                    "x": 10000000000,
+                    "y": 10000000000,
+                    "z": 10000000000
+                  },
+                  "scene": "a"
+                }
+              }
+            },
+            "screen": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "now view scene looks_at with all it may have"
         },
         {
           "args": {

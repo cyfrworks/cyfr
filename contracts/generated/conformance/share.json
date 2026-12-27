@@ -105,6 +105,36 @@
         },
         {
           "args": {
+            "audience": {
+              "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
+            },
+            "share": "shr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "audience person with all it may have"
+        },
+        {
+          "args": {
+            "audience": {
+              "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+            },
+            "share": "shr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "audience thread with all it may have"
+        },
+        {
+          "args": {
+            "audience": {
+              "everyone": {}
+            },
+            "share": "shr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "audience everyone with all it may have"
+        },
+        {
+          "args": {
             "audience": "person",
             "share": "shr_01a09fee-045b-770b-b745-a62792bb8798"
           },
@@ -438,6 +468,36 @@
           },
           "expect": "refused",
           "why": "audience two of its cases"
+        },
+        {
+          "args": {
+            "audience": {
+              "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
+            },
+            "subject": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "audience person with all it may have"
+        },
+        {
+          "args": {
+            "audience": {
+              "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+            },
+            "subject": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "audience thread with all it may have"
+        },
+        {
+          "args": {
+            "audience": {
+              "everyone": {}
+            },
+            "subject": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "audience everyone with all it may have"
         },
         {
           "args": {
