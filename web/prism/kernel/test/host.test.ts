@@ -9,8 +9,9 @@ import { mock, test } from "node:test";
 
 import { GUARD_MS } from "../src/cards.ts";
 import { bridged } from "./bridged.ts";
-import { type FakeElement, type Json, settle } from "./fakes.ts";
+import { type FakeElement, type Json, settle, until } from "./fakes.ts";
 
+const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
 const rets = (told: unknown[]) => (told as Json[]).filter(({ t }) => t === "ret").map(({ id, ok, refusal }) => [id, ok ?? refusal.reason]);
 /** Lets the guard of what the bar asks run out. */
 function pass(ms = GUARD_MS) {
@@ -51,6 +52,43 @@ test("one thing is asked at a time, and what its person says no to is not done",
   await settle();
   assert.deepEqual(rets(told).at(-1), [1, { cancelled: {} }]);
   assert.deepEqual([copied, bar.hidden], [[], true]);
+});
+
+test("a question of one ring stands against the other's: neither takes its place", async (t) => {
+  t.after(() => mock.restoreAll());
+  const { bridge, told, bar, frames, stage, home, answer } = bridged();
+  bridge.heard({ t: "open_frame", id: 1, entry: "t:local.canvas", binding: "tincture" });
+  await answer({ ok: { opened: { frame: FRAME, entry: "t:local.canvas:1.0.0", path: `/_t/${FRAME}/index.html`, title: "Canvas" } } });
+  bridge.heard({ t: "place_frame", frame_id: FRAME, rect: { x: 0, y: 0, width: 300, height: 200 }, visible: true });
+  const frame = (stage as unknown as FakeElement).elements[0] as FakeElement;
+  frame.dispatch("load");
+  const port = frame.posted[0]?.ports[0] as MessagePort;
+  t.after(() => port.close());
+  const heard: Json[] = [];
+  port.onmessage = (event) => void (event.data.t === "result" && heard.push(event.data));
+  const asks = async (id: number) => {
+    const before = home.sent.length;
+    port.postMessage({ t: "open_link", id, card: "msg_1", revision: 1, url: "https://tincture.example/" });
+    await until(() => home.sent.length > before);
+    frames.deliver(FRAME, { t: "result", id, ok: { found: {} } });
+    await settle();
+  };
+  const said = () => bar.querySelectorAll("p")[0]?.textContent;
+
+  // The application's stands: the tincture's link is let go.
+  bridge.heard({ t: "host", id: 2, act: "open_link", arg: "https://app.example/" });
+  await asks(1);
+  await until(() => heard.length === 1);
+  assert.deepEqual([said(), heard], ["Open app.example in a new tab?", [{ t: "result", id: 1, ok: { cancelled: {} } }]]);
+  bar.querySelectorAll("button")[0]?.click();
+
+  // The tincture's stands: the application is told why nothing is asked.
+  await asks(2);
+  bridge.heard({ t: "host", id: 3, act: "open_link", arg: "https://app.example/" });
+  await settle();
+  assert.deepEqual([said(), rets(told).at(-1), heard.length], ["Open tincture.example in a new tab?", [3, "question_open"], 1]);
+  frames.closeAll();
+  assert.equal(bar.hidden, true);
 });
 
 test("text is copied by a click past the guard, as plain text its person was shown", async (t) => {

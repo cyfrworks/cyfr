@@ -19,6 +19,7 @@ export function bridged() {
   home.greet();
   const told: ToApp[] = [];
   const stage = document.createElement("main");
+  Object.assign(stage, { clientWidth: 1000, clientHeight: 700 });
   const store = new FakeStore();
   const guard = new Guard(() => performance.now());
   const card = { waits: false };
@@ -33,5 +34,5 @@ export function bridged() {
   /** Answers the last thing that was asked of the home. */
   const answer = async (outcome: Json) => (home.say({ t: "ret", id: home.sent.at(-1)?.id, ...outcome }), await settle());
   const bar = frames.bar.element as unknown as FakeElement;
-  return { bridge, home, told, sent, stage, forms, card, confirmations, store, clock, guard, copied, saved, host, answer, bar };
+  return { bridge, frames, home, told, sent, stage, forms, card, confirmations, store, clock, guard, copied, saved, host, answer, bar };
 }

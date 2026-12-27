@@ -66,7 +66,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     shown = now;
     if (isNew) said.replaceChildren(...[...now.values()].map(({ element }) => element));
     if (isNew && follows) said.lastElementChild?.scrollIntoView({ block: "end" });
-    turn.textContent = state.elsewhere ?? (thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "");
+    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "";
+    turn.textContent = [state.elsewhere, does].filter(Boolean).join(" ");
     trouble.textContent = state.trouble ?? "";
     send.disabled = state.sending;
     stop.hidden = !thread.working;

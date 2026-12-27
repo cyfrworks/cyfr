@@ -28,18 +28,20 @@ const URL_LENGTH = 2048;
 
 /** `text` as the address of a web page, with no one's name in it, or nothing. */
 export function address(text: string): string | undefined {
-  if (text.length > URL_LENGTH || !/^https?:\/\/[^\s]+$/i.test(text) || !URL.canParse(text)) return undefined;
+  if (text.length > URL_LENGTH || !/^https?:\/\/[^\s/\\?#][^\s]*$/i.test(text) || !URL.canParse(text)) return undefined;
   const url = new URL(text);
   return url.username === "" && url.password === "" ? url.href : undefined;
 }
 
 // ── lines ────────────────────────────────────────────────────
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})[^`]*$/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
+// Of tildes, a fence says anything behind them. Of backticks, no other backtick: that is code in a line.
+const FENCE = /^ {0,3}(?:(`{3,})[^`]*$|(~{3,}))/;
+const fenceOf = (line: string) => FENCE.exec(line)?.slice(1).find(Boolean);
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]([^]*))?$/;
 const RULE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const QUOTE = /^ {0,3}> ?/;
-const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4}|$)(.*)$/;
+const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4}|$)([^]*)$/;
 const DIVIDER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const blank = (line: string) => line.trim() === "";
 /** `text` without the run of any of `letters` at its end. Written out: a pattern would try every run there is. */
@@ -64,7 +66,7 @@ function blocks(lines: string[], deep: number): Block[] {
   };
   while (at < lines.length) {
     const line = lines[at] as string;
-    const fence = FENCE.exec(line)?.[1];
+    const fence = fenceOf(line);
     if (fence) {
       close();
       const from = ++at;
@@ -81,7 +83,10 @@ function blocks(lines: string[], deep: number): Block[] {
     const heading = HEADING.exec(line);
     if (heading) {
       close();
-      made.push({ t: "heading", level: (heading[1] as string).length, in: inline(untrailed(untrailed(heading[2] ?? "", " "), "#").trim()) });
+      const said = untrailed(heading[2] ?? "", " ");
+      const unclosed = untrailed(said, "#");
+      // Marks that close it stand apart from what it says: `C#` is a name.
+      made.push({ t: "heading", level: (heading[1] as string).length, in: inline((unclosed === "" || unclosed.endsWith(" ") ? unclosed : said).trim()) });
       at++;
       continue;
     }
@@ -269,7 +274,9 @@ export function inline(text: string): Inline[] {
     if (letter === "h" || letter === "H" || letter === "<") {
       const from = letter === "<" ? at + 1 : at;
       BARE.lastIndex = from;
-      const [found = ""] = (begins(text, from) && BARE.exec(text)) || [];
+      // Whether there is one is asked first: what stands before it is looked back through for each.
+      const stands = BARE.exec(text);
+      const [found = ""] = stands && begins(text, from) ? stands : [];
       // One as long as is read may go on: no part of an address is one.
       const bare = found.length < URL_LENGTH ? untrailed(found, CLOSES) : "";
       const url = bare ? address(bare) : undefined;
