@@ -285,7 +285,7 @@ fn the_workspace_is_held_to_the_homes() {
     let shell = depends(&shell);
     assert_eq!(
         shell,
-        set(["prima", "prism-host", "semver", "tauri", "tokio", "zeroize"])
+        set(["prism-host", "semver", "tauri", "tokio", "zeroize"])
     );
 
     let (ours, home) = (workspace("Cargo.toml"), workspace("../../Cargo.toml"));

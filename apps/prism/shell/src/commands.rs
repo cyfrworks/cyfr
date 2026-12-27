@@ -7,8 +7,8 @@
 //!
 //! They run off the main thread, which makes and destroys the windows.
 
-use prima::GateRejection;
 use prism_host::commands::{self, Caller, Command};
+use prism_host::prima::GateRejection;
 use prism_host::refusals::Fault;
 use tauri::ipc::Channel;
 use tauri::{State, Webview};

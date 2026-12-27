@@ -375,12 +375,12 @@ mod tests {
         assert!(matches!(Return::parse(&none), Some(Return::None { .. })));
         let oauth = format!("run.cyfr.app:/oauth?state=n.{ATTEMPT}&code=4%2F0Ab");
         let Some(Return::Grant { state, code }) = Return::parse(&oauth) else {
-            panic!("{oauth}");
+            panic!("expected valid oauth grant return link");
         };
         assert_eq!(state.as_str().len(), 45);
         assert_eq!(code.expose_secret(), "4/0Ab");
 
-        for link in [
+        for (idx, link) in [
             String::new(),
             done.replace("run.cyfr.app", "run.cyfr.app.evil"),
             done.replace(":/account", "://account"),
@@ -403,8 +403,14 @@ mod tests {
             format!("{oauth}&scope=x"),
             "run.cyfr.app:/thread?id=1".to_owned(),
             "https://cyfr.run/account/done".to_owned(),
-        ] {
-            assert!(Return::parse(&link).is_none(), "{link}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                Return::parse(&link).is_none(),
+                "expected invalid return link case {idx} to be rejected"
+            );
         }
     }
 

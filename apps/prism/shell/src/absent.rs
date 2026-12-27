@@ -7,14 +7,14 @@
 
 use std::sync::Arc;
 
-use prima::identity::grammar::Home;
-use prima::task::BoxFuture;
-use prima::{Class, GateRejection, Reason, Refusal, Secret, Stage};
 use prism_host::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, HolderState, Presence,
     PresenceError, PresenceKind, PublicKey, Signature, Unattended,
 };
 use prism_host::lock::{DeviceState, LockWatch, WatchError};
+use prism_host::prima::identity::grammar::Home;
+use prism_host::prima::task::BoxFuture;
+use prism_host::prima::{Class, GateRejection, Reason, Refusal, Secret, Stage};
 use prism_host::realm::Act;
 use prism_host::refusals::Fault;
 use prism_host::signin::Attempt;

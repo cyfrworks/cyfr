@@ -2407,7 +2407,6 @@ name = "prism"
 version = "0.0.0"
 dependencies = [
  "gtk",
- "prima",
  "prism-host",
  "semver",
  "tauri",

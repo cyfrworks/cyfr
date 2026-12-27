@@ -14,7 +14,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-prima.workspace = true
 prism-host.workspace = true
 semver.workspace = true
 tauri.workspace = true

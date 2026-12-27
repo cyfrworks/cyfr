@@ -19,15 +19,11 @@ fn submit(page: &Page, value: &Json) -> Result<Submit, Unfit> {
 /// Every change of `good` is refused by the field it names, and `good` is
 /// taken.
 fn held(page: &Page, good: &Json, changes: &[(&'static str, &str, Json)]) {
-    assert!(submit(page, good).is_ok(), "{good}");
+    assert!(submit(page, good).is_ok(), "expected valid submit to pass");
     for (fault, at, value) in changes {
         let mut changed = good.clone();
         *changed.pointer_mut(at).unwrap_or_else(|| panic!("{at}")) = value.clone();
-        assert_eq!(
-            submit(page, &changed).err(),
-            Some(Unfit(fault)),
-            "{at}: {value}"
-        );
+        assert_eq!(submit(page, &changed).err(), Some(Unfit(fault)), "{at}");
     }
     let mut more = good.clone();
     more["more"] = 1.into();

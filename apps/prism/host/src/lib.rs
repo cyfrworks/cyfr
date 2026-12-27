@@ -40,4 +40,5 @@ pub mod testkit;
 pub mod transport;
 mod wire;
 
+pub use prima;
 pub use wire::{Raw, Text, Unfit, Wiped};
