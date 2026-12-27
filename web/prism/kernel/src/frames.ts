@@ -11,7 +11,8 @@
 import { mayRequest } from "./allow.ts";
 import type { Bar } from "./bar.ts";
 import { el } from "./dom.ts";
-import { lost, refused } from "./sync.ts";
+import type { Appearance } from "./shell.ts";
+import { lost, refused, unreadable } from "./sync.ts";
 import { type FromFrame, type Rect, type ToApp, type Told, count, isFrameId, isObject, none, readFromFrame, readToFrame } from "./wire/port.ts";
 
 /** How long a link may wait, for the home and then for its person: less than its page waits for the answer, so that none is opened that its page was told was not. */
@@ -36,6 +37,8 @@ interface Open {
   /** Whether its person can see it: it is shown, and what covers it leaves some of it bare. */
   seen: boolean;
   covered: Rect[];
+  /** Whether it is a canvas, which is told how the screen looks. */
+  isCanvas: boolean;
   /** How often its person closed the form of a secret it asked for. */
   declined: number;
   /** What it was last told of its place, as text: it is told nothing twice. */
@@ -80,10 +83,17 @@ export class Frames {
   readonly #open = new Map<string, Open>();
   readonly #stage: HTMLElement;
   readonly #carrier: Carrier;
+  #appearance: Appearance | undefined;
 
   /** Frames are made in `stage`, where the application's own frame is. */
   constructor(stage: HTMLElement, carrier: Carrier, bar: Bar) {
     [this.#stage, this.#carrier, this.bar] = [stage, carrier, bar];
+  }
+
+  /** How the screen looks from here on: each canvas is told, and the home never. */
+  look(appearance: Appearance): void {
+    this.#appearance = appearance;
+    for (const { isCanvas, port } of this.#open.values()) if (isCanvas) port.postMessage({ t: "told", on: "canvas", value: { appearance } });
   }
 
   /**
@@ -96,10 +106,11 @@ export class Frames {
     const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", class: "tincture", hidden: "", src: path });
     const { port1: port, port2: theirs } = new MessageChannel();
     port.onmessage = (event) => this.#heard(frameId, event.data);
-    const handshake = { cyfr: "port", frame: frameId, canvas, thread, subject };
+    const isCanvas = isObject(canvas);
+    const handshake = { cyfr: "port", frame: frameId, canvas: isCanvas ? { ...canvas, appearance: this.#appearance } : null, thread, subject };
     // The port goes to the first page the frame loads, and to no later one.
     frame.addEventListener("load", () => frame.contentWindow?.postMessage(handshake, "*", [theirs]), { once: true });
-    this.#open.set(frameId, { entry: String(entry), frame, port, last: -1, asked: new Map(), links: new Map(), seen: false, covered: [], declined: 0, placed: new Map() });
+    this.#open.set(frameId, { entry: String(entry), frame, port, last: -1, asked: new Map(), links: new Map(), seen: false, covered: [], isCanvas, declined: 0, placed: new Map() });
     this.#stage.append(frame);
     return true;
   }
@@ -108,8 +119,7 @@ export class Frames {
   place(frameId: string, rect: Rect, visible: boolean, posture?: "desk" | "hand", covered?: Rect[]): void {
     const open = this.#open.get(frameId);
     if (!open) return;
-    const x = Math.max(0, rect.x);
-    const y = Math.max(0, rect.y);
+    const [x, y] = [Math.max(0, rect.x), Math.max(0, rect.y)];
     const width = Math.max(0, Math.min(rect.x + rect.width, this.#stage.clientWidth) - x);
     const height = Math.max(0, Math.min(rect.y + rect.height, this.#stage.clientHeight) - y);
     open.frame.hidden = !visible || width === 0 || height === 0;
@@ -160,7 +170,7 @@ export class Frames {
         const { ok } = read as { ok?: unknown };
         if (isObject(ok) && Object.keys(ok).length === 1 && none(ok.found)) return this.#confirm(open, read.id);
         this.#forget(open, read.id);
-        if ("ok" in read && !(isObject(ok) && "refused" in ok)) return open.port.postMessage({ t: "result", id: read.id, refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") });
+        if ("ok" in read && !(isObject(ok) && "refused" in ok)) return open.port.postMessage({ t: "result", id: read.id, refusal: unreadable() });
       }
     }
     open.port.postMessage(read);

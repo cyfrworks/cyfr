@@ -43,6 +43,11 @@ export interface Opened {
   title: string;
 }
 
+/** A file of a message's: the thread it is in, the message, and its place among that message's files. */
+export type FileOf = { thread: string; message: string; index: number };
+/** What a person saves: a file of their own, or one of a message's. */
+export type Saved = { kind: "file"; path: string } | ({ kind: "attachment" } & FileOf);
+
 /** What a tincture is opened on. */
 export interface Subject {
   kind: "run" | "thread" | "schedule" | "entry" | "file";
@@ -158,9 +163,9 @@ export class Kernel {
     };
   }
 
-  /** Opens an entry in a frame of the kernel's, on the data `binding` names. */
-  openFrame(entry: string, binding: FrameBinding): Promise<Opened> {
-    return this.#ask({ t: "open_frame", entry, binding }) as Promise<Opened>;
+  /** Opens an entry in a frame of the kernel's, on the data `binding` names. Its page is told the `subject` it is opened on, which the home may refuse, and may read nothing more by it. */
+  openFrame(entry: string, binding: FrameBinding, subject?: Subject): Promise<Opened> {
+    return this.#ask({ t: "open_frame", entry, binding, ...(subject ? { subject } : {}) }) as Promise<Opened>;
   }
 
   /** Says where a frame goes. Only its place is the application's to say. */
@@ -187,9 +192,9 @@ export class Kernel {
     return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
   }
 
-  /** Asks to save the file at `path` of the person's own, which they allow in the kernel's bar. Resolves to whether they did. */
-  async download(path: string): Promise<boolean> {
-    return "saved" in ((await this.#ask({ t: "host", act: "download", arg: { kind: "file", path } })) as object);
+  /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */
+  async download(file: Saved): Promise<boolean> {
+    return "saved" in ((await this.#ask({ t: "host", act: "download", arg: file })) as object);
   }
 
   /** One message of the kernel's. */

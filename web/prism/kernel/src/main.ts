@@ -54,6 +54,14 @@ void boot({
   arrived() {
     if (location.pathname !== "/") history.replaceState(null, "", "/");
   },
+  looks(hears) {
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    // The browser lays this page out within what the screen leaves whole, and every frame is in it.
+    const safe_areas = { top: 0, right: 0, bottom: 0, left: 0 };
+    const say = () => hears({ mode: dark.matches ? "dark" : "light", accent: dark.matches ? "#8db3ff" : "#1f5fd1", locale: navigator.language, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, safe_areas });
+    dark.addEventListener("change", say);
+    say();
+  },
   guard,
   copy: (text) => navigator.clipboard.writeText(text),
   save(name, bytes) {

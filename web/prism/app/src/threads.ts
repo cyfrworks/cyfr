@@ -12,6 +12,7 @@ import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
 
 const DAY_MS = 86_400_000;
+const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
 export class Threads {
   readonly element = el("nav", { class: "threads", "aria-label": "Threads" });
@@ -21,8 +22,8 @@ export class Threads {
   #own: Thread[] = [];
   #next: string | undefined;
   #archived = false;
-  /** The shared threads this page knows of, by what each is called: those begun or opened from it. The home lists none. */
-  readonly #shared = new Map<string, string>();
+  /** The shared threads the person sits in, by what each is called here, and one that is open from an address. */
+  #shared = new Map<string, string>();
   #here: string | undefined;
   #reading = 0;
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -46,16 +47,41 @@ export class Threads {
     return thread === undefined ? undefined : this.#shared.get(thread);
   }
 
+  /** Every shared thread the person sits in: by its title, or one of two people by who the other is. */
+  async #sits(archived: boolean): Promise<Map<string, string>> {
+    const { kernel, people } = this.#ground;
+    const sits = new Map<string, string>();
+    for (let after: string | undefined, more = true; more; ) {
+      const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
+      for (const { thread, title, with: other, ...how } of page.threads) {
+        if (other) people.learn(other);
+        if (how.archived === archived) sits.set(thread, title ?? (other ? people.name(other.person) : unnamed(thread)));
+      }
+      after = page.threads.at(-1)?.thread;
+      more = page.more && after !== undefined;
+    }
+    return sits;
+  }
+
   /** Reads the list from its start, or `on` from where it ended. */
   async read(on = false): Promise<void> {
     const reading = ++this.#reading;
     this.#trouble.textContent = "";
     try {
-      const { threads } = await this.#ground.kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) });
+      const own = this.#ground.kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) });
+      // A person's own are shown whatever became of the rest.
+      const kept = (error: unknown) => {
+        if (reading === this.#reading) this.#trouble.textContent = why(error, "The threads you share could not be read.");
+        return this.#shared;
+      };
+      const [{ threads }, sits] = await Promise.all([own, on ? this.#shared : this.#sits(this.#archived).catch(kept)]);
       if (reading !== this.#reading) return;
+      this.#shared = sits;
+      this.#names();
       this.#own = on ? [...this.#own, ...threads.threads] : threads.threads;
       this.#next = threads.next;
     } catch (error) {
+      if (reading !== this.#reading) return;
       this.#trouble.textContent = why(error, "Your threads could not be read.");
     }
     this.#draw();
@@ -65,8 +91,13 @@ export class Threads {
   /** Shows which thread is open. */
   show(place: Place): void {
     this.#here = place.page === "thread" || place.page === "canvas" ? (place.thread ?? "today") : undefined;
-    if (this.#here?.startsWith("sth_") && !this.#shared.has(this.#here)) this.#shared.set(this.#here, `Shared thread (…${this.#here.slice(-4)})`);
+    this.#names();
     this.#draw();
+  }
+
+  /** The thread that is open is in the list, though it was put away or is not read yet. */
+  #names(): void {
+    if (this.#here?.startsWith("sth_") && !this.#shared.has(this.#here)) this.#shared.set(this.#here, unnamed(this.#here));
   }
 
   /** A thread was renamed, put away or left. */

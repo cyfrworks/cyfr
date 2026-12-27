@@ -60,7 +60,7 @@ interface Stream {
 
 /** The most a text frame of `/sync` holds. */
 export const FRAME_BYTES = 256 * 1024;
-/** The most the door for a call takes. */
+/** The most the door for a call takes, of its body. */
 const CALL_BYTES = 1024 * 1024;
 /** How long nothing may come in before the socket is taken for gone. */
 export const SILENCE_MS = 10_000;
@@ -88,10 +88,11 @@ function written(frame: object, most = FRAME_BYTES): string | undefined {
     return undefined;
   }
 }
-/** Whether the home takes the call `frame`, over the socket or at its door: one that is kept to be made later is asked this before anything is spent on it. */
-export const sendable = (frame: object): boolean => written(frame, CALL_BYTES) !== undefined;
+/** Whether the home takes a call, over the socket or at its door, whose body is the arguments alone: one that is kept to be made later is asked this before anything is spent on it. */
+export const sendable = ({ args, ...beside }: Call): boolean => written(beside) !== undefined && written(args, CALL_BYTES) !== undefined;
 /** Why what was asked is not known to be done, or not to be. */
 export const lost = () => refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.");
+export const unreadable = () => refused("corrupt", "unreadable_answer", "The answer could not be read.");
 const unsendable = () => refused("invalid_argument", "unsendable", "That is not something a request holds, or more than one holds.");
 
 export class Sync {
@@ -304,8 +305,7 @@ export class Sync {
         return;
       }
       case "ping":
-        this.#send({ t: "pong" });
-        return;
+        return this.#send({ t: "pong" });
       case "ev": {
         const stream = this.#streams.get(id);
         const seq = frame.seq;
@@ -332,17 +332,14 @@ export class Sync {
         if (!asked) return;
         this.#calls.delete(id);
         // An answer is what was done or why not. One that says both, or neither, says nothing: its card is no card.
-        const refusal = "ok" in frame ? undefined : readRejection(frame.refusal);
-        if ("ok" in frame && !("refusal" in frame)) asked.done({ ok: frame.ok });
-        else asked.done({ refusal: refusal ?? refused("corrupt", "unreadable_answer", "The answer could not be read.") });
-        return;
+        if ("ok" in frame && !("refusal" in frame)) return asked.done({ ok: frame.ok });
+        return asked.done({ refusal: ("ok" in frame ? undefined : readRejection(frame.refusal)) ?? unreadable() });
       }
       case "frame":
         if (typeof frame.frame_id === "string" && "msg" in frame) this.#hooks.frame(frame.frame_id, frame.msg);
         return;
       case "revoke":
-        this.#revoked(typeof frame.reason === "string" ? frame.reason : "revoked");
-        return;
+        return this.#revoked(typeof frame.reason === "string" ? frame.reason : "revoked");
     }
   }
 

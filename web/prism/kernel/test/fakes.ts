@@ -127,6 +127,7 @@ export class FakeElement {
   disabled = false;
   clientWidth = 0;
   clientHeight = 0;
+  scrollHeight = 0;
   #value: string | undefined;
   readonly #listeners = new Map<string, { run: Listener; once: boolean }[]>();
   readonly #document: FakeDocument;
@@ -174,6 +175,11 @@ export class FakeElement {
   prepend(...children: (FakeElement | string)[]): void {
     for (const child of children) if (child instanceof FakeElement) child.parent = this;
     this.children.unshift(...children);
+  }
+
+  before(...children: (FakeElement | string)[]): void {
+    const { parent } = this;
+    parent?.replaceChildren(...parent.children.flatMap((child) => (child === this ? [...children, child] : [child])));
   }
 
   replaceChildren(...children: (FakeElement | string)[]): void {

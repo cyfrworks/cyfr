@@ -6,17 +6,16 @@
 // Aqua's content: what a person does with one is an ordinary call, and a
 // look-alike of the kernel's own cards settles nothing.
 
-import { Pictures, fromBase64, isPicture, toBase64 } from "./blobs.ts";
+import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
 import { type View, button, el, icon, sure } from "./dom.ts";
 import type { Attachment } from "./gen/message.ts";
-import type { PlacedCard, Thread as Listed } from "./gen/thread.ts";
+import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
 import { type Ground, bytes, facts, row, when } from "./parts.ts";
-import { type Item, type Said, type State, Thread, isShared, why } from "./thread.ts";
+import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, isShared, why } from "./thread.ts";
 
-/** The most files a message carries, and the most bytes each is of. */
+/** The most files a message carries. */
 const FILES = 2;
-const FILE_BYTES = 344_064;
 
 /** What the threads' list says of the one that is shown, and hears of it. */
 export interface Kept {
@@ -47,12 +46,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
   const send = button("Send", say, { class: "send" });
   const stop = button("Stop", () => void thread.stop(), { hidden: "" });
   const pictures = new Pictures();
-  /** The bytes of what was attached here, by the message that carried them: a home sends none back. */
+  /** The bytes of what was attached here, by the message that carried them: they are shown as they were, and not read back. */
   const sentHere = new Map<string, Attachment[]>();
   let attached: Attachment[] = [];
   /** Each thing in the thread as it is drawn: what did not change is not drawn anew. */
   let shown = new Map<number, { item: Item; element: HTMLElement }>();
   let known = named;
+  /** Nobody looks at it any more: a picture that comes now would be let go by nobody. */
+  let over = false;
 
   const thread = new Thread(kernel, draw, named, people.me?.person);
   if (isShared(named)) body.placeholder = "Say something to everyone here";
@@ -80,15 +81,45 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     const cls = mine ? "mine" : author && "home" in author ? "home" : "theirs";
     const by = isShared(known) && !mine ? el("span", { class: "by" }, people.by(author)) : undefined;
     const here = sentHere.get(id) ?? [];
-    const with_ = attachments.map(({ name, media_type, size }, nth) => {
-      const bytesHere = here[nth]?.base64;
-      const label = el("span", { class: "file" }, `${name}, ${bytes(size)}`);
-      return bytesHere !== undefined && isPicture(media_type) ? el("figure", {}, pictures.show(fromBase64(bytesHere), media_type, name), label) : label;
-    });
+    const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
     // What a person wrote is shown as they wrote it. What an Aqua wrote is Markdown.
     const what = mine || !author || "person" in author ? [message.body] : drawn(message.body, ground.asks);
     const attributes = { class: cls, title: [people.by(author), when(at)].filter(Boolean).join(", ") };
     return el("li", attributes, by, ...what, ...with_, icon("Copy", "copy", () => ground.asks.copy(message.body)));
+  }
+
+  /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
+  function drawFile(file: Attached, message: string, index: number, bytesHere?: string): HTMLElement {
+    const { name, media_type, size } = file;
+    const element = el("figure", {});
+    const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
+    const label = el("figcaption", { class: "file" }, `${name}, ${bytes(size)} `, save);
+    const show = button("Show", async () => {
+      show.disabled = true;
+      const read = await asked(() => attachment(kernel, { thread: known as string, message, index }, () => over), "That file could not be read.");
+      show.disabled = false;
+      if (read) shows(read);
+    });
+    // A picture is shown as one, and all else as the text it is: nothing in a file is run, followed or drawn as a page.
+    const shows = (whole: Uint8Array<ArrayBuffer>) => {
+      show.remove();
+      element.replaceChildren(isPicture(media_type) ? pictures.show(whole, media_type, name) : el("pre", {}, textOf(whole) ?? "It is no text and no picture this page shows. Save it to open it elsewhere."), label);
+    };
+    element.append(label);
+    if (bytesHere !== undefined && isPicture(media_type)) shows(fromBase64(bytesHere));
+    else label.append(show);
+    return element;
+  }
+
+  /** What `does` comes to, or nothing where it was refused, which is said. */
+  async function asked<Done>(does: () => Promise<Done>, otherwise: string): Promise<Done | undefined> {
+    trouble.textContent = "";
+    try {
+      return await does();
+    } catch (error) {
+      trouble.textContent = why(error, otherwise);
+      return undefined;
+    }
   }
 
   function drawCard(card: PlacedCard): HTMLElement {
@@ -152,6 +183,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     element,
     adopt: (of) => thread.adopt(of),
     end() {
+      over = true;
       thread.end();
       pictures.end();
     },
@@ -183,7 +215,10 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, say: 
       for (let more = true; more; ) {
         const after = seated.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
-        seated.push(...page.people.map((one) => one.person));
+        for (const one of page.people) {
+          people.learn(one);
+          seated.push(one.person);
+        }
         more = page.more && page.people.length > 0;
       }
       seats.replaceChildren(

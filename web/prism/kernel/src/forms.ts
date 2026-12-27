@@ -9,10 +9,18 @@
 
 import type { Guard } from "./cards.ts";
 import type { Asked, Confirmations, Heard } from "./confirm.ts";
-import { el, trapFocus } from "./dom.ts";
+import { button, el, trapFocus } from "./dom.ts";
 import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
-import { type Outcome, refused } from "./sync.ts";
+import { type Outcome, refused, unreadable } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
+
+/** The chat apps a bot may be in, and what else some need to pair with one: the credential's name in `channel.pair`, its person's word for it, and its kind. */
+const CHATS: Record<string, [name: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
+  telegram: ["Telegram"],
+  slack: ["Slack", ["opened_with", "Connects with", "chat"]],
+  discord: ["Discord"],
+  whatsapp: ["WhatsApp", ["signed_with", "Signed with", "signing"]],
+};
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -58,7 +66,7 @@ export class Forms {
   /** Asks for a new secret, seals it and stores it. `by` is the tincture that asks for one, where one does: what it calls the secret, and who hears which card is to be signed. */
   secret(by?: { name: string; app: string; raised(card: string, heard: Heard): void }): Promise<Filled> {
     const name = el("input", { required: "", maxlength: "80", autocomplete: "off", value: by?.name ?? "" });
-    const kind = choice([["api_key", "API key"], ["chat", "Chat bot token"]]);
+    const kind = choice([["api_key", "API key"], ["chat", "Chat bot token"], ["signing", "Signing secret"]]);
     const secret = el("input", { type: "password", required: "", autocomplete: "off" });
     const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });
     const paths = el("input", { autocomplete: "off", placeholder: "/v1" });
@@ -71,7 +79,7 @@ export class Forms {
         const answer = await this.#confirmations.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
-        if (!intake) return { refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") };
+        if (!intake) return { refusal: unreadable() };
         // What is sealed is what is shown: the form says the destination as it is bound.
         const destination = destinationOf(hosts.value, paths.value, methods.value);
         hosts.value = destination.hosts.join(", ");
@@ -115,14 +123,21 @@ export class Forms {
     const entries = await this.#confirmations.list("vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
     if (!entries || this.asked() || this.#open !== before) return { state: "closed" };
-    const bots = entries.filter(({ kind, state }) => kind === "chat" && state === "live");
-    const platform = choice([["telegram", "Telegram"]]);
-    const bot = choice(bots.map(({ entry, name }) => [String(entry), String(name)]));
+    const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
+    const [platform, bot, also] = [choice(Object.entries(CHATS).map(([app, [name]]) => [app, name])), live("chat"), el("div")];
+    /** The other credential the chosen app needs, as `channel.pair` takes it. */
+    let beside = (): Record<string, string> => ({});
+    platform.addEventListener("change", () => {
+      const [, [arg, label, kind] = []] = CHATS[platform.value] ?? [];
+      const held = kind && live(kind);
+      beside = () => (arg && held?.value ? { [arg]: held.value } : {});
+      also.replaceChildren(...(label && held ? [field(label, held)] : []));
+    });
     return this.ask(
       "Pair a chat",
-      bots.length > 0 ? "Whoever sends the code to your bot can talk to your Aqua as you." : "Add your bot's token as a credential first.",
-      bots.length > 0 ? [field("Chat app", platform), field("Bot", bot)] : [],
-      () => this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value }),
+      bot.value ? "Whoever sends the code to your bot can talk to your Aqua as you." : "Add your bot's token as a credential first.",
+      bot.value ? [field("Chat app", platform), field("Bot", bot), also] : [],
+      () => this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() }),
     );
   }
 
@@ -141,7 +156,10 @@ export class Forms {
       "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
     const [title, what] = said[asked?.op ?? ""] ?? [];
-    if (title && what) void this.ask(title, String(what), []);
+    // An app that posts what is written to it asks where to, and for a word that is said here and never again.
+    const { channel, verify_token: word } = given;
+    const posts = word ? [el("p", {}, "First give the chat app these two. They are shown once."), el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word)))] : [];
+    if (title && what) void this.ask(title, String(what), posts);
   }
 
   /** Asks who an invitation is for, and says its link once. */
@@ -157,14 +175,11 @@ export class Forms {
   ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, again?: () => void, app?: string): Promise<Filled> {
     this.end("closed", false);
     this.status.textContent = "";
-    const close = el("button", { type: "button", class: "safe" }, submit ? "Cancel" : "Close");
-    const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const restart = el("button", { type: "button", class: "approve" }, "Start again");
-    if (again) restart.addEventListener("click", again);
-    const more = again ? [restart] : submit && fields.length > 0 ? [send] : [];
-    const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
     const live = () => this.#open?.form === form && this.dialog.open;
-    close.addEventListener("click", () => void (live() && this.end()));
+    const close = button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" });
+    const send = el("button", { type: "submit", class: "approve" }, "Continue");
+    const more = again ? [button("Start again", again, { class: "approve" })] : submit && fields.length > 0 ? [send] : [];
+    const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!submit || send.disabled) return;

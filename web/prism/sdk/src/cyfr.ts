@@ -68,8 +68,6 @@ export interface Cyfr {
   close(): void;
   /** Calls a function of a reagent the tincture depends on, and resolves to what it returned. */
   invoke(ref: string, fn: string, args?: object, options?: InvokeOptions | null): Promise<unknown>;
-  /** Does what the manifest declares under `name`. */
-  action(name: string, args?: object): Promise<unknown>;
   /** Reads a stream. `frame.state` and `frame.told` are every frame's, and a canvas has those its manifest declares. */
   stream(name: string, subject: string | null, onEvent: (event: StreamEvent) => void): Promise<StreamHandle> & { close(): void };
   /**
@@ -278,11 +276,6 @@ export function connect(page: Page, after: After = timer): Cyfr {
       if (!isEntry(ref, "r") || !isFunction(fn) || !isObject(sent)) throw invalid("A call names a reagent, a function and its arguments.");
       if (onEvent !== undefined && typeof onEvent !== "function") throw invalid("onEvent is a function.");
       return call({ t: "invoke", ref, fn, args: sent }, onEvent);
-    },
-    async action(name, args = {}) {
-      const sent = copyOf(args);
-      if (typeof name !== "string" || name === "" || !isObject(sent)) throw invalid("An action has a name and its arguments.");
-      return call({ t: "action", name, args: sent });
     },
     stream(name, subject, onEvent) {
       const whole = typeof name === "string" && name !== "" && (subject === null || typeof subject === "string") && typeof onEvent === "function";

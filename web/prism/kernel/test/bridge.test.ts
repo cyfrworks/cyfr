@@ -181,18 +181,50 @@ test("a tincture opens in a frame of the kernel's, at the page the home named", 
   bridge.heard({ t: "open_frame", id: 11, entry: "t:local.canvas", binding: { shared: "thr_01a09fee-045b-770b-b745-a62792bb8798" } });
   bridge.heard({ t: "open_frame", id: 12, entry: "t:local.canvas", binding: { thread: "thr_1" } });
   bridge.heard({ t: "open_frame", id: 8, entry: "t:local.canvas", binding: "thread" });
+  bridge.heard({ t: "open_frame", id: 13, entry: "t:local.canvas", binding: { thread: ["thr_01a09fee-045b-770b-b745-a62792bb8798"] } });
   assert.deepEqual(sent().slice(asked).map(({ op, args }) => [op, args]), [
     ["frame.open", { entry: "t:local.canvas", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" }],
     ["frame.open", { entry: "t:local.canvas", thread: "sth_01a09fee-045b-770b-b745-a62792bb8798" }],
   ]);
   for (const { id } of sent().slice(asked)) home.say({ t: "ret", id, refusal: { class: "unavailable", reason: "not_offered", message: "Not here yet.", stage: "handler" } });
   await settle();
-  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]).sort(), [[10, "malformed"], [11, "malformed"], [12, "malformed"], [5, "not_offered"], [6, "malformed"], [7, "malformed"], [8, "malformed"], [9, "not_offered"]]);
+  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]).sort(), [[10, "malformed"], [11, "malformed"], [12, "malformed"], [13, "malformed"], [5, "not_offered"], [6, "malformed"], [7, "malformed"], [8, "malformed"], [9, "not_offered"]]);
 
   bridge.heard({ t: "place_frame", frame_id: FRAME, rect: { x: 10, y: 20, width: 300, height: 200 }, visible: true });
   bridge.heard({ t: "close_frame", frame_id: FRAME });
   assert.equal((stage as unknown as FakeElement).elements.length, 0);
   assert.deepEqual(sent().at(-1), { t: "frame", frame_id: FRAME, msg: { t: "close" } });
+});
+
+test("a tincture is opened on what the application names, which the home says is its subject", async () => {
+  const { bridge, home, told, sent, stage } = bridged();
+  const thread = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+  const subjects = [["run", "run_01a09fee-045b-770b-b745-a62792bb8798"], ["thread", thread], ["schedule", "sch_01a09fee-045b-770b-b745-a62792bb8798"], ["entry", "t:local.today"], ["file", "trips/lisbon.png"]].map(([kind, id]) => ({ kind, id }));
+  const ask = (id: number, subject: unknown) => bridge.heard({ t: "open_frame", id, entry: "t:local.canvas", binding: { thread }, subject });
+  for (const [id, subject] of subjects.entries()) ask(id, subject);
+  assert.deepEqual(sent().map(({ op, args }) => [op, args]), subjects.map((subject) => ["frame.open", { entry: "t:local.canvas", thread, subject }]));
+
+  // The page is told the home's word of its subject, and not the application's.
+  const path = `/_t/${FRAME}/index.html`;
+  const homes = { kind: "file", id: "data/trips/lisbon.png" };
+  home.say({ t: "ret", id: sent()[4]?.id, ok: { opened: { frame: FRAME, entry: "t:local.canvas:0.5.0", path, title: "Canvas", subject: homes } } });
+  // One it does not open is refused in its words, and no frame is made.
+  home.say({ t: "ret", id: sent()[0]?.id, refusal: { class: "not_found", reason: "no_such_run", message: "There is no such run.", stage: "handler" } });
+  await settle();
+  const frames = (stage as unknown as FakeElement).elements;
+  frames[0]?.dispatch("load");
+  assert.deepEqual([frames.length, (frames[0]?.posted[0]?.data as Json).subject], [1, homes]);
+  assert.deepEqual(told.map((message) => [(message as Json).id, (message as Json).refusal?.reason]), [[4, undefined], [0, "no_such_run"]]);
+
+  // What is no subject reaches no home.
+  const before = sent().length;
+  const none = [null, "run", {}, [], { kind: "run" }, { id: thread }, { kind: "person", id: "ada" }, { kind: "file", id: "" }, { kind: "file", id: 7 }, { kind: "file", id: "x".repeat(4097) }, { kind: "file", id: "a", more: 1 }];
+  told.length = 0;
+  for (const [id, subject] of none.entries()) ask(id + 10, subject);
+  await settle();
+  assert.equal(sent().length, before);
+  assert.deepEqual(told.map((message) => [(message as Json).id, (message as Json).refusal.reason]), none.map((_, id) => [id + 10, "malformed"]));
+  bridge.heard({ t: "close_frame", frame_id: FRAME });
 });
 
 test("the application asks for a form, and learns only how it ended", async () => {

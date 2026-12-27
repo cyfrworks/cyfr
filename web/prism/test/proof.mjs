@@ -101,7 +101,7 @@ async function slice() {
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Telegram bot"]);
+  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "Telegram bot"]);
   await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
   await answer("Pair a chat", "Sign");
   await sign();

@@ -5,7 +5,7 @@
 // on a thread. The kernel makes each and holds its port; the application
 // asks for one, says where it goes, and hears what it did.
 
-import { type FrameBinding, type FrameVerb, type Kernel, type Opened, type Placing, Refused } from "./kernel.ts";
+import { type FrameBinding, type FrameVerb, type Kernel, type Opened, type Placing, Refused, type Subject } from "./kernel.ts";
 
 /** One frame the application asked for, by the key it asked under. */
 export interface Held {
@@ -50,14 +50,14 @@ export class Frames {
     return [...this.#held.keys()];
   }
 
-  /** Opens `entry` under `key`, unless one is there. One that was refused is asked for again. */
-  async open(key: string, entry: string, binding: FrameBinding): Promise<void> {
+  /** Opens `entry` under `key`, on `subject` where there is one, unless one is there. One that was refused is asked for again. */
+  async open(key: string, entry: string, binding: FrameBinding, subject?: Subject): Promise<void> {
     if (this.#held.get(key)?.state === "open" || this.#held.get(key)?.state === "opening") return;
     const held: Entry = { state: "opening", title: entry, ready: false };
     this.#held.set(key, held);
     this.#changed();
     try {
-      const frame = await this.#kernel.openFrame(entry, binding);
+      const frame = await this.#kernel.openFrame(entry, binding, subject);
       // It was closed before it was there.
       if (this.#held.get(key) !== held) return this.#kernel.closeFrame(frame.frame_id);
       Object.assign(held, { state: "open", frame, title: frame.title || entry });

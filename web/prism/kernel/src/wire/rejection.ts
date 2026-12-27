@@ -46,11 +46,6 @@ export function readRejection(value: unknown): Rejection | undefined {
     typeof said.reason === "string" &&
     typeof said.message === "string";
   if (!whole) return undefined;
-  // A confirmation nobody could answer is none, and neither is a card that
-  // answers nothing.
-  const held =
-    said.class === "confirmation_required"
-      ? isCardId(said.card)
-      : !("card" in said);
-  return held ? (value as Rejection) : undefined;
+  // A confirmation nobody could answer is none, and neither is a card that answers nothing.
+  return (said.class === "confirmation_required" ? isCardId(said.card) : !("card" in said)) ? (value as Rejection) : undefined;
 }

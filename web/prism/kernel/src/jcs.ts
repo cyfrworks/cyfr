@@ -7,13 +7,7 @@
 
 /** `value` in its canonical form. Throws for what JSON does not hold. */
 export function canonical(value: unknown): string {
-  if (value === null || typeof value === "boolean" || typeof value === "string") {
-    return JSON.stringify(value);
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new TypeError("no canonical form: a number JSON has none of");
-    return JSON.stringify(value);
-  }
+  if (value === null || typeof value === "boolean" || typeof value === "string" || Number.isFinite(value)) return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (typeof value === "object") {
     const held = value as Record<string, unknown>;

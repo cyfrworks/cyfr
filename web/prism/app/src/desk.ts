@@ -8,7 +8,7 @@
 
 import { button, el, icon } from "./dom.ts";
 import { Frames, type Wanted } from "./frames.ts";
-import type { FrameBinding, FrameVerb, Kernel, Posture, Rect } from "./kernel.ts";
+import type { FrameBinding, FrameVerb, Kernel, Posture, Rect, Subject } from "./kernel.ts";
 import { Layout, type Placed, type Placement, WHOLE, arranged, closed, covering, minimised, moved, opened, placedIn, unversioned } from "./layout.ts";
 
 /** Below this many pixels across, a screen is held in a hand. */
@@ -32,10 +32,14 @@ export class Desk {
   readonly #stage: HTMLElement;
   readonly #page: HTMLElement;
   readonly #slots = new Map<string, Slot>();
+  /** What a tincture was asked for on, while it is open. */
+  readonly #subjects = new Map<string, Subject>();
   /** A canvas in the page: where its frame goes, by its key. */
   #canvas: { key: string; at: HTMLElement; changed(): void } | undefined;
   /** What of the application's lies over the stage. */
   #over: HTMLElement | undefined;
+  /** The posture the slots were last made for. */
+  #drawn: Posture | undefined;
   /** How a window stands while it is moved, before the home hears of it. */
   #moving: { tincture: string; to: Placement } | undefined;
 
@@ -58,9 +62,21 @@ export class Desk {
     this.frames.heard(verb);
   }
 
-  /** Opens a tincture beside the page, or brings it back. */
-  open(tincture: string): void {
-    void this.layout.change((document) => opened(document, this.posture, unversioned(tincture)));
+  /** Opens a tincture beside the page, or brings it back. Asked for on another subject than it is open on, it is opened anew: a page is told of its subject as it begins. */
+  open(tincture: string, subject?: Subject): void {
+    const key = unversioned(tincture);
+    if (subject && JSON.stringify(this.#subjects.get(key)) !== JSON.stringify(subject)) {
+      this.#subjects.set(key, subject);
+      if (this.#slots.has(key)) {
+        this.frames.close(key);
+        this.#begin(key);
+      }
+    }
+    void this.layout.change((document) => opened(document, this.posture, key));
+  }
+
+  #begin(tincture: string): void {
+    void this.frames.open(tincture, tincture, "tincture", this.#subjects.get(tincture));
   }
 
   close(tincture: string): void {
@@ -68,10 +84,10 @@ export class Desk {
   }
 
   /** Has the canvas `entry` draw a thread at `at`, in the page, until the page is another. */
-  canvas(entry: string, binding: Exclude<FrameBinding, "tincture">, at: HTMLElement, changed: () => void): () => void {
+  canvas(entry: string, binding: Exclude<FrameBinding, "tincture">, at: HTMLElement, changed: () => void, subject?: Subject): () => void {
     const key = `canvas ${JSON.stringify(binding)}`;
     this.#canvas = { key, at, changed };
-    void this.frames.open(key, entry, binding);
+    void this.frames.open(key, entry, binding, subject);
     return () => {
       this.#canvas = undefined;
       this.frames.close(key);
@@ -110,12 +126,16 @@ export class Desk {
 
   /** Makes the slots what the layout says, and opens and closes what they show. */
   #draw(): void {
+    const turned = this.#drawn !== this.posture;
+    this.#drawn = this.posture;
     const placed = this.#placed();
     const named = new Set(placed.map(({ tincture }) => tincture));
     for (const key of [...this.#slots.keys()]) {
       if (named.has(key)) continue;
       this.#slots.get(key)?.element.remove();
       this.#slots.delete(key);
+      // One that is only not of this posture opens on the same again in its own.
+      if (!turned) this.#subjects.delete(key);
       this.frames.close(key);
     }
     for (const { tincture, minimised } of placed) {
@@ -123,17 +143,23 @@ export class Desk {
         const slot = this.#slot(tincture);
         this.#slots.set(tincture, slot);
         this.pane.append(slot.element);
-        void this.frames.open(tincture, tincture, "tincture");
+        this.#begin(tincture);
       }
       const [slot, held] = [this.#slots.get(tincture), this.frames.get(tincture)];
       if (!slot || !held) continue;
       slot.title.textContent = held.title;
       slot.element.setAttribute("aria-label", held.title);
       slot.trouble.hidden = held.trouble === undefined;
-      slot.trouble.replaceChildren(...(held.trouble === undefined ? [] : [held.trouble, " ", button("Try again", () => this.frames.open(tincture, tincture, "tincture"))]));
+      slot.trouble.replaceChildren(...(held.trouble === undefined ? [] : [held.trouble, " ", button("Try again", () => this.#begin(tincture))]));
     }
     this.#canvas?.changed();
     this.place();
+  }
+
+  /** The screen is of another size. A desk and a hand each have tinctures of their own: where one became the other, what is open is made anew. */
+  resized(): void {
+    if (this.posture === this.#drawn) this.place();
+    else this.#draw();
   }
 
   /** Says where everything goes, as the screen is now. */

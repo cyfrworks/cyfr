@@ -147,7 +147,7 @@ export function workspace(port: MessagePort): void {
       const held = desk.held(at);
       if (held?.state === "open") title.textContent = held.title;
       said.textContent = held?.trouble ?? (held ? "" : "The canvas is closed.");
-    });
+    }, entry ? { kind: "thread", id: thread } : undefined);
     const element = el("section", { class: "canvas" }, el("header", {}, title, button("Messages", () => go({ page: "thread", thread }))), said, at);
     return { element, end };
   }
@@ -158,7 +158,7 @@ export function workspace(port: MessagePort): void {
       const { ref, subject } = verb.args;
       // Opened on a thread, it draws that thread. Every other it opens on its own data.
       if (subject?.kind === "thread") return go({ page: "canvas", thread: subject.id, entry: ref });
-      return desk.open(ref);
+      return desk.open(ref, subject);
     }
     if (verb.verb === "settings") return go(asked(verb.args.page, verb.args.ref));
     const { file } = verb.args;
@@ -174,9 +174,9 @@ export function workspace(port: MessagePort): void {
 
   addEventListener("resize", () => {
     drawer(false);
-    desk.place();
+    desk.resized();
   });
-  new ResizeObserver(() => desk.place()).observe(main);
+  new ResizeObserver(() => desk.resized()).observe(main);
   addEventListener("scroll", () => desk.place(), { capture: true, passive: true });
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false)));
 

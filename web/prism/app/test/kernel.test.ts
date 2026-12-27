@@ -92,7 +92,7 @@ test("the application is told that a card is open, and of its frames, and asks f
 
 test("what the browser is asked for goes to the kernel as it is, and what its person said comes back", async () => {
   const { kernel, posted } = ported();
-  const asked = [kernel.openLink("https://a.example/"), kernel.openLink("https://b.example/"), kernel.copy("text"), kernel.download("data/a"), kernel.form("share_form"), kernel.form("pair_form")];
+  const asked = [kernel.openLink("https://a.example/"), kernel.openLink("https://b.example/"), kernel.copy("text"), kernel.download({ kind: "file", path: "data/a" }), kernel.form("share_form"), kernel.form("pair_form")];
   assert.deepEqual(posted, [
     { t: "host", id: 1, act: "open_link", arg: "https://a.example/" },
     { t: "host", id: 2, act: "open_link", arg: "https://b.example/" },

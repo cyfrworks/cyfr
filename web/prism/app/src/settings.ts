@@ -39,6 +39,8 @@ export function settings(ground: Ground, section: Section): View {
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
+/** What each chat app is called. */
+const CHATS = { telegram: "Telegram", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp", external: "Another chat app" };
 const DAY_MS = 86_400_000;
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
@@ -125,7 +127,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         return { items: channels.channels, next: channels.more ? channels.channels.at(-1)?.channel : undefined };
       },
       ({ channel, platform, label, chat, state, reason, allow_once, made_at }, again) =>
-        row(label ?? (platform === "telegram" ? "Telegram" : "Another chat app"), [chat, reason ?? state, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · "), state !== "revoked" && page.act("channel.revoke", { channel }, again)),
+        row(label ?? CHATS[platform], [chat, reason ?? state, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · "), state !== "revoked" && page.act("channel.revoke", { channel }, again)),
       "No chat reaches your Aqua.",
     );
     page.add(el("p", { class: "quiet" }, "Whoever writes from a chat here talks to your Aqua as you."), el("div", { class: "acts" }, asks(ground, page, "Pair a chat", "pair_form", list)), list.element);
@@ -158,11 +160,13 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
       (member, again) => {
         const { name, brain, retired, revision, text, tools } = member;
         const thinks = "model" in brain ? `${brain.model.model}, by ${brain.model.reagent}` : `the program ${brain.program.name}`;
+        /** What was typed of tools, unless it is what they are: a member who has the ones everyone begins with keeps those as they come to be. */
+        const changed = (typed: string[]) => (typed.join() === tools.join() ? {} : { tools: typed });
         const change = () => {
           const form = page.form(
             "crew.set",
             [{ name: "text", kind: "long", value: text }, { name: "tools", optional: true, value: tools.join(", ") }, { name: "retired", kind: "check", value: retired }],
-            (filled) => ({ name, seen: revision, text: filled.text, tools: several(filled.tools ?? ""), retired: filled.retired }),
+            (filled) => ({ name, seen: revision, text: filled.text, ...changed(several(filled.tools ?? "")), retired: filled.retired }),
             (answer) => (page.say("changed" in answer ? "It was changed elsewhere since. Look again." : ""), changing.replaceChildren(), again()),
             `Change ${name}`,
           );
@@ -173,7 +177,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
       },
       "There is no crew.",
     );
-    const add = page.form("crew.set", [{ name: "name" }, { name: "text", kind: "long" }, { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3" }, { name: "model", label: "Which model", optional: true }, { name: "program", label: "Or with a program of yours", optional: true }], ({ name, text, reagent, model, program }) => ({ name, text, ...(program ? { brain: { program: { name: program } } } : reagent && model ? { brain: { model: { reagent, model } } } : {}) }), () => crew.again(), "Add one to your crew");
+    const add = page.form("crew.set", [{ name: "name" }, { name: "text", kind: "long" }, { name: "tools", optional: true }, { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3" }, { name: "model", label: "Which model", optional: true }, { name: "program", label: "Or with a program of yours", optional: true }], ({ name, text, tools, reagent, model, program }) => ({ name, text, ...(tools ? { tools: several(tools) } : {}), ...(program ? { brain: { program: { name: program } } } : reagent && model ? { brain: { model: { reagent, model } } } : {}) }), () => crew.again(), "Add one to your crew");
     const notes = page.list(
       async (before) => {
         const { notes } = await kernel.call("note.list", before ? { before } : {});

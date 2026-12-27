@@ -177,6 +177,24 @@ await proof(async (keep) => {
   assert.equal(await page.call(APP, heading), "Today");
   step("a tincture is put out of sight, brought back and closed; a thread's canvas is asked of the home, whose refusal is said in its place");
 
+  // How the screen looks is the browser's to say, whatever the home does: a canvas has it as it opens, and as it turns.
+  const turns = (value) => page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+  await turns("light");
+  home.canvas = { person: { name: "Ada" } };
+  await press("Open Weather Lookup");
+  for (const [mode, accent] of [["light", "#1f5fd1"], ["dark", "#8db3ff"]]) {
+    await turns(mode);
+    await page.waitFor(TINCTURE, `a canvas told it is ${mode}`, (mode) => cyfr.canvas?.appearance?.mode === mode, mode);
+    const { person, appearance } = await page.call(TINCTURE, () => JSON.parse(JSON.stringify(cyfr.canvas)));
+    const { language, timeZone } = await page.call(KERNEL, () => ({ language: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+    assert.deepEqual([person, appearance], [{ name: "Ada" }, { mode, accent, locale: language, time_zone: timeZone, safe_areas: { top: 0, right: 0, bottom: 0, left: 0 } }]);
+  }
+  await page.devtools("Emulation.setEmulatedMedia", { features: [] });
+  home.canvas = undefined;
+  await press("Close", ".pane button");
+  await page.waitFor(KERNEL, "no canvas", () => document.querySelector("iframe.tincture") === null);
+  step("a canvas is told how this screen looks as it opens, and again as the screen turns dark");
+
   await page.call(KERNEL, click, "button", "Security");
   await page.waitFor(KERNEL, "the kernel's own page", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
   assert.equal(await page.call(KERNEL, () => document.activeElement.textContent), "Close");
