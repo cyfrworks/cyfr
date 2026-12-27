@@ -324,6 +324,44 @@ async fn whoever_has_no_seat_is_told_what_they_are_of_a_thread_that_is_not_there
     assert_eq!(home.kept(group).await.seats, seated(&[b]));
 }
 
+/// Every seat of a person's at once is what asking for each would answer.
+#[tokio::test]
+async fn a_call_has_its_persons_seat_in_every_open_thread_they_sit_in() {
+    let home = home();
+    let [(bob, b), (carol, c)] = two(&home).await;
+    let group = home.group(&bob, &[c]).await;
+    let left = home.group(&bob, &[c]).await;
+    let closed = home.group(&bob, &[c]).await;
+    let others = home.makes(&bob, "Bob's").await;
+    let pair = home.pairs_up(&bob, c).await;
+    answer(home.removes(&bob, left, c).await);
+    sanctum::testing::closes(&home.sanctum, closed).await;
+    let seats = async |caller: &Caller| {
+        let gate = home.sanctum.gate();
+        let call = gate.admit::<Probe>(caller, raw(json!({}))).await.unwrap();
+        let person = person_of(caller);
+        let seats = home.sanctum.store().read(move |tx| {
+            let seats = call.seats(tx)?;
+            for seat in &seats {
+                let one = call.seat(tx, seat.thread())?;
+                assert_eq!((one.person(), one.standing()), (person, seat.standing()));
+            }
+            Ok::<_, Refusal>(seats.iter().map(arca::SeatCheck::thread).collect())
+        });
+        let seats: Vec<SharedThreadId> = seats.await.unwrap();
+        assert!(seats.is_sorted());
+        BTreeSet::from_iter(seats)
+    };
+    assert_eq!(seats(&carol).await, BTreeSet::from([group, pair]));
+    assert_eq!(
+        seats(&bob).await,
+        BTreeSet::from([group, left, others, pair])
+    );
+    unseated(&home.sanctum, b).await;
+    assert_eq!(seats(&bob).await, BTreeSet::new());
+    assert_eq!(seats(&carol).await, BTreeSet::from([group]));
+}
+
 #[tokio::test]
 async fn a_call_under_its_key_is_answered_with_the_thread_it_made() {
     let home = home();

@@ -67,7 +67,7 @@ export class Bridge {
       case "close_frame":
         return this.#frames.close(message.frame_id);
       case "place_frame":
-        return this.#frames.place(message.frame_id, message.rect, message.visible);
+        return this.#frames.place(message.frame_id, message.rect, message.visible, message.posture, message.covered);
       case "host": {
         // A form over a card would hide it, and once it closed, a click meant for the form would be the card's.
         if (this.#asked()) return this.#answer(message.id, { refusal: refused("conflict", "card_open", "Answer what your CYFR asks you first.") });
@@ -118,7 +118,7 @@ export class Bridge {
     const { frame, path, title } = opened;
     // The application that asked is gone: the frame the home made for it is ended there, and never shown here.
     if (this.#ended) return { ok: this.#sync.frame(String(frame), { t: "close" }) };
-    if (typeof frame !== "string" || typeof path !== "string" || !this.#frames.open(frame, path)) {
+    if (typeof frame !== "string" || typeof path !== "string" || !this.#frames.open(frame, path, opened)) {
       return { refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") };
     }
     return { ok: { frame_id: frame, entry: opened.entry, title } };

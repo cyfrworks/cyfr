@@ -23,6 +23,7 @@ const HEARD: &[(&str, &[&str])] = &[
     (
         "sanctum.athanor.purging",
         &[
+            "aqua.memory.purge",
             "aqua.purge",
             "compendium.purge",
             "opus.purge",
@@ -32,6 +33,7 @@ const HEARD: &[(&str, &[&str])] = &[
     (
         "sanctum.shared_thread.purging",
         &[
+            "aqua.memory.purge",
             "aqua.purge",
             "compendium.purge",
             "opus.purge",
@@ -50,30 +52,35 @@ const HEARD: &[(&str, &[&str])] = &[
     ("compendium.entry.activated", &["sanctum.entry"]),
     ("compendium.entry.removed", &["opus.entry", "sanctum.entry"]),
     ("compendium.build.ended", &["aqua.work"]),
-    ("opus.run.ended", &["aqua.work", "opus.feed", "sanctum.run"]),
+    (
+        "opus.run.ended",
+        &[
+            "aqua.memory",
+            "aqua.memory.publish",
+            "aqua.work",
+            "opus.feed",
+            "sanctum.run",
+        ],
+    ),
     ("opus.session.ended", &["sanctum.run"]),
     ("opus.schedule.fired", &["aqua.wake"]),
     ("opus.webhook.received", &["aqua.wake"]),
-    ("aqua.turn.ended", &["sanctum.run"]),
+    (
+        "aqua.message.posted",
+        &["aqua.memory", "aqua.memory.publish"],
+    ),
+    (
+        "aqua.turn.ended",
+        &["aqua.memory", "aqua.memory.publish", "sanctum.run"],
+    ),
 ];
 
-/// The record that Memory alone is to hear of, which it does not yet.
-const DEFERRED_TO_HEAR: [&str; 1] = ["aqua.message.posted"];
-
-/// The consumers that Memory is to have, and has not yet.
-const DEFERRED_CONSUMERS: [&str; 2] = ["aqua.memory", "aqua.memory.purge"];
-
 /// The whole of who tells whom what, both ways. A record or a consumer that
-/// is new is said here too, and one of Memory's leaves its list as it comes.
+/// is new is said here too.
 #[test]
 fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
     let mut heard = BTreeSet::new();
     for consumer in DOMAINS.iter().flat_map(|domain| domain.consumers) {
-        assert!(
-            !DEFERRED_CONSUMERS.contains(&consumer.name),
-            "{}",
-            consumer.name
-        );
         let kinds = consumer.subscribes.iter();
         heard.extend(kinds.map(|kind| (kind.name(), consumer.name)));
     }
@@ -85,14 +92,12 @@ fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
 
     let emitted = DOMAINS.iter().flat_map(|domain| domain.emits);
     let emitted: Vec<_> = emitted.map(|kind| kind.name()).collect();
-    let known = HEARD.iter().map(|(kind, _)| *kind).chain(DEFERRED_TO_HEAR);
-    let known: BTreeSet<_> = known.collect();
+    let known: BTreeSet<_> = HEARD.iter().map(|(kind, _)| *kind).collect();
     assert_eq!(emitted.len(), known.len(), "one is emitted by two");
     assert_eq!(BTreeSet::from_iter(emitted), known);
 
-    // And nothing else is amiss with them, as Arca has it.
-    let amiss = DEFERRED_TO_HEAR.map(|kind| format!("{kind} has no consumer"));
-    assert_eq!(arca::unheard(DOMAINS), amiss);
+    // And nothing is amiss with them, as Arca has it.
+    assert_eq!(arca::unheard(DOMAINS), Vec::<String>::new());
 }
 
 /// A folder of a test's own, gone when this is.

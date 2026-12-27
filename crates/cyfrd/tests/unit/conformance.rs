@@ -10,7 +10,10 @@ use std::sync::Arc;
 
 use prima::op::ScopeClass;
 use prima::testkit::contracts_json;
-use prima::{Class, GateRejection, Generation, Operation, Plane, RunId, Stage, Stream, TurnId};
+use prima::{
+    Class, GateRejection, Generation, Operation, Plane, RunId, SharedThreadId, Stage, Stream,
+    TurnId,
+};
 use sanctum::testing::{AllowGate, Fences, Parts, people, person};
 use sanctum::{Caller, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim};
 use serde::Serialize;
@@ -65,6 +68,19 @@ pub(crate) fn names() -> (BTreeSet<String>, BTreeSet<String>) {
 fn examples(name: &str, kind: &str) -> &'static Value {
     let file = families().find(|file| file[kind].get(name).is_some());
     &file.unwrap_or_else(|| panic!("{name} has no examples"))[kind][name]
+}
+
+/// Whether what `args` ask under `scope` reaches a shared thread by a seat: a
+/// thread's scope does where they name a shared one.
+fn seated(scope: ScopeClass, args: &Value) -> bool {
+    match scope {
+        ScopeClass::Shared => true,
+        ScopeClass::Thread => {
+            let thread = args["thread"].as_str();
+            thread.is_some_and(|it| SharedThreadId::parse(it).is_ok())
+        }
+        ScopeClass::Athanor | ScopeClass::Home | ScopeClass::None => false,
+    }
 }
 
 /// Fails unless each case was read or refused as it expects. `seated` is
@@ -150,7 +166,7 @@ impl Examples {
             for case in calls {
                 let raw = RawCall::new(raw(&case["args"]));
                 let admitted = self.sanctum.gate().admit::<O>(caller, raw).await;
-                let seated = O::DECL.scope == ScopeClass::Shared;
+                let seated = seated(O::DECL.scope, &case["args"]);
                 held(&name, seated, case, admitted.map(drop));
             }
         }
@@ -172,7 +188,7 @@ impl Examples {
             for case in subjects {
                 let subject = RawSubject(raw(&case["args"]));
                 let opened = self.sanctum.gate().open::<S>(caller, subject).await;
-                let seated = S::DECL.scope == ScopeClass::Shared;
+                let seated = seated(S::DECL.scope, &case["args"]);
                 let opened = opened.map(drop).map_err(GateRejection::from);
                 held(&name, seated, case, opened);
             }

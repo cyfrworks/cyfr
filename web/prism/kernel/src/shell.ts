@@ -7,7 +7,7 @@
 
 import { Bridge, mount } from "./app.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { SystemLayer } from "./cards.ts";
+import { SystemLayer, readCard } from "./cards.ts";
 import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
@@ -92,6 +92,15 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const frames = new Frames(stage, {
     send: (frameId, msg) => sync.frame(frameId, msg),
     tell: (message) => shown?.tell(message),
+    // No form is opened over a card, nor in place of one its person has open.
+    async credential(name, app) {
+      if (layer.open || forms.dialog.open) return undefined;
+      const began = session;
+      const saved = await forms.credential(name, app);
+      // Another card may have come meanwhile. It stands over what was just said.
+      if (began === session) layer.raise();
+      return saved;
+    },
   });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -140,11 +149,18 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Reads the cards that wait, on the lane that needs no credit. */
   function watch(): void {
-    cards ??= sync.sub("system.cards", {}, {
-      ev: (_seq, card) => layer.take(card),
+    if (cards !== undefined) return;
+    confirmations.hearing();
+    cards = sync.sub("system.cards", {}, {
+      ev(_seq, item) {
+        layer.take(item);
+        const card = readCard(item);
+        if (card) void confirmations.heard(card);
+      },
       end(reason) {
         cards = undefined;
         layer.clear();
+        confirmations.unheard();
         // Past what the home replays: read what waits now, from the start.
         if (reason === "gap") watch();
       },
@@ -175,7 +191,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : "Your CYFR could not be reached.";
   });
 
-  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn), stage, forms.dialog, layer.dialog);
+  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, frames.bar), stage, forms.dialog, layer.dialog);
   // Back from the account's pages: what they signed is in the fragment, and
   // only this page reads it, and only when it left for them.
   let handoff: Handoff | undefined = confirmations.returned();

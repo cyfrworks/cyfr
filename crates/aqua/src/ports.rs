@@ -105,6 +105,7 @@ impl Capture {
             // carried it last.
             revision: Revision(row.fence.get()),
             text: row.state.summary(),
+            waits: row.state.phase == aqua_core::Phase::Ended(aqua_core::EndReason::Waiting),
             source_scopes: row.state.read_scopes,
         }))
     }
