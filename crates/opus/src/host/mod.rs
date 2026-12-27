@@ -40,7 +40,7 @@ use prima::locus::envelope::Retry;
 use prima::locus::host_api::{CallFields, Callback, Pin};
 use prima::{Actor, CardId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId};
 use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind};
-use sanctum::{Execution, Reader, Sanctum, asking};
+use sanctum::{Execution, Reader, SHARE_USED_UP, Sanctum, asking};
 
 use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
@@ -404,6 +404,9 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
     let (state, verdict) = match cards.check(tx, line)? {
         Checked::Allowed(allowed) => (Asked::Allowed(None), Verdict::Allowed(allowed)),
         Checked::Asked(card) => (Asked::Open(card), Verdict::Asked(card)),
+        // Nobody said no to it, so nothing is written down: whoever asks
+        // under the number again is decided anew.
+        Checked::Refused(why) if why.reason == SHARE_USED_UP => return Ok(Verdict::Refused(why)),
         Checked::Refused(why) => (Asked::Denied, Verdict::Refused(why)),
     };
     rows::decide(rows, run.id, ask_no, &core::Line { digest, state })?;
@@ -450,6 +453,11 @@ fn decide(
         // Nobody said no: there is no credential to say it of.
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
             answered(unconnected(&why.message))
+        }
+        // Nor of what another shares, which was used as often as its owner
+        // allows in a day.
+        Verdict::Refused(why) if why.reason == SHARE_USED_UP => {
+            answered(Answer::guest("rate_limited", &why.message))
         }
         Verdict::Refused(_) => answered(by_number("line_denied", ask_no)),
     }

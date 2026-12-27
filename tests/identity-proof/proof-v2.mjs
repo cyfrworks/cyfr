@@ -78,18 +78,6 @@ async function leaks(page, proxy, mark) {
 }
 
 /**
- * The account's name, as the registry answers it to the account's pages. They
- * hold it to be of the registry's own host, as every registry says it, and the
- * stand-in (../registry-stand-in/) says it with the port it happens to be at.
- */
-async function nameOf(route) {
-  const { status, body } = await askHome(DIR, new URL(route.request().url()).pathname);
-  const answer = JSON.parse(body);
-  if (status === 200) answer.registry = DIR.host;
-  await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(answer) });
-}
-
-/**
  * What a browser brings back to the home from the account's page, for a sign-in
  * the home asked for, and has not been given yet.
  */
@@ -108,11 +96,7 @@ const brings = (signed) => client.post("/auth/sign-in", { signed }).then(() => u
 
 async function main(browser, proxy) {
   const [laptopKeys, phoneKeys, newKeys] = [passkeys(), passkeys(), passkeys()];
-  const opens = async () => {
-    const context = await browser.newContext();
-    await context.route((url) => url.host === new URL(pages).host && /^\/v1\/identities\/[^/]+\/handle$/.test(url.pathname), nameOf);
-    return context.newPage();
-  };
+  const opens = async () => (await browser.newContext()).newPage();
   const [laptop, phone, fresh] = [await opens(), await opens(), await opens()];
 
   // account
@@ -220,16 +204,27 @@ async function main(browser, proxy) {
   assert.equal(await Promise.race([freshSync.over, sleep(0).then(() => "open")]), "open", "a pause ended their session");
   step(`directory_down: with the directory down a home goes by the keys it read for ${FRESHNESS_MS} ms and no longer: whoever is here is paused ${paused} ms after, nobody is let in from then on, and they go on in the same session once it answers`);
 
-  // gone
+  // gone. The home hears of it by its own reading: nobody signs in until the
+  // session is over. The two sign-ins were signed while the account was open.
+  const [unheard, heard] = [await signsAhead(await opens(), newKeys), await signsAhead(await opens(), newKeys)];
+  assert.equal(await why(onFresh), undefined);
+  const closing = Date.now();
   await closeAccount(ask, identifier);
   const closed = await readLog(DIR, identifier);
   assert.deepEqual([closed.status, closed.error], [410, "gone"]);
+  const over = await endsWithin(freshSync, closing, POLL_MS + READ_MS, "the session of a closed account");
+  assert.equal(await why(onFresh), "not_signed_in");
+  await whileUnreachable(ask, async () => {
+    assert.equal(await brings(unheard), "directory_unread", "somebody is let in by the keys of a closed account");
+    // Of an account that is open the home would go by them yet.
+    const since = Date.now() - closing;
+    assert.ok(since < FRESHNESS_MS, `the keys were read ${since} ms ago or more, and are too old to believe whoever's they are`);
+  });
+  assert.equal(await brings(heard), "account_unknown");
   const last = await signIn(await opens(), newKeys, A);
   assert.deepEqual([last.landed, last.reason], [false, "account_unknown"]);
-  // Whoever is here is held to the keys that were read last, for as long as
-  // those are believed.
-  const unread = await turnsWithin(onFresh, undefined, "directory_unread", Date.now(), FRESHNESS_MS + POLL_MS + READ_MS, "a person whose account was closed is paused");
-  step(`gone: an account that is closed for good is let in no more, and whoever is here by it is paused ${unread} ms after`);
+  assert.equal(await why(onFresh), "not_signed_in");
+  step(`gone: an account that is closed for good ends what it had opened ${over} ms after, though nobody signs in, and lets nobody in again, not by the keys the home has of it either`);
 }
 
 const proxy = await startProxy({ homes, routed, bodies: true });

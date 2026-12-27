@@ -86,8 +86,6 @@ prove() {
   cell_new "$CELL"
   cell_hostname "$CELL" home.test
   cell_locus "$CELL"
-  # The two public binaries must be traversable by the Locus UID even under umask 077.
-  chmod 0755 "$V2_LOCUS_BINS"
   case "$suite" in
     teller) outside registry.test recipient.test ;;
     shared-thread) outside api.openai.com ;;

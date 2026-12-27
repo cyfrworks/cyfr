@@ -42,6 +42,18 @@ pub(crate) struct PersonRow {
     pub(crate) paused: Paused,
 }
 
+impl PersonRow {
+    /// Has the account be a closed one, until its directory serves its log
+    /// again: all of it waits, and no reading of it is believed.
+    pub(crate) fn close(&mut self) {
+        (self.paused, self.read_at) = (Paused::All, 0);
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.paused == Paused::All && self.read_at == 0
+    }
+}
+
 /// How much of a person's waits while their account cannot be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Paused {

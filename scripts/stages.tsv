@@ -139,18 +139,20 @@ handoff	runner-launch-go	1	1800	test	named	cd apps/locus/keeper && go test -tags
 handoff	builds-launch	1	900	-	apps/locus/keeper/internal/builds/**,apps/locus/keeper/internal/listener/**,apps/locus/keeper/internal/count/**,apps/locus/keeper/internal/directchild/**,wit/**,apps/prima/lib/prima/cargo_toml.ex	cd apps/locus/keeper && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go vet -tags directlaunch ./internal/builds/... && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go test -tags directlaunch -count=1 ./internal/builds/...
 
 nightly	janitor	1	1800	-	always	scripts/janitor.sh
-# The host's proofs, on main's head (scripts/nightly.sh). The
-# install proof's row prepares its images first, in its own row, so a
-# night whose preparation fails reads not run or failed, never passed; the
-# handle proof reads its cyfr.run checkout from CYFR_RUN_DIR, which the
-# timer's unit sets (CONTRIBUTING.md); the update proof updates an install
-# of the newest published release on main's schema, or of that schema's
-# base, to main's head (tests/update-proof/run.sh). The install proof of a
-# server's CYFR of V2 holds what it reads `cyfr` by to made-up text first, and
-# builds that home's image in its row (tests/install-screen-proof/run-v2.sh).
+# The host's proofs, on main's head (scripts/nightly.sh). The install
+# proof's row prepares its images first, in its own row, so a night
+# whose preparation fails reads not run or failed, never passed; the
+# handle proof, of V2's homes too, reads its cyfr.run checkout from
+# CYFR_RUN_DIR, which the timer's unit sets (CONTRIBUTING.md); the
+# update proof updates an install of the newest published release on
+# main's schema, or of that schema's base, to main's head
+# (tests/update-proof/run.sh). The install proof of a server's CYFR of
+# V2 holds what it reads `cyfr` by to made-up text first, and builds
+# that home's image in its row (tests/install-screen-proof/run-v2.sh).
 nightly	install-screen-proof	1	3600	-	always	tests/install-screen-proof/prepare.sh && scripts/image.sh --undated app && scripts/image.sh --undated locus && tests/install-screen-proof/run.sh
 nightly	install-server-proof-v2	1	3600	-	always	bash tests/install-screen-proof/printed-v2-test.sh && tests/install-screen-proof/prepare.sh && scripts/image.sh --undated locus && docker build --quiet --tag cyfr-cyfrd:nightly --file Dockerfile.cyfrd . && env RELEASE_BOOT_STACK=v2 RELEASE_BOOT_IMAGE=cyfr-cyfrd:nightly tests/install-screen-proof/run.sh
 nightly	handle-proof	1	3600	-	always	tests/handle-proof/run.sh
+nightly	handle-proof-v2	1	3600	-	always	env RELEASE_BOOT_STACK=v2 tests/handle-proof/run.sh
 nightly	update-proof	1	3600	-	always	tests/update-proof/run.sh
 # The canvas proof at both viewports, held to the reference class's p95
 # budget on this host (tests/canvas-proof/README.md); a pull request's run

@@ -13,8 +13,8 @@ use prima::chat::{Need, Platform};
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
 use prima::{
-    Catalog, EntryRef, OpName, Refusal, ScopeSet, Seq, SharedThreadId, StreamName, ThreadId,
-    ThreadRef,
+    Catalog, Class, EntryRef, OpName, Reason, Refusal, ScopeSet, Seq, SharedThreadId, StreamName,
+    ThreadId, ThreadRef,
 };
 
 use crate::custody::Custody;
@@ -194,6 +194,23 @@ pub trait Handlers: Send + Sync {
 /// Reads account logs from the directory. Sanctum believes nothing of them
 /// that it does not verify.
 pub trait DirectoryTransport: Send + Sync {
-    /// The bytes of `account`'s log, from its entry `from`.
-    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Vec<u8>, Refusal>>;
+    /// `account`'s log, from its entry `from`.
+    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>>;
 }
+
+/// What a directory answers of an account it knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Logged {
+    /// The bytes of a page of its log.
+    Page(Vec<u8>),
+    /// The account is closed. Nobody signs this: it ends what the account
+    /// had opened, and gives nobody anything.
+    Closed,
+}
+
+/// A directory has no such account, or has it no more.
+pub const ACCOUNT_UNKNOWN: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("account_unknown"),
+    "The account directory knows no such account.",
+);

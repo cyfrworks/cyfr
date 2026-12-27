@@ -326,9 +326,10 @@ PY
 v2_locus_build() {
   local pair
   pair="$("$ROOT/scripts/locus-bins.sh" build)" || fail "Locus's runner and role did not build"
-  mkdir -p "$V2_LOCUS_BINS"
-  # Every user may read and run them, whatever this one's umask is.
-  install -m 0755 "$(sed -n 1p <<<"$pair")" "$V2_LOCUS_BINS/runner" &&
+  # Every user may read and run them, whatever this one's umask is: Locus is
+  # another user than this one.
+  install -d -m 0755 "$V2_LOCUS_BINS" &&
+    install -m 0755 "$(sed -n 1p <<<"$pair")" "$V2_LOCUS_BINS/runner" &&
     install -m 0755 "$(sed -n 2p <<<"$pair")" "$V2_LOCUS_BINS/role" || fail "Locus's runner and role could not be put at $V2_LOCUS_BINS"
 }
 
