@@ -74,15 +74,16 @@ export class Port {
 
   constructor(page: Page, after: After, hears: Hears) {
     [this.after, this.#hears] = [after, hears];
+    const stop = after(HANDSHAKE_MS, () => this.#ends(false));
     page.addEventListener("message", ({ source, data, ports: [offered] }) => {
       if (this.#port || this.#over || source !== page.parent || !isObject(data) || data.cyfr !== "port" || !offered) return;
+      stop();
       this.#port = offered;
       offered.onmessage = ({ data: message }) => this.#heard(message);
       offered.addEventListener("close", () => this.#ends(true));
       hears.handed(data);
       for (const { run } of this.#waiting.splice(0)) run();
     });
-    after(HANDSHAKE_MS, () => void (this.#port ?? this.#ends(false)));
   }
 
   /** Whether there is no port, nor will there be. */
