@@ -86,10 +86,10 @@ def v2_net():
     return os.environ.get("CYFR_NET") or "172.16.241"
 
 
-def release_of(table):
-    """The release settings for the active stack: tests/fixtures/locus_roles.json's on V1,
+def release_of(release):
+    """The release settings for the active stack: the roles table's release section on V1,
     and deploy/v2/docker-compose.yml's fixed addresses and host API port on V2."""
-    release = dict(table["release"])
+    release = dict(release)
     if is_v2():
         net = v2_net()
         release.update({

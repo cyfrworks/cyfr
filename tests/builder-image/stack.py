@@ -73,7 +73,7 @@ imagesuite.stop_on_signals()
 with open(os.path.join(ROOT, "tests", "fixtures", "locus_roles.json"), encoding="utf-8") as _roles:
     _TABLE = json.load(_roles)
 
-RELEASE = imagesuite.release_of(_TABLE)
+RELEASE = imagesuite.release_of(_TABLE["release"])
 ROLE = next((role for role in _TABLE["roles"] if role["name"] == "builds"), None)
 if ROLE is None:
     sys.exit("FAIL: tests/fixtures/locus_roles.json names no builds role")

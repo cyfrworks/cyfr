@@ -910,7 +910,7 @@ class V2Compose(unittest.TestCase):
             os.environ.pop("RELEASE_BOOT_STACK", None)
             os.environ.pop("CYFR_NET", None)
             self.assertFalse(imagesuite.is_v2())
-            v1 = imagesuite.release_of(table)
+            v1 = imagesuite.release_of(table["release"])
             self.assertEqual(v1["host_api_port"], 4000)
             self.assertTrue(imagesuite.compose_source().endswith(os.sep + "docker-compose.yml"))
             self.assertNotIn("deploy", imagesuite.compose_source())
@@ -923,7 +923,7 @@ class V2Compose(unittest.TestCase):
         with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2"}, clear=False):
             os.environ.pop("CYFR_NET", None)
             self.assertTrue(imagesuite.is_v2())
-            v2 = imagesuite.release_of(table)
+            v2 = imagesuite.release_of(table["release"])
             self.assertEqual(v2["endpoint_address"], "172.16.241.130")
             self.assertEqual(v2["host_api_address"], "172.16.241.2")
             self.assertEqual(v2["host_api_port"], 4300)
@@ -940,7 +940,7 @@ class V2Compose(unittest.TestCase):
             self.assertIn("seccomp=./container.seccomp.json", text)
             self.assertIn("seccomp=./keeper.seccomp.json", text)
         with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2", "CYFR_NET": "172.16.242"}, clear=False):
-            custom = imagesuite.release_of(table)
+            custom = imagesuite.release_of(table["release"])
             self.assertEqual(custom["endpoint_address"], "172.16.242.130")
             self.assertEqual(custom["host_api_address"], "172.16.242.2")
             self.assertEqual(custom["host_api_port"], 4300)
