@@ -548,6 +548,7 @@ impl Engine {
                 brain,
                 began: Some(began),
                 noted: false,
+                posts: Vec::new(),
                 made: BTreeSet::new(),
                 at: None,
             });
@@ -565,19 +566,20 @@ impl Engine {
                 posts.push(open.idem.clone());
             }
             let (of, session) = (open.clone(), began.session.clone());
+            let named = posts.clone();
             let noted = self.write(turn, move |_, _, turns| {
-                turns.note_session(&of, &session, posts)
+                turns.note_session(&of, &session, named)
             });
             if noted.await?.is_none() {
                 return Ok(None);
             }
-            mind.noted = true;
+            (mind.noted, mind.posts) = (true, posts);
         }
         if mind.at.as_ref().is_none_or(|at| at.seq != open.seq) {
             // How this process began, for the first it is told.
             let began = mind.began.clone();
             let has = |posts: &[String]| posts.contains(&open.idem);
-            let telling = brain::telling(request);
+            let telling = brain::telling(request, open.unheard);
             let own =
                 |results: &[brain::Came]| results.iter().all(|it| mind.made.contains(&it.call));
             let told = match &telling.next {
@@ -603,6 +605,9 @@ impl Engine {
                     let noted = self.write(turn, move |_, _, turns| turns.note_post(&of));
                     if noted.await?.is_none() {
                         return Ok(None);
+                    }
+                    if !mind.posts.contains(&open.idem) {
+                        mind.posts.push(open.idem.clone());
                     }
                     let content = match next {
                         Next::Question(body) => body.clone(),
@@ -632,7 +637,7 @@ impl Engine {
             mind.began = None;
             mind.at = Some(Thinking {
                 seq: open.seq,
-                hearing: Hearing::of(turn.turn),
+                hearing: Hearing::of(mind.waited_for(turn.turn)),
                 came: None,
             });
         }
@@ -961,10 +966,24 @@ struct Mind {
     began: Option<BrainBegan>,
     /// Whether its session is written down with its turn.
     noted: bool,
+    /// The posts of its session nobody knows it to have answered, as they
+    /// are written down with its turn.
+    posts: Vec<String>,
     /// The calls this process made and was not told of yet.
     made: BTreeSet<String>,
     /// The step it thinks for.
     at: Option<Thinking>,
+}
+
+impl Mind {
+    /// The posts of `turn`'s own that its program is to answer: what this
+    /// turn posted to it, and what it has of this turn's from before. Those
+    /// of an earlier turn that it still has are not among them.
+    fn waited_for(&self, turn: prima::TurnId) -> Vec<String> {
+        let own = format!("{turn}:");
+        let posts = self.posts.iter().filter(|post| post.starts_with(&own));
+        posts.cloned().collect()
+    }
 }
 
 /// One step a program thinks for, once it was told what that asks.

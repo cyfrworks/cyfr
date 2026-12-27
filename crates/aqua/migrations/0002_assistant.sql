@@ -71,6 +71,11 @@ ALTER TABLE aqua_turns ADD COLUMN brain_session TEXT;
 -- The posts of that session nobody knows its program to have answered, as a
 -- JSON list. The start that goes on with the session names them.
 ALTER TABLE aqua_turns ADD COLUMN brain_posts TEXT NOT NULL DEFAULT '[]';
+-- The place in its thread up to which that session was told what was said
+-- there, and the first of what this turn began with that it was not told:
+-- what a turn that goes on with the session tells it before its question.
+ALTER TABLE aqua_turns ADD COLUMN brain_heard INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE aqua_turns ADD COLUMN brain_unheard INTEGER NOT NULL DEFAULT 0;
 -- The revisions of the soul, the rules and the member it began with, as a
 -- JSON list. 0 is one that was not written then.
 ALTER TABLE aqua_turns ADD COLUMN crew_revisions TEXT NOT NULL DEFAULT '[0,0,0]';

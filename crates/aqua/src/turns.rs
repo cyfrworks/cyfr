@@ -135,6 +135,9 @@ pub(crate) struct Open {
     /// and the posts of it nobody knows the program to have answered.
     pub(crate) session: Option<String>,
     pub(crate) posts: Vec<String>,
+    /// Which of what the turn began with is the first that session was not
+    /// told. None once this turn has told it all of that.
+    pub(crate) unheard: Option<usize>,
     /// The revisions of the crew the turn began with.
     pub(crate) crew: Pinned,
     /// When the turn began, or was last taken up.
@@ -235,6 +238,8 @@ pub(crate) fn open(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Open>,
         beside: row.state.beside,
         session: row.brain_session,
         posts: row.posts,
+        unheard: (row.heard < row.asked)
+            .then(|| usize::try_from(row.unheard).unwrap_or(usize::MAX)),
         crew: row.crew,
         since: row.since,
     }))
@@ -379,15 +384,19 @@ impl Turns<'_, '_, '_> {
         let mut read_scopes = ScopeSet::from_iter([self.rows.scope()]);
         // What it answers was written from something too.
         read_scopes.absorb(&question.source_scopes);
-        let before = before.into_iter().chain(unanswered).map(|message| {
+        let (session, posts, heard) = last
+            .filter(|turn| turn.member == who.name)
+            .map_or((None, Vec::new(), Seq(0)), |turn| {
+                (turn.brain_session, turn.posts, turn.heard)
+            });
+        let before: Vec<_> = before.into_iter().chain(unanswered).collect();
+        let unheard = self.unheard(&before, session.as_deref(), heard)?;
+        let before = before.into_iter().map(|message| {
             read_scopes.absorb(&message.source_scopes);
             told(message)
         });
         let transcript = Transcript(before.collect());
         let catalog = self.sanctum.gate().catalog();
-        let (session, posts) = last
-            .filter(|turn| turn.member == who.name)
-            .map_or((None, Vec::new()), |turn| (turn.brain_session, turn.posts));
         let mut turn = TurnRow {
             id: TurnId::mint(self.rows.now().0, threads::random()?),
             thread,
@@ -419,6 +428,8 @@ impl Turns<'_, '_, '_> {
             standing: question.standing,
             brain_session: session,
             posts,
+            heard,
+            unheard,
             crew,
             settled: None,
             stopped_at: None,
@@ -437,6 +448,36 @@ impl Turns<'_, '_, '_> {
         let carrying = self.carrying(&turn);
         self.take(turn, None, vec![asked(question)])?;
         Ok(Some(Begun { carrying, held }))
+    }
+
+    /// Which of `said`, the oldest first, is the first that the program of
+    /// `session` was not told: it was told what was said up to `heard`, and
+    /// what its own turns said since it said itself. Whatever else was said
+    /// since, it did not hear, whoever spoke after.
+    fn unheard(
+        &self,
+        said: &[MessageRow],
+        session: Option<&str>,
+        heard: Seq,
+    ) -> Result<u64, Refusal> {
+        let Some(session) = session else {
+            return Ok(0);
+        };
+        for (place, message) in (0..).zip(said) {
+            if message.seq <= heard {
+                continue;
+            }
+            let its_own = match (message.author, message.turn) {
+                (Author::Aqua, Some(turn)) => {
+                    self.turn(turn)?.brain_session.as_deref() == Some(session)
+                }
+                _ => false,
+            };
+            if !its_own {
+                return Ok(place);
+            }
+        }
+        Ok(said.len() as u64)
     }
 
     fn carrying(&self, turn: &TurnRow) -> Carrying {
@@ -793,6 +834,8 @@ impl Turns<'_, '_, '_> {
             ("run_id", Value::Text(&run)),
         ];
         self.rows.run(NOTE_RUN, noted)?;
+        // It is no call that may yet say it was asked on a card.
+        self.is_calling()?;
         Ok(())
     }
 
@@ -812,12 +855,14 @@ impl Turns<'_, '_, '_> {
 
     /// Writes down that the step `of` is about to be posted to the program
     /// that thinks for its turn. From here on nobody knows that the program
-    /// does not have it, and it is never posted again.
+    /// does not have it, and it is never posted again. With it the program
+    /// is told all its turn began with that it had not heard.
     pub(crate) fn note_post(&self, of: &Open) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
         if !turn.posts.contains(&of.idem) {
             turn.posts.push(of.idem.clone());
         }
+        turn.heard = turn.asked;
         self.save(&turn)
     }
 
@@ -1136,6 +1181,8 @@ impl Turns<'_, '_, '_> {
             ("ended", Value::Null),
             ("brain_session", maybe(turn.brain_session.as_deref())),
             ("brain_posts", Value::Text(&posts)),
+            ("brain_heard", integer(turn.heard.0)),
+            ("brain_unheard", integer(turn.unheard)),
             ("crew_revisions", Value::Text(&crew)),
             ("settled_call", Value::Null),
             ("settled_allowed", Value::Null),
@@ -1161,6 +1208,7 @@ impl Turns<'_, '_, '_> {
             ("ended", maybe(ended(&turn.state.phase))),
             ("brain_session", maybe(turn.brain_session.as_deref())),
             ("brain_posts", Value::Text(&posts)),
+            ("brain_heard", integer(turn.heard.0)),
             (
                 "settled_call",
                 maybe(settled.map(|(call, _)| call.as_str())),

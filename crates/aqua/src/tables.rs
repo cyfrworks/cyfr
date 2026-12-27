@@ -81,13 +81,15 @@ arca::statements! { AquaTables;
 
     ADD_TURN = insert aqua_turns (
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
-        standing_id, beside, read_scopes, ended, brain_session, brain_posts, crew_revisions,
+        standing_id, beside, read_scopes, ended, brain_session, brain_posts, brain_heard,
+        brain_unheard, crew_revisions,
         settled_call, settled_allowed, stopped_at, at
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
-            brain_posts = :brain_posts, settled_call = :settled_call,
+            brain_posts = :brain_posts, brain_heard = :brain_heard,
+            settled_call = :settled_call,
             settled_allowed = :settled_allowed, stopped_at = :stopped_at, at = :at"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
@@ -327,6 +329,8 @@ pub(crate) struct MessageRow {
     pub(crate) standing: Option<StandingId>,
     pub(crate) author: Author,
     pub(crate) body: String,
+    /// The turn it was said in, for Aqua's.
+    pub(crate) turn: Option<TurnId>,
     pub(crate) source_scopes: ScopeSet,
     pub(crate) surface: String,
     pub(crate) beside: Option<SharedThreadId>,
@@ -349,6 +353,7 @@ impl Record for MessageRow {
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
             author,
             body: row.text("body")?.to_owned(),
+            turn: unless_null(row, "turn_id", || parsed(row, "turn_id"))?,
             source_scopes: read_json(row, "source_scopes")?,
             surface: row.text("surface")?.to_owned(),
             beside: unless_null(row, "beside", || parsed(row, "beside"))?,
@@ -397,6 +402,12 @@ pub(crate) struct TurnRow {
     pub(crate) brain_session: Option<String>,
     /// The posts of that session nobody knows its program to have answered.
     pub(crate) posts: Vec<String>,
+    /// The place in the thread up to which that session was told what was
+    /// said there.
+    pub(crate) heard: Seq,
+    /// Which of what this turn began with is the first that session was not
+    /// told, counted from the oldest.
+    pub(crate) unheard: u64,
     /// The revisions of the crew it began with.
     pub(crate) crew: Pinned,
     /// The call a card it ended at was settled for, and how.
@@ -425,6 +436,8 @@ impl Record for TurnRow {
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
             brain_session: text(row, "brain_session")?,
             posts: read_json(row, "brain_posts")?,
+            heard: Seq(number(row, "brain_heard")?),
+            unheard: number(row, "brain_unheard")?,
             crew: read_json(row, "crew_revisions")?,
             settled: call.zip(allowed),
             stopped_at: unless_null(row, "stopped_at", || number(row, "stopped_at"))?.map(Seq),

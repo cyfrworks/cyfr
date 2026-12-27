@@ -490,3 +490,108 @@ async fn what_a_program_answers_to_a_stopped_turn_is_no_answer_to_the_next() {
     assert_eq!(posts.len(), 2);
     assert_eq!(texts(&posts[1]["content"]), ["Three."]);
 }
+
+/// A driver whose program asks for the notes when it is first posted
+/// something, is slow to answer the second, and answers what its call came
+/// to once it is told that in words.
+fn waters_and_is_slow() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let posts = Mutex::new(0);
+    move |told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        let text = told["content"][0]["text"].as_str().unwrap_or_default();
+        if text.starts_with("What the calls you made came to") {
+            return Some(vec![
+                accepted,
+                json!({ "t": "said", "message": "m1", "text": "Watered." }),
+                json!({ "t": "idle", "answered": [told["id"]], "stop": "end_turn" }),
+            ]);
+        }
+        let mut posts = posts.lock().unwrap();
+        *posts += 1;
+        match *posts {
+            1 => {
+                let asks = json!({ "t": "ask", "ask": "k1", "name": "note-list", "arguments": {} });
+                Some(vec![accepted, asks])
+            }
+            2 => Some(vec![accepted]),
+            _ => None,
+        }
+    }
+}
+
+/// A turn nobody watches waits at a card. Its person asks something, says
+/// more while that is answered, and stops it. Then she says yes to the
+/// older turn, which goes on and answers after all of it. What her stop
+/// held back was heard by no program: the one that goes on with the
+/// session is told it with what she says next, though its own older turn
+/// spoke after it.
+#[tokio::test]
+async fn what_her_stop_held_back_is_told_to_a_program_that_spoke_after_it() {
+    use super::assistant::{asked_on, fires, hears, schedule, workspace};
+    let (home, program, _service) = thinking(waters_and_is_slow()).await;
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "Water the plants").await;
+    home.tool_says(&asked_on(card()), ScopeSet::new());
+    fires(&home, schedule, thread, 1).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Waiting");
+
+    let says = |key: &'static str, body: &'static str| {
+        let said = json!({ "body": body, "thread": thread });
+        let (home, me) = (&home, person(me()));
+        async move { home.send(&me, key, said).await.unwrap() }
+    };
+    says("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 2).await;
+    says("k2", "And tidy up").await;
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, prima::task::Exit::Done);
+    assert!(home.begun().is_none());
+
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    hears(&home, "aqua.card").await;
+    home.carry().await;
+    assert!(home.begun().is_none());
+
+    says("k3", "Go on").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 4);
+    assert_eq!(texts(&posts[3]["content"]), ["Go on"]);
+    let before = ["Your person said:\nAnd tidy up", "You said:\nWatered."];
+    assert_eq!(texts(&posts[3]["context"]), before);
+}
+
+/// A program rests and names a post this turn never made, though it is
+/// called as this turn's are. What it said until then is no answer: the
+/// turn waits for the one to what it posted.
+#[tokio::test]
+async fn an_answer_to_a_post_its_turn_never_made_is_no_answer() {
+    let (home, _program, _service) = thinking(|told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let id = told["id"].as_str().unwrap();
+        let (turn, _) = id.rsplit_once(':').unwrap();
+        Some(vec![
+            json!({ "t": "accepted", "id": id }),
+            json!({ "t": "said", "message": "m1", "text": "Of another." }),
+            json!({ "t": "idle", "answered": [format!("{turn}:987")], "stop": "end_turn" }),
+            json!({ "t": "said", "message": "m2", "text": "Of this one." }),
+            json!({ "t": "idle", "answered": [id], "stop": "end_turn" }),
+        ])
+    })
+    .await;
+    let thread = home.say("k1", "Hello?").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[1..], ["aqua: Of this one.", "Answered"]);
+}

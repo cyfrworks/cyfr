@@ -418,6 +418,43 @@ async fn what_her_stop_held_back_stays_so_when_an_older_turn_she_said_yes_to_end
     assert_eq!(turns_of(&home, thread).await.len(), 3);
 }
 
+/// A card is settled while a tool's run is being started: the call that
+/// starts it may yet say it was asked on that card, so her yes is kept for
+/// it. Once the run is written down the call waits at no card, and nothing
+/// is kept for it, however long the run goes on.
+#[tokio::test]
+async fn nothing_is_kept_of_a_yes_once_the_call_it_was_kept_for_has_started_its_run() {
+    let script = Scripted::default()
+        .then(ended(&super::turns::reads_a_page()))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let kept = async |sanctum: std::sync::Arc<sanctum::Sanctum>| {
+        use arca::Tx as _;
+        let read = sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, sanctum::testing::athanor_of(me()));
+            aqua::testkit::settled_early(&tx.read_athanor(&grant), card(9))
+        });
+        read.await.unwrap()
+    };
+    let (sanctum, aqua) = (home.sanctum.clone(), home.aqua.clone());
+    let yes: Meanwhile = Box::new(move || {
+        Box::pin(async move {
+            testing::settle(&sanctum, me(), card(9), true).await;
+            let heard = aqua::testkit::delivers(&aqua, "aqua.card").await;
+            assert!(matches!(heard, Ok(Delivery::Passed(_))));
+            assert!(kept(sanctum).await, "it is kept while the call is made");
+        })
+    });
+    // The brain's own run first, and then the one its call starts.
+    home.meanwhile([None, Some(yes)]);
+    home.say("k1", "What does example.com say?").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    assert_eq!(home.runs.started().len(), 2);
+    assert!(!kept(home.sanctum.clone()).await);
+}
+
 /// A turn that waits for its person with nobody to ask has not ended: it
 /// goes on as the same turn. So nobody is told that it ended before it has
 /// for good, who would take back what it asks after.

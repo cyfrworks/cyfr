@@ -13,7 +13,7 @@ use opus::ops::{RunStart, RunStartArgs};
 use opus::{BrainBlock, BrainFailure, BrainSaid, BrainStop, BrainTool};
 use prima::json::{self, Document, Members, Value};
 use prima::model::{CHAT, ChatArgs, Tool};
-use prima::{Catalog, Class, EntryRef, OpName, Operation as _, Plane, Reason, Refusal, TurnId};
+use prima::{Catalog, Class, EntryRef, OpName, Operation as _, Plane, Reason, Refusal};
 
 use crate::crew::Crewed;
 use crate::ops::crew::Model;
@@ -155,9 +155,9 @@ pub(crate) struct Telling {
     /// What was said before that, each as a program reads it, the oldest
     /// first.
     before: Vec<String>,
-    /// How many of those were said before the brain of this thread last
-    /// spoke: a program that goes on with its session has heard them.
-    heard: usize,
+    /// Which of those is the first a program that goes on with its session
+    /// was not told.
+    unheard: usize,
 }
 
 pub(crate) enum Next {
@@ -176,20 +176,17 @@ pub(crate) struct Came {
     pub(crate) failed: bool,
 }
 
-/// What of `request` a program is to be told.
-pub(crate) fn telling(request: &BrainRequest) -> Telling {
+/// What of `request` a program is to be told. `unheard` says which of what
+/// the turn began with is the first its session was not told, counted from
+/// the oldest: none once this turn has told it all of that.
+pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling {
     let said = &request.transcript.0;
     // Only this turn's own calls are told as calls: what was said in the
     // turns before it is words.
     let called = said
         .iter()
         .rposition(|message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()));
-    let heard = |before: &[Message]| {
-        let spoke = before
-            .iter()
-            .rposition(|message| matches!(message, Message::Aqua { .. }));
-        spoke.map_or(0, |at| at + 1)
-    };
+    let unheard = |before: &[Message]| unheard.map_or(before.len(), |at| at.min(before.len()));
     let Some(at) = called else {
         let asks = said
             .iter()
@@ -200,7 +197,7 @@ pub(crate) fn telling(request: &BrainRequest) -> Telling {
         };
         return Telling {
             next: Next::Question(question),
-            heard: heard(before),
+            unheard: unheard(before),
             before: before.iter().map(read).collect(),
         };
     };
@@ -224,8 +221,7 @@ pub(crate) fn telling(request: &BrainRequest) -> Telling {
     });
     Telling {
         next: Next::Results(results.collect()),
-        // Its calls are the last it said.
-        heard: at + 1,
+        unheard: unheard(&said[..=at]),
         before: said[..=at].iter().map(read).collect(),
     }
 }
@@ -233,12 +229,13 @@ pub(crate) fn telling(request: &BrainRequest) -> Telling {
 impl Telling {
     /// What goes before what it is told next, for a program that did not
     /// hear it: all of it for one whose session is new, and for one that
-    /// goes on with its session what was said since it last spoke.
+    /// goes on with its session all from the first it was not told. What
+    /// its own turns said after that is among it, in its place.
     pub(crate) fn context(&self, fresh: bool) -> Vec<BrainBlock> {
         let unheard = if fresh {
             &self.before[..]
         } else {
-            &self.before[self.heard..]
+            &self.before[self.unheard..]
         };
         let mut bytes = 0;
         let mut told: Vec<_> = unheard
@@ -388,18 +385,19 @@ pub(crate) fn failed(kind: BrainFailure) -> Refusal {
 /// A program that goes on with its session may answer first what an earlier
 /// turn asked it, which that turn's person stopped. Whatever it says of
 /// that is no answer of this turn's: a program names the posts it answered
-/// as it rests, and only an answer to this turn's own is taken for one.
+/// as it rests, and only an answer to one this turn posted and waits for is
+/// taken for one.
 pub(crate) struct Hearing {
     said: String,
-    /// What every post of this turn's begins with.
-    own: String,
+    /// The posts of this turn's that its program is to answer.
+    posts: Vec<String>,
 }
 
 impl Hearing {
-    pub(crate) fn of(turn: TurnId) -> Self {
+    pub(crate) fn of(posts: Vec<String>) -> Self {
         Self {
             said: String::new(),
-            own: format!("{turn}:"),
+            posts,
         }
     }
 
@@ -408,7 +406,7 @@ impl Hearing {
     /// None is something the turn goes on listening after.
     pub(crate) fn hears(&mut self, said: BrainSaid) -> Option<Vec<TurnEvent>> {
         let done = |end| Some(vec![TurnEvent::BrainDone(end)]);
-        let own = |post: &String| post.starts_with(&self.own);
+        let own = |post: &String| self.posts.contains(post);
         match said {
             BrainSaid::Said { text, .. } => {
                 if !self.said.is_empty() {
@@ -581,7 +579,7 @@ mod tests {
             provider: None,
         };
         let asked = request(&["Hi".to_owned()], ToolList::default());
-        let told = telling(&asked);
+        let told = telling(&asked, Some(0));
         assert!(matches!(&told.next, Next::Question(body) if body == "Hi"));
         assert!(told.context(true).is_empty());
         let mut said = asked.transcript.0.clone();
@@ -597,7 +595,8 @@ mod tests {
             transcript: Transcript(said),
             tools: ToolList::default(),
         };
-        let told = telling(&asked);
+        // Its turn has told it what it began with.
+        let told = telling(&asked, None);
         let Next::Results(results) = &told.next else {
             panic!("results")
         };
@@ -631,7 +630,8 @@ mod tests {
             transcript: Transcript(said),
             tools: ToolList::default(),
         };
-        let told = telling(&asked);
+        // It was told the first, and said the second itself.
+        let told = telling(&asked, Some(2));
         assert!(matches!(&told.next, Next::Question(body) if body == "What is she called?"));
         let since = told.context(false);
         let since = texts(&since);
@@ -656,16 +656,42 @@ mod tests {
             transcript: Transcript(said),
             tools: ToolList::default(),
         };
-        let before = telling(&asked).context(true);
+        let before = telling(&asked, Some(0)).context(true);
         assert_eq!(before.len(), 2);
         assert!(texts(&before)[0].ends_with('b'));
     }
 
+    /// What was said and held back is told to the program that goes on
+    /// with its session, also when an older turn of that session has
+    /// answered since: that it spoke later is not that it heard.
+    #[test]
+    fn what_a_program_did_not_hear_is_told_whoever_spoke_after_it() {
+        let said = vec![
+            person("Hi"),
+            person("And tidy up"),
+            Message::Aqua {
+                body: "Watered.".to_owned(),
+                calls: Vec::new(),
+            },
+            person("Go on"),
+        ];
+        let asked = BrainRequest {
+            transcript: Transcript(said),
+            tools: ToolList::default(),
+        };
+        let since = telling(&asked, Some(1)).context(false);
+        let unheard = ["Your person said:\nAnd tidy up", "You said:\nWatered."];
+        assert_eq!(texts(&since), unheard);
+        // One whose turn has told it all of that is told none of it again.
+        assert!(telling(&asked, None).context(false).is_empty());
+    }
+
     /// A program that goes on with its session answers first what an
     /// earlier turn asked, which its person stopped. That is no answer of
-    /// the turn it thinks for now.
+    /// the turn it thinks for now, and neither is an answer to a post this
+    /// turn never made, whatever it is called.
     #[test]
-    fn what_a_program_answers_to_another_turn_s_post_is_no_answer_of_this_one() {
+    fn only_an_answer_to_a_post_this_turn_waits_for_is_its_answer() {
         use prima::TurnId;
         let (turn, other) = (TurnId::mint(1, [1; 10]), TurnId::mint(1, [2; 10]));
         let says = |text: &str| BrainSaid::Said {
@@ -677,30 +703,37 @@ mod tests {
             stop,
             from: None,
         };
-        let mut hearing = Hearing::of(turn);
+        let posted = || vec![format!("{turn}:1")];
+        let mut hearing = Hearing::of(posted());
         assert!(hearing.hears(says("About the first.")).is_none());
         let theirs = vec![format!("{other}:1")];
-        assert!(
-            hearing
-                .hears(rests(theirs.clone(), BrainStop::EndTurn))
-                .is_none()
-        );
+        let rested = rests(theirs.clone(), BrainStop::EndTurn);
+        assert!(hearing.hears(rested).is_none());
         // Nor is its failing at that one a failure of this.
         assert!(hearing.hears(rests(theirs, BrainStop::Error)).is_none());
+        // A post of this turn's name that it never made is none of its own.
+        assert!(hearing.hears(says("About nothing.")).is_none());
+        let unknown = vec![format!("{turn}:987")];
+        let rested = rests(unknown.clone(), BrainStop::EndTurn);
+        assert!(hearing.hears(rested).is_none());
+        let not_taken = BrainSaid::NotTaken {
+            post: unknown[0].clone(),
+            why: opus::BrainRefused {
+                how: opus::BrainNo::Unsupported,
+                says: String::new(),
+            },
+        };
+        assert!(hearing.hears(not_taken).is_none());
         assert!(hearing.hears(says("About the second.")).is_none());
-        let own = vec![format!("{turn}:3")];
-        let ended = hearing.hears(rests(own, BrainStop::EndTurn)).unwrap();
+        let ended = hearing.hears(rests(posted(), BrainStop::EndTurn)).unwrap();
         let said = BrainEnd::Said("About the second.".to_owned());
         assert_eq!(ended, [TurnEvent::BrainDone(said)]);
 
         // One that rests and names no post has answered none of this turn's.
-        let mut hearing = Hearing::of(turn);
+        let mut hearing = Hearing::of(posted());
         assert!(hearing.hears(says("Hello.")).is_none());
-        assert!(
-            hearing
-                .hears(rests(Vec::new(), BrainStop::EndTurn))
-                .is_none()
-        );
+        let rested = rests(Vec::new(), BrainStop::EndTurn);
+        assert!(hearing.hears(rested).is_none());
         // One that could not go on, and names none, was at this turn's.
         let failed = hearing.hears(rests(Vec::new(), BrainStop::Error)).unwrap();
         assert!(matches!(
