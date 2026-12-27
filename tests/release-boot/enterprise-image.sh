@@ -49,6 +49,28 @@
 # The key base reaches docker through its environment, never its arguments.
 # RELEASE_BOOT_READY_TIMEOUT bounds the seconds the start has to turn
 # healthy (180).
+#
+# With RELEASE_BOOT_STACK=v2 the ordinary image is a home's (Dockerfile.cyfrd)
+# and the enterprise image a hosting machine's, made on it
+# (scripts/v2/release/enterprise.Dockerfile), and the cases are:
+#
+#   ordinary    labelled Apache-2.0 alone; it holds what a home's image is known
+#               to hold and nothing more (test_seams.py), and runs `cyfrd` as
+#               the home's user.
+#   enterprise  labelled `Apache-2.0 AND FSL-1.1-Apache-2.0`, and runs
+#               `cyfr-hostd` as root.
+#   whole       every file of the ordinary image is in it as it was, and exactly
+#               these beside them: cyfr-hostd, FAIR_SOURCE.md, and what a home's
+#               Locus is confined with, each but the program the checkout's. So
+#               are LICENSE and both licence texts. cyfr-hostd says that it is
+#               made of the hosting module, and no file of the ordinary image
+#               does.
+#   start       cyfr-hostd, started from the image with the programs, the screen
+#               and the seed it has, makes a home, which its first person sets
+#               up and calls, and ends well (tests/multi-home-smoke/hosted.sh).
+#
+# That side needs Docker Engine 28 or later on a cgroup v2 host, Node and
+# Python, and takes about a quarter of a minute.
 set -euo pipefail
 
 if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
@@ -57,6 +79,113 @@ if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
 fi
 ENTERPRISE="$1"
 ORDINARY="$2"
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-hosting-image-XXXXXX")"
+  # shellcheck source=release.sh
+  source "$(cd "$(dirname "$0")" && pwd)/release.sh"
+  HOSTED_IMAGE="$ENTERPRISE"
+  # shellcheck source=../multi-home-smoke/hosted.sh
+  source "$ROOT/tests/multi-home-smoke/hosted.sh"
+  cd "$ROOT"
+
+  READ="${PROOF_RUN_PREFIX:-}hosting-image-$$-read"
+  BEGAN=$SECONDS
+  ok() { printf 'ok %3ss  %s\n' "$((SECONDS - BEGAN))" "$*"; }
+  cleanup() {
+    local code=$?
+    [ "$code" -eq 0 ] || hosted_said
+    hosted_clear
+    docker rm --force "$READ" >/dev/null 2>&1 || true
+    rm -rf "${WORK:?}"
+    exit "$code"
+  }
+  trap cleanup EXIT
+
+  # is_as IMAGE FORMAT WANTED: fails unless what the image says of itself is that.
+  is_as() {
+    local said
+    said="$(docker image inspect --format "$2" "$1")"
+    [ "$said" = "$3" ] || fail "$1 has '$said' for $2, not '$3'"
+  }
+  # read_out IMAGE NAME: all its files, as $WORK/NAME.tar, without starting it.
+  read_out() {
+    docker create --name "$READ" "$1" >/dev/null
+    docker export --output "$WORK/$2.tar" "$READ"
+    docker rm "$READ" >/dev/null
+  }
+  LICENCES='{{index .Config.Labels "org.opencontainers.image.licenses"}}'
+  RUNS='{{json .Config.Entrypoint}} {{.Config.User}}'
+  for image in "$ENTERPRISE" "$ORDINARY"; do
+    docker image inspect "$image" >/dev/null 2>&1 || fail "no local image $image"
+  done
+
+  step "the home's image ($ORDINARY)"
+  is_as "$ORDINARY" "$LICENCES" Apache-2.0
+  is_as "$ORDINARY" "$RUNS" '["/usr/local/bin/cyfrd"] 10001:10001'
+  python3 -I tests/release-boot/test_seams.py --image "$ORDINARY" || fail "$ORDINARY holds what no home's image has"
+  ok "it is Apache-2.0 alone, runs cyfrd, and holds what a home's image has and nothing more"
+
+  step "the hosting machine's image ($ENTERPRISE)"
+  is_as "$ENTERPRISE" "$LICENCES" 'Apache-2.0 AND FSL-1.1-Apache-2.0'
+  is_as "$ENTERPRISE" "$RUNS" '["/usr/local/bin/cyfr-hostd"] 0:0'
+  read_out "$ORDINARY" ordinary
+  read_out "$ENTERPRISE" enterprise
+  python3 -I - "$ROOT" "$WORK/ordinary.tar" "$WORK/enterprise.tar" <<'PY' || fail "the hosting machine's image is not the home's and what hosting adds"
+import pathlib, sys, tarfile
+
+root, ordinary, enterprise = pathlib.Path(sys.argv[1]), *sys.argv[2:]
+# What a Go program says it is built of.
+MODULE = b"github.com/cyfrworks/cyfr/enterprise"
+HOSTD = "usr/local/bin/cyfr-hostd"
+# What hosting adds of the checkout's, and where that has it.
+ADDED = {
+    "usr/share/doc/cyfr/FAIR_SOURCE.md": "FAIR_SOURCE.md",
+    "usr/local/share/cyfr/locus/guard.json": "apps/locus/keeper/seccomp/container.json",
+    "usr/local/share/cyfr/locus/keeper.json": "apps/locus/keeper/seccomp/keeper.json",
+    "usr/local/share/cyfr/locus/apparmor-profile": "apps/codex/internal/apparmor/name",
+}
+NOTICES = {f"usr/share/doc/cyfr/{name.rsplit('/')[-1]}": name
+           for name in ("LICENSE", "LICENSES/Apache-2.0.txt", "LICENSES/FSL-1.1-Apache-2.0.txt")}
+
+
+def held(archive):
+    with tarfile.open(archive) as tar:
+        return {it.name: (it.type, it.mode, it.uid, it.gid, it.linkname, tar.extractfile(it).read() if it.isreg() else b"")
+                for it in tar if not it.isdir()}
+
+
+home, hosting = held(ordinary), held(enterprise)
+beside, wanted = hosting.keys() - home.keys(), {HOSTD, *ADDED}
+found = [f"it lacks the home's {name}" for name in sorted(home.keys() - hosting.keys())]
+found += [f"its {name} is not the home's" for name in sorted(home.keys() & hosting.keys()) if home[name] != hosting[name]]
+found += [f"it has {name} beside a home's" for name in sorted(beside - wanted)]
+found += [f"it has no {name}" for name in sorted(wanted - beside)]
+found += [f"its {name} is not the checkout's {source}" for name, source in (ADDED | NOTICES).items()
+          if name in hosting and hosting[name][-1] != (root / source).read_bytes()]
+found += [f"it has no {name}" for name in NOTICES if name not in hosting]
+if HOSTD in hosting and MODULE not in hosting[HOSTD][-1]:
+    found.append(f"its {HOSTD} does not say that it is made of the hosting module, so nothing is told of a home's files")
+found += [f"the home's {name} is made of the hosting module" for name, file in sorted(home.items()) if MODULE in file[-1]]
+for why in found:
+    print(f"::error::{why}", file=sys.stderr)
+print(f"the home's {len(home)} files, and {', '.join(sorted(beside))}")
+sys.exit(1 if found else 0)
+PY
+  ok "it is the home's image, file for file, and cyfr-hostd beside it, under both licences"
+
+  step "cyfr-hostd, started from the image"
+  hosted_start
+  hosted_home "$WORK/alpha" alpha.test
+  token="$(field "$(server_fixture "$WORK/alpha" sets-up alice)" token)" || fail "nobody set https://alpha.test up"
+  LOG_SECRETS+=("$token")
+  [ "$(hosted_call "$WORK/alpha" "$token")" = 200 ] || fail "https://alpha.test does not answer its person"
+  hosted_stop
+  ok "it makes a home, which opens as it is asked for and lets its person in, and it ends well"
+
+  step "the hosting machine's image runs homes of the home's image, which holds nothing of it"
+  exit 0
+fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-enterprise-image-XXXXXX")"
 # shellcheck source=release.sh

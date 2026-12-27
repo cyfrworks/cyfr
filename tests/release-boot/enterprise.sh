@@ -30,7 +30,153 @@
 #
 # RELEASE_BOOT_READY_TIMEOUT bounds the seconds the boot has to answer
 # (180), and RELEASE_BOOT_KEEP=1 keeps the scratch directory and its log.
+#
+# With RELEASE_BOOT_STACK=v2 the hosting release is `cyfr-hostd`, which runs
+# many homes of `cyfrd` and `cyfr-teller` on one machine, and neither case above
+# is run. What a node's operator and the people of its homes do is, by the
+# operator's own commands and through the daemon's router
+# (tests/multi-home-smoke/hosted.sh). Five cases, on two homes:
+#
+#   made     the operator makes each home and is given one link that sets it
+#            up; a name that is taken makes none. Making one opens nothing.
+#   set up   the first request opens a home. Its first person sets it up by
+#            the link, signed in by their passkey, and administers it; the link
+#            is good once.
+#   sleeps   a home nobody asks for closes by itself, and one its operator
+#            closes is closed; each is opened by the next request, and its
+#            person is signed in still.
+#   apart    after both have slept, the session of one home's person is none at
+#            the other, whichever of the two is asked, and is good at its own.
+#   removed  an open home is not removed; a closed one is, with its folder, its
+#            groups and its processes, its name is no home's, and the other
+#            home is as it was. The daemon then ends well, and has written down
+#            no credential and no home's name.
+#
+# It needs Docker Engine 28 or later on a cgroup v2 host, Go, Node, Python and
+# what builds the release, which RELEASE_BOOT_IMAGE takes out of an image and
+# RELEASE_BOOT_SKIP_BUILD=1 reuses. Built, it takes about a quarter
+# of a minute.
 set -euo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-hosting-XXXXXX")"
+  # shellcheck source=release.sh
+  source "$(cd "$(dirname "$0")" && pwd)/release.sh"
+  # shellcheck source=../multi-home-smoke/hosted.sh
+  source "$ROOT/tests/multi-home-smoke/hosted.sh"
+  cd "$ROOT"
+
+  BEGAN=$SECONDS
+  ok() { printf 'ok %3ss  %s\n' "$((SECONDS - BEGAN))" "$*"; }
+  cleanup() {
+    local code=$?
+    [ "$code" -eq 0 ] || hosted_said
+    hosted_clear
+    if [ "${RELEASE_BOOT_KEEP:-}" = 1 ]; then echo "kept $WORK"; else rm -rf "${WORK:?}"; fi
+    exit "$code"
+  }
+  trap cleanup EXIT
+
+  # sets_up CELL NAME: the session cookie of NAME, who sets the home up, in TOKEN.
+  sets_up() {
+    local answer
+    answer="$(server_fixture "$1" sets-up "$2")"
+    [ -n "$answer" ] || fail "$2 did not set https://$(cell_value "$1" CYFR_HOST) up"
+    TOKEN="$(field "$answer" token)"
+    LOG_SECRETS+=("$TOKEN")
+    [ "$(field "$answer" administrator)" = true ] || fail "whoever set https://$(cell_value "$1" CYFR_HOST) up does not administer it"
+  }
+  # answers CELL COOKIE STATUS WHAT: a call at the home by the cookie.
+  answers() {
+    local status
+    status="$(hosted_call "$1" "$2")" || fail "$4: no answer"
+    [ "$status" = "$3" ] || fail "$4: $status, not $3"
+  }
+  # traces CELL: whatever the daemon's machine has by the home's id: folders,
+  # groups and processes.
+  traces() {
+    docker exec --interactive "$HOSTED_NAME" sh -c 'read -r id
+      find "$0" /sys/fs/cgroup -name "*$id*"
+      grep -l "$id" /proc/[0-9]*/cgroup 2>/dev/null || true' "$HOSTED_ROOT" <"$1/id"
+  }
+
+  hosted_build
+  step "cyfr-hostd, which closes a home that nobody asked for within five seconds"
+  hosted_start --quiet 5s
+
+  # --- made ------------------------------------------------------------------
+
+  ALPHA="$WORK/alpha" BETA="$WORK/beta"
+  hosted_home "$ALPHA" alpha.test
+  hosted_home "$BETA" beta.test
+  if hosted home create --address https://alpha.test >"$WORK/again" 2>&1; then fail "a second home has the name alpha.test"; fi
+  ! grep -q CYFR_ "$WORK/again" || fail "a home that was not made has an id or a link"
+  hosted_is "$ALPHA" closed
+  hosted_is "$BETA" closed
+  ok "two homes are made, each with one setup link, and neither is open"
+
+  # --- set up ----------------------------------------------------------------
+
+  cp "$ALPHA/setup" "$WORK/used"
+  sets_up "$ALPHA" alice
+  alice="$TOKEN"
+  hosted_is "$ALPHA" open
+  hosted_is "$BETA" closed
+  sets_up "$BETA" bob
+  bob="$TOKEN"
+  answers "$ALPHA" "$alice" 200 "whoever set alpha.test up calls it"
+  answers "$BETA" "$bob" 200 "whoever set beta.test up calls it"
+  mv "$WORK/used" "$ALPHA/setup"
+  if [ -n "$(server_fixture "$ALPHA" sets-up mallory 2>"$WORK/refused")" ]; then fail "a setup link that was used sets the home up again"; fi
+  grep -qE '^sets-up: /auth/setup: 4[0-9][0-9] ' "$WORK/refused" || fail "alpha.test did not refuse the setup link that was used"
+  rm "$ALPHA/setup"
+  ok "each home's first person sets it up by its link and administers it, and the link is good once"
+
+  # --- sleeps ----------------------------------------------------------------
+
+  hosted_is "$ALPHA" closed 60
+  hosted_is "$BETA" closed 60
+  answers "$ALPHA" "$alice" 200 "alpha.test, which closed by itself, is asked for by its person"
+  hosted_is "$ALPHA" open
+  hosted_is "$BETA" closed
+  hosted home close "$(cat "$ALPHA/id")" || fail "the operator could not close alpha.test"
+  hosted_is "$ALPHA" closed
+  answers "$ALPHA" "$alice" 200 "alpha.test, which its operator closed, is asked for by its person"
+  ok "a home that is quiet closes by itself or by its operator, and opens to its person as it is asked for"
+
+  # --- apart -----------------------------------------------------------------
+
+  answers "$BETA" "$bob" 200 "beta.test, which slept too, is asked for by its person"
+  answers "$BETA" "$alice" 401 "beta.test is called by the session of alpha.test's person"
+  answers "$ALPHA" "$bob" 401 "alpha.test is called by the session of beta.test's person"
+  answers "$ALPHA" "$alice" 200 "alpha.test is called by its own person after that"
+  answers "$BETA" "$bob" 200 "beta.test is called by its own person after that"
+  ok "a session is its own home's alone, after both have slept"
+
+  # --- removed ---------------------------------------------------------------
+
+  hosted home open "$(cat "$ALPHA/id")" || fail "the operator could not open alpha.test"
+  if hosted home remove "$(cat "$ALPHA/id")" 2>/dev/null; then fail "a home was removed while it was open"; fi
+  for kind in "$HOSTED_ROOT/homes/" /sys/fs/cgroup/ /proc/; do
+    [[ "$(traces "$ALPHA")" == *"$kind"* ]] || fail "an open home has nothing below $kind, so that nothing is told of one that is gone"
+  done
+  hosted home close "$(cat "$ALPHA/id")" || fail "the operator could not close alpha.test"
+  hosted home remove "$(cat "$ALPHA/id")" || fail "the operator could not remove alpha.test"
+  left="$(traces "$ALPHA")"
+  [ -z "$left" ] || fail "alpha.test is removed, and this is left of it: $(paste -sd ' ' - <<<"$left")"
+  [ -z "$(hosted_listed "$ALPHA")" ] || fail "alpha.test is removed, and is listed"
+  status="$(hosted_status alpha.test /)"
+  [ "$status" = 421 ] || fail "a home that is removed answers $status at its name, not 421"
+  answers "$BETA" "$bob" 200 "beta.test is called by its person once alpha.test is gone"
+  hosted_stop
+  for secret in "${LOG_SECRETS[@]}" alpha.test beta.test; do
+    ! grep -qF -- "$secret" "$HOSTED/boot.log" || fail "cyfr-hostd wrote down a credential or a home's name"
+  done
+  ok "a closed home is removed with all it had, its name is no home's, and the other home is as it was"
+
+  step "cyfr-hostd makes homes, opens them as they are asked for, keeps them apart and removes them"
+  exit 0
+fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-enterprise-XXXXXX")"
 # Spelled as the release expands CYFR_DATA_PATH, so the data root it
