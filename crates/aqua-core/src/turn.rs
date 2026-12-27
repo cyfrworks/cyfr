@@ -367,6 +367,8 @@ pub struct StepRecord {
 #[serde(rename_all = "snake_case")]
 pub enum TurnEvent {
     UserMessage(Message),
+    /// What the brain that is asked drew on to answer: the turn has read it.
+    BrainDrew(ScopeSet),
     BrainDelta(Delta),
     /// One call the brain asked for. An answer that asks for several gives
     /// one event for each, and `BrainDone(BrainEnd::Asked)` after the last.
@@ -399,11 +401,12 @@ pub enum TurnEvent {
         revision: Revision,
     },
     /// Someone wrote the key first: what stands, for the brain to decide
-    /// again.
+    /// again, and all that was written from.
     FrameStateConflict {
         call: CallId,
         current: Document,
         revision: Revision,
+        read: ScopeSet,
     },
     ScheduleFired(ScheduleNote),
     Stop(StopReason),
@@ -622,6 +625,10 @@ impl TurnState {
                 self.ask()
             }
             TurnEvent::CardSettled { call, outcome } if idle => self.goes_on_from(&call, outcome),
+            TurnEvent::BrainDrew(read) if asked => {
+                self.read_scopes.absorb(&read);
+                Vec::new()
+            }
             TurnEvent::BrainDelta(Delta(piece)) if asked => {
                 self.saying.0.push_str(&piece);
                 Vec::new()
@@ -645,21 +652,19 @@ impl TurnState {
                 call,
                 current,
                 revision,
+                read,
             } => {
                 let stands = [
                     ("current", current.value().clone()),
                     ("revision", Value::from(revision.0)),
                 ];
-                self.result(
-                    &call,
-                    ToolOutcome::named("conflict", stands),
-                    &ScopeSet::new(),
-                )
+                self.result(&call, ToolOutcome::named("conflict", stands), &read)
             }
             TurnEvent::Recovered(steps) => self.recovered(steps),
             TurnEvent::Timeout(TimerId::Brain)
             | TurnEvent::UserMessage(_)
             | TurnEvent::ScheduleFired(_)
+            | TurnEvent::BrainDrew(_)
             | TurnEvent::BrainDelta(_)
             | TurnEvent::BrainToolCall(_)
             | TurnEvent::BrainDone(_) => Vec::new(),

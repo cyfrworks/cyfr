@@ -216,6 +216,7 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
         call: id("c1"),
         current: Document::parse(r#"{"n":2}"#).unwrap(),
         revision: Revision(3),
+        read: ScopeSet::new(),
     };
     let wrote = TurnEvent::FrameStateWritten {
         call: id("c1"),
@@ -693,14 +694,30 @@ fn one_write_waits_for_its_person_at_a_time() {
 }
 
 #[test]
+fn what_a_brain_drew_on_to_answer_is_read_by_its_turn() {
+    let (state, decided) = step(&asked(), TurnEvent::BrainDrew(scope(2)));
+    assert!(decided.is_empty());
+    let mut read = scope(1);
+    read.absorb(&scope(2));
+    assert_eq!(state.read_scopes, read);
+    // A brain that is not asked answers nothing this turn reads.
+    let (state, decided) = step(&idle(), TurnEvent::BrainDrew(scope(2)));
+    assert!(decided.is_empty());
+    assert_eq!(state.read_scopes, scope(1));
+}
+
+#[test]
 fn a_conflict_tells_the_brain_what_stands() {
     let write = asks("c1", WRITE_FRAME_STATE, WRITTEN);
     let conflict = TurnEvent::FrameStateConflict {
         call: id("c1"),
         current: Document::parse(r#"{"n":2}"#).unwrap(),
         revision: Revision(3),
+        read: scope(2),
     };
     let (state, _) = step(&calling(write), conflict);
+    // Whoever is told what stands has read what that was written from.
+    assert!(state.read_scopes.iter().any(|it| scope(2).contains(it)));
     let Some(Message::Tool {
         outcome: ToolOutcome::Done(told),
         ..
@@ -1053,7 +1070,9 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             call: id(name),
             current: Document::parse("null").unwrap(),
             revision: Revision(3),
+            read: scope(3),
         }),
+        (1..4u8).prop_map(|read| TurnEvent::BrainDrew(scope(read))),
         Just(STOP),
         Just(TurnEvent::Timeout(TimerId::Turn)),
         Just(TurnEvent::Timeout(TimerId::Brain)),
