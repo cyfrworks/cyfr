@@ -243,10 +243,7 @@ func TestSetupsWorkSetsUpAFolderAndStartsIt(t *testing.T) {
 		t.Fatalf("CYFR was started %d times after %d pulls", p.starts(), p.count("pull "))
 	}
 	env := readEnv(t, p.project)
-	token, _ := parseEnvFile(env).value(setupTokenVar)
-	if len(token) != 64 {
-		t.Fatalf("no setup token was written")
-	}
+	settingsWritten(t, env)
 	if info, err := os.Stat(filepath.Join(p.project, ".env")); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf(".env is %v (%v)", info, err)
 	}
@@ -258,7 +255,7 @@ func TestSetupsWorkSetsUpAFolderAndStartsIt(t *testing.T) {
 	if readEnv(t, p.project) != env {
 		t.Fatal("asked again it changed .env")
 	}
-	if out := said.String(); strings.Contains(out, token) || strings.Contains(out, "/setup#") {
+	if out := said.String(); strings.Contains(out, "/setup#") {
 		t.Fatal("the work's stdout carries the setup token")
 	}
 	if on, _ := parseEnvFile(env).value("CYFR_LINK"); on != "on" {
@@ -451,9 +448,7 @@ func TestSetupsWorkWritesOnlyInTheFolderItEntered(t *testing.T) {
 			if err != nil || p.starts() != 1 {
 				t.Fatalf("it answered %v after %d starts", err, p.starts())
 			}
-			if token, _ := parseEnvFile(readEnv(t, p.project)).value(setupTokenVar); len(token) != 64 {
-				t.Fatal("the folder entered has no setup token")
-			}
+			settingsWritten(t, readEnv(t, p.project))
 		})
 	}
 }
@@ -476,11 +471,12 @@ func TestSetupsStartRunsInTheFolderItEnteredThroughTheRealEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stack strings.Builder
-	for _, service := range []string{"cyfr", "locus", "locus-guard"} {
+	for _, service := range slices.DeleteFunc(slices.Clone(stackServices), func(s string) bool { return s == "caddy" }) {
 		fmt.Fprintf(&stack, `{"name":"chosen-%s-1","service":%q,"state":"running"}`+"\n", service, service)
 	}
 	p.answer("stack.out", stack.String())
 	p.answer("inspect.out", `{"Status":"running","ExitCode":0,"Health":{"Status":"healthy"}}`)
+	p.saysOpen()
 	p.answer("config.block", "")
 	ended := make(chan error, 1)
 	go func() {
@@ -963,65 +959,6 @@ func TestSetupsWorkThatDiesIsAFailure(t *testing.T) {
 	}
 }
 
-// Where this process cannot reach Docker itself, older than the docker
-// group or without Docker Desktop's docker on its PATH, a folder is still
-// set up, opened by the app and its first person sent with the setup
-// token of that folder: every reading of Docker is setup's work's.
-func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
-	for name, only := range map[string]func(p workProject){
-		"older than the docker group": func(p workProject) {
-			machine.groups = func(_ context.Context, account string) []string {
-				if account == "" {
-					return nil
-				}
-				return []string{dockerGroup}
-			}
-			// Docker is on sg's PATH alone.
-			p.t.Setenv("PATH", p.tools)
-			sgProgram = p.sgStandIn("PATH='" + p.fake + "':\"$PATH\"\nexport PATH\n" + sgBecomes)
-		},
-		"without Docker Desktop's docker on PATH": func(p workProject) {
-			machine.system = func() string { return "darwin" }
-			p.t.Setenv("PATH", p.tools)
-			dockerDesktop = func(string) (string, string) { return "", p.fake }
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := newWorkProject(t)
-			cyfr, accounts := newListening(t, http.NotFoundHandler()), accounttest.NewTLS(t)
-			home := testPrivateAt + strconv.Itoa(cyfr.port)
-			var lines []string
-			for _, line := range strings.Split(readShippedTemplate(t), "\n") {
-				if !strings.HasPrefix(line, "CYFR_PORT=") && !strings.HasPrefix(line, directoryVar+"=") && !strings.HasPrefix(line, "CYFR_LINK_") {
-					lines = append(lines, line)
-				}
-			}
-			// The tunnel key the template carries is kept, so the CYFR set
-			// up here is at the private address home names.
-			lines = append(lines, "CYFR_PORT="+strconv.Itoa(cyfr.port), directoryVar+"="+accounts.URL(), "CYFR_LINK_KEY="+testLinkKey, strings.TrimSuffix(testLinkLine, "\n"), "")
-			if err := os.WriteFile(filepath.Join(p.project, ".env.example"), []byte(strings.Join(lines, "\n")), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			only(p)
-			if found, err := exec.LookPath("docker"); err == nil {
-				t.Fatalf("this process reaches docker at %s itself", found)
-			}
-			if _, err := p.run(t.Context(), p.project); err != nil {
-				t.Fatal(err)
-			}
-			p.publishing(p.project, cyfr.port, logNotSetUp)
-			cyfr.admitting, cyfr.holds = home, accounts
-			a := newLocalApp(t, p.project, accounts)
-			token, _ := parseEnvFile(readEnv(t, p.project)).value(setupTokenVar)
-			a.opens(home, home)
-			admission, _ := helloOf(t, cyfr)["admission"].(map[string]any)
-			if token == "" || admission["setup"] != token {
-				t.Fatalf("the first hello carries no token of that folder's")
-			}
-		})
-	}
-}
-
 // An interrupted pull is the last the first run makes, and is told as no
 // image's failure.
 func TestInitsPullsEndAtAnInterrupt(t *testing.T) {
@@ -1342,5 +1279,61 @@ func TestTheAppsSetUpAndStartSetsUpCYFRsFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(p.project, ".env")); err != nil {
 		t.Fatalf("no .env in CYFR's folder: %v", err)
+	}
+}
+
+// Where this process cannot reach Docker itself, older than the docker
+// group or without Docker Desktop's docker on its PATH, a folder is still
+// set up by the app, opened by it and its first person sent with the setup
+// token of that CYFR: every call to Docker is setup's work's.
+func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
+	for name, only := range map[string]func(p workProject){
+		"older than the docker group": func(p workProject) {
+			machine.groups = func(_ context.Context, account string) []string {
+				if account == "" {
+					return nil
+				}
+				return []string{dockerGroup}
+			}
+			// Docker is on sg's PATH alone.
+			p.t.Setenv("PATH", p.tools)
+			sgProgram = p.sgStandIn("PATH='" + p.fake + "':\"$PATH\"\nexport PATH\n" + sgBecomes)
+		},
+		"without Docker Desktop's docker on PATH": func(p workProject) {
+			machine.system = func() string { return "darwin" }
+			p.t.Setenv("PATH", p.tools)
+			dockerDesktop = func(string) (string, string) { return "", p.fake }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newWorkProject(t)
+			cyfr, accounts := newListening(t, http.NotFoundHandler()), accounttest.NewTLS(t)
+			home := testPrivateAt + strconv.Itoa(cyfr.port)
+			var lines []string
+			for _, line := range strings.Split(readShippedTemplate(t), "\n") {
+				if !strings.HasPrefix(line, "CYFR_PORT=") && !strings.HasPrefix(line, directoryVar+"=") && !strings.HasPrefix(line, "CYFR_LINK_") && !strings.HasPrefix(line, instanceIDVar+"=") {
+					lines = append(lines, line)
+				}
+			}
+			// The tunnel key the template carries is kept, so the CYFR set
+			// up here is at the private address home names.
+			lines = append(lines, "CYFR_PORT="+strconv.Itoa(cyfr.port), directoryVar+"="+accounts.URL(), "CYFR_LINK_KEY="+testLinkKey, strings.TrimSuffix(testLinkLine, "\n"), "")
+			if err := os.WriteFile(filepath.Join(p.project, ".env.example"), []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			only(p)
+			if found, err := exec.LookPath("docker"); err == nil {
+				t.Fatalf("this process reaches docker at %s itself", found)
+			}
+			token := p.setsUp()
+			p.publishing(p.project, cyfr.port, logNotSetUp)
+			cyfr.admitting, cyfr.holds = home, accounts
+			a := newLocalApp(t, p.project, accounts)
+			a.opens(home, home)
+			admission, _ := helloOf(t, cyfr)["admission"].(map[string]any)
+			if token == "" || admission["setup"] != token {
+				t.Fatalf("the first hello carries no token of that folder's")
+			}
+		})
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -182,12 +181,7 @@ func TestAChangeWhoseListMovedSinceItWasShownIsRefused(t *testing.T) {
 		t.Fatalf("before a first boot the preview showed %q", shown.Preview)
 	}
 	// CYFR boots, and someone may be set up at the old address.
-	if err := os.MkdirAll("data", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join("data", "cyfr.db"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	bootedHere(t)
 	listed, err := waysWork(t, desktop.WaysPreview, &way)
 	if err != nil {
 		t.Fatal(err)
@@ -369,7 +363,7 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
 	s.answer("logs.out", "booting\n")
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	reached := "by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine"
 	shownLink := func(line, text string) *desktop.WaysLink {
 		t.Helper()
@@ -458,7 +452,11 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	}
 
 	s.answer("logs.out", notSetUp)
-	if setUp, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(setUp.Link, shownLink(linkLine, l.String()+"/setup#"+linkSetupToken)) {
+	toSetUp := l.String()
+	if saysWhoIsSetUp {
+		toSetUp += "/setup#" + linkSetupToken
+	}
+	if setUp, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(setUp.Link, shownLink(linkLine, toSetUp)) {
 		t.Fatalf("a look at a CYFR no one is set up on answered %+v, %v", setUp.Link, err)
 	}
 	s.answer("rpc.out", linkMarker+"\n")

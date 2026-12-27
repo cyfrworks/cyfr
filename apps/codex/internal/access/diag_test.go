@@ -35,10 +35,10 @@ func TestDiagnosesSayOnlyWhatTheEngineKnows(t *testing.T) {
 		// The path quoted as the engine reads compose's form, Go's %q: a
 		// Windows path's backslashes doubled.
 		{"failed to read file " + strconv.Quote(filepath.Join(dir, "docker-compose.yml")) + ": open: permission denied\n", "it could not read docker-compose.yml"},
-		{"decoding failed due to the following error(s):\n\n'services[cyfr].deploy.resources.limits.cpus' strconv.ParseFloat: parsing \"" + secret + "\": invalid syntax\n", "it refused the value of services[cyfr].deploy.resources.limits.cpus"},
-		{"decoding failed due to the following error(s):\n\n'services[cyfr].mem_limit' invalid size: '" + secret + "'\n", "it refused the value of services[cyfr].mem_limit"},
+		{"decoding failed due to the following error(s):\n\n'services[" + cyfrService + "].deploy.resources.limits.cpus' strconv.ParseFloat: parsing \"" + secret + "\": invalid syntax\n", "it refused the value of services[" + cyfrService + "].deploy.resources.limits.cpus"},
+		{"decoding failed due to the following error(s):\n\n'services[" + cyfrService + "].mem_limit' invalid size: '" + secret + "'\n", "it refused the value of services[" + cyfrService + "].mem_limit"},
 		{"'services[" + secret + "].mem_limit' invalid size: 'x'\n", "it refused a value of the configuration"},
-		{"'services[cyfr].x.y" + secret + " z' invalid\n", ""},
+		{"'services[" + cyfrService + "].x.y" + secret + " z' invalid\n", ""},
 		{"Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint home-cyfr-1 (b122d9ad2417): Bind for 127.0.0.1:47391 failed: port is already allocated\n", "port 47391 is already in use"},
 		{"Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint " + secret + " (e4565bb9): failed to bind host port 127.0.0.1:47392/tcp: address already in use\n", "port 47392 is already in use"},
 		// Docker 28 names the host binding before the container's, as

@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//go:build cyfr_v2
+
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/cyfr/codex/internal/access"
+)
+
+// madeToken is the token of the link the scenarios' home makes.
+var madeToken = strings.Repeat("5e", 32)
+
+const (
+	mintCall = "run --ulimit core=1:1 --rm --log-driver none " + stackImage + " admin setup-link --description /srv/cyfr/home/home.json"
+	stopCall = "stop cyfrd"
+)
+
+// count is how many of the scenario's calls hold text.
+func (s *updateScenario) count(text string) int {
+	n := 0
+	for _, line := range s.log() {
+		if strings.Contains(line, text) {
+			n++
+		}
+	}
+	return n
+}
+
+// The first `cyfr up` has the home make its setup link before anybody serves
+// it, says it once at the address a person opens, and keeps it nowhere; the
+// next asks for none and says none.
+func TestTheFirstUpMakesTheSetupLinkOnce(t *testing.T) {
+	s := newFirstRunScenario(t)
+	out, err := firstUp(t, false)
+	if err != nil {
+		t.Fatalf("cyfr up: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Open http://localhost:4000/setup#"+madeToken+" to set up its first person.\n") {
+		t.Errorf("the first run printed\n%s\nwant the setup link", out)
+	}
+	inOrder(t, s.log(), mintCall, "ENGINE start up")
+	for name, content := range folderOf(t, s.project) {
+		if strings.Contains(content, madeToken) {
+			t.Errorf("%s holds the setup token", name)
+		}
+	}
+
+	bootedHere(t)
+	s.answer("logs.out", "")
+	if out, err = firstUp(t, false); err != nil {
+		t.Fatalf("cyfr up again: %v\n%s", err, out)
+	}
+	if n := s.count(mintCall); n != 1 || strings.Contains(out, "/setup#") {
+		t.Errorf("two starts made %d setup links, and the second printed\n%s", n, out)
+	}
+}
+
+// A home that makes no setup link is not started, since nobody could set it
+// up; cyfrd's own words say why.
+func TestAFirstUpThatMakesNoSetupLinkStartsNothing(t *testing.T) {
+	for name, c := range map[string]struct{ out, err, exit, says string }{
+		"cyfrd refuses":  {"", "cyfrd: the home is held by another\n", "1", "CYFR did not start: its setup link could not be made (the home is held by another)"},
+		"no link in it":  {"http://localhost/setup\n", "", "0", "CYFR did not start: its setup link could not be made (CYFR answered with no setup link)"},
+		"a short token":  {"http://localhost/setup#5e5e\n", "", "0", "CYFR answered with no setup link"},
+		"another's page": {"see http://localhost/setup#" + madeToken + "\n", "", "0", "CYFR answered with no setup link"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.answer("setup-link.out", c.out)
+			s.answer("setup-link.err", c.err)
+			s.answer("setup-link.exit", c.exit)
+			s.engine.homeFresh = true
+			err := runUp(context.Background(), &bytes.Buffer{}, false)
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("cyfr up answered %v, want it to say %q", err, c.says)
+			}
+			if s.hasCall("ENGINE start") {
+				t.Errorf("CYFR started:\n%s", strings.Join(s.log(), "\n"))
+			}
+		})
+	}
+}
+
+// The first `cyfr up` says how the first person is set up: on this machine's
+// screen when the cyfr-screen service runs, after a reboot when it is enabled
+// and not running, otherwise through the setup link, from a phone or laptop
+// with Tailscale on for a tailnet address. Over SSH the address on this
+// computer, which opens nothing where the person sits, is said nowhere, the
+// setup link at it neither. Any later start says the start and Prism's
+// addresses alone.
+func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
+	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testLinkLine + scenarioKeys
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+	for _, c := range []struct {
+		name, env                string
+		enabled, active, display bool
+		later, remote            bool
+		after                    string
+	}{
+		{name: "public", env: scenarioEnv, display: true, after: "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n"},
+		{name: "public over SSH", env: scenarioEnv, remote: true, after: "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n"},
+		{name: "tailnet", env: tailnet, after: "Open https://cyfr.tail1234.ts.net/setup#" + madeToken + " on your phone or laptop, with Tailscale on, to set up its first person.\n"},
+		{name: "local with a display", env: local, display: true, after: "Open http://localhost:4123/setup#" + madeToken + " to set up its first person.\n"},
+		{name: "local with no display", env: local, after: "Open http://localhost:4123/setup#" + madeToken + " to set up its first person.\n"},
+		{name: "local over SSH", env: local, remote: true},
+		{name: "a screen to reboot into", env: local, enabled: true, after: "Now run sudo reboot. This screen opens setup at power-on.\n"},
+		{name: "a screen that runs", env: local, enabled: true, active: true, after: "Setup is on this screen (Ctrl+Alt+F1).\n"},
+		{name: "a later start", env: scenarioEnv, later: true, enabled: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.edit(".env", c.env)
+			s.engine.homeFresh = !c.later
+			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
+			stubLauncher(t, c.display, nil)
+			savedScreen, savedRemote := machine.screenService, machine.remote
+			t.Cleanup(func() { machine.screenService, machine.remote = savedScreen, savedRemote })
+			machine.screenService = func() (bool, bool, error) { return c.enabled, c.active, nil }
+			machine.remote = func() bool { return c.remote }
+			head, err := (&fakeEngine{s: s.engine, dir: s.project}).Head()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if err := runUp(context.Background(), &out, false); err != nil {
+				t.Fatalf("cyfr up: %v", err)
+			}
+			where := ""
+			if !c.remote {
+				where += "  Prism on this computer: http://localhost:" + strconv.Itoa(head.Port) + "/\n"
+			}
+			if head.PublicURL != "" {
+				where += "  Prism in a browser:     " + head.PublicURL + "/\n"
+			}
+			want := "CYFR is running.\n"
+			if where += c.after; where != "" {
+				want += "\n" + where
+			}
+			if out.String() != want {
+				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
+			}
+		})
+	}
+}
+
+// setupLinkScenario is a CYFR that has started, running unless stopped, whose
+// home makes a link of madeToken.
+func setupLinkScenario(t *testing.T, state string) *updateScenario {
+	t.Helper()
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: state}, {Service: "teller", Name: "p-teller-1", State: "running"}}}
+	return s
+}
+
+const madeLink = "Open https://cyfr.example.com/setup#5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e to administer this CYFR.\n"
+
+// `cyfr setup-link` stops CYFR alone, since it makes a link only while nobody
+// serves it, has it make one, starts it again, and prints the link last. It
+// says first what the link does, and asks; --yes does not.
+func TestSetupLinkMakesOneOfAStoppedCYFR(t *testing.T) {
+	const asked = "This stops CYFR for some seconds. Whoever opens the new link administers it, and the one before opens nothing any more.\n"
+	for name, yes := range map[string]bool{"asked": false, "--yes": true} {
+		t.Run(name, func(t *testing.T) {
+			s := setupLinkScenario(t, "running")
+			askTerminal = func() bool { return true }
+			askInput = strings.NewReader("yes\n")
+			var out bytes.Buffer
+			if err := runSetupLink(t.Context(), yes, &out); err != nil {
+				t.Fatalf("cyfr setup-link answered %v\n%s", err, out.String())
+			}
+			inOrder(t, s.log(), "ENGINE lock setup-link", "ENGINE hold setup-link", stopCall, mintCall, "ENGINE start setup-link")
+			if got := s.count(" stop"); got != 1 {
+				t.Errorf("cyfr setup-link ran %d stops, want CYFR's alone:\n%s", got, strings.Join(s.log(), "\n"))
+			}
+			if strings.Contains(out.String(), asked) == yes || !strings.HasSuffix(out.String(), "Starting CYFR...\n"+madeLink) {
+				t.Errorf("cyfr setup-link printed\n%s", out.String())
+			}
+			if holder := s.engine.held(); holder != "" {
+				t.Errorf("the lock is still held, by %s", holder)
+			}
+		})
+	}
+}
+
+// A CYFR that is stopped already is left so, its link made for once it runs.
+func TestSetupLinkLeavesAStoppedCYFRStopped(t *testing.T) {
+	s := setupLinkScenario(t, "exited")
+	var out bytes.Buffer
+	if err := runSetupLink(t.Context(), false, &out); err != nil {
+		t.Fatalf("cyfr setup-link answered %v\n%s", err, out.String())
+	}
+	if out.String() != madeLink+"It opens once CYFR runs: cyfr up.\n" {
+		t.Errorf("cyfr setup-link printed\n%s", out.String())
+	}
+	s.nothingStopped()
+}
+
+// Unconfirmed, with nobody to ask, on a CYFR that never started or whose
+// containers Docker does not tell of, cyfr setup-link does nothing at all.
+func TestSetupLinkDoesNothingUnconfirmed(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  func(s *updateScenario)
+		says string
+	}{
+		"declined": {func(*updateScenario) {
+			askTerminal = func() bool { return true }
+			askInput = strings.NewReader("no\n")
+		}, ""},
+		"no terminal":   {func(*updateScenario) {}, "Nothing was done: run it again with --yes, or at a terminal"},
+		"never started": {func(s *updateScenario) { s.lose(databaseAt) }, "CYFR has never started here, so nothing was done: run `cyfr up`, which prints its setup link"},
+		"Docker does not answer": {func(s *updateScenario) { s.engine.status = access.Status{Unobserved: errors.New("docker ps failed")} },
+			"Docker could not say whether CYFR runs (docker ps failed), so nothing was done"},
+		"an unfinished restore": {func(s *updateScenario) { s.edit(".env", scenarioEnv+"CYFR_RESTORE_INCOMPLETE=/tmp/copy\n") }, "has not been declared"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := setupLinkScenario(t, "running")
+			askTerminal = func() bool { return false }
+			c.set(s)
+			var out bytes.Buffer
+			err := runSetupLink(t.Context(), false, &out)
+			if c.says == "" && err != nil || c.says != "" && (err == nil || !strings.Contains(err.Error(), c.says)) {
+				t.Fatalf("cyfr setup-link answered %v, want %q", err, c.says)
+			}
+			s.nothingStopped()
+			if s.count(mintCall) != 0 || strings.Contains(out.String(), "/setup#") {
+				t.Errorf("cyfr setup-link made a link:\n%s\n%s", out.String(), strings.Join(s.log(), "\n"))
+			}
+		})
+	}
+}
+
+// Whatever becomes of the link, a CYFR that ran is started again; a link that
+// was made is never lost to a start that failed.
+func TestSetupLinkStartsCYFRAgainWhateverHappens(t *testing.T) {
+	t.Run("no link", func(t *testing.T) {
+		s := setupLinkScenario(t, "running")
+		s.answer("setup-link.out", "")
+		s.answer("setup-link.err", "cyfrd: the database is held by another\n")
+		s.answer("setup-link.exit", "1")
+		var out bytes.Buffer
+		err := runSetupLink(t.Context(), true, &out)
+		if err == nil || err.Error() != "No link was made: the database is held by another" {
+			t.Fatalf("cyfr setup-link answered %v", err)
+		}
+		inOrder(t, s.log(), stopCall, mintCall, "ENGINE start setup-link")
+	})
+	t.Run("CYFR does not stop", func(t *testing.T) {
+		s := setupLinkScenario(t, "running")
+		s.answer("stop-cyfrd.exit", "1")
+		var out bytes.Buffer
+		if err := runSetupLink(t.Context(), true, &out); err == nil || !strings.HasPrefix(err.Error(), "CYFR could not be stopped (") {
+			t.Fatalf("cyfr setup-link answered %v", err)
+		}
+		if s.count(mintCall) != 0 || !slices.Contains(s.log(), "ENGINE start setup-link") {
+			t.Errorf("cyfr setup-link ran\n%s", strings.Join(s.log(), "\n"))
+		}
+	})
+	t.Run("CYFR does not start", func(t *testing.T) {
+		s := setupLinkScenario(t, "running")
+		s.answer("up.exit", "1")
+		s.answer("logs.out", "cyfrd: the home's folder is another user's\n")
+		var out bytes.Buffer
+		err := runSetupLink(t.Context(), true, &out)
+		if err == nil || !strings.Contains(err.Error(), "cyfrd: the home's folder is another user's") {
+			t.Fatalf("cyfr setup-link answered %v", err)
+		}
+		if !strings.HasSuffix(out.String(), "The link is made, for once CYFR runs: https://cyfr.example.com/setup#"+madeToken+"\n") {
+			t.Errorf("cyfr setup-link printed\n%s", out.String())
+		}
+	})
+}
+
+// `cyfr setup-link` in the stand-in's home is the command itself: --yes asks
+// nothing.
+func TestTheSetupLinkCommand(t *testing.T) {
+	setupLinkScenario(t, "running")
+	t.Cleanup(func() { _ = setupLinkCmd.Flags().Set("yes", "false") })
+	askTerminal = func() bool { return false }
+	out, err := runCommand(t, t.Context(), "setup-link", "--yes")
+	if err != nil || !strings.HasSuffix(out, madeLink) {
+		t.Fatalf("cyfr setup-link --yes answered %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join("backups")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("cyfr setup-link made backups/ (%v)", err)
+	}
+}
+
+// A CYFR on a tailnet whose machine cannot serve it yet starts on this machine
+// alone. What the first start and cyfr setup-link then say opens here: the
+// link at the address CYFR has on this computer, and never the tailnet's, with
+// the start's own sentence and exit status. Whoever is at another computer is
+// told how to make one, rather than given one that opens nothing there.
+func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+	refusal := access.Refuse("tailnet_node_mismatch", mismatch()).Message()
+	here := "http://localhost:4000/setup#" + madeToken + " on this computer to "
+	runs := map[string]func(s *updateScenario, out *bytes.Buffer) error{
+		"cyfr up": func(s *updateScenario, out *bytes.Buffer) error {
+			s.engine.homeFresh = true
+			return runUp(t.Context(), out, false)
+		},
+		"cyfr setup-link": func(_ *updateScenario, out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) },
+	}
+	for command, run := range runs {
+		for _, remote := range []bool{false, true} {
+			t.Run(command+", remote "+strconv.FormatBool(remote), func(t *testing.T) {
+				s := setupLinkScenario(t, "running")
+				s.edit(".env", tailnet)
+				s.engine.startReceipt = startedLocalReceipt("start")
+				saved := machine.remote
+				t.Cleanup(func() { machine.remote = saved })
+				machine.remote = func() bool { return remote }
+				var out bytes.Buffer
+				err := run(s, &out)
+				if err == nil || err.Error() != refusal || ExitStatus(err) != exitStartedLocally {
+					t.Fatalf("%s answered %v (exit %d), want the start's own refusal and exit 3", command, err, ExitStatus(err))
+				}
+				if strings.Contains(out.String(), "ts.net/setup#") {
+					t.Errorf("%s gives a link where nothing answers:\n%s", command, out.String())
+				}
+				told := strings.Contains(out.String(), "\nOpen "+here)
+				if command == "cyfr up" && remote {
+					if told || !strings.HasSuffix(out.String(), "`cyfr setup-link` makes its setup link.\n") {
+						t.Errorf("%s over SSH printed\n%s", command, out.String())
+					}
+				} else if !told {
+					t.Errorf("%s printed\n%s\nwant a link that opens here", command, out.String())
+				}
+			})
+		}
+	}
+	t.Run("no link either", func(t *testing.T) {
+		s := setupLinkScenario(t, "running")
+		s.edit(".env", tailnet)
+		s.answer("setup-link.out", "")
+		s.engine.startReceipt = startedLocalReceipt("start")
+		err := runSetupLink(t.Context(), true, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "No link was made") || !strings.Contains(err.Error(), refusal) || ExitStatus(err) != exitStartedLocally {
+			t.Errorf("cyfr setup-link answered %v (exit %d)", err, ExitStatus(err))
+		}
+	})
+}
+
+// A first start that fails has made its link, and the next makes none: the
+// failure says how to make another, and the link itself nowhere.
+func TestAFailedFirstUpSaysHowTheLinkIsMadeAgain(t *testing.T) {
+	s := setupLinkScenario(t, "exited")
+	s.engine.homeFresh = true
+	s.answer("up.exit", "1")
+	var out bytes.Buffer
+	err := runUp(t.Context(), &out, false)
+	if err == nil || !strings.HasSuffix(out.String(), "\nNo one is set up on this CYFR yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.\n") {
+		t.Fatalf("cyfr up answered %v and printed\n%s", err, out.String())
+	}
+	if strings.Contains(out.String()+err.Error(), madeToken) {
+		t.Error("a CYFR that does not run is given a link")
+	}
+}
+
+// The first setup link is one line of what cyfr up prints, whole and with
+// nothing of a terminal's in it where there is none, so that a program that
+// runs cyfr up reads it there. It is on no other stream.
+func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.answer("logs.out", notSetUpLine)
+	s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
+	stdout, stderr, status := runAsCyfr(t, "plain", s.project, "up", "--no-pull")
+	if status != 0 {
+		t.Fatalf("cyfr up exited %d:\n%s\n%s", status, stdout, stderr)
+	}
+	var links []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, "/setup#") {
+			links = append(links, line)
+		}
+	}
+	if want := "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person."; !slices.Equal(links, []string{want}) {
+		t.Errorf("cyfr up prints the link as %q, want %q", links, want)
+	}
+	if strings.Contains(stderr, madeToken) {
+		t.Errorf("the link is on standard error:\n%s", stderr)
+	}
+}

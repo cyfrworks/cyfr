@@ -20,7 +20,7 @@ import (
 
 // linkReadLine is how the stand-in docker's log line of a read of the
 // endpoint's link ends.
-const linkReadLine = "exec -T cyfr cyfrd admin link-text --description /srv/cyfr/home/home.json"
+const linkReadLine = "exec -T cyfrd /usr/local/bin/cyfrd admin link-text --description /srv/cyfr/home/home.json"
 
 // The check of a person's proxy opens the connection a CYFR's pages keep,
 // /sync, as a page at the CYFR's own address does and with no session: a
