@@ -27,7 +27,7 @@ function bridged() {
   const store = new FakeStore();
   const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
   const forms = new Forms(confirmations, store);
-  const frames = new Frames(stage as unknown as HTMLElement, { send: (frameId, msg) => sync.frame(frameId, msg), tell: (message) => void told.push(message) });
+  const frames = new Frames(stage as unknown as HTMLElement, { send: (frameId, msg) => sync.frame(frameId, msg), tell: (message) => void told.push(message), credential: async () => false });
   const card = { waits: false };
   const bridge = new Bridge(sync, confirmations, frames, forms, (message) => void told.push(message), () => card.waits);
   const sent = () => home.sent.slice(1);
