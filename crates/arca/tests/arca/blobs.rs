@@ -6,7 +6,9 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
-use arca::{BlobRef, Blobs, Charge, HolderId, PurgeTx, Purged, Quota, SharedTx, StagedBlob};
+use arca::{
+    BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, PurgeTx, Purged, Quota, SharedTx, StagedBlob,
+};
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
@@ -632,6 +634,108 @@ async fn bytes_the_disk_changed_are_not_given_out() {
     assert_eq!(reason(blobs.read(&kept).await), corrupt);
     std::fs::remove_file(&on_disk).unwrap();
     assert_eq!(reason(blobs.read(&kept).await), corrupt);
+}
+
+const CORRUPT: (Class, Reason) = (Class::Corrupt, Reason::new("store_corrupt"));
+const PAST_THE_END: (Class, Reason) = (Class::InvalidArgument, Reason::new("blob_piece_unknown"));
+
+/// Two whole pieces and 77 bytes, no piece like another.
+fn three_pieces() -> Vec<u8> {
+    let length = 2 * PIECE_BYTES + 77;
+    (0..length)
+        .map(|at| (at / PIECE_BYTES * 100 + at % 97) as u8)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_pieces_of_a_blob_join_to_its_whole() {
+    assert_eq!(PIECE_BYTES, 131_072);
+    let placed = Placed::new().await;
+    let in_memory = home(&testkit::clock()).await;
+    let whole = three_pieces();
+    for store in [placed.store(), &in_memory.store] {
+        let blobs = unlimited(store);
+        let kept = keep(&blobs, store, 1, &whole).await.unwrap();
+        let mut joined = Vec::new();
+        for (index, length) in [PIECE_BYTES, PIECE_BYTES, 77].into_iter().enumerate() {
+            let piece = blobs.piece(&kept, index as u32).await.unwrap();
+            assert_eq!(piece.len(), length);
+            joined.extend(piece);
+        }
+        assert!(joined == whole);
+        for past in [3, 4, u32::MAX] {
+            assert_eq!(reason(blobs.piece(&kept, past).await), PAST_THE_END);
+        }
+
+        // One that ends where a piece does has no empty one after it, and an
+        // empty one has none.
+        let even = keep(&blobs, store, 2, &whole[..PIECE_BYTES]).await.unwrap();
+        assert!(blobs.piece(&even, 0).await.unwrap() == whole[..PIECE_BYTES]);
+        assert_eq!(reason(blobs.piece(&even, 1).await), PAST_THE_END);
+        let empty = keep(&blobs, store, 3, b"").await.unwrap();
+        assert_eq!(reason(blobs.piece(&empty, 0).await), PAST_THE_END);
+
+        // Held by another too, it is read until both let go.
+        let again = keep(&blobs, store, 4, &whole).await.unwrap();
+        assert_eq!(again, kept);
+        mine(store, |rows| detach(rows, 1)).await.unwrap();
+        assert_eq!(blobs.piece(&kept, 2).await.unwrap().len(), 77);
+        mine(store, |rows| detach(rows, 4)).await.unwrap();
+        for index in [0, 3] {
+            assert_eq!(reason(blobs.piece(&kept, index).await), MISSING);
+        }
+        let elsewhere = BlobRef {
+            scope: thread_scope(),
+            ..even
+        };
+        assert_eq!(reason(blobs.piece(&elsewhere, 0).await), MISSING);
+    }
+}
+
+/// Everything of the file but one piece is another, and there is far more of
+/// it than any memory takes: reading or hashing the rest would show.
+#[tokio::test]
+async fn one_piece_is_read_and_held_to_its_hash_and_nothing_of_the_rest() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let whole = three_pieces();
+    let kept = keep(&blobs, store, 1, &whole).await.unwrap();
+    let on_disk = placed.folder.join("blobs").join(&placed.files()[0]);
+    let second = PIECE_BYTES..2 * PIECE_BYTES;
+
+    let mut changed = vec![0; whole.len()];
+    changed[second.clone()].copy_from_slice(&whole[second.clone()]);
+    std::fs::write(&on_disk, &changed).unwrap();
+    let file = std::fs::File::options().write(true).open(&on_disk).unwrap();
+    file.set_len(1 << 40).unwrap();
+    assert!(blobs.piece(&kept, 1).await.unwrap() == whole[second.clone()]);
+    for index in [0, 2] {
+        assert_eq!(reason(blobs.piece(&kept, index).await), CORRUPT);
+    }
+
+    // One byte of a piece fails that piece and no other.
+    for at in [0, PIECE_BYTES, 2 * PIECE_BYTES - 1, whole.len() - 1] {
+        let mut changed = whole.clone();
+        changed[at] ^= 1;
+        std::fs::write(&on_disk, &changed).unwrap();
+        for index in 0..3 {
+            let read = blobs.piece(&kept, index as u32).await;
+            if index == at / PIECE_BYTES {
+                assert_eq!(reason(read), CORRUPT);
+            } else {
+                assert!(read.unwrap() == whole.chunks(PIECE_BYTES).nth(index).unwrap());
+            }
+        }
+    }
+
+    // A file cut short has the pieces before the cut.
+    std::fs::write(&on_disk, &whole[..PIECE_BYTES + 1]).unwrap();
+    assert!(blobs.piece(&kept, 0).await.is_ok());
+    assert_eq!(reason(blobs.piece(&kept, 1).await), CORRUPT);
+    assert_eq!(reason(blobs.piece(&kept, 2).await), CORRUPT);
+    std::fs::remove_file(&on_disk).unwrap();
+    assert_eq!(reason(blobs.piece(&kept, 0).await), CORRUPT);
 }
 
 /// An opening that lost the home neither stages, reads nor deletes.
