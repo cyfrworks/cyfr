@@ -1284,3 +1284,24 @@ row per field of each row of each step's objects:
 | held:b.server_allowlist[the nameless person's own allow] | status | exact | as read at collision |
 | held:b.server_allowlist[the nameless person's own allow] | updated_at | exact | as read at collision |
 | held:b.server_allowlist[the nameless person's own allow] | value | exact | as read at collision |
+
+## On V2
+
+With `RELEASE_BOOT_STACK=v2`, `run.sh` is `run-v2.sh`: A and B are homes of
+`cyfrd`, and cyfr.run is the same program, built from `CYFR_RUN_DIR`, on a
+database of the run's own. It is the account directory of both, which read it at
+`https://registry.test`. `proof-v2.mjs` reads what cyfr.run keeps over its own
+addresses, as anyone may, and what a home knows by the session its person has
+there. No table of either is read or written.
+
+| Step | What holds |
+|---|---|
+| `claim` | `@proof` is made at cyfr.run's pages; it answers the name with the account, whose log has its genesis and its passkey |
+| `setup` | its person sets A up, which names one person, of that account |
+| `collision` | of two people who choose one name the first to send it has it, and the other's account goes by none |
+| `allow` | B, set up by somebody else, refuses `@proof`'s person until its administrator allows the account the name is of |
+| `sign_in` | the passkey, synced to another browser, signs them in at B with no address typed, as somebody there and no administrator; the account with no name signs in too |
+
+A home of V2 asks cyfr.run for accounts alone. It is given no token to publish
+with, keeps no version of cyfr.run's terms, says nothing of a ban, and names no
+athanor after a name: those steps above have nothing there to be held to.

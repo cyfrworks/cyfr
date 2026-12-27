@@ -27,7 +27,13 @@
 # fails: A's server, the account service and its front container, the
 # Playwright container, and the scratch directory with the run's authority
 # key and A's setup token.
+#
+# With RELEASE_BOOT_STACK=v2 it is run-v2.sh, whose header says what it shows.
 set -euo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/run-v2.sh" "$@"
+fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-identity-proof-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
