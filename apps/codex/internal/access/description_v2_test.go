@@ -333,7 +333,7 @@ func TestTheStackIsPublishedHereAndFollowsItsDescription(t *testing.T) {
 		t.Error("a role of Locus's that is off makes the teller again, or the home not")
 	}
 	h.set(map[string]string{"CYFR_PORT": "4100", "CYFR_BROWSER": "proxy", "CYFR_HOST": "home.example.com", "CYFR_PUBLIC_URL": "https://home.example.com", "CYFR_PROXY_PUBLISH": "127.0.0.2:5001", "CYFR_TRUSTED_PROXY_HOPS": "1"})
-	if want := []fakePort{{4100, "127.0.0.1", "4100", "tcp"}, {4100, "127.0.0.2", "4001", "tcp"}}; !slices.Equal(read().Services["cyfrd"].Ports, want) {
+	if want := []fakePort{{4100, "127.0.0.1", "4100", "tcp"}, {4100, "127.0.0.2", "5001", "tcp"}}; !slices.Equal(read().Services["cyfrd"].Ports, want) {
 		t.Errorf("with proxy it is published at %+v", read().Services["cyfrd"].Ports)
 	}
 }
