@@ -1076,6 +1076,11 @@ $defs:
     properties:
       triangles: { $ref: "#/$defs/Count" }
       vertices: { $ref: "#/$defs/Count" }
+      # Each accessor of the file once, `count` times the size of its element,
+      # however many parts share it. What only shapes name counts where they
+      # are drawn instead, since a screen lays those of a primitive out for it
+      # alone: 12 bytes for each of its points in each of its shapes, for where
+      # they go as soon as one shape says that, and as much for their normals.
       geometry_bytes: { $ref: "#/$defs/Bytes" }
       # The longest edge of any picture in it, or 0 where it has none.
       max_texture_edge: { type: integer, minimum: 0, maximum: 4096 }

@@ -74,7 +74,9 @@ fn a_refusal_is_a_sentence_and_a_bound_says_how_much_there_may_be() {
         assert_eq!(refusal.class, prima::Class::InvalidArgument);
     }
     for bound in BOUNDS {
-        let says = [(1_000_000, " MB"), (1_024 * 1_024, " MiB"), (1, "")]
+        let units = [(1_000_000, " MB"), (1_024 * 1_024, " MiB"), (1_024, " KiB")];
+        let says = [units.as_slice(), &[(1, "")]]
+            .concat()
             .into_iter()
             .filter(|(unit, _)| bound.most.is_multiple_of(*unit))
             .map(|(unit, name)| {
@@ -527,6 +529,56 @@ fn a_file_holds_all_it_names_and_names_nothing_else() {
         &apart,
         &[("/accessors/0/count", json!(4))],
     );
+}
+
+/// A screen lays the shapes of a primitive out for that alone, so naming one
+/// accessor for many of them saves it nothing.
+#[test]
+fn a_shape_counts_for_every_primitive_that_morphs_to_it() {
+    let bytes = |file: &Glb| facts(file).geometry_bytes;
+    let (points, plate) = (4 * 12, bytes(&Glb::plate()));
+    let morphs = |targets: Value| {
+        let mut file = Glb::plate();
+        let up = file.floats("VEC3", &[0., 0., 1.].repeat(4));
+        assert_eq!(up, 3);
+        file.json["meshes"][0]["primitives"][0]["targets"] = targets;
+        file
+    };
+    for (targets, shapes) in [
+        // One that nothing names counts as it is, and so does one that no
+        // screen draws by.
+        (json!([]), 1),
+        (json!([{ "TANGENT": 3 }]), 1),
+        (json!([{ "POSITION": 3 }]), 1),
+        (
+            json!([{ "POSITION": 3 }, { "POSITION": 3 }, { "POSITION": 3 }]),
+            3,
+        ),
+        // As soon as one of them says something, all of them have it.
+        (json!([{ "POSITION": 3, "NORMAL": 3 }, {}]), 4),
+        // What is named besides is held besides.
+        (json!([{ "POSITION": 1 }]), 2),
+    ] {
+        assert_eq!(
+            bytes(&morphs(targets.clone())),
+            plate + shapes * points,
+            "{targets}"
+        );
+    }
+    let mut twice = morphs(json!([{ "POSITION": 3 }]));
+    let primitives = twice.json["meshes"][0]["primitives"].as_array_mut();
+    let primitives = primitives.unwrap();
+    primitives.push(primitives[0].clone());
+    assert_eq!(bytes(&twice), plate + 2 * points);
+    // A small file is refused for what it would take, before any of it is
+    // worked out: 128 shapes of 100,000 points, that are one accessor.
+    let mut heavy = Glb::empty();
+    let one = heavy.zeros(5126, "VEC3", 100_000);
+    let targets = vec![json!({ "POSITION": one }); 128];
+    let primitive = json!({ "attributes": { "POSITION": one }, "mode": 0, "targets": targets });
+    heavy.add("meshes", json!({ "primitives": [primitive] }));
+    heavy.add("nodes", json!({ "mesh": 0 }));
+    assert_eq!(reason(&heavy.done()), "asset_geometry_memory");
 }
 
 #[test]
@@ -1379,6 +1431,11 @@ fn holds(bytes: &[u8]) {
     }
     assert_eq!(facts.parts, parts.len() as u64);
     assert!(plays.len() as u64 <= facts.plays);
+    let names = parts
+        .iter()
+        .filter_map(|it| it.part_name.as_ref())
+        .chain(&plays);
+    assert!(names.map(String::len).sum::<usize>() as u64 <= most("asset_names_long"));
     for part in &parts {
         prima::op::Bounded::check(part).unwrap();
         assert!(part.node_index < facts.nodes);

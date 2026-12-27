@@ -228,6 +228,22 @@ pub(super) const FAULTS: &[Fault] = &[
         file.json["nodes"] = listed(broken, 4_096, json!({}));
         file.done()
     }),
+    large("asset_names_long", |broken| {
+        // Its parts and its movements together: 2,047 names of 128 bytes,
+        // and one of as many or one more.
+        let mut file = Glb::plate();
+        let names = (0..2_047).map(|nth| format!("{nth:-<128}"));
+        let part = |name| json!({ "name": name, "mesh": 0 });
+        file.json["nodes"] = names.map(part).collect();
+        let input = file.floats("SCALAR", &[0.]);
+        let output = file.floats("VEC3", &[0.; 3]);
+        file.json["animations"] = json!([{
+            "name": "é".repeat(64) + if broken { "x" } else { "" },
+            "channels": [{ "sampler": 0, "target": { "node": 0, "path": "scale" } }],
+            "samplers": [{ "input": input, "output": output }],
+        }]);
+        file.done()
+    }),
     fault("asset_joints", "many_joints.glb", |broken| {
         plate(|file| {
             let joints = listed(broken, 256, json!(0));

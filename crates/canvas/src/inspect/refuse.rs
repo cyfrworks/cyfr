@@ -102,6 +102,7 @@ bounds! {
     VERTICES, 1_000_000, "asset_vertices", "A model has at most 1,000,000 vertices.";
     NODES, 4_096, "asset_nodes", "A model has at most 4,096 nodes.";
     JOINTS, 256, "asset_joints", "A model's skin has at most 256 joints.";
+    NAMES, 256 * 1024, "asset_names_long", "What a model calls its parts and its movements is at most 256 KiB together.";
     PLAYS, 64, "asset_movements", "A model has at most 64 movements.";
     MORPHS, 128, "asset_morphs", "A model's mesh has at most 128 morph targets.";
 

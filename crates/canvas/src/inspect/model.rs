@@ -25,8 +25,8 @@ use super::picture::{self, Picture};
 use super::place::{Corners, Placing, plus, times};
 use super::refuse::{
     ACCESSORS, Bound, CHANNELS, ELSEWHERE, EXTENSION, GEOMETRY_BYTES, INDEX, JOINTS, KEYFRAMES,
-    MALFORMED, MATERIALS, MESHES, MORPHS, NEEDS, NODES, PICTURE, PICTURES, PLAYS, PRIMITIVES,
-    SKINS, TEXTURE_BYTES, TEXTURES, TREE, TRIANGLES, VERSION, VERTICES, many, total,
+    MALFORMED, MATERIALS, MESHES, MORPHS, NAMES, NEEDS, NODES, PICTURE, PICTURES, PLAYS,
+    PRIMITIVES, SKINS, TEXTURE_BYTES, TEXTURES, TREE, TRIANGLES, VERSION, VERTICES, many, total,
 };
 use super::{Inspected, Model, container, tags, tags_are_whole};
 
@@ -50,6 +50,8 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<Inspected, Refusal> {
         material::check(material, textures)?;
     }
     let meshes = meshes(json, &accessors, materials.len())?;
+    let geometry_bytes = geometry(json, &accessors, &meshes)?;
+    GEOMETRY_BYTES.holds(geometry_bytes)?;
     let skeletons = counted(json, "skins", SKINS)?;
     let nodes = nodes(json, &meshes, skeletons.len())?;
     let tree = Tree::of(&nodes)?;
@@ -95,10 +97,14 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<Inspected, Refusal> {
             part_name: node.name.map(str::to_owned),
         })
         .collect();
+    let called = nodes.iter().filter(|it| it.mesh.is_some());
+    let called = called.filter_map(|it| it.name);
+    let called = called.chain(plays.iter().copied().flatten());
+    NAMES.holds(total(called.map(|name| many(name.as_bytes()))))?;
     let facts = ModelFacts {
         triangles,
         vertices,
-        geometry_bytes: total(accessors.iter().map(Accessor::memory)),
+        geometry_bytes,
         max_texture_edge: edges.max().unwrap_or(0).into(),
         nodes: many(&nodes),
         parts: many(&parts),
@@ -161,6 +167,58 @@ fn accessors<'a>(json: &Json<'_>, views: &[View<'a>]) -> Read<Vec<Accessor<'a>>>
     Ok(accessors)
 }
 
+/// What of a shape a screen draws by, and what one point of either takes.
+const OF_SHAPES: [&str; 2] = ["POSITION", "NORMAL"];
+const SHAPE_BYTES: u64 = 12;
+
+/// What the geometry of a file takes in memory, as every screen that draws it
+/// is to count it too.
+///
+/// Each accessor counts once, `count` times the size of its element, however
+/// many parts of the file name it and whether or not one does: a screen holds
+/// it once. What only shapes name does not count by itself. A screen lays the
+/// shapes a primitive morphs to out for that primitive alone, whichever share
+/// an accessor, so they count for each primitive: as many times 12 bytes as it
+/// has points and shapes, for where they go as soon as one of its shapes says
+/// that, and as much again for what they look along.
+fn geometry(json: &Json<'_>, accessors: &[Accessor<'_>], meshes: &[Mesh<'_, '_>]) -> Read<u64> {
+    let mut of_shapes = vec![false; accessors.len()];
+    let mut of_others = vec![false; accessors.len()];
+    let is_named = |named: &mut Vec<bool>, value: &Json<'_>| {
+        let place = as_place(value, accessors.len());
+        if let Some(it) = place.and_then(|place| named.get_mut(place)) {
+            *it = true;
+        }
+    };
+    let primitives = meshes.iter().map(|mesh| objects(mesh.json, "primitives"));
+    for primitive in primitives.collect::<Read<Vec<_>>>()?.into_iter().flatten() {
+        let attributes = members(primitive, "attributes")?.map(|(_, value)| value);
+        let others = attributes.chain(primitive.get("indices"));
+        others.for_each(|it| is_named(&mut of_others, it));
+        for target in objects(primitive, "targets")? {
+            let said = OF_SHAPES.into_iter().filter_map(|name| target.get(name));
+            said.for_each(|it| is_named(&mut of_shapes, it));
+        }
+    }
+    for skin in objects(json, "skins")? {
+        let inverses = skin.get("inverseBindMatrices").into_iter();
+        inverses.for_each(|it| is_named(&mut of_others, it));
+    }
+    for animation in objects(json, "animations")? {
+        for sampler in objects(animation, "samplers")? {
+            let both = ["input", "output"].into_iter();
+            let both = both.filter_map(|name| sampler.get(name));
+            both.for_each(|it| is_named(&mut of_others, it));
+        }
+    }
+    let alone = of_shapes.into_iter().zip(of_others);
+    let alone = alone.map(|(shapes, others)| shapes && !others);
+    let once = accessors.iter().zip(alone).filter(|(_, alone)| !alone);
+    let shapes = meshes.iter().flat_map(|mesh| &mesh.primitives);
+    let shapes = shapes.map(|it| it.shapes_bytes);
+    Ok(total(once.map(|(it, _)| it.memory()).chain(shapes)))
+}
+
 /// The pictures of a file, each by its own first bytes. What the file calls
 /// their kind decides nothing.
 fn pictures(json: &Json<'_>, views: &[View<'_>]) -> Read<Vec<Picture>> {
@@ -216,6 +274,8 @@ struct Primitive<'b, 'a> {
     triangles: u64,
     /// What each shape adds to its points, where it moves them.
     shapes: Vec<Option<&'b Accessor<'a>>>,
+    /// What all of its shapes take on a screen.
+    shapes_bytes: u64,
     /// The four joints that hold each point, and how much each does. A file
     /// may say more sets of four, and a screen draws by the first alone.
     held: Option<(&'b Accessor<'a>, &'b Accessor<'a>)>,
@@ -378,6 +438,11 @@ fn primitive<'b, 'a>(
 
     let targets = objects(said, "targets")?;
     MORPHS.holds(many(targets))?;
+    let moves = OF_SHAPES.map(|name| targets.iter().any(|target| target.get(name).is_some()));
+    let moves = moves.into_iter().filter(|it| *it).map(|_| SHAPE_BYTES);
+    let shapes_bytes = total(moves)
+        .saturating_mul(many(targets))
+        .saturating_mul(points.count as u64);
     let mut shapes = Vec::with_capacity(targets.len());
     for target in targets {
         for (name, moved) in needed(target.as_object())? {
@@ -397,6 +462,7 @@ fn primitive<'b, 'a>(
         order,
         triangles,
         shapes,
+        shapes_bytes,
         held,
         last_joint,
     })
