@@ -618,6 +618,13 @@ async fn one_that_is_given_up_on_is_told_of_by_what_it_failed_by_itself() {
             first,
             None,
         ),
+        // Another failed, and is not through with it.
+        (
+            vec![(last, no("one"))],
+            vec![failed(first), Ok(Delivery::Parked(first))],
+            first,
+            None,
+        ),
         // The last it failed by is the one that is said.
         (
             vec![(first, no("one")), (first, no("other"))],

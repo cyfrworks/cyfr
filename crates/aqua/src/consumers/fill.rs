@@ -146,27 +146,31 @@ impl Consumer for Fill {
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        let reaction = self.fills(tx, record);
-        if let Err(why) = &reaction
-            && record.is(ATHANOR_FOLLOW)
-        {
-            // One that asked for bytes has not failed: it comes again with them.
-            let asked = *why == NOT_STAGED && lock(&self.wanted).is_some();
-            if !asked {
-                self.came.fails(record.seq(), why);
+        match self.fills(tx, record) {
+            Ok(Some(reaction)) => Ok(reaction),
+            // It has not failed: it comes again with what it asked for.
+            Ok(None) => Err(NOT_STAGED),
+            Err(why) => {
+                if record.is(ATHANOR_FOLLOW) {
+                    self.came.fails(record.seq(), &why);
+                }
+                Err(why)
             }
         }
-        reaction
     }
 }
 
 impl Fill {
-    /// Gives the athanor `record` is of what it lacks, and asks for the bytes
-    /// of that where none are staged.
-    fn fills<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+    /// Gives the athanor `record` is of what it lacks. None where nothing of
+    /// that is staged, and it asked for the bytes.
+    fn fills<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        record: &Delivered<'x>,
+    ) -> Result<Option<Reaction>, Refusal> {
         let entered = self.sanctum.reactions().enter(tx, record)?;
         let Entered::Athanor(grant) = entered else {
-            return Ok(Reaction::Done);
+            return Ok(Some(Reaction::Done));
         };
         let rows = tx.athanor(&grant);
         let follows = record.is(ATHANOR_FOLLOW);
@@ -177,7 +181,7 @@ impl Fill {
             // Whoever there is no room for keeps what they have, and nobody
             // waits for them.
             Some(Err(why)) if follows && self.came.passes(tx, athanor, &why) => {
-                return Ok(Reaction::Done);
+                return Ok(Some(Reaction::Done));
             }
             Some(staged) => Crew::seed(&rows, staged?)?,
             None => {
@@ -186,13 +190,13 @@ impl Fill {
                     if let Some(stop) = lock(&self.stop).take() {
                         stop.cancel();
                     }
-                    return Err(NOT_STAGED);
+                    return Ok(None);
                 }
             }
         }
         if follows {
             self.came.brings(tx, athanor);
         }
-        Ok(Reaction::Done)
+        Ok(Some(Reaction::Done))
     }
 }

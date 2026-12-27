@@ -326,12 +326,18 @@ fn nothing_outside_of_the_release_is_read() {
 }
 
 /// Brings the release that is shipped to a home that is made after it, and
-/// counts how often it was asked to stage any.
+/// counts how often it was asked to stage any. What an athanor lacks it cannot
+/// tell the first so many times.
 #[derive(Default)]
-struct Ships(OnceLock<Seeder>, AtomicUsize);
+struct Ships(OnceLock<Seeder>, AtomicUsize, AtomicUsize);
 
 impl AthanorSeeder for Ships {
     fn lacks(&self, rows: &AthanorTx<'_, '_>) -> Result<Option<Vec<String>>, Refusal> {
+        let fails = |left: usize| left.checked_sub(1);
+        let (set, read) = (Ordering::Relaxed, Ordering::Relaxed);
+        if self.2.try_update(set, read, fails).is_ok() {
+            return Err(Refusal::new(Class::Corrupt, Reason::new("unread"), "No."));
+        }
         self.0.get().expect("the home is made").lacks(rows)
     }
 
@@ -824,6 +830,29 @@ async fn an_athanor_whose_crew_does_not_read_is_given_up_on_for_that() {
     let corrupt = Some((Class::Corrupt, "store_corrupt"));
     assert_eq!((*athanor, why), (athanor_of(me()), corrupt));
     assert_eq!(ships.1.load(Ordering::Relaxed), 0);
+}
+
+/// It is given up on as it asks for bytes the last time. That is no failure,
+/// and what it failed by before is what is told, whether or not something else
+/// went wrong first.
+#[tokio::test(start_paused = true)]
+async fn one_that_is_given_up_on_as_it_asks_is_told_of_by_why_nothing_was_staged() {
+    let why = Refusal::new(Class::Unavailable, Reason::new("why"), "No.");
+    for unread in [0, 1] {
+        let place = Place::new();
+        let release = Release::of("v1");
+        let (home, ships, _lease) = place.opens(&release, Arc::new(Ceiling(Err(why.clone()))));
+        testing::resident(&home.sanctum, me()).await;
+        ships.2.store(unread, Ordering::Relaxed);
+        let gave_up = Unfollowed::GaveUp {
+            consumer: "aqua.fill",
+            athanor: athanor_of(me()),
+            why: Some(why.clone()),
+        };
+        assert_eq!(opens_anew(&home).await, Err(gave_up), "{unread}");
+        // It asked for them every other time.
+        assert_eq!(ships.1.load(Ordering::Relaxed), 5 - unread, "{unread}");
+    }
 }
 
 /// The six bytes that `Release::of` ships of files are all a person may store
