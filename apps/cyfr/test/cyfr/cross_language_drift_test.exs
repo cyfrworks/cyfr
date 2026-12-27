@@ -543,6 +543,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/account/wire_test.go", ~w(keys scenarios)},
       {"apps/sanctum/test/sanctum/directory/client_wire_test.exs", ~w(entries scenarios)},
       {"tests/handle-proof/models-test.mjs", ~w(entries)},
+      {"tests/lib/home-test.mjs", ~w(entries keys)},
       {"tests/registry-stand-in/standin_test.py", ~w(directory entries handles scenarios)}
     ],
     # cyfr.run reads its vendored copy too (internal/identity/vectors_test.go,

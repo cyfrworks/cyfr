@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use aqua::Aqua;
+use aqua::consumers::AthanorSeeder;
 use aqua::ops::thread::{Author, ThreadEvent, TurnChange};
 use aqua::ops::{
     MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
@@ -19,6 +20,7 @@ use aqua::ops::{
 use aqua::ports::Capture;
 use aqua_core::MessageKind;
 use arca::{AthanorRead, Lane};
+use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{RunHandlers, RunStart};
 use opus::testkit::Scripted;
@@ -30,8 +32,8 @@ use prima::{
     Seq, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{
-    AllowGate, Decisions, NoQuota, Nothing, Parts, Rights, athanor_of, channel, people, person,
-    signed_in,
+    AllowGate, Decisions, LineAnswer, NoQuota, Nothing, Parts, Rights, athanor_of, channel, people,
+    person, signed_in,
 };
 use sanctum::{
     Answered, Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, RawCall,
@@ -58,6 +60,12 @@ struct Owners {
     loses: AtomicBool,
     /// What the next calls that start no run are answered, in order.
     says: Mutex<VecDeque<Answered>>,
+    /// What happens before the next of those calls is answered.
+    answering: Mutex<VecDeque<Meanwhile>>,
+    /// Whether a file a turn writes is decided by the home's own rows.
+    judges: AtomicBool,
+    /// The names of those calls, as they came.
+    asked: Mutex<Vec<String>>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -69,9 +77,26 @@ const LOST: Refusal = Refusal::new(
 impl Handlers for Owners {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
         if call.name.as_str() != "run.start" {
+            self.asked.lock().unwrap().push(call.name.to_string());
+            let first = self.answering.lock().unwrap().pop_front();
+            if call.name.as_str() == "file.write" && self.judges.load(Ordering::Relaxed) {
+                let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move {
+                    let outcome = writes(sanctum, call).await;
+                    if let Some(first) = first {
+                        first().await;
+                    }
+                    outcome
+                });
+            }
             let said = self.says.lock().unwrap().pop_front();
             let said = said.unwrap_or_else(|| panic!("nobody answers {}", call.name));
-            return Box::pin(async { Ok(said) });
+            return Box::pin(async {
+                if let Some(first) = first {
+                    first().await;
+                }
+                Ok(said)
+            });
         }
         let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
         let (first, repeat) = (opus.clone(), opus.clone());
@@ -113,13 +138,55 @@ impl Handlers for Owners {
     }
 }
 
-/// The steps Aqua's rows hold open, and no run's attempt.
+/// A file a turn writes, as far as its person is asked about it: the home
+/// decides by its own rows whether it may, as it does for the one that
+/// writes it, and nothing is written.
+async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
+    use opus::ops::FileWrite;
+    use opus::ops::file::FileWriteAnswer;
+    use sanctum::asking::{About, Doing, Leave};
+    let home = sanctum.clone();
+    let asks = move |call: sanctum::Admitted<FileWrite>| -> BoxFuture<'static, _> {
+        Box::pin(async move {
+            let store = home.store().clone();
+            let asked = store.write(Lane::Normal, move |tx| {
+                let path = call.args().path.clone();
+                let about = About {
+                    digest: prima::digest::Digest::of(path.as_bytes()),
+                    what: Doing::Storage {
+                        path,
+                        action: sanctum::cards::StorageAction::Write,
+                        folder: "notes/".to_owned(),
+                    },
+                    facts: Vec::new(),
+                };
+                home.cards().turn(tx, &call, about)
+            });
+            Ok(match asked.await? {
+                Leave::Asked(card) => FileWriteAnswer::Asked { card },
+                Leave::Given => FileWriteAnswer::Written {
+                    revision: 1,
+                    size: 4,
+                },
+            })
+        })
+    };
+    let gate = sanctum.gate();
+    let written = gate.answer::<FileWrite>(&call.caller, call.raw, asks, sanctum::unrepeatable);
+    written.await
+}
+
+/// The turns Aqua's rows say are carried on, and the attempts Opus's hold
+/// open.
 #[derive(Default)]
 pub(crate) struct Steps {
     /// How often a transaction asked.
     asked: AtomicUsize,
     /// The one that asks after so many others is held up there.
     holds_up: Mutex<BTreeMap<usize, HeldUp>>,
+    /// The one that asks after so many others is told that the home cannot
+    /// do this just now.
+    refuses: Mutex<Vec<usize>>,
 }
 
 /// Where a transaction is held up: it says that it is there, and goes on
@@ -129,6 +196,12 @@ type HeldUp = (oneshot::Sender<()>, mpsc::Receiver<()>);
 impl Steps {
     pub(crate) fn asked(&self) -> usize {
         self.asked.load(Ordering::Relaxed)
+    }
+
+    /// Refuses the transaction that asks after `others`, as a store does
+    /// that is busy.
+    pub(crate) fn refuses(&self, others: usize) {
+        self.refuses.lock().unwrap().push(others);
     }
 
     /// Holds up the transaction that asks after `others`.
@@ -145,6 +218,9 @@ impl Steps {
 impl ExecutionFences for Steps {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         let others = self.asked.fetch_add(1, Ordering::Relaxed);
+        if self.refuses.lock().unwrap().contains(&others) {
+            return Err(arca::StoreError::Unavailable.into());
+        }
         let held_up = self.holds_up.lock().unwrap().remove(&others);
         if let Some((is_there, goes_on)) = held_up {
             is_there.send(()).unwrap();
@@ -152,7 +228,8 @@ impl ExecutionFences for Steps {
         }
         match execution {
             Execution::Turn { turn, fence } => aqua::ports::Fences.holds(rows, turn, fence),
-            Execution::Run { .. } => Ok(false),
+            // What a program is opened by is an attempt of Opus's own.
+            Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
         }
     }
 }
@@ -160,39 +237,58 @@ impl ExecutionFences for Steps {
 /// The turns a home was handed to carry on, each to be started as often as a
 /// test likes.
 #[derive(Default)]
-struct Handed(Mutex<Vec<Work>>);
+struct Handed(Mutex<Vec<Work>>, AtomicBool);
 
 impl Tasks for Handed {
-    fn effect(&self, name: &'static str, _work: BoxFuture<'static, ()>) {
-        unreachable!("{name}: Aqua waits for all it does")
+    fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
+        // Only a home whose programs run somewhere starts any.
+        assert!(
+            self.1.load(Ordering::Relaxed),
+            "{name}: Aqua waits for all it does"
+        );
+        tokio::spawn(work);
     }
 
     fn run(&self, name: &'static str, work: Work) {
-        assert_eq!(name, "aqua.turn");
-        self.0.lock().unwrap().push(work);
+        if name == "aqua.turn" {
+            self.0.lock().unwrap().push(work);
+        } else {
+            assert!(
+                self.1.load(Ordering::Relaxed),
+                "{name} is nothing of Aqua's"
+            );
+            tokio::spawn(work(Token::default()));
+        }
     }
 }
 
 pub(crate) struct Home {
     pub(crate) sanctum: Arc<Sanctum>,
     pub(crate) aqua: Arc<Aqua>,
+    pub(crate) opus: Arc<Opus>,
     pub(crate) runs: Scripted,
     owners: Arc<Owners>,
     pub(crate) steps: Arc<Steps>,
     tasks: Arc<Handed>,
-    decisions: Decisions,
-    rights: Rights,
+    pub(crate) decisions: Decisions,
+    pub(crate) rights: Rights,
 }
 
 /// A home whose people may do what they ask, until a test says otherwise.
-fn home(runs: Scripted) -> Home {
+pub(crate) fn home(runs: Scripted) -> Home {
+    home_with(runs, Parts::default(), None)
+}
+
+/// The same, of `parts`, whose guarded lines are answered as `lines` says.
+pub(crate) fn home_with(runs: Scripted, parts: Parts, lines: Option<Vec<LineAnswer>>) -> Home {
     let (rights, decisions) = (Rights::default(), Decisions::default());
     let gate = AllowGate {
         rights: rights.clone(),
         decisions: decisions.clone(),
+        lines,
         ..AllowGate::default()
     };
-    let home = home_of(runs, Parts::default(), |parts| gate.sanctum(parts));
+    let home = home_of(runs, parts, |parts| gate.sanctum(parts));
     Home {
         rights,
         decisions,
@@ -203,6 +299,66 @@ fn home(runs: Scripted) -> Home {
 /// A home of `parts` and of what Aqua needs beside them, whose Sanctum is
 /// made by `open`.
 pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> Sanctum) -> Home {
+    home_seeded(runs, parts, open, None)
+}
+
+/// The same, whose new athanors are given what `seeder` brings.
+pub(crate) fn home_seeded(
+    runs: Scripted,
+    parts: Parts,
+    open: impl FnOnce(Parts) -> Sanctum,
+    seeder: Option<Arc<dyn AthanorSeeder>>,
+) -> Home {
+    let scripted = runs.clone();
+    let opus = move |sanctum, compendium| scripted.opus(sanctum, compendium);
+    home_built(runs, parts, open, seeder, opus)
+}
+
+/// A home whose people's programs run at `backends`, and whose Opus speaks
+/// to it as to a Locus.
+pub(crate) fn home_with_programs(at: opus::BackendsEndpoint) -> Home {
+    use opus::testkit::locus::worker::{SERVICE, root};
+    let endpoint = opus::LocusEndpoint {
+        worker: "http://127.0.0.1:1".to_owned(),
+        service: SERVICE.to_owned(),
+        host_api: "http://127.0.0.1:1".to_owned(),
+        root: root(),
+        builds: None,
+        backends: Some(at),
+    };
+    let opus = move |sanctum, compendium| {
+        let locus = Arc::new(opus::LocusClient::new(Some(endpoint)));
+        let packs = Arc::new(aqua::ports::Packs);
+        let outward = Arc::new(opus::testkit::Outside::default());
+        let egress = opus::EgressPolicy::default();
+        Opus::new(
+            sanctum,
+            compendium,
+            locus,
+            packs,
+            egress,
+            outward,
+            Arc::new(NoQuota),
+        )
+    };
+    let parts = Parts {
+        tools: Arc::new(opus::ports::ToolTable),
+        ..Parts::default()
+    };
+    let open = |parts| AllowGate::default().sanctum(parts);
+    let home = home_built(Scripted::default(), parts, open, None, opus);
+    // What a program's service starts beside the turn goes on by itself.
+    home.tasks.1.store(true, Ordering::Relaxed);
+    home
+}
+
+fn home_built(
+    runs: Scripted,
+    parts: Parts,
+    open: impl FnOnce(Parts) -> Sanctum,
+    seeder: Option<Arc<dyn AthanorSeeder>>,
+    opus: impl FnOnce(Arc<Sanctum>, Arc<Compendium>) -> Opus,
+) -> Home {
     let (owners, tasks) = (Arc::new(Owners::default()), Arc::new(Handed::default()));
     let steps = Arc::new(Steps::default());
     let parts = Parts {
@@ -215,13 +371,18 @@ pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> 
     let domains = [compendium::DOMAIN, opus::DOMAIN, aqua::DOMAIN];
     let sanctum = Arc::new(open(parts.with_domains(&domains)));
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
-    let opus = Arc::new(runs.opus(sanctum.clone(), compendium.clone()));
+    let opus = Arc::new(opus(sanctum.clone(), compendium.clone()));
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
     assert!(owned.is_ok());
-    let aqua = Aqua::new(sanctum.clone(), compendium, opus, Arc::new(NoQuota));
+    let aqua = Aqua::new(sanctum.clone(), compendium, opus.clone(), Arc::new(NoQuota));
+    let aqua = match seeder {
+        Some(seeder) => aqua.seeded_by(seeder),
+        None => aqua,
+    };
     Home {
         sanctum,
         aqua: Arc::new(aqua),
+        opus,
         runs,
         owners,
         steps,
@@ -231,11 +392,11 @@ pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> 
     }
 }
 
-fn me() -> PersonId {
+pub(crate) fn me() -> PersonId {
     people().seated[0]
 }
 
-fn raw(args: &serde_json::Value, key: &str) -> RawCall {
+pub(crate) fn raw(args: &serde_json::Value, key: &str) -> RawCall {
     RawCall {
         idem: Some(key.to_owned()),
         ..RawCall::new(to_raw_value(args).unwrap().into())
@@ -260,7 +421,7 @@ impl Home {
     }
 
     /// `me` says `body` in their Daily thread.
-    async fn say(&self, key: &str, body: &str) -> ThreadId {
+    pub(crate) async fn say(&self, key: &str, body: &str) -> ThreadId {
         let me = person(me());
         let sent = self.send(&me, key, json!({ "body": body }));
         let MessageSendAnswer::Sent { thread, .. } = sent.await.unwrap();
@@ -296,11 +457,41 @@ impl Home {
         called.await.map(drop).map_err(|why| why.class())
     }
 
-    async fn stop(&self, who: PersonId, thread: ThreadId) -> Result<ThreadStopAnswer, Refusal> {
+    pub(crate) async fn stop(
+        &self,
+        who: PersonId,
+        thread: ThreadId,
+    ) -> Result<ThreadStopAnswer, Refusal> {
         let call = raw(&json!({ "thread": thread }), "stop");
         let gate = self.sanctum.gate();
         let call = gate.admit::<ThreadStop>(&person(who), call).await;
         self.aqua.stop(call.unwrap()).await
+    }
+
+    /// The next call that starts no run is answered `answer`, having read
+    /// `read`.
+    pub(crate) fn tool_says(&self, answer: &serde_json::Value, read: ScopeSet) {
+        self.owners.says.lock().unwrap().push_back(Answered {
+            answer: to_raw_value(answer).unwrap(),
+            read,
+        });
+    }
+
+    /// What happens once the next call that starts no run was made, before
+    /// whoever made it is answered.
+    pub(crate) fn before_the_answer(&self, first: Meanwhile) {
+        self.owners.answering.lock().unwrap().push_back(first);
+    }
+
+    /// From here on a file a turn writes is decided by the home's own rows:
+    /// its person is asked on a card of the home's, and answers that.
+    pub(crate) fn judges(&self) {
+        self.owners.judges.store(true, Ordering::Relaxed);
+    }
+
+    /// The names of the calls that started no run, as they came.
+    pub(crate) fn tools_asked(&self) -> Vec<String> {
+        self.owners.asked.lock().unwrap().clone()
     }
 
     /// Lets the home do whatever it does by itself.
@@ -439,8 +630,13 @@ pub(crate) fn in_a_word(event: Event<ThreadEvent>) -> (u64, String) {
         ThreadEvent::Message(it) => match it.author {
             Author::Person(_) => format!("person: {}", it.body),
             Author::Aqua(_) => format!("aqua: {}", it.body),
+            Author::Home(_) => format!("home: {}", it.body),
         },
         ThreadEvent::Turn(TurnChange { state, .. }) => format!("{state:?}"),
+        ThreadEvent::Card(card) => match card.acted {
+            None => format!("card: {}", card.kind),
+            Some(acted) => format!("card: {} {}", card.kind, acted.act),
+        },
     };
     (event.seq.0, said)
 }
@@ -473,7 +669,7 @@ pub(crate) fn says(text: &str) -> serde_json::Value {
     model(&json!([{ "text": text }]))
 }
 
-fn calls(name: &str, arguments: &str) -> serde_json::Value {
+pub(crate) fn calls(name: &str, arguments: &str) -> serde_json::Value {
     model(&json!([
         { "text": "I will look." },
         { "tool-call": { "id": "c1", "name": name, "arguments": arguments } },
@@ -537,7 +733,7 @@ async fn a_message_is_answered_with_what_a_tool_found() {
 }
 
 /// The turn of what `me` was told last.
-async fn turn(home: &Home, thread: ThreadId) -> TurnId {
+pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
     let mut events = home.events(&person(me()), thread, None).await.unwrap();
     loop {
         if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {
@@ -546,8 +742,25 @@ async fn turn(home: &Home, thread: ThreadId) -> TurnId {
     }
 }
 
+/// Every turn of `thread`, in the order `me` reads them.
+pub(crate) async fn turns_of(home: &Home, thread: ThreadId) -> Vec<TurnId> {
+    let mut events = home.events(&person(me()), thread, None).await.unwrap();
+    let mut found = Vec::new();
+    loop {
+        let mut next: BoxFuture<'_, _> = Box::pin(events.next());
+        match until_it_waits(&mut next).await {
+            Some(Some(event)) => {
+                if let ThreadEvent::Turn(turn) = event.data {
+                    found.push(turn.id);
+                }
+            }
+            Some(None) | None => return found,
+        }
+    }
+}
+
 #[tokio::test]
-async fn only_the_step_a_turn_is_at_may_call() {
+async fn only_whoever_carries_a_turn_calls_as_it() {
     let home = home(Scripted::default().then(Ok(RunState::Running)));
     let thread = home.say("k1", "Hi").await;
     let id = turn(&home, thread).await;
@@ -555,14 +768,14 @@ async fn only_the_step_a_turn_is_at_may_call() {
         let claim = TurnClaim::new(id, Generation::new(fence).unwrap(), who, None);
         home.fetches(&Caller::Turn(claim)).await
     };
-    // One it was at before, one it has not come to, and another person.
-    for (who, fence) in [(me(), 1), (me(), 3), (people().seated[1], 2)] {
+    // One who has not taken it over, and another person.
+    for (who, fence) in [(me(), 2), (me(), 3), (people().seated[1], 1)] {
         assert_eq!(calls(who, fence).await, Err(Class::Stale));
     }
-    assert_eq!(calls(me(), 2).await, Ok(()));
+    assert_eq!(calls(me(), 1).await, Ok(()));
     home.stop(me(), thread).await.unwrap();
+    assert_eq!(calls(me(), 1).await, Err(Class::Stale));
     assert_eq!(calls(me(), 2).await, Err(Class::Stale));
-    assert_eq!(calls(me(), 3).await, Err(Class::Stale));
 }
 
 #[tokio::test]
@@ -882,7 +1095,7 @@ async fn a_stop_ends_what_is_being_started_and_the_turn_opens_nothing_after() {
         let goes_on = home.holds_up(start);
         let mut carried = home.carried().unwrap();
         assert_eq!(until_it_waits(&mut carried).await, None);
-        assert_eq!(home.fence(me(), id).await, Some(2));
+        assert_eq!(home.fence(me(), id).await, Some(1));
         // Whether whoever carries it on is still there or not.
         let carried = there.then_some(carried);
 
@@ -1070,6 +1283,27 @@ async fn a_turn_that_waits_for_room_leaves_off_when_the_home_closes() {
     assert_eq!(told.elapsed(), std::time::Duration::ZERO);
 }
 
+/// A home that opens on a disk with no room takes over what it can once
+/// there is some: it asks again for a while, and leaves nothing for the
+/// opening after it that it could take itself.
+#[tokio::test(start_paused = true)]
+async fn a_home_that_opens_where_there_is_no_room_takes_its_turns_over_once_there_is() {
+    let clock = arca::testkit::clock();
+    let (home, thread, work) = answered_on_a_full_disk(&clock).await;
+    // Nothing of the opening before it is in anybody's hand.
+    drop(work);
+    let mut opening: BoxFuture<'_, ()> = Box::pin(aqua::testkit::recovers(&home.aqua));
+    let soon = std::time::Duration::from_secs(2);
+    assert!(tokio::time::timeout(soon, &mut opening).await.is_err());
+    assert!(home.begun().is_none());
+    clock.leave_free(1 << 40);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    opening.await;
+    home.carry().await;
+    let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
+    assert_eq!(home.read(me(), thread).await, read);
+}
+
 #[tokio::test]
 async fn a_turn_told_to_leave_off_stays_as_it_is_in_its_rows() {
     let home = home(Scripted::default().then(Ok(RunState::Running)));
@@ -1124,7 +1358,7 @@ async fn a_turn_does_nothing_more_once_the_home_let_its_person_go() {
     home.answers(0, &reads_a_page()).await;
     // Its brain asked for a page, and nobody got it or wrote that down.
     assert_eq!(home.runs.started().len(), 1);
-    assert_eq!(home.fence(me(), turn).await, Some(2));
+    assert_eq!(home.fence(me(), turn).await, Some(1));
 }
 
 #[tokio::test]
@@ -1327,7 +1561,7 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         ScopeId::Shared(people().thread),
     ];
     let script = Scripted::default()
-        .then(ended(&calls("thread-stop", "{}")))
+        .then(ended(&calls("note-list", "{}")))
         .then(ended(&says("It says hello.")));
     let home = home(script);
     home.owners.says.lock().unwrap().push_back(Answered {
@@ -1343,7 +1577,7 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         Capture::turn(tx, &grant, turn)
     });
     let captured = captured.await.unwrap().unwrap();
-    assert_eq!(captured.text, "Called thread.stop. Answered.");
+    assert_eq!(captured.text, "Called note.list. Answered.");
     let own = ScopeId::Athanor(athanor_of(me()));
     let read = ScopeSet::from_iter([own, lent, shared]);
     assert_eq!(captured.source_scopes, read);

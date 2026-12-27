@@ -95,6 +95,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "trybuild",
 ]
 
 [[package]]
@@ -102,6 +103,7 @@ name = "aqua-core"
 version = "0.0.0"
 dependencies = [
  "prima",
+ "proptest",
  "serde",
 ]
 
@@ -488,6 +490,25 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "cyfr-fixture"
+version = "0.0.0"
+dependencies = [
+ "aqua",
+ "aqua-memory",
+ "arca",
+ "compendium",
+ "ed25519-dalek",
+ "emissary",
+ "getrandom 0.4.4",
+ "opus",
+ "prima",
+ "sanctum",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
