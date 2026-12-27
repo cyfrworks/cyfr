@@ -16,7 +16,7 @@ use bridge_slack::Slack;
 use bridge_telegram::Telegram;
 use bridge_whatsapp::WhatsApp;
 use compendium::{Compendium, Shipped};
-use emissary::{Emissary, ShellBundle, Site};
+use emissary::{Emissary, Release, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
 use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::chat::{Base, ChatBridge};
@@ -26,10 +26,12 @@ use sanctum::{Custody, Followed, Foundation, Freshness, Ports, Sanctum, Unfollow
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 
+use crate::admin::RELEASE;
 use crate::capture::CaptureBridge;
 use crate::description::{Blobs, Description};
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
+use crate::generated::CATALOG_DIGEST;
 use crate::generated::roster::catalog;
 use crate::listen::{self, Answers, LetIn, Listeners};
 use crate::opening::Stop;
@@ -227,6 +229,10 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         prepared.bridges,
         tasks,
         prepared.site,
+        Release {
+            catalog: CATALOG_DIGEST,
+            version: RELEASE,
+        },
     ));
     Home {
         sanctum,

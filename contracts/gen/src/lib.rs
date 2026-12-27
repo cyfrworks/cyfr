@@ -14,10 +14,12 @@
 
 pub mod authority;
 pub mod diff;
+pub mod digest;
 pub mod emit;
 pub mod load;
 pub mod model;
 mod refuse;
+mod sha256;
 pub mod shape;
 pub mod stub_home;
 pub mod tree;

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use contracts_gen::model::{Family, Operation, Stream};
 use contracts_gen::stub_home::{EXAMPLES, StubHome};
-use contracts_gen::{emit, load};
+use contracts_gen::{digest, emit, load};
 use serde_json::{Value, json};
 
 use crate::support::{As, files, read, text};
@@ -90,7 +90,8 @@ impl Suite {
         let families = load::read(&read(load::SCHEMA), tables, &files);
         let families = families.unwrap_or_else(|why| panic!("{name}: {why}"));
         let generated = generate(&families);
-        let home = StubHome::of(families, |path| {
+        let digest = digest::of(&read(load::SCHEMA), &files).unwrap();
+        let home = StubHome::of(families, digest, |path| {
             let file = generated.get(path).cloned();
             file.ok_or_else(|| format!("{path} was not generated"))
         });

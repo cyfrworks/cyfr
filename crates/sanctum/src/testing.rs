@@ -45,15 +45,15 @@ use crate::custody::{
 use crate::events::StandingChange;
 use crate::frame_requests::FrameCalls;
 use crate::gate::{
-    Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, Judge, KEY_TAKEN, Met,
-    NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
-    StandingCaller,
+    Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, IDEMPOTENCY_RETENTION_MS,
+    Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
+    STILL_AT_WORK, Session, StandingCaller,
 };
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
-    Subscribe, ToolFacts, ToolProxy,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Place,
+    Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -276,7 +276,15 @@ impl Taken {
 #[derive(Clone, Default)]
 pub struct Fences(Arc<Mutex<Open>>);
 
-type Open = BTreeMap<(ScopeId, Holder), (Generation, ScopeSet)>;
+type Open = BTreeMap<(ScopeId, Holder), At>;
+
+/// The attempt or the step that is open.
+#[derive(Clone)]
+struct At {
+    fence: Generation,
+    read: ScopeSet,
+    place: Option<Place>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Holder {
@@ -299,16 +307,31 @@ impl Fences {
     pub fn open(&self, person: PersonId, execution: Execution) {
         let (holder, fence) = Holder::of(execution);
         let scope = ScopeId::Athanor(athanor_of(person));
-        let read = ScopeSet::from_iter([scope]);
-        lock(&self.0).insert((scope, holder), (fence, read));
+        let at = At {
+            fence,
+            read: ScopeSet::from_iter([scope]),
+            place: None,
+        };
+        lock(&self.0).insert((scope, holder), at);
+    }
+
+    /// The open `execution` of `person`, a step of a turn, may act at
+    /// `place`. One of which no test says so has none, and is refused by an
+    /// owner that asks for it. An attempt of a run never has one.
+    pub fn acts_at(&self, person: PersonId, execution: Execution, place: Place) {
+        let (holder, _) = Holder::of(execution);
+        let scope = ScopeId::Athanor(athanor_of(person));
+        if let Some(at) = lock(&self.0).get_mut(&(scope, holder)) {
+            at.place = Some(place);
+        }
     }
 
     /// The open `execution` of `person` has read `scopes` too.
     pub fn reads(&self, person: PersonId, execution: Execution, scopes: &ScopeSet) {
         let (holder, _) = Holder::of(execution);
         let scope = ScopeId::Athanor(athanor_of(person));
-        if let Some((_, read)) = lock(&self.0).get_mut(&(scope, holder)) {
-            read.absorb(scopes);
+        if let Some(at) = lock(&self.0).get_mut(&(scope, holder)) {
+            at.read.absorb(scopes);
         }
     }
 
@@ -318,11 +341,17 @@ impl Fences {
         let scope = ScopeId::Athanor(athanor_of(person));
         lock(&self.0).remove(&(scope, holder));
     }
+
+    fn at(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Option<At> {
+        let (holder, fence) = Holder::of(execution);
+        let open = lock(&self.0).get(&(rows.scope(), holder)).cloned();
+        open.filter(|at| at.fence == fence)
+    }
 }
 
 impl ExecutionFences for Fences {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
-        Ok(self.read_scopes(rows, execution)?.is_some())
+        Ok(self.at(rows, execution).is_some())
     }
 
     fn read_scopes(
@@ -330,9 +359,19 @@ impl ExecutionFences for Fences {
         rows: &AthanorRead<'_, '_>,
         execution: Execution,
     ) -> Result<Option<ScopeSet>, Refusal> {
-        let (holder, fence) = Holder::of(execution);
-        let open = lock(&self.0).get(&(rows.scope(), holder)).cloned();
-        Ok(open.filter(|(at, _)| *at == fence).map(|(_, read)| read))
+        Ok(self.at(rows, execution).map(|at| at.read))
+    }
+
+    fn place(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Place>, Refusal> {
+        // An attempt of a run is in no thread, whatever a test says of it.
+        match execution {
+            Execution::Run { .. } => Ok(None),
+            Execution::Turn { .. } => Ok(self.at(rows, execution).and_then(|at| at.place)),
+        }
     }
 }
 
@@ -459,6 +498,8 @@ struct Row {
     /// Whether the Gate let it through. Only such a call holds its key: one
     /// that waited for a card is made again under the same.
     admitted: bool,
+    /// When it came: it holds its key for as long as any call does.
+    at: WallTime,
     /// Once it was answered, with what the answer was read from.
     ended: Option<Result<ScopeSet, Refusal>>,
 }
@@ -488,20 +529,26 @@ impl Decisions {
         decided: &Decided<'_>,
     ) -> Result<Recorded, GateRejection> {
         let mut rows = lock(&self.0);
+        let now = core.store.now();
         let mut row = Row {
             person: met.caller.person(),
             named: met.named.clone(),
             digest: met.digest,
             idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
             admitted: false,
+            at: now,
             ended: None,
         };
         let written = match decided {
             Decided::Refused(why) => Err(why.refusal().clone()),
             Decided::Admitted => {
-                let of_its_key =
-                    |it: &Row| it.admitted && it.person == row.person && it.idem == row.idem;
-                let earlier = rows.iter().position(of_its_key).filter(|_| met.once);
+                let of_its_key = |(at, it): (usize, &Row)| {
+                    let is_over = now.0.saturating_sub(it.at.0) >= IDEMPOTENCY_RETENTION_MS;
+                    let holds = !is_over || core.at_work.has(RecordId(at as u64));
+                    it.admitted && holds && it.person == row.person && it.idem == row.idem
+                };
+                let earlier = rows.iter().enumerate().position(of_its_key);
+                let earlier = earlier.filter(|_| met.once);
                 match earlier.and_then(|at| Some((RecordId(at as u64), rows.get(at)?))) {
                     None => Ok(()),
                     Some((_, it)) if it.named != row.named || it.digest != row.digest => {
@@ -519,12 +566,12 @@ impl Decisions {
                         },
                     )) => Err(why.clone()),
                     Some((
-                        _,
+                        record,
                         Row {
                             ended: Some(Ok(read)),
                             ..
                         },
-                    )) => return Ok(Recorded::Again(read.clone())),
+                    )) => return Ok(Recorded::Again(record, read.clone())),
                 }
             }
         };
@@ -976,7 +1023,7 @@ impl LiveGate {
     }
 }
 
-/// Every decision `sanctum` has written, in order.
+/// Every decision `sanctum` keeps, in order.
 pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
     let core = sanctum.core.clone();
     let read = sanctum.core.store.read(move |tx| {
@@ -1187,6 +1234,13 @@ pub async fn follows(sanctum: &Sanctum) {
 pub async fn sweep(sanctum: &Sanctum) -> usize {
     let swept = crate::purge::sweep(&sanctum.core).await;
     swept.expect("the threads are looked for")
+}
+
+/// Looks once for the decisions that were kept long enough, and says how many
+/// it dropped.
+pub async fn forget(sanctum: &Sanctum) -> usize {
+    let dropped = crate::purge::forget(&sanctum.core, &Token::default()).await;
+    dropped.expect("the decisions are looked for")
 }
 
 /// What a test's Sanctum is given. Each part does nothing until the test

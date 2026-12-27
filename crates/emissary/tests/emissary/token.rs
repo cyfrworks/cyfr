@@ -14,7 +14,7 @@ use sanctum::testing::{archive, beneath, deny, follow_all, suspend_all};
 use serde_json::{Value, json};
 
 use crate::support::{
-    Ask, Heard, House, Kernel, OPERATIONS, ORIGIN, Reply, STREAMS, THREAD, WITHIN,
+    Ask, BUILT, Heard, House, Kernel, OPERATIONS, ORIGIN, Reply, STREAMS, THREAD, WITHIN,
 };
 
 const HTTP: &str = "r:local.http:2.0.4";
@@ -46,7 +46,10 @@ async fn carries(house: &House, token: &str) -> Kernel {
     let (kernel, first) = Kernel::carries(house, token).await;
     let activation = house.sanctum.store().activation();
     // Its opening and nothing else: it has no session and shows nothing.
-    let ready = json!({ "t": "ready", "activation": activation });
+    let ready = json!({
+        "t": "ready", "activation": activation,
+        "catalog": BUILT.catalog, "release": BUILT.version,
+    });
     assert_eq!(first, Heard::Said(ready));
     kernel
 }

@@ -5,7 +5,7 @@
 //! one attribute of one element, which the app reads before any sign-in
 //! begins and without running the page.
 
-use prima::identity::grammar::Address;
+use crate::identity::grammar::Address;
 
 /// The page that names it.
 pub const PATH: &str = "/login";

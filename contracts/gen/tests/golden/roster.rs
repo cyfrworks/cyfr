@@ -59,6 +59,16 @@ pub(super) mod note {
                 }
             });
         table
+            .operation::<
+                ::aqua::ops::NoteShow,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.show(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::aqua::ops::NoteWrite,
             >(
@@ -144,6 +154,7 @@ pub(super) mod note {
         held.operation::<::aqua::ops::NoteErase>().await;
         held.operation::<::aqua::ops::NoteGather>().await;
         held.operation::<::aqua::ops::NotePublish>().await;
+        held.operation::<::aqua::ops::NoteShow>().await;
         held.operation::<::aqua::ops::NoteWrite>().await;
         held.stream::<::aqua::ops::NoteBoard>().await;
         held.stream::<::aqua::ops::NoteChanges>().await;

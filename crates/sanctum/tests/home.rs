@@ -23,7 +23,9 @@ use arca::{AthanorRead, Delivery, DomainSpec, Head, Lane, ScopedRead, SharedTx};
 use prima::chat::Platform;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
-use prima::op::{Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, Resource, ScopeClass};
+use prima::op::{
+    Bounded, CallerClass, Door, Effect, OutOfBounds, Reduces, Replay, Resource, ScopeClass,
+};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Token};
 use prima::teller::{
@@ -46,8 +48,8 @@ use sanctum::testing::{
 use sanctum::{
     Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, FRAMES,
     Foundation, FrameBinding, FrameFacts, Freshness, Gate, Handlers, NewFrame, Outcome, Paired,
-    RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source,
-    Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
+    Place, RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer,
+    Source, Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -75,6 +77,10 @@ mod frames;
 mod grants_of;
 #[path = "home/heard.rs"]
 mod heard;
+#[path = "home/kept.rs"]
+mod kept;
+#[path = "home/places.rs"]
+mod places;
 #[path = "home/rates.rs"]
 mod rates;
 #[path = "home/restore.rs"]
@@ -154,6 +160,7 @@ const fn declared(
         caller: CallerClass::Any,
         scope: ScopeClass::Athanor,
         kernel_only: false,
+        door: Door::Sync,
         requestable: false,
         fresh: None,
         replay: Replay::Keyed,
@@ -350,6 +357,8 @@ impl ToolProxy for Served {
 struct Open {
     runs: Arc<Mutex<BTreeSet<(RunId, u64)>>>,
     turns: Arc<Mutex<BTreeSet<(TurnId, u64)>>>,
+    /// Where each turn of a test that says so may act.
+    places: Arc<Mutex<BTreeMap<TurnId, Place>>>,
 }
 
 impl ExecutionFences for Open {
@@ -362,6 +371,18 @@ impl ExecutionFences for Open {
                 self.turns.lock().unwrap().contains(&(turn, fence.get()))
             }
         })
+    }
+
+    fn place(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Place>, Refusal> {
+        let place = match execution {
+            Execution::Run { .. } => None,
+            Execution::Turn { turn, .. } => self.places.lock().unwrap().get(&turn).copied(),
+        };
+        Ok(place.filter(|_| self.holds(rows, execution) == Ok(true)))
     }
 }
 
@@ -444,6 +465,7 @@ fn home_of_parts(
             .with::<Probe>()
             .with::<Start>()
             .with::<Remove>()
+            .with::<places::Draw>()
             .with::<approvals::Fetch>()
             .with::<approvals::Discard>()
             .with::<approvals::Look>()

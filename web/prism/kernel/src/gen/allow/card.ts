@@ -5,6 +5,3 @@
 
 /** What the kernel forwards for a frame, of `card`. */
 export const operations: readonly string[] = ["card.act","card.list","card.open_link"];
-export const streams: readonly string[] = [];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

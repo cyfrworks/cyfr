@@ -7,7 +7,7 @@
 
 #[cfg(feature = "testkit")]
 use std::collections::BTreeMap;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 #[cfg(feature = "testkit")]
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -96,6 +96,28 @@ impl Objects {
             Self::Memory(kept) => {
                 let found = lock(kept).get(&key(object)).cloned();
                 found.ok_or_else(|| ErrorKind::NotFound.into())
+            }
+        }
+    }
+
+    /// The `length` bytes of `object` that begin at `from`, and none of the
+    /// rest. Fewer than that are no piece of it: `UnexpectedEof`.
+    pub(crate) fn part(&self, object: &Object, from: u64, length: usize) -> io::Result<Vec<u8>> {
+        match self {
+            Self::Folder(blobs) => {
+                let mut file = std::fs::File::open(place(blobs, object))?;
+                file.seek(SeekFrom::Start(from))?;
+                let mut bytes = vec![0; length];
+                file.read_exact(&mut bytes)?;
+                Ok(bytes)
+            }
+            #[cfg(feature = "testkit")]
+            Self::Memory(kept) => {
+                let kept = lock(kept);
+                let whole = kept.get(&key(object)).ok_or(ErrorKind::NotFound)?;
+                let from = usize::try_from(from).unwrap_or(usize::MAX);
+                let part = whole.get(from..).and_then(|rest| rest.get(..length));
+                Ok(part.ok_or(ErrorKind::UnexpectedEof)?.to_vec())
             }
         }
     }

@@ -4,6 +4,7 @@
 //! The Gate: a caller's proof and a name in, one use of that right out.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -29,7 +30,7 @@ use serde_json::value::RawValue;
 use crate::Core;
 use crate::cards::{Arguments, Confirmed};
 use crate::devices::Connection;
-use crate::ports::{Dispatch, Handlers, Subscribe};
+use crate::ports::{Dispatch, Handlers, Place, Subscribe};
 use crate::rates::{Counting, Tried};
 use crate::room;
 use crate::source::{Event, Source, as_json};
@@ -590,6 +591,10 @@ impl AtWork {
         self.held().contains(&record)
     }
 
+    pub(crate) fn count(&self) -> u64 {
+        self.held().len() as u64
+    }
+
     fn held(&self) -> std::sync::MutexGuard<'_, BTreeSet<RecordId>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -613,9 +618,9 @@ pub(crate) enum Recorded {
     /// It is the first of its key, or has none. A read that is not recorded
     /// has no row.
     First(Option<Working>),
-    /// The same call under the same key was answered before, and well, from
-    /// what was read in these scopes.
-    Again(ScopeSet),
+    /// The same call under the same key was answered before, and well: by the
+    /// row that holds the key, from what was read in these scopes.
+    Again(RecordId, ScopeSet),
 }
 
 /// The same call is still being answered.
@@ -755,22 +760,49 @@ pub(crate) struct Admission {
     pub(crate) confirmation: Option<CardId>,
 }
 
-/// A caller's own key for one call, with the person it is a key of. Two
-/// people's calls under one text are two calls, so an owner keeps and finds
-/// what it did by both.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// What an owner keeps and finds a call's answer by: the person the caller's
+/// key is of, since two people's calls under one text are two calls, and the
+/// claim the Gate gave that key.
+///
+/// A claim is good for `IDEMPOTENCY_RETENTION_MS`. Every repeat within it is
+/// handed the same `key`. A call that comes under the same text later has a
+/// claim of its own, and so another `key`: it meets nothing an owner still
+/// keeps of the last one, whatever that kept it unique by.
+///
+/// The `key` is the caller's own text, `/` and the claim's number, so that an
+/// owner can be asked for what was done under the text alone, by whoever
+/// called and was never answered.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CallKey {
     person: PersonId,
-    key: IdempotencyKey,
+    key: String,
+}
+
+/// Its size and never its text, which is the caller's to choose.
+impl fmt::Debug for CallKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a call key of {} bytes", self.key.len())
+    }
 }
 
 impl CallKey {
+    fn of(person: PersonId, given: &IdempotencyKey, claim: RecordId) -> Self {
+        let key = format!("{}/{}", given.as_str(), claim.0);
+        Self { person, key }
+    }
+
     pub fn person(&self) -> PersonId {
         self.person
     }
 
     pub fn key(&self) -> &str {
-        self.key.as_str()
+        &self.key
+    }
+
+    /// The caller's own text for it, which other claims may have too.
+    pub fn given(&self) -> &str {
+        let given = self.key.rsplit_once('/');
+        given.map_or("", |(given, _)| given)
     }
 }
 
@@ -919,6 +951,18 @@ impl Core {
             }
         }
         Ok(grant)
+    }
+
+    /// Where the step of a turn that calls may act, if all the right stands
+    /// on is so in `tx`. None for a person who calls themselves. An attempt
+    /// of a run has no place, and is refused rather than taken for a person.
+    fn place<'x>(&self, tx: &impl Tx<'x>, basis: &Basis) -> Result<Option<Place>, Refusal> {
+        let own = self.enter(tx, basis)?;
+        let Some(execution) = basis.execution else {
+            return Ok(None);
+        };
+        let place = self.fences.place(&tx.read_athanor(&own), execution)?;
+        place.map(Some).ok_or(NOT_OPEN)
     }
 
     /// The person's seat in `thread`, if they have one in `tx` and could
@@ -1121,13 +1165,16 @@ impl Gate {
         let (args, reach, basis, actor) = self.refuse_recorded(&met, decided).await?;
         let judge = &self.core.judge;
         let recorded = judge.record(&self.core, &met, Decided::Admitted).await?;
-        let key = met.idem.clone().map(|key| CallKey {
-            person: basis.found.person,
-            key,
-        });
+        let claim = match &recorded {
+            Recorded::First(working) => working.as_ref().map(|it| it.record),
+            Recorded::Again(record, _) => Some(*record),
+        };
+        // Whatever holds no key is asked again as it is, and has none.
+        let key = met.idem.as_ref().filter(|_| met.once).zip(claim);
+        let key = key.map(|(given, claim)| CallKey::of(basis.found.person, given, claim));
         let core = self.core.clone();
         Ok(match (recorded, key) {
-            (Recorded::Again(read), Some(key)) => {
+            (Recorded::Again(_, read), Some(key)) => {
                 let call = Repeat {
                     args,
                     basis,
@@ -1138,7 +1185,7 @@ impl Gate {
                 Passed::Repeat(call, read)
             }
             // Without a key there is nothing it repeats.
-            (Recorded::Again(_), None) => {
+            (Recorded::Again(..), None) => {
                 return self.refuse_recorded(&met, Err(ANSWERED.into())).await;
             }
             (Recorded::First(working), key) => Passed::First(Admitted {
@@ -1550,6 +1597,17 @@ impl<O: Operation> Admitted<O> {
         read.ok_or(NOT_OPEN)
     }
 
+    /// Where the turn that calls may act, read under its live fence in `tx`:
+    /// its own thread, and the one it was asked beside. None for a person's
+    /// call. An owner whose operation names a thread compares it with this
+    /// before it opens anything: a seat there does not say that this turn was
+    /// asked to act there.
+    pub fn place<'x>(&self, tx: &impl Tx<'x>) -> Result<Option<Place>, Refusal> {
+        let place = self.core.place(tx, &self.admission.basis);
+        self.footing.note(&place);
+        place
+    }
+
     /// Says that the answer draws on `scope` beside the rows the call
     /// reached: whoever is answered has read it too.
     pub fn drew_on(&self, scope: ScopeId) {
@@ -1581,6 +1639,13 @@ const NO_ROWS: Refusal = Refusal::new(
     Reason::new("scope_without_rows"),
     "Something went wrong.",
 );
+
+/// How long a call of `replay: keyed` is answered again under its key. The
+/// Gate holds the key for as long from when it admitted the call, and an owner
+/// keeps its answer for as long from when it gave it. Whichever goes first, no
+/// call is done twice under one claim: a key whose answer is gone is
+/// `unanswerable`, and one the Gate holds no more is another call's to have.
+pub const IDEMPOTENCY_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
 /// A call that was answered before, made again under its key. Its owner says
 /// what the answer was, from the rows its first call left for this person and
@@ -1627,6 +1692,12 @@ impl<O: Operation> Repeat<O> {
     /// The rows the first call reached, if the right still stands in `tx`.
     pub fn read<'t, 'x>(&self, tx: &'t ReadTx<'x>) -> Result<EitherRead<'t, 'x>, Refusal> {
         self.core.read(tx, &self.basis, self.reach)
+    }
+
+    /// Where the turn that calls may act, as `Admitted::place` says of a first
+    /// call, in the snapshot that reads the kept answer.
+    pub fn place<'x>(&self, tx: &ReadTx<'x>) -> Result<Option<Place>, Refusal> {
+        self.core.place(tx, &self.basis)
     }
 
     /// The caller's own athanor, if the right the first call stood on stands
@@ -1767,6 +1838,20 @@ mod tests {
     use prima::ThreadId;
 
     use super::*;
+
+    /// What a caller chose for its key is in nothing that prints the key an
+    /// owner is handed, by itself or in what holds it.
+    #[test]
+    fn a_call_key_is_printed_without_its_callers_text() {
+        let given = IdempotencyKey::parse("words-of-my-own").unwrap();
+        let key = CallKey::of(PersonId::mint(1, [1; 10]), &given, RecordId(7));
+        assert_eq!(key.key(), "words-of-my-own/7");
+        assert_eq!(format!("{key:?}"), "a call key of 17 bytes");
+        let held = Some((key, given));
+        for printed in [format!("{held:?}"), format!("{held:#?}")] {
+            assert!(!printed.contains("words"), "{printed}");
+        }
+    }
 
     /// A shared thread is reached by what is declared to reach one, and is
     /// never taken for the caller's own rows or for nobody's.

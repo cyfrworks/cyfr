@@ -5,6 +5,9 @@
 //! account's log comes to list it or to list it no more.
 
 use arca::Lane;
+use prima::device::proof::{Binding, Challenge, Proof};
+use prima::device::wire::{Admission, Hello, Holder};
+use prima::device::{Id, Signer as _};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Request};
@@ -15,12 +18,9 @@ use prima::{Ingress, PersonId, Refusal};
 use super::account::{Account, hash_of, seed};
 use super::{HOME, SESSION_MS};
 use crate::Sanctum;
-use crate::device::proof::{Binding, Challenge, Proof};
-use crate::device::wire::{Admission, Hello, Holder};
-use crate::device::{Id, Signer as _};
 use crate::devices::Connection;
 use crate::gate::{Caller, PersonCaller};
-use crate::people::held_of;
+use crate::people::{Signs, held_of};
 use crate::rows::{DeviceRow, DeviceState};
 
 /// Puts the device of `account` in the rows as one of `person`'s that
@@ -113,19 +113,19 @@ impl Account {
         DeviceAnswer {
             challenge: request.challenge,
             kid: self.device_kid(),
-            signature: self.device.sign(request.digest().as_bytes()),
+            signature: Signs(&self.device).sign(request.digest().as_bytes()),
         }
     }
 
     /// Its device's proof of `challenge`.
     pub fn device_proves(&self, challenge: &Challenge) -> Proof {
-        challenge.clone().prove(&self.device)
+        challenge.clone().prove(&Signs(&self.device))
     }
 
     /// The lock of `session` its device signs under `binding`.
     pub fn device_locks(&self, binding: &Binding, session: &str) -> Proof {
         let session = Id::parse(session).unwrap();
-        Challenge::lock(binding.clone(), session).prove(&self.device)
+        Challenge::lock(binding.clone(), session).prove(&Signs(&self.device))
     }
 
     /// Its log with one more entry, signed by the recovery key `key`.
@@ -139,7 +139,7 @@ impl Account {
             change,
             signature: None,
         };
-        let signed = key.sign(entry.signing_bytes().as_bytes());
+        let signed = Signs(&key).sign(entry.signing_bytes().as_bytes());
         entry.signature = Some(Signature::Ed25519(signed));
         let mut log = self.log.clone();
         log.push(json::write(&entry.to_json()));

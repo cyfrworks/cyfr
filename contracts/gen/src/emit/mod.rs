@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The five kinds of fragment, one of each for every family that has it, and
-//! the schema that one of them holds of what a turn calls.
+//! the schema that one of them holds of what a turn calls. What all the
+//! families come to together is one digest (`digest`).
 
 mod conformance;
 mod roster;
@@ -16,10 +17,11 @@ use crate::tree::Fragments;
 /// What every generated file says of itself.
 pub const MARK: &str = "DO NOT EDIT";
 
-const CRATES: [(&str, &str); 5] = [
+const CRATES: [(&str, &str); 6] = [
     ("sanctum", "crates/sanctum"),
     ("compendium", "crates/compendium"),
     ("opus", "crates/opus"),
+    ("canvas", "crates/canvas"),
     ("aqua", "crates/aqua"),
     ("aqua-memory", "crates/aqua-memory"),
 ];
@@ -88,7 +90,7 @@ impl Destination {
     }
 }
 
-/// Every fragment of the catalog.
+/// Every fragment of the catalog's families.
 pub fn all(families: &[Family]) -> Result<Fragments, String> {
     let mut fragments = Fragments::new();
     for family in families {

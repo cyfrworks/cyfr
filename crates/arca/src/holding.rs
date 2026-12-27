@@ -44,6 +44,15 @@ pub(crate) fn keep(db: &Db, marks: Marks) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// What the rows of an object say of one piece of it.
+pub(crate) struct Listed {
+    pub(crate) size: u64,
+    /// Whether any of them lists what its pieces hash to.
+    pub(crate) in_pieces: bool,
+    /// What this one does.
+    pub(crate) hash: Option<[u8; 32]>,
+}
+
 /// A row of `blobs` by its key.
 pub(crate) type Row = (String, String, String);
 
@@ -110,6 +119,7 @@ impl Engine {
     pub(crate) fn staged(
         &self,
         blob: &BlobRef,
+        pieces: &[u8],
         staging: &str,
         payer: AthanorId,
         stored: impl FnOnce() + Send + 'static,
@@ -118,7 +128,7 @@ impl Engine {
             self.own("blobs", |db| {
                 db.run(
                     "INSERT INTO blobs (scope_id, digest, held_by, charged_to, size, state, \
-                     staged_by, at) VALUES (?, ?, ?, ?, ?, 'staged', ?, ?)",
+                     staged_by, at, pieces) VALUES (?, ?, ?, ?, ?, 'staged', ?, ?, ?)",
                     params![
                         blob.scope.to_string(),
                         blob.digest.to_string(),
@@ -127,6 +137,7 @@ impl Engine {
                         number(blob.size)?,
                         self.claim.activation.to_string(),
                         number(tx.now().0)?,
+                        pieces,
                     ],
                 )
             })?;
@@ -163,8 +174,31 @@ impl Engine {
         })
     }
 
+    /// How large `object` is and what its piece `index` hashes to, if it was
+    /// published and somebody holds it still. A row that lists its pieces is
+    /// asked before one that lists none.
+    pub(crate) fn listed(&self, object: &Object, index: u32) -> Result<Option<Listed>, StoreError> {
+        self.look(|_| {
+            self.own("blobs", |db| {
+                let held = "SELECT size, length(pieces) > 0, substr(pieces, 1 + 32 * ?3, 32) \
+                            FROM blobs WHERE scope_id = ?1 AND digest = ?2 AND state = 'live' \
+                            ORDER BY length(pieces) DESC LIMIT 1";
+                let of = params![object.0.to_string(), object.1.to_string(), index];
+                db.row(held, of, |row| {
+                    Ok(Listed {
+                        size: unsigned(row, 0)?,
+                        in_pieces: row.get(1)?,
+                        hash: row.get::<_, Vec<u8>>(2)?.try_into().ok(),
+                    })
+                })
+            })
+        })
+    }
+
     /// Gives what was staged to `holder`. One that holds the same bytes
-    /// already holds them once, and is charged once.
+    /// already holds them once, and is charged once. Whoever else holds them
+    /// and lists no piece of theirs is given the list, and has it still once
+    /// `holder` lets go.
     pub(crate) fn publish(
         &self,
         scope: ScopeId,
@@ -177,21 +211,23 @@ impl Engine {
             return Err(defect("blobs", "it was not staged for this holder's scope"));
         }
         let of = [blob.scope.to_string(), blob.digest.to_string()];
-        let ended = self.own("blobs", |db| {
+        let pieces = self.own("blobs", |db| {
             let ends = "DELETE FROM blobs \
-                        WHERE scope_id = ? AND digest = ? AND held_by = ? AND state = 'staged'";
-            db.run(ends, params![of[0], of[1], staged.staging.name])
+                        WHERE scope_id = ? AND digest = ? AND held_by = ? AND state = 'staged' \
+                        RETURNING pieces";
+            let of = params![of[0], of[1], staged.staging.name];
+            db.row(ends, of, |row| row.get::<_, Vec<u8>>(0))
         })?;
-        if ended != 1 {
+        let Some(pieces) = pieces else {
             return Err(defect("blobs", "what was staged is not there"));
-        }
+        };
         self.own("blobs", |db| {
             db.run(
                 "INSERT INTO blobs (scope_id, digest, held_by, charged_to, size, state, \
-                 staged_by, at) VALUES (?, ?, ?, ?, ?, 'live', ?, ?) \
+                 staged_by, at, pieces) VALUES (?, ?, ?, ?, ?, 'live', ?, ?, ?) \
                  ON CONFLICT (scope_id, digest, held_by) DO UPDATE SET state = 'live', \
                  charged_to = excluded.charged_to, staged_by = excluded.staged_by, \
-                 at = excluded.at",
+                 at = excluded.at, pieces = excluded.pieces",
                 params![
                     of[0],
                     of[1],
@@ -200,8 +236,14 @@ impl Engine {
                     number(blob.size)?,
                     self.claim.activation.to_string(),
                     number(now.0)?,
+                    pieces,
                 ],
             )
+        })?;
+        self.own("blobs", |db| {
+            let lists = "UPDATE blobs SET pieces = ?3 \
+                         WHERE scope_id = ?1 AND digest = ?2 AND length(pieces) = 0 AND size > 0";
+            db.run(lists, params![of[0], of[1], pieces])
         })?;
         Ok(blob)
     }

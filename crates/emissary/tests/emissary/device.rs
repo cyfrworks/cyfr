@@ -5,15 +5,15 @@
 //! in, what it asks as its person, how it unlocks the browser beside it,
 //! and how its channel ends.
 
+use prima::device::Id;
+use prima::device::cert::Certificate;
+use prima::device::proof::Challenge;
+use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent};
 use prima::json::{self, Members};
 use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::testkit::{integer, text, vectors};
 use prima::{Ingress, OpName};
-use sanctum::device::Id;
-use sanctum::device::cert::Certificate;
-use sanctum::device::proof::Challenge;
-use sanctum::device::wire::{Admission, Close, FromDevice, FromHome, Intent};
 use sanctum::testing::{Account, alice, bob};
 use serde_json::{Value, json};
 
@@ -268,7 +268,7 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
         .iter()
         .map(text)
         .collect();
-    assert_eq!(fields, sanctum::device::unlock::COMPLETE_FORM);
+    assert_eq!(fields, prima::device::unlock::COMPLETE_FORM);
     for (unread, why) in [
         (
             Ask::post(text(&unlock_at()["post"]), &json!({ "ticket": ticket })),
@@ -328,6 +328,9 @@ async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_answ
     // What its person may not do, it may not, and is told as anyone is.
     let nothing = again.calls("int_2", "message.gone", json!({})).await;
     assert_eq!(nothing.unwrap_err()["reason"], "not_offered_here");
+    // Nor is what HTTP's door alone takes asked for here.
+    let piece = again.calls("int_4", "thread.piece", json!({ "thread": THREAD }));
+    assert_eq!(piece.await.unwrap_err()["reason"], "not_offered_here");
 
     // It asks for another certificate, and goes on under that one.
     again

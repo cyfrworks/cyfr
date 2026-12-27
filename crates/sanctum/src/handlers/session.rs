@@ -5,11 +5,11 @@
 //! unlocks and locks.
 
 use arca::Lane;
+use prima::device::unlock::{Unlock, challenged, read_lock};
 use prima::json::{self, Document, Value, object};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 
-use crate::device::unlock::{Unlock, challenged, read_lock};
 use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Session};

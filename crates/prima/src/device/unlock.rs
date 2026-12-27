@@ -9,11 +9,11 @@
 //! this home's own page, which posts it once for the session's cookie. The
 //! home keeps the ticket's digest and never the ticket.
 
-use prima::b64;
-use prima::digest::Digest;
-use prima::identity::grammar::Invalid;
-use prima::json::{MAX_SAFE_INTEGER, Value, object};
-use prima::secret::{eq_ct, from_wire};
+use crate::b64;
+use crate::digest::Digest;
+use crate::identity::grammar::Invalid;
+use crate::json::{MAX_SAFE_INTEGER, Value, object};
+use crate::secret::{eq_ct, from_wire};
 
 use super::fields::{Fields, Id, number, text};
 use super::proof::{Challenge, Proof};

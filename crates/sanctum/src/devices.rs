@@ -14,6 +14,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{Head, Lane, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
+use prima::device::Id;
+use prima::device::cert::{Certificate, Held, Terms};
+use prima::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
+use prima::device::unlock::{SESSION_LIFETIME_MS, TICKET_BYTES, Ticket, Unredeemed};
+use prima::device::wire::{Admission, Hello, Standing, is_name};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Request};
@@ -27,18 +32,13 @@ use prima::{
 };
 
 use crate::cards::{Also, Arguments};
-use crate::device::Id;
-use crate::device::cert::{Certificate, Held, Terms};
-use crate::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
-use crate::device::unlock::{SESSION_LIFETIME_MS, TICKET_BYTES, Ticket, Unredeemed};
-use crate::device::wire::{Admission, Hello, Standing, is_name};
 use crate::gate::{Going, PersonCaller};
 use crate::link;
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
 use crate::people::{
-    Arrival, Curves, Drawn, NewSession, Reading, draw, end_session, end_sessions_where, held_of,
-    keep, known_by, reading, setup_known_by, sign_in_at, ticket_known_by,
+    Arrival, Curves, Drawn, NewSession, Reading, Signs, draw, end_session, end_sessions_where,
+    held_of, keep, known_by, reading, setup_known_by, sign_in_at, ticket_known_by,
 };
 use crate::rates::{Client, Counted, Kind, Tried};
 use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
@@ -420,7 +420,7 @@ fn certify(
         not_before: now,
         expires_at: now + CERTIFICATE_MS,
     };
-    let issued = terms.issue(core.installation.key()?);
+    let issued = terms.issue(&Signs(core.installation.key()?));
     let certificate = issued.map_err(|_| UNWRITABLE)?;
     device.certificate = Some(json::write(&certificate.to_json()));
     rows.set_device(device)?;
@@ -462,7 +462,7 @@ fn good_at(
         tolerance_ms: TOLERANCE_MS,
     };
     let installation = core.installation.key()?.verifying_key().to_bytes();
-    let is_good = certificate.verify(&installation, &held).is_ok();
+    let is_good = certificate.verify(&installation, &held, &Curves).is_ok();
     Ok(is_good.then_some(certificate))
 }
 
@@ -612,7 +612,9 @@ pub(crate) fn proves<O: Operation>(
 ) -> Result<json::Value, Refusal> {
     let device = call.device().ok_or(NO_DEVICE_CALLS)?;
     let asked = core.unlocking.asked(device.kid);
-    proof.verify(asked.as_ref(), now).map_err(|_| UNPROVEN)?;
+    proof
+        .verify(asked.as_ref(), now, &Curves)
+        .map_err(|_| UNPROVEN)?;
     let session = asked.as_ref().and_then(Challenge::session);
     let session = session.ok_or(UNPROVEN)?.clone();
     let id = SessionId::parse(session.as_str()).map_err(|_| UNWRITABLE)?;
@@ -641,7 +643,7 @@ pub(crate) fn locks<O: Operation>(
     let session = proof.challenge().session().ok_or(UNPROVEN)?.clone();
     let held = Challenge::lock(device.binding(athanor)?, session.clone());
     proof
-        .verify(Some(&held), tx.now().0)
+        .verify(Some(&held), tx.now().0, &Curves)
         .map_err(|_| UNPROVEN)?;
     core.unlocking.forget(device.kid, |it| it == Some(&session));
     let Ok(id) = SessionId::parse(session.as_str()) else {
@@ -1109,7 +1111,7 @@ impl Devices {
     pub async fn proven(&self, proving: Proving, proof: &Proof) -> Result<LetIn, Refusal> {
         let core = &self.core;
         let now = core.store.now().0;
-        let proven = proof.verify(Some(&proving.challenge), now);
+        let proven = proof.verify(Some(&proving.challenge), now, &Curves);
         proven.map_err(|_| NOT_LET_IN)?;
         let reading = reading(core, &proving.account, &proving.home).await?;
         let held = core.clone();
@@ -1141,7 +1143,7 @@ impl Devices {
             return Err(NOT_LET_IN);
         }
         let now = core.store.now().0;
-        let proven = proof.verify(Some(&proving.challenge), now);
+        let proven = proof.verify(Some(&proving.challenge), now, &Curves);
         proven.map_err(|_| NOT_LET_IN)?;
         let reading = reading(core, &proving.account, &proving.home).await?;
         let held = core.clone();
@@ -1229,7 +1231,7 @@ impl Devices {
 
     /// Says that the device of `caller` is still there: the sessions it
     /// unlocked go on, and never past its certificate. Whoever has its
-    /// channel says so every `device::unlock::REFRESH_INTERVAL_MS`. A
+    /// channel says so every `unlock::REFRESH_INTERVAL_MS`. A
     /// session whose time has come is over, and a device that is let in no
     /// more is refused.
     pub async fn refresh(&self, caller: &PersonCaller) -> Result<(), Refusal> {

@@ -59,7 +59,7 @@ const TOO_MANY: Refusal = Refusal::new(
     Reason::new("files_at_cap"),
     "You have as many files as this CYFR keeps for one person.",
 );
-const CHANGED: Refusal = Refusal::new(
+pub(super) const CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("file_changed"),
     "This file changed since. Look at it again.",

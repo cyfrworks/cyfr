@@ -5,11 +5,11 @@
 
 use std::collections::BTreeSet;
 
-use prima::Secret;
-use prima::identity::Key;
-use prima::identity::sign_in::{DeviceAnswer, Purpose};
-use prima::json::Value;
-use prima::testkit::{integer, text, vectors};
+use crate::Secret;
+use crate::identity::Key;
+use crate::identity::sign_in::{DeviceAnswer, Purpose};
+use crate::json::Value;
+use crate::testkit::{integer, text, vectors};
 
 use super::{Json, Said, key, refusal, said, value};
 use crate::device::Signer as _;
@@ -134,7 +134,7 @@ fn with_args(blob: String) -> Value {
     let Value::Object(mut intent) = first("intent") else {
         panic!("an intent is an object");
     };
-    let args = prima::json::object([("blob", Value::Text(blob))]);
+    let args = crate::json::object([("blob", Value::Text(blob))]);
     intent.insert("args".to_owned(), args);
     Value::Object(intent)
 }
@@ -209,7 +209,7 @@ fn a_first_connection_is_one_devices() {
     assert_eq!(hello.kid, kid);
     assert_eq!(request.purpose, Purpose::SignIn);
     // The request is sign_in.json's own.
-    let requests = prima::testkit::vectors("sign_in").section("requests");
+    let requests = crate::testkit::vectors("sign_in").section("requests");
     assert_eq!(request.to_json(), value(&requests["sign_in"]["request"]));
     let signed = DeviceAnswer {
         challenge: request.challenge,
@@ -227,7 +227,7 @@ fn a_first_connection_is_one_devices() {
         panic!("an admission");
     };
     // The certificate is device_cert.json's own.
-    let issued = prima::testkit::vectors("device_cert").section("certificates");
+    let issued = crate::testkit::vectors("device_cert").section("certificates");
     assert_eq!(
         certificate.to_json(),
         value(&issued["issued"]["certificate"])

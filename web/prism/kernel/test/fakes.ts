@@ -6,6 +6,7 @@
 // of a document as the kernel touches.
 
 import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
+import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { Sync } from "../src/sync.ts";
 
 export type Json = Record<string, any>;
@@ -36,6 +37,11 @@ export class FakeClock implements Clock {
 export const SESSION = "ses_01a09fee-045b-770b-b745-a62792bb8801";
 export const OTHER = "ses_01a09fee-045b-770b-b745-a62792bb8802";
 
+/** What a home that this kernel goes with says of itself. */
+export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
+// What the build gives the kernel of its own.
+(globalThis as Json).CYFR_RELEASE = BUILT.release;
+
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {
   readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean }[] = [];
@@ -61,7 +67,7 @@ export class FakeHome {
   /** Opens the newest socket and greets it as a session's. */
   greet(app = "app1", activation = "act_1", session_id = SESSION): void {
     this.last.heard.open();
-    this.say({ t: "ready", activation, session_id, session_expires: 1790000000000, app });
+    this.say({ t: "ready", activation, ...BUILT, session_id, session_expires: 1790000000000, app });
   }
 }
 

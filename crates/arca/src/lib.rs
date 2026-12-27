@@ -41,7 +41,7 @@ mod wait;
 mod witness;
 
 pub use aside::{Holder, schema_fingerprint};
-pub use blob::{BlobRef, Blobs, Charge, HolderId, Quota, StagedBlob};
+pub use blob::{BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, Quota, StagedBlob};
 pub use domain::{
     BlobColumn, Change, Domain, DomainSpec, Export, Migration, Query, SearchIndex, Shape,
     Statement, Statements, Table, TableScope,

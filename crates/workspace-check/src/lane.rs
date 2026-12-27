@@ -18,6 +18,7 @@ use serde_yaml_ng::Value;
 use syn::ext::IdentExt;
 
 use crate::changes::Changes;
+use crate::prism::PRISM;
 use crate::{manifest, posture};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,6 +75,15 @@ const FAST: [&str; 7] = [
     "web/prism/app/",
     "web/prism/sdk/",
     "seed/",
+];
+
+/// The digest of all the families, in each program that compares it. It is
+/// what `contracts-gen check` found it to be, so it changes with a family
+/// or with the schema, and each of those is judged as itself.
+const DIGEST: [&str; 3] = [
+    "crates/cyfrd/src/gen/catalog_digest.rs",
+    "web/prism/app/src/gen/catalog_digest.ts",
+    "web/prism/kernel/src/gen/catalog_digest.ts",
 ];
 
 const CATALOG: &str = "contracts/catalog/";
@@ -144,6 +154,12 @@ impl Tree {
 
     /// The lane of `path` for where it is.
     fn place(&self, path: &str) -> (Lane, String) {
+        if DIGEST.contains(&path) {
+            return (Lane::Fast, "generated, of every family".to_owned());
+        }
+        if path.starts_with(PRISM) {
+            return (Lane::Fortress, "the native client's workspace".to_owned());
+        }
         if let Some(Fragment { family, owner }) = Self::fragment(path) {
             let (lane, why) = self.family(family);
             return match owner {
@@ -491,6 +507,11 @@ mod tests {
             "crates/cyfrd/src/gen/roster/message.rs.bak",
             "crates/cyfrd/src/gen/roster/deeper/message.rs",
             "web/prism/kernel/src/gen/message.ts",
+            // The generator writes nothing into the native client.
+            "apps/prism/host/src/gen/message.rs",
+            "apps/prism/host/src/gen/catalog_digest.rs",
+            "crates/aqua/src/gen/catalog_digest.rs",
+            "web/prism/kernel/src/gen/allow/catalog_digest.ts",
             "web/prism/kernel/src/gen/allow/Message.ts",
             "web/prism/kernel/src/gen/allow/message.js",
             // The command line's own table, which the generator neither
@@ -500,6 +521,15 @@ mod tests {
             "contracts/generated/other/message.json",
         ] {
             assert_eq!(tree().place(path).0, Lane::Fortress, "{path}");
+        }
+    }
+
+    /// It says nothing of its own: the family whose change moved it is in the
+    /// same change, and has its lane.
+    #[test]
+    fn the_catalogs_digest_adds_no_lane() {
+        for path in DIGEST {
+            assert_eq!(tree().place(path).0, Lane::Fast, "{path}");
         }
     }
 
@@ -533,6 +563,13 @@ mod tests {
             (".github/workflows/v2-fast-product.yml", Lane::Fortress),
             ("scripts/v2/stage.sh", Lane::Fortress),
             ("apps/locus/keeper/main.go", Lane::Fortress),
+            // The native client holds a session, and a README beside it is
+            // no crate's.
+            ("apps/prism/Cargo.lock", Lane::Fortress),
+            ("apps/prism/README.md", Lane::Fortress),
+            ("apps/prism/host/src/lib.rs", Lane::Fortress),
+            ("apps/prism/shell/capabilities/main.json", Lane::Fortress),
+            ("apps/prisma/src/lib.rs", Lane::Fortress),
             ("somewhere/new", Lane::Fortress),
         ] {
             assert_eq!(tree().place(path).0, lane, "{path}");

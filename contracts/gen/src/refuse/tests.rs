@@ -386,6 +386,11 @@ fn of_operations() -> Vec<Planted> {
             "kernel_only needs the external plane",
         ),
         (
+            "door: http on the run plane",
+            vec![op("door", json!("http")), op("planes", json!(["run"]))],
+            "door: http needs the external plane: nothing else comes by a door",
+        ),
+        (
             "requestable and kernel_only",
             vec![kernels(), op("requestable", json!(true))],
             "requestable and kernel_only contradict: a frame may not ask for what frames may not do",
@@ -2144,6 +2149,13 @@ fn a_family_is_its_owners_and_its_names_are_its_own() {
                 json!({ "type": "integer", "minimum": 5, "maximum": 4 }),
             )],
             "minimum is past maximum",
+        ),
+        (
+            "an example of a number past its most",
+            vec![title(json!({
+                "type": "integer", "minimum": 0, "maximum": 4, "examples": [5]
+            }))],
+            "an example is outside its bounds",
         ),
         (
             "more items than there may be",

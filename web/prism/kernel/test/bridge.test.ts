@@ -30,6 +30,32 @@ test("what only the kernel may call or read is refused here, and the home hears 
   ]);
 });
 
+test("what the home takes at HTTP's door alone is asked for as what it is, and never carried over the socket", async () => {
+  gather([{ operations: ["canvas.asset"], http: ["canvas.asset"] }]);
+  const { bridge, told, sent } = bridged();
+  bridge.heard({ t: "op", id: 1, op: "canvas.asset", args: { thread: "t", blob: "b" }, idem: "k" });
+  bridge.heard({ t: "op", id: 2, op: "vault.put", args: {}, idem: "k" });
+  await settle();
+  assert.deepEqual(sent(), []);
+  const refusals = (told as Json[]).map(({ id, refusal }) => [id, refusal.class, refusal.reason, refusal.stage]);
+  assert.deepEqual(refusals, [[1, "invalid_argument", "use_asset", "surface"], [2, "forbidden", "kernel_only", "surface"]]);
+});
+
+test("a stream of the application's ends as its home starts again, and is not resumed", async () => {
+  const { bridge, home, told, sent, clock } = bridged();
+  bridge.heard({ t: "sub", id: 8, stream: "thread.events", args: { thread: "t" }, credit: 4 });
+  home.say({ t: "ev", id: 1, seq: 41, data: {} });
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet("app1", "act_2");
+  await settle();
+  assert.deepEqual((told as Json[]).at(-1), { t: "end", id: 8, reason: "activation_changed" });
+  assert.deepEqual(sent(), []);
+  // Its number is the application's to give again, for the stream from its start.
+  bridge.heard({ t: "sub", id: 8, stream: "thread.events", args: { thread: "t" }, credit: 4 });
+  assert.deepEqual(sent(), [{ t: "sub", id: 2, stream: "thread.events", args: { thread: "t" }, credit: 4 }]);
+});
+
 test("what the application may ask is carried, and answered to the one that asked", async () => {
   const { bridge, home, told, sent } = bridged();
   bridge.heard({ t: "op", id: 7, op: "message.send", args: { body: "hi" }, idem: "k1" });
@@ -286,7 +312,7 @@ test("an application's call that waits for a card is kept, and made again with t
 
 test("a call the home answers once is sent once for an application too, whatever a list lets through", async () => {
   // No list forwards one: the catalog keeps each to the kernel. Were a list ever to, its answer is still asked for once.
-  gather([{ operations: ["invitation.create"], streams: [], requestable: [] }]);
+  gather([{ operations: ["invitation.create"] }]);
   const { bridge, home, told, clock } = bridged();
   const calls = () => home.sockets.flatMap(({ sent }) => sent.filter(({ t }) => t === "call").map(({ op, idem }) => [op, idem]));
   bridge.heard({ t: "op", id: 1, op: "invitation.create", args: { label: "Sam" }, idem: "k1" });

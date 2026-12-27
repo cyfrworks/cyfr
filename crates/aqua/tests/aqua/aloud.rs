@@ -6,6 +6,7 @@
 //! against whoever sits there then.
 
 use aqua::ops::MessageSendAnswer;
+use aqua::ops::thread::ThreadEvent;
 use aqua::ports::Capture;
 use aqua::testkit::delivers;
 use arca::{Delivery, Lane};
@@ -14,7 +15,7 @@ use opus::testkit::Scripted;
 use prima::{CardId, PersonId, ScopeId, ScopeSet, SharedThreadId, ThreadId, ThreadRef};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{self, alice, bob, numbered};
-use sanctum::{Caller, RawCall, RawSubject};
+use sanctum::{Caller, Place, RawCall, RawSubject};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
@@ -427,6 +428,17 @@ async fn what_was_asked_beside_and_waited_is_not_answered_once_she_sits_there_no
     };
     let mut carried = home.carried().unwrap();
     assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    // Whoever holds a call of the turn's to a thread is told of both: her own,
+    // and the one it was asked beside.
+    let place = Place::new(own, Some(seated.thread));
+    let mut events = home.events(&seated.alice, own, None).await.unwrap();
+    let turn = loop {
+        if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {
+            break turn.id;
+        }
+    };
+    let hers = testing::athanor_kept(&home.sanctum, seated.person()).await;
+    assert_eq!(home.place(hers, turn, 1).await, Some(place));
     home.send(&seated.alice, "a2", aside("Second"))
         .await
         .unwrap();

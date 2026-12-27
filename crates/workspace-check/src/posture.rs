@@ -85,7 +85,7 @@ fn forbids_everywhere(workspace: &Workspace) -> bool {
     level.and_then(Value::as_str) == Some("forbid")
 }
 
-fn inherits_lints(member: &Member) -> bool {
+pub fn inherits_lints(member: &Member) -> bool {
     let lints = member.manifest.get("lints");
     lints
         .and_then(|lints| lints.get("workspace"))
