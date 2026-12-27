@@ -20,7 +20,7 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. A card that changes keeps the place it was put at. */
+/** What stands at a place in the thread. Of a card that is that it was put there: its canvas draws the card itself. */
 export type Item = { place: number } & ({ said: Said } | { card: PlacedCard });
 
 export interface State {
@@ -108,16 +108,6 @@ export class Thread {
     if (thread) await this.#ask(() => this.#kernel.call("thread.stop", { thread }), "That could not be stopped.");
   }
 
-  /** Does one of the things a card lets its person do. */
-  async act(card: PlacedCard, act: string): Promise<void> {
-    const { thread } = this.state;
-    if (!thread) return;
-    await this.#ask(async () => {
-      const answer = await this.#kernel.call("card.act", { thread, card: card.card, act, seen: card.revision });
-      if ("changed" in answer) this.#set({ trouble: "That card changed before you pressed. Look again." });
-    }, "That could not be done.");
-  }
-
   /** Nobody looks at it any more. */
   end(): void {
     this.#ended = true;
@@ -151,7 +141,7 @@ export class Thread {
 
   #apply(event: ThreadEvent, place: number): void {
     if ("turn" in event) return this.#set({ turn: event.turn });
-    if ("card" in event) return this.#hear({ place: event.card.card, card: event.card });
+    if ("card" in event) return this.#hear({ place, card: event.card });
     const { id, author, body, at, attachments } = event.message;
     const mine = "person" in author && (!isShared(this.state.thread) || author.person === this.me);
     this.#hear({ place, said: { id, mine, body, author, at, ...(attachments ? { attachments } : {}) } });

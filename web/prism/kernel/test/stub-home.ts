@@ -246,8 +246,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function say(data: Json, of = thread): number {
     const journal = journalOf(of);
     const seq = journal.length + 1;
-    // A card is named by the place it is put at.
-    const placed = data.card ? { card: { revision: 1, acts: [], author: { aqua: ME }, card: seq, ...data.card } } : data;
+    const placed = data.card ? { card: { id: id("tcd"), at: Date.now(), author: { aqua: ME }, ...data.card } } : data;
     journal.push({ seq, data: placed });
     publish("thread.events", seq, placed, of);
     return seq;
@@ -409,12 +408,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { created: { thread: id("sth") } } };
       case "shared_thread.update":
         return { ok: { updated: { thread: args.thread } } };
-      case "card.act": {
-        const placed = journalOf(args.thread).findLast(({ data }) => data.card?.card === args.card)?.data.card;
-        if (!placed || placed.revision !== args.seen) return { ok: { changed: { revision: placed?.revision ?? 1 } } };
-        say({ card: { ...placed, acts: [], acted: { act: args.act, by: ME }, revision: placed.revision + 1 } }, args.thread);
-        return { ok: { acted: { revision: placed.revision + 1 } } };
-      }
       case "layout.put":
         if (args.at !== layout.revision) return { ok: { changed: { ...layout } } };
         Object.assign(layout, { document: args.document, revision: layout.revision + 1 });

@@ -12,7 +12,7 @@ const SHARED = "sth_01a09fee-045b-770b-b745-a62792bb8798";
 const ME = "usr_1";
 const sent = (thread = OWN, seq = 4) => ({ "message.send": { sent: { message: "msg_1", seq, thread } }, "thread.stop": { stopped: { turn: "t" } } });
 const message = (id: string, body: string, author: object) => ({ message: { id, body, author, at: 1 } });
-const bodies = ({ items }: State) => items.map((item) => ("said" in item ? [item.place, item.said.mine, item.said.body] : [item.place, item.card.revision]));
+const bodies = ({ items }: State) => items.map((item) => ("said" in item ? [item.place, item.said.mine, item.said.body] : [item.place, item.card.title]));
 
 test("the first message says which thread is today's, whose history stands before it", async () => {
   const kernel = new FakeKernel(sent());
@@ -59,28 +59,15 @@ test("a reader that fell behind reads the thread anew, and one who lost their se
   assert.equal(thread.state.trouble, "You are in this thread no more.");
 });
 
-test("what others say in a shared thread is theirs, and a card that changes keeps its place", () => {
+test("what others say in a shared thread is theirs, and a card stands where it was put", () => {
   const kernel = new FakeKernel();
   const thread = new Thread(kernel.as, () => {}, SHARED, ME);
   kernel.says(SHARED, message("m1", "mine", { person: ME }), 1);
   kernel.says(SHARED, message("m2", "theirs", { person: "usr_2" }), 2);
-  const card = { card: 3, revision: 1, kind: "task", acts: ["done"], author: { aqua: ME }, content: {} };
+  const card = { id: "tcd_1", card_kind: "task", title: "Move", at: 1, author: { aqua: ME } };
   kernel.says(SHARED, { card }, 3);
   kernel.says(SHARED, message("m3", "after", { person: ME }), 4);
-  kernel.says(SHARED, { card: { ...card, revision: 2 } }, 5);
-  assert.deepEqual(bodies(thread.state), [[1, true, "mine"], [2, false, "theirs"], [3, 2], [4, true, "after"]]);
-});
-
-test("a card is acted on as it was seen, and one that changed since says so", async () => {
-  const kernel = new FakeKernel({ "card.act": { acted: { revision: 2 } } });
-  const thread = new Thread(kernel.as, () => {}, OWN);
-  const card = { card: 3, revision: 1, kind: "task", acts: ["done"], author: { aqua: ME }, content: {} };
-  await thread.act(card, "done");
-  assert.deepEqual(kernel.asked("card.act"), [{ thread: OWN, card: 3, act: "done", seen: 1 }]);
-  assert.equal(thread.state.trouble, undefined);
-  kernel.answers["card.act"] = { changed: { revision: 2 } };
-  await thread.act(card, "done");
-  assert.equal(thread.state.trouble, "That card changed before you pressed. Look again.");
+  assert.deepEqual(bodies(thread.state), [[1, true, "mine"], [2, false, "theirs"], [3, "Move"], [4, true, "after"]]);
 });
 
 test("what is said to one's Aqua alone beside a shared thread is no part of it, and the next message is", async () => {
