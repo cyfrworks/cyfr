@@ -348,7 +348,7 @@ session[frank]="$(field "$(asks "$SEEDED" person frank)" token)"
 LOG_SECRETS+=("${session[frank]}")
 CELL_ACCOUNTS="$(cell_accounts_file "$SEEDED")" node "$ROOT/tests/release-boot/devices-v2.mjs" "$SEEDED" dave frank <<<"${session[dave]} ${session[frank]}" ||
   fail "a device is not let in, does not sign, or is not kept out, as its person says"
-say "one their person refuses is kept out until they sign for it; one for its person, signs for what they and it ask for, is let in no more once it is removed, and is once they sign for it"
+say "one their person refuses is kept out until they sign for it; one they admit waits for them, signs for what they and it ask for, is let in no more once it is removed, and is once they sign for it"
 stops "$SEEDED"
 for kept in keyring.json floor; do [ -s "$SEEDED/teller/$kept" ] || fail "the teller made no $kept of its own"; done
 say "the teller made its own keys and its own floor"
