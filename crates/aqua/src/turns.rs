@@ -31,6 +31,7 @@ use crate::brain;
 use crate::crew::Crew;
 use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
+use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, Author, BEING_CALLED, DROP_ALL_SETTLED, DROP_LIVE,
     DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER, MessageRow,
@@ -384,8 +385,12 @@ impl Turns<'_, '_, '_> {
         let mut read_scopes = ScopeSet::from_iter([self.rows.scope()]);
         // What it answers was written from something too.
         read_scopes.absorb(&question.source_scopes);
+        // Only a program keeps a session. A turn a model thinks for has
+        // none, and a program that thinks after it begins one anew, which
+        // is told all that was said.
+        let goes_on = matches!(who.brain, Thinks::Program(_));
         let (session, posts, heard) = last
-            .filter(|turn| turn.member == who.name)
+            .filter(|turn| goes_on && turn.member == who.name)
             .map_or((None, Vec::new(), Seq(0)), |turn| {
                 (turn.brain_session, turn.posts, turn.heard)
             });
@@ -571,9 +576,12 @@ impl Turns<'_, '_, '_> {
         let mut turn = self.turn(of.turn)?;
         for event in &events {
             match event {
-                // A brain that answers, or calls for something, has heard
-                // all its turn began with, however it was told it.
-                TurnEvent::BrainDone(end @ (BrainEnd::Said(_) | BrainEnd::Asked)) => {
+                // A program that answers, or calls for something, has heard
+                // all its turn began with, however it was told it. A model
+                // has no session that hears anything.
+                TurnEvent::BrainDone(end @ (BrainEnd::Said(_) | BrainEnd::Asked))
+                    if turn.brain_session.is_some() =>
+                {
                     turn.heard = turn.heard.max(turn.asked);
                     // And one that answered has answered what it was told.
                     if matches!(end, BrainEnd::Said(_)) {

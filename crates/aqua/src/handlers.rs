@@ -717,6 +717,42 @@ mod tests {
         });
     }
 
+    fn a_program() -> crate::ops::crew::Brain {
+        crate::ops::crew::Brain::Program(crate::ops::crew::Program {
+            access: None,
+            effort: None,
+            model: None,
+            name: "thinker".to_owned(),
+        })
+    }
+
+    fn a_model() -> crate::ops::crew::Brain {
+        crate::ops::crew::Brain::Model(crate::ops::crew::Model {
+            reagent: "r:local.openai:2.0.3".to_owned(),
+            model: "m-1".to_owned(),
+        })
+    }
+
+    /// `me` has their Aqua think with `brain` from here on.
+    async fn thinks_with(
+        sanctum: &Sanctum,
+        aqua: &Aqua,
+        me: prima::PersonId,
+        brain: crate::ops::crew::Brain,
+    ) {
+        let args = crate::ops::CrewSetArgs {
+            brain: Some(brain),
+            name: crate::crew::SOUL.to_owned(),
+            retired: None,
+            seen: None,
+            text: None,
+            tools: None,
+        };
+        let call = admitted::<CrewSet>(sanctum, &person(me), &args).await;
+        let set = CrewHandlers::set(aqua, call).await;
+        assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })));
+    }
+
     /// A session that is new, or another than its turn had, was told nothing
     /// of what was said, whatever the one before it heard. That is written
     /// down with the session: a turn that is stopped, or a home that closes,
@@ -769,6 +805,7 @@ mod tests {
             }};
         }
         block_on(async {
+            thinks_with(&sanctum, &aqua, me, a_program()).await;
             // Her first question is posted to a new session, which answers.
             let thread = says("One.").await;
             let answered = owed!(thread, |turns, open| {
@@ -812,6 +849,109 @@ mod tests {
                 turns.note_session(open, "s2", Vec::new(), false)
             });
             assert_eq!(other, Some(Some(0)));
+        });
+    }
+
+    /// Only a program keeps a session. A turn a model thinks for has none
+    /// and writes nothing of one, so the program that thinks again after it
+    /// begins a session anew, which is told all that was said: what its
+    /// person said to the model, and what the model answered.
+    #[test]
+    fn a_program_that_thinks_again_after_a_model_is_told_all_that_was_said_meanwhile() {
+        use crate::brain::{Next, telling};
+
+        let parts = Parts {
+            tasks: Arc::new(Nobody),
+            fences: Arc::new(Fenced),
+            ..Parts::default()
+        };
+        let (sanctum, aqua) = aqua_of(parts);
+        let me = people().seated[0];
+        let (engine, store) = (aqua.engine.clone(), sanctum.store().clone());
+        let says = async |body: &str| {
+            let args = MessageSendArgs {
+                aside: None,
+                attachments: None,
+                body: body.to_owned(),
+                thread: None,
+            };
+            let call = admitted::<MessageSend>(&sanctum, &person(me), &args).await;
+            let MessageSendAnswer::Sent { thread, .. } = aqua.send(call).await.unwrap();
+            let ThreadRef::Own(thread) = thread else {
+                panic!("it is their own")
+            };
+            thread
+        };
+        // The session of the thread's last turn, the first of what the turn
+        // began with that it was not told, and what a program is told
+        // before its question, as one that goes on with a session and as
+        // one that is new. `$does` is done with the turn first.
+        macro_rules! begun {
+            ($thread:expr, $does:expr) => {{
+                let (of, thread) = (engine.clone(), $thread);
+                let begun = store.write(Lane::Normal, move |tx| {
+                    let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
+                    let turns = of.turns(tx, &rows);
+                    let id = thread.to_string();
+                    let last: Option<TurnRow> =
+                        rows.one(LAST_TURN, [("thread", Value::Text(&id))])?;
+                    let open = turns::open(&rows, last.unwrap().id)?.unwrap();
+                    let turns::Work::Brain(request) = &open.work else {
+                        panic!("its brain is asked")
+                    };
+                    let told = telling(request, open.unheard);
+                    assert!(matches!(told.next, Next::Question(_)));
+                    let texts = |blocks: Vec<opus::BrainBlock>| -> Vec<String> {
+                        let texts = blocks.into_iter().map(|block| match block {
+                            opus::BrainBlock::Text(text) => text,
+                            opus::BrainBlock::File { .. } => panic!("it is told words"),
+                        });
+                        texts.collect()
+                    };
+                    let before = (texts(told.context(false)), texts(told.context(true)));
+                    let does: fn(&turns::Turns<'_, '_, '_>, &turns::Open) -> Result<(), Refusal> =
+                        $does;
+                    does(&turns, &open)?;
+                    Ok::<_, Refusal>((open.session.clone(), open.unheard, before))
+                });
+                begun.await.unwrap()
+            }};
+        }
+        block_on(async {
+            thinks_with(&sanctum, &aqua, me, a_program()).await;
+            let thread = says("One.").await;
+            let (session, ..) = begun!(thread, |turns, open| {
+                turns.note_session(open, "s1", Vec::new(), true)?;
+                turns.note_post(open)?;
+                turns.note_heard(open)?;
+                let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
+                turns.land(open, vec![said]).map(drop)
+            });
+            assert_eq!(session, None);
+
+            // A model thinks for the next, which has nothing of the session.
+            thinks_with(&sanctum, &aqua, me, a_model()).await;
+            says("Ada lives in Paris").await;
+            let (session, ..) = begun!(thread, |turns, open| {
+                let said = TurnEvent::BrainDone(BrainEnd::Said("In Paris, then.".to_owned()));
+                turns.land(open, vec![said]).map(drop)
+            });
+            assert_eq!(session, None);
+
+            // The program thinks again: on no session it had, so on a new
+            // one, and whether new or not it is owed all of it.
+            thinks_with(&sanctum, &aqua, me, a_program()).await;
+            says("Where does Ada live?").await;
+            let (session, unheard, (goes_on, new)) = begun!(thread, |_, _| Ok(()));
+            assert_eq!((session, unheard), (None, Some(0)));
+            let all = [
+                "Your person said:\nOne.",
+                "You said:\nOne.",
+                "Your person said:\nAda lives in Paris",
+                "You said:\nIn Paris, then.",
+            ];
+            assert_eq!(new, all);
+            assert_eq!(goes_on, all);
         });
     }
 }
