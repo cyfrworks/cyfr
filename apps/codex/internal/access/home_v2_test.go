@@ -8,6 +8,7 @@ package access
 import (
 	"bytes"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -60,8 +61,12 @@ type placed struct {
 	Booted              bool
 }
 
-// runs answers the container that writes what CYFR is started with.
+// runs answers the container that writes what CYFR is started with, and the one
+// that makes its setup link.
 func (f *fakeDocker) runs(c *fakeCall) (fakeAnswer, bool) {
+	if slices.Contains(c.Args, "setup-link") {
+		return fakeAnswer{Stdout: "http://localhost/setup#" + strings.Repeat("5e", 32) + "\n"}, true
+	}
 	if len(c.Args) < 3 || c.Args[len(c.Args)-1] != placeScript {
 		return fakeAnswer{}, false
 	}

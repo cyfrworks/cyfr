@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -460,5 +461,62 @@ func TestWaitingForTheHomeToOpen(t *testing.T) {
 				t.Errorf("it waited %s", waited)
 			}
 		})
+	}
+}
+
+// A home's container says which home it was made for, and a published one is
+// told by it: every home of this machine's is at an address of the same form.
+func TestAContainerSaysWhichHomeItIsOf(t *testing.T) {
+	h := newHome(t)
+	if _, err := h.e.ComposeArgs(bg, h.head(), "ps"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(h.dir, resolvedName(h.head().Digest())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c fakeConfig
+	if err := yaml.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Services["cyfrd"].Labels[homeLabel]; got != testInstance {
+		t.Errorf("cyfrd's container says it is of %v, want %s", got, testInstance)
+	}
+	if id, err := HomeNamed(map[string]string{InstanceVar: " " + testInstance + " "}); err != nil || id != testInstance {
+		t.Errorf(".env names the home %q, %v", id, err)
+	}
+	if _, err := HomeNamed(map[string]string{}); err == nil {
+		t.Error("an .env that names no home names one")
+	}
+	served := &answering{answers: map[string]string{"ps": "c1\n", "inspect": `{"id":"c1","running":true,"started":"t1","dir":` + strconv.Quote(h.dir) + `,"ports":{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4000"}]},"home":"` + testInstance + `"}`}}
+	if got, ok, err := PublishedBy(bg, served, h.dir, "cyfrd", 4000); err != nil || !ok || got.Home != testInstance {
+		t.Errorf("Docker's word is %+v, %v, %v", got, ok, err)
+	}
+	if !strings.Contains(strings.Join(served.calls[1], " "), `(index .Config.Labels "`+homeLabel+`")`) {
+		t.Errorf("Docker was not asked for it: %v", served.calls[1])
+	}
+}
+
+// A setup link is made by cyfrd's own user in a container that has the home's
+// folder and nothing else, is on no network, and of which Docker keeps no log.
+func TestASetupLinkIsLoggedNowhere(t *testing.T) {
+	h := newHome(t)
+	if _, err := h.e.MakeSetupLink(bg); err != nil {
+		t.Fatal(err)
+	}
+	calls := h.fake.calls()
+	args := strings.Join(calls[len(calls)-1].Args, " ")
+	for _, want := range []string{"--rm", "--log-driver none", "--network none", "--read-only", "--cap-drop ALL", "--user 10001:10001",
+		"source=" + filepath.Join(h.dir, "data", "home") + ",target=" + HomeFolder} {
+		if !strings.Contains(args, want) {
+			t.Errorf("it ran without %s: %s", want, args)
+		}
+	}
+	if !strings.HasSuffix(args, " admin setup-link --description "+HomeDescription) || strings.Count(args, "--mount") != 1 || strings.Contains(args, "teller") {
+		t.Errorf("it ran %s", args)
+	}
+	h.unlock()
+	if _, err := h.e.MakeSetupLink(bg); err == nil {
+		t.Error("a link was made without the lock")
 	}
 }
