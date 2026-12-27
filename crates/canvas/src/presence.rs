@@ -181,20 +181,20 @@ impl Presence {
     /// Has `screen` be at `now`. What comes faster than it is heard is
     /// dropped: the next says all of it.
     fn hears(&self, thread: &str, screen: u64, now: Where) {
-        let mut held = self.held();
-        let at = Instant::now();
-        let is_heard = held.pace.takes(HEARD_BY_ALL, at);
-        held.changes += 1;
-        let change = held.changes;
+        let mut guard = self.held();
+        let (held, at) = (&mut *guard, Instant::now());
         let screens = held.canvases.get_mut(thread);
         let Some(screen) = screens.and_then(|it| it.get_mut(&screen)) else {
             return;
         };
-        if !screen.pace.takes(HEARD, at) || !is_heard {
+        // One that says more than it is heard takes nothing of what the home
+        // hears of the others.
+        if !screen.pace.takes(HEARD, at) || !held.pace.takes(HEARD_BY_ALL, at) {
             return;
         }
-        (screen.now, screen.heard_at, screen.change) = (now, at, change);
-        drop(held);
+        held.changes += 1;
+        (screen.now, screen.heard_at, screen.change) = (now, at, held.changes);
+        drop(guard);
         self.rises();
     }
 }
@@ -545,6 +545,40 @@ mod tests {
         assert!(enter("one", 8).is_ok());
         drop(there);
         assert!(presence.held().canvases.is_empty());
+    }
+
+    /// A screen that says far more than it is heard is heard no more for that,
+    /// and every other is heard as if it said nothing: the home hears so much
+    /// a second of all of them, and what it does not hear is not of that.
+    #[test]
+    fn one_screen_that_floods_the_home_silences_no_other() {
+        let presence = Arc::new(Presence::default());
+        let person = |nth: u8| PersonId::mint(1, [nth; 10]);
+        let floods = presence.enter("one", person(1), None).ok().unwrap();
+        let other = presence.enter("two", person(2), None).ok().unwrap();
+        let picks = |nth: usize| Where {
+            picked: Some(vec![format!("n{nth}")]),
+            cursor: None,
+            drags: None,
+            moves: None,
+            view: None,
+        };
+        let is_at = |of: &Entered| {
+            let held = presence.held();
+            held.canvases[&of.thread][&of.screen].now.picked.clone()
+        };
+        let began = Instant::now();
+        for nth in 0..5_000 {
+            presence.hears("one", floods.screen, picks(nth));
+        }
+        presence.hears("two", other.screen, picks(1));
+        assert_eq!(is_at(&other), picks(1).picked);
+        // Where this took longer, everybody is heard anew.
+        if began.elapsed() < SECOND {
+            let last = is_at(&floods).unwrap();
+            assert_eq!(last, [format!("n{}", HEARD - 1)]);
+            assert_eq!(presence.held().pace.count, HEARD + 1);
+        }
     }
 
     /// The longest thing the catalog lets a screen say of where it is.
