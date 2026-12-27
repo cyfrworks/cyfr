@@ -37,7 +37,7 @@ const AS_SHIPPED: &str = "You are Aqua, the assistant of one person. You answer 
 
 /// What a person's Aqua may use before they said otherwise: every operation
 /// that what ships tells it of.
-const OF_AQUA: [&str; 32] = [
+const OF_THE_SOUL: [&str; 32] = [
     "run.start",
     "run.list",
     "run.get",
@@ -85,7 +85,11 @@ const OF_A_MEMBER: [&str; 7] = [
 /// What `name` may use while its person has said nothing of that: whatever
 /// this release has, and not what one had that was written before it.
 fn unsaid_tools(name: &str) -> Vec<String> {
-    let tools: &[&str] = if name == SOUL { &OF_AQUA } else { &OF_A_MEMBER };
+    let tools: &[&str] = if name == SOUL {
+        &OF_THE_SOUL
+    } else {
+        &OF_A_MEMBER
+    };
     tools.iter().map(|tool| (*tool).to_owned()).collect()
 }
 
