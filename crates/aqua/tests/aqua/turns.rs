@@ -27,7 +27,7 @@ use opus::ops::{RunHandlers, RunStart};
 use opus::testkit::Scripted;
 use opus::{Opus, RunEnd, RunState};
 use prima::json::{self, Value};
-use prima::task::{BoxFuture, Exit, Tasks, Token, Work};
+use prima::task::{BoxFuture, Computing, Exit, Tasks, Token, Work};
 use prima::{
     AthanorId, Class, GateRejection, Generation, OpName, PersonId, Reason, Refusal, RunId, ScopeId,
     ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
@@ -324,6 +324,10 @@ impl Tasks for Handed {
             "{name}: Aqua waits for all it does"
         );
         tokio::spawn(work);
+    }
+
+    fn computes(&self, _name: &'static str, work: Computing) {
+        work();
     }
 
     fn run(&self, name: &'static str, work: Work) {

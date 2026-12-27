@@ -13,9 +13,10 @@ use prima::canvas::NodeId;
 use prima::{AthanorId, CardId, Class, Reason, Refusal, Revision, ScopeId, ScopeSet, ThreadRef};
 use sanctum::cards::{Checked as Asking, Fact, Line, LineKind};
 use sanctum::{Admitted, Clearance, Execution, Repeat, Said, asking};
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
 use crate::commit::{ByHand, Drawn, Passage, commit_own, commit_shared};
-use crate::inspect::inspect;
+use crate::inspect::{Inspected, inspect};
 use crate::open::{Opened, look, open, own_of, reopen};
 use crate::ops::canvas::{Bring, Op};
 use crate::ops::{CanvasApply, CanvasApplyAnswer};
@@ -145,6 +146,25 @@ async fn brings(
     Ok(copied)
 }
 
+/// Looks into `bytes` where that keeps no thread from anyone who waits.
+/// Whoever asked may be gone before it is done, and `held`, its place among
+/// those that do so at once, is given back with it and not before.
+async fn looks_into(
+    parts: &Parts,
+    held: OwnedSemaphorePermit,
+    bytes: Vec<u8>,
+) -> Result<(OwnedSemaphorePermit, Vec<u8>, Inspected), Refusal> {
+    let (answers, answered) = oneshot::channel();
+    let looks = move || {
+        let read = inspect(&bytes);
+        drop(answers.send((held, bytes, read)));
+    };
+    let tasks = parts.sanctum.tasks();
+    tasks.computes("canvas.inspects", Box::new(looks));
+    let (held, bytes, read) = answered.await.map_err(|_| INTERNAL)?;
+    Ok((held, bytes, read?))
+}
+
 /// Reads one file, looks into it and copies it, charged to whose it is.
 async fn copies(
     parts: &Parts,
@@ -157,10 +177,11 @@ async fn copies(
         blob,
         mut drew_on,
     } = file;
-    // One at a time holds a whole file, and takes what looking into it does.
-    let _held = parts.inspecting.acquire().await.map_err(|_| INTERNAL)?;
+    // So many at a time hold a whole file, and take what looking into it does.
+    let held = parts.inspecting.clone().acquire_owned().await;
+    let held = held.map_err(|_| INTERNAL)?;
     let bytes = parts.blobs.read(&blob).await?;
-    let read = inspect(&bytes)?;
+    let (_held, bytes, read) = looks_into(parts, held, bytes).await?;
     let charge = parts.blobs.charge(own, blob.size).await?;
     let staged = parts.blobs.stage(into, &charge, bytes).await?;
     drew_on.insert(ScopeId::Athanor(own));

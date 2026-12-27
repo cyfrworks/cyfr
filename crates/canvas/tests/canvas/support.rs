@@ -15,7 +15,7 @@ use canvas::ops::{
     CanvasTell,
 };
 use canvas::testkit::{FakeFiles, FakeThreads};
-use prima::task::BoxFuture;
+use prima::task::{BoxFuture, Tasks};
 use prima::{
     AthanorId, Catalog, Generation, Ingress, Operation, PersonId, Refusal, Revision, ScopeId,
     ScopeSet, Seq, SharedThreadId, ThreadId, ThreadRef, TurnId,
@@ -191,6 +191,11 @@ macro_rules! calls {
 
 impl Home {
     pub(crate) async fn new() -> Self {
+        Self::started_by(Arc::new(Inline::default())).await
+    }
+
+    /// One whose work is started by `tasks`.
+    pub(crate) async fn started_by(tasks: Arc<dyn Tasks>) -> Self {
         let clock = arca::testkit::clock();
         let turns = Arc::new(Turns::default());
         let accounts = [alice(), bob(), carol()];
@@ -202,7 +207,7 @@ impl Home {
                     catalog: canvas::ops::declare(sanctum::ops::declare(Catalog::default())),
                     fences: turns.clone(),
                     directory: Arc::new(Directory::holding(&all)),
-                    tasks: Arc::new(Inline::default()),
+                    tasks,
                     ..Parts::default()
                 }
                 .with_domains(&[canvas::DOMAIN]),

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
 use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Toolchain};
 use prima::secret::Secret;
-use prima::task::{BoxFuture, Tasks, Work};
+use prima::task::{BoxFuture, Computing, Tasks, Work};
 use prima::{Catalog, Class, Operation, Reason, Refusal};
 use sanctum::{
     Admitted, Caller, Chats, Custody, DirectoryTransport, Dispatch, Foundation, Freshness,
@@ -126,6 +126,10 @@ impl Tasks for Later {
     fn effect(&self, _name: &'static str, work: BoxFuture<'static, ()>) {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         held.push_back(work);
+    }
+
+    fn computes(&self, _name: &'static str, work: Computing) {
+        work();
     }
 
     fn run(&self, _name: &'static str, _work: Work) {}

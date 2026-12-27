@@ -2,9 +2,16 @@
 // Copyright 2026 CYFR Works Inc.
 //! What a canvas holds a copy of, and who may read a piece of it.
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use prima::ThreadRef;
+use prima::task::{BoxFuture, Computing, Tasks, Work};
 use sanctum::Caller;
+use sanctum::testing::Inline;
 use serde_json::{Value as Json, json};
+use tokio::time::timeout;
 
 use super::support::*;
 
@@ -282,4 +289,77 @@ async fn what_is_no_asset_and_what_changed_meanwhile_is_not_brought() {
         .await
         .is("applied");
     assert_eq!(home.revision(&home.alice, home.own).await, 1);
+}
+
+/// Whatever is to be computed, held until a test does it.
+#[derive(Default)]
+struct Held(Inline, Mutex<VecDeque<Computing>>);
+
+impl Tasks for Held {
+    fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
+        self.0.effect(name, work);
+    }
+
+    fn computes(&self, name: &'static str, work: Computing) {
+        assert_eq!(name, "canvas.inspects");
+        self.1.lock().unwrap().push_back(work);
+    }
+
+    fn run(&self, name: &'static str, work: Work) {
+        self.0.run(name, work);
+    }
+}
+
+impl Held {
+    fn count(&self) -> usize {
+        self.1.lock().unwrap().len()
+    }
+
+    /// Does the one that has waited longest.
+    fn next(&self) {
+        let work = self.1.lock().unwrap().pop_front();
+        work.unwrap()();
+    }
+}
+
+/// Looking into a file takes a processor for long, so it is done where nobody
+/// else waits. Two are done at once, and one whose asker is gone is one of
+/// them until it is done.
+#[tokio::test]
+async fn a_file_is_looked_into_beside_everything_else() {
+    let held = Arc::new(Held::default());
+    let home = Home::started_by(held.clone()).await;
+    let seen = home.writes(&home.alice, "data/p.png", png(8, 8)).await;
+    let brings = |node: &'static str| {
+        let ops = json!([bring(node, "data/p.png", seen.0), image(node, node)]);
+        Box::pin(home.apply(&home.alice, batch(home.own, 0, ops)))
+    };
+    let mut asked = ["a", "b", "c"].map(brings);
+    for one in &mut asked {
+        assert!(timeout(Duration::from_millis(20), one).await.is_err());
+    }
+    assert_eq!(held.count(), 2);
+    assert_eq!(home.revision(&home.alice, home.own).await, 0);
+    let [gone, second, mut third] = asked;
+    drop(gone);
+    assert!(
+        timeout(Duration::from_millis(20), &mut third)
+            .await
+            .is_err()
+    );
+    assert_eq!(held.count(), 2);
+    held.next();
+    assert!(
+        timeout(Duration::from_millis(20), &mut third)
+            .await
+            .is_err()
+    );
+    assert_eq!(held.count(), 2);
+    held.next();
+    second.await.is("applied");
+    held.next();
+    third.await.is("applied");
+    let read = home.read(&home.alice, json!({ "thread": home.own })).await;
+    let nodes = read.is("canvas")["nodes"].as_array().unwrap().len();
+    assert_eq!(nodes, 2);
 }

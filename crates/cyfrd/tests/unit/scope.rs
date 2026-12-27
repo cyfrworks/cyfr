@@ -353,3 +353,41 @@ async fn what_was_there_from_the_beginning_is_no_work_and_all_else_is() {
     scope.effect("call", Box::pin(sleep(Duration::from_secs(1))));
     assert!(scope.is_at_work(begun) && root.is_at_work(0));
 }
+
+/// Has `scope` compute until it is told to go on, and answers once it does.
+async fn computes(scope: &Scope, name: &'static str) -> std::sync::mpsc::Sender<()> {
+    let ((begun, has_begun), (go_on, goes_on)) = (oneshot::channel(), std::sync::mpsc::channel());
+    let computes = move || {
+        begun.send(()).unwrap();
+        goes_on.recv().unwrap();
+    };
+    scope.computes(name, Box::new(computes));
+    has_begun.await.unwrap();
+    go_on
+}
+
+/// What takes a processor for long is on a thread of its own: the one there is
+/// here goes on with everything else, and the scope still waits for it.
+#[tokio::test]
+async fn what_computes_holds_up_nobody_and_is_waited_for_at_the_end() {
+    let scope = root();
+    let go_on = computes(&scope, "sums").await;
+    assert_eq!(scope.names(), ["sums"]);
+    assert!(scope.is_at_work(0));
+    let mut closes = scope.close(soon());
+    let early = tokio::time::timeout(Duration::from_millis(20), &mut closes);
+    assert!(early.await.is_err(), "it was not waited for");
+    go_on.send(()).unwrap();
+    assert_eq!(closes.await, Vec::<String>::new());
+
+    // One that takes too long is said to be left, and none begins after it.
+    let scope = root();
+    let go_on = computes(&scope, "stuck").await;
+    let left = scope
+        .close(Instant::now() + Duration::from_millis(20))
+        .await;
+    assert_eq!(left, ["home.stuck"]);
+    scope.computes("late", Box::new(|| unreachable!("the scope has closed")));
+    assert_eq!(scope.names(), Vec::<String>::new());
+    go_on.send(()).unwrap();
+}

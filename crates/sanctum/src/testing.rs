@@ -23,7 +23,7 @@ use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
-use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token, Work};
+use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
     MAX_DATA_BYTES, Sealed, WireRefusal,
@@ -1430,6 +1430,11 @@ impl Tasks for Inline {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push_back((name, work));
+    }
+
+    /// At once: whoever starts it waits for what it comes to.
+    fn computes(&self, _name: &'static str, work: Computing) {
+        work();
     }
 
     fn run(&self, name: &'static str, work: Work) {

@@ -80,7 +80,7 @@ struct Parts {
     files: Arc<dyn Files>,
     threads: Arc<dyn OwnThreads>,
     blobs: Blobs,
-    inspecting: Semaphore,
+    inspecting: Arc<Semaphore>,
     line: Arc<Line>,
     presence: Arc<Presence>,
 }
@@ -107,7 +107,7 @@ impl Canvas {
                 files,
                 threads,
                 blobs,
-                inspecting: Semaphore::new(INSPECTED_AT_ONCE),
+                inspecting: Arc::new(Semaphore::new(INSPECTED_AT_ONCE)),
                 line: Arc::default(),
                 presence: Arc::default(),
             }),

@@ -917,6 +917,8 @@ mod tests {
     impl prima::task::Tasks for Nobody {
         fn effect(&self, _: &'static str, _: BoxFuture<'static, ()>) {}
 
+        fn computes(&self, _: &'static str, _: prima::task::Computing) {}
+
         fn run(&self, _: &'static str, _: prima::task::Work) {}
     }
 

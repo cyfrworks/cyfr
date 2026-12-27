@@ -48,7 +48,7 @@ use opus::ops::{
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::testkit::{NoPacks, Outside};
 use opus::{BackendsEndpoint, EgressPolicy, LocusClient, LocusEndpoint, Opus, PackSource};
-use prima::task::{BoxFuture, Canceller, Tasks, Work};
+use prima::task::{BoxFuture, Canceller, Computing, Tasks, Work};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId, Seq,
     StandingId, TurnId, b64,
@@ -124,6 +124,10 @@ struct Started(Arc<Inline>, Arc<Mutex<Vec<Canceller>>>);
 impl Tasks for Started {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
         self.0.effect(name, work);
+    }
+
+    fn computes(&self, name: &'static str, work: Computing) {
+        self.0.computes(name, work);
     }
 
     fn run(&self, name: &'static str, work: Work) {
