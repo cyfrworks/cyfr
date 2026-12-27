@@ -6,7 +6,7 @@
 //!
 //! Each case under `ui/` is a program that has what this crate has and must
 //! not compile, beside the error it is refused with.
-//! `TRYBUILD=overwrite cargo test -p aqua-memory --test trybuild` writes the
+//! `TRYBUILD=overwrite cargo test -p aqua-memory --test compile_fail` writes the
 //! errors again after a compiler changes their wording.
 
 #[test]

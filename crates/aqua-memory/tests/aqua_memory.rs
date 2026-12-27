@@ -6,6 +6,8 @@
 
 #[path = "aqua_memory/capture.rs"]
 mod capture;
+#[path = "aqua_memory/conformance.rs"]
+mod conformance;
 #[path = "aqua_memory/publish.rs"]
 mod publish;
 #[path = "aqua_memory/purge.rs"]
