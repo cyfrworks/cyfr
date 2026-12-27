@@ -52,6 +52,24 @@ async function endsWithin(sync, since, most, what) {
   return Date.now() - since;
 }
 
+/**
+ * How long after `since` the home first answered `session` otherwise than
+ * `from`, which must be `to` and within `most` ms. The time is the answer's own,
+ * taken before anything else is waited for.
+ */
+async function turnsWithin(session, from, to, since, most, what) {
+  for (;;) {
+    const answered = await why(session);
+    const after = Date.now() - since;
+    assert.ok(after <= most, `${what}: ${after} ms after, and ${most} is the most it may take`);
+    if (answered !== from) {
+      assert.equal(answered, to, what);
+      return after;
+    }
+    await sleep(50);
+  }
+}
+
 /** How many of the secrets the page's storage or address has, or a request the proxy saw since `mark`. */
 async function leaks(page, proxy, mark) {
   const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]));
@@ -192,19 +210,13 @@ async function main(browser, proxy) {
     const down = Date.now();
     assert.equal(await why(onFresh), undefined, "a person is paused though their account was just read");
     assert.equal(await brings(early), undefined, "the keys that were just read are not believed");
-    let reason;
-    for (const until = down + FRESHNESS_MS + POLL_MS + READ_MS; Date.now() < until && !reason; await sleep(50)) reason = await why(onFresh);
-    const at = Date.now();
-    assert.equal(reason, "directory_unread", "a person whose account nobody can read goes on");
-    assert.ok(at - read >= FRESHNESS_MS, `they are paused ${at - read} ms after their account was read, while it is believed yet`);
+    const after = await turnsWithin(onFresh, undefined, "directory_unread", down, FRESHNESS_MS + POLL_MS + READ_MS, "a person whose account nobody can read is paused");
+    const believed = down + after - read;
+    assert.ok(believed >= FRESHNESS_MS, `they are paused ${believed} ms after their account was read, and it is believed for ${FRESHNESS_MS}`);
     assert.equal(await brings(late), "directory_unread", "somebody is let in by keys that are too old to believe");
-    return at - down;
+    return after;
   });
-  const back = Date.now();
-  while ((await why(onFresh)) !== undefined) {
-    assert.ok(Date.now() - back < POLL_MS + READ_MS, "a person whose account is read again is paused still");
-    await sleep(100);
-  }
+  await turnsWithin(onFresh, "directory_unread", undefined, Date.now(), POLL_MS + READ_MS, "a person whose account is read again goes on");
   assert.equal(await Promise.race([freshSync.over, sleep(0).then(() => "open")]), "open", "a pause ended their session");
   step(`directory_down: with the directory down a home goes by the keys it read for ${FRESHNESS_MS} ms and no longer: whoever is here is paused ${paused} ms after, nobody is let in from then on, and they go on in the same session once it answers`);
 
@@ -216,11 +228,8 @@ async function main(browser, proxy) {
   assert.deepEqual([last.landed, last.reason], [false, "account_unknown"]);
   // Whoever is here is held to the keys that were read last, for as long as
   // those are believed.
-  const at = Date.now();
-  let reason;
-  for (const until = at + FRESHNESS_MS + POLL_MS + READ_MS; Date.now() < until && !reason; await sleep(100)) reason = await why(onFresh);
-  assert.equal(reason, "directory_unread", "a person whose account was closed goes on");
-  step(`gone: an account that is closed for good is let in no more, and whoever is here by it is paused ${Date.now() - at} ms after`);
+  const unread = await turnsWithin(onFresh, undefined, "directory_unread", Date.now(), FRESHNESS_MS + POLL_MS + READ_MS, "a person whose account was closed is paused");
+  step(`gone: an account that is closed for good is let in no more, and whoever is here by it is paused ${unread} ms after`);
 }
 
 const proxy = await startProxy({ homes, routed, bodies: true });
