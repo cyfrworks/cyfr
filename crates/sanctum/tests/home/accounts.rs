@@ -383,6 +383,57 @@ async fn an_outage_from_before_a_closing_opens_nothing_after_it() {
     assert_eq!(read_at.0, 0);
 }
 
+/// Whoever reads the rows finds an account open until the transaction that
+/// closes it has committed, and may have begun after that changed them. What
+/// they found opens nothing either, though the directory answers nobody by
+/// then and the home goes by the keys it has.
+#[tokio::test]
+async fn a_reading_that_begins_before_a_closing_commits_opens_nothing_after_it() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let (person, account) = (person_of(&me), alice().identifier);
+
+    // It has closed the account, and does not commit yet.
+    let (closes, has_closed) = std::sync::mpsc::channel();
+    let (commits, may_commit) = std::sync::mpsc::channel::<()>();
+    let (sanctum, closed) = (home.sanctum.clone(), account.clone());
+    let store = home.sanctum.store().clone();
+    let closing = tokio::spawn(async move {
+        let closing = store.write(Lane::Control, move |tx| {
+            testing::closes_account(&sanctum, tx, &closed)?;
+            closes.send(()).unwrap();
+            may_commit.recv().unwrap();
+            Ok::<_, Refusal>(())
+        });
+        closing.await
+    });
+    let begun = tokio::task::spawn_blocking(move || has_closed.recv()).await;
+    begun.unwrap().unwrap();
+
+    // It finds the account open, and waits for a directory that is down.
+    home.directory.reachable(false);
+    let fails = home.directory.slow();
+    home.directory.asked();
+    let sanctum = home.sanctum.clone();
+    let reading =
+        tokio::spawn(async move { testing::reads(&sanctum, person, &account, ORIGIN).await });
+    while home.directory.asked().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    let found = testing::read_at(&home.sanctum, person).await;
+    assert_ne!(found.0, 0, "the control: nothing has committed");
+
+    commits.send(()).unwrap();
+    assert_eq!(closing.await.unwrap(), Ok(()));
+    assert_eq!(testing::read_at(&home.sanctum, person).await.0, 0);
+    fails.cancel();
+    let why = reading.await.unwrap().unwrap_err();
+    assert_eq!(why.reason.as_str(), "account_unknown");
+    let read_at = testing::read_at(&home.sanctum, person).await;
+    assert_eq!(read_at.0, 0, "it is open again");
+    ended(&home, &me, "her session").await;
+}
+
 /// A directory that serves the log again opens the account: what waited goes
 /// on and its person signs in, and nothing that ended comes back.
 #[tokio::test]

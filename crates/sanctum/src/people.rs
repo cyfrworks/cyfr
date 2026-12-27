@@ -539,6 +539,19 @@ pub(crate) async fn arrives(
     Ok(kept(core, person, reading).await?.state.seq)
 }
 
+/// Reads the account of `person` for whoever is at `home`, and keeps what that
+/// comes to, as whatever they sign there does.
+#[cfg(feature = "testkit")]
+pub(crate) async fn reads(
+    core: &Arc<Core>,
+    person: PersonId,
+    account: &str,
+    home: &Home,
+) -> Result<(), Refusal> {
+    let reading = reading(core, account, home).await?;
+    kept(core, person, reading).await.map(drop)
+}
+
 pub(crate) fn held_of(person: &PersonRow) -> Result<State, Refusal> {
     let unread = || {
         Refusal::from(StoreError::Corrupt {
@@ -720,27 +733,32 @@ pub(crate) fn keep(
     Ok(state.clone())
 }
 
-/// Ends all that `account`, which its directory says is closed, had opened
-/// here: every session and every device of its person, and whatever they
+/// Ends, in `tx`, all that `account`, which its directory says is closed, had
+/// opened here: every session and every device of its person, and whatever they
 /// started. What stands for them waits, until the directory serves the
 /// account's log again. Of an account the home has not met there is nothing to
 /// end, and as of any no reading that began before opens it.
+pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result<(), Refusal> {
+    core.readings.close(tx, account);
+    let rows = core.rows_mut(tx);
+    let known = rows.person_of(account)?;
+    let Some(mut row) = known.filter(|row| !row.is_closed()) else {
+        return Ok(());
+    };
+    row.close();
+    rows.set_person(&row)?;
+    end_sessions(core, tx, row.id)?;
+    devices::end_where(core, tx, row.id, |_| true)?;
+    core.rights.end_person(tx, row.id);
+    Ok(())
+}
+
+/// The same, in a transaction of its own.
 async fn closed(core: &Arc<Core>, account: &str) -> Result<(), Refusal> {
     let (held, account) = (core.clone(), account.to_owned());
-    let ended = core.store.write(Lane::Control, move |tx| {
-        held.readings.close(&account);
-        let rows = held.rows_mut(tx);
-        let known = rows.person_of(&account)?;
-        let Some(mut row) = known.filter(|row| !row.is_closed()) else {
-            return Ok(());
-        };
-        row.close();
-        rows.set_person(&row)?;
-        end_sessions(&held, tx, row.id)?;
-        devices::end_where(&held, tx, row.id, |_| true)?;
-        held.rights.end_person(tx, row.id);
-        Ok::<_, Refusal>(())
-    });
+    let ended = core
+        .store
+        .write(Lane::Control, move |tx| close(&held, tx, &account));
     ended.await
 }
 

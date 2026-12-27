@@ -12,6 +12,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use arca::WriteTx;
+
 #[derive(Default)]
 pub(crate) struct Readings(Mutex<BTreeMap<String, UnderWay>>);
 
@@ -41,12 +43,18 @@ impl Readings {
         })
     }
 
-    /// Has every reading of `account` that is under way open nothing. The
-    /// transaction that closes the account says so, and whatever a reading
-    /// opens asks in one of its own (`Began::is_outdated`), so each comes
-    /// before the other or after it. One that closes and does not commit has
-    /// readings refused that could have stood, and they are made again.
-    pub(crate) fn close(&self, account: &str) {
+    /// Has every reading of `account` that is under way open nothing, once
+    /// `tx`, which closes the account, has committed, and not before: others
+    /// read the rows meanwhile, and find the account open until it has. So a
+    /// reading that begins before this is said is refused by it, and one that
+    /// begins after finds the account closed. The writer says it before it
+    /// begins another transaction, in which either would open something.
+    pub(crate) fn close(self: &Arc<Self>, tx: &WriteTx<'_>, account: &str) {
+        let (readings, account) = (self.clone(), account.to_owned());
+        tx.after_commit(move || readings.closed(&account));
+    }
+
+    fn closed(&self, account: &str) {
         if let Some(under_way) = self.held().get_mut(account) {
             under_way.closings += 1;
         }
@@ -90,11 +98,11 @@ mod tests {
         let readings = Arc::new(Readings::default());
         let (first, other) = (readings.begin("one"), readings.begin("other"));
         assert!(!first.is_outdated());
-        readings.close("one");
+        readings.closed("one");
         let second = readings.begin("one");
         let outdated = || [&first, &second, &other].map(|it| it.is_outdated());
         assert_eq!(outdated(), [true, false, false]);
-        readings.close("one");
+        readings.closed("one");
         assert_eq!(outdated(), [true, true, false]);
     }
 
@@ -102,11 +110,11 @@ mod tests {
     fn nothing_is_kept_of_an_account_no_reading_of_is_under_way() {
         let readings = Arc::new(Readings::default());
         for number in 0..1_000 {
-            readings.close(&format!("nobody {number}"));
+            readings.closed(&format!("nobody {number}"));
         }
         assert!(readings.held().is_empty());
         let (first, second) = (readings.begin("one"), readings.begin("one"));
-        readings.close("one");
+        readings.closed("one");
         drop(first);
         // What is left began before the closing yet.
         assert!(second.is_outdated());
