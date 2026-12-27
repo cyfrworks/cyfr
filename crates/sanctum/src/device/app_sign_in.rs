@@ -8,14 +8,14 @@
 //! ends at an `Ending` in its fragment. No message of it reaches a home:
 //! this is what the two write, and what whoever takes an ending holds it to.
 
+use std::borrow::Cow;
+
 use prima::b64;
 use prima::digest::Digest;
 use prima::identity::grammar::Invalid;
 use prima::identity::sign_in::MAX_FRAGMENT_BYTES;
 use prima::identity::{Identifier, Key, State};
 use prima::secret::eq_ct;
-
-use super::fields::invalid;
 
 pub const ATTEMPT_BYTES: usize = 32;
 
@@ -109,6 +109,10 @@ impl<'a> Parameters<'a> {
     fn is(&self, name: &'static str, said: &str) -> Result<(), Invalid> {
         self.need(name, |value| (value == said).then_some(()))
     }
+}
+
+const fn invalid(name: &'static str) -> Invalid {
+    Invalid::InvalidField(Cow::Borrowed(name))
 }
 
 fn bytes(text: &str) -> Option<[u8; 32]> {

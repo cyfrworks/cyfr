@@ -44,7 +44,7 @@ fn schema(family: &Family, kind: &Type) -> Value {
             json!({ "type": "string", "minLength": min, "maxLength": max })
         }
         Type::Enum(words) => json!({ "type": "string", "enum": words }),
-        Type::Integer { min, max } => {
+        Type::Integer { min, max, .. } => {
             json!({ "type": "integer", "minimum": min, "maximum": max })
         }
         Type::Boolean => json!({ "type": "boolean" }),

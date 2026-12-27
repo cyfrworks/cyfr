@@ -16,6 +16,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
+import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { canonical } from "../src/jcs.ts";
 import { ME, reads } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
@@ -519,7 +520,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
             socket.send({ t: "revoke", reason: "no_session" });
             return socket.close();
           }
-          return socket.send({ t: "ready", activation, session_id: session, session_expires: Date.now() + 3_600_000, app: manifest.app.hash });
+          return socket.send({ t: "ready", activation, catalog: CATALOG_DIGEST, release: "2.0.0", session_id: session, session_expires: Date.now() + 3_600_000, app: manifest.app.hash });
         case "sub": {
           const reading: Reading = { socket, id: frame.id, stream: frame.stream, waiting: [] };
           if (frame.stream === "system.cards") {

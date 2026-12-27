@@ -298,7 +298,8 @@ impl Socket {
         };
         let app = self.home.site.shell.as_ref().map(|shell| shell.app_hash());
         let activation = self.home.sanctum.store().activation();
-        let ready = Ready::of(activation, caller.session(), app.unwrap_or_default());
+        let app = app.unwrap_or_default();
+        let ready = Ready::of(activation, &self.home.release, caller.session(), app);
         self.out.say(Lane::System, ready.write());
         let ends = self.clone().ends(caller.session().cloned(), let_go);
         self.home.tasks.effect("sync.session", Box::pin(ends));
@@ -390,6 +391,9 @@ impl Socket {
         let Some((name, raw)) = call.into_raw(None) else {
             return answers(Err(NOT_OFFERED.into()));
         };
+        if !self.home.is_called_by_a_socket(&name) {
+            return answers(Err(NOT_OFFERED.into()));
+        }
         let Ok(one) = self.calls.clone().try_acquire_owned() else {
             return answers(Err(BUSY.into()));
         };

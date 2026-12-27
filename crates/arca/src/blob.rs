@@ -35,6 +35,7 @@
 //! ```
 
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -45,7 +46,7 @@ use prima::{Activation, AthanorId, Class, Reason, Refusal, ScopeId};
 
 use crate::engine::Engine;
 use crate::error::StoreError;
-use crate::objects::Objects;
+use crate::objects::{Object, Objects};
 use crate::store::{Lane, OpeningId, Store};
 
 /// How much one person may store. Sanctum answers it, and Arca adds up what
@@ -334,6 +335,31 @@ const NOT_THERE: Refusal = Refusal::new(
     "This is not stored any more.",
 );
 
+const NO_PIECE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("blob_piece_unknown"),
+    "What is stored ends before that.",
+);
+
+/// Its bytes are there, and no row says what their pieces hash to: they were
+/// stored before any did, and nobody has held the same ones since.
+const NOT_IN_PIECES: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("blob_not_in_pieces"),
+    "This is read whole, and not in pieces.",
+);
+
+/// How many bytes one piece of a blob is. The last is what is left.
+pub const PIECE_BYTES: usize = 131_072;
+
+/// What each piece of `bytes` hashes to, one after another.
+fn pieces(bytes: &[u8]) -> Vec<u8> {
+    let pieces = bytes.chunks(PIECE_BYTES);
+    pieces
+        .flat_map(|piece| *Digest::of(piece).as_bytes())
+        .collect()
+}
+
 /// Staging and reading bytes, outside any transaction.
 #[derive(Clone)]
 pub struct Blobs {
@@ -391,6 +417,32 @@ impl Blobs {
         let found = self.store.handle(move |store: &Store| read(store, &blob));
         found.await?.ok_or(NOT_THERE)
     }
+
+    /// The piece `index` of a blob that was published and that somebody still
+    /// holds, `PIECE_BYTES` long or what is left. It is held to its own hash,
+    /// and nothing else of the blob is read. One that was stored before pieces
+    /// were listed is refused as `blob_not_in_pieces`, and never read whole
+    /// in their place.
+    pub async fn piece(&self, blob: &BlobRef, index: u32) -> Result<Vec<u8>, Refusal> {
+        let object = (blob.scope, blob.digest);
+        let found = self
+            .store
+            .handle(move |store: &Store| piece(store, &object, index));
+        match found.await? {
+            Piece::Read(bytes) => Ok(bytes),
+            Piece::PastTheEnd => Err(NO_PIECE),
+            Piece::Unlisted => Err(NOT_IN_PIECES),
+            Piece::NotThere => Err(NOT_THERE),
+        }
+    }
+}
+
+/// What asking for one piece comes to.
+enum Piece {
+    Read(Vec<u8>),
+    PastTheEnd,
+    Unlisted,
+    NotThere,
 }
 
 fn stage(
@@ -405,13 +457,14 @@ fn stage(
         digest: Digest::of(bytes),
         size,
     };
+    let pieces = pieces(bytes);
     let depot = store.depot();
     let staging = Staging::begin(depot.clone());
     let (name, stores) = (staging.name.clone(), drawn.clone());
     // Its row is there before its bytes are, so that nobody takes them for
     // bytes that nobody holds.
     store.ask_now(false, move |engine| {
-        engine.staged(&blob, &name, payer, move || stores.stored())
+        engine.staged(&blob, &pieces, &name, payer, move || stores.stored())
     })?;
     let object = (scope, blob.digest);
     let put = depot.objects.put(&object, staging.file(), bytes);
@@ -426,9 +479,43 @@ fn stage(
     })
 }
 
+/// Whether somebody holds `object` still.
+fn is_held(store: &Store, object: Object) -> Result<bool, StoreError> {
+    store.ask_now(true, move |engine| engine.is_live(&object))
+}
+
+fn piece(store: &Store, object: &Object, index: u32) -> Result<Piece, StoreError> {
+    let of = *object;
+    let listed = store.ask_now(true, move |engine| engine.listed(&of, index))?;
+    let Some(listed) = listed else {
+        return Ok(Piece::NotThere);
+    };
+    let from = u64::from(index) * PIECE_BYTES as u64;
+    let left = listed.size.saturating_sub(from);
+    if left == 0 {
+        return Ok(Piece::PastTheEnd);
+    }
+    if !listed.in_pieces {
+        return Ok(Piece::Unlisted);
+    }
+    let length = usize::try_from(left).map_or(PIECE_BYTES, |left| left.min(PIECE_BYTES));
+    let corrupt = StoreError::Corrupt { statement: "blobs" };
+    match store.depot().objects.part(object, from, length) {
+        Ok(bytes) if Some(*Digest::of(&bytes).as_bytes()) == listed.hash => Ok(Piece::Read(bytes)),
+        Ok(_) => Err(corrupt),
+        Err(why) => match why.kind() {
+            // It may have been let go of meanwhile, and then it is not
+            // missing.
+            ErrorKind::NotFound if !is_held(store, of)? => Ok(Piece::NotThere),
+            ErrorKind::NotFound | ErrorKind::UnexpectedEof => Err(corrupt),
+            _ => Err(StoreError::Unavailable),
+        },
+    }
+}
+
 fn read(store: &Store, blob: &BlobRef) -> Result<Option<Vec<u8>>, StoreError> {
     let object = (blob.scope, blob.digest);
-    let held = || store.ask_now(true, move |engine| engine.is_live(&object));
+    let held = || is_held(store, object);
     if !held()? {
         return Ok(None);
     }
@@ -437,7 +524,7 @@ fn read(store: &Store, blob: &BlobRef) -> Result<Option<Vec<u8>>, StoreError> {
         Ok(bytes) if Digest::of(&bytes) == blob.digest => Ok(Some(bytes)),
         Ok(_) => Err(corrupt),
         // It may have been let go of meanwhile, and then it is not missing.
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+        Err(why) if why.kind() == ErrorKind::NotFound => {
             if held()? {
                 Err(corrupt)
             } else {

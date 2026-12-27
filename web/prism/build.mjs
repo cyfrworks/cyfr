@@ -27,13 +27,13 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 
 /**
  * The most the kernel may be: lines of the source that is written by hand,
- * and bytes gzipped of all of it. The lists the catalog generates into
- * `kernel/src/gen/allow/` grow with the catalog and are read by nobody line
- * for line: they count towards the bytes alone. Nothing else is set apart,
+ * and bytes gzipped of all of it. What the catalog generates into
+ * `kernel/src/gen/`, its lists and its digest, is read by nobody line for
+ * line: it counts towards the bytes alone. Nothing else is set apart,
  * whatever folder it is in.
  */
 export const KERNEL_LINES = 2600;
-const GENERATED = "kernel/src/gen/allow/";
+const GENERATED = "kernel/src/gen/";
 export const KERNEL_GZIP_BYTES = 20_000;
 export const SDK_GZIP_BYTES = 10_000;
 
@@ -81,6 +81,10 @@ const marked = Object.fromEntries(NETWORK.flatMap((name) => OWNERS.map((owner) =
 /** An import as it is written: at the start of a line, for its types alone or not, or in the midst of one. */
 const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["']([^"'\n]+)["']/gm;
 
+/** The release all of it is of: the one the home's own programs are built as. */
+const RELEASE = /^\[workspace\.package\]\n(?:(?!\[).*\n)*?version = "([^"\n]+)"$/m.exec(await readFile(new URL("../../Cargo.toml", import.meta.url), "utf8"))?.[1];
+if (!RELEASE) throw new Error("Cargo.toml names no release");
+
 /**
  * One ring's script, from its `src/main.ts`. A ring is made of its own
  * files, and the application of npm packages beside: whatever else was
@@ -99,7 +103,7 @@ async function script(root, ring, format, plugins = []) {
     legalComments: "none",
     banner: { js: "// SPDX-License-Identifier: Apache-2.0\n// Copyright 2026 CYFR Works Inc." },
     plugins,
-    define: isApp ? marked : {},
+    define: isApp ? marked : { CYFR_RELEASE: JSON.stringify(RELEASE) },
     metafile: true,
     write: false,
     logLevel: "silent",

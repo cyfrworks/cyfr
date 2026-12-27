@@ -16,7 +16,7 @@ use serde::de::{Error as _, IgnoredAny};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 
-use crate::kernel;
+use crate::{Release, kernel};
 
 /// The one version of this protocol.
 pub const VERSION: u64 = 1;
@@ -54,6 +54,11 @@ pub const NO_SESSION: &str = "no_session";
 #[serde(tag = "t", rename = "ready")]
 pub struct Ready {
     pub activation: Activation,
+    /// The digest of the wire catalog the home is built of. A kernel of
+    /// another asks for nothing.
+    pub catalog: String,
+    /// The home's version.
+    pub release: String,
     /// None for whoever carries a chat, which has no session.
     #[serde(flatten)]
     pub session: Option<OfSession>,
@@ -72,7 +77,12 @@ pub struct OfSession {
 }
 
 impl Ready {
-    pub fn of(activation: Activation, session: Option<&Session>, app: &str) -> Self {
+    pub fn of(
+        activation: Activation,
+        release: &Release,
+        session: Option<&Session>,
+        app: &str,
+    ) -> Self {
         let session = session.map(|session| OfSession {
             session_id: session.id(),
             session_expires: session.expires_at(),
@@ -80,6 +90,8 @@ impl Ready {
         });
         Self {
             activation,
+            catalog: release.catalog.to_owned(),
+            release: release.version.to_owned(),
             session,
         }
     }
@@ -795,15 +807,20 @@ mod tests {
         let activation = Activation::mint(1, [1; 10]);
         let session = me.session().unwrap();
         let (id, expires) = (session.id(), session.expires_at().0);
-        assert_eq!(
-            Ready::of(activation, Some(session), "abc").write(),
-            format!(
-                r#"{{"t":"ready","activation":"{activation}","session_id":"{id}","session_expires":{expires},"app":"abc"}}"#
-            )
+        let release = Release {
+            catalog: "sha256:00",
+            version: "2.0.0",
+        };
+        let first = format!(
+            r#"{{"t":"ready","activation":"{activation}","catalog":"sha256:00","release":"2.0.0""#
         );
         assert_eq!(
-            Ready::of(activation, None, "abc").write(),
-            format!(r#"{{"t":"ready","activation":"{activation}"}}"#)
+            Ready::of(activation, &release, Some(session), "abc").write(),
+            format!(r#"{first},"session_id":"{id}","session_expires":{expires},"app":"abc"}}"#)
+        );
+        assert_eq!(
+            Ready::of(activation, &release, None, "abc").write(),
+            format!("{first}}}")
         );
     }
 
@@ -827,6 +844,8 @@ mod tests {
             let activation = Activation::parse(text(&reads["activation"])).unwrap();
             let ready = Ready {
                 activation,
+                catalog: text(&reads["catalog"]).to_owned(),
+                release: text(&reads["release"]).to_owned(),
                 session,
             };
             assert_eq!(ready.write(), text(&case["frame"]), "{}", case["why"]);

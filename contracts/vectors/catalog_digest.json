@@ -1,0 +1,335 @@
+{
+  "comment": "The digest of a wire catalog, by which a home and whoever connects to it know that they were built of one: SHA-256 over the canonical JSON (RFC 8785) of the projection. contracts/gen (src/digest.rs) writes it into cyfrd and into Prism. catalog is a catalog that is no home's, each family by its name as its file says it; projection is what is hashed of it, with every default of contracts/schema/catalog.schema.json written out and what only tells a reader something taken away by where it stands; digest is that one's. Each of keeps is an edit of it whose digest is the same: at a JSON pointer, to another value, or taken out where there is no to; or a whole catalog that is written otherwise. Each of changes is one whose digest is another, which it names. A home whose digest is another is refused by whoever connects to it, which sends it nothing. A reader that has no catalogs (crates/cyfrd, web/prism/kernel) holds projection to digest.",
+  "catalog": {
+    "note": {
+      "family": "note",
+      "owner": "canvas",
+      "operations": {
+        "note.keep": {
+          "summary": "Keep a note.",
+          "effect": "write",
+          "planes": [
+            "external",
+            "turn"
+          ],
+          "turn_approval": "none",
+          "caller": "person",
+          "scope": "athanor",
+          "kernel_only": false,
+          "replay": "keyed",
+          "resource": {
+            "arg": "words",
+            "kind": "note"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "words",
+              "at"
+            ],
+            "properties": {
+              "words": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "at": {
+                "$ref": "#/$defs/NoteAt"
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 80,
+                "examples": [
+                  "In short"
+                ]
+              },
+              "examples": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "examples": [
+                    "one"
+                  ]
+                }
+              },
+              "cases": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9
+              },
+              "more": {
+                "x-document": {
+                  "maxBytes": 512
+                }
+              }
+            }
+          },
+          "answers": {
+            "kept": {
+              "$ref": "#/$defs/Kept"
+            },
+            "words": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "said"
+              ],
+              "properties": {
+                "said": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "cases": [
+            {
+              "why": "a note of one word",
+              "args": {
+                "words": "Hi",
+                "at": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+              },
+              "expect": "accepted"
+            }
+          ],
+          "words": {
+            "title": "Keep a note",
+            "sentence": "It stays yours.",
+            "labels": {
+              "words": "Note"
+            }
+          }
+        },
+        "note.seal": {
+          "summary": "Seal a note.",
+          "effect": "read",
+          "planes": [
+            "external"
+          ],
+          "caller": "person",
+          "scope": "athanor",
+          "kernel_only": true,
+          "replay": "safe",
+          "recorded": false,
+          "args": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sealed"
+            ],
+            "properties": {
+              "sealed": {
+                "$ref": "#/$defs/Sealed"
+              }
+            }
+          },
+          "answers": {
+            "piece": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "base64": {
+                  "type": "string",
+                  "maxLength": 174764
+                }
+              }
+            }
+          },
+          "words": {
+            "title": "Seal a note"
+          }
+        }
+      },
+      "streams": {
+        "note.changes": {
+          "summary": "What is kept.",
+          "subject": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "type": "string",
+                "maxLength": 9,
+                "examples": [
+                  "n1"
+                ]
+              }
+            }
+          },
+          "item": {
+            "$ref": "#/$defs/Kept"
+          },
+          "lane": "interactive",
+          "kind": "journal",
+          "replay_window": {
+            "items": 100
+          },
+          "planes": [
+            "external"
+          ],
+          "caller": "person",
+          "scope": "athanor",
+          "kernel_only": false,
+          "cases": [
+            {
+              "why": "from the first of them",
+              "args": {
+                "after": "n1"
+              },
+              "expect": "accepted"
+            }
+          ]
+        }
+      },
+      "$defs": {
+        "NoteAt": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40,
+          "x-rust": "prima::ThreadId",
+          "examples": [
+            "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          ]
+        },
+        "Kept": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "whole"
+              ],
+              "properties": {
+                "whole": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "examples": [
+                    "Eggs"
+                  ]
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "gone"
+              ],
+              "properties": {
+                "gone": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
+        },
+        "Sealed": {
+          "type": "object",
+          "additionalProperties": false,
+          "x-sealed": true,
+          "required": [
+            "kid"
+          ],
+          "properties": {
+            "kid": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        }
+      }
+    },
+    "tally": {
+      "family": "tally",
+      "owner": "opus",
+      "operations": {
+        "tally.read": {
+          "summary": "How many there are.",
+          "effect": "read",
+          "planes": [
+            "turn"
+          ],
+          "turn_approval": "none",
+          "caller": "person",
+          "scope": "athanor",
+          "replay": "safe",
+          "args": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "answers": {
+            "count": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "count"
+              ],
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          },
+          "words": {
+            "title": "Count"
+          }
+        }
+      }
+    }
+  },
+  "projection": {"v": 1, "families": {"note": {"family": "note", "owner": "canvas", "operations": {"note.keep": {"effect": "write", "planes": ["external", "turn"], "turn_approval": "none", "caller": "person", "scope": "athanor", "kernel_only": false, "replay": "keyed", "resource": {"arg": "words", "kind": "note"}, "args": {"type": "object", "additionalProperties": false, "required": ["words", "at"], "properties": {"words": {"type": "string", "minLength": 1, "maxLength": 200}, "at": {"$ref": "#/$defs/NoteAt"}, "summary": {"type": "string", "maxLength": 80}, "examples": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 40}}, "cases": {"type": "integer", "minimum": 0, "maximum": 9}, "more": {"x-document": {"maxBytes": 512}}}}, "answers": {"kept": {"$ref": "#/$defs/Kept"}, "words": {"type": "object", "additionalProperties": false, "required": ["said"], "properties": {"said": {"type": "boolean"}}}}, "door": "sync", "requestable": false, "reduces_authority": false, "recorded": true}, "note.seal": {"effect": "read", "planes": ["external"], "caller": "person", "scope": "athanor", "kernel_only": true, "replay": "safe", "recorded": false, "args": {"type": "object", "additionalProperties": false, "required": ["sealed"], "properties": {"sealed": {"$ref": "#/$defs/Sealed"}}}, "answers": {"piece": {"type": "object", "additionalProperties": false, "properties": {"base64": {"type": "string", "maxLength": 174764}}}}, "door": "sync", "requestable": false, "reduces_authority": false}}, "streams": {"note.changes": {"subject": {"type": "object", "additionalProperties": false, "properties": {"after": {"type": "string", "maxLength": 9}}}, "item": {"$ref": "#/$defs/Kept"}, "lane": "interactive", "kind": "journal", "replay_window": {"items": 100}, "planes": ["external"], "caller": "person", "scope": "athanor", "kernel_only": false}}, "$defs": {"NoteAt": {"type": "string", "minLength": 40, "maxLength": 40, "x-rust": "prima::ThreadId"}, "Kept": {"oneOf": [{"type": "object", "additionalProperties": false, "required": ["whole"], "properties": {"whole": {"type": "string", "maxLength": 200}}}, {"type": "object", "additionalProperties": false, "required": ["gone"], "properties": {"gone": {"type": "boolean"}}}]}, "Sealed": {"type": "object", "additionalProperties": false, "x-sealed": true, "required": ["kid"], "properties": {"kid": {"type": "string", "maxLength": 40}}}}}, "tally": {"family": "tally", "owner": "opus", "operations": {"tally.read": {"effect": "read", "planes": ["turn"], "turn_approval": "none", "caller": "person", "scope": "athanor", "replay": "safe", "args": {"type": "object", "additionalProperties": false}, "answers": {"count": {"type": "object", "additionalProperties": false, "required": ["count"], "properties": {"count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}}}}, "door": "sync", "requestable": false, "reduces_authority": false, "recorded": true}}}}},
+  "digest": "sha256:9eae249e843705fd23f6b60832da257de05c4a391c31241a4fe2eecf3a47de53",
+  "keeps": [
+    {"why": "an operation's summary", "edits": [{"at": "/note/operations/note.keep/summary", "to": "Keep one note."}]},
+    {"why": "a stream's summary", "edits": [{"at": "/note/streams/note.changes/summary", "to": "Every note."}]},
+    {"why": "an operation's title", "edits": [{"at": "/note/operations/note.keep/words/title", "to": "Write it down"}]},
+    {"why": "an operation's sentence left out", "edits": [{"at": "/note/operations/note.keep/words/sentence"}]},
+    {"why": "an operation's label", "edits": [{"at": "/note/operations/note.keep/words/labels/words", "to": "What to keep"}]},
+    {"why": "a case written by hand", "edits": [{"at": "/note/operations/note.keep/cases/0/why", "to": "a short note"}]},
+    {"why": "an operation's cases left out", "edits": [{"at": "/note/operations/note.keep/cases"}]},
+    {"why": "a stream's case written by hand", "edits": [{"at": "/note/streams/note.changes/cases/0/args/after", "to": "n2"}]},
+    {"why": "another case of a stream", "edits": [{"at": "/note/streams/note.changes/cases", "to": [{"why": "from the first of them", "args": {"after": "n1"}, "expect": "accepted"}, {"why": "from no such note", "args": {"after": 7}, "expect": "refused"}]}]},
+    {"why": "a stream's cases left out", "edits": [{"at": "/note/streams/note.changes/cases"}]},
+    {"why": "a type's examples", "edits": [{"at": "/note/$defs/NoteAt/examples", "to": ["thr_01a09fee-07cc-791f-a598-e7f90608c9e2"]}]},
+    {"why": "the examples of a member called summary", "edits": [{"at": "/note/operations/note.keep/args/properties/summary/examples"}]},
+    {"why": "the examples of a list's items", "edits": [{"at": "/note/operations/note.keep/args/properties/examples/items/examples"}]},
+    {"why": "the examples within a case", "edits": [{"at": "/note/$defs/Kept/oneOf/0/properties/whole/examples", "to": ["Milk"]}]},
+    {"why": "the examples in a stream's subject", "edits": [{"at": "/note/streams/note.changes/subject/properties/after/examples"}]},
+    {"why": "each default written out", "edits": [{"at": "/note/operations/note.keep/door", "to": "sync"}, {"at": "/note/operations/note.keep/recorded", "to": true}, {"at": "/note/operations/note.keep/reduces_authority", "to": false}]},
+    {"why": "a default that was written out left out", "edits": [{"at": "/note/operations/note.seal/recorded", "to": false}, {"at": "/note/operations/note.seal/door", "to": "sync"}]},
+    {"why": "every member in another order", "catalog": {"tally": {"operations": {"tally.read": {"words": {"title": "Count"}, "answers": {"count": {"properties": {"count": {"maximum": 9007199254740991, "minimum": 0, "type": "integer"}}, "required": ["count"], "additionalProperties": false, "type": "object"}}, "args": {"additionalProperties": false, "type": "object"}, "replay": "safe", "scope": "athanor", "caller": "person", "turn_approval": "none", "planes": ["turn"], "effect": "read", "summary": "How many there are."}}, "owner": "opus", "family": "tally"}, "note": {"$defs": {"Sealed": {"properties": {"kid": {"maxLength": 40, "type": "string"}}, "required": ["kid"], "x-sealed": true, "additionalProperties": false, "type": "object"}, "Kept": {"oneOf": [{"properties": {"whole": {"examples": ["Eggs"], "maxLength": 200, "type": "string"}}, "required": ["whole"], "additionalProperties": false, "type": "object"}, {"properties": {"gone": {"type": "boolean"}}, "required": ["gone"], "additionalProperties": false, "type": "object"}]}, "NoteAt": {"examples": ["thr_01a09fee-045b-770b-b745-a62792bb8798"], "x-rust": "prima::ThreadId", "maxLength": 40, "minLength": 40, "type": "string"}}, "streams": {"note.changes": {"cases": [{"expect": "accepted", "args": {"after": "n1"}, "why": "from the first of them"}], "kernel_only": false, "scope": "athanor", "caller": "person", "planes": ["external"], "replay_window": {"items": 100}, "kind": "journal", "lane": "interactive", "item": {"$ref": "#/$defs/Kept"}, "subject": {"properties": {"after": {"examples": ["n1"], "maxLength": 9, "type": "string"}}, "additionalProperties": false, "type": "object"}, "summary": "What is kept."}}, "operations": {"note.seal": {"words": {"title": "Seal a note"}, "answers": {"piece": {"properties": {"base64": {"maxLength": 174764, "type": "string"}}, "additionalProperties": false, "type": "object"}}, "args": {"properties": {"sealed": {"$ref": "#/$defs/Sealed"}}, "required": ["sealed"], "additionalProperties": false, "type": "object"}, "recorded": false, "replay": "safe", "kernel_only": true, "scope": "athanor", "caller": "person", "planes": ["external"], "effect": "read", "summary": "Seal a note."}, "note.keep": {"words": {"labels": {"words": "Note"}, "sentence": "It stays yours.", "title": "Keep a note"}, "cases": [{"expect": "accepted", "args": {"at": "thr_01a09fee-045b-770b-b745-a62792bb8798", "words": "Hi"}, "why": "a note of one word"}], "answers": {"words": {"properties": {"said": {"type": "boolean"}}, "required": ["said"], "additionalProperties": false, "type": "object"}, "kept": {"$ref": "#/$defs/Kept"}}, "args": {"properties": {"more": {"x-document": {"maxBytes": 512}}, "cases": {"maximum": 9, "minimum": 0, "type": "integer"}, "examples": {"items": {"examples": ["one"], "maxLength": 40, "type": "string"}, "maxItems": 4, "type": "array"}, "summary": {"examples": ["In short"], "maxLength": 80, "type": "string"}, "at": {"$ref": "#/$defs/NoteAt"}, "words": {"maxLength": 200, "minLength": 1, "type": "string"}}, "required": ["words", "at"], "additionalProperties": false, "type": "object"}, "resource": {"kind": "note", "arg": "words"}, "replay": "keyed", "kernel_only": false, "scope": "athanor", "caller": "person", "turn_approval": "none", "planes": ["external", "turn"], "effect": "write", "summary": "Keep a note."}}, "owner": "canvas", "family": "note"}}}
+  ],
+  "changes": [
+    {"why": "the type of a member called words", "edits": [{"at": "/note/operations/note.keep/args/properties/words", "to": {"type": "integer", "minimum": 0, "maximum": 9}}], "digest": "sha256:9f2730e200121119a42838f5dbe3aeca18015fadd215e9bc3da270742113fd6f"},
+    {"why": "a member called words taken out", "edits": [{"at": "/note/operations/note.keep/answers/words"}], "digest": "sha256:a5a24f75f04ea9ec35cf88ba4d4f054b699fd30aeacd2a05b56ecd5f249814a9"},
+    {"why": "a member called summary taken out", "edits": [{"at": "/note/operations/note.keep/args/properties/summary"}], "digest": "sha256:7fffde142c9813b4dcbd8f0ed256429605b917d9c94e89df8d17f22585cf618a"},
+    {"why": "a member called examples taken out", "edits": [{"at": "/note/operations/note.keep/args/properties/examples"}], "digest": "sha256:8ebd9b9c3ef1f6b04b97a992b5fe5c74a6346914286c4a3b54b5797669d0caee"},
+    {"why": "a member called cases taken out", "edits": [{"at": "/note/operations/note.keep/args/properties/cases"}], "digest": "sha256:3d17445678e87959449a1ed54029bb555bedf757a292b094a21514c232bdad8f"},
+    {"why": "a document's most", "edits": [{"at": "/note/operations/note.keep/args/properties/more/x-document/maxBytes", "to": 513}], "digest": "sha256:b7f3ee32140053fc117bf1aa955f37d5017c5f8af5647c9c8f21fa74c1502180"},
+    {"why": "a secret that is sealed no more", "edits": [{"at": "/note/$defs/Sealed/x-sealed"}], "digest": "sha256:ff04de05f8a54dd2d666fe0d7706943f94b9c868cbe2b63c45f49c04f40dfafc"},
+    {"why": "another type of Prima's", "edits": [{"at": "/note/$defs/NoteAt/x-rust", "to": "prima::SharedThreadId"}], "digest": "sha256:5df9357960eea5a77feeac4f083063d0b63b8561ecdcf6c49ee95c799e196ec3"},
+    {"why": "HTTP's door alone", "edits": [{"at": "/note/operations/note.seal/door", "to": "http"}], "digest": "sha256:57bf04f427b18465600688fc1e8c765d631130ae785bf5c5a732dd0769da3e75"},
+    {"why": "an operation others than the kernel send", "edits": [{"at": "/note/operations/note.seal/kernel_only", "to": false}], "digest": "sha256:5849068abc707c627ee151f90bc259542f453d39e38ad16c94ace5b56150f5fc"},
+    {"why": "a text's most", "edits": [{"at": "/note/operations/note.keep/args/properties/words/maxLength", "to": 201}], "digest": "sha256:964533fc4620cd2e49106047e80d911c1613e6a0a2e65ae1decb60c3a5e3040e"},
+    {"why": "a text's least", "edits": [{"at": "/note/operations/note.keep/args/properties/words/minLength", "to": 2}], "digest": "sha256:9ebb3ef04ebf669ffe04bf2f7d5c639dfe86bb4b6112a92a09527fecaa66ae4a"},
+    {"why": "a required member", "edits": [{"at": "/note/operations/note.keep/args/required", "to": ["words"]}], "digest": "sha256:e8058a634aa099c216f6839d4c8d1048ed52ff7ce2ca3beb27a0f716b344effb"},
+    {"why": "what is recorded", "edits": [{"at": "/note/operations/note.seal/recorded"}], "digest": "sha256:927a732eb63ef1f594e3137c6256f7b0aada81ab0f9f3556b649e207eff0e065"},
+    {"why": "a change that takes authority away", "edits": [{"at": "/note/operations/note.keep/reduces_authority", "to": true}], "digest": "sha256:ef9834288f1a54af57312e281052f52450403a518205cd45f8729f52b4772b97"},
+    {"why": "what is signed for", "edits": [{"at": "/note/operations/note.keep/fresh", "to": "credential_sharing"}], "digest": "sha256:e3e790f481c6ffc2e7bcdf181d53fcc1591c163599edb128ca47b635b1891588"},
+    {"why": "what a turn's person is asked", "edits": [{"at": "/note/operations/note.keep/turn_approval", "to": "scoped"}], "digest": "sha256:4cb2b1b9f15c93c2e2db28dcfc58d7f2d78e0d3a5b80ae34e7ba0b18c0eb8688"},
+    {"why": "how a lost answer is asked for", "edits": [{"at": "/note/operations/note.keep/replay", "to": "never"}], "digest": "sha256:98140619403f36d2f7d7b4ab8599da87fbec5fe29a4b1769b45b27e12ecb3235"},
+    {"why": "a plane", "edits": [{"at": "/note/operations/note.keep/planes", "to": ["external"]}, {"at": "/note/operations/note.keep/turn_approval"}], "digest": "sha256:33439df34989ba37aa384ea4d0e46ee0d6a82a75a888afd5e706671ce2fdb2ab"},
+    {"why": "a stream's lane", "edits": [{"at": "/note/streams/note.changes/lane", "to": "bulk"}], "digest": "sha256:ebf3bc28223c417ce3f2c0554e61b4c905fab72c1b10622769153c1d90b9f10a"},
+    {"why": "a stream's kind", "edits": [{"at": "/note/streams/note.changes/kind", "to": "delta"}], "digest": "sha256:7803665971edb320ae742554e4dbbf65de3fe6f2e14afef073543612cf98f9d4"},
+    {"why": "a stream's window", "edits": [{"at": "/note/streams/note.changes/replay_window/items", "to": 99}], "digest": "sha256:1e1b72a1619498723d526d00ce37a06eafdc847916cf7fab4e8de5ec0c26f7d4"},
+    {"why": "a reference", "edits": [{"at": "/note/streams/note.changes/item/$ref", "to": "#/$defs/Sealed"}], "digest": "sha256:b2c051db0af3541ff7efc291b80f4b3779f8cab6cca101d3b5d587933c80b5be"},
+    {"why": "a family's owner", "edits": [{"at": "/tally/owner", "to": "aqua"}], "digest": "sha256:a0f9df0229798775ca45d113e9d25f190cd9f317cbd41b7160b9af0497ab88e1"},
+    {"why": "an operation of another name", "edits": [{"at": "/tally/operations/tally.count", "to": {"summary": "How many there are.", "effect": "read", "planes": ["turn"], "turn_approval": "none", "caller": "person", "scope": "athanor", "replay": "safe", "args": {"type": "object", "additionalProperties": false}, "answers": {"count": {"type": "object", "additionalProperties": false, "required": ["count"], "properties": {"count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}}}}, "words": {"title": "Count"}}}, {"at": "/tally/operations/tally.read"}], "digest": "sha256:e91ea039f9183a855ec297a8d2f4ccc8ffdb74bb7b9a193e549e2fb09f1aa344"},
+    {"why": "a family taken out", "edits": [{"at": "/tally"}], "digest": "sha256:0e363f3c84f0b8ff214bede15ce4d1ed3b0a29b6164c1e9ba8ceaef812f665a0"}
+  ]
+}

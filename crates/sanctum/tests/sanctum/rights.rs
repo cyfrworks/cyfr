@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use arca::{Lane, ScopedRead};
-use prima::op::{Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, ScopeClass};
+use prima::op::{Bounded, CallerClass, Door, Effect, OutOfBounds, Reduces, Replay, ScopeClass};
 use prima::task::{BoxFuture, Token};
 use prima::{
     Catalog, Class, Generation, OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId,
@@ -51,6 +51,7 @@ macro_rules! writes_a_note {
                 caller: CallerClass::Any,
                 scope: ScopeClass::Athanor,
                 kernel_only: false,
+                door: Door::Sync,
                 requestable: false,
                 fresh: None,
                 replay: $replay,
@@ -273,7 +274,7 @@ async fn a_repeat_reads_its_callers_own_rows_while_the_right_stands() {
         let store = store.clone();
         move |call: Repeat<Note>| -> Answer {
             assert_eq!(call.args().text, "one");
-            assert_eq!(call.key().key(), "k1");
+            assert_eq!(call.key().given(), "k1");
             // Lost between the decision and the reading.
             if let Some(rights) = lost {
                 rights.deny(me);

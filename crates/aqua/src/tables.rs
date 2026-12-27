@@ -108,7 +108,7 @@ arca::statements! { AquaTables;
     STOPPED_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.stopped_at IS NOT NULL
         ORDER BY t.stopped_at DESC LIMIT 1";
-    OPEN_FENCE = query "SELECT t.fence, t.read_scopes FROM own_aqua_turns t
+    OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside FROM own_aqua_turns t
         WHERE t.turn_id = :turn AND t.live = 1";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
@@ -482,12 +482,23 @@ impl Record for TurnRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub(crate) struct Pinned(pub(crate) u64, pub(crate) u64, pub(crate) u64);
 
-/// The fence of a turn that goes on, and what it has drawn on.
-pub(crate) struct FenceRow(pub(crate) Generation, pub(crate) ScopeSet);
+/// The fence of a turn that goes on, what it has drawn on, and where it was
+/// asked.
+pub(crate) struct FenceRow {
+    pub(crate) fence: Generation,
+    pub(crate) read_scopes: ScopeSet,
+    pub(crate) thread: ThreadId,
+    pub(crate) beside: Option<SharedThreadId>,
+}
 
 impl Record for FenceRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self(generation(row)?, read_json(row, "read_scopes")?))
+        Ok(Self {
+            fence: generation(row)?,
+            read_scopes: read_json(row, "read_scopes")?,
+            thread: parsed(row, "thread_id")?,
+            beside: unless_null(row, "beside", || parsed(row, "beside"))?,
+        })
     }
 }
 

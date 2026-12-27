@@ -1,5 +1,5 @@
 {
-  "comment": "The one WebSocket between Prism's kernel and its home, /sync: JSON text frames, each an object whose t says what it is. crates/emissary (src/sync.rs, src/kernel.rs) is the home's end, web/prism/kernel (src/sync.ts) the kernel's, and contracts/gen (src/stub_home) both. Whoever carries a chat by the token it calls with has a socket like a kernel's, and is one wherever a kernel is spoken of here: it calls and reads as one, under the chat's own ceiling. It has no session and shows no application, so its ready leaves out session_id, session_expires and app, and one that leaves out some of them and not all is none. session_id says which session the socket is of, and lets nobody in: it is held against the one the kernel was told before. Where it is the same, what waits is asked again. Where it is another, what the one before it began is over: its calls end as unauthenticated for session_changed, its streams end, nothing it opened is shown any more, and none of it is said on the new socket. It has opened no frame, and what it says one asks is refused. Whoever tried too many tokens that are none is not told that there is no session: the socket closes with closes.overrun, as it does for one socket too many, and a kernel comes back later. version is the one there is. limits are the bounds either end counts on: the bytes of a frame, which neither end sends more of, the streams a socket reads and the calls it waits for at once, the sockets of a session and of a chat, the items a stream is asked for ahead, the frames that wait in the first lane before the socket closes, and in milliseconds how long a socket may be open before its hello, how often a kernel that nothing is heard of is asked whether it is there, and how long a kernel hears nothing before it takes the socket for gone. A home gives a kernel up once it has heard nothing of it for ping_ms as many times over as unanswered_pings says. frames are the kinds each end sends. lanes are in the order they are written, ends are the reasons of an end, revokes those of a revoke, and closes the codes a home closes with. kernel and home are frames each end writes byte for byte, reads what each says: args, msg, data and ok, and the items and messages of an exchange, are the text of the JSON they hold, credit is none where it is left out, and any other member that is left out is null. Nothing is left out by giving it as null. Every call has its key, idem, whatever its operation is, and the operation's replay says what a kernel does when the answer is lost with the socket. Where it is safe or keyed the call is made again under the same key, and where it is keyed a home answers it as it did before. Where it is never the call is not made again: it may or may not have been done, and its kernel ends it as uncertain. A home that is asked again under that key all the same does nothing twice, and refuses it as already_answered. kernel_read are other ways a kernel may write one, and as the frame it is. kernel_refused and home_refused are none of that end's, each with why: one of a kernel's ends the socket with closes.protocol, and one of a home's is passed over. rets_refused are answers that say neither what was done nor why not: the call they number is over, reads the class and the reason its kernel ends it with, and nothing they hold is acted on. msg is a frame's own protocol, which this carries and does not pin, and a refusal is one of rejection.json. order is what waits, each in its lane and in the order it was put there, and written the order it goes out in. exchanges are sockets from their beginning: held is what a home has of a stream, its items after the place gone, and each step is a frame of the kernel's or of the home's, or closes, the code the home closes with. happens is what the home is made to do: opens as another opening or for another session, is asked by a chat or by nobody it knows and not by a session, says one more item, forgets the items of a stream up to one and with it, revokes the right a stream is read by, ends the session, the chat's right or itself, or tells a frame of its run. A session or a chat's right that ends with a stream open may have that stream end first, as revoked, or say nothing of it: no exchange shows one. Between two steps nothing else is said, and after the last nothing more is.",
+  "comment": "The one WebSocket between Prism's kernel and its home, /sync: JSON text frames, each an object whose t says what it is. crates/emissary (src/sync.rs, src/kernel.rs) is the home's end, web/prism/kernel (src/sync.ts) the kernel's, and contracts/gen (src/stub_home) both. Whoever carries a chat by the token it calls with has a socket like a kernel's, and is one wherever a kernel is spoken of here: it calls and reads as one, under the chat's own ceiling. It has no session and shows no application, so its ready leaves out session_id, session_expires and app, and one that leaves out some of them and not all is none. Every ready names catalog, the digest of the wire catalog its home is built of (catalog_digest.json), and release, the home's version. Whoever connects holds catalog against its own before it sends anything more: where it is another, neither reads the other, so it closes the socket and nothing is asked. The digest here is of no catalog there is, and stands for the one both ends were built of. activation says which run of the home it is. In another run under the same session, calls that wait are asked again as they were, and no stream is resumed: a cursor is a place in the run it was read in, so each stream is over for activation_changed and is read again from its start. session_id says which session the socket is of, and lets nobody in: it is held against the one the kernel was told before. Where it is the same, what waits is asked again. Where it is another, what the one before it began is over: its calls end as unauthenticated for session_changed, its streams end, nothing it opened is shown any more, and none of it is said on the new socket. It has opened no frame, and what it says one asks is refused. Whoever tried too many tokens that are none is not told that there is no session: the socket closes with closes.overrun, as it does for one socket too many, and a kernel comes back later. version is the one there is. limits are the bounds either end counts on: the bytes of a frame, which neither end sends more of, the streams a socket reads and the calls it waits for at once, the sockets of a session and of a chat, the items a stream is asked for ahead, the frames that wait in the first lane before the socket closes, and in milliseconds how long a socket may be open before its hello, how often a kernel that nothing is heard of is asked whether it is there, and how long a kernel hears nothing before it takes the socket for gone. A home gives a kernel up once it has heard nothing of it for ping_ms as many times over as unanswered_pings says. frames are the kinds each end sends. lanes are in the order they are written, ends are the reasons of an end, revokes those of a revoke, and closes the codes a home closes with. kernel and home are frames each end writes byte for byte, reads what each says: args, msg, data and ok, and the items and messages of an exchange, are the text of the JSON they hold, credit is none where it is left out, and any other member that is left out is null. Nothing is left out by giving it as null. Every call has its key, idem, whatever its operation is, and the operation's replay says what a kernel does when the answer is lost with the socket. Where it is safe or keyed the call is made again under the same key, and where it is keyed a home answers it as it did before. Where it is never the call is not made again: it may or may not have been done, and its kernel ends it as uncertain. A home that is asked again under that key all the same does nothing twice, and refuses it as already_answered. kernel_read are other ways a kernel may write one, and as the frame it is. kernel_refused and home_refused are none of that end's, each with why: one of a kernel's ends the socket with closes.protocol, and one of a home's is passed over. rets_refused are answers that say neither what was done nor why not: the call they number is over, reads the class and the reason its kernel ends it with, and nothing they hold is acted on. msg is a frame's own protocol, which this carries and does not pin, and a refusal is one of rejection.json. order is what waits, each in its lane and in the order it was put there, and written the order it goes out in. exchanges are sockets from their beginning: held is what a home has of a stream, its items after the place gone, and each step is a frame of the kernel's or of the home's, or closes, the code the home closes with. happens is what the home is made to do: opens as another opening or for another session, is asked by a chat or by nobody it knows and not by a session, says one more item, forgets the items of a stream up to one and with it, revokes the right a stream is read by, ends the session, the chat's right or itself, or tells a frame of its run. A session or a chat's right that ends with a stream open may have that stream end first, as revoked, or say nothing of it: no exchange shows one. Between two steps nothing else is said, and after the last nothing more is.",
   "version": 1,
   "limits": {"frame_bytes": 262144, "streams": 64, "calls": 64, "sockets": 8, "credit": 1024, "system_pending": 32, "hello_ms": 10000, "ping_ms": 5000, "unanswered_pings": 3, "silence_ms": 10000},
   "frames": {"kernel": ["hello", "sub", "unsub", "credit", "call", "frame", "pong"], "home": ["ready", "ev", "end", "ret", "frame", "revoke", "ping"]},
@@ -40,7 +40,7 @@
     {"why": "no kind", "frame": "{\"v\":1}"},
     {"why": "a kind that is no text", "frame": "{\"t\":1}"},
     {"why": "a kind there is none of", "frame": "{\"t\":\"settle\"}"},
-    {"why": "a home's own", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a home's own", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
     {"why": "no version", "frame": "{\"t\":\"hello\"}"},
     {"why": "a version that is no number", "frame": "{\"t\":\"hello\",\"v\":\"1\"}"},
     {"why": "an opening that is none", "frame": "{\"t\":\"hello\",\"v\":1,\"resume\":\"yesterday\"}"},
@@ -77,9 +77,9 @@
     {"why": "a pong that says more", "frame": "{\"t\":\"pong\",\"at\":1790000000000}"}
   ],
   "home": [
-    {"why": "the first word to a session", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8801", "session_expires": 1790000000000, "app": "a1b2c3d4e5f60718"}},
-    {"why": "the first word of a home that has no application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8801", "session_expires": 1790000000000, "app": ""}},
-    {"why": "the first word to a chat, which has no session and loads no application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "session_id": null, "session_expires": null, "app": null}},
+    {"why": "the first word to a session", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "catalog": "sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5", "release": "2.0.0", "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8801", "session_expires": 1790000000000, "app": "a1b2c3d4e5f60718"}},
+    {"why": "the first word of a home that has no application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "catalog": "sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5", "release": "2.0.0", "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8801", "session_expires": 1790000000000, "app": ""}},
+    {"why": "the first word to a chat, which has no session and loads no application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\"}", "reads": {"activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "catalog": "sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5", "release": "2.0.0", "session_id": null, "session_expires": null, "app": null}},
     {"why": "an item", "frame": "{\"t\":\"ev\",\"id\":1,\"seq\":9,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}", "reads": {"id": 1, "seq": 9, "data": "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}"}},
     {"why": "a stream that did not open, or is read by a right that ended before it did", "frame": "{\"t\":\"end\",\"id\":1,\"reason\":\"refused\"}", "reads": {"id": 1, "reason": "refused"}},
     {"why": "a cursor past what is sent again", "frame": "{\"t\":\"end\",\"id\":1,\"reason\":\"gap\"}", "reads": {"id": 1, "reason": "gap"}},
@@ -105,17 +105,24 @@
     {"why": "no kind", "frame": "{\"id\":1}"},
     {"why": "a kind there is none of", "frame": "{\"t\":\"card\"}"},
     {"why": "a kernel's own", "frame": "{\"t\":\"hello\",\"v\":1}"},
-    {"why": "a ready of no opening", "frame": "{\"t\":\"ready\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
-    {"why": "a ready without its session's end", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"app\":\"a1b2c3d4e5f60718\"}"},
-    {"why": "a session's end that is no number", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":\"soon\",\"app\":\"a1b2c3d4e5f60718\"}"},
-    {"why": "a ready without its application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000}"},
-    {"why": "a chat's ready that gives as null what it has none of", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":null,\"session_expires\":null,\"app\":null}"},
-    {"why": "a ready with its session's end alone null", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":null,\"app\":\"a1b2c3d4e5f60718\"}"},
-    {"why": "a ready without its session", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
-    {"why": "a ready with its session alone null", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":null,\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
-    {"why": "a session that is no id", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"yesterday\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
-    {"why": "a session that is another thing's id", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
-    {"why": "a chat's ready of no opening", "frame": "{\"t\":\"ready\"}"},
+    {"why": "a ready that names no catalog", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a ready of no release", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a catalog that is no digest", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a catalog in capitals", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:FB23884BFDAFEE4E38D2FF6CFE7F7D4B53D0AAA2329115C43DA5FFA2724241A5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a ready with its catalog null", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":null,\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a release that is no text", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":2,\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a chat's ready that names no catalog", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"release\":\"2.0.0\"}"},
+    {"why": "a ready of no opening", "frame": "{\"t\":\"ready\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a ready without its session's end", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a session's end that is no number", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":\"soon\",\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a ready without its application", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000}"},
+    {"why": "a chat's ready that gives as null what it has none of", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":null,\"session_expires\":null,\"app\":null}"},
+    {"why": "a ready with its session's end alone null", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":null,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a ready without its session", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a ready with its session alone null", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":null,\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a session that is no id", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"yesterday\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a session that is another thing's id", "frame": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+    {"why": "a chat's ready of no opening", "frame": "{\"t\":\"ready\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\"}"},
     {"why": "an item of no stream", "frame": "{\"t\":\"ev\",\"seq\":1,\"data\":{}}"},
     {"why": "an item without its place", "frame": "{\"t\":\"ev\",\"id\":1,\"data\":{}}"},
     {"why": "an item that holds nothing", "frame": "{\"t\":\"ev\",\"id\":1,\"seq\":1}"},
@@ -138,17 +145,17 @@
   "exchanges": [
     {"why": "a kernel is told which opening it reached", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"}
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"}
     ]},
     {"why": "one that was here before is told of the opening there is, and not whether it is the same", "steps": [
-      {"happens": {"opens": {"t": "ready", "activation": "act_01a09fee-07cc-791f-a598-e7f90608c9e2", "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8801", "session_expires": 1790000000000, "app": "b2c3d4e5f6071829"}}},
+      {"happens": {"opens": {"t": "ready", "activation": "act_01a09fee-07cc-791f-a598-e7f90608c9e2", "catalog": "sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5", "release": "2.0.0", "session_id": "ses_01a09fee-045b-770b-b745-a62792bb8801", "session_expires": 1790000000000, "app": "b2c3d4e5f6071829"}}},
       {"kernel": "{\"t\":\"hello\",\"v\":1,\"resume\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"b2c3d4e5f6071829\"}"}
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"b2c3d4e5f6071829\"}"}
     ]},
     {"why": "one that comes back under another session is told which, at the opening it was at", "steps": [
-      {"happens": {"opens": {"t": "ready", "activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "session_id": "ses_01a09fee-07cc-791f-a598-e7f90608c9e3", "session_expires": 1790000000000, "app": "a1b2c3d4e5f60718"}}},
+      {"happens": {"opens": {"t": "ready", "activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "catalog": "sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5", "release": "2.0.0", "session_id": "ses_01a09fee-07cc-791f-a598-e7f90608c9e3", "session_expires": 1790000000000, "app": "a1b2c3d4e5f60718"}}},
       {"kernel": "{\"t\":\"hello\",\"v\":1,\"resume\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-07cc-791f-a598-e7f90608c9e3\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"}
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-07cc-791f-a598-e7f90608c9e3\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"}
     ]},
     {"why": "whoever has no session is told so over the socket", "steps": [
       {"happens": {"asks": "nobody"}},
@@ -166,19 +173,19 @@
     ]},
     {"why": "a hello is said once", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
       {"closes": 1002}
     ]},
     {"why": "what is no frame ends the socket", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"settle\"}"},
       {"closes": 1002}
     ]},
     {"why": "a call is answered by its number, and again under its key", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"call\",\"id\":1,\"op\":\"message.send\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"body\":\"Hi\"},\"idem\":\"k1\"}"},
       {"home": "{\"t\":\"ret\",\"id\":1,\"ok\":{\"sent\":{\"message\":\"msg_01a09fee-045b-770b-b745-a62792bb8798\",\"seq\":1,\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}}}"},
       {"kernel": "{\"t\":\"call\",\"id\":2,\"op\":\"message.send\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\",\"body\":\"Hi\"},\"idem\":\"k1\"}"},
@@ -188,14 +195,14 @@
     ]},
     {"why": "a name there is none of is a refusal, and the socket goes on", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"call\",\"id\":1,\"op\":\"message.gone\",\"args\":{},\"idem\":\"k1\"}"},
       {"home": "{\"t\":\"ret\",\"id\":1,\"refusal\":{\"class\":\"not_found\",\"reason\":\"not_offered_here\",\"message\":\"There is no such operation here.\",\"stage\":\"known\"}}"},
       {"kernel": "{\"t\":\"pong\"}"}
     ]},
     {"why": "an item is sent against credit, and none past it", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":1}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"},
       {"kernel": "{\"t\":\"credit\",\"id\":1,\"n\":1}"},
@@ -207,7 +214,7 @@
     ]},
     {"why": "no credit is no item", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"}}"},
       {"happens": {"says": {"stream": "thread.events", "data": "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"stopped\"}}"}}},
       {"kernel": "{\"t\":\"credit\",\"id\":1,\"n\":1}"},
@@ -215,7 +222,7 @@
     ]},
     {"why": "the first lane counts none", "held": [{"stream": "system.cards", "gone": 0, "items": ["{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}", "{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8799\"}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"system.cards\",\"args\":{}}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":2,\"data\":{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8799\"}}"},
@@ -224,20 +231,20 @@
     ]},
     {"why": "a stream goes on after the last item its kernel has", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":2,\"credit\":64}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":3,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}}"}
     ]},
     {"why": "a kernel that has them all waits for the next", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":3,\"credit\":64}"},
       {"happens": {"says": {"stream": "thread.events", "data": "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"stopped\"}}"}}},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":4,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"stopped\"}}}"}
     ]},
     {"why": "past what is sent again there is a gap, and the stream opens anew", "held": [{"stream": "thread.events", "gone": 5, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":3,\"credit\":64}"},
       {"home": "{\"t\":\"end\",\"id\":1,\"reason\":\"gap\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":2,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":5,\"credit\":64}"},
@@ -247,13 +254,13 @@
     ]},
     {"why": "one without a cursor starts from the first that is kept", "held": [{"stream": "thread.events", "gone": 5, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":1}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":6,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"}
     ]},
     {"why": "a stream with no room falls behind what is sent again, and ends with a gap once there is room", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"cursor\":0,\"credit\":0}"},
       {"happens": {"forgets": {"stream": "thread.events", "gone": 2}}},
       {"kernel": "{\"t\":\"credit\",\"id\":1,\"n\":1}"},
@@ -264,7 +271,7 @@
     ]},
     {"why": "one that is just within it goes on", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":1}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"},
       {"happens": {"forgets": {"stream": "thread.events", "gone": 1}}},
@@ -273,7 +280,7 @@
     ]},
     {"why": "a stream that does not open ends, and says no more than that", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.nothing\",\"args\":{},\"credit\":1}"},
       {"home": "{\"t\":\"end\",\"id\":1,\"reason\":\"refused\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":2,\"stream\":\"thread.events\",\"args\":{\"thread\":1},\"credit\":1}"},
@@ -281,7 +288,7 @@
     ]},
     {"why": "a stream that is read no more says nothing, and its number is free", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":1}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"},
       {"kernel": "{\"t\":\"unsub\",\"id\":1}"},
@@ -291,14 +298,14 @@
     ]},
     {"why": "a number that is in use is nobody's to give", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":0}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":0}"},
       {"closes": 1002}
     ]},
     {"why": "a right that ends ends what is read by it, before another item", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":1}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"},
       {"happens": {"revokes": "thread.events"}},
@@ -307,21 +314,21 @@
     ]},
     {"why": "a session that is signed out ends the socket, and nothing is said after", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"happens": {"ends": "ended"}},
       {"home": "{\"t\":\"revoke\",\"reason\":\"ended\"}"},
       {"closes": 1000}
     ]},
     {"why": "a session's own end does too", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"happens": {"ends": "expired"}},
       {"home": "{\"t\":\"revoke\",\"reason\":\"expired\"}"},
       {"closes": 1000}
     ]},
     {"why": "a home that closes says nothing is over: its kernel comes back", "held": [{"stream": "thread.events", "gone": 0, "items": ["{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"waiting\"}}", "{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"answered\"}}"]}], "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"kernel": "{\"t\":\"sub\",\"id\":1,\"stream\":\"thread.events\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"credit\":1}"},
       {"home": "{\"t\":\"ev\",\"id\":1,\"seq\":1,\"data\":{\"turn\":{\"id\":\"turn_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"working\"}}}"},
       {"happens": {"ends": "closing"}},
@@ -330,7 +337,7 @@
     {"why": "a chat is told the opening alone, and calls and reads as a kernel does", "held": [{"stream": "system.cards", "gone": 0, "items": ["{\"card\":\"card_01a09fee-045b-770b-b745-a62792bb8798\"}"]}], "steps": [
       {"happens": {"asks": "chat"}},
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\"}"},
       {"kernel": "{\"t\":\"call\",\"id\":1,\"op\":\"thread.stop\",\"args\":{\"thread\":\"thr_01a09fee-045b-770b-b745-a62792bb8798\"},\"idem\":\"k1\"}"},
       {"home": "{\"t\":\"ret\",\"id\":1,\"ok\":{\"idle\":{}}}"},
       {"kernel": "{\"t\":\"sub\",\"id\":2,\"stream\":\"system.cards\",\"args\":{}}"},
@@ -339,7 +346,7 @@
     {"why": "a chat has opened no frame, and what it says one asks is refused", "steps": [
       {"happens": {"asks": "chat"}},
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\"}"},
       {"kernel": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"invoke\",\"id\":1,\"ref\":\"r:local.http:2.0.4\",\"fn\":\"api#fetch\",\"args\":{\"url\":\"https://api.example.com/v1\"}}}"},
       {"home": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"result\",\"id\":1,\"refusal\":{\"class\":\"not_found\",\"reason\":\"frame_not_found\",\"message\":\"There is no such frame.\",\"stage\":\"surface\"}}}"},
       {"kernel": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"close\"}}"}
@@ -347,14 +354,14 @@
     {"why": "a chat whose right ends is told so as a session is, and nothing is said after", "steps": [
       {"happens": {"asks": "chat"}},
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\"}"},
       {"happens": {"ends": "ended"}},
       {"home": "{\"t\":\"revoke\",\"reason\":\"ended\"}"},
       {"closes": 1000}
     ]},
     {"why": "a frame's message goes to the home, and what it hears comes back to it", "steps": [
       {"kernel": "{\"t\":\"hello\",\"v\":1}"},
-      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
+      {"home": "{\"t\":\"ready\",\"activation\":\"act_01a09fee-045b-770b-b745-a62792bb8800\",\"catalog\":\"sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5\",\"release\":\"2.0.0\",\"session_id\":\"ses_01a09fee-045b-770b-b745-a62792bb8801\",\"session_expires\":1790000000000,\"app\":\"a1b2c3d4e5f60718\"}"},
       {"happens": {"tells": ["{\"t\":\"event\",\"id\":1,\"event\":{\"n\":1}}", "{\"t\":\"result\",\"id\":1,\"ok\":{\"status\":200}}"]}},
       {"kernel": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"invoke\",\"id\":1,\"ref\":\"r:local.http:2.0.4\",\"fn\":\"api#fetch\",\"args\":{\"url\":\"https://api.example.com/v1\"}}}"},
       {"home": "{\"t\":\"frame\",\"frame_id\":\"frm_01a09fee-045b-770b-b745-a62792bb8798\",\"msg\":{\"t\":\"event\",\"id\":1,\"event\":{\"n\":1}}}"},

@@ -775,6 +775,172 @@
         }
       ]
     },
+    "file.look": {
+      "answers": {
+        "picture": {
+          "least": {
+            "picture": {
+              "blob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "height": 1,
+              "media_type": "image/png",
+              "revision": 0,
+              "size": 1,
+              "width": 1
+            }
+          },
+          "most": {
+            "picture": {
+              "blob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "height": 2048,
+              "media_type": "image/png",
+              "revision": 9007199254740991,
+              "size": 131072,
+              "width": 2048
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "path": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "path": {
+              "$repeat": [
+                "a",
+                1024
+              ]
+            },
+            "seen": 9007199254740991
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            {
+              "$repeat": [
+                "a",
+                1024
+              ]
+            },
+            9007199254740991
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "path left out"
+        },
+        {
+          "args": {
+            "path": null
+          },
+          "expect": "refused",
+          "why": "path null"
+        },
+        {
+          "args": {
+            "path": ""
+          },
+          "expect": "refused",
+          "why": "path empty"
+        },
+        {
+          "args": {
+            "path": {
+              "$repeat": [
+                "a",
+                1025
+              ]
+            }
+          },
+          "expect": "refused",
+          "why": "path one character past its most"
+        },
+        {
+          "args": {
+            "path": {
+              "$repeat": [
+                "a",
+                1024
+              ]
+            }
+          },
+          "expect": "accepted",
+          "why": "path at its most"
+        },
+        {
+          "args": {
+            "path": 1
+          },
+          "expect": "refused",
+          "why": "path a number"
+        },
+        {
+          "args": {
+            "path": "aaaaa"
+          },
+          "expect": "accepted",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "seen": null
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "seen": -1
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "seen": 9007199254740992
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "seen": 0.5
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "path": "aaaaa",
+            "seen": "0"
+          },
+          "expect": "refused",
+          "why": "seen a text"
+        }
+      ]
+    },
     "file.move": {
       "answers": {
         "asked": {

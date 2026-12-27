@@ -7,16 +7,15 @@
 //! The home signs it with its installation key and is the only one that
 //! ever reads it back, under the public half it holds.
 
-use prima::digest::Digest;
-use prima::identity::grammar::{Home, Invalid};
-use prima::identity::{Identifier, Verifier};
-use prima::json::{MAX_SAFE_INTEGER, Members, Value};
+use crate::digest::Digest;
+use crate::identity::grammar::{Home, Invalid};
+use crate::identity::{Identifier, Verifier};
+use crate::json::{MAX_SAFE_INTEGER, Members, Value};
 
 use super::Signer;
 use super::fields::{
     Fields, Id, bytes, digest, encoded, home, id, identifier, invalid, number, text, time, written,
 };
-use crate::people::Curves;
 
 /// The protocol a certificate names.
 pub const PROTOCOL: &str = "cyfr-device-cert/v2";
@@ -185,11 +184,16 @@ impl Certificate {
 
     /// Whether `installation`, the home's own public key, signed it, and it
     /// is good for what it is held to. The terms are the home's word from
-    /// then on.
-    pub fn verify(&self, installation: &[u8; 32], held: &Held<'_>) -> Result<&Terms, Unaccepted> {
+    /// then on. The curve is `verifier`'s to check.
+    pub fn verify(
+        &self,
+        installation: &[u8; 32],
+        held: &Held<'_>,
+        verifier: &dyn Verifier,
+    ) -> Result<&Terms, Unaccepted> {
         let terms = &self.terms;
         let message = terms.signing_bytes();
-        if !Curves.ed25519(installation, message.as_bytes(), &self.signature) {
+        if !verifier.ed25519(installation, message.as_bytes(), &self.signature) {
             return Err(Unaccepted::BadSignature);
         }
         if terms.audience != *held.home {

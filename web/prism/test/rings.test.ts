@@ -119,7 +119,7 @@ function signedBy(url: string): string {
 test("the kernel a home serves has every family's list in it, as these tests' kernel has", () => {
   const { kernel } = JSON.parse(readFileSync(at("../dist/manifest.json"), "utf8"));
   const script = readFileSync(at(`../dist/${kernel.script}`), "utf8");
-  const names = families.flatMap((family) => [...family.operations, ...family.streams]);
+  const names = families.flatMap((family) => [...(family.operations ?? []), ...(family.streams ?? [])]);
   assert.ok(names.length > 0);
   for (const name of names) assert.ok(script.includes(`"${name}"`), name);
 });
@@ -129,7 +129,7 @@ test("the kernel's lines are counted of what is written by hand, and its bytes o
   const source = readdirSync(at("../kernel/src"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".ts"));
   const lines = (generated: boolean) =>
     source
-      .filter((entry) => `${entry.parentPath}/`.startsWith(at("../kernel/src/gen/allow/")) === generated)
+      .filter((entry) => `${entry.parentPath}/`.startsWith(at("../kernel/src/gen/")) === generated)
       .reduce((total, entry) => total + readFileSync(`${entry.parentPath}/${entry.name}`, "utf8").split("\n").length - 1, 0);
   assert.ok(lines(true) > 0);
   assert.equal(kernel.source_lines, lines(false));

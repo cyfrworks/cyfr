@@ -5,6 +5,3 @@
 
 /** What the kernel forwards for a frame, of `build`. */
 export const operations: readonly string[] = ["build.compile","build.toolchains","build.validate"];
-export const streams: readonly string[] = [];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

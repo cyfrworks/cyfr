@@ -12,7 +12,7 @@ use serde::Deserialize;
 use super::sync::{
     Call, Credit, End, Ev, Framed, FromHome, FromKernel, Hello, Ready, Ret, Revoke, Sub, VERSION,
 };
-use super::{Caller, Made, Rejection, Seat, StubHome, raw};
+use super::{Caller, Made, Rejection, Seat, StubHome, not_offered, raw};
 
 /// The most a text frame holds.
 pub const FRAME_BYTES: usize = 256 * 1024;
@@ -279,7 +279,14 @@ impl<'h> Session<'h> {
             ),
             _ => (None, None, None),
         };
-        let ready = Ready::of(opening.activation, session, expires, app);
+        let ready = Ready::of(
+            opening.activation,
+            opening.catalog,
+            opening.release,
+            session,
+            expires,
+            app,
+        );
         self.say(SYSTEM, &FromHome::Ready(ready));
     }
 
@@ -290,7 +297,11 @@ impl<'h> Session<'h> {
             idem: Some(&call.idem),
             confirmation: call.confirmation.as_deref(),
         };
-        let (ok, refusal) = match self.home.call(self.caller, &made) {
+        let called = match self.home.takes_by_a_socket(&call.op) {
+            true => self.home.call(self.caller, &made),
+            false => Err(not_offered()),
+        };
+        let (ok, refusal) = match called {
             Ok(answer) => (Some(raw(&answer)), None),
             Err(why) => (None, Some(why)),
         };

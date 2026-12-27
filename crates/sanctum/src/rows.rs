@@ -669,8 +669,9 @@ pub(crate) struct FrameRow {
 }
 
 /// One decision of the Gate. It holds what was asked by its digest and its
-/// size, and never by its text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// size, and never by its text. It has its caller's key as that was written,
+/// so it is not one to print.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct DecisionRow {
     pub(crate) id: u64,
     pub(crate) person: PersonId,

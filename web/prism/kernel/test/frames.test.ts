@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 
 import { readFileSync, readdirSync } from "node:fs";
 
-import { mayRequest } from "../src/allow.ts";
+import { may } from "../src/allow.ts";
 import { Bar } from "../src/bar.ts";
 import { Guard } from "../src/cards.ts";
 import { CREDENTIAL_ASKS, Frames, LINK_MS } from "../src/frames.ts";
@@ -159,7 +159,7 @@ test("an app's request is held to the list of what an app may ask, which is not 
   await ask(named.length);
   assert.deepEqual(heard.map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason]), named.map((_, nth) => ["result", named.length + nth, "forbidden", "not_requestable"]));
   assert.deepEqual(sent, []);
-  for (const name of [...named, "__proto__", "constructor"]) assert.equal(mayRequest(name), false, name);
+  for (const name of [...named, "__proto__", "constructor"]) assert.equal(may("requestable", name), false, name);
   port.close();
 });
 

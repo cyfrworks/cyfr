@@ -28,8 +28,8 @@ use opus::{Opus, RunEnd, RunState};
 use prima::json::{self, Value};
 use prima::task::{BoxFuture, Exit, Tasks, Token, Work};
 use prima::{
-    Class, GateRejection, Generation, OpName, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet,
-    Seq, ThreadId, ThreadRef, TurnId,
+    AthanorId, Class, GateRejection, Generation, OpName, PersonId, Reason, Refusal, RunId, ScopeId,
+    ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{
     AllowGate, Decisions, LineAnswer, NoQuota, Nothing, Parts, Rights, athanor_of, channel, people,
@@ -576,6 +576,21 @@ impl Home {
             Ok::<_, Refusal>(held.map(Generation::get).collect::<Vec<_>>())
         });
         held.await.unwrap().pop()
+    }
+
+    /// Where `turn` of `athanor` may act, while `fence` is of whoever carries it.
+    pub(crate) async fn place(
+        &self,
+        athanor: AthanorId,
+        turn: TurnId,
+        fence: u64,
+    ) -> Option<sanctum::Place> {
+        use arca::Tx as _;
+        let place = self.sanctum.store().read(move |tx| {
+            let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor));
+            aqua::ports::Fences.place(&rows, turn, Generation::new(fence).unwrap())
+        });
+        place.await.unwrap()
     }
 
     /// The run that was started at `at` completes with `answer`, and whoever
@@ -1628,4 +1643,30 @@ async fn a_paired_chat_is_answered_as_its_person_is() {
     home.carry().await;
     let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
     assert_eq!(home.read(me(), thread).await, read);
+}
+
+/// What is said under a key of thirty days ago is another message: it is said,
+/// and nobody is told that the last one was.
+#[tokio::test]
+async fn a_message_under_a_key_that_is_free_again_is_said() {
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(Scripted::default(), parts, None);
+    let says = async |body: &str| {
+        // By their device: no session lasts as long.
+        let me = sanctum::testing::by_device(me());
+        let sent = home.send(&me, "k1", json!({ "body": body }));
+        let sent = sent.await.map_err(|why| why.class())?;
+        Ok::<_, Class>(serde_json::to_value(sent).unwrap())
+    };
+    let first = says("Hello.").await.unwrap();
+    assert_eq!(says("Hello.").await.as_ref(), Ok(&first));
+    assert_eq!(says("Good morning.").await, Err(Class::Conflict));
+    clock.advance_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    let second = says("Good morning.").await.unwrap();
+    assert_ne!(second, first);
+    assert_eq!(says("Good morning.").await, Ok(second));
 }

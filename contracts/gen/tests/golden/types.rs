@@ -43,6 +43,7 @@ pub mod note {
             caller: ::prima::op::CallerClass::Anonymous,
             scope: ::prima::op::ScopeClass::None,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -103,6 +104,7 @@ pub mod note {
             caller: ::prima::op::CallerClass::Channel,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -168,6 +170,7 @@ pub mod note {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
@@ -231,6 +234,7 @@ pub mod note {
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Home,
             kernel_only: true,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: Some(::prima::op::Fresh::CredentialSharing),
             replay: ::prima::op::Replay::Never,
@@ -250,6 +254,75 @@ pub mod note {
         };
         type Args = NotePublishArgs;
         type Answer = NotePublishAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// What was pointed at, a piece at a time.
+    pub struct NoteShow;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct NoteShowArgs {
+        pub at: ::prima::canvas::Pointing,
+    }
+    ::prima::object_only!(NoteShowArgs);
+    impl ::std::fmt::Debug for NoteShowArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("NoteShowArgs")
+        }
+    }
+    impl ::prima::op::Bounded for NoteShowArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::Bounded::check(&self.at)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum NoteShowAnswer {
+        #[serde(rename = "shown")]
+        Shown {
+            piece: String,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            still: Option<::prima::canvas::Pointing>,
+        },
+    }
+    ::prima::object_only!(NoteShowAnswer);
+    impl ::std::fmt::Debug for NoteShowAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("NoteShowAnswer")
+        }
+    }
+    impl ::prima::Operation for NoteShow {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("note.show");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "aqua",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Http,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: None,
+            labels: &[],
+            summary: "What was pointed at, a piece at a time.",
+            args_schema: None,
+            title: "Show it",
+            sentence: None,
+        };
+        type Args = NoteShowArgs;
+        type Answer = NoteShowAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -438,6 +511,7 @@ pub mod note {
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: true,
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
@@ -856,6 +930,11 @@ pub mod note {
             &self,
             call: ::sanctum::Admitted<NotePublish>,
         ) -> ::prima::task::BoxFuture<'_, Result<NotePublishAnswer, ::prima::Refusal>>;
+        /// What was pointed at, a piece at a time.
+        fn show(
+            &self,
+            call: ::sanctum::Admitted<NoteShow>,
+        ) -> ::prima::task::BoxFuture<'_, Result<NoteShowAnswer, ::prima::Refusal>>;
         /// Write a note — “anything”, in any language.
         fn write(
             &self,
@@ -931,6 +1010,7 @@ pub mod note {
             .with::<NoteErase>()
             .with::<NoteGather>()
             .with::<NotePublish>()
+            .with::<NoteShow>()
             .with::<NoteWrite>()
             .with_stream::<NoteBoard>()
             .with_stream::<NoteChanges>()
@@ -944,7 +1024,8 @@ pub use note::{
     NoteBoard, NoteBoardSubject, NoteChanges, NoteChangesSubject, NoteCount,
     NoteCountAnswer, NoteCountArgs, NoteErase, NoteEraseAnswer, NoteEraseArgs,
     NoteGather, NoteGatherAnswer, NoteGatherArgs, NoteHandlers, NotePublish,
-    NotePublishAnswer, NotePublishArgs, NoteSound, NoteSoundSubject, NoteTags,
-    NoteTagsSubject, NoteTyping, NoteTypingSubject, NoteWords, NoteWordsSubject,
-    NoteWrite, NoteWriteAnswer, NoteWriteArgs,
+    NotePublishAnswer, NotePublishArgs, NoteShow, NoteShowAnswer, NoteShowArgs,
+    NoteSound, NoteSoundSubject, NoteTags, NoteTagsSubject, NoteTyping,
+    NoteTypingSubject, NoteWords, NoteWordsSubject, NoteWrite, NoteWriteAnswer,
+    NoteWriteArgs,
 };

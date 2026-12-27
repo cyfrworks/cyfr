@@ -4,8 +4,8 @@
 //! A device's calls behind the Gates of a test, which let everyone in or
 //! nobody: whoever writes a device's channel is answered as by a home.
 
+use prima::device::proof::Challenge;
 use prima::json as wire;
-use sanctum::device::proof::Challenge;
 use sanctum::ops::{SessionHandlers, SessionUnlock};
 use sanctum::testing::{alice, connected};
 

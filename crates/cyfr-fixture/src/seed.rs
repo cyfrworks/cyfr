@@ -20,11 +20,11 @@ use compendium::ops::{
     BuildCompile, BuildCompileArgs, BuildHandlers, EntryActivate, EntryActivateArgs, EntryHandlers,
     EntryInspect, EntryInspectArgs, SourceHandlers, SourceWrite, SourceWriteArgs,
 };
+use prima::device::wire::{Admission, Hello, Holder};
 use prima::entry::EntryKind;
 use prima::identity::Identifier;
 use prima::secret::Secret;
 use prima::{EntryRef, Peer, PersonId, SharedThreadId, b64};
-use sanctum::device::wire::{Admission, Hello, Holder};
 use sanctum::ops::{
     DoorAllow, DoorAllowArgs, DoorHandlers, InvitationCreate, InvitationCreateArgs,
     InvitationHandlers, SharedThreadAdd, SharedThreadAddArgs, SharedThreadCreate,

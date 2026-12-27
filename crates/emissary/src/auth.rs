@@ -14,10 +14,10 @@
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::header::SET_COOKIE;
+use prima::device::unlock::COMPLETE_FORM;
 use prima::secret::Secret;
 use prima::teller::GrantCode;
 use prima::{AdmissionEntry, Class, GateRejection, Refusal};
-use sanctum::device::unlock::COMPLETE_FORM;
 use sanctum::{CameBack, NewSession, People, SignInAnswer};
 use serde::Deserialize;
 

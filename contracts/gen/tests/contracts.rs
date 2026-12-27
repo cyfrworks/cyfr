@@ -12,6 +12,8 @@ mod authority;
 mod carried;
 #[path = "contracts/conformance.rs"]
 mod conformance;
+#[path = "contracts/digest.rs"]
+mod digest;
 #[path = "contracts/golden.rs"]
 mod golden;
 #[path = "contracts/schemas.rs"]

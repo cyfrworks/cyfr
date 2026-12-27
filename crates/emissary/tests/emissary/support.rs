@@ -21,7 +21,7 @@ use compendium::ops::{
 use compendium::testkit::{EveryThread, FakeBuilds};
 use compendium::{Compendium, Shipped};
 use emissary::testkit::{Folder, prism};
-use emissary::{AsyncConn, Dials, Emissary, ShellBundle, Site};
+use emissary::{AsyncConn, Dials, Emissary, Release, ShellBundle, Site};
 use opus::ops::{
     FeedList, FeedValues, FileList, FileWrite, ProgramCreate, ProgramList, ProgramOutput,
     RunEvents, RunHandlers, RunList, RunStart, RunsChanges, RunsHandlers, ScheduleList,
@@ -34,7 +34,7 @@ use prima::chat::ChatBridge;
 use prima::digest::Digest;
 use prima::link::{LinkSecret, PeerKey};
 use prima::op::{
-    Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, ScopeClass, StreamKind,
+    Bounded, CallerClass, Door, Effect, OutOfBounds, Reduces, Replay, ScopeClass, StreamKind,
 };
 use prima::task::{BoxFuture, Canceller, Tasks, Token, Work};
 use prima::{
@@ -113,6 +113,14 @@ impl Tasks for Spawned {
 pub struct Send;
 pub struct Stop;
 pub struct Events;
+/// What HTTP's door alone takes, as `canvas.asset` is declared.
+pub struct Piece;
+
+/// What the program these homes are opened by is built of.
+pub const BUILT: Release = Release {
+    catalog: "sha256:fb23884bfdafee4e38d2ff6cfe7f7d4b53d0aaa2329115c43da5ffa2724241a5",
+    version: "2.0.0",
+};
 
 #[derive(Deserialize, Serialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
@@ -157,6 +165,7 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         caller: CallerClass::Any,
         scope,
         kernel_only: false,
+        door: Door::Sync,
         requestable: false,
         fresh: None,
         replay,
@@ -185,6 +194,21 @@ impl Operation for Send {
 impl Operation for Stop {
     const NAME: OpName = OpName::declared("thread.stop");
     const DECL: &'static OpDecl = &declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+    type Args = OfThread;
+    type Answer = Value;
+
+    fn thread(_args: &OfThread) -> Option<ThreadRef> {
+        None
+    }
+}
+
+impl Operation for Piece {
+    const NAME: OpName = OpName::declared("thread.piece");
+    const DECL: &'static OpDecl = &{
+        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+        decl.door = Door::Http;
+        decl
+    };
     type Args = OfThread;
     type Answer = Value;
 
@@ -631,6 +655,13 @@ impl Handlers for Roster {
                     };
                     gate.answer::<Stop>(&caller, raw, first, unrepeatable).await
                 }
+                "thread.piece" => {
+                    let first = |_: Admitted<Piece>| -> Answered<Value> {
+                        Box::pin(async { Ok(json!({ "piece": { "base64": "AAAA" } })) })
+                    };
+                    gate.answer::<Piece>(&caller, raw, first, unrepeatable)
+                        .await
+                }
                 other => panic!("no test calls {other}"),
             }
         })
@@ -852,6 +883,7 @@ impl House {
             catalog: catalog
                 .with::<Send>()
                 .with::<Stop>()
+                .with::<Piece>()
                 .with::<ActsOnCards>()
                 .with::<OpensLink>()
                 .with_stream::<ReadsCards>()
@@ -927,6 +959,7 @@ impl House {
             bridges,
             Arc::new(effects.clone()),
             site,
+            BUILT,
         );
         Self {
             sanctum,

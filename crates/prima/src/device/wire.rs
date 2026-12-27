@@ -13,13 +13,13 @@
 //! certificate, or `Refused`. One that has a certificate opens with
 //! `Connect` and proves its key.
 
-use prima::digest::Digest;
-use prima::identity::Identifier;
-use prima::identity::grammar::Invalid;
-use prima::identity::sign_in::{DeviceAnswer, Request};
-use prima::json::{self, Members, Value, object};
-use prima::secret::{Secret, from_wire};
-use prima::{Class, OpName, StreamName, b64};
+use crate::digest::Digest;
+use crate::identity::Identifier;
+use crate::identity::grammar::Invalid;
+use crate::identity::sign_in::{DeviceAnswer, Request};
+use crate::json::{self, Members, Value, object};
+use crate::secret::{Secret, from_wire};
+use crate::{Class, OpName, StreamName, b64};
 
 use super::cert::Certificate;
 use super::fields::{
@@ -224,7 +224,7 @@ impl Admission {
 
 /// Whether a device may call itself `text`. Its person is shown the name when
 /// they sign to let the device back in or to remove it.
-pub(crate) fn is_name(text: &str) -> bool {
+pub fn is_name(text: &str) -> bool {
     is_line(text, MAX_DISPLAY_NAME_BYTES)
 }
 

@@ -195,6 +195,22 @@ async fn a_run_ended_by_its_key_is_ended_whether_or_not_it_was_given_out() {
     assert!(told.has_changed().unwrap());
     told.mark_unchanged();
 
+    // A text that begins as another does is another, whatever it goes on with.
+    let mut others = Vec::new();
+    for key in ["k3/7", "k30", "k3/7/x"] {
+        let run = home.start_keyed(Some(key), HTTP, "api#fetch", json!({}));
+        others.push(run.await.unwrap());
+        worker.started.recv().await.unwrap();
+    }
+    ends("k3").await;
+    for run in &others {
+        assert_eq!(home.run(*run).await.unwrap().state, RunState::Admitted);
+    }
+    ends("k3/7").await;
+    assert_eq!(home.run(others[0]).await.unwrap().state, stopped);
+    assert_eq!(home.run(others[2]).await.unwrap().state, RunState::Admitted);
+    told.mark_unchanged();
+
     // One whose start has committed, and which no worker service has yet.
     let mut starts = home.sanctum.store().signal(opus::RUN_STARTED);
     let starting = home.start_keyed(Some("k2"), HTTP, "api#fetch", json!({}));

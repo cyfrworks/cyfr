@@ -274,6 +274,12 @@ export const turns = {
     "summary": "What is in a folder of your files.",
     "title": "Files"
   },
+  "file.look": {
+    "approval": "none",
+    "effect": "read",
+    "summary": "What a picture in your files is.",
+    "title": "Look at a picture"
+  },
   "file.move": {
     "approval": "scoped",
     "effect": "write",

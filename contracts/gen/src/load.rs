@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::authority::Authority;
 use crate::model::Family;
-use crate::refuse;
+use crate::{digest, refuse};
 
 /// The shape of a catalog file, from the workspace's root.
 pub const SCHEMA: &str = "contracts/schema/catalog.schema.json";
@@ -48,10 +48,12 @@ pub fn yaml(name: &str, text: &str) -> Result<Value, String> {
     serde_json::to_value(read).map_err(|why| format!("{name}: {why}"))
 }
 
-/// Every family of the catalog, in the order of their names.
-pub fn catalog(root: &Path) -> Result<Vec<Family>, String> {
-    let schema: Value = serde_json::from_str(&text(&root.join(SCHEMA))?)
-        .map_err(|why| format!("{SCHEMA}: {why}"))?;
+fn schema(root: &Path) -> Result<Value, String> {
+    serde_json::from_str(&text(&root.join(SCHEMA))?).map_err(|why| format!("{SCHEMA}: {why}"))
+}
+
+/// Every family's file, by its family, in the order of their names.
+fn files(root: &Path) -> Result<Vec<(String, Value)>, String> {
     let folder = root.join(CATALOG);
     let entries = std::fs::read_dir(&folder).map_err(|why| format!("{CATALOG}: {why}"))?;
     let mut names = Vec::new();
@@ -70,9 +72,20 @@ pub fn catalog(root: &Path) -> Result<Vec<Family>, String> {
             .ok_or_else(|| format!("{CATALOG}/{name}: not a family's file"))?;
         files.push((family.to_owned(), yaml(name, &text(&folder.join(name))?)?));
     }
+    Ok(files)
+}
+
+/// The digest of a catalog that `catalog` passes.
+pub fn digest(root: &Path) -> Result<String, String> {
+    digest::of(&schema(root)?, &files(root)?).map_err(|why| format!("{CATALOG}: {why}"))
+}
+
+/// Every family of the catalog, in the order of their names.
+pub fn catalog(root: &Path) -> Result<Vec<Family>, String> {
+    let schema = schema(root)?;
     let authority: Value =
         serde_json::from_str(&tables(root)?).map_err(|why| format!("{AUTHORITY}: {why}"))?;
-    let families = read(&schema, &authority, &files)?;
+    let families = read(&schema, &authority, &files(root)?)?;
 
     let admission: Value = serde_json::from_str(&text(&root.join(ADMISSION))?)
         .map_err(|why| format!("{ADMISSION}: {why}"))?;

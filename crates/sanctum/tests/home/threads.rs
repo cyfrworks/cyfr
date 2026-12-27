@@ -96,7 +96,7 @@ fn a_group(title: &str, people: &[PersonId]) -> KeptThread {
 
 impl Home {
     /// Makes one call of the family by its operation's last word.
-    async fn thread(&self, caller: &Caller, named: &str, raw: RawCall) -> Outcome {
+    pub(super) async fn thread(&self, caller: &Caller, named: &str, raw: RawCall) -> Outcome {
         let gate = self.sanctum.gate();
         macro_rules! by {
             ($op:ty, $first:ident) => {{
@@ -136,7 +136,7 @@ impl Home {
         }
     }
 
-    async fn makes(&self, caller: &Caller, title: &str) -> SharedThreadId {
+    pub(super) async fn makes(&self, caller: &Caller, title: &str) -> SharedThreadId {
         let made = self.thread(caller, "create", raw(json!({ "title": title })));
         id_of(&answer(made.await)["created"])
     }

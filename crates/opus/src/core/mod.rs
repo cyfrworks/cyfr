@@ -12,6 +12,7 @@ pub(crate) mod files;
 pub(crate) mod fire;
 mod line;
 pub(crate) mod packs;
+pub(crate) mod pictures;
 pub(crate) mod program;
 pub(crate) mod question;
 pub(crate) mod run;

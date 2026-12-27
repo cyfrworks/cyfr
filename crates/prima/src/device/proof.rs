@@ -10,14 +10,13 @@
 //! holds the proof to that, never to what the proof says of itself. A
 //! challenge is answered once: whoever keeps it takes it out as it is held.
 
-use prima::identity::Verifier;
-use prima::identity::grammar::{Home, Invalid};
-use prima::json::{MAX_SAFE_INTEGER, Members, Value};
-use prima::secret::eq_ct;
+use crate::identity::Verifier;
+use crate::identity::grammar::{Home, Invalid};
+use crate::json::{MAX_SAFE_INTEGER, Members, Value};
+use crate::secret::eq_ct;
 
 use super::Signer;
 use super::fields::{Fields, Id, bytes, encoded, home, id, invalid, number, text, time, written};
-use crate::people::Curves;
 
 /// The protocol a challenge and its proof name.
 pub const PROTOCOL: &str = "cyfr-device-proof/v1";
@@ -331,13 +330,19 @@ impl Proof {
     /// Whether the key `held` names answered it by `now`. `held` is the
     /// challenge the home keeps for this connection or this exchange, or the
     /// one it makes of the session a lock would end, which asks no clock.
-    pub fn verify(&self, held: Option<&Challenge>, now: u64) -> Result<(), Unproven> {
+    /// The curve is `verifier`'s to check.
+    pub fn verify(
+        &self,
+        held: Option<&Challenge>,
+        now: u64,
+        verifier: &dyn Verifier,
+    ) -> Result<(), Unproven> {
         let held = held.ok_or(Unproven::NoChallenge)?;
         if let Some(field) = self.challenge.differs(held) {
             return Err(Unproven::ChallengeMismatch(field));
         }
         let (key, message) = (&held.binding.device_key, held.signing_bytes());
-        if !Curves.ed25519(key, message.as_bytes(), &self.signature) {
+        if !verifier.ed25519(key, message.as_bytes(), &self.signature) {
             return Err(Unproven::BadSignature);
         }
         match held.expires_at() {

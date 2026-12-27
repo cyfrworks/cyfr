@@ -23,14 +23,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyper::body::Bytes;
+use prima::device::cert::Certificate;
+use prima::device::proof::LIFETIME_MS as PROOF_MS;
+use prima::device::proof::Proof;
+use prima::device::unlock::REFRESH_INTERVAL_MS;
+use prima::device::wire::{Close, FromDevice, FromHome, Intent, Standing};
 use prima::json::{self, Value};
 use prima::link::PeerKey;
 use prima::{CardId, Class, GateRejection, Ingress, Reason, Refusal};
-use sanctum::device::cert::Certificate;
-use sanctum::device::proof::LIFETIME_MS as PROOF_MS;
-use sanctum::device::proof::Proof;
-use sanctum::device::unlock::REFRESH_INTERVAL_MS;
-use sanctum::device::wire::{Close, FromDevice, FromHome, Intent, Standing};
 use sanctum::{
     Asking, Client, DEVICES, Greeted, LetIn, PersonCaller, Proving, RawCall, Tracked, Waits,
 };
@@ -40,7 +40,7 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::Home;
-use crate::kernel::BUSY;
+use crate::kernel::{BUSY, NOT_OFFERED};
 use crate::router::UNREADABLE;
 use crate::socket::{self, Broken, Incoming, Reader};
 
@@ -623,6 +623,10 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             let _ = self.says(&refused(NO_CARD)).await;
             return;
         };
+        if !self.home.is_called_by_a_socket(&operation) {
+            let _ = self.says(&refused(NOT_OFFERED)).await;
+            return;
+        }
         let Ok(one) = calls.clone().try_acquire_owned() else {
             let _ = self.says(&refused(BUSY)).await;
             return;

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use prima::op::{CallerClass, Effect, Fresh, Reduces, Replay, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Door, Effect, Fresh, Reduces, Replay, ScopeClass, TurnApproval};
 use prima::{Catalog, Class, OpDecl, OpName, Plane, StreamDecl};
 use sanctum::authority::{
     self, CallerKind, Card, Circumstances, LineName, Machine, Settlement, StandingKind, Surface,
@@ -177,6 +177,7 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         caller: CallerClass::Any,
         scope,
         kernel_only: false,
+        door: Door::Sync,
         requestable: false,
         fresh: None,
         replay: Replay::Safe,

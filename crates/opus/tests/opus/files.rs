@@ -23,8 +23,8 @@ use arca::{AthanorRead, DomainSpec, FileStanding, LeaseKeeper, Opening, Quota};
 use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{
-    FileAccept, FileDecline, FileDelete, FileHandlers, FileList, FileMove, FileOffer, FileOffers,
-    FileRead, FileWithdraw, FileWrite,
+    FileAccept, FileDecline, FileDelete, FileHandlers, FileList, FileLook, FileMove, FileOffer,
+    FileOffers, FileRead, FileWithdraw, FileWrite,
 };
 use opus::testkit::{NoPacks, Outside};
 use opus::{EgressPolicy, LocusClient, Opus};
@@ -210,6 +210,7 @@ impl Home {
             "decline" => by!(FileDecline, decline),
             "delete" => by!(FileDelete, delete),
             "list" => by!(FileList, list),
+            "look" => by!(FileLook, look),
             "move" => by!(FileMove, r#move),
             "offers" => by!(FileOffers, offers),
             "read" => by!(FileRead, read),

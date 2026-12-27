@@ -5,7 +5,7 @@
 // kernel decides what is carried: an operation or a stream the catalog
 // keeps to the kernel is refused here, before the home hears of it.
 
-import { mayCall, mayRead } from "./allow.ts";
+import { may } from "./allow.ts";
 import { fromBase64 } from "./bytes.ts";
 import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
@@ -53,7 +53,8 @@ export class Bridge {
     }
     switch (message.t) {
       case "op":
-        if (!mayCall(message.op)) return this.#answer(message.id, { refusal: refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.") });
+        if (may("http", message.op)) return this.#answer(message.id, { refusal: refused("invalid_argument", "use_asset", "A picture or a model is asked for as one.") });
+        if (!may("operations", message.op)) return this.#answer(message.id, { refusal: refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.") });
         return this.#answer(message.id, this.#on.calls.call(message.op, { ...message.args }, message.idem));
       case "sub":
         return this.#sub(message);
@@ -95,7 +96,7 @@ export class Bridge {
 
   #sub({ id, stream, args, credit, cursor }: ToKernel & { t: "sub" }): void {
     const end = (reason: string) => this.#on.tell({ t: "end", id, reason });
-    if (!mayRead(stream) || this.#streams.has(id)) return end("refused");
+    if (!may("streams", stream) || this.#streams.has(id)) return end("refused");
     const ev = (seq: Seq, data: unknown) => this.#on.tell({ t: "ev", id, seq: String(seq), data });
     const held = this.#on.sync.sub(stream, args, { ev, end: (reason) => (this.#streams.delete(id), end(reason)) }, credit, cursor);
     if (held === undefined) return end("refused");

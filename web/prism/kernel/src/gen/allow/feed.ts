@@ -5,6 +5,5 @@
 
 /** What the kernel forwards for a frame, of `feed`. */
 export const operations: readonly string[] = ["feed.delete","feed.list","feed.set"];
+/** The streams a frame may read. */
 export const streams: readonly string[] = ["feed.values"];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

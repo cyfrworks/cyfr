@@ -77,6 +77,44 @@ operations:
       title: File
       labels: { path: File, from: From }
 
+  # What a picture is, for a turn that is about to be shown it: never its
+  # bytes, which reach the brain beside the answer.
+  file.look:
+    summary: What a picture in your files is.
+    effect: read
+    planes: [turn]
+    turn_approval: none
+    caller: person
+    scope: athanor
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: path, kind: file }
+    args:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path: { $ref: "#/$defs/Path" }
+        # The revision it must be at. Without it, the one it is at.
+        seen: { $ref: "#/$defs/Revision" }
+    answers:
+      # A PNG, a JPEG or a WebP, by its own header.
+      picture:
+        type: object
+        additionalProperties: false
+        required: [revision, blob, media_type, size, width, height]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          blob: { type: string, minLength: 71, maxLength: 71 }
+          media_type: { type: string, minLength: 9, maxLength: 10, examples: [image/png] }
+          size: { type: integer, minimum: 1, maximum: 131072 }
+          width: { $ref: "#/$defs/Edge" }
+          height: { $ref: "#/$defs/Edge" }
+    words:
+      title: Look at a picture
+      labels: { path: Picture, seen: Version }
+
   file.write:
     summary: Write a file of yours.
     effect: write
@@ -401,6 +439,8 @@ $defs:
   Count: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  # Of a picture, in pixels.
+  Edge: { type: integer, minimum: 1, maximum: 2048 }
   OfferId:
     type: string
     minLength: 40

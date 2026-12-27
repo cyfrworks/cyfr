@@ -352,9 +352,9 @@ impl Runs<'_> {
         stopped.await
     }
 
-    /// Ends the run `person` asked for under `key`, if one was started, as
-    /// `end` does: for whoever asked, and ends what it was for before it was
-    /// answered which run that is. A start that has not committed by then is
+    /// Ends the last run `person` asked for under `key`, their own text for
+    /// it, if one was started, as `end` does: for whoever asked, and ends what
+    /// it was for before it was answered which run that is. A start that has not committed by then is
     /// refused by whatever ended.
     pub fn end_by_key(
         &self,
@@ -363,9 +363,9 @@ impl Runs<'_> {
         key: &str,
     ) -> Result<(), Refusal> {
         let found = match &self.opus.engine {
-            Engine::Locus => rows::by_key(tx, &keyed(person, key))?,
+            Engine::Locus => rows::last_given(tx, &keyed(person, key))?,
             #[cfg(feature = "testkit")]
-            Engine::Scripted(script) => script.by_key(tx.scope(), person, key),
+            Engine::Scripted(script) => script.last_given(tx.scope(), person, key),
         };
         found.map_or(Ok(()), |run| self.end(tx, run))
     }

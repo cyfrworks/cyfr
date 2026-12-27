@@ -145,12 +145,13 @@ impl Scripted {
         Ok(run)
     }
 
-    /// The run of this scope that `person` asked for under `key`.
-    pub(crate) fn by_key(&self, scope: ScopeId, person: PersonId, key: &str) -> Option<RunId> {
+    /// The last run of this scope that `person` asked for under `key`, their
+    /// own text for it.
+    pub(crate) fn last_given(&self, scope: ScopeId, person: PersonId, key: &str) -> Option<RunId> {
         let script = self.script();
-        let asked = |of: &&CallKey| of.person() == person && of.key() == key;
-        let of = script.by_key.keys().find(asked)?;
-        let run = script.by_key.get(of).copied();
+        let asked = script.by_key.iter();
+        let asked = asked.filter(|(of, _)| of.person() == person && of.given() == key);
+        let run = asked.map(|(_, run)| *run).max();
         run.filter(|run| script.runs.get(run).is_some_and(|(of, _)| *of == scope))
     }
 

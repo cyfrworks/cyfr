@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
 use super::refusal::Rejection;
-use crate::written::is_id;
+use crate::written::{is_digest, is_id};
 
 /// The one version of this protocol.
 pub const VERSION: u64 = 1;
@@ -121,10 +121,13 @@ frames! {
     }
     /// A message of an open tincture's frame, or one to it.
     Framed "frame" { frame_id: String, msg: Box<RawValue>, }
-    /// What a kernel is told first. All of the last are said to one that has a
-    /// session, and none of them to whoever carries a chat.
+    /// What whoever connects is told first. All of the last are said to one that
+    /// has a session, and none of them to whoever carries a chat.
     Ready "ready" {
         activation: String,
+        /// The digest of the catalog the home is built of, and its release.
+        catalog: String,
+        release: String,
         ;
         /// Which session it is of.
         session_id: String,
@@ -252,6 +255,7 @@ impl FromHome {
                 let session = ready.session_id.as_ref();
                 is_whole
                     && is_id("act", &ready.activation)
+                    && is_digest(&ready.catalog)
                     && session.is_none_or(|it| is_id("ses", it))
             }
             // Answered or refused, and never both or neither.

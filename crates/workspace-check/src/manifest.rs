@@ -57,7 +57,14 @@ pub struct Dependency {
 
 impl Workspace {
     pub fn read(root: &Path) -> Result<Self, String> {
-        let manifest = table(root, "Cargo.toml")?;
+        Self::within(root, "")
+    }
+
+    /// The workspace whose manifest is in `place`, a folder under `root`. Each
+    /// of its folders is named from `root`, so that one of another workspace
+    /// beside it is known for what it is.
+    pub fn within(root: &Path, place: &str) -> Result<Self, String> {
+        let manifest = table(root, &joined(place, "Cargo.toml")?)?;
         let listed = |name: &str| strings(manifest.get("workspace").and_then(|it| it.get(name)));
         let folders = listed("members");
         if folders.is_empty() {
@@ -74,7 +81,11 @@ impl Workspace {
             if folder.contains(['*', '?', '[']) {
                 return Err(format!("{folder}: a member is listed by its whole path"));
             }
-            members.push(Member::read(root, folder, &shared)?);
+            let shared = Shared {
+                from: place,
+                dependencies: &shared,
+            };
+            members.push(Member::read(root, joined(place, &folder)?, &shared)?);
         }
         Ok(Self {
             root: root.to_owned(),
@@ -99,8 +110,15 @@ impl Workspace {
     }
 }
 
+/// What a workspace has its members' dependencies from: its own, whose paths
+/// are from its folder.
+struct Shared<'a> {
+    from: &'a str,
+    dependencies: &'a Table,
+}
+
 impl Member {
-    fn read(root: &Path, folder: String, shared: &Table) -> Result<Self, String> {
+    fn read(root: &Path, folder: String, shared: &Shared<'_>) -> Result<Self, String> {
         let at = format!("{folder}/Cargo.toml");
         let manifest = table(root, &at)?;
         let name = manifest
@@ -180,15 +198,16 @@ impl Dependency {
         name: &str,
         given: &Value,
         folder: &str,
-        shared: &Table,
+        shared: &Shared<'_>,
     ) -> Result<Self, String> {
         let inherits = given.get("workspace").and_then(Value::as_bool) == Some(true);
         // A path is from the manifest that gives it.
         let (source, from) = if inherits {
-            let shared = shared
+            let given = shared
+                .dependencies
                 .get(name)
                 .ok_or("the workspace's dependencies do not have it")?;
-            (shared, "")
+            (given, shared.from)
         } else {
             (given, folder)
         };

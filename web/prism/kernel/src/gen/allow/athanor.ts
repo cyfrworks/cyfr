@@ -5,6 +5,3 @@
 
 /** What the kernel forwards for a frame, of `athanor`. */
 export const operations: readonly string[] = ["athanor.erase","athanor.get"];
-export const streams: readonly string[] = [];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

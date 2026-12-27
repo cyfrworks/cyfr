@@ -34,7 +34,7 @@ pub struct Decision {
     pub ended: bool,
 }
 
-/// The last decision `sanctum` has written.
+/// The number of the last decision `sanctum` has written.
 pub async fn last_decision(sanctum: &Sanctum) -> u64 {
     let core = sanctum.core.clone();
     let read = sanctum
@@ -44,7 +44,8 @@ pub async fn last_decision(sanctum: &Sanctum) -> u64 {
     read.await.expect("the decisions are counted")
 }
 
-/// Every decision `sanctum` has written after its first `after`, in order.
+/// Every decision `sanctum` keeps of those after the number `after`, in
+/// order.
 pub async fn decisions(sanctum: &Sanctum, after: u64) -> Vec<Decision> {
     let core = sanctum.core.clone();
     let read = sanctum.core.store.read(move |tx| {

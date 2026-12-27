@@ -129,16 +129,17 @@ async fn an_offer_is_reached_by_the_seats_of_its_two_people_alone() {
     raw.idem = Some("k1".to_owned());
     let gate = home.opus.sanctum.gate();
     let call = gate.admit::<FileOffer>(&caller, raw).await.unwrap();
+    let key = call.key().unwrap().key().to_owned();
     let offer = home.files().offer(call).await.unwrap().made().id;
 
     let reaches = async |who| {
-        let (thread, id) = (home.thread, offer.to_string());
+        let (thread, id, key) = (home.thread, offer.to_string(), key.clone());
         let reached = home.opus.sanctum.store().write(Lane::Control, move |tx| {
             let rows = tx.shared(&arca::testkit::seated(tx, thread, who));
             let found = find(&rows, offer).is_ok();
             let all = [("offer_id", Value::Text("p")), ("most", stored(500))];
             let listed: Vec<Offer> = rows.many(OFFERS, all)?;
-            let key = [("call_key", Value::Text("k1"))];
+            let key = [("call_key", Value::Text(&key))];
             let under: Option<Made> = rows.one(OFFERED_UNDER, key)?;
             // It is asked to end as it is, which changes nothing of it.
             let same = [

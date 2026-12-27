@@ -4,13 +4,13 @@
 //! Sessions and devices in a home: how a device is let in, what it unlocks
 //! and locks, and what ends with it.
 
+use prima::device::Id;
+use prima::device::cert::Certificate;
+use prima::device::proof::{Binding, Challenge, Proof};
+use prima::device::unlock::{SESSION_LIFETIME_MS, TICKET_LIFETIME_MS};
+use prima::device::wire::{Admission, FromDevice, Hello};
 use prima::identity::Identifier;
 use prima::json as wire;
-use sanctum::device::Id;
-use sanctum::device::cert::Certificate;
-use sanctum::device::proof::{Binding, Challenge, Proof};
-use sanctum::device::unlock::{SESSION_LIFETIME_MS, TICKET_LIFETIME_MS};
-use sanctum::device::wire::{Admission, FromDevice, Hello};
 use sanctum::ops::{
     AthanorGet, AthanorHandlers, DoorAllow, DoorDeny, DoorHandlers, InvitationCreate,
     InvitationHandlers, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle,
