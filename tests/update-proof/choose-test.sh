@@ -13,6 +13,8 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The choice a home of V2 is updated from is held by a test of its own.
+[ "${RELEASE_BOOT_STACK:-}" != v2 ] || exec bash "$HERE/choose-v2-test.sh"
 # shellcheck source=tests/update-proof/choose.sh
 . "$HERE/choose.sh"
 

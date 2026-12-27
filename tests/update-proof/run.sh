@@ -106,7 +106,14 @@
 # Exits 0 when every check passed, 1 when one failed or the run broke,
 # 69 without a prerequisite or with the fixed names held, 130 and 143 on
 # INT and TERM.
+#
+# Under RELEASE_BOOT_STACK=v2 it is run-v2.sh, which proves it of a home of V2
+# and takes the options that says.
 set -euo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/run-v2.sh" "$@"
+fi
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
