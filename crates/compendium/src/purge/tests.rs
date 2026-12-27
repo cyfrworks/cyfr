@@ -13,7 +13,7 @@ use super::*;
 use crate::rows;
 use crate::seed::Shipped;
 use crate::tables::{
-    ADD_ACTIVATION, ADD_LAYOUT, ADD_ORDER, ADD_SOURCE, ADD_STATE, FIRST_SERVED, LAYOUT, ORDERS,
+    ADD_ACTIVATION, ADD_LAYOUT, ADD_ORDER, ADD_SOURCE, ADD_STATE, LAYOUT, ORDERS, SERVED_OF,
     SERVES, SOURCE, STATE_AFTER,
 };
 use crate::testkit::seed_folder;
@@ -195,14 +195,19 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                 held += usize::from(rows::origin(&rows, entry)?.is_some());
                 held += usize::from(rows::activated(&rows, entry)?.is_some());
             }
-            left.push((versions, held));
+            let scope = ScopeId::Athanor(of).to_string();
+            let frames = [
+                ("files_scope", Value::Text(&scope)),
+                ("from", Value::Text("")),
+                ("until", Value::Text("~")),
+            ];
+            let served: Vec<There> = tx.home::<CompendiumTables>().many(SERVED_OF, frames)?;
+            left.push((versions, held, served.len()));
         }
-        let home = tx.home::<CompendiumTables>();
-        let served: Vec<There> = home.many(FIRST_SERVED, ())?;
-        let ordered: Vec<There> = home.many(ORDERS, ())?;
-        Ok::<_, Refusal>((left, served.len(), ordered.len()))
+        let ordered: Vec<There> = tx.home::<CompendiumTables>().many(ORDERS, ())?;
+        Ok::<_, Refusal>((left, ordered.len()))
     });
-    let expected = (vec![(0, 0), (count, 2 * count)], count, count);
+    let expected = (vec![(0, 0, 0), (count, 2 * count, count)], count);
     assert_eq!(left.await.unwrap(), expected);
     store.collect().await.unwrap();
     for (of, artifact) in artifacts {

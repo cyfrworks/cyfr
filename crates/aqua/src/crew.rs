@@ -535,6 +535,41 @@ impl Crew {
     }
 }
 
+/// What a person does to the rules and to the files of their packs, which no
+/// operation does yet.
+#[cfg(feature = "testkit")]
+impl Crew {
+    pub(crate) fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusal> {
+        let content = Content::Text {
+            text,
+            tools: None,
+            brain: None,
+        };
+        changes(rows, (RULES, "rules"), content)
+    }
+
+    pub(crate) fn changes_file(rows: &AthanorTx<'_, '_>, file: SeedFile) -> Result<u64, Refusal> {
+        let name = format!("{FILES}{}", file.path);
+        let content = Content::File(file.staged, file.charge);
+        changes(rows, (&name, "file"), content)
+    }
+}
+
+#[cfg(feature = "testkit")]
+fn changes(
+    rows: &AthanorTx<'_, '_>,
+    (name, kind): (&str, &str),
+    content: Content<'_>,
+) -> Result<u64, Refusal> {
+    let stands = one(rows, name)?;
+    let set = Set {
+        retired: false,
+        shipped: stands.as_ref().and_then(|row| row.shipped.as_deref()),
+        offered: false,
+    };
+    revise(rows, (name, kind), content, stands.as_ref(), set)
+}
+
 /// One thing a release ships, as `Crew::seed` brings it.
 fn ships(
     rows: &AthanorTx<'_, '_>,

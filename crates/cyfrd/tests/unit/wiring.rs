@@ -301,7 +301,7 @@ async fn what_a_description_names_and_is_not_there_opens_nothing() {
     let mut description = described(&whole).ok().unwrap();
     assert_eq!(
         Prepared::of(&mut description).ok().unwrap().shipped.len(),
-        3
+        compendium::SHIPPED.len()
     );
 }
 

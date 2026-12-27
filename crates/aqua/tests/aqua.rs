@@ -18,6 +18,8 @@ mod conformance;
 mod live;
 #[path = "aqua/program.rs"]
 mod program;
+#[path = "aqua/seed.rs"]
+mod seed;
 #[path = "aqua/turns.rs"]
 mod turns;
 #[path = "aqua/waiting.rs"]

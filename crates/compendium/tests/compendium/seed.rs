@@ -12,8 +12,9 @@ use arca::ScopedRead;
 use compendium::ops::{FrameHandlers, FrameOpen, FrameOpenArgs};
 use compendium::ports::Facts;
 use compendium::testkit::{FakeBuilds, seed_folder};
-use compendium::{Compendium, Shipped};
+use compendium::{Compendium, SHIPPED, Shipped};
 use prima::digest::Digest;
+use prima::entry::EntryKind;
 use prima::task::Exit;
 use prima::teller::Placement;
 use prima::{AthanorId, Class, FrameId, Ingress, Refusal};
@@ -40,8 +41,64 @@ fn athanor(number: u8) -> AthanorId {
 async fn filled(athanor: AthanorId) -> Home {
     let home = Home::new();
     let shipped = Shipped::all(&seed_folder()).unwrap();
-    assert_eq!(home.fill(athanor, &shipped).await, Ok(3));
+    assert_eq!(home.fill(athanor, &shipped).await, Ok(SHIPPED.len()));
     home
+}
+
+/// The entries of the seed folder, each at its version, by its folders.
+fn in_the_folder() -> Vec<String> {
+    let below = |folder: &Path| {
+        let items = std::fs::read_dir(folder).unwrap();
+        items.map(|item| item.unwrap().path()).collect::<Vec<_>>()
+    };
+    let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+    let mut found = Vec::new();
+    for namespace in below(&seed_folder().join("entries")) {
+        for kind in below(&namespace) {
+            for named in below(&kind) {
+                for version in below(&named) {
+                    let [of, kind, named, version] =
+                        [&namespace, &kind, &named, &version].map(|it| name(it));
+                    found.push(format!("{kind}:{of}.{named}:{version}"));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn every_entry_the_release_ships_is_read_whole_and_runs_in_a_new_athanor() {
+    assert_eq!(in_the_folder(), SHIPPED);
+    let shipped = Shipped::all(&seed_folder()).unwrap();
+    let athanor = athanor(15);
+    let home = Home::new();
+    assert_eq!(home.fill(athanor, &shipped).await, Ok(SHIPPED.len()));
+    for one in shipped {
+        let named = one.entry().clone();
+        let read = home.read(athanor, move |compendium, rows| {
+            // The one that is active, as the release has it.
+            let unversioned = named.unversioned();
+            let entries = compendium.entries();
+            let view = entries.inspect(rows, &unversioned)?;
+            assert_eq!(view.entry, named);
+            assert_eq!(view.manifest, one.manifest());
+            let version = entries.version(rows, &unversioned)?;
+            match named.kind {
+                EntryKind::Reagent => {
+                    let runnable = entries.runnable(rows, &unversioned)?;
+                    assert_eq!(runnable.artifact.digest, one.artifact());
+                }
+                EntryKind::Tincture => {
+                    let policy = entries.frame_policy(rows, &version)?;
+                    assert_eq!(policy.entry(), &named);
+                }
+            }
+            Ok(())
+        });
+        read.await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -349,6 +406,44 @@ fn bytes_that_are_no_component_and_a_manifest_of_another_entry_are_not_read() {
     assert_eq!(refused.unwrap_err().reason.as_str(), "seed_unreadable");
 }
 
+/// A link, whichever part of an entry it stands for, is not followed: the rest
+/// of a release is not read without it either.
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_release_is_not_read() {
+    use std::os::unix::fs::symlink;
+
+    let page = |tag: &str| {
+        let folder = tincture("linked", "1.0.0");
+        std::fs::write(folder.join("outside.html"), tag).unwrap();
+        folder
+    };
+    let refused = |root: &Path, named: &str| {
+        let refused = Shipped::read(root, &entry(named)).map(drop);
+        assert_eq!(refused.unwrap_err().reason.as_str(), "seed_unreadable");
+    };
+    let at = "entries/local/t/linked/1.0.0";
+    for path in ["index.html", "cyfr-manifest.json", "beside.js", "assets"] {
+        let root = page("outside");
+        let link = root.join(at).join(path);
+        drop(std::fs::remove_file(&link));
+        symlink(root.join("outside.html"), link).unwrap();
+        refused(&root, "t:local.linked:1.0.0");
+    }
+    // The folder of a version, of an entry, or of a kind.
+    for part in [at, "entries/local/t/linked", "entries/local/t"] {
+        let root = page("outside");
+        std::fs::rename(root.join(part), root.join("elsewhere")).unwrap();
+        symlink(root.join("elsewhere"), root.join(part)).unwrap();
+        refused(&root, "t:local.linked:1.0.0");
+    }
+    let root = release("first", "linked", "1.0.0", "");
+    let component = root.join("entries/local/r/linked/1.0.0/reagent.wasm");
+    std::fs::rename(&component, root.join("elsewhere.wasm")).unwrap();
+    symlink(root.join("elsewhere.wasm"), component).unwrap();
+    refused(&root, "r:local.linked:1.0.0");
+}
+
 #[tokio::test]
 async fn two_copies_of_one_version_with_other_bytes_fill_nothing() {
     let home = Home::new();
@@ -444,7 +539,7 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     });
     assert_eq!(left.await, Ok([true; 3]));
     // And the same fill, committed, is whole.
-    assert_eq!(home.fill(athanor(14), &shipped).await, Ok(3));
+    assert_eq!(home.fill(athanor(14), &shipped).await, Ok(SHIPPED.len()));
 }
 
 /// Signs `account` in at a home whose Gate decides by its own rows.
