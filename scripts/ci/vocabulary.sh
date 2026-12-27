@@ -41,7 +41,7 @@ if [ "$(uname -s)" = Darwin ]; then regex=-P; fi
 
 paths='apps config wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Dockerfile.locus docker-entrypoint.sh .env.example .env.locus.example .gitignore .dockerignore README.md ARCHITECTURE.md CONTRIBUTING.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md'
 paths+=' Cargo.lock Cargo.toml clippy.toml deny.toml rust-toolchain.toml
-  Dockerfile.cyfrd Dockerfile.cyfrd.dockerignore deploy/v2 web/prism seed/aqua
+  Dockerfile.cyfrd Dockerfile.cyfrd.dockerignore deploy/v2 web/prism seed/aqua seed/aqua-v2
   contracts/admission.json contracts/authority.json contracts/catalog contracts/gen contracts/generated contracts/schema
   crates/aqua crates/aqua-core crates/aqua-memory crates/arca crates/bridges crates/build crates/compendium
   crates/opus crates/prima crates/sanctum crates/teller crates/workspace-check'
@@ -262,9 +262,25 @@ fi
 # an athanor's tree is a tenant root: Arca.Storage.tenant_roots/0,
 # read from the @layout that builds it.
 python3 -I scripts/ci/storage-diagrams.py README.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md || fail=1
-# Tracked seed media holds the two seed roots alone.
-if git ls-files 'seed/*' | grep -vE '^seed/(entries|aqua)/' | grep -q .; then
-  echo "::error::seed/ carries only its two roots, entries/ and aqua/"; fail=1
+# Tracked seed media holds its roots alone: entries/, aqua/ and aqua-v2/,
+# which is what V2 tells Aqua and is a root only until it takes aqua/'s
+# place. The list is read whole before it is judged, so that neither a git
+# that fails nor a pipe that closes early reads as nothing found.
+if seeds="$(git ls-files 'seed/*')"; then
+  strays=''
+  while IFS= read -r path; do
+    case $path in
+      seed/entries/* | seed/aqua/* | seed/aqua-v2/*) ;;
+      *) strays+="$path"$'\n' ;;
+    esac
+  done <<< "$seeds"
+  if [ -n "$strays" ]; then
+    echo "::error::seed/ carries only its roots, entries/, aqua/ and aqua-v2/"
+    printf '%s' "$strays"
+    fail=1
+  fi
+else
+  echo "::error::the tracked files of seed/ could not be listed"; fail=1
 fi
 # The deployment shell spells the volume/seed layout outside Elixir
 # — compose mounts, the Docker seed bake, the init template, the

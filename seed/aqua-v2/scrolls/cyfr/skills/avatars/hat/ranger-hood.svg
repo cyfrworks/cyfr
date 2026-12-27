@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#325b64">
+  <g stroke-linecap="round" stroke-linejoin="round" data-layer="behind">
+    <path d="M98 352 C82 266 96 170 142 110 C180 62 222 36 256 20 C290 36 332 62 370 110 C416 170 430 266 414 352 Z" fill="var(--main, #1d353c)" stroke="var(--main, #132429)" stroke-width="11" />
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M84 352 C74 268 88 172 134 106 C172 52 222 32 256 16 C290 32 340 52 378 106 C424 172 438 268 428 352 L396 362 C406 278 394 202 362 166 C334 136 290 132 256 156 C222 132 178 136 150 166 C118 202 106 278 116 362 Z" fill="var(--main, #325b64)" stroke="var(--main, #132429)" stroke-width="11" />
+    <path d="M144 114 C178 68 220 44 256 30 C244 64 238 102 248 142 C210 124 166 134 136 172 C122 146 130 132 144 114 Z" fill="var(--main, #528691)" />
+    <path d="M114 276 Q102 228 118 184 M398 276 Q410 228 394 184" fill="none" stroke="var(--main, #1e3940)" stroke-width="8" />
+    <path d="M132 332 C120 260 128 194 156 162 C182 134 224 132 256 154 C288 132 330 134 356 162 C384 194 392 260 380 332" fill="none" stroke="var(--main, #1e3940)" stroke-width="12" />
+    <g fill="none" data-from="48">
+      <path d="M116 318 C108 248 118 188 148 156 C178 124 222 122 256 146 C290 122 334 124 364 156 C394 188 404 248 396 318" stroke-width="8.5" stroke="var(--glow, #55d5ef)" />
+      <path d="M256 130 L268 146 L256 162 L244 146 Z" stroke="var(--main, #132429)" stroke-width="5" fill="var(--glow, #55d5ef)" />
+    </g>
+  </g>
+</svg>

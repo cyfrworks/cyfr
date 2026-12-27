@@ -2701,6 +2701,37 @@ plant_unit "vocabulary.sh refuses a retired function name in exported camel case
 plant_unit "vocabulary.sh refuses a retired field name in exported camel case" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "var Comp""onentMembers = map[string]bool{}"
 
+# A seed root nobody named is refused however many files it holds: a list
+# as long as this one outlives a reader that stops at its first line.
+label="vocabulary.sh refuses another root of seed/, of many files"
+mkdir -p seed/elsewhere/scrolls/cyfr/skills/avatars
+for n in $(seq 75); do
+  printf 'x\n' > "seed/elsewhere/scrolls/cyfr/skills/avatars/a-part-of-a-face-$n.svg"
+done
+git add -N seed/elsewhere
+run scripts/ci/vocabulary.sh
+if [ "$code" -eq 1 ] && [ ! -s "$scratch/err" ] && grep -qF "seed/ carries only its roots" "$scratch/out" &&
+  [ "$(grep -c '^seed/elsewhere/' "$scratch/out")" -eq 75 ]; then pass "$label"; else fail "$label"; fi
+git rm -rq --cached seed/elsewhere
+rm -rf seed/elsewhere
+
+label="vocabulary.sh refuses a seed/ whose files git cannot list"
+mkdir "$scratch/no-list"
+cat > "$scratch/no-list/git" <<SH
+#!/bin/sh
+[ "\$1 \$2" = "ls-files seed/*" ] && exit 128
+exec "$(command -v git)" "\$@"
+SH
+chmod +x "$scratch/no-list/git"
+PATH="$scratch/no-list:$PATH" run scripts/ci/vocabulary.sh
+if [ "$code" -eq 1 ] && grep -qF "the tracked files of seed/ could not be listed" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="vocabulary.sh reads what V2 tells Aqua"
+printf 'A %s runs here.\n' "cata""lyst" >> seed/aqua-v2/rules.md
+run scripts/ci/vocabulary.sh
+if [ "$code" -eq 1 ] && grep -qF "seed/aqua-v2/rules.md:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+git checkout -q -- seed/aqua-v2/rules.md
+
 # A dependency's own name that holds a listed form as a prefix of a longer
 # word is not CYFR's: wit-component's embed_component_metadata passes.
 label="vocabulary.sh passes a dependency's name that holds a listed form inside a longer word"

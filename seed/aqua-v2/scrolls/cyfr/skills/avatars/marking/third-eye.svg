@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas">
+  <g stroke-linecap="round" stroke-linejoin="round" stroke="var(--line, #775927)" data-from="48">
+    <path d="M208 228 Q256 184 304 228 Q256 268 208 228 Z" fill="var(--glow-core, #c4f0f9)" stroke-width="10" />
+    <circle cx="256" cy="226" r="18" fill="var(--glow, #55d5ef)" stroke-width="6" />
+    <path d="M256 188 V178 M226 196 L219 186 M286 196 L293 186" fill="none" stroke="var(--glow, #55d5ef)" stroke-width="7" />
+  </g>
+  <path d="M204 222 Q256 170 308 222 Q256 274 204 222 Z" fill="var(--glow, #55d5ef)" stroke="var(--line, #775927)" stroke-width="8" stroke-linejoin="round" data-below="48" />
+</svg>

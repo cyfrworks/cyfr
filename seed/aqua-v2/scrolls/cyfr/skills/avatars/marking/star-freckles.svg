@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#4a3a5e" stroke-linecap="round" stroke-linejoin="round">
+  <g fill="var(--glow, #55d5ef)" stroke="var(--main, #2a2038)" stroke-width="6">
+  <path d="M165 282L178 312L206 325L178 338L165 368L152 338L124 325L152 312ZM347 282L360 312L388 325L360 338L347 368L334 338L306 325L334 312Z"/>
+  <g data-from="48"><circle cx="200" cy="296" r="8"/><circle cx="132" cy="358" r="8"/><circle cx="312" cy="296" r="8"/><circle cx="380" cy="358" r="8"/></g>
+  </g>
+</svg>
