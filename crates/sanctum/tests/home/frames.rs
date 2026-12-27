@@ -317,10 +317,10 @@ impl Entered {
     }
 }
 
-/// The page `thread` has of its own.
-fn page_of(thread: SharedThreadId) -> NewFrame {
+/// The page `thread` has of its own, whose manifest is `manifest`.
+fn page_of(thread: SharedThreadId, manifest: Digest) -> NewFrame {
     NewFrame {
-        manifest: page_manifest(),
+        manifest,
         ..new(FrameBinding::Shared(thread))
     }
 }
@@ -358,9 +358,19 @@ impl Apps {
 
     /// A frame of `thread`, from a seat a test hands out.
     pub(super) async fn at(&self, caller: &Caller, thread: SharedThreadId) -> FrameId {
+        self.at_page(caller, thread, page_manifest()).await
+    }
+
+    /// A frame of `thread`, whose page is the one of `manifest`.
+    pub(super) async fn at_page(
+        &self,
+        caller: &Caller,
+        thread: SharedThreadId,
+        manifest: Digest,
+    ) -> FrameId {
         let person = person_of(caller);
         let opens: Opens = Box::new(move |sanctum, tx, grant, session| {
-            let (seat, frame) = (seated(tx, thread, person), page_of(thread));
+            let (seat, frame) = (seated(tx, thread, person), page_of(thread, manifest));
             sanctum
                 .frames()
                 .open_seated(tx, grant, &seat, session, frame)
