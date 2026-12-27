@@ -1,0 +1,6 @@
+{
+  "comment": "What keeps a browser to TLS once it came by it. value is the one Strict-Transport-Security there is, which each answer carries once, whoever says it: the home (crates/emissary), cyfr-hostd, which says it in the home's place, and Caddy, which does too (deploy/v2/Caddyfile). It is said where the browser came by TLS, with a refusal as with anything else, and not where the name it asked for is no home's. hosts are some it is said to, each as a request's Host has it in lower case, and hosts_refused those it is never said to: this machine's own, where it would hold for every port.",
+  "value": "max-age=63072000; includeSubDomains",
+  "hosts": ["home.example", "home.example:8443", "localhost.example", "my-localhost", "127.0.0.1.example", "a-1.tail0123.ts.net"],
+  "hosts_refused": ["localhost", "localhost:8443", "home.localhost", "a.b.localhost:4000", "127.0.0.1", "127.0.0.1:4000", "[::1]", "[::1]:4000"]
+}

@@ -383,6 +383,16 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 		places = append(places, place{"status_fd", fdPlace(fd)})
 	}
 	may(top, "directory_roots", certificates)
+	may(top, "chat_socket_roots", certificates)
+	// How often an account is read and how long it is believed. Each is the
+	// usual, the most there is, where nothing is said of it.
+	poll, polls := may(top, "account_poll_ms", whole(2_000, 300_000))
+	if !polls {
+		poll = 300_000
+	}
+	if lasts, there := may(top, "account_freshness_ms", whole(10_000, 86_400_000)); there && lasts < 3*poll {
+		top.wrong("account_freshness_ms", "is less than 3 times account_poll_ms")
+	}
 	may(top, "prism", path)
 	may(top, "seed", path)
 	may(top, "telegram_api", text)

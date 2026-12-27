@@ -96,7 +96,7 @@ pub use gate::{
 pub use grants::{Addresses, CameBack};
 pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
 pub use people::{
-    ATHANOR_MADE, AthanorMade, Challenge, NewSession, People, SessionToken, SignInAnswer,
+    ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
 };
 pub use ports::{
     Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
@@ -143,6 +143,7 @@ struct Core {
     entries: Arc<dyn EntryFacts>,
     tools: Arc<dyn ToolProxy>,
     directory: Arc<dyn DirectoryTransport>,
+    freshness: Freshness,
     custody: Custody,
     chats: ports::Chats,
     /// The accounts whose tokens are being changed now.
@@ -260,6 +261,7 @@ impl Sanctum {
             entries: ports.entries,
             tools: ports.tools,
             directory: ports.directory,
+            freshness: ports.freshness,
             custody: ports.custody,
             chats: ports.chats,
             renewals: grants::Renewals::default(),

@@ -14,6 +14,8 @@ use sanctum::ops::{
 /// How long the home keeps what nobody reads any more.
 const KEPT_MS: u64 = 30 * 24 * 60 * MINUTE_MS;
 
+use std::time::Duration;
+
 use arca::testkit::read_by_hand;
 use prima::SharedThreadId;
 use prima::task::Exit;
@@ -1306,6 +1308,60 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
             assert_eq!(asks(&home, caller).await, Ok(()), "{by_device}");
         }
         assert_eq!(holds().await, Ok(me));
+    }
+}
+
+/// A home that is told to hold accounts to their directory more closely does:
+/// it asks as often as it was told, and believes nobody for longer than that
+/// without an answer, whether they are here already or only sign.
+#[tokio::test]
+async fn a_home_reads_its_accounts_as_often_and_believes_them_as_long_as_it_was_told() {
+    let accounts = Directory::holding(&[&alice(), &bob()]);
+    let home = home_of_parts(None, accounts, |parts| Parts {
+        freshness: Freshness::of(20_000, 60_000).unwrap(),
+        ..parts
+    });
+    let admin = home.alice().await;
+    home.directory.reachable(false);
+    home.clock.advance_ms(59_999);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(asks(&home, &admin).await, Ok(()));
+    assert!(
+        testing::signs_in(&home.sanctum, &alice(), ORIGIN)
+            .await
+            .is_ok()
+    );
+
+    home.clock.advance_ms(1);
+    let late = testing::signs_in(&home.sanctum, &alice(), ORIGIN).await;
+    assert_eq!(
+        late.map(drop).unwrap_err().reason.as_str(),
+        "directory_unread"
+    );
+    assert_eq!(asks(&home, &admin).await, Ok(()), "nobody has looked yet");
+    testing::follow_all(&home.sanctum).await;
+    let unread = asks(&home, &admin).await.unwrap_err();
+    assert_eq!(unread.reason.as_str(), "directory_unread");
+    home.directory.reachable(true);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(asks(&home, &admin).await, Ok(()));
+}
+
+/// How often the logs are asked for is what the home was told, and the usual
+/// where it was told nothing.
+#[tokio::test(start_paused = true)]
+async fn the_logs_are_asked_for_as_often_as_the_home_was_told() {
+    let told = Freshness::of(20_000, 60_000).unwrap();
+    for freshness in [told, Freshness::default()] {
+        let accounts = Directory::holding(&[&alice(), &bob()]);
+        let home = home_of_parts(None, accounts, |parts| Parts { freshness, ..parts });
+        home.alice().await;
+        home.directory.asked();
+        // Once as it opens, and three times after.
+        let lasts = Duration::from_millis(freshness.poll_ms() * 7 / 2);
+        let over = tokio::time::timeout(lasts, testing::follows(&home.sanctum)).await;
+        assert!(over.is_err(), "it follows for as long as the home is open");
+        assert_eq!(home.directory.asked(), vec![alice().identifier; 4]);
     }
 }
 

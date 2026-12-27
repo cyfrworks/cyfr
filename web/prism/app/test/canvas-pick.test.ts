@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What a person picks out in a scene: a ray that meets a part at rest says
+// where in the file it met it; one that meets a part that is skinned,
+// morphed or moving says only where in the scene; and a choice made by
+// keyboard names no place at all.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { CompressedTexture, Raycaster, type Skeleton, SkinnedMesh, Vector3 } from "three";
+
+import { inspectGlb } from "../src/canvas/glb.ts";
+import { buildModel, textureOf } from "../src/canvas/gltf3d.ts";
+import { chosen, pickOf, pointing } from "../src/canvas/pick.ts";
+import { DESK } from "../src/canvas/preflight.ts";
+import { buildScene, castRay } from "../src/canvas/scene3d.ts";
+import type { NodeView, Pick } from "../src/canvas/types.ts";
+import { BLOB, GlbFile, SQUARE, view } from "./canvas.ts";
+
+const SCENE = view("yard", { scene: { ground: "grid", unit: "m" } }, { rect: { x: 0, y: 0, w: 640, h: 400 } });
+const within = (node: string, is: NodeView["is"], more: Partial<NodeView> = {}) => view(node, is, { inside: "yard", ...more });
+
+/** A scene of `nodes`, the model among them made from `file`. */
+async function scene(nodes: NodeView[], file?: Uint8Array, whole = true) {
+  const read = file ? inspectGlb(file, DESK, 16) : undefined;
+  if (read && "refused" in read) throw new Error(read.refused);
+  const model = read ? await buildModel(read.ok, async () => undefined) : undefined;
+  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), texture: () => undefined });
+  /** What a ray from `from`, looking down -Z, picks. */
+  const pick = (from: [number, number, number]): { node: string; pick: Pick } | undefined => {
+    const met = castRay(built, new Raycaster(new Vector3(...from), new Vector3(0, 0, -1)), () => whole);
+    return met && { node: met.node, pick: pickOf(met.hit) };
+  };
+  return { built, pick };
+}
+
+/** A square plate, tagged as one flat face, with whatever else a test puts in the file. */
+function plate(change: (file: GlbFile) => void = () => {}): Uint8Array {
+  const file = new GlbFile();
+  file.mesh(SQUARE.positions, SQUARE.indices, { name: "plate", mesh: { extras: { sculta_surfaces: [{ k: "plane" }, { k: "cyl" }] } }, primitive: { extras: { sculta_tri_surfaces: [[1, 2], [1, -1]] } } });
+  change(file);
+  return file.done();
+}
+const bracket = (more: object = {}) => within("bracket", { model: { asset: "bracket_r4", pose: { at: { x: 2_000_000, y: 0, z: 0 } }, ...more } });
+
+test("a ray that meets a part at rest picks the asset, the part, its tagged face, and the place in the scene and in the file", async () => {
+  const { pick } = await scene([bracket()], plate());
+  // The model stands two metres along X: the file's own space begins there.
+  assert.deepEqual(pick([2.75, 0.25, 5]), {
+    node: "bracket",
+    pick: { asset: BLOB, node_index: 0, part_name: "plate", surface: { index: 2, form: "cylinder" }, world: { x: 2_750_000, y: 250_000, z: 0 }, point: { x: 750_000, y: 250_000, z: 0 }, normal: { x: 0, y: 0, z: 1_000_000 } },
+  });
+  // The other triangle belongs to the first face, whichever way it faces.
+  assert.deepEqual(pick([2.25, 0.75, 5])?.pick.surface, { index: 1, form: "plane" });
+  assert.equal(pick([9, 9, 5]), undefined);
+});
+
+test("a face is marked only where the home's facts and the file agree that its tags are whole", async () => {
+  const unsure = await scene([bracket()], plate(), false);
+  const met = unsure.pick([2.75, 0.25, 5])?.pick;
+  assert.deepEqual([met?.surface, met?.node_index, met?.point], [undefined, 0, { x: 750_000, y: 250_000, z: 0 }]);
+  const broken = await scene([bracket()], plate((file) => (file.json.meshes[0].primitives[0].extras.sculta_tri_surfaces = [[5, 1]])));
+  assert.deepEqual([broken.pick([2.75, 0.25, 5])?.pick.surface, broken.pick([2.75, 0.25, 5])?.pick.part_name], [undefined, "plate"]);
+});
+
+test("on a skinned part a pick says where in the scene it was met, and no place in the file", async () => {
+  const skinned = plate((file) => {
+    file.json.nodes.push({ name: "bone" });
+    file.json.scenes[0].nodes = [0, 1];
+    file.json.skins = [{ joints: [1] }];
+    file.json.nodes[0].skin = 0;
+    Object.assign(file.json.meshes[0].primitives[0].attributes, { JOINTS_0: file.list(new Uint8Array(16), "VEC4"), WEIGHTS_0: file.list(new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), "VEC4") });
+  });
+  const { pick } = await scene([bracket()], skinned);
+  assert.deepEqual(pick([2.75, 0.25, 5])?.pick, { asset: BLOB, node_index: 0, part_name: "plate", surface: { index: 2, form: "cylinder" }, world: { x: 2_750_000, y: 250_000, z: 0 } });
+});
+
+test("on a morphed part, and on one that a movement moves, a pick has the scene's place alone", async () => {
+  const morphed = await scene([bracket()], plate((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }])));
+  assert.deepEqual(Object.keys(morphed.pick([2.75, 0.25, 5])?.pick ?? {}).sort(), ["asset", "node_index", "part_name", "surface", "world"]);
+
+  const moving = plate((file) => {
+    file.json.nodes.push({ name: "arm", children: [0] });
+    file.json.scenes[0].nodes = [1];
+    file.json.animations = [{ name: "Wave", channels: [{ sampler: 0, target: { node: 1, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }];
+  });
+  // While it plays, the plate hangs from an arm that moves: it is not where the file has it.
+  const playing = await scene([bracket({ plays: "Wave" })], moving);
+  assert.deepEqual([playing.built.mixers.length, playing.pick([2.75, 0.25, 5])?.pick.point, playing.pick([2.75, 0.25, 5])?.pick.world], [1, undefined, { x: 2_750_000, y: 250_000, z: 0 }]);
+  // The same file at rest is met in the file's own space.
+  const still = await scene([bracket()], moving);
+  assert.deepEqual([still.built.mixers.length, still.pick([2.75, 0.25, 5])?.pick.point], [0, { x: 750_000, y: 250_000, z: 0 }]);
+});
+
+test("a solid and a block world are picked by the geometry the view on the screen named, in the node's own space", async () => {
+  const hut = { edge: 500_000, blocks: [{ key: "plank", material: { color: "#a9784a", rough: 900 } }], fills: [{ from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 1, z: 1 }, block: "plank" }] };
+  const { pick } = await scene([
+    within("crate", { solid: { form: "cuboid", size: { x: 1_000_000, y: 1_000_000, z: 1_000_000 }, pose: { at: { x: -3_000_000, y: 0, z: 0 } } } }, { geometry: "sha256:crate" }),
+    within("hut", { voxels: hut }, { geometry: "sha256:hut" }),
+    within("sun", { light: { form: "sun", strength: 3000, pose: { turn: { x: -50_000, y: 30_000, z: 0 } } } }),
+  ]);
+  assert.deepEqual(pick([-3.25, 0.1, 5]), { node: "crate", pick: { geometry: "sha256:crate", world: { x: -3_250_000, y: 100_000, z: 500_000 }, point: { x: -250_000, y: 100_000, z: 500_000 }, normal: { x: 0, y: 0, z: 1_000_000 } } });
+  // The hut is two blocks of half a metre each way: its near face is a metre from its far corner.
+  assert.deepEqual(pick([0.75, 0.75, 5]), { node: "hut", pick: { geometry: "sha256:hut", world: { x: 750_000, y: 750_000, z: 1_000_000 }, point: { x: 750_000, y: 750_000, z: 1_000_000 }, normal: { x: 0, y: 0, z: 1_000_000 } } });
+});
+
+test("a scene is built from what the document says: copies, places to look from, measures in the scene's unit, and what is hidden left out", async () => {
+  const { built, pick } = await scene([
+    within("post", { solid: { form: "cylinder", size: { x: 200_000, y: 2_000_000, z: 200_000 }, again: { count: { x: 3, y: 1, z: 1 }, step: { x: 1_000_000, y: 0, z: 0 } } } }, { geometry: "sha256:post" }),
+    within("ghost", { solid: { form: "sphere", size: { x: 1_000_000, y: 1_000_000, z: 1_000_000 }, pose: { at: { x: 0, y: 5_000_000, z: 0 } } } }, { hidden: true }),
+    within("front", { camera: { eye: { x: 0, y: 1_000_000, z: 4_000_000 }, looks_at: { x: 0, y: 1_000_000, z: 0 }, field: 40_000 } }, { name: "Front" }),
+    within("span", { measure: { from: { node: "post", point: { x: 0, y: 0, z: 0 } }, to: { node: "post", point: { x: 2_000_000, y: 0, z: 0 } } } }, { length: 2_000_000 }),
+  ]);
+  // Each copy is met where it stands.
+  assert.deepEqual([0, 1, 2].map((nth) => pick([nth, 0.5, 5])?.node), ["post", "post", "post"]);
+  assert.equal(pick([0, 5, 5]), undefined);
+  assert.deepEqual(built.bookmarks.map(({ node, name, field, eye }) => [node, name, field, eye.toArray()]), [["front", "Front", 40, [0, 1, 4]]]);
+  assert.deepEqual(built.labels.map(({ node, says, at }) => [node, says, at.toArray()]), [["span", "2 m", [1, 0, 0]]]);
+});
+
+test("a choice made by keyboard or from the outline names the part and the face, and never a place that was hit", () => {
+  const picked = chosen({ asset: BLOB }, 3, "plate", { index: 4, form: "cylinder" });
+  assert.deepEqual(picked, { asset: BLOB, node_index: 3, part_name: "plate", surface: { index: 4, form: "cylinder" } });
+  assert.deepEqual(chosen({ geometry: "sha256:crate" }), { geometry: "sha256:crate" });
+  // A name longer than 128 characters is left out: it identifies nothing.
+  assert.deepEqual(chosen({ asset: BLOB }, 3, "n".repeat(129)), { asset: BLOB, node_index: 3 });
+  assert.equal(chosen({ asset: BLOB }, 3, "n".repeat(128)).part_name?.length, 128);
+
+  const many = Array.from({ length: 40 }, (_, nth) => `n${nth}`);
+  const said = pointing(57, many, { pick: picked, row: "r7", spot: { x: 10.4, y: -3.6 } });
+  assert.deepEqual([said.revision, said.nodes.length, said.nodes[0], said.row, said.spot, said.pick], [57, 32, "n0", "r7", { x: 10, y: -4 }, picked]);
+  assert.deepEqual(pointing(57, ["bracket"]), { revision: 57, nodes: ["bracket"] });
+});
+
+test("which way a face looks is told by the inverse transpose of what moves its points: under a stretch it leans the other way", async () => {
+  // A triangle that looks along (-1, 0, 1), on a part stretched to twice its width.
+  const file = new GlbFile();
+  file.mesh([0, 0, 0, 1, 0, 1, 0, 1, 0], [0, 1, 2], { name: "ramp", node: { scale: [2, 1, 1] } });
+  const { pick } = await scene([within("ramp", { model: { asset: "bracket_r4" } })], file.done());
+  const met = pick([0.5, 0.25, 5])?.pick;
+  assert.deepEqual([met?.normal, met?.point], [{ x: -447_214, y: 0, z: 894_427 }, { x: 500_000, y: 250_000, z: 250_000 }]);
+});
+
+test("what is made of a file for drawing is exactly what its header was charged for", async () => {
+  const files: [string, Uint8Array][] = [
+    ["a square without normals", plate()],
+    ["a strip", (() => {
+      const strip = new GlbFile();
+      strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
+      return strip.done();
+    })()],
+    ["a fan with no order of its own", (() => {
+      const fan = new GlbFile();
+      fan.mesh(SQUARE.positions, [0], { primitive: { mode: 6 } });
+      delete fan.json.meshes[0].primitives[0].indices;
+      return fan.done();
+    })()],
+    ["a mesh with shapes and its own normals", plate((file) => {
+      file.json.meshes[0].primitives[0].attributes.NORMAL = file.list(new Float32Array(12), "VEC3");
+      file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { NORMAL: file.list(new Float32Array(12), "VEC3") }];
+    })],
+  ];
+  for (const [what, bytes] of files) {
+    const read = inspectGlb(bytes, DESK, 16);
+    assert.ok("ok" in read, what);
+    const model = await buildModel(read.ok, async () => undefined);
+    assert.equal(model.geometry_bytes, read.ok.geometry_bytes, what);
+  }
+});
+
+test("a scene that is let go of lets go of each drawing's own skeleton", async () => {
+  const skinned = plate((file) => {
+    file.json.nodes.push({ name: "bone" });
+    file.json.scenes[0].nodes = [0, 1];
+    file.json.skins = [{ joints: [1] }];
+    file.json.nodes[0].skin = 0;
+    Object.assign(file.json.meshes[0].primitives[0].attributes, { JOINTS_0: file.list(new Uint8Array(16), "VEC4"), WEIGHTS_0: file.list(new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), "VEC4") });
+  });
+  const { built } = await scene([bracket(), within("twin", { model: { asset: "bracket_r4" } })], skinned);
+  const letGo: Skeleton[] = [];
+  built.scene.traverse((object) => {
+    if (!(object instanceof SkinnedMesh)) return;
+    const dispose = object.skeleton.dispose.bind(object.skeleton);
+    object.skeleton.dispose = () => (letGo.push(object.skeleton), dispose());
+  });
+  built.dispose();
+  // Two nodes show the file, and each had a skeleton of its own.
+  assert.deepEqual([letGo.length, new Set(letGo).size], [2, 2]);
+});
+
+test("a texture a transcoder made is put on the graphics card as the blocks it is, a level at a time, and a decoded picture as a picture", () => {
+  const blocks = textureOf({ format: 37_808, width: 8, height: 8, levels: [{ data: new Uint8Array(64), width: 8, height: 8 }, { data: new Uint8Array(16), width: 4, height: 4 }] });
+  assert.ok(blocks instanceof CompressedTexture);
+  assert.deepEqual([blocks.format, blocks.mipmaps?.length, blocks.image.width, blocks.generateMipmaps], [37_808, 2, 8, false]);
+  const plain = textureOf({ width: 4, height: 4 } as never);
+  assert.deepEqual([plain instanceof CompressedTexture, plain.isTexture], [false, true]);
+});
+
+test("an avatar is played by what a host's build gives for it, with the face and the gaze its node asks for, and is let go of with its scene", async () => {
+  const file = new GlbFile();
+  file.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
+  file.json.extensionsUsed = ["VRMC_vrm"];
+  const read = inspectGlb(file.done(), DESK, 16);
+  assert.ok("ok" in read);
+  const model = await buildModel(read.ok, async () => undefined);
+  const did: unknown[] = [];
+  const nodes = [within("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }), within("kiko", { model: { asset: "bracket_r4" } })];
+  const built = buildScene({
+    scene: SCENE,
+    nodes,
+    skipped: new Set(),
+    budget: DESK,
+    colour: () => "#888888",
+    model: () => ({ model, file: read.ok, blob: BLOB, tags: undefined }),
+    texture: () => undefined,
+    // It plays the one that asks for a face, and leaves the other as its file has it.
+    avatar: (of, instance, asked) => (asked.face === undefined ? undefined : { update: (seconds) => void did.push(["update", seconds]), dispose: () => void did.push(["let go", of === read.ok, instance.nodes.length, asked]) }),
+  });
+  assert.deepEqual([[...built.played], built.avatars.length], [["mika"], 1]);
+  built.avatars[0]?.update(0.5);
+  built.dispose();
+  assert.deepEqual(did, [["update", 0.5], ["let go", true, 1, { face: "happy", watches_you: true }]]);
+});

@@ -1,0 +1,761 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The board's third layer: the scenes of a canvas, drawn by one WebGL2
+// context through a region for each. Nothing of it is loaded until the first
+// scene comes into view. A canvas and each scene are held to this screen's
+// budget from the document and its assets' facts before a byte is asked for,
+// and each file from its own header before anything is made of it; what
+// does not fit is a placeholder that says why. One ledger counts what each
+// scene has on the graphics card, by what was made for it. A lost context
+// leaves each scene's last picture, and is made again from the document.
+
+import { button, el } from "../dom.ts";
+import { type Clock, CLOCK } from "./presence.ts";
+import { checked, plus } from "./checked.ts";
+import type { Palette } from "./colours.ts";
+import type { Extensions } from "./extensions.ts";
+import { type Inspected, type Picture, inspectGlb, picture } from "./glb.ts";
+import type { Model } from "./gltf3d.ts";
+import type { BlockBytes } from "./ktx2.ts";
+import { type Hit, pickOf } from "./pick.ts";
+import { type CanvasFit, Ledger, budgetOf, pixelRatio, preflightCanvas, preflightScene } from "./preflight.ts";
+import type { SceneInput } from "./scene3d.ts";
+import { surfacesOf } from "./sculta.ts";
+import type { CanvasStore, Told } from "./store.ts";
+import type { AssetId, Blob, CanvasPort, NodeId, Pick, Point, Rect, Surface } from "./types.ts";
+import { kindOf, propsOf } from "./types.ts";
+
+/** Where a scene is looked at from: an orbit about a point, in metres and radians, with the field in degrees. */
+export interface Look {
+  target: { x: number; y: number; z: number };
+  distance: number;
+  azimuth: number;
+  polar: number;
+  field: number;
+}
+
+/** One scene's part of the drawing surface, in its CSS pixels from the top left. */
+export interface Region {
+  scene: NodeId;
+  rect: Rect;
+  look: Look;
+}
+
+/** What is said beside a scene's drawing. */
+export interface Seen {
+  bookmarks: { node: NodeId; name: string; look: Look }[];
+  /** A look that takes in all of it. */
+  around: Look;
+  /** Something in it plays: it is drawn again each frame. */
+  moves: boolean;
+  /** Measures and annotations: the words that stand in it. */
+  labels: { node: NodeId; says: string }[];
+  /** The nodes whose avatar something plays. */
+  played: NodeId[];
+}
+
+/** What a press in a scene met. */
+export type Met = { node: NodeId; hit: Hit } | undefined;
+
+/** What draws. It is loaded on first use. */
+export interface Staging {
+  resize(width: number, height: number, ratio: number): void;
+  model(file: Inspected): Promise<Model>;
+  /** A picture asset as a texture of a material. What it answers lets go of the texture and of what it was decoded to. */
+  picture(read: Picture): Promise<{ dispose(): void }>;
+  set(scene: NodeId, input: SceneInput): Seen;
+  drop(scene: NodeId): void;
+  frame(shown: readonly Region[], seconds: number): Map<NodeId, (Point | undefined)[]>;
+  cast(region: Region, at: Point, surfaces: (node: NodeId) => boolean): Met | Promise<Met>;
+  dispose(): void;
+}
+
+export interface Viewing {
+  store: CanvasStore;
+  port: CanvasPort;
+  /** What the drawing surface covers: every scene's place is somewhere over it. */
+  host: HTMLElement;
+  palette: Palette;
+  posture(): "desk" | "hand";
+  /** A press in a scene met something of `node`, at the revision that was on the screen when it was made. */
+  picked(scene: NodeId, node: NodeId, pick: Pick, revision: number): void;
+  clock?: Clock;
+  /** What this device's own texture format takes for a block. */
+  block?: BlockBytes;
+  /** What a host's build adds to what is drawn. */
+  extensions?: Extensions;
+  load?: (canvas: HTMLCanvasElement, extensions: Extensions) => Promise<Staging>;
+  /** Runs before the next repaint. */
+  nextFrame?: (run: (ms: number) => void) => void;
+}
+
+/** A context lost this often within a minute is not made again by itself. */
+export const LOSSES = 3;
+export const LOSS_WINDOW_MS = 60_000;
+/** How long a lost context is waited for. */
+export const RESTORE_MS = 5000;
+/** How long a hidden app in a hand keeps what is on its graphics card. */
+export const HIDDEN_MS = 30_000;
+/** How old the last picture of a scene that plays may be. */
+export const POSTER_MS = 1000;
+/** A frame longer than this, in a hand, is drawn with fewer pixels. */
+const SLOW_MS = 24;
+
+const loadStage = async (canvas: HTMLCanvasElement, extensions: Extensions): Promise<Staging> => new (await import("./stage3d.ts")).Stage(canvas, extensions);
+
+/** A look turned about what it looks at, by a stretch of the screen. */
+export const turned = (look: Look, dx: number, dy: number): Look => ({ ...look, azimuth: look.azimuth - dx * 0.008, polar: Math.min(Math.PI - 0.05, Math.max(0.05, look.polar - dy * 0.008)) });
+/** A look moved nearer or further. */
+export const dollied = (look: Look, factor: number): Look => ({ ...look, distance: Math.min(1e5, Math.max(1e-3, look.distance * factor)) });
+/** A look moved across what it sees, so that what was under a finger stays under it: by a stretch of a screen `height` pixels high. */
+export function panned(look: Look, dx: number, dy: number, height: number): Look {
+  const [sinA, cosA, sinP, cosP] = [Math.sin(look.azimuth), Math.cos(look.azimuth), Math.sin(look.polar), Math.cos(look.polar)];
+  const each = (2 * look.distance * Math.tan((look.field * Math.PI) / 360)) / Math.max(1, height);
+  const [right, up] = [-dx * each, dy * each];
+  return { ...look, target: { x: look.target.x + cosA * right - cosP * sinA * up, y: look.target.y + sinP * up, z: look.target.z - sinA * right - cosP * cosA * up } };
+}
+
+interface Shown {
+  slot: HTMLElement;
+  note: HTMLElement;
+  views: HTMLElement;
+  words: HTMLElement;
+  poster: HTMLCanvasElement;
+  /** When its last picture was taken. */
+  posterAt: number;
+  look?: Look;
+  seen?: Seen;
+  /** Every node it held when it was last made. */
+  members: Set<NodeId>;
+  /** Each making has its own number: what an earlier one asked for is dropped. */
+  making: number;
+  /** Calls off what the making there is has asked of the home. */
+  calls: AbortController;
+  models: Map<Blob, { model: Model; file: Inspected }>;
+  textures: Map<AssetId, { dispose(): void }>;
+  /** What it holds in the ledger, by what each charge is for. */
+  charges: Map<string, number>;
+  /** Charges taken for what is still being made, each with the making that took it: it alone gives it back, or the making after it does. */
+  pending: Map<string, number>;
+  /** What its drawing on the screen was made of: the revision of the document, and which node of its name each one in it was. A making that is under way changes none of it until it is drawn. */
+  drawn?: { revision: number; mades: Map<NodeId, number> };
+  /** Pictures of materials whose own first bytes refused them, each by its name, and why. */
+  refused: Map<AssetId, string>;
+  /** It was let go of to make room, and is drawn again when its person asks. */
+  evicted: boolean;
+}
+
+export class Viewports {
+  readonly ledger: Ledger;
+  readonly #to: Viewing;
+  readonly #clock: Clock;
+  readonly #shown = new Map<NodeId, Shown>();
+  readonly #canvas = el("canvas", { class: "cv-gl", "aria-hidden": "true" });
+  readonly #resume = button("Draw 3D again", () => this.#remake(), { class: "cv-resume", hidden: "" });
+  #stage: Staging | undefined;
+  #loading: Promise<Staging | undefined> | undefined;
+  #posture: "desk" | "hand";
+  #asked = false;
+  #last = 0;
+  #slow = false;
+  #sized = "";
+  /** When the context was lost, each time. */
+  #losses: number[] = [];
+  #lost = false;
+  #hidden = false;
+  #waits: (() => void) | undefined;
+  #ended = false;
+  /** Counts what ends everything that is being made: a lost context, a stage let go of, the end. */
+  #life = 0;
+  /** Which scenes and files the canvas holds past what one may, as last worked out. */
+  #eligible = "";
+  /** Counts presses in scenes: an answer to an earlier one is dropped. */
+  #picking = 0;
+
+  constructor(to: Viewing) {
+    this.#to = to;
+    this.#clock = to.clock ?? CLOCK;
+    this.#posture = to.posture();
+    this.ledger = new Ledger(budgetOf(this.#posture).ledger_bytes);
+    this.#canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      this.contextLost();
+    });
+    this.#canvas.addEventListener("webglcontextrestored", () => this.contextRestored());
+  }
+
+  /** Whether anything of the third layer was loaded. */
+  get loaded(): boolean {
+    return this.#loading !== undefined;
+  }
+
+  /** A scene came into view, and is drawn where `slot` is. */
+  show(scene: NodeId, slot: HTMLElement): void {
+    if (this.#shown.get(scene)?.slot === slot) return;
+    this.hide(scene);
+    const shown: Shown = {
+      slot,
+      note: el("p", { class: "cv-scene-note", role: "status" }),
+      views: el("div", { class: "cv-views" }),
+      words: el("div", { class: "cv-words" }),
+      poster: el("canvas", { class: "cv-poster", hidden: "" }),
+      posterAt: Number.NEGATIVE_INFINITY,
+      members: new Set(),
+      making: 0,
+      calls: new AbortController(),
+      models: new Map(),
+      textures: new Map(),
+      charges: new Map(),
+      pending: new Map(),
+      refused: new Map(),
+      evicted: false,
+    };
+    slot.setAttribute("tabindex", "0");
+    slot.append(shown.poster, shown.words, shown.note, shown.views);
+    this.#shown.set(scene, shown);
+    this.#hands(scene, shown);
+    void this.#make(scene);
+  }
+
+  /** A scene left the view: what it holds on the graphics card is let go. */
+  hide(scene: NodeId): void {
+    const shown = this.#shown.get(scene);
+    if (!shown) return;
+    this.#shown.delete(scene);
+    this.#release(scene, shown);
+    for (const part of [shown.poster, shown.words, shown.note, shown.views]) part.remove();
+  }
+
+  /** The document changed: each scene that holds what changed is made anew. */
+  changed(told: Told): void {
+    // Which scenes and files a canvas has room for is a matter of all of them: where that changed, every scene is held to it anew.
+    const fit = this.#canvasFit();
+    const eligible = JSON.stringify([[...fit.scenes.keys()], [...fit.assets.keys()]]);
+    const all = told.all || eligible !== this.#eligible;
+    this.#eligible = eligible;
+    for (const [scene, shown] of this.#shown) {
+      if (!this.#to.store.view(scene) || shown.evicted) continue;
+      if (all || [...told.nodes].some((node) => shown.members.has(node) || this.#within(node, scene))) void this.#make(scene);
+    }
+  }
+
+  /**
+   * The screen is held another way: the ledger holds what that way holds.
+   * What was made for the other way is let go of, with its charge, and every
+   * scene is made anew at the size this way holds it.
+   */
+  postured(): void {
+    const posture = this.#to.posture();
+    if (posture === this.#posture) return;
+    this.#posture = posture;
+    for (const [scene, shown] of this.#shown) if (!shown.evicted) this.#release(scene, shown);
+    this.ledger.shrink(budgetOf(posture).ledger_bytes, (scene) => this.#evict(scene));
+    for (const [scene, shown] of this.#shown) if (!shown.evicted) void this.#make(scene);
+  }
+
+  #canvasFit(): CanvasFit {
+    const { store } = this.#to;
+    return preflightCanvas(store.assets(), [...store.outline()].flatMap((line) => (kindOf(line.view) === "scene" ? [line.view.node] : [])), budgetOf(this.#to.posture()));
+  }
+
+  /** The tagged faces of a part of a model this screen has read, where the home and the file agree they are whole. */
+  faces(blob: Blob, node_index: number): Surface[] {
+    for (const { models } of this.#shown.values()) {
+      const file = models.get(blob)?.file;
+      const mesh = file?.json.nodes?.[node_index]?.mesh;
+      if (file && mesh !== undefined && this.#whole(blob)) return surfacesOf(file.tags, mesh);
+    }
+    return [];
+  }
+
+  /** The scenes stand somewhere else on the screen: they are drawn there. */
+  moved(): void {
+    if (this.#stage && this.#shown.size > 0) this.#ask();
+  }
+
+  /** Looks at a scene from a place: a camera of the document, or the whole of it. */
+  look(scene: NodeId, look: Look): void {
+    const shown = this.#shown.get(scene);
+    if (!shown) return;
+    shown.look = { ...look, target: { ...look.target } };
+    this.#ask();
+  }
+
+  /** The app is hidden: nothing is drawn, and in a hand what is on the graphics card is let go after a while. */
+  hidden(): void {
+    this.#hidden = true;
+    if (this.#to.posture() === "hand") this.#waits = this.#clock.after(HIDDEN_MS, () => this.#letGo());
+  }
+
+  shownAgain(): void {
+    this.#hidden = false;
+    this.#waits?.();
+    this.#waits = undefined;
+    if (!this.#stage && this.#shown.size > 0 && !this.#lost) this.#remake();
+    else this.#ask();
+  }
+
+  /** The context was lost: each scene shows its last picture, and it is waited for. */
+  contextLost(): void {
+    const now = this.#clock.now();
+    this.#losses = [...this.#losses.filter((at) => now - at < LOSS_WINDOW_MS), now];
+    this.#lost = true;
+    // Nothing that is still being made is drawn into a context that is gone: each scene keeps its last picture.
+    this.#life++;
+    for (const shown of this.#shown.values()) {
+      shown.calls.abort();
+      shown.poster.hidden = false;
+    }
+    this.#waits?.();
+    if (this.#losses.length >= LOSSES) return this.#giveUp();
+    this.#waits = this.#clock.after(RESTORE_MS, () => this.#giveUp());
+  }
+
+  /** The context is back: what is on the graphics card is made again from the document, and its assets are asked for again. */
+  contextRestored(): void {
+    if (!this.#lost || !this.#resume.hidden) return;
+    this.#waits?.();
+    this.#waits = undefined;
+    this.#remake();
+  }
+
+  /** Whether a control to draw again is shown, after losses this screen did not come back from. */
+  get stopped(): boolean {
+    return !this.#resume.hidden;
+  }
+
+  end(): void {
+    this.#ended = true;
+    this.#life++;
+    this.#waits?.();
+    for (const scene of [...this.#shown.keys()]) this.hide(scene);
+    this.#stage?.dispose();
+    this.#stage = undefined;
+    this.#canvas.remove();
+    this.#resume.remove();
+  }
+
+  #giveUp(): void {
+    this.#waits = undefined;
+    this.#resume.hidden = false;
+    if (!this.#resume.parentElement) this.#to.host.append(this.#resume);
+  }
+
+  /** Lets go of everything on the graphics card, and of what drew it. Each scene keeps its last picture. */
+  #letGo(): void {
+    for (const [scene, shown] of this.#shown) {
+      shown.poster.hidden = false;
+      this.#release(scene, shown);
+    }
+    this.#life++;
+    this.#stage?.dispose();
+    this.#stage = undefined;
+    this.#loading = undefined;
+    // What draws next has no size yet, whatever the last one had.
+    this.#sized = "";
+    this.#last = 0;
+  }
+
+  #remake(): void {
+    this.#letGo();
+    this.#lost = false;
+    this.#resume.hidden = true;
+    for (const [scene, shown] of this.#shown) if (!shown.evicted) void this.#make(scene);
+  }
+
+  /** Lets go of everything a scene has on the graphics card and asked of the home: each thing by the one that made it. */
+  #release(scene: NodeId, shown: Shown): void {
+    shown.making++;
+    shown.calls.abort();
+    this.#stage?.drop(scene);
+    for (const { model } of shown.models.values()) model.dispose();
+    for (const texture of shown.textures.values()) texture.dispose();
+    shown.models.clear();
+    shown.textures.clear();
+    shown.charges.clear();
+    shown.pending.clear();
+    shown.refused.clear();
+    delete shown.seen;
+    delete shown.drawn;
+    this.ledger.release(scene);
+  }
+
+  /** A scene is let go of to make room for another. Its last picture stays, with a way to draw it again. */
+  #evict(scene: NodeId): void {
+    const shown = this.#shown.get(scene);
+    if (!shown) return;
+    this.#release(scene, shown);
+    shown.evicted = true;
+    shown.poster.hidden = false;
+    shown.note.textContent = "Not drawn just now, to make room for another scene.";
+    shown.views.replaceChildren(button("Draw it again", () => this.#make(scene)));
+  }
+
+  /** Holds `bytes` in the ledger for one thing of a scene. What it already holds for that thing is kept, and only the difference is taken or given back. */
+  #charge(scene: NodeId, shown: Shown, what: string, bytes: number): boolean {
+    const held = shown.charges.get(what) ?? 0;
+    if (bytes <= held) this.ledger.free(scene, held - bytes);
+    else if (!this.ledger.reserve(scene, bytes - held, (other) => this.#evict(other))) return false;
+    shown.charges.set(what, bytes);
+    return true;
+  }
+
+  #uncharge(scene: NodeId, shown: Shown, what: string): void {
+    this.ledger.free(scene, shown.charges.get(what) ?? 0);
+    shown.charges.delete(what);
+  }
+
+  #within(node: NodeId, scene: NodeId): boolean {
+    for (let above = this.#to.store.view(node)?.inside, depth = 0; above !== undefined && depth < 16; above = this.#to.store.view(above)?.inside, depth++) if (above === scene) return true;
+    return false;
+  }
+
+  #whole(blob: Blob): boolean {
+    return this.#to.store.assets().some((asset) => asset.blob === blob && asset.model?.surfaces === true);
+  }
+
+  #load(): Promise<Staging | undefined> {
+    const life = this.#life;
+    this.#loading ??= (async () => {
+      try {
+        if (!this.#canvas.parentElement) this.#to.host.append(this.#canvas);
+        const stage = await (this.#to.load ?? loadStage)(this.#canvas, this.#to.extensions ?? {});
+        // One that comes for a time that is over draws nothing, and holds nothing.
+        if (this.#life !== life) return void stage.dispose();
+        return (this.#stage = stage);
+      } catch {
+        return undefined;
+      }
+    })();
+    return this.#loading;
+  }
+
+  /**
+   * Makes a scene from the document. The canvas and the scene are held to
+   * the budget from their facts; then each file is asked for and held to its
+   * own header; then the scene is held to its budget again, by what its
+   * files really take; and only then is anything put on the graphics card.
+   * What the last making made and this one still shows is kept, with its
+   * charge.
+   */
+  async #make(scene: NodeId): Promise<void> {
+    const shown = this.#shown.get(scene);
+    const { store, port, palette } = this.#to;
+    const view = store.view(scene);
+    if (!shown || !view || this.#lost) return;
+    const making = ++shown.making;
+    const life = this.#life;
+    shown.calls.abort();
+    const calls = (shown.calls = new AbortController());
+    shown.evicted = false;
+    const stale = () => this.#ended || this.#life !== life || shown.making !== making || this.#shown.get(scene) !== shown;
+    const budget = budgetOf(this.#to.posture());
+    const block = this.#to.block ?? 16;
+    const extensions = this.#to.extensions ?? {};
+    const nodes = [...store.outline(scene)].map((line) => line.view);
+    shown.members = new Set(nodes.map(({ node }) => node));
+    // What an earlier making took for something it had not finished is given back: it will make nothing of it.
+    for (const what of [...shown.pending.keys()]) this.#uncharge(scene, shown, what);
+    shown.pending.clear();
+    /** It is not drawn at all: what it held is let go, and why is said in its place. */
+    const refuse = (why: string) => {
+      this.#release(scene, shown);
+      shown.making = making;
+      shown.note.textContent = `This scene is not drawn: ${why}`;
+    };
+
+    const canvas = this.#canvasFit();
+    const past = canvas.scenes.get(scene);
+    if (past !== undefined) return refuse(past);
+    const assetOf = (id: AssetId | undefined) => (id === undefined ? undefined : (canvas.assets.get(id) ?? store.asset(id)));
+    const fit = preflightScene(nodes, assetOf, budget, block);
+    if (fit.refused !== undefined) return refuse(fit.refused);
+    const stage = await this.#load();
+    if (stale()) return;
+    if (!stage) return void (shown.note.textContent = "3D cannot be drawn on this screen.");
+    const skipped = new Map(fit.placeholders);
+    const blobOf = (node: NodeId) => {
+      const asset = assetOf(propsOf(store.view(node) ?? view, "model")?.asset);
+      return typeof asset === "object" ? asset.blob : undefined;
+    };
+    const models = nodes.filter((node) => kindOf(node) === "model" && !skipped.has(node.node) && blobOf(node.node) !== undefined);
+
+    // What the last making held and this one does not is let go, with its charge, before anything new is taken.
+    const wanted = new Set(models.map((node) => blobOf(node.node) as Blob));
+    for (const [blob, { model }] of shown.models) {
+      if (wanted.has(blob)) continue;
+      model.dispose();
+      shown.models.delete(blob);
+      this.#uncharge(scene, shown, `model:${blob}`);
+    }
+    for (const [id, texture] of shown.textures) {
+      if (fit.textures.has(id)) continue;
+      texture.dispose();
+      shown.textures.delete(id);
+      this.#uncharge(scene, shown, `texture:${id}`);
+    }
+    for (const id of [...shown.refused.keys()]) if (!fit.textures.has(id)) shown.refused.delete(id);
+
+    // Each file that is new to the scene is asked for and held to its own first bytes. Nothing is made of any yet.
+    const files = new Map<Blob, Inspected>();
+    for (const node of models) {
+      const blob = blobOf(node.node) as Blob;
+      if (shown.models.has(blob) || files.has(blob)) continue;
+      try {
+        const { bytes } = await port.asset(store.thread, blob, calls.signal);
+        if (stale()) return;
+        const file = inspectGlb(new Uint8Array(bytes), budget, block);
+        if ("refused" in file) for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, file.refused);
+        else files.set(blob, file.ok);
+      } catch {
+        if (stale()) return;
+        for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, "Its file could not be read from your CYFR.");
+      }
+    }
+    const pictures = new Map<AssetId, Picture>();
+    const untranscoded: AssetId[] = [];
+    for (const id of fit.textures.keys()) {
+      const asset = store.asset(id);
+      if (shown.textures.has(id) || shown.refused.has(id) || !asset) continue;
+      if (asset.media === "ktx2" && !extensions.transcode) {
+        untranscoded.push(id);
+        continue;
+      }
+      try {
+        const { bytes } = await port.asset(store.thread, asset.blob, calls.signal);
+        if (stale()) return;
+        // Its own first bytes say what it is and how large, whatever its facts said.
+        const read = checked(() => picture(new Uint8Array(bytes), budget, block));
+        if ("refused" in read) shown.refused.set(id, read.refused);
+        else pictures.set(id, read.ok);
+      } catch {
+        if (stale()) return;
+        shown.refused.set(id, `${id} could not be read.`);
+      }
+    }
+
+    // The scene's sum again, by what its files really take: of each picture at the size this screen holds it.
+    const fileOf = (blob: Blob) => shown.models.get(blob)?.file ?? files.get(blob);
+    const drawn = models.filter((node) => !skipped.has(node.node));
+    const used = [...new Set(drawn.map((node) => blobOf(node.node) as Blob))].flatMap((blob) => fileOf(blob) ?? []);
+    const sum = checked(() => ({
+      geometry: plus(fit.declared_bytes, ...used.map((file) => file.geometry_bytes)),
+      texture: plus(...used.map((file) => file.texture_bytes), ...[...shown.textures.keys()].map((id) => shown.charges.get(`texture:${id}`) ?? 0), ...[...pictures.values()].map((read) => read.charge)),
+      // Every use of a file counts, and so does what the scene draws without one.
+      triangles: plus(fit.triangles, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.triangles ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.triangles ?? 0)))),
+    }));
+    if ("refused" in sum) return refuse(sum.refused);
+    if (sum.ok.triangles > budget.scene_triangles) return refuse(`It has ${sum.ok.triangles.toLocaleString("en")} triangles, and this screen draws ${budget.scene_triangles.toLocaleString("en")}.`);
+    if (sum.ok.geometry > budget.scene_geometry_bytes) return refuse("Its shapes take more memory than this screen gives one scene.");
+    if (sum.ok.texture > budget.scene_texture_bytes) return refuse("Its pictures take more memory than this screen gives one scene.");
+
+    // Now it is made. A charge is taken before each thing is, and given back where the thing is never finished.
+    if (!this.#charge(scene, shown, "declared", fit.declared_bytes)) return refuse("there is no room left for it on this screen.");
+    /** Takes a charge, makes the thing, and keeps the charge only if the thing was made for this making. */
+    const made = async <Is extends { dispose(): void }>(what: string, bytes: number, makes: () => Promise<Is>, keep: (is: Is) => void): Promise<"kept" | "full" | "failed" | "stale"> => {
+      if (!this.#charge(scene, shown, what, bytes)) return "full";
+      shown.pending.set(what, making);
+      /** Gives the charge back, unless a later making has taken it for its own by now. */
+      const back = () => {
+        if (shown.pending.get(what) !== making) return;
+        shown.pending.delete(what);
+        this.#uncharge(scene, shown, what);
+      };
+      try {
+        const is = await makes();
+        if (stale()) {
+          is.dispose();
+          back();
+          return "stale";
+        }
+        // It is taken into the scene in the same breath it is found to be this making's: nothing can end between the two.
+        shown.pending.delete(what);
+        keep(is);
+        return "kept";
+      } catch {
+        back();
+        return stale() ? "stale" : "failed";
+      }
+    };
+    for (const [blob, file] of files) {
+      const users = models.filter((node) => blobOf(node.node) === blob && !skipped.has(node.node));
+      const came = await made(`model:${blob}`, file.geometry_bytes + file.texture_bytes, () => stage.model(file), (model) => void shown.models.set(blob, { model, file }));
+      // What was kept is the scene's, and whatever ended the making since has let go of it with the scene.
+      if (came === "stale" || stale()) return;
+      if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");
+    }
+    for (const [id, read] of pictures) {
+      const came = await made(`texture:${id}`, read.charge, () => stage.picture(read), (texture) => void shown.textures.set(id, texture));
+      if (came === "stale" || stale()) return;
+      if (came !== "kept") shown.refused.set(id, came === "full" ? "there is no room left for it on this screen." : `${id} could not be read.`);
+    }
+
+    try {
+      shown.seen = stage.set(scene, {
+        scene: view,
+        nodes,
+        skipped: new Set(skipped.keys()),
+        budget,
+        colour: (colour, otherwise) => palette.of(colour, otherwise),
+        model: (of) => {
+          const blob = blobOf(of.node);
+          const ready = blob === undefined ? undefined : shown.models.get(blob);
+          return ready && blob !== undefined ? { model: ready.model, file: ready.file, blob, tags: this.#whole(blob) ? ready.file.tags : undefined } : undefined;
+        },
+        texture: (asset) => shown.textures.get(asset) as never,
+        ...(extensions.avatar ? { avatar: extensions.avatar } : {}),
+      });
+    } catch {
+      // Whatever of it was made is let go of, and its place says so.
+      return refuse("it could not be put together.");
+    }
+    // What is on the screen now is this: the document at this revision, with these nodes in it.
+    shown.drawn = { revision: store.revision, mades: new Map(nodes.map(({ node, made: at }) => [node, at])) };
+    const opens = propsOf(view, "scene")?.opens_at;
+    shown.look ??= { ...(shown.seen.bookmarks.find(({ node }) => node === opens)?.look ?? shown.seen.around) };
+    shown.poster.hidden = true;
+
+    // What is said beside the scene is said of what it holds now, each time it is made: what it draws without stays said.
+    const notes = [...fit.notes, ...untranscoded.map((id) => `A material's picture is not drawn: ${id} is a compressed texture, which this screen cannot draw.`), ...[...shown.refused].map(([, why]) => `A material's picture is not drawn: ${why}`)];
+    for (const node of drawn) {
+      const ready = shown.models.get(blobOf(node.node) as Blob);
+      if (!ready || skipped.has(node.node)) continue;
+      const called = node.name ?? "A model";
+      notes.push(...ready.model.missing.map((why) => `${called}: ${why}`));
+      // An avatar is drawn as its file stands where nothing plays it.
+      if ((ready.file.json.extensionsUsed ?? []).some((name) => name === "VRM" || name.startsWith("VRMC_")) && !shown.seen.played.includes(node.node)) notes.push(`${called} stands at rest: its faces, its gaze and its springs are not drawn on this screen.`);
+      if (node.stale) notes.push(`${called} is being made anew. This is its last result.`);
+    }
+    shown.note.textContent = [...[...skipped].map(([node, why]) => `${store.view(node)?.name ?? node} is not drawn: ${why}`), ...new Set(notes)].join(" ");
+    shown.views.replaceChildren(...[{ name: "Everything", look: shown.seen.around }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
+    shown.words.replaceChildren(...shown.seen.labels.map(({ says }) => el("span", { class: "cv-word" }, says)));
+    this.#ask();
+  }
+
+  /** Asks for one frame: a scene is drawn when something of it changed, moves, or is being turned. */
+  #ask(): void {
+    if (this.#asked || this.#ended) return;
+    this.#asked = true;
+    (this.#to.nextFrame ?? requestAnimationFrame)((ms) => {
+      this.#asked = false;
+      this.#draw(ms);
+    });
+  }
+
+  #draw(ms: number): void {
+    const stage = this.#stage;
+    if (!stage || this.#lost || this.#hidden || this.#ended) return;
+    const { host } = this.#to;
+    const over = host.getBoundingClientRect();
+    const elapsed = this.#last === 0 ? 0 : ms - this.#last;
+    const hand = this.#to.posture() === "hand";
+    if (hand && elapsed > 0) this.#slow = elapsed > SLOW_MS;
+    const ratio = pixelRatio(globalThis.devicePixelRatio ?? 1) * (hand && this.#slow ? 0.75 : 1);
+    const sized = `${over.width}x${over.height}@${ratio}`;
+    if (sized !== this.#sized) stage.resize(over.width, over.height, ratio);
+    this.#sized = sized;
+    const regions: Region[] = [];
+    let moves = false;
+    for (const [scene, shown] of this.#shown) {
+      if (!shown.seen || !shown.look) continue;
+      const at = shown.slot.getBoundingClientRect();
+      const rect = { x: at.x - over.x, y: at.y - over.y, w: at.width, h: at.height };
+      if (rect.x + rect.w <= 0 || rect.y + rect.h <= 0 || rect.x >= over.width || rect.y >= over.height) continue;
+      regions.push({ scene, rect, look: shown.look });
+      this.ledger.viewed(scene);
+      moves ||= shown.seen.moves;
+    }
+    const placed = stage.frame(regions, Math.min(elapsed, 100) / 1000);
+    for (const { scene, rect } of regions) {
+      const shown = this.#shown.get(scene) as Shown;
+      (placed.get(scene) ?? []).forEach((at, nth) => {
+        const word = shown.words.children[nth] as HTMLElement | undefined;
+        if (!word) return;
+        word.hidden = at === undefined;
+        if (at) [word.style.left, word.style.top] = [`${at.x}px`, `${at.y}px`];
+      });
+      // Its last picture, for when it cannot be drawn: of a scene at rest whenever it is drawn, and of one that plays every so often, whatever the others do.
+      if (shown.seen?.moves && ms - shown.posterAt < POSTER_MS) continue;
+      shown.posterAt = ms;
+      [shown.poster.width, shown.poster.height] = [Math.round(rect.w), Math.round(rect.h)];
+      (shown.poster as Partial<HTMLCanvasElement>).getContext?.("2d")?.drawImage(this.#canvas, rect.x * ratio, rect.y * ratio, rect.w * ratio, rect.h * ratio, 0, 0, rect.w, rect.h);
+    }
+    this.#last = moves ? ms : 0;
+    if (moves) this.#ask();
+  }
+
+  /** A scene takes gestures once a tap has given it the focus: one pointer turns it, two move nearer and across, and a press that did not move picks. */
+  #hands(scene: NodeId, shown: Shown): void {
+    const { slot } = shown;
+    const down = new Map<number, Point>();
+    let moved = 0;
+    const region = (): Region | undefined => {
+      const at = slot.getBoundingClientRect();
+      return shown.look ? { scene, rect: { x: at.x, y: at.y, w: at.width, h: at.height }, look: shown.look } : undefined;
+    };
+    const looks = (change: (look: Look) => Look) => {
+      if (!shown.look) return;
+      shown.look = change(shown.look);
+      this.#ask();
+    };
+    // A finger turns a scene only once a tap has given it the focus: until then it moves the board.
+    slot.addEventListener("click", () => slot.focus());
+    slot.addEventListener("pointerdown", (event: PointerEvent) => {
+      if (event.pointerType === "touch" && document.activeElement !== slot) return;
+      event.stopPropagation();
+      slot.focus();
+      slot.setPointerCapture(event.pointerId);
+      down.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (down.size === 1) moved = 0;
+    });
+    slot.addEventListener("pointermove", (event: PointerEvent) => {
+      const was = down.get(event.pointerId);
+      if (!was) return;
+      const now = { x: event.clientX, y: event.clientY };
+      const [dx, dy] = [now.x - was.x, now.y - was.y];
+      moved += Math.abs(dx) + Math.abs(dy);
+      if (down.size === 1) looks((look) => turned(look, dx, dy));
+      else {
+        // Two fingers: their spread moves nearer and further, and their middle moves across.
+        const other = [...down].find(([id]) => id !== event.pointerId)?.[1] as Point;
+        const high = slot.getBoundingClientRect().height;
+        looks((look) => panned(dollied(look, Math.hypot(was.x - other.x, was.y - other.y) / (Math.hypot(now.x - other.x, now.y - other.y) || 1)), dx / 2, dy / 2, high));
+      }
+      down.set(event.pointerId, now);
+    });
+    const up = async (event: PointerEvent) => {
+      if (!down.delete(event.pointerId) || down.size > 0 || moved >= 4) return;
+      const within = region();
+      const { store } = this.#to;
+      // What the press was made on is what is drawn, which may be older than the document while the scene is being made anew.
+      const [picking, drawn, reading] = [++this.#picking, shown.drawn, store.reading];
+      if (!drawn) return;
+      const met = within && (await this.#stage?.cast(within, { x: event.clientX - within.rect.x, y: event.clientY - within.rect.y }, (node) => this.#whole(store.asset(propsOf(store.view(node) ?? ({ is: {} } as never), "model")?.asset)?.blob ?? "")));
+      // An answer that comes once the scene was made anew, the node is another, or a newer press was made, is of nothing on the screen.
+      if (!met || this.#shown.get(scene) !== shown || picking !== this.#picking || shown.drawn !== drawn || store.reading !== reading) return;
+      // It names the node that was drawn, at the revision it was drawn from: of a node that is another by now, it names nothing.
+      if (store.view(met.node)?.made === undefined || store.view(met.node)?.made !== drawn.mades.get(met.node)) return;
+      this.#to.picked(scene, met.node, pickOf(met.hit), drawn.revision);
+    };
+    slot.addEventListener("pointerup", (event: PointerEvent) => void up(event));
+    slot.addEventListener("pointercancel", (event: PointerEvent) => void down.delete(event.pointerId));
+    slot.addEventListener("wheel", (event: WheelEvent) => {
+      if (document.activeElement !== slot) return;
+      // It is this scene's: the board behind it does not move with it.
+      event.preventDefault();
+      event.stopPropagation();
+      looks((look) => dollied(look, Math.exp(event.deltaY * 0.001)));
+    });
+    slot.addEventListener("keydown", (event: KeyboardEvent) => {
+      const turns: Record<string, [number, number]> = { ArrowLeft: [12, 0], ArrowRight: [-12, 0], ArrowUp: [0, 12], ArrowDown: [0, -12] };
+      const by = turns[event.key];
+      if (by) looks((look) => turned(look, ...by));
+      else if (event.key === "+" || event.key === "=") looks((look) => dollied(look, 0.9));
+      else if (event.key === "-") looks((look) => dollied(look, 1.1));
+      else if (event.key === "Escape") slot.blur();
+      else return;
+      event.preventDefault();
+    });
+  }
+}
