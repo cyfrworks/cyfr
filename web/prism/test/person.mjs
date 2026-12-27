@@ -17,19 +17,29 @@ export const CARD = "dialog.system[open] h2";
 export const FORM = "dialog.form[open] h2";
 export const GUARD_MS = 400;
 
-/** In the kernel: watches the open card for `ms`, frame by frame, and says how it stood. */
+/**
+ * In the kernel: watches the open card, frame by frame, until nothing has gone
+ * from behind it for `ms`, and says how it stood. A form whose call the card
+ * was raised for is there until that call is answered, and says that it closed
+ * a little after it did: the card's guard begins anew with each.
+ */
 async function watched(ms) {
   const dialog = document.querySelector("dialog.system");
   const place = () => JSON.stringify(dialog.getBoundingClientRect());
   const first = place();
   const seen = { frames: 0, moved: false, hidden: false };
-  const until = performance.now() + ms;
-  while (performance.now() < until) {
+  const form = document.querySelector("dialog.form");
+  let since = performance.now();
+  const anew = () => void (since = performance.now());
+  form.addEventListener("close", anew);
+  while (performance.now() - since < ms) {
+    if (form.open) anew();
     await new Promise(requestAnimationFrame);
     seen.frames++;
     seen.moved ||= place() !== first;
     seen.hidden ||= !dialog.open || !dialog.matches(":modal") || document.visibilityState !== "visible" || !dialog.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   }
+  form.removeEventListener("close", anew);
   const { x, y, width, height } = dialog.getBoundingClientRect();
   return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: document.elementFromPoint(x + 4, y + 4) === dialog };
 }

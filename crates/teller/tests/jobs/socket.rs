@@ -11,6 +11,7 @@ use prima::teller::{
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+use crate::ending::{end_of, gone, held};
 use crate::support::{Authority, binding_of, opening};
 use crate::{Client, Rig, Stream, TOKEN, Upstream, request, run, run_within, upstream};
 
@@ -356,6 +357,74 @@ fn a_socket_with_an_extension_is_none() {
                 "{more}"
             );
         }
+    });
+}
+
+/// What is no socket is let go of at once, and an answer that says so is one
+/// like any other.
+#[test]
+fn a_platform_whose_socket_is_refused_is_reset() {
+    run(async {
+        let authority = Authority::new();
+        let extended = OPENED.replace("\r\n\r\n", "\r\nsec-websocket-extensions: x\r\n\r\n");
+        let no = "HTTP/1.1 429 Too Many\r\ncontent-length: 0\r\n\r\n";
+        for (text, end) in [
+            (extended.as_str(), std::io::ErrorKind::ConnectionReset),
+            (no, std::io::ErrorKind::UnexpectedEof),
+        ] {
+            let text = text.to_owned();
+            let server = upstream(&authority, GATEWAY, move |mut stream| {
+                let text = text.clone();
+                async move {
+                    request(&mut *stream).await;
+                    stream.write_all(text.as_bytes()).await.unwrap();
+                    end_of(&mut *stream).await
+                }
+            });
+            let server = server.await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let mut client = rig.connect();
+            client.say(job(&rig).await).await;
+            client.hear().await.unwrap();
+            assert_eq!(server.did.await.unwrap(), end);
+        }
+    });
+}
+
+/// A home that leaves while its platform takes nothing leaves nothing behind.
+#[test]
+fn a_socket_that_is_left_is_reset_whatever_was_on_its_way() {
+    run(async {
+        let authority = Authority::new();
+        let looked = std::sync::Arc::new(tokio::sync::Notify::new());
+        let look = looked.clone();
+        let server = platform(&authority, move |mut stream| {
+            let look = look.clone();
+            async move {
+                look.notified().await;
+                end_of(&mut *stream).await
+            }
+        })
+        .await;
+        let rig = Rig::new(Some(server.address), &authority);
+        let port = server.address.port();
+        let mut client = opened(&rig).await;
+        // Until the kernel has some of it that the platform has no room for.
+        while held(port).1 == 0 {
+            if client.exchange.room(prima::teller::End::Home) >= MAX_DATA_BYTES {
+                client.say(Frame::Data(vec![b'x'; MAX_DATA_BYTES])).await;
+            } else {
+                client.hear().await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        drop(client);
+        gone(port, Duration::from_secs(1)).await;
+        looked.notify_one();
+        assert_eq!(
+            server.did.await.unwrap().1,
+            std::io::ErrorKind::ConnectionReset
+        );
     });
 }
 

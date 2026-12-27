@@ -25,6 +25,7 @@ use crate::floor::Floor;
 use crate::folder::Folder;
 use crate::http::Failed;
 use crate::keyring::{self, Keyring};
+use crate::leaving::Leave;
 use crate::log::{Entry, Outcome};
 use crate::policy::Policy;
 use crate::request::Ready;
@@ -61,6 +62,8 @@ pub(crate) struct Teller {
     /// it.
     served: watch::Sender<Option<Generation>>,
     pub(crate) refreshes: Refreshes,
+    /// Where the connections of its jobs go as they end.
+    pub(crate) leave: Leave,
     /// Where a test's upstream is (`testkit::Handed::open`).
     #[cfg(feature = "testkit")]
     pub(crate) upstream: Option<SocketAddr>,
@@ -129,7 +132,7 @@ const fn is_of_an_account(kind: CredentialKind) -> bool {
 }
 
 impl Teller {
-    pub(crate) fn new(folder: Folder, policy: Policy) -> Self {
+    pub(crate) fn new(folder: Folder, policy: Policy, leave: Leave) -> Self {
         Self {
             folder,
             policy,
@@ -137,6 +140,7 @@ impl Teller {
             sessions: Semaphore::new(MAX_SESSIONS),
             served: watch::Sender::new(None),
             refreshes: Refreshes::default(),
+            leave,
             #[cfg(feature = "testkit")]
             upstream: None,
         }
@@ -513,7 +517,11 @@ mod tests {
     #[tokio::test]
     async fn a_session_never_outlives_its_opening() {
         let scratch = Scratch::new();
-        let teller = Teller::new(scratch.folder(), Policy::nothing_more());
+        let teller = Teller::new(
+            scratch.folder(),
+            Policy::nothing_more(),
+            crate::leaving::places().0,
+        );
         let greeted = |generation| teller.hello(home(), Some(opening(generation))).unwrap();
         let endless = || std::future::pending::<Result<(), Ended>>();
         let within = Duration::from_secs(5);

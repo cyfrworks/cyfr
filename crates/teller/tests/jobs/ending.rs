@@ -16,7 +16,7 @@ use crate::*;
 const LONG: usize = 8 * 1024 * 1024;
 
 /// How the other end of `stream` ended, once there is nothing more to read.
-async fn end_of(stream: &mut (impl Stream + ?Sized)) -> ErrorKind {
+pub(super) async fn end_of(stream: &mut (impl Stream + ?Sized)) -> ErrorKind {
     let mut bytes = [0; 1024];
     loop {
         match stream.read(&mut bytes).await {
@@ -31,7 +31,7 @@ async fn end_of(stream: &mut (impl Stream + ?Sized)) -> ErrorKind {
 /// How many connections to `port` of this machine the kernel has that are not
 /// over, and how many bytes it holds for them that were not taken. One that
 /// no process has is among them.
-fn held(port: u16) -> (usize, u64) {
+pub(super) fn held(port: u16) -> (usize, u64) {
     const TIME_WAIT: &str = "06";
     let table = std::fs::read_to_string("/proc/net/tcp").unwrap();
     let to = format!(":{port:04X}");
@@ -67,6 +67,34 @@ fn a_request_that_was_served_ends_with_no_reset() {
     });
 }
 
+/// Nothing is sent to one that TLS is not spoken with, and nothing is left.
+#[test]
+fn an_upstream_that_does_not_shake_hands_is_reset() {
+    run(async {
+        let authority = Authority::new();
+        for (says, why) in [
+            (&b""[..], TellerRefusal::Timeout),
+            (
+                b"HTTP/1.1 400 Bad Request\r\n\r\n",
+                TellerRefusal::TlsFailed,
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let rig = Rig::new(Some(address), &authority);
+            let job = with(rig.job().await, |job| job.limits.timeout_ms = 400);
+            let mut client = rig.connect();
+            client.say(job).await;
+            client.say(Flow::End).await;
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(says).await.unwrap();
+            assert_eq!(client.hear_refusal().await, (why, false));
+            gone(address.port(), Duration::from_secs(1)).await;
+            assert_eq!(end_of(&mut stream).await, ErrorKind::ConnectionReset);
+        }
+    });
+}
+
 /// An upstream may answer whole, and never take the request.
 #[test]
 fn an_upstream_that_answers_and_does_not_take_the_request_is_reset() {
@@ -95,7 +123,7 @@ fn an_upstream_that_answers_and_does_not_take_the_request_is_reset() {
 
 /// Waits until the kernel has nothing to `port` any more, for `within` at
 /// most: far sooner than it gives up by itself on what nobody takes.
-async fn gone(port: u16, within: Duration) {
+pub(super) async fn gone(port: u16, within: Duration) {
     let began = std::time::Instant::now();
     while held(port) != (0, 0) {
         let left = held(port);
@@ -154,7 +182,8 @@ fn what_an_upstream_that_answered_never_takes_is_given_up_on() {
     });
 }
 
-/// However long that takes it, as long as it takes some.
+/// However long that takes it, as long as it takes some: far longer than one
+/// that takes nothing has.
 #[test]
 fn an_upstream_that_answered_has_the_rest_of_the_request_as_it_takes_it() {
     run(async {
@@ -170,7 +199,7 @@ fn an_upstream_that_answered_has_the_rest_of_the_request_as_it_takes_it() {
                     }
                     Err(why) => return (taken, Some(why.kind()), began.elapsed()),
                 }
-                tokio::time::sleep(Duration::from_millis(300)).await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
         })
         .await;
@@ -180,7 +209,7 @@ fn an_upstream_that_answered_has_the_rest_of_the_request_as_it_takes_it() {
         let (taken, broke, took) = did.await.unwrap();
         assert_eq!(broke, None, "after {taken} bytes");
         assert!(taken > SHORT, "{taken} bytes");
-        assert!(took > Duration::from_secs(6), "{took:?}");
+        assert!(took > Duration::from_secs(11), "{took:?}");
     });
 }
 
