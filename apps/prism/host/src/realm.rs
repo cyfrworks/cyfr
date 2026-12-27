@@ -26,7 +26,9 @@ use semver::Version;
 use zeroize::Zeroizing;
 
 use crate::assets::{self, Broker, COVERS};
-use crate::bridge::{Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, Payload, Refused, Reply};
+use crate::bridge::{
+    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_DOWNLOAD_BYTES, Payload, Refused, Reply,
+};
 use crate::catalog::Catalog;
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::keys::{Attended, CardFace, PresenceError};
@@ -1598,12 +1600,23 @@ impl Homes {
         acts
     }
 
-    /// Asks the person before a file is saved, by its name and its size.
-    pub fn ask_download(&mut self, asker: Asker, facts: Vec<Fact>, now: Now) -> Vec<Act> {
+    /// Asks the person before a file of `size` bytes is saved, by its name
+    /// and its size. One larger than is saved is refused unasked.
+    pub fn ask_download(
+        &mut self,
+        asker: Asker,
+        size: u64,
+        facts: Vec<Fact>,
+        now: Now,
+    ) -> Vec<Act> {
         let mut acts = Vec::new();
         if let Some(home) = self.home_of(asker) {
-            let asks = (Asks::Download, facts);
-            self.question(&home, asker, asks, None, now, &mut acts);
+            if size > MAX_DOWNLOAD_BYTES {
+                self.refuse(asker, Fault::TooLarge, &mut acts);
+            } else {
+                let asks = (Asks::Download, facts);
+                self.question(&home, asker, asks, None, now, &mut acts);
+            }
         }
         self.tell(&mut acts);
         acts

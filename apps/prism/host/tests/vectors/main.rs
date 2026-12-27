@@ -23,6 +23,11 @@ fn json(text: &str) -> Json {
     serde_json::from_str(text).unwrap()
 }
 
+/// `json` as an id, a kind or whatever else has one spelling.
+fn spelled<T: serde::de::DeserializeOwned>(json: &Json) -> T {
+    serde_json::from_value(json.clone()).unwrap()
+}
+
 /// The steps of an exchange.
 fn steps(exchange: &'static Json) -> impl Iterator<Item = (String, &'static Json)> {
     let why = exchange["why"].as_str().unwrap();

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use prima::identity::grammar::Home;
 use prima::testkit::{Vectors, cases, integer, own_vectors, text};
-use prima::{CardId, GateRejection, b64};
+use prima::{CardId, GateRejection, Secret, b64};
 use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
@@ -16,19 +16,21 @@ use prism_host::outside::{Clock as _, Steady};
 use prism_host::sync::State;
 use prism_host::system::card::Card;
 use prism_host::system::page::{
-    Fact, HomeRow, MAX_LISTED, Page, PairCredential, SecurityItem, SharePerson, ShareSubject,
-    ShareThread, SignInPage, Submit, UnlockWith,
+    Audience, Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_ENTRIES, MAX_HOST_CHARS,
+    MAX_KEY_CHARS, MAX_LISTED, MAX_METHOD_CHARS, MAX_NAME_CHARS, MAX_PATH_CHARS, MAX_VALUE_CHARS,
+    PASSPHRASE_WORDS, PIN_DIGITS, Page, PairCredential, SecretForm, SecurityAct, SecurityItem,
+    SharePerson, ShareSubject, ShareThread, SignInAct, SignInPage, Submit, UnlockWith,
 };
 use prism_host::system::port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
-use prism_host::system::{Act, DECISION_MS, GUARD_MS, Place, Settle, Surface};
+use prism_host::system::{Act, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
+use prism_host::teller::Typed;
 use prism_host::testkit::{
     FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, signed_in, wait_for,
 };
-use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 use zeroize::Zeroizing;
 
-use crate::{json as read_json, kind_of, steps, value};
+use crate::{json as read_json, kind_of, spelled, steps, value};
 
 fn vectors() -> Vectors {
     own_vectors("system_port")
@@ -36,11 +38,6 @@ fn vectors() -> Vectors {
 
 fn string(json: &Json) -> String {
     text(json).to_owned()
-}
-
-/// `json` as an id, a kind or whatever else has one spelling.
-fn spelled<T: DeserializeOwned>(json: &Json) -> T {
-    serde_json::from_value(json.clone()).unwrap()
 }
 
 /// Each of a list that may be empty.
@@ -148,17 +145,105 @@ fn page_of(json: &Json) -> Page {
     }
 }
 
-/// The name of the page `submit` was read as one of.
-const fn page_name(submit: &Submit) -> &'static str {
-    match submit {
-        Submit::Secret(_) => "secret",
-        Submit::Pair { .. } => "pair",
-        Submit::Share(_) => "share",
-        Submit::Security(_) => "security",
-        Submit::Homes(_) => "homes",
-        Submit::Unlock(_) => "unlock",
-        Submit::SignIn(_) => "sign_in",
+/// What was typed on the page for a credential.
+fn typed_json(typed: &Typed) -> (&'static str, Json) {
+    let field = |key: &str, value: &Secret<String>| json!({"key": key, "value": value.expose_secret().as_str()});
+    match typed {
+        Typed::ApiKey(value) => ("api_key", json!([field("value", value)])),
+        Typed::Chat(value) => ("chat", json!([field("value", value)])),
+        Typed::Signing(value) => ("signing", json!([field("value", value)])),
+        Typed::Registry(value) => ("registry", json!([field("value", value)])),
+        Typed::Bundle(fields) => {
+            let fields = fields.iter().map(|(key, value)| field(key, value));
+            ("bundle", fields.collect())
+        }
+        Typed::OauthClient { client_secret, .. } => (
+            "oauth_client",
+            json!([field("client_secret", client_secret)]),
+        ),
     }
+}
+
+fn secret_json(form: &SecretForm) -> Json {
+    let (kind, fields) = typed_json(&form.typed);
+    let to = serde_json::to_value(&form.destination).unwrap();
+    assert_eq!((&to["scheme"], &to["port"]), (&json!("https"), &json!(443)));
+    let mut json = json!({"page": "secret", "name": form.name, "kind": kind,
+        "hosts": to["hosts"], "paths": to["paths"], "methods": to["methods"],
+        "disclosable": form.disclosable, "fields": fields});
+    if let Some(provider) = &form.provider {
+        json["provider"] = provider.as_str().into();
+    }
+    if let Typed::OauthClient { client, .. } = &form.typed {
+        json["client"] = serde_json::to_value(client).unwrap();
+    }
+    json
+}
+
+/// Every member of what `submit` was read of.
+fn submit_json(submit: &Submit) -> Json {
+    match submit {
+        Submit::Secret(form) => secret_json(form),
+        Submit::Pair {
+            platform,
+            entry,
+            opened_with,
+            signed_with,
+        } => {
+            let mut json = json!({"page": "pair", "platform": platform,
+                "entry": entry.to_string()});
+            for (name, entry) in [("opened_with", opened_with), ("signed_with", signed_with)] {
+                if let Some(entry) = entry {
+                    json[name] = entry.to_string().into();
+                }
+            }
+            json
+        }
+        Submit::Share(audience) => json!({"page": "share", "audience": match audience {
+            Audience::Person(person) => json!({"person": person.to_string()}),
+            Audience::Thread(thread) => json!({"thread": thread.to_string()}),
+            Audience::Everyone => json!({"everyone": {}}),
+        }}),
+        Submit::Security(act) => json!({"page": "security", "act": match act {
+            SecurityAct::SettleDevice { id, verdict } => {
+                json!({"settle_device": {"id": id, "verdict": verdict}})
+            }
+            SecurityAct::Readmit { id } => json!({"readmit": {"id": id}}),
+            SecurityAct::Forget { id } => json!({"forget": {"id": id}}),
+            SecurityAct::Broaden { id } => json!({"broaden": {"id": id}}),
+            SecurityAct::Reenable { id } => json!({"reenable": {"id": id}}),
+            SecurityAct::Invite => json!({"invite": {}}),
+            SecurityAct::SignOut => json!({"sign_out": {}}),
+        }}),
+        Submit::Homes(act) => json!({"page": "homes", "act": match act {
+            HomesAct::Show { home } => json!({"show": {"home": home.as_str()}}),
+            HomesAct::Add { address } => json!({"add": {"address": address}}),
+            HomesAct::Rename { home, name } => {
+                json!({"rename": {"home": home.as_str(), "name": name}})
+            }
+            HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
+        }}),
+        Submit::Unlock(secret) => {
+            json!({"page": "unlock", "secret": secret.expose_secret().as_str()})
+        }
+        Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
+            SignInAct::Start => json!({"start": {}}),
+            SignInAct::Cancel => json!({"cancel": {}}),
+            SignInAct::Confirm => json!({"confirm": {}}),
+            SignInAct::Recover { code } => {
+                json!({"recover": {"code": code.expose_secret().as_str()}})
+            }
+        }}),
+    }
+}
+
+/// `submit` with what was typed in the order of its keys, as the host keeps
+/// it: the order says nothing.
+fn by_key(mut submit: Json) -> Json {
+    if let Some(fields) = submit.get_mut("fields").and_then(Json::as_array_mut) {
+        fields.sort_by_key(|field| string(&field["key"]));
+    }
+    submit
 }
 
 /// What a case submits, once a text of it is as long as `fill` says.
@@ -195,8 +280,8 @@ fn a_page_takes_its_own_submission_and_no_other() {
         pages.insert(text(&group["page"]["page"]));
         for case in cases(&group["taken"]) {
             let submit = Submit::read(&page, &value(&submitted(case)));
-            let taken = submit.map(|submit| page_name(&submit));
-            assert_eq!(taken, Ok(text(&group["page"]["page"])), "{why}: {case}");
+            let taken = submit.map(|submit| submit_json(&submit));
+            assert_eq!(taken, Ok(by_key(submitted(case))), "{why}: {case}");
         }
         for case in cases(&group["refused"]) {
             let refused = Submit::read(&page, &value(&submitted(case))).err();
@@ -211,15 +296,28 @@ fn a_page_takes_its_own_submission_and_no_other() {
 fn a_host_counts_as_the_vector_says() {
     let vectors = vectors();
     let limits = vectors.section("limits");
-    assert_eq!(limits["guard_ms"], GUARD_MS);
-    assert_eq!(limits["decision_ms"], DECISION_MS);
-    let listed = usize::try_from(integer(&limits["listed"])).unwrap();
-    assert_eq!(listed, MAX_LISTED);
+    let counts = json!({
+        "guard_ms": GUARD_MS,
+        "decision_ms": DECISION_MS,
+        "token_bytes": TOKEN_BYTES,
+        "name_chars": MAX_NAME_CHARS,
+        "address_chars": MAX_ADDRESS_CHARS,
+        "entries": MAX_ENTRIES,
+        "host_chars": MAX_HOST_CHARS,
+        "path_chars": MAX_PATH_CHARS,
+        "method_chars": MAX_METHOD_CHARS,
+        "key_chars": MAX_KEY_CHARS,
+        "value_chars": MAX_VALUE_CHARS,
+        "pin_digits": PIN_DIGITS,
+        "passphrase_words": PASSPHRASE_WORDS,
+        "listed": MAX_LISTED,
+    });
+    assert_eq!(*limits, counts);
     let providers = |count| Page::Secret {
         kinds: Vec::new(),
         providers: vec![String::new(); count],
     };
-    assert!(providers(listed).is_bounded() && !providers(listed + 1).is_bounded());
+    assert!(providers(MAX_LISTED).is_bounded() && !providers(MAX_LISTED + 1).is_bounded());
 
     let whys = [
         Why::Answered,
@@ -416,7 +514,7 @@ impl Desk {
                     json!({"prompt": title})
                 }
                 Act::EndPrompt(_) => json!({"end_prompt": true}),
-                Act::Submitted { submit, .. } => json!({"submit": page_name(&submit)}),
+                Act::Submitted { submit, .. } => json!({"submit": submit_json(&submit)}),
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
                 Act::Unmade => panic!("the surface is made"),

@@ -7,7 +7,7 @@ use prima::identity::grammar::Home;
 use prima::testkit::{integer, own_vectors, text};
 use prima::{EntryId, Secret};
 use prism_host::links::{Return, SCHEME};
-use prism_host::oauth::{Authorizing, CALLBACK_PATH, Grants, Returned, Unopenable};
+use prism_host::oauth::{Authorizing, CALLBACK_PATH, Grants, MAX_URL_CHARS, Returned, Unopenable};
 use serde_json::{Value as Json, json};
 
 use crate::{kind_of, steps};
@@ -57,6 +57,14 @@ fn a_link_carries_a_state_and_a_code_or_is_none() {
     let begins = format!("{SCHEME}:{}?", text(vectors.section("path")));
     let limits = vectors.section("limits");
     let most = |name: &str| usize::try_from(integer(&limits[name])).unwrap();
+
+    assert_eq!(most("url_chars"), MAX_URL_CHARS);
+    let longest = |section: &str| {
+        let urls = vectors.cases(section).iter();
+        urls.map(|case| text(&case["url"]).len()).max()
+    };
+    assert_eq!(longest("opens"), Some(MAX_URL_CHARS));
+    assert_eq!(longest("unopened"), Some(MAX_URL_CHARS + 1));
 
     let mut taken = Vec::new();
     for case in vectors.cases("returns") {

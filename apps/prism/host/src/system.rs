@@ -52,6 +52,9 @@ pub const GUARD_MS: Millis = 400;
 /// How long a *sign* waits for its person's presence.
 pub const DECISION_MS: Millis = 60_000;
 
+/// How many random bytes a presentation's token is.
+pub const TOKEN_BYTES: usize = 32;
+
 /// Which home a presentation is of, in which of its sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
@@ -647,7 +650,7 @@ impl Surface {
 
     /// A new presentation of `item`, under a token of its own.
     fn present(&mut self, item: Item, now: Steady) -> Act {
-        let token = b64::encode_url(&self.draw.bytes::<32>());
+        let token = b64::encode_url(&self.draw.bytes::<TOKEN_BYTES>());
         let showing = Showing {
             token: token.clone(),
             seq: self.number(),

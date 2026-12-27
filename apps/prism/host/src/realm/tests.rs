@@ -939,7 +939,9 @@ fn a_file_is_saved_once_its_person_said_yes() {
         untrusted: true,
     }];
     let now = app.now();
-    let acts = app.homes.ask_download(asker, facts.clone(), now);
+    let acts = app
+        .homes
+        .ask_download(asker, crate::bridge::MAX_DOWNLOAD_BYTES, facts.clone(), now);
     app.done(acts);
     assert_eq!(
         (&app.shown["t"], &app.shown["ask"]),
@@ -950,7 +952,23 @@ fn a_file_is_saved_once_its_person_said_yes() {
     let acts = app.homes.replied(asker, Ok(Reply::Saved));
     app.done(acts);
     // One nobody waits for any more is asked about nobody.
-    assert!(app.homes.ask_download(asker, facts, now).is_empty());
+    assert!(
+        app.homes
+            .ask_download(asker, 1, facts.clone(), now)
+            .is_empty()
+    );
+
+    // One larger than is saved is refused, and nobody is asked.
+    save["id"] = 2.into();
+    app.app(&save);
+    app.told.clear();
+    let asker = Asker { id: 2, ..asker };
+    let size = crate::bridge::MAX_DOWNLOAD_BYTES + 1;
+    let acts = app.homes.ask_download(asker, size, facts, now);
+    app.done(acts);
+    let told = app.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["msg"]["refusal"]["reason"], "too_large");
 }
 
 #[test]

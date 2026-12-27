@@ -9,27 +9,33 @@ use std::sync::Arc;
 use prima::identity::grammar::Home;
 use prima::op::Lane;
 use prima::testkit::{Vectors, cases, integer, own_vectors, text};
-use prima::{Activation, SessionId, b64};
+use prima::{Activation, GateRejection, SessionId, b64};
 use prism_host::Raw;
-use prism_host::assets::{Asset, DESK_CACHE_BYTES, Media};
+use prism_host::assets::{Asset, DESK_CACHE_BYTES, MAX_ASSET_BYTES, Media};
 use prism_host::bridge::{
-    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_ARGS_BYTES, MAX_BESIDE_BYTES,
-    MAX_DRAFT_BYTES, MAX_MESSAGE_BYTES, MAX_MESSAGE_DEPTH, MAX_PICKED, MAX_PICKED_BYTES,
-    MAX_PICKED_TOGETHER, Payload, Picked, Refused, Reply, Saved, is_within_a_pick,
+    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_ACCEPT, MAX_ARGS_BYTES,
+    MAX_BESIDE_BYTES, MAX_COPY_CHARS, MAX_DOWNLOAD_BYTES, MAX_DRAFT_BYTES, MAX_MESSAGE_BYTES,
+    MAX_MESSAGE_DEPTH, MAX_PATH_CHARS, MAX_PICKED, MAX_PICKED_BYTES, MAX_PICKED_TOGETHER, Payload,
+    Picked, Refused, Reply, Saved, is_within_a_pick,
 };
+use prism_host::commands::Command;
+use prism_host::keys::{CardFace, Presence as _};
 use prism_host::links::MAX_ADDRESS_CHARS;
 use prism_host::outside::{Clock as _, Now};
-use prism_host::realm::{Act, Homes};
+use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::sync::State;
+use prism_host::system::GUARD_MS;
 use prism_host::testkit::{
-    CATALOG, CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, following,
+    CATALOG, CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence,
+    following, wait_for,
 };
 use prism_host::transport::Net;
 use semver::Version;
 use serde_json::{Value as Json, json};
+use zeroize::Zeroizing;
 
-use crate::{json as read_json, kind_of, steps};
+use crate::{json as read_json, kind_of, spelled, steps};
 
 /// Every fault a host gives itself. One that is added is a row of the
 /// vector, and of this.
@@ -253,19 +259,23 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
     ];
     vectors.assert_sections(&read, &[]);
     let limits = vectors.section("limits");
-    for (name, most) in [
-        ("message_bytes", MAX_MESSAGE_BYTES),
-        ("message_depth", MAX_MESSAGE_DEPTH),
-        ("args_bytes", MAX_ARGS_BYTES),
-        ("beside_bytes", MAX_BESIDE_BYTES),
-        ("draft_bytes", MAX_DRAFT_BYTES),
-        ("address_chars", MAX_ADDRESS_CHARS),
-        ("picked", MAX_PICKED),
-        ("picked_bytes", MAX_PICKED_BYTES),
-        ("picked_together_bytes", MAX_PICKED_TOGETHER),
-    ] {
-        assert_eq!(limits[name], most, "{name}");
-    }
+    let counts = json!({
+        "message_bytes": MAX_MESSAGE_BYTES,
+        "message_depth": MAX_MESSAGE_DEPTH,
+        "args_bytes": MAX_ARGS_BYTES,
+        "beside_bytes": MAX_BESIDE_BYTES,
+        "draft_bytes": MAX_DRAFT_BYTES,
+        "address_chars": MAX_ADDRESS_CHARS,
+        "copy_chars": MAX_COPY_CHARS,
+        "path_chars": MAX_PATH_CHARS,
+        "accept": MAX_ACCEPT,
+        "download_bytes": MAX_DOWNLOAD_BYTES,
+        "asset_bytes": MAX_ASSET_BYTES,
+        "picked": MAX_PICKED,
+        "picked_bytes": MAX_PICKED_BYTES,
+        "picked_together_bytes": MAX_PICKED_TOGETHER,
+    });
+    assert_eq!(*limits, counts);
 
     let refusals = vectors.cases("refusals");
     assert_eq!(refusals.len(), FAULTS.len());
@@ -425,7 +435,11 @@ fn from_home(bridge: &mut Bridge, it: &'static Json) -> Option<Payload> {
         "answers" => {
             let answer = match it.get("ok") {
                 Some(ok) => Ok(raw(ok)),
-                None => Err(serde_json::from_value(it["refusal"].clone()).unwrap()),
+                None => {
+                    let refusal: GateRejection = spelled(&it["refusal"]);
+                    assert_eq!(refusal.card(), None, "a host holds a call that has a card");
+                    Err(refusal)
+                }
             };
             bridge.answer(id, &answer)
         }
@@ -499,11 +513,19 @@ fn a_home_is_told_by_its_state() {
 /// other side of it.
 struct Host {
     homes: Homes,
-    clock: FakeClock,
+    clock: Arc<FakeClock>,
+    presence: FakePresence,
     /// Each generation's application, and what it was told.
     told: Vec<(u64, Json)>,
     /// What each home was sent.
     sent: Vec<(Home, Json)>,
+    /// What the device was to do for a request.
+    did: Vec<Json>,
+    /// The last presentation's token, the last prompt, and the instance of
+    /// the system document.
+    token: String,
+    prompt: Option<CardFace>,
+    instance: u64,
     /// The generation that is there.
     generation: u64,
 }
@@ -526,9 +548,15 @@ impl Host {
             "Laptop",
             DESK_CACHE_BYTES,
         );
+        let clock = Arc::new(FakeClock::at(1_000));
         let mut host = Self {
             homes,
-            clock: FakeClock::at(1_000),
+            presence: FakePresence::new(clock.clone()),
+            clock,
+            did: Vec::new(),
+            token: String::new(),
+            prompt: None,
+            instance: 0,
             told: Vec::new(),
             sent: Vec::new(),
             generation: 0,
@@ -574,7 +602,23 @@ impl Host {
                 Act::DestroyMain { .. } | Act::CreateSystem { .. } | Act::DestroySystem { .. } => {
                     windows.push(act);
                 }
-                Act::ToSystem { .. } | Act::Do { .. } | Act::GiveUp { .. } | Act::Net { .. } => {}
+                Act::Do {
+                    asker,
+                    act: HostAct::Copy(copied),
+                } => self
+                    .did
+                    .push(json!({"copy": copied.0, "for": [asker.generation, asker.id]})),
+                Act::GiveUp { asker } => self
+                    .did
+                    .push(json!({"gives_up": true, "for": [asker.generation, asker.id]})),
+                Act::ToSystem { told, .. } => {
+                    let told = read_json(&told.write());
+                    if let Some(token) = told.pointer("/showing/token") {
+                        self.token = text(token).to_owned();
+                    }
+                }
+                Act::Prompt(face) => self.prompt = Some(face),
+                Act::Net { .. } => {}
                 other => panic!("{other:?}"),
             }
         }
@@ -582,12 +626,33 @@ impl Host {
             let now = self.now();
             let acts = match window {
                 Act::DestroyMain { generation, .. } => self.homes.main_gone(generation, now),
-                Act::CreateSystem { instance } => self.homes.system_listen(instance, now),
+                Act::CreateSystem { instance } => {
+                    self.instance = instance;
+                    self.homes.system_listen(instance, now)
+                }
                 Act::DestroySystem { instance } => self.homes.system_gone(instance, now),
                 other => panic!("{other:?}"),
             };
             self.done(acts);
         }
+    }
+
+    /// The person signs the card they are shown, and is there for it.
+    fn signs(&mut self) {
+        self.clock.pass(GUARD_MS);
+        let acts = self.homes.tick(self.now());
+        self.done(acts);
+        let verdict = json!({"t": "verdict", "token": self.token, "verdict": "sign"});
+        let verdict = Zeroizing::new(verdict.to_string());
+        let (command, now) = (Command::SystemVerdict, self.now());
+        let acts = self
+            .homes
+            .system_respond(self.instance, command, verdict, now);
+        self.done(acts);
+        let face = self.prompt.take().expect("a prompt is out");
+        let presence = wait_for(self.presence.confirm(&face));
+        let acts = self.homes.decided(face.decision, presence, now);
+        self.done(acts);
     }
 
     fn brings(&mut self, home: &Home, frame: &Json) {
@@ -605,12 +670,15 @@ impl Host {
 
 #[test]
 fn a_generation_is_one_homes_and_is_over_with_it() {
-    const HAPPENS: [&str; 5] = ["shows", "posts", "listens", "answers", "card"];
+    const HAPPENS: [&str; 7] = [
+        "shows", "posts", "listens", "answers", "card", "signs", "did",
+    ];
     let vectors = vectors();
     for exchange in vectors.cases("generations") {
         let mut host = Host::new(&vectors);
         for (why, step) in steps(exchange) {
             host.told.clear();
+            host.did.clear();
             let calls = |host: &Host| {
                 let is_call = |(_, frame): &&(Home, Json)| frame["t"] == "call";
                 host.sent.iter().filter(is_call).count()
@@ -638,6 +706,7 @@ fn a_generation_is_one_homes_and_is_over_with_it() {
                         for name in ["op", "args", "idem"] {
                             assert_eq!(call[name], message["msg"][name], "{why}");
                         }
+                        assert_eq!(call.get("confirmation"), None, "{why}");
                         called = 1;
                     }
                 }
@@ -649,8 +718,35 @@ fn a_generation_is_one_homes_and_is_over_with_it() {
                 ("answers", home) => {
                     let home = origin(home);
                     let id = &host.last(&home, |frame| frame["t"] == "call")["id"];
-                    let ret = json!({"t": "ret", "id": id, "ok": step["ok"]});
+                    let (name, came) = kind_of(step, &["ok", "refusal"]);
+                    let mut ret = json!({"t": "ret", "id": id});
+                    ret[name] = came.clone();
                     host.brings(&home, &ret);
+                    if let Some(again) = step.get("repeats") {
+                        let call = host.last(&home, |frame| frame["t"] == "call");
+                        for name in ["op", "args", "idem", "confirmation"] {
+                            assert_eq!(call[name], again[name], "{why}");
+                        }
+                        called = 1;
+                    }
+                }
+                ("signs", home) => {
+                    host.signs();
+                    let call = host.last(&origin(home), |frame| frame["t"] == "call");
+                    assert_eq!(call["op"], "system.settle", "{why}");
+                    let mut args = call["args"].clone();
+                    let signed = args.as_object_mut().unwrap().remove("signed");
+                    assert!(!text(&signed.unwrap()).is_empty(), "{why}");
+                    assert_eq!(args, step["settles"], "{why}");
+                    called = 1;
+                }
+                ("did", asker) => {
+                    let asker = Asker {
+                        generation: integer(&asker[0]),
+                        id: integer(&asker[1]),
+                    };
+                    let acts = host.homes.replied(asker, Ok(reply_of(&step["ok"])));
+                    host.done(acts);
                 }
                 (_, home) => {
                     let home = origin(home);
@@ -664,6 +760,8 @@ fn a_generation_is_one_homes_and_is_over_with_it() {
                 called,
                 "{why}: no other home is asked"
             );
+            let does = step.get("does").cloned().unwrap_or(json!([]));
+            assert_eq!(Json::from(host.did.clone()), does, "{why}");
             let generation = host.generation;
             assert!(host.told.iter().all(|(to, _)| *to == generation), "{why}");
             let told: Vec<Json> = host.told.iter().map(|(_, it)| it.clone()).collect();

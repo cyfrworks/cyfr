@@ -162,7 +162,7 @@ fn act_json(act: &Act) -> Json {
     match act {
         Act::Keep(pending) => json!({"keep": written(&pending.to_json())}),
         Act::Forget => json!({"forget": true}),
-        Act::Remember(account) => json!({"remember": {"signed_in": account.signed_in}}),
+        Act::Remember(account) => json!({"remember": written(&account.to_json())}),
         Act::Open(_) => json!({"open": true}),
         Act::Read(account) => json!({"read": account.to_string()}),
         Act::Show(step) => json!({"show": step_json(step)}),

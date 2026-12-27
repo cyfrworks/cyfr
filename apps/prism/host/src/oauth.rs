@@ -18,6 +18,10 @@ use crate::outside::Wall;
 /// Where a home takes the code.
 pub const CALLBACK_PATH: &str = "/auth/oauth/callback";
 
+/// The most characters a provider's page has, which a home writes with every
+/// scope it asks for (`contracts/catalog/vault.yaml`).
+pub const MAX_URL_CHARS: usize = 4_096;
+
 /// The answer of `vault.authorize`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authorizing {
@@ -86,7 +90,7 @@ impl Grants {
         answer: &Authorizing,
         now: Wall,
     ) -> Result<Page, Unopenable> {
-        let page = Page::parse(&answer.url)
+        let page = Page::within(&answer.url, MAX_URL_CHARS)
             .filter(|page| page.as_str().starts_with("https://"))
             .ok_or(Unopenable::Address)?;
         let state = page
