@@ -50,6 +50,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -115,6 +116,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -194,6 +196,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -276,6 +279,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -292,6 +296,93 @@ pub mod file {
         };
         type Args = FileListArgs;
         type Answer = FileListAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// What a picture in your files is.
+    pub struct FileLook;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct FileLookArgs {
+        pub path: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub seen: Option<u64>,
+    }
+    ::prima::object_only!(FileLookArgs);
+    impl ::std::fmt::Debug for FileLookArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FileLookArgs")
+        }
+    }
+    impl ::prima::op::Bounded for FileLookArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("path", &self.path, 5, 1024)?;
+            if let Some(value) = &self.seen {
+                ::prima::op::check_integer(
+                    "seen",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum FileLookAnswer {
+        #[serde(rename = "picture")]
+        Picture {
+            blob: String,
+            height: u64,
+            media_type: String,
+            revision: u64,
+            size: u64,
+            width: u64,
+        },
+    }
+    ::prima::object_only!(FileLookAnswer);
+    impl ::std::fmt::Debug for FileLookAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FileLookAnswer")
+        }
+    }
+    impl ::prima::Operation for FileLook {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("file.look");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::None),
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "path",
+                kind: "file",
+            }),
+            labels: &[("path", "Picture"), ("seen", "Version")],
+            summary: "What a picture in your files is.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"Picture\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Version\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"path\"],\"type\":\"object\"}",
+            ),
+            title: "Look at a picture",
+            sentence: None,
+        };
+        type Args = FileLookArgs;
+        type Answer = FileLookAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -342,6 +433,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -416,6 +508,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
@@ -498,6 +591,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -584,6 +678,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -651,6 +746,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Shared,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -750,6 +846,7 @@ pub mod file {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
@@ -1050,6 +1147,11 @@ pub mod file {
             &self,
             call: ::sanctum::Admitted<FileList>,
         ) -> ::prima::task::BoxFuture<'_, Result<FileListAnswer, ::prima::Refusal>>;
+        /// What a picture in your files is.
+        fn look(
+            &self,
+            call: ::sanctum::Admitted<FileLook>,
+        ) -> ::prima::task::BoxFuture<'_, Result<FileLookAnswer, ::prima::Refusal>>;
         /// Move or rename a file or a folder of yours.
         fn r#move(
             &self,
@@ -1093,6 +1195,7 @@ pub mod file {
             .with::<FileDecline>()
             .with::<FileDelete>()
             .with::<FileList>()
+            .with::<FileLook>()
             .with::<FileMove>()
             .with::<FileOffer>()
             .with::<FileOffers>()
@@ -1104,8 +1207,9 @@ pub mod file {
 pub use file::{
     FileAccept, FileAcceptAnswer, FileAcceptArgs, FileDecline, FileDeclineAnswer,
     FileDeclineArgs, FileDelete, FileDeleteAnswer, FileDeleteArgs, FileHandlers,
-    FileList, FileListAnswer, FileListArgs, FileMove, FileMoveAnswer, FileMoveArgs,
-    FileOffer, FileOfferAnswer, FileOfferArgs, FileOffers, FileOffersAnswer,
-    FileOffersArgs, FileRead, FileReadAnswer, FileReadArgs, FileWithdraw,
-    FileWithdrawAnswer, FileWithdrawArgs, FileWrite, FileWriteAnswer, FileWriteArgs,
+    FileList, FileListAnswer, FileListArgs, FileLook, FileLookAnswer, FileLookArgs,
+    FileMove, FileMoveAnswer, FileMoveArgs, FileOffer, FileOfferAnswer, FileOfferArgs,
+    FileOffers, FileOffersAnswer, FileOffersArgs, FileRead, FileReadAnswer, FileReadArgs,
+    FileWithdraw, FileWithdrawAnswer, FileWithdrawArgs, FileWrite, FileWriteAnswer,
+    FileWriteArgs,
 };

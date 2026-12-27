@@ -3,8 +3,8 @@
 
 //! `login_directory.json`.
 
-use prima::identity::grammar::Address;
-use prima::testkit::{text, vectors};
+use crate::identity::grammar::Address;
+use crate::testkit::{text, vectors};
 
 use crate::device::login::{ATTRIBUTE, PATH, Unnamed, read, value};
 

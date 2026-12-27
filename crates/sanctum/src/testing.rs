@@ -51,8 +51,8 @@ use crate::gate::{
 };
 use crate::live::Live;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
-    Subscribe, ToolFacts, ToolProxy,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Place,
+    Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -275,7 +275,15 @@ impl Taken {
 #[derive(Clone, Default)]
 pub struct Fences(Arc<Mutex<Open>>);
 
-type Open = BTreeMap<(ScopeId, Holder), (Generation, ScopeSet)>;
+type Open = BTreeMap<(ScopeId, Holder), At>;
+
+/// The attempt or the step that is open.
+#[derive(Clone)]
+struct At {
+    fence: Generation,
+    read: ScopeSet,
+    place: Option<Place>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Holder {
@@ -298,16 +306,31 @@ impl Fences {
     pub fn open(&self, person: PersonId, execution: Execution) {
         let (holder, fence) = Holder::of(execution);
         let scope = ScopeId::Athanor(athanor_of(person));
-        let read = ScopeSet::from_iter([scope]);
-        lock(&self.0).insert((scope, holder), (fence, read));
+        let at = At {
+            fence,
+            read: ScopeSet::from_iter([scope]),
+            place: None,
+        };
+        lock(&self.0).insert((scope, holder), at);
+    }
+
+    /// The open `execution` of `person`, a step of a turn, may act at
+    /// `place`. One of which no test says so has none, and is refused by an
+    /// owner that asks for it.
+    pub fn acts_at(&self, person: PersonId, execution: Execution, place: Place) {
+        let (holder, _) = Holder::of(execution);
+        let scope = ScopeId::Athanor(athanor_of(person));
+        if let Some(at) = lock(&self.0).get_mut(&(scope, holder)) {
+            at.place = Some(place);
+        }
     }
 
     /// The open `execution` of `person` has read `scopes` too.
     pub fn reads(&self, person: PersonId, execution: Execution, scopes: &ScopeSet) {
         let (holder, _) = Holder::of(execution);
         let scope = ScopeId::Athanor(athanor_of(person));
-        if let Some((_, read)) = lock(&self.0).get_mut(&(scope, holder)) {
-            read.absorb(scopes);
+        if let Some(at) = lock(&self.0).get_mut(&(scope, holder)) {
+            at.read.absorb(scopes);
         }
     }
 
@@ -317,11 +340,17 @@ impl Fences {
         let scope = ScopeId::Athanor(athanor_of(person));
         lock(&self.0).remove(&(scope, holder));
     }
+
+    fn at(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Option<At> {
+        let (holder, fence) = Holder::of(execution);
+        let open = lock(&self.0).get(&(rows.scope(), holder)).cloned();
+        open.filter(|at| at.fence == fence)
+    }
 }
 
 impl ExecutionFences for Fences {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
-        Ok(self.read_scopes(rows, execution)?.is_some())
+        Ok(self.at(rows, execution).is_some())
     }
 
     fn read_scopes(
@@ -329,9 +358,15 @@ impl ExecutionFences for Fences {
         rows: &AthanorRead<'_, '_>,
         execution: Execution,
     ) -> Result<Option<ScopeSet>, Refusal> {
-        let (holder, fence) = Holder::of(execution);
-        let open = lock(&self.0).get(&(rows.scope(), holder)).cloned();
-        Ok(open.filter(|(at, _)| *at == fence).map(|(_, read)| read))
+        Ok(self.at(rows, execution).map(|at| at.read))
+    }
+
+    fn place(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Place>, Refusal> {
+        Ok(self.at(rows, execution).and_then(|at| at.place))
     }
 }
 

@@ -56,7 +56,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 pub use core::egress::EgressPolicy;
 pub use core::fire::utc;
 pub use feeds::Feeds;
-pub use files::{Files, OFFER_CHANGED};
+pub use files::{FileAt, Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
 pub use locus::{BackendsEndpoint, BackendsKey, BuildsEndpoint, LocusClient, LocusEndpoint};
 pub use ports::{OutwardHttp, PackMount, PackSource, Unattached};

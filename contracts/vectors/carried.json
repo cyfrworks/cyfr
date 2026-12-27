@@ -43,16 +43,16 @@
       "confirm_words": [],
       "confirmation": ["crates/prima"],
       "confirmation_pending": [],
-      "device": ["crates/emissary", "crates/sanctum"],
-      "device_cert": ["crates/sanctum"],
-      "device_unlock": ["crates/emissary", "crates/sanctum", "web/prism/kernel"],
+      "device": ["crates/emissary", "crates/prima"],
+      "device_cert": ["crates/prima"],
+      "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum", "web/prism/kernel"],
       "directory_wire": ["crates/sanctum", "scripts/v2"],
       "identity": ["crates/prima", "crates/sanctum"],
       "invitation_qr": [],
-      "login_directory": ["crates/emissary", "crates/sanctum", "web/prism/kernel"],
+      "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "recovery_code": ["crates/sanctum"],
       "registry_wire": ["crates/compendium"],
-      "sign_in": ["crates/prima", "crates/sanctum"]
+      "sign_in": ["crates/prima"]
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
       "access": [],

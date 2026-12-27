@@ -8,7 +8,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use contracts_gen::{diff, emit, load, tree};
+use contracts_gen::tree::{self, Fragments};
+use contracts_gen::{diff, digest, emit, load};
 
 const USAGE: &str = "\
 usage: contracts-gen <command>
@@ -44,8 +45,15 @@ fn main() -> ExitCode {
     }
 }
 
+/// All that is generated: each family's fragments, and the digest of them all.
+fn fragments(root: &Path) -> Result<Fragments, String> {
+    let mut fragments = emit::all(&load::catalog(root)?)?;
+    fragments.extend(digest::fragments(&load::digest(root)?));
+    Ok(fragments)
+}
+
 fn write(root: &Path) -> Result<String, String> {
-    let fragments = emit::all(&load::catalog(root)?)?;
+    let fragments = fragments(root)?;
     let changed = tree::write(root, &fragments)?;
     Ok(format!(
         "{} fragments, {changed} changed\n",
@@ -54,7 +62,7 @@ fn write(root: &Path) -> Result<String, String> {
 }
 
 fn check(root: &Path) -> Result<String, String> {
-    let fragments = emit::all(&load::catalog(root)?)?;
+    let fragments = fragments(root)?;
     let drift = tree::drift(root, &fragments)?;
     if drift.is_empty() {
         return Ok(format!(

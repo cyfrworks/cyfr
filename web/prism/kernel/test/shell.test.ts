@@ -9,7 +9,7 @@ import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { Guard } from "../src/cards.ts";
 import { type Browser, boot } from "../src/shell.ts";
-import { FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
+import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
 import { curve } from "./teller.ts";
 
 const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
@@ -91,9 +91,27 @@ test("a session's kernel reads its cards and mounts the application the home nam
   assert.deepEqual(kernel.frames(), [["app", "/_app/app1/index.html"]]);
   assert.equal(kernel.signIn.hidden, true);
   // A bundle named as no bundle is not loaded.
-  kernel.home.say({ t: "ready", activation: "act_1", session_id: SESSION, session_expires: 1, app: "../../login" });
+  kernel.home.say({ t: "ready", activation: "act_1", ...BUILT, session_id: SESSION, session_expires: 1, app: "../../login" });
   assert.deepEqual(kernel.frames(), [["app", "/_app/app1/index.html"]]);
   kernel.end();
+});
+
+test("a home of another catalog is opened anew once, and asked for nothing", async () => {
+  const kernel = await document_();
+  const another = { t: "ready", activation: "act_1", ...BUILT, catalog: `sha256:${"0".repeat(64)}`, session_id: SESSION, session_expires: 1790000000000, app: "app1" };
+  kernel.home.last.heard.open();
+  kernel.home.say(another);
+  assert.deepEqual([kernel.left, kernel.home.last.closed], [["/"], true]);
+  assert.deepEqual([kernel.frames(), kernel.home.sent.map(({ t }) => t)], [[], ["hello"]]);
+  kernel.end();
+
+  // The same page again, in the same tab: opening it once more would change nothing.
+  const again = await document_({ store: kernel.store });
+  again.home.last.heard.open();
+  again.home.say(another);
+  assert.deepEqual([again.left, again.home.last.closed], [[], true]);
+  assert.equal(again.status.textContent, "Reload this page to open your CYFR.");
+  again.end();
 });
 
 test("a revoke leaves no frame mounted: sign-in stands alone", async () => {

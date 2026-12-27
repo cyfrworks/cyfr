@@ -385,8 +385,13 @@ fn a_frame_calls_and_asks_for_what_the_catalog_lets_it() {
         let line = fragment.lines().find_map(|line| {
             line.strip_prefix(&format!("export const {list}: readonly string[] = "))
         });
-        let line = line.unwrap_or_else(|| panic!("{family} lists no {list}"));
-        serde_json::from_str(line.trim_end_matches(';')).unwrap()
+        // A list of none is not written.
+        let Some(line) = line else {
+            return Vec::new();
+        };
+        let names: Vec<String> = serde_json::from_str(line.trim_end_matches(';')).unwrap();
+        assert!(!names.is_empty(), "{family} lists {list}, and none of it");
+        names
     };
     let forwarded = |kernel_only: bool, planes: &[String]| {
         !kernel_only && planes.iter().any(|plane| plane == "external")
@@ -394,7 +399,11 @@ fn a_frame_calls_and_asks_for_what_the_catalog_lets_it() {
     for family in suite.home.families() {
         let operations = family.operations.iter();
         let operations = operations.filter(|op| forwarded(op.kernel_only, &op.planes));
-        let operations: Vec<_> = operations.map(|op| op.name.clone()).collect();
+        let (http, operations): (Vec<_>, Vec<_>) = operations
+            .map(|op| (op.is_http_alone().then(|| op.name.clone()), op.name.clone()))
+            .unzip();
+        let http: Vec<_> = http.into_iter().flatten().collect();
+        assert_eq!(listed(&family.name, "http"), http, "{}", family.name);
         assert_eq!(
             listed(&family.name, "operations"),
             operations,

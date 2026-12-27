@@ -9,7 +9,7 @@
   "anyOf": [{ "required": ["operations"] }, { "required": ["streams"] }],
   "properties": {
     "family": { "$ref": "#/$defs/Word" },
-    "owner": { "enum": ["sanctum", "compendium", "opus", "aqua", "aqua-memory"] },
+    "owner": { "enum": ["sanctum", "compendium", "opus", "canvas", "aqua", "aqua-memory"] },
     "operations": {
       "type": "object",
       "minProperties": 1,
@@ -115,6 +115,11 @@
         "caller": { "$ref": "#/$defs/Caller" },
         "scope": { "$ref": "#/$defs/Scope" },
         "kernel_only": { "type": "boolean" },
+        "door": {
+          "description": "Which of a home's doors for a call take it. `sync` is both: a socket's call and HTTP's. `http` is HTTP's alone, for what is answered in pieces that a system card would wait behind.",
+          "enum": ["sync", "http"],
+          "default": "sync"
+        },
         "requestable": { "type": "boolean", "default": false },
         "fresh": { "$ref": "#/$defs/Fresh" },
         "replay": { "enum": ["safe", "keyed", "never"] },
@@ -263,11 +268,22 @@
         "x-rust": { "$ref": "#/$defs/RustObject" },
         "x-sealed": { "description": "A secret, sealed before it left the kernel.", "const": true }
       },
-      "if": {
-        "required": ["x-rust"],
-        "properties": { "x-rust": { "const": "prima::dest::Destination" } }
-      },
-      "then": { "$ref": "#/$defs/Destination" }
+      "allOf": [
+        {
+          "if": {
+            "required": ["x-rust"],
+            "properties": { "x-rust": { "const": "prima::dest::Destination" } }
+          },
+          "then": { "$ref": "#/$defs/Destination" }
+        },
+        {
+          "if": {
+            "required": ["x-rust"],
+            "properties": { "x-rust": { "const": "prima::canvas::Pointing" } }
+          },
+          "then": { "$ref": "#/$defs/Pointing" }
+        }
+      ]
     },
     "String": {
       "type": "object",
@@ -308,7 +324,7 @@
     },
     "RustObject": {
       "description": "The same for an object. Prima's type reads one shape and holds it to its own bounds, so a contract that names the type writes that shape to the letter: what Rust reads, what the other languages are told and what a call is held to are then one. Each has its shape here.",
-      "enum": ["prima::dest::Destination"]
+      "enum": ["prima::canvas::Pointing", "prima::dest::Destination"]
     },
     "Destination": {
       "const": {
@@ -338,6 +354,91 @@
             "type": "array",
             "maxItems": 16,
             "items": { "type": "string", "minLength": 1, "maxLength": 2048, "examples": ["/v1"] }
+          }
+        }
+      }
+    },
+    "Pointing": {
+      "const": {
+        "type": "object",
+        "additionalProperties": false,
+        "x-rust": "prima::canvas::Pointing",
+        "required": ["revision", "nodes"],
+        "properties": {
+          "revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "nodes": {
+            "type": "array",
+            "maxItems": 32,
+            "items": { "type": "string", "minLength": 1, "maxLength": 64, "examples": ["bracket"] }
+          },
+          "spot": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["x", "y"],
+            "properties": {
+              "x": { "type": "integer", "minimum": -1000000, "maximum": 1000000 },
+              "y": { "type": "integer", "minimum": -1000000, "maximum": 1000000 }
+            }
+          },
+          "row": { "type": "string", "minLength": 1, "maxLength": 64, "examples": ["r7"] },
+          "pick": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "asset": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "examples": ["sha256:9f2c1b7e0d4a6385c9e1f0a7b3d25846e7c8091a2b3c4d5e6f708192a3b4c5d6"]
+              },
+              "geometry": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "examples": ["sha256:41d7a90c5be2f6381c07d9e4ab52f8036e1d9c7b84a05f3e2d6c1b0a9f8e7d65"]
+              },
+              "node_index": { "type": "integer", "minimum": 0, "maximum": 4095 },
+              "part_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "surface": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["index", "form"],
+                "properties": {
+                  "index": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                  "form": { "type": "string", "enum": ["plane", "cylinder", "cone", "sphere", "torus"] }
+                }
+              },
+              "world": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["x", "y", "z"],
+                "properties": {
+                  "x": { "type": "integer", "minimum": -10000000000, "maximum": 10000000000 },
+                  "y": { "type": "integer", "minimum": -10000000000, "maximum": 10000000000 },
+                  "z": { "type": "integer", "minimum": -10000000000, "maximum": 10000000000 }
+                }
+              },
+              "point": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["x", "y", "z"],
+                "properties": {
+                  "x": { "type": "integer", "minimum": -10000000000, "maximum": 10000000000 },
+                  "y": { "type": "integer", "minimum": -10000000000, "maximum": 10000000000 },
+                  "z": { "type": "integer", "minimum": -10000000000, "maximum": 10000000000 }
+                }
+              },
+              "normal": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["x", "y", "z"],
+                "properties": {
+                  "x": { "type": "integer", "minimum": -1000000, "maximum": 1000000 },
+                  "y": { "type": "integer", "minimum": -1000000, "maximum": 1000000 },
+                  "z": { "type": "integer", "minimum": -1000000, "maximum": 1000000 }
+                }
+              }
+            }
           }
         }
       }

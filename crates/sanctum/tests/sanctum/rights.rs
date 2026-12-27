@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use arca::{Lane, ScopedRead};
-use prima::op::{Bounded, CallerClass, Effect, OutOfBounds, Reduces, Replay, ScopeClass};
+use prima::op::{Bounded, CallerClass, Door, Effect, OutOfBounds, Reduces, Replay, ScopeClass};
 use prima::task::{BoxFuture, Token};
 use prima::{
     Catalog, Class, Generation, OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId,
@@ -51,6 +51,7 @@ macro_rules! writes_a_note {
                 caller: CallerClass::Any,
                 scope: ScopeClass::Athanor,
                 kernel_only: false,
+                door: Door::Sync,
                 requestable: false,
                 fresh: None,
                 replay: $replay,

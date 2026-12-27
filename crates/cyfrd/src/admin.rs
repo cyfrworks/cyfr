@@ -37,7 +37,7 @@ use crate::scope::Scope;
 use crate::{USAGE, process, serve};
 
 /// Which release this is.
-const RELEASE: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 /// How long the home takes to tell, and how long whoever asks waits.
 const TELLS_WITHIN: Duration = Duration::from_secs(2);

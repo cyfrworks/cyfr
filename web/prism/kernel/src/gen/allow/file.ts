@@ -5,6 +5,3 @@
 
 /** What the kernel forwards for a frame, of `file`. */
 export const operations: readonly string[] = ["file.accept","file.decline","file.delete","file.list","file.move","file.offer","file.offers","file.read","file.withdraw","file.write"];
-export const streams: readonly string[] = [];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

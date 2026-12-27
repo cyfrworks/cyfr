@@ -386,6 +386,11 @@ fn of_operations() -> Vec<Planted> {
             "kernel_only needs the external plane",
         ),
         (
+            "door: http on the run plane",
+            vec![op("door", json!("http")), op("planes", json!(["run"]))],
+            "door: http needs the external plane: nothing else comes by a door",
+        ),
+        (
             "requestable and kernel_only",
             vec![kernels(), op("requestable", json!(true))],
             "requestable and kernel_only contradict: a frame may not ask for what frames may not do",

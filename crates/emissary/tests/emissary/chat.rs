@@ -410,6 +410,7 @@ impl Chats {
             vec![Box::new(self.platforms.clone())],
             Arc::new(crate::support::Spawned::default()),
             crate::support::unreached(),
+            crate::support::BUILT,
         ));
         self.carries = carries(&emissary);
     }

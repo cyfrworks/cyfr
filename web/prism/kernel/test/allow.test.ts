@@ -74,7 +74,7 @@ test("every family's list is gathered, and nothing is forwarded before they are"
   // One list for each file of the catalog, by its name.
   assert.deepEqual(files, readdirSync(catalog).map((file) => file.replace(/\.yaml$/, ".ts")).sort());
   assert.equal(families.length, files.length);
-  const listed = families.flatMap((family) => [...family.operations, ...family.streams]);
+  const listed = families.flatMap((family) => [...(family.operations ?? []), ...(family.streams ?? [])]);
   assert.deepEqual(listed.toSorted(), declared().filter(({ kernelOnly }) => !kernelOnly).map(({ name }) => name).sort());
 
   // A kernel that was handed no list yet forwards nothing at all.
@@ -82,6 +82,13 @@ test("every family's list is gathered, and nothing is forwarded before they are"
   for (const name of listed) assert.equal(fresh.mayCall(name) || fresh.mayRead(name), false, name);
   fresh.gather(families);
   assert.ok(listed.every((name) => fresh.mayCall(name) || fresh.mayRead(name)));
+});
+
+test("what the home takes at HTTP's door alone is not forwarded over the socket", async () => {
+  const fresh: typeof import("../src/allow.ts") = await import(`${new URL("../src/allow.ts", import.meta.url).href}?http`);
+  fresh.gather([{ operations: ["note.piece", "note.read"], http: ["note.piece"] }]);
+  assert.deepEqual(["note.read", "note.piece"].map(fresh.mayCall), [true, false]);
+  assert.deepEqual([fresh.mayRead("note.piece"), fresh.mayRequest("note.piece")], [false, false]);
 });
 
 test("an app may ask for what the catalog marks requestable, and for nothing the kernel keeps to itself", async () => {
@@ -92,7 +99,7 @@ test("an app may ask for what the catalog marks requestable, and for nothing the
       return /^ {4}requestable: true$/.test(line) ? [name] : [];
     });
   });
-  assert.deepEqual(families.flatMap((family) => family.requestable).sort(), marked.sort());
+  assert.deepEqual(families.flatMap((family) => family.requestable ?? []).sort(), marked.sort());
   for (const { name, stream, kernelOnly } of declared()) {
     assert.equal(mayRequest(name), !stream && marked.includes(name), name);
     if (kernelOnly) assert.equal(mayRequest(name), false, name);

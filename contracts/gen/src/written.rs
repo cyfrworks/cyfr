@@ -45,12 +45,45 @@ pub fn is_text(rust: &str, text: &str) -> Option<bool> {
 
 /// The same for an object.
 pub fn is_object(rust: &str, value: &Value) -> Option<bool> {
-    (rust == "prima::dest::Destination").then(|| {
-        let each = |name: &str, is_one: fn(&str) -> bool| {
-            let mut items = value[name].as_array().into_iter().flatten();
-            items.all(|item| item.as_str().is_some_and(is_one))
-        };
-        each("hosts", is_host_pattern) && each("paths", is_plain_path)
+    let each = |name: &str, is_one: fn(&str) -> bool| {
+        let mut items = value[name].as_array().into_iter().flatten();
+        items.all(|item| item.as_str().is_some_and(is_one))
+    };
+    let may = |at: &str, is_one: fn(&str) -> bool| {
+        let held = value.pointer(at).and_then(Value::as_str);
+        held.is_none_or(is_one)
+    };
+    match rust {
+        "prima::dest::Destination" => {
+            Some(each("hosts", is_host_pattern) && each("paths", is_plain_path))
+        }
+        "prima::canvas::Pointing" => Some(
+            each("nodes", is_node)
+                && may("/row", is_node)
+                && may("/pick/asset", is_digest)
+                && may("/pick/geometry", is_digest)
+                && may("/pick/part_name", |name| {
+                    (1..=128).contains(&name.chars().count())
+                }),
+        ),
+        _ => None,
+    }
+}
+
+/// What a node of a canvas and an entry of a keyed list go by.
+fn is_node(text: &str) -> bool {
+    let is_letter =
+        |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte);
+    (1..=64).contains(&text.len()) && text.bytes().all(is_letter)
+}
+
+/// `sha256:` and 64 lowercase hexadecimal digits.
+pub fn is_digest(text: &str) -> bool {
+    text.strip_prefix("sha256:").is_some_and(|digits| {
+        digits.len() == 64
+            && digits
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     })
 }
 
@@ -177,6 +210,7 @@ mod tests {
         for rust in named("RustObject") {
             assert!(is_object(rust.as_str().unwrap(), &json!({})).is_some());
         }
+        assert_eq!(is_object("prima::canvas::Pick", &json!({})), None);
         assert_eq!(IDS.len() + 2, named("RustText").len());
         assert_eq!(is_text("prima::Secret", "a"), None);
     }
@@ -233,6 +267,31 @@ mod tests {
         }
         let valid = cases.iter().filter(|case| case["valid"] == true).count();
         assert!(valid > 5 && cases.len() - valid > 5);
+    }
+
+    #[test]
+    fn a_pointing_names_nodes_a_row_and_a_shape() {
+        let is_one = |value: &Value| is_object("prima::canvas::Pointing", value) == Some(true);
+        let digest = format!("sha256:{}", "0a".repeat(32));
+        let whole = json!({
+            "revision": 1, "nodes": ["hut", "note-1"], "row": "r_7",
+            "pick": { "asset": digest, "geometry": digest, "part_name": "Plate 1" }
+        });
+        assert!(is_one(&whole) && is_one(&json!({ "revision": 0, "nodes": [] })));
+        for (at, other) in [
+            ("/nodes/1", json!("Hut")),
+            ("/nodes/0", json!("")),
+            ("/nodes/0", json!("a".repeat(65))),
+            ("/row", json!("rows.r7")),
+            ("/pick/asset", json!(digest.to_uppercase())),
+            ("/pick/geometry", json!(&digest[7..])),
+            ("/pick/part_name", json!("")),
+            ("/pick/part_name", json!("é".repeat(129))),
+        ] {
+            let mut changed = whole.clone();
+            *changed.pointer_mut(at).unwrap() = other;
+            assert!(!is_one(&changed), "{changed}");
+        }
     }
 
     #[test]

@@ -69,6 +69,7 @@ pub mod source {
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
+            door: ::prima::op::Door::Sync,
             requestable: false,
             fresh: None,
             replay: ::prima::op::Replay::Safe,

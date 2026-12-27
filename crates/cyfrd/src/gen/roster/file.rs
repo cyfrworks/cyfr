@@ -51,6 +51,16 @@ pub(super) mod file {
             });
         table
             .operation::<
+                ::opus::ops::FileLook,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.look(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::opus::ops::FileMove,
             >({
                 let owner = owner.clone();
@@ -125,6 +135,7 @@ pub(super) mod file {
         held.operation::<::opus::ops::FileDecline>().await;
         held.operation::<::opus::ops::FileDelete>().await;
         held.operation::<::opus::ops::FileList>().await;
+        held.operation::<::opus::ops::FileLook>().await;
         held.operation::<::opus::ops::FileMove>().await;
         held.operation::<::opus::ops::FileOffer>().await;
         held.operation::<::opus::ops::FileOffers>().await;

@@ -12,7 +12,10 @@ use arca::{AthanorRead, SharedTx};
 use prima::chat::{Need, Platform};
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
-use prima::{Catalog, EntryRef, OpName, Refusal, ScopeSet, Seq, StreamName};
+use prima::{
+    Catalog, EntryRef, OpName, Refusal, ScopeSet, Seq, SharedThreadId, StreamName, ThreadId,
+    ThreadRef,
+};
 
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
@@ -59,6 +62,50 @@ pub trait ExecutionFences: Send + Sync {
         _execution: Execution,
     ) -> Result<Option<ScopeSet>, Refusal> {
         Ok(None)
+    }
+
+    /// Where `execution`, a step of a turn, may act, while `rows` hold it
+    /// open as `holds` says: read from the row that has its fence. None for
+    /// one they do not, for an attempt of a run, which is in no thread, and
+    /// of an owner that has no turns. It says where and gives no right there.
+    fn place(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _execution: Execution,
+    ) -> Result<Option<Place>, Refusal> {
+        Ok(None)
+    }
+}
+
+/// Where a turn may act: its own thread, and the one shared thread it was
+/// asked beside, if it was asked beside any. A seat says that its person may
+/// be in a thread; this says that the turn was asked to act there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    thread: ThreadId,
+    beside: Option<SharedThreadId>,
+}
+
+impl Place {
+    pub const fn new(thread: ThreadId, beside: Option<SharedThreadId>) -> Self {
+        Self { thread, beside }
+    }
+
+    /// The turn's own thread.
+    pub const fn thread(&self) -> ThreadId {
+        self.thread
+    }
+
+    pub const fn beside(&self) -> Option<SharedThreadId> {
+        self.beside
+    }
+
+    /// Whether `thread` is one of the two.
+    pub fn is_of(&self, thread: ThreadRef) -> bool {
+        match thread {
+            ThreadRef::Own(thread) => thread == self.thread,
+            ThreadRef::Shared(thread) => Some(thread) == self.beside,
+        }
     }
 }
 

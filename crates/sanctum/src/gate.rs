@@ -29,7 +29,7 @@ use serde_json::value::RawValue;
 use crate::Core;
 use crate::cards::{Arguments, Confirmed};
 use crate::devices::Connection;
-use crate::ports::{Dispatch, Handlers, Subscribe};
+use crate::ports::{Dispatch, Handlers, Place, Subscribe};
 use crate::rates::{Counting, Tried};
 use crate::room;
 use crate::source::{Event, Source, as_json};
@@ -921,6 +921,18 @@ impl Core {
         Ok(grant)
     }
 
+    /// Where the step of a turn that calls may act, if all the right stands
+    /// on is so in `tx`. None for a person who calls themselves. An attempt
+    /// of a run has no place, and is refused rather than taken for a person.
+    fn place<'x>(&self, tx: &impl Tx<'x>, basis: &Basis) -> Result<Option<Place>, Refusal> {
+        let own = self.enter(tx, basis)?;
+        let Some(execution) = basis.execution else {
+            return Ok(None);
+        };
+        let place = self.fences.place(&tx.read_athanor(&own), execution)?;
+        place.map(Some).ok_or(NOT_OPEN)
+    }
+
     /// The person's seat in `thread`, if they have one in `tx` and could
     /// enter their own athanor in it.
     pub(crate) fn seat<'x>(
@@ -1550,6 +1562,17 @@ impl<O: Operation> Admitted<O> {
         read.ok_or(NOT_OPEN)
     }
 
+    /// Where the turn that calls may act, read under its live fence in `tx`:
+    /// its own thread, and the one it was asked beside. None for a person's
+    /// call. An owner whose operation names a thread compares it with this
+    /// before it opens anything: a seat there does not say that this turn was
+    /// asked to act there.
+    pub fn place<'x>(&self, tx: &impl Tx<'x>) -> Result<Option<Place>, Refusal> {
+        let place = self.core.place(tx, &self.admission.basis);
+        self.footing.note(&place);
+        place
+    }
+
     /// Says that the answer draws on `scope` beside the rows the call
     /// reached: whoever is answered has read it too.
     pub fn drew_on(&self, scope: ScopeId) {
@@ -1581,6 +1604,11 @@ const NO_ROWS: Refusal = Refusal::new(
     Reason::new("scope_without_rows"),
     "Something went wrong.",
 );
+
+/// How long an owner keeps what it answered a call of `replay: keyed`, under
+/// that call's key. The Gate knows the key for as long at least. A repeat
+/// that comes later finds no answer, and is `unanswerable`.
+pub const IDEMPOTENCY_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
 /// A call that was answered before, made again under its key. Its owner says
 /// what the answer was, from the rows its first call left for this person and
@@ -1627,6 +1655,12 @@ impl<O: Operation> Repeat<O> {
     /// The rows the first call reached, if the right still stands in `tx`.
     pub fn read<'t, 'x>(&self, tx: &'t ReadTx<'x>) -> Result<EitherRead<'t, 'x>, Refusal> {
         self.core.read(tx, &self.basis, self.reach)
+    }
+
+    /// Where the turn that calls may act, as `Admitted::place` says of a first
+    /// call, in the snapshot that reads the kept answer.
+    pub fn place<'x>(&self, tx: &ReadTx<'x>) -> Result<Option<Place>, Refusal> {
+        self.core.place(tx, &self.basis)
     }
 
     /// The caller's own athanor, if the right the first call stood on stands

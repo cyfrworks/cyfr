@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { utf8 } from "../src/bytes.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
-import { FakeStore, type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
+import { BUILT, FakeStore, type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
 
 const confirm = {
   class: "confirmation_required",
@@ -24,7 +24,7 @@ test("a socket says hello, and nothing is asked before the home is ready", async
   home.last.heard.open();
   assert.deepEqual(home.sent, [{ t: "hello", v: 1 }]);
 
-  home.say({ t: "ready", activation: "act_1", session_id: SESSION, session_expires: 1790000000000, app: "app1" });
+  home.say({ t: "ready", activation: "act_1", ...BUILT, session_id: SESSION, session_expires: 1790000000000, app: "app1" });
   assert.deepEqual(told.ready, [{ activation: "act_1", session_id: SESSION, session_expires: 1790000000000, app: "app1" }]);
   assert.deepEqual(told.connected, [true]);
   assert.deepEqual(home.sent[1], { t: "call", id: 1, op: "message.send", args: { body: "hi" }, idem: "k1" });
@@ -235,7 +235,7 @@ test("a session's end asks nothing of the next one: what its hooks and streams d
     },
   }, 1) as number;
   // The same socket names another session: it is held to the same.
-  home.say({ t: "ready", activation: "act_1", session_id: OTHER, session_expires: 1, app: "app1" });
+  home.say({ t: "ready", activation: "act_1", ...BUILT, session_id: OTHER, session_expires: 1, app: "app1" });
   assert.deepEqual([home.sent.slice(2), told.revoked, outcomes.length], [[], ["session_changed"], 1]);
   assert.equal(((await outcomes[0]) as Json).refusal.reason, "no_session");
 });
@@ -389,12 +389,12 @@ test("a ready that says nothing of a session is none, and one that says half of 
     { session_id: null, session_expires: 1790000000000, app: "app1" },
     { session_id: "ses_1", session_expires: 1790000000000, app: "app1" },
   ]) {
-    home.say({ t: "ready", activation: "act_1", ...half });
+    home.say({ t: "ready", activation: "act_1", ...BUILT, ...half });
   }
   assert.deepEqual([told.ready, told.revoked, home.sent.length], [[], [], 1]);
 
   // What a home says to whoever carries a chat.
-  home.say({ t: "ready", activation: "act_1" });
+  home.say({ t: "ready", activation: "act_1", ...BUILT });
   assert.deepEqual([told.ready, told.revoked, told.connected], [[], ["no_session"], [false]]);
   assert.equal(((await answer) as Json).refusal.class, "unauthenticated");
   assert.deepEqual([home.sent.length, home.last.closed], [1, true]);

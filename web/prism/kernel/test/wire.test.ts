@@ -10,9 +10,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
-import { type Json, settle, wired } from "./fakes.ts";
+import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
+import { BUILT, type Json, settle, wired } from "./fakes.ts";
 
-const vectors: Json = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/sync_wire.json", import.meta.url), "utf8"));
+const written: string = readFileSync(new URL("../../../../contracts/vectors/sync_wire.json", import.meta.url), "utf8");
+/** The digest the vectors name is of no catalog there is: it stands for the one both ends were built of. */
+const vectors: Json = JSON.parse(written.replaceAll(JSON.parse(written).home[0].reads.catalog, CATALOG_DIGEST));
 /** A home's first word, as an exchange that shows nothing else has it. */
 const FIRST: string = vectors.home[0].frame;
 const { activation: ACTIVATION, session_id: SESSION } = JSON.parse(FIRST);
@@ -24,7 +27,8 @@ function played() {
   const heard = (text: string) => home.last.heard.message(text);
   /** All it read since it was last asked: what streams and calls were told first, and then what its hooks were. */
   const read = (): Json[] => {
-    for (const { activation, session_id, session_expires, app } of hooks.ready.splice(0)) told.push({ t: "ready", activation, session_id, session_expires, app });
+    // That it is told of a ready at all is that the home's catalog was its own.
+    for (const { activation, session_id, session_expires, app } of hooks.ready.splice(0)) told.push({ t: "ready", activation, ...BUILT, session_id, session_expires, app });
     for (const reason of hooks.revoked.splice(0)) told.push({ t: "revoke", reason });
     for (const [frame_id, msg] of hooks.frames.splice(0)) told.push({ t: "frame", frame_id, msg: JSON.stringify(msg) });
     return told.splice(0);
@@ -165,8 +169,46 @@ test("the kernel reads each of a home's frames as what it says, and every kind a
   assert.deepEqual([kinds, ends, revokes], [vectors.frames.home, vectors.ends, vectors.revokes].map((all) => new Set(all)));
 });
 
+/** Whether `text` opens a socket of a home that names another catalog than this kernel's, or none. */
+function isOfAnother(text: string): boolean {
+  let frame: Json;
+  try {
+    frame = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  return frame?.t === "ready" && "activation" in frame && frame.catalog !== CATALOG_DIGEST;
+}
+
+test("a home that names another catalog, or none, is asked for nothing and come back to no more", async () => {
+  const another = FIRST.replace(CATALOG_DIGEST, `sha256:${"0".repeat(64)}`);
+  const unnamed: string[] = vectors.home_refused.map(({ frame }: Json) => frame).filter(isOfAnother);
+  assert.equal(unnamed.length, 5);
+  for (const frame of [another, ...unnamed]) {
+    for (const isReady of [false, true]) {
+      const kernel = played();
+      if (isReady) {
+        kernel.greeted();
+      } else {
+        kernel.sync.start();
+        kernel.home.last.heard.open();
+      }
+      kernel.reads(1, { stream: "thread.events", args: {}, credit: 4 });
+      kernel.calls(2, { op: "message.send", args: {}, idem: "k1" });
+      const wrote = [...kernel.home.last.texts];
+      kernel.heard(frame);
+      await settle();
+      assert.deepEqual([kernel.home.last.texts, kernel.home.last.closed], [wrote, true], frame);
+      assert.deepEqual(kernel.read().map((it) => [it.t, it.reason ?? it.refusal.reason]).sort(), ["end", "ret", "revoke"].map((kind) => [kind, "mismatch"]), frame);
+      kernel.clock.advance(10_000);
+      assert.equal(kernel.home.sockets.length, 1, frame);
+    }
+  }
+});
+
 test("what is no frame of a home's is passed over, and what comes after it is read", async () => {
   for (const { why, frame } of vectors.home_refused) {
+    if (isOfAnother(frame)) continue;
     for (const isReady of [false, true]) {
       const kernel = played();
       if (isReady) {

@@ -14,9 +14,9 @@ use crate::files::tree::{Entry, Held, Stands, Wrote};
 use crate::ops::file::{self, Content};
 use crate::ops::{
     FileAccept, FileAcceptAnswer, FileDecline, FileDeclineAnswer, FileDelete, FileDeleteAnswer,
-    FileHandlers, FileList, FileListAnswer, FileMove, FileMoveAnswer, FileOffer, FileOfferAnswer,
-    FileOffers, FileOffersAnswer, FileRead, FileReadAnswer, FileWithdraw, FileWithdrawAnswer,
-    FileWrite, FileWriteAnswer,
+    FileHandlers, FileList, FileListAnswer, FileLook, FileLookAnswer, FileMove, FileMoveAnswer,
+    FileOffer, FileOfferAnswer, FileOffers, FileOffersAnswer, FileRead, FileReadAnswer,
+    FileWithdraw, FileWithdrawAnswer, FileWrite, FileWriteAnswer,
 };
 
 /// The most bytes of a file one answer has.
@@ -239,6 +239,20 @@ impl FileHandlers for Opus {
                 size,
                 content,
                 next,
+            })
+        })
+    }
+
+    fn look(&self, call: Admitted<FileLook>) -> BoxFuture<'_, Result<FileLookAnswer, Refusal>> {
+        Box::pin(async move {
+            let (held, picture) = self.files().look(call).await?;
+            Ok(FileLookAnswer::Picture {
+                revision: held.revision,
+                blob: held.blob.digest.to_string(),
+                media_type: picture.kind.media_type().to_owned(),
+                size: held.size,
+                width: picture.width.into(),
+                height: picture.height.into(),
             })
         })
     }

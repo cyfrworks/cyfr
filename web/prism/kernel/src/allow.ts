@@ -9,33 +9,30 @@
 
 /** One family's list: what the kernel forwards for a frame, and what a tincture's app may ask for. */
 export interface Lists {
-  readonly operations: readonly string[];
-  readonly streams: readonly string[];
-  readonly requestable: readonly string[];
+  readonly operations?: readonly string[];
+  readonly http?: readonly string[];
+  readonly streams?: readonly string[];
+  readonly requestable?: readonly string[];
 }
 
-const operations = new Set<string>();
-const streams = new Set<string>();
-const requestable = new Set<string>();
+const held = { operations: new Set<string>(), http: new Set<string>(), streams: new Set<string>(), requestable: new Set<string>() };
 
 /** Takes every family's lists, as the build gathered them. */
 export function gather(families: readonly Lists[]): void {
   for (const family of families) {
-    for (const name of family.operations) operations.add(name);
-    for (const name of family.streams) streams.add(name);
-    for (const name of family.requestable) requestable.add(name);
+    for (const [kind, names] of Object.entries(held)) for (const name of family[kind as keyof Lists] ?? []) names.add(name);
   }
 }
 
-/** Whether a lower ring may call `name`. */
-export const mayCall = (name: string): boolean => operations.has(name);
+/** Whether a lower ring may call `name`, which goes over the socket: not one that the home takes at HTTP's door alone. */
+export const mayCall = (name: string): boolean => held.operations.has(name) && !held.http.has(name);
 
 /**
  * Whether a tincture's app may ask to do `name` as its person: the catalog's
  * `requestable` operations, a list of its own and no part of what the
  * application may call.
  */
-export const mayRequest = (name: string): boolean => requestable.has(name);
+export const mayRequest = (name: string): boolean => held.requestable.has(name);
 
 /** Whether a lower ring may read the stream `name`. */
-export const mayRead = (name: string): boolean => streams.has(name);
+export const mayRead = (name: string): boolean => held.streams.has(name);

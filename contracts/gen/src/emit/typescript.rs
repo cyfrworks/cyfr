@@ -50,24 +50,47 @@ pub fn allow(family: &Family) -> String {
         .filter(|it| is_forwarded(it.kernel_only, &it.planes))
         .map(|it| &*it.name)
         .collect();
+    let http: Vec<&str> = family
+        .operations
+        .iter()
+        .filter(|op| is_forwarded(op.kernel_only, &op.planes) && op.is_http_alone())
+        .map(|op| &*op.name)
+        .collect();
     let requestable: Vec<&str> = family
         .operations
         .iter()
         .filter(|op| op.requestable)
         .map(|op| &*op.name)
         .collect();
-    format!(
-        "{}\n/** What the kernel forwards for a frame, of `{}`. */\n\
-         export const operations: readonly string[] = {};\n\
-         export const streams: readonly string[] = {};\n\
-         /** What a tincture's app may ask to have done as its person, on a card. */\n\
-         export const requestable: readonly string[] = {};\n",
-        super::header(family),
-        family.name,
-        json!(operations),
-        json!(streams),
-        json!(requestable),
-    )
+    // What a family has none of it says nothing of: the kernel is weighed.
+    let list = |name: &str, says: String, names: &[&str]| match names {
+        [] => String::new(),
+        _ => format!(
+            "/** {says} */\nexport const {name}: readonly string[] = {};\n",
+            json!(names)
+        ),
+    };
+    let forwarded = format!(
+        "What the kernel forwards for a frame, of `{}`.",
+        family.name
+    );
+    let by_http =
+        "Those of them that the home takes at HTTP's door alone: none goes over the socket.";
+    let read = "The streams a frame may read.";
+    let asked = "What a tincture's app may ask to have done as its person, on a card.";
+    let lists = [
+        list("operations", forwarded, &operations),
+        list("http", by_http.to_owned(), &http),
+        list("streams", read.to_owned(), &streams),
+        list("requestable", asked.to_owned(), &requestable),
+    ]
+    .concat();
+    let header = super::header(family);
+    if lists.is_empty() {
+        // A module all the same.
+        return format!("{header}\nexport {{}};\n");
+    }
+    format!("{header}\n{lists}")
 }
 
 pub fn app(family: &Family) -> String {

@@ -29,6 +29,8 @@ pub struct Operation {
     pub caller: String,
     pub scope: String,
     pub kernel_only: bool,
+    /// `sync` or `http`: whether a socket's call takes it too.
+    pub door: String,
     pub requestable: bool,
     pub fresh: Option<String>,
     pub replay: String,
@@ -240,6 +242,11 @@ impl Family {
 }
 
 impl Operation {
+    /// Whether HTTP's door alone takes it, and no socket does.
+    pub fn is_http_alone(&self) -> bool {
+        self.door == "http"
+    }
+
     /// Whether the same call under the same key is answered as it was
     /// before.
     pub fn is_keyed(&self) -> bool {
@@ -257,6 +264,7 @@ impl Operation {
             caller: text(value, "caller"),
             scope: text(value, "scope"),
             kernel_only: flag(value, "kernel_only", false),
+            door: value["door"].as_str().unwrap_or("sync").to_owned(),
             requestable: flag(value, "requestable", false),
             fresh: value["fresh"].as_str().map(str::to_owned),
             replay: text(value, "replay"),

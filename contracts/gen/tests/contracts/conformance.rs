@@ -87,6 +87,11 @@ impl Surface for OverSync {
         "/sync"
     }
 
+    /// One that HTTP's door alone takes is not offered here, whoever asks.
+    fn offers(&self, op: &Operation) -> bool {
+        is_on(&op.planes, "external") && !op.is_http_alone()
+    }
+
     fn call(&mut self, made: &Made<'_>) -> Came {
         self.1 += 1;
         // Under the same key it would be the same call.
@@ -355,7 +360,9 @@ fn an_answer_that_is_not_as_declared_is_noticed() {
         let families = suite.home.families();
         let own = families.iter().find(|it| it.name == family).unwrap();
         let wrong = undeclared(&suite.written[family], own, &examples);
-        let home = StubHome::of(vec![own.clone()], |_| Ok(examples.to_string()));
+        let home = StubHome::of(vec![own.clone()], String::new(), |_| {
+            Ok(examples.to_string())
+        });
         assert!(home.is_err(), "{family} at {at}: a home answers with it");
         wrong
     };

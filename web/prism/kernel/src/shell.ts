@@ -13,6 +13,7 @@ import { Confirmations, type Door, type Handoff, type Store, elsewhere } from ".
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { Frames } from "./frames.ts";
+import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { type ToApp, isObject } from "./wire/port.ts";
@@ -79,7 +80,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     browser.dial,
     {
       ready,
-      revoke() {
+      revoke(reason) {
+        // The home serves the page that goes with it, which is opened in this one's place: once, for one that comes back as it was.
+        if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) return browser.store.setItem(reason, CATALOG_DIGEST), browser.leave("/");
         // The session is over first: nothing it began may load a frame or open a form from here on.
         signedIn.hidden = true;
         session++;
@@ -88,7 +91,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         forms.end();
         confirmations.clear();
         layer.clear();
-        stand(notice || undefined);
+        stand(reason === "mismatch" ? "Reload this page to open your CYFR." : notice || undefined);
         notice = "";
         signIn.focus();
       },

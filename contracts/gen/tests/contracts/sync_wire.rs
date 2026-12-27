@@ -229,7 +229,8 @@ fn homes(frame: &FromHome) -> (&'static str, Value) {
     match frame {
         FromHome::Ready(it) => {
             let said = json!({
-                "activation": it.activation, "session_id": it.session_id,
+                "activation": it.activation, "catalog": it.catalog, "release": it.release,
+                "session_id": it.session_id,
                 "session_expires": it.session_expires, "app": it.app
             });
             ("ready", said)
@@ -444,6 +445,8 @@ fn opening(ready: &Value) -> Opening {
         session_id: text("session_id"),
         session_expires: ready["session_expires"].as_u64().unwrap(),
         app: text("app"),
+        catalog: text("catalog"),
+        release: text("release"),
     }
 }
 
@@ -471,6 +474,8 @@ fn every_exchange_is_what_a_home_says() {
     let (mut closed, mut happened) = (BTreeSet::new(), 0);
     for Exchange { why, held, steps } in &vectors.exchanges {
         let home = StubHome::read(&root()).unwrap();
+        // The catalog the vector names stands for the one there is.
+        home.opens_as(opening(&vectors.home[0].reads));
         for kept in held {
             let held = Held {
                 gone: kept.gone,

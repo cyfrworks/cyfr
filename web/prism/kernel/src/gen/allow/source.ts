@@ -5,6 +5,3 @@
 
 /** What the kernel forwards for a frame, of `source`. */
 export const operations: readonly string[] = ["source.write"];
-export const streams: readonly string[] = [];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

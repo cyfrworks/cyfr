@@ -136,7 +136,7 @@ impl Home {
         }
     }
 
-    async fn makes(&self, caller: &Caller, title: &str) -> SharedThreadId {
+    pub(super) async fn makes(&self, caller: &Caller, title: &str) -> SharedThreadId {
         let made = self.thread(caller, "create", raw(json!({ "title": title })));
         id_of(&answer(made.await)["created"])
     }

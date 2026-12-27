@@ -10,6 +10,7 @@
 // asked is asked again as it was, lane 0 first.
 
 import { utf8 } from "./bytes.ts";
+import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { count, isObject, place } from "./wire/port.ts";
 import { type Call, type Rejection, readRejection, uuidv7 } from "./wire/rejection.ts";
 
@@ -25,7 +26,7 @@ export type Ready = { activation: string; session_id: string; session_expires: n
 
 export interface Hooks {
   ready(ready: Ready): void;
-  /** The session is over, or there is none. As `session_changed` it gave way to another, which `ready` tells of next. */
+  /** The session is over, or there is none. As `session_changed` it gave way to another, which `ready` tells of next. As `mismatch` the home is of another wire catalog. */
   revoke(reason: string): void;
   connected(is: boolean): void;
   frame(frameId: string, msg: unknown): void;
@@ -278,11 +279,13 @@ export class Sync {
     const id = typeof frame.id === "number" ? frame.id : -1;
     switch (frame.t) {
       case "ready": {
-        const { activation, session_id, session_expires, app } = frame;
+        const { activation, session_id, session_expires, app, catalog, release } = frame;
         if (typeof activation !== "string") return;
+        // Before anything is asked: a home of another catalog and this page do not read each other.
+        if (catalog !== CATALOG_DIGEST) return this.#revoked("mismatch");
         // A home says none of these to whoever carries a chat. Here there is a session, or there is nobody.
         if (!["session_id", "session_expires", "app"].some((name) => name in frame)) return this.#revoked("no_session");
-        if (typeof session_id !== "string" || !sessionId.test(session_id) || typeof session_expires !== "number" || typeof app !== "string") return;
+        if (typeof session_id !== "string" || !sessionId.test(session_id) || typeof session_expires !== "number" || typeof app !== "string" || typeof release !== "string") return;
         if (this.#session !== undefined && this.#session !== session_id) {
           // Another session's: what the last one began ends before anything is asked in this one.
           this.#stopped = true;
@@ -291,8 +294,7 @@ export class Sync {
           this.#end("session_changed");
           this.#stopped = false;
         }
-        this.#session = session_id;
-        this.#activation = activation;
+        [this.#session, this.#activation] = [session_id, activation];
         this.#ready = true;
         // Only a socket that held is a reason to come back quickly after the next one is lost.
         this.#steady = this.#clock.after(SILENCE_MS, () => void (this.#retry = FIRST_RETRY_MS));

@@ -436,6 +436,7 @@ impl Writer<'_> {
                      caller: ::prima::op::CallerClass::{caller},\n\
                      scope: ::prima::op::ScopeClass::{scope},\n\
                      kernel_only: {kernel_only},\n\
+                     door: ::prima::op::Door::{door},\n\
                      requestable: {requestable},\n\
                      fresh: {fresh},\n\
                      replay: ::prima::op::Replay::{replay},\n\
@@ -459,6 +460,7 @@ impl Writer<'_> {
             caller = pascal(&op.caller),
             scope = pascal(&op.scope),
             kernel_only = op.kernel_only,
+            door = pascal(&op.door),
             requestable = op.requestable,
             replay = pascal(&op.replay),
             recorded = op.recorded,

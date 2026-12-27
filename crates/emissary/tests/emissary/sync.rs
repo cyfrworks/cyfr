@@ -10,7 +10,7 @@ use prima::Ingress;
 use sanctum::testing::{SESSION_MS, deny};
 use serde_json::{Value, json};
 
-use crate::support::{Heard, House, Kernel, ORIGIN, THREAD, WITHIN};
+use crate::support::{BUILT, Heard, House, Kernel, ORIGIN, THREAD, WITHIN};
 
 fn reads(id: u64, credit: u32) -> Value {
     json!({
@@ -47,11 +47,74 @@ async fn a_kernel_is_told_which_opening_it_is_of_and_until_when() {
     assert_eq!(ready["app"], "a1b2c3d4e5f60718");
     let activation = house.sanctum.store().activation().to_string();
     assert_eq!(ready["activation"], activation);
+    assert_eq!(ready["catalog"], BUILT.catalog);
+    assert_eq!(ready["release"], BUILT.version);
     let expires = ready["session_expires"].as_u64().unwrap();
     assert!(expires > house.clock.now().0 + SESSION_MS);
     // A control frame of the socket's own is answered as one.
     kernel.writes(0x89, b"still there?").await;
     assert_eq!(kernel.hears().await, json!({ "pong": "still there?" }));
+}
+
+/// A kernel that comes back, after its home was opened again or not, is told
+/// what the home is built of before anything else.
+#[tokio::test]
+async fn every_ready_names_the_homes_catalog_and_its_release() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    for resume in [
+        json!({}),
+        json!({ "resume": "act_01a09fee-045b-770b-b745-a62792bb8798" }),
+    ] {
+        let ask = Kernel::asks().header("origin", ORIGIN);
+        let ask = ask.header("cookie", &cookie);
+        let opened = Kernel::opens(&house, Ingress::Loopback, ask).await;
+        let mut kernel = opened.unwrap_or_else(|why| panic!("{why:?}"));
+        let mut hello = json!({ "t": "hello", "v": 1 });
+        hello
+            .as_object_mut()
+            .unwrap()
+            .extend(resume.as_object().unwrap().clone());
+        kernel.says(&hello).await;
+        let ready = kernel.hears().await;
+        let told = (&ready["t"], &ready["catalog"], &ready["release"]);
+        assert_eq!(
+            told,
+            (
+                &json!("ready"),
+                &json!(BUILT.catalog),
+                &json!(BUILT.version)
+            )
+        );
+    }
+}
+
+/// One that the catalog gives `door: http` never stands in the first lane: it
+/// is refused before the Gate hears of it, and answered over HTTP.
+#[tokio::test]
+async fn what_https_door_alone_takes_is_refused_on_a_socket_and_never_dispatched() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let args = json!({ "thread": THREAD });
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    let before = sanctum::testing::decided(&house.sanctum).await.len();
+    let ret = kernel.calls(1, "thread.piece", args.clone()).await;
+    assert_eq!(ret.get("ok"), None);
+    let refusal = &ret["refusal"];
+    assert_eq!(refusal["class"], "not_found");
+    assert_eq!(refusal["reason"], "not_offered_here");
+    assert_eq!(refusal["stage"], "known");
+    assert_eq!(
+        sanctum::testing::decided(&house.sanctum).await.len(),
+        before
+    );
+    // Nothing is wrong with the socket, which takes every other call.
+    let ret = kernel.calls(2, "thread.stop", args.clone()).await;
+    assert_eq!(ret["ok"], json!({ "idle": {} }));
+
+    let answered = house.calls(&cookie, "thread.piece", &args).await;
+    let piece = json!({ "piece": { "base64": "AAAA" } });
+    assert_eq!((answered.status, answered.json()), (200, piece));
 }
 
 #[tokio::test]
