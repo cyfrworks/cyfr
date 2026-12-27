@@ -8,6 +8,7 @@
 // has to outlast the visit is kept in the tab's own storage: the call, and
 // which card went to be signed. A secret is sealed before it is a call.
 
+import { parsed } from "./bytes.ts";
 import type { Card } from "./cards.ts";
 import { type Outcome, type Sync, refused, sendable } from "./sync.ts";
 import { KEY, OPERATION, isObject } from "./wire/port.ts";
@@ -55,13 +56,7 @@ const HANDOFF = "cyfr.handoff";
 /** Why a card is not signed from a tab that did not ask for its change. */
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
 
-function held<Value>(store: Store, key: string): Value | undefined {
-  try {
-    return JSON.parse(store.getItem(key) ?? "null") ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
+const held = <Value>(store: Store, key: string) => (parsed(() => store.getItem(key) ?? "") ?? undefined) as Value | undefined;
 
 export class Confirmations {
   readonly #sync: Sync;

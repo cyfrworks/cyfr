@@ -5,6 +5,5 @@
 
 /** What the kernel forwards for a frame, of `layout`. */
 export const operations: readonly string[] = ["layout.put"];
+/** The streams a frame may read. */
 export const streams: readonly string[] = ["layout.changes"];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

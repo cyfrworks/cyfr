@@ -13,6 +13,12 @@ export interface NoteEraseArgs {
 }
 export type NoteEraseAnswer = { erased: Record<string, never> };
 
+/** What was pointed at, a piece at a time. */
+export interface NoteShowArgs {
+  at: Pointing;
+}
+export type NoteShowAnswer = { shown: { piece: string; still?: Pointing } };
+
 /** Write a note — “anything”, in any language. */
 export interface NoteWriteArgs {
   body: string;
@@ -77,6 +83,14 @@ export interface Note {
 
 export type Place = { nowhere: Record<string, never> } | { page: number } | { named: Named };
 
+export interface Pointing {
+  nodes: Array<string>;
+  pick?: { asset?: string; geometry?: string; node_index?: number; normal?: { x: number; y: number; z: number }; part_name?: string; point?: { x: number; y: number; z: number }; surface?: { form: "plane" | "cylinder" | "cone" | "sphere" | "torus"; index: number }; world?: { x: number; y: number; z: number } };
+  revision: number;
+  row?: string;
+  spot?: { x: number; y: number };
+}
+
 export type Tags = Array<{ name: string }>;
 
 export type ThreadRef = string;
@@ -90,6 +104,7 @@ export type Word = string;
 export interface Operations {
   "note.count": { args: NoteCountArgs; answer: NoteCountAnswer };
   "note.erase": { args: NoteEraseArgs; answer: NoteEraseAnswer };
+  "note.show": { args: NoteShowArgs; answer: NoteShowAnswer };
   "note.write": { args: NoteWriteArgs; answer: NoteWriteAnswer };
 }
 
@@ -115,6 +130,13 @@ export const operations = {
         "note": "Note"
       },
       "title": "Erase"
+    }
+  },
+  "note.show": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Show it"
     }
   },
   "note.write": {

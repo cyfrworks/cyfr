@@ -4,7 +4,7 @@
 //! Erasing an athanor or a shared thread that is being erased. Every domain
 //! deletes what it keeps there, unread, and Sanctum deletes its own rows
 //! and the athanor or the thread itself last. An athanor's go so many in one
-//! commit.
+//! commit, and so do the decisions the home has kept long enough.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,8 +16,9 @@ use tokio::time::timeout;
 
 use crate::Core;
 use crate::events::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
+use crate::gate::{IDEMPOTENCY_RETENTION_MS, RecordId};
 use crate::rows::{AthanorRow, AthanorState, Kept, SharedThreadRow, ThreadState};
-use crate::tables::{RowsMut, SanctumTables};
+use crate::tables::{Rows, RowsMut, SanctumTables};
 
 /// How long the home keeps what nobody reads any more before it may be
 /// erased: an athanor whose person was removed, and a shared thread nobody
@@ -27,7 +28,8 @@ pub(crate) const RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 /// How many rows go in one commit: nobody else writes while they do.
 const BATCH: u64 = 500;
 
-/// How often the shared threads that were kept long enough are looked for.
+/// How often the shared threads and the decisions that were kept long enough
+/// are looked for.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// Begins erasing `athanor`: nobody enters it again, and every domain is owed
@@ -81,14 +83,58 @@ pub(crate) async fn sweep(core: &Arc<Core>) -> Result<usize, Refusal> {
     swept.await
 }
 
-/// Looks for threads to erase when the home starts and every now and then
-/// after, for as long as it is open.
+/// Drops every decision that was made `IDEMPOTENCY_RETENTION_MS` ago, with
+/// the key its caller chose and the scopes its answer was read from, and says
+/// how many went. One whose call is still being answered stays until that is
+/// over, and one that was interrupted goes with the rest. They go so many in
+/// one commit, and no other is begun once `token` is cancelled. It gives
+/// nobody anything, so a home whose storage is depleted still does it.
+pub(crate) async fn forget(core: &Arc<Core>, token: &Token) -> Result<usize, Refusal> {
+    let mut gone = 0;
+    while !token.is_cancelled() {
+        let held = core.clone();
+        let due = core
+            .store
+            .read(move |tx| Ok::<_, Refusal>(over(&held, &held.rows(tx), tx.now().0)?.len()));
+        if due.await? == 0 {
+            break;
+        }
+        let held = core.clone();
+        let dropped = core.store.write(Lane::Control, move |tx| {
+            let rows = held.rows_mut(tx);
+            let over = over(&held, &rows, tx.now().0)?;
+            for id in &over {
+                rows.drop_decision(*id)?;
+            }
+            Ok::<_, Refusal>(over.len())
+        });
+        gone += dropped.await?;
+    }
+    Ok(gone)
+}
+
+/// The decisions that go at `now`, as many as go in one commit.
+fn over(core: &Core, rows: &Rows<'_, '_>, now: u64) -> Kept<Vec<u64>> {
+    let Some(before) = now.checked_sub(IDEMPOTENCY_RETENTION_MS) else {
+        return Ok(Vec::new());
+    };
+    // Behind however many are still being answered.
+    let most = BATCH + core.at_work.count();
+    let mut over = rows.decisions_over(before, most)?;
+    over.retain(|id| !core.at_work.has(RecordId(*id)));
+    over.truncate(BATCH as usize);
+    Ok(over)
+}
+
+/// Looks for threads to erase and decisions to drop when the home starts and
+/// every now and then after, for as long as it is open.
 pub(crate) async fn sweeps(core: Arc<Core>, token: Token) -> Exit {
     loop {
         // A home that is no longer this process's has another that looks.
-        let swept = sweep(&core).await;
-        if swept.is_err_and(|why| why == Refusal::from(StoreError::NotOwner)) {
-            return Exit::Done;
+        for swept in [sweep(&core).await, forget(&core, &token).await] {
+            if swept.is_err_and(|why| why == Refusal::from(StoreError::NotOwner)) {
+                return Exit::Done;
+            }
         }
         if timeout(SWEEP_EVERY, token.cancelled()).await.is_ok() {
             return Exit::Done;

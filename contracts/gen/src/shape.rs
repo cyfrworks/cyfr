@@ -182,7 +182,7 @@ fn past(family: &Family, name: &str, kind: &Type, value: &Value) -> Option<Strin
             let length = value.as_str().map_or(0, |text| text.chars().count());
             unless(is_within(length, *min, *max))
         }
-        Type::Integer { min, max } => {
+        Type::Integer { min, max, .. } => {
             let within = |value: i64| (*min..=*max).contains(&value);
             unless(value.as_i64().is_some_and(within))
         }

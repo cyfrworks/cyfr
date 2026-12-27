@@ -11,11 +11,8 @@ export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (typeof value === "object") {
     const held = value as Record<string, unknown>;
-    const members = Object.keys(held)
-      .filter((name) => held[name] !== undefined)
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-      .map((name) => `${JSON.stringify(name)}:${canonical(held[name])}`);
-    return `{${members.join(",")}}`;
+    const names = Object.keys(held).filter((name) => held[name] !== undefined).sort();
+    return `{${names.map((name) => `${JSON.stringify(name)}:${canonical(held[name])}`).join(",")}}`;
   }
   throw new TypeError("no canonical form: not a JSON value");
 }

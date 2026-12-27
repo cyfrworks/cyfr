@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use prima::json::Members;
-use prima::testkit::{Vectors, integer, text, vectors};
+use crate::json::Members;
+use crate::testkit::{Vectors, integer, text, vectors};
 
 use super::{Json, bytes, key, proven, refusal, result, said, value};
 use crate::device::proof::{
@@ -138,7 +138,7 @@ fn each_purpose_names_exactly_its_fields() {
         for field in &fields {
             let mut without: Members = whole.clone();
             assert!(without.remove(field).is_some(), "{purpose} {field}");
-            let why = Proof::read(&prima::json::Value::Object(without)).unwrap_err();
+            let why = Proof::read(&crate::json::Value::Object(without)).unwrap_err();
             let missing = ("missing_field".to_owned(), Some(field.clone()));
             assert_eq!(said(&why), missing, "{purpose}");
         }

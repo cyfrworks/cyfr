@@ -15,9 +15,11 @@ compile_error!("prima's `testkit` feature is for tests: a release build must not
 
 pub mod actor;
 pub mod b64;
+pub mod canvas;
 pub mod chat;
 pub mod confirm;
 pub mod dest;
+pub mod device;
 pub mod digest;
 pub mod entry;
 pub mod flow;

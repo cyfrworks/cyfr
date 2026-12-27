@@ -31,10 +31,10 @@ use crate::runs::{EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, Uncertai
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
     ATTEMPT, BY_KEY, CALLED, CLAIM, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END, GIVE_OUT,
-    HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_LINE, LET_GO, LINE, LIVE, OPEN_RUNS,
-    OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW,
-    RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD,
-    TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE, LET_GO, LINE, LIVE,
+    OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS,
+    RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN,
+    TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -872,6 +872,21 @@ pub(crate) fn reads(
 /// The run of this athanor that was asked for under `key`.
 pub(crate) fn by_key(rows: &impl ScopedRead, key: &str) -> Result<Option<RunId>, StoreError> {
     let found: Option<Named> = rows.one(BY_KEY, [("call_key", Value::Text(key))])?;
+    Ok(found.map(|run| run.0))
+}
+
+/// The last run of this athanor that `asked`, a person and their own text for
+/// it, asked for: under whichever claim the Gate gave that text
+/// (`sanctum::CallKey`), which is the digits behind it and a `/`. A text that
+/// itself goes on so is another.
+pub(crate) fn last_given(rows: &impl ScopedRead, asked: &str) -> Result<Option<RunId>, StoreError> {
+    // `0` is what comes after `/`.
+    let (begins, ends) = (format!("{asked}/"), format!("{asked}0"));
+    let between = [
+        ("begins", Value::Text(&begins)),
+        ("ends", Value::Text(&ends)),
+    ];
+    let found: Option<Named> = rows.one(LAST_GIVEN, between)?;
     Ok(found.map(|run| run.0))
 }
 

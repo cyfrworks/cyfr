@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { utf8 } from "../src/bytes.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
-import { FakeStore, type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
+import { BUILT, FakeStore, type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
 
 const confirm = {
   class: "confirmation_required",
@@ -24,7 +24,7 @@ test("a socket says hello, and nothing is asked before the home is ready", async
   home.last.heard.open();
   assert.deepEqual(home.sent, [{ t: "hello", v: 1 }]);
 
-  home.say({ t: "ready", activation: "act_1", session_id: SESSION, session_expires: 1790000000000, app: "app1" });
+  home.say({ t: "ready", activation: "act_1", ...BUILT, session_id: SESSION, session_expires: 1790000000000, app: "app1" });
   assert.deepEqual(told.ready, [{ activation: "act_1", session_id: SESSION, session_expires: 1790000000000, app: "app1" }]);
   assert.deepEqual(told.connected, [true]);
   assert.deepEqual(home.sent[1], { t: "call", id: 1, op: "message.send", args: { body: "hi" }, idem: "k1" });
@@ -235,7 +235,7 @@ test("a session's end asks nothing of the next one: what its hooks and streams d
     },
   }, 1) as number;
   // The same socket names another session: it is held to the same.
-  home.say({ t: "ready", activation: "act_1", session_id: OTHER, session_expires: 1, app: "app1" });
+  home.say({ t: "ready", activation: "act_1", ...BUILT, session_id: OTHER, session_expires: 1, app: "app1" });
   assert.deepEqual([home.sent.slice(2), told.revoked, outcomes.length], [[], ["session_changed"], 1]);
   assert.equal(((await outcomes[0]) as Json).refusal.reason, "no_session");
 });
@@ -389,12 +389,12 @@ test("a ready that says nothing of a session is none, and one that says half of 
     { session_id: null, session_expires: 1790000000000, app: "app1" },
     { session_id: "ses_1", session_expires: 1790000000000, app: "app1" },
   ]) {
-    home.say({ t: "ready", activation: "act_1", ...half });
+    home.say({ t: "ready", activation: "act_1", ...BUILT, ...half });
   }
   assert.deepEqual([told.ready, told.revoked, home.sent.length], [[], [], 1]);
 
   // What a home says to whoever carries a chat.
-  home.say({ t: "ready", activation: "act_1" });
+  home.say({ t: "ready", activation: "act_1", ...BUILT });
   assert.deepEqual([told.ready, told.revoked, told.connected], [[], ["no_session"], [false]]);
   assert.equal(((await answer) as Json).refusal.class, "unauthenticated");
   assert.deepEqual([home.sent.length, home.last.closed], [1, true]);
@@ -518,4 +518,91 @@ test("a call too large for the socket that has to be signed for is this tab's to
   assert.deepEqual((await signed).outcome, { ok: { written: {} } });
   assert.deepEqual(told.posted.at(-1), ["/api/v2/call/file.write", JSON.stringify(args), { "idempotency-key": "k1", "cyfr-confirmation": confirm.card }]);
   assert.equal(confirmations.holds(confirm.card), false);
+});
+
+test("a call that is more than a frame holds waits for its home to be known, on each connection alike", async () => {
+  const { sync, home, clock, told } = wired();
+  const args = { path: "data/a.txt", content: { text: "x".repeat(270_000) } };
+  const body = JSON.stringify(args);
+  told.door = { ok: true, json: async () => ({ written: { revision: 1, size: 270_000 } }) };
+  sync.start();
+  const first = sync.call("file.write", args, "k1");
+  home.last.heard.open();
+  await settle();
+  // The socket has said hello, and nothing else has been said to anyone.
+  assert.deepEqual([home.sent.map(({ t }) => t), told.posted], [["hello"], []]);
+  home.greet();
+  assert.deepEqual(await first, { ok: { written: { revision: 1, size: 270_000 } } });
+  const asked = (key: string) => ["/api/v2/call/file.write", body, { "idempotency-key": key }];
+  assert.deepEqual(told.posted, [asked("k1")]);
+
+  // The socket is lost, and the next one is not known yet.
+  home.last.heard.close();
+  const second = sync.call("file.write", args, "k2");
+  clock.advance(250);
+  home.last.heard.open();
+  await settle();
+  assert.deepEqual([home.sent.map(({ t }) => t), told.posted.length], [["hello"], 1]);
+  home.greet();
+  await second;
+  // The door is asked once for each, whatever becomes of the socket after.
+  home.last.heard.close();
+  clock.advance(500);
+  home.greet();
+  await settle();
+  assert.deepEqual(told.posted, [asked("k1"), asked("k2")]);
+});
+
+test("a call that waits is made at no door of a home that is another's, or of another session", async () => {
+  const args = { body: "x".repeat(FRAME_BYTES) };
+  for (const [ready, reason] of [
+    [{ catalog: `sha256:${"0".repeat(64)}`, session_id: SESSION }, "mismatch"],
+    [{ session_id: OTHER }, "session_changed"],
+  ] as const) {
+    const { sync, home, clock, told } = wired();
+    sync.start();
+    home.greet();
+    home.last.heard.close();
+    const waits = sync.call("message.send", args, "k1");
+    clock.advance(250);
+    home.last.heard.open();
+    home.say({ t: "ready", activation: "act_1", ...BUILT, session_expires: 1, app: "app1", ...ready });
+    const outcome = (await waits) as Json;
+    assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, told.posted], ["unauthenticated", reason, []], reason);
+    sync.stop("done");
+  }
+});
+
+test("another run of the home resumes no stream of the last one, and answers the calls that waited", async () => {
+  const { sync, home, clock, told } = wired();
+  const ended: [string, string][] = [];
+  sync.start();
+  home.greet();
+  // Whoever reads the cards reads them again, from their start.
+  const cards = () => void sync.sub("system.cards", {}, { ev() {}, end: (reason) => (ended.push(["cards", reason]), cards()) });
+  cards();
+  sync.sub("thread.events", { thread: "t" }, { ev() {}, end: (reason) => void ended.push(["thread", reason]) }, 4);
+  home.say({ t: "ev", id: 1, seq: 9, data: {} });
+  home.say({ t: "ev", id: 2, seq: 41, data: {} });
+  const answer = sync.call("message.send", { body: "hi" }, "k1");
+  home.last.heard.close();
+  clock.advance(250);
+  home.greet("app1", "act_2");
+  assert.deepEqual(ended, [["cards", "activation_changed"], ["thread", "activation_changed"]]);
+  assert.deepEqual(home.sent, [
+    { t: "hello", v: 1, resume: "act_1" },
+    { t: "sub", id: 4, stream: "system.cards", args: {} },
+    { t: "call", id: 3, op: "message.send", args: { body: "hi" }, idem: "k1" },
+  ]);
+  home.say({ t: "ret", id: 3, ok: 1 });
+  assert.deepEqual(await answer, { ok: 1 });
+  assert.deepEqual([told.revoked, told.ready.at(-1)?.activation], [[], "act_2"]);
+
+  // The same run resumes: what ended before is over, and what is read now goes on.
+  home.say({ t: "ev", id: 4, seq: 3, data: {} });
+  home.last.heard.close();
+  clock.advance(500);
+  home.greet("app1", "act_2");
+  assert.deepEqual(home.sent.slice(1), [{ t: "sub", id: 4, stream: "system.cards", args: {}, cursor: 3 }]);
+  assert.equal(ended.length, 2);
 });

@@ -3,12 +3,12 @@
 
 //! `device_cert.json`'s certificates.
 
-use prima::digest::Digest;
-use prima::identity::Key;
-use prima::json::Value;
-use prima::testkit::{integer, text, vectors};
+use crate::digest::Digest;
+use crate::identity::Key;
+use crate::json::Value;
+use crate::testkit::{integer, text, vectors};
 
-use super::{bytes, home, key, refusal, result, said, value};
+use super::{Curve, bytes, home, key, refusal, result, said, value};
 use crate::device::Signer as _;
 use crate::device::cert::{Certificate, Held, PROTOCOL, Terms};
 
@@ -85,7 +85,7 @@ fn a_certificate_is_held_to_its_home_head_and_time() {
             tolerance_ms: integer(&opts["skew"]),
         };
         let checked = certificate
-            .verify(&key, &held)
+            .verify(&key, &held, &Curve)
             .map(|terms| assert_eq!(terms, certificate.terms()))
             .map_err(|why| (why.name().to_owned(), None));
         assert_eq!(checked, result(case), "{}", case["name"]);
@@ -108,9 +108,9 @@ fn a_malformed_certificate_is_refused_though_it_is_signed() {
         let Some(sig) = members.remove("sig") else {
             continue;
         };
-        let message = prima::jcs::canonical(&Value::Object(members)).unwrap();
+        let message = crate::jcs::canonical(&Value::Object(members)).unwrap();
         let signature = installation.sign(message.as_bytes());
-        if sig.as_text() == Some(&prima::b64::encode_url(&signature)) {
+        if sig.as_text() == Some(&crate::b64::encode_url(&signature)) {
             signed += 1;
         }
     }
@@ -124,7 +124,7 @@ fn no_certificate_is_issued_that_none_reads() {
     let issued = &vectors.section("certificates")["issued"]["certificate"];
     let terms = Certificate::read(&value(issued)).unwrap().terms().clone();
     let installation = key(&vectors.section("keys")["installation"]);
-    let most = prima::json::MAX_SAFE_INTEGER;
+    let most = crate::json::MAX_SAFE_INTEGER;
     let issue = |not_before, expires_at| {
         let terms = Terms {
             not_before,

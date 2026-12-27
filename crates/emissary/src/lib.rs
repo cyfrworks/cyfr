@@ -43,8 +43,9 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use opus::Opus;
 use prima::chat::ChatBridge;
+use prima::op::Door;
 use prima::task::{Canceller, Tasks, Token};
-use prima::{AcceptedIngress, FrameId, SessionId};
+use prima::{AcceptedIngress, FrameId, OpName, SessionId};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
@@ -68,8 +69,20 @@ pub trait AsyncConn: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
 
 impl<C: AsyncRead + AsyncWrite + Send + Unpin + 'static> AsyncConn for C {}
 
+/// What the program that opens a home is built of, which whoever connects by
+/// a socket is told first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Release {
+    /// The digest of the wire catalog (`contracts/vectors/catalog_digest.json`).
+    /// Whoever was built of another sends the home nothing.
+    pub catalog: &'static str,
+    /// The home's version.
+    pub version: &'static str,
+}
+
 /// What every part of Emissary answers with.
 struct Home {
+    release: Release,
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
     opus: Arc<Opus>,
@@ -100,6 +113,15 @@ impl Drop for Opened {
 }
 
 impl Home {
+    /// Whether something other than HTTP's door takes a call of `name`. One
+    /// the catalog gives `door: http` is refused there and never dispatched:
+    /// what it is answered would stand in a socket's first lane, and a system
+    /// card behind it.
+    fn is_called_by_a_socket(&self, name: &OpName) -> bool {
+        let declared = self.sanctum.gate().catalog().operation(name);
+        declared.is_none_or(|decl| decl.door != Door::Http)
+    }
+
     fn closing(&self) -> Token {
         self.closing.1.clone()
     }
@@ -138,8 +160,10 @@ impl Emissary {
         bridges: Vec<Box<dyn ChatBridge>>,
         tasks: Arc<dyn Tasks>,
         site: Site,
+        release: Release,
     ) -> Self {
         let home = Arc::new(Home {
+            release,
             sanctum,
             compendium,
             opus,

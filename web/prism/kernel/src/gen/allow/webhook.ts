@@ -5,6 +5,3 @@
 
 /** What the kernel forwards for a frame, of `webhook`. */
 export const operations: readonly string[] = ["webhook.create","webhook.delete","webhook.list"];
-export const streams: readonly string[] = [];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

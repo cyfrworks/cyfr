@@ -24,21 +24,24 @@ pub(crate) mod tree;
 use std::sync::Arc;
 
 use arca::{
-    AthanorGrant, AthanorTx, Head, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Tx, Value,
+    AthanorGrant, AthanorRead, AthanorTx, BlobRef, Head, Lane, Record, Row, ScopedRead, ScopedTx,
+    StoreError, Tx, Value,
 };
 use prima::digest::Digest;
 use prima::{
-    AthanorId, Class, Generation, Operation, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet,
+    AthanorId, Class, Generation, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
+    ScopeSet,
 };
 use sanctum::{Admitted, Execution, Sanctum};
 
 use crate::Opus;
 use crate::core::files::{Behind, FilePath, FolderPath, Met, Path, Way, behind, met};
+use crate::core::pictures::{self, MAX_BYTES, MAX_EDGE, Picture};
 use crate::locus::random;
-use crate::ops::{FileDelete, FileList, FileMove, FileRead, FileWrite, FileWriteArgs};
+use crate::ops::{FileDelete, FileList, FileLook, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
 use asks::{Came, Writing, asked};
-use tree::{Entry, Held, Leaving, Moving, NO_FILE, Stands, Wrote};
+use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Stands, Wrote};
 
 pub(crate) use offers::LostSeats;
 
@@ -60,6 +63,17 @@ const NO_REVISION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_has_no_revision"),
     "Only a file is deleted by what was seen of it.",
+);
+
+const PICTURE_TOO_LARGE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("picture_too_large"),
+    "A picture that is looked at has at most 128 KB, and at most 2,048 pixels an edge.",
+);
+const NO_PICTURE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("not_a_picture"),
+    "Only a PNG, a JPEG or a WebP is looked at.",
 );
 
 /// How often something that changes while it is looked at is looked at.
@@ -216,11 +230,45 @@ enum Comes {
     Already(Wrote),
 }
 
+/// One file as it stood at the revision that was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileAt {
+    pub blob: BlobRef,
+    pub revision: Revision,
+    pub size: u64,
+    /// What whoever wrote it had read. Whoever copies the file elsewhere has
+    /// read it too.
+    pub drew_on: ScopeSet,
+}
+
 pub struct Files<'o> {
     pub(crate) opus: &'o Opus,
 }
 
 impl Files<'_> {
+    /// The file of `rows` at `path`, if it is at the revision `seen`: for
+    /// whoever copies it elsewhere. The rows are its whole right to it, and
+    /// its bytes are Arca's to read, outside the transaction. Nothing is held
+    /// by it: whoever commits a copy asks again in that transaction.
+    pub fn at(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        path: &str,
+        seen: Revision,
+    ) -> Result<FileAt, Refusal> {
+        let path = FilePath::parse(path).ok_or(PATH_INVALID)?;
+        let held = tree::find(rows, &path)?.ok_or(NO_FILE)?;
+        if Revision(held.revision) != seen {
+            return Err(CHANGED);
+        }
+        Ok(FileAt {
+            blob: held.blob,
+            revision: seen,
+            size: held.size,
+            drew_on: held.drew_on,
+        })
+    }
+
     /// Up to `most` of what is in a folder, after the name the call says.
     pub(crate) async fn list(
         &self,
@@ -238,10 +286,41 @@ impl Files<'_> {
         listed.await
     }
 
-    /// A file, with all its bytes. One that is written again between the two
-    /// is looked for again.
     pub(crate) async fn read(&self, call: Admitted<FileRead>) -> Result<(Held, Vec<u8>), Refusal> {
         let path = FilePath::parse(&call.args().path).ok_or(PATH_INVALID)?;
+        self.whole(call, path, |_| Ok(())).await
+    }
+
+    /// What the picture a turn is about to be shown is, by its header. It is
+    /// of a size that is one piece of a blob, and no larger one is read.
+    pub(crate) async fn look(&self, call: Admitted<FileLook>) -> Result<(Held, Picture), Refusal> {
+        let path = FilePath::parse(&call.args().path).ok_or(PATH_INVALID)?;
+        let seen = call.args().seen;
+        let is_wanted = |held: &Held| {
+            if seen.is_some_and(|seen| seen != held.revision) {
+                Err(CHANGED)
+            } else if held.size > MAX_BYTES {
+                Err(PICTURE_TOO_LARGE)
+            } else {
+                Ok(())
+            }
+        };
+        let (held, bytes) = self.whole(call, path, is_wanted).await?;
+        let picture = pictures::read(&bytes).ok_or(NO_PICTURE)?;
+        if picture.width.max(picture.height) > MAX_EDGE {
+            return Err(PICTURE_TOO_LARGE);
+        }
+        Ok((held, picture))
+    }
+
+    /// A file that `is_wanted`, with all its bytes. One that is written again
+    /// between the two is looked for again.
+    async fn whole<O: Operation<Args: Sync>>(
+        &self,
+        call: Admitted<O>,
+        path: FilePath,
+        is_wanted: impl Fn(&Held) -> Result<(), Refusal>,
+    ) -> Result<(Held, Vec<u8>), Refusal> {
         let call = Arc::new(call);
         for _ in 0..TRIES {
             let (at, named) = (call.clone(), path.clone());
@@ -250,6 +329,7 @@ impl Files<'_> {
                 tree::find(&rows, &named)?.ok_or(NO_FILE)
             });
             let held = found.await?;
+            is_wanted(&held)?;
             match tree::bytes(&self.opus.blobs, &held).await {
                 Err(why) if why.class == Class::NotFound => {}
                 bytes => {

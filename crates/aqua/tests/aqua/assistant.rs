@@ -415,8 +415,13 @@ async fn a_tool_of_another_part_of_the_home_is_called_through_the_gate_and_what_
     );
     // Nobody else is told what a turn of theirs drew on, at any fence.
     assert_eq!(read_by(&home, TurnId::mint(1, [9; 10])).await, None);
+    // It may act in its own thread, and was asked beside no other.
+    let place = async |fence| home.place(athanor_of(me()), id, fence).await;
+    assert_eq!(place(1).await, Some(sanctum::Place::new(thread, None)));
+    assert_eq!(place(2).await, None);
     home.stop(me(), thread).await.unwrap();
     assert_eq!(read_by(&home, id).await, None);
+    assert_eq!(place(1).await, None);
 }
 
 #[tokio::test]

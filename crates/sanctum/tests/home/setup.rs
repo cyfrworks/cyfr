@@ -7,8 +7,8 @@
 
 use std::time::Duration;
 
+use prima::device::wire::Admission;
 use prima::link::{JoinCode, Path as Taken, PeerKey};
-use sanctum::device::wire::Admission;
 use sanctum::ops::DoorHandlers;
 use sanctum::testing::carol;
 use sanctum::{Greeted, LinkChannel, Reach, Resolved, Tracked};

@@ -5,10 +5,10 @@
 //! link service's control channel, and what it passes on for each
 //! installation, as far as that installation reaches.
 
+use prima::device::wire::Close;
 use prima::link::{FromEndpoint, FromService, Path, PeerKey};
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
-use sanctum::device::wire::Close;
 use sanctum::testing::{alice, carol};
 use serde_json::json;
 

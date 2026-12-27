@@ -5,6 +5,3 @@
 
 /** What the kernel forwards for a frame, of `entry`. */
 export const operations: readonly string[] = ["entry.activate","entry.fork","entry.inspect","entry.publish","entry.pull","entry.remove","entry.search"];
-export const streams: readonly string[] = [];
-/** What a tincture's app may ask to have done as its person, on a card. */
-export const requestable: readonly string[] = [];

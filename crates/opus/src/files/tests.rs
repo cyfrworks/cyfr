@@ -16,8 +16,8 @@ use crate::files::home::{Home, home, live_home};
 use crate::ops::file::Content;
 use crate::ops::{
     FileAccept, FileAcceptArgs, FileDecline, FileDeclineArgs, FileDeleteArgs, FileHandlers,
-    FileListArgs, FileMoveArgs, FileOffer, FileOfferArgs, FileOffers, FileOffersArgs, FileReadArgs,
-    FileWithdraw, FileWithdrawArgs,
+    FileListArgs, FileLookArgs, FileMoveArgs, FileOffer, FileOfferArgs, FileOffers, FileOffersArgs,
+    FileReadArgs, FileWithdraw, FileWithdrawArgs,
 };
 
 /// How Opus answers one operation of the family.
@@ -132,6 +132,140 @@ async fn whoever_reads_a_file_has_read_what_it_drew_on() {
         let has = home.has_read::<FileRead>(&turn, &args, handler!(read));
         assert_eq!(has.await, all(read), "{file}");
     }
+}
+
+/// The header of a PNG, and `more` bytes behind it.
+fn a_png(width: u32, height: u32, more: usize) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    bytes.extend(width.to_be_bytes());
+    bytes.extend(height.to_be_bytes());
+    bytes.extend([8, 6, 0, 0, 0, 1, 2, 3, 4]);
+    bytes.resize(bytes.len() + more, 0);
+    bytes
+}
+
+#[tokio::test]
+async fn a_turn_looks_at_a_picture_and_has_read_what_it_drew_on() {
+    let home = home();
+    let (me, own) = (home.sender, ScopeId::Athanor(athanor_of(home.sender)));
+    let studio = elsewhere(7);
+    // As large as one may be, whatever its name says.
+    let header = a_png(1, 1, 0).len();
+    let largest = a_png(2_048, 1, 131_072 - header);
+    home.puts_from(me, "data/cad/preview.txt", &largest, all(&[studio]))
+        .await;
+    let args = |named: &str, seen| FileLookArgs {
+        path: path(named),
+        seen,
+    };
+    let looks = async |caller: &Caller, args: FileLookArgs| {
+        home.answers::<FileLook>(caller, &args, handler!(look))
+            .await
+    };
+    let turn = home.turn(me);
+    for seen in [None, Some(1)] {
+        let answered = looks(&turn, args("data/cad/preview.txt", seen)).await;
+        let answered = answered.unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(answered.read, all(&[own, studio]));
+        let said: serde_json::Value = serde_json::from_str(answered.answer.get()).unwrap();
+        let picture = serde_json::json!({
+            "revision": 1, "blob": Digest::of(&largest).to_string(),
+            "media_type": "image/png", "size": 131_072, "width": 2_048, "height": 1,
+        });
+        assert_eq!(said, serde_json::json!({ "picture": picture }));
+    }
+
+    home.puts(me, "data/heavy.png", &a_png(1, 1, 131_073 - header))
+        .await;
+    home.puts(me, "data/wide.png", &a_png(2_049, 1, 0)).await;
+    home.puts(me, "data/high.png", &a_png(1, 2_049, 0)).await;
+    home.puts(me, "data/words.png", TEN).await;
+    home.puts(me, "data/none.png", b"").await;
+    let invalid = Class::InvalidArgument;
+    for (named, seen, class, reason) in [
+        ("data/heavy.png", None, invalid, "picture_too_large"),
+        ("data/wide.png", None, invalid, "picture_too_large"),
+        ("data/high.png", None, invalid, "picture_too_large"),
+        ("data/words.png", None, invalid, "not_a_picture"),
+        ("data/none.png", None, invalid, "not_a_picture"),
+        ("data/cad/", None, invalid, "file_path_invalid"),
+        ("data/gone.png", None, Class::NotFound, "file_not_found"),
+        (
+            "data/cad/preview.txt",
+            Some(2),
+            Class::Stale,
+            "file_changed",
+        ),
+    ] {
+        let refused = looks(&turn, args(named, seen)).await.map(drop).unwrap_err();
+        let refusal = refused.refusal();
+        assert_eq!((refusal.class, refusal.reason.as_str()), (class, reason));
+    }
+
+    // Nobody but a turn is offered it: a person opens their file.
+    let refused = looks(&by_device(me), args("data/cad/preview.txt", None)).await;
+    let refused = refused.map(drop).unwrap_err();
+    assert_eq!(refused.class(), Class::NotFound);
+    // And a turn of anyone else finds nothing there.
+    let theirs = home.turn(home.recipient);
+    let refused = looks(&theirs, args("data/cad/preview.txt", None)).await;
+    assert_eq!(refused.map(drop).unwrap_err().class(), Class::NotFound);
+}
+
+#[tokio::test]
+async fn a_file_is_copied_at_the_revision_it_was_seen_at_and_no_other() {
+    let home = home();
+    let me = home.sender;
+    let drew_on = all(&[elsewhere(7)]);
+    home.puts_from(me, "data/a.glb", TEN, drew_on.clone()).await;
+    let opus = home.opus.clone();
+    let at = async |who, named: &str, seen: u64| {
+        let (opus, named) = (opus.clone(), named.to_owned());
+        let found = opus.sanctum.store().read({
+            let opus = opus.clone();
+            move |tx| {
+                let grant = arca::testkit::athanor(tx, athanor_of(who));
+                let rows = tx.athanor(&grant);
+                opus.files().at(&rows, &named, Revision(seen))
+            }
+        });
+        found
+            .await
+            .map_err(|why| (why.class, why.reason.as_str().to_owned()))
+    };
+    let found = at(me, "data/a.glb", 1).await.unwrap();
+    let blob = BlobRef {
+        scope: ScopeId::Athanor(athanor_of(me)),
+        digest: Digest::of(TEN),
+        size: 10,
+    };
+    let expected = FileAt {
+        blob,
+        revision: Revision(1),
+        size: 10,
+        drew_on,
+    };
+    assert_eq!(found, expected);
+    // Its bytes are read by the blob alone, and outside the transaction.
+    assert_eq!(opus.blobs.piece(&found.blob, 0).await.unwrap(), TEN);
+
+    let stale = Err((Class::Stale, "file_changed".to_owned()));
+    let missing = Err((Class::NotFound, "file_not_found".to_owned()));
+    let invalid = Err((Class::InvalidArgument, "file_path_invalid".to_owned()));
+    for seen in [0, 2] {
+        assert_eq!(at(me, "data/a.glb", seen).await, stale);
+    }
+    assert_eq!(at(me, "data/b.glb", 1).await, missing);
+    assert_eq!(at(home.recipient, "data/a.glb", 1).await, missing);
+    for named in ["data/", "a.glb", "data/../a.glb", ""] {
+        assert_eq!(at(me, named, 1).await, invalid, "{named}");
+    }
+
+    // Written over, it is at another revision, and what was seen is gone.
+    home.puts(me, "data/a.glb", b"another").await;
+    assert_eq!(at(me, "data/a.glb", 1).await, stale);
+    let found = at(me, "data/a.glb", 2).await.unwrap();
+    assert_eq!((found.size, found.drew_on), (7, ScopeSet::new()));
 }
 
 /// A run names what it writes, so a name says something of what the run had

@@ -300,6 +300,17 @@ pub enum Projected<T> {
     Resync {},
 }
 
+/// Which of a home's two doors for a call take an operation. It says nothing
+/// of who may call it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Door {
+    /// A socket's `call`, and HTTP's.
+    Sync,
+    /// HTTP's alone. Its answers never stand in a socket's first lane, where
+    /// a system card would wait behind them.
+    Http,
+}
+
 /// An operation as its catalog file declares it.
 #[derive(Debug)]
 pub struct OpDecl {
@@ -312,6 +323,7 @@ pub struct OpDecl {
     pub caller: CallerClass,
     pub scope: ScopeClass,
     pub kernel_only: bool,
+    pub door: Door,
     pub requestable: bool,
     pub fresh: Option<Fresh>,
     pub replay: Replay,
@@ -713,6 +725,7 @@ mod tests {
             caller: CallerClass::Person,
             scope: ScopeClass::Athanor,
             kernel_only: false,
+            door: Door::Sync,
             requestable: false,
             fresh: None,
             replay: Replay::Safe,

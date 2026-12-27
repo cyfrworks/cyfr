@@ -60,6 +60,7 @@ arca::domain! {
         sanctum_disclosures: Security,
         sanctum_frames: Security,
         sanctum_decisions: Security,
+        sanctum_decision_places: Security,
         sanctum_rates: Security,
         sanctum_settings: Security,
         sanctum_setup: Security,
@@ -263,9 +264,12 @@ arca::statements! { SanctumTables;
     DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE decision_id = :decision_id";
     DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
     DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
-    LAST_DECISION = query "SELECT coalesce(max(decision_id), 0) AS decision_id FROM sanctum_decisions";
+    DECISIONS_OVER = query "SELECT decision_id FROM sanctum_decisions WHERE at <= :before ORDER BY at, decision_id LIMIT :most";
+    LAST_DECISION = query "SELECT last AS decision_id FROM sanctum_decision_places WHERE id = 1";
+    SET_LAST_DECISION = update sanctum_decision_places set "last = :last" where "id = 1";
     ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes);
     SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, read_scopes = :read_scopes" where "decision_id = :decision_id";
+    DROP_DECISION = delete sanctum_decisions where "decision_id = :decision_id";
 
     RATE = query "SELECT caller, bucket, began_at, count FROM sanctum_rates WHERE caller = :caller AND bucket = :bucket";
     ADD_RATE = insert sanctum_rates (caller, bucket, began_at, count);
@@ -1986,6 +1990,16 @@ impl Rows<'_, '_> {
         self.one(DECISION, Binds(vec![("decision_id", number(id))]))
     }
 
+    /// The numbers of the decisions of `before` and earlier, the earliest
+    /// `most` of them.
+    pub(crate) fn decisions_over(&self, before: u64, most: u64) -> Kept<Vec<u64>> {
+        let binds = Binds(vec![("before", number(before)), ("most", number(most))]);
+        let over: Vec<Counted<DECISION_ID>> = self.many(DECISIONS_OVER, binds)?;
+        Ok(over.into_iter().map(|over| over.0).collect())
+    }
+
+    /// The last number a decision was given, whether or not that is kept
+    /// still.
     pub(crate) fn last_decision(&self) -> Kept<u64> {
         self.counted::<DECISION_ID>(LAST_DECISION)
     }
@@ -2520,7 +2534,11 @@ impl RowsMut<'_, '_> {
         self.tx.restored(id)
     }
 
-    pub(crate) fn add_decision(&self, row: &DecisionRow) -> Kept<()> {
+    /// Writes `row` down under a number of its own, which no decision had
+    /// before it, and gives it that.
+    pub(crate) fn add_decision(&self, row: &mut DecisionRow) -> Kept<()> {
+        row.id = self.last_decision()? + 1;
+        self.run(SET_LAST_DECISION, Binds(vec![("last", number(row.id))]))?;
         self.run(ADD_DECISION, decision(row))
     }
 
@@ -2534,6 +2552,11 @@ impl RowsMut<'_, '_> {
             "read_scopes",
         ];
         self.run(SET_DECISION, decision(row).only(&names))
+    }
+
+    /// Drops the decision `id`, with the key and the scopes it says.
+    pub(crate) fn drop_decision(&self, id: u64) -> Kept<()> {
+        self.run(DROP_DECISION, Binds(vec![("decision_id", number(id))]))
     }
 
     pub(crate) fn emit(&self, athanor: AthanorId, record: OutboxRecord) -> Kept<()> {

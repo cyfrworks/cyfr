@@ -111,6 +111,9 @@ pub struct Opening {
     pub session_id: String,
     pub session_expires: u64,
     pub app: String,
+    /// The digest of its catalog.
+    pub catalog: String,
+    pub release: String,
 }
 
 /// What a home has of one stream.
@@ -312,16 +315,17 @@ fn card_of(digest: &str) -> String {
 impl StubHome {
     /// The home of the catalog and the examples under `root`.
     pub fn read(root: &Path) -> Result<Self, String> {
-        Self::of(load::catalog(root)?, |path| {
+        Self::of(load::catalog(root)?, load::digest(root)?, |path| {
             let text = std::fs::read_to_string(root.join(path));
             text.map_err(|why| format!("{path}: {why}"))
         })
     }
 
-    /// The home of `families`, whose examples are the texts that `file` has at
-    /// the paths they are generated to.
+    /// The home of `families`, whose digest is `catalog` and whose examples are
+    /// the texts that `file` has at the paths they are generated to.
     pub fn of(
         families: Vec<Family>,
+        catalog: String,
         file: impl Fn(&str) -> Result<String, String>,
     ) -> Result<Self, String> {
         let json = |family: &Family| -> Result<Value, String> {
@@ -367,6 +371,8 @@ impl StubHome {
                     session_id: "ses_01a09fee-045b-770b-b745-a62792bb8801".to_owned(),
                     session_expires: 1_790_000_000_000,
                     app: "a1b2c3d4e5f60718".to_owned(),
+                    catalog,
+                    release: "2.0.0".to_owned(),
                 },
                 over: None,
                 heard: Vec::new(),
@@ -511,6 +517,13 @@ impl StubHome {
 
     fn frame_hears(&self) -> Option<Vec<String>> {
         self.state().frame_hears.clone()
+    }
+
+    /// Whether a socket's call of `name` is judged at all: one that HTTP's door
+    /// alone takes is not.
+    fn takes_by_a_socket(&self, name: &str) -> bool {
+        self.operation(name)
+            .is_none_or(|(_, op)| !op.is_http_alone())
     }
 
     fn operation(&self, name: &str) -> Option<(&Family, &Operation)> {

@@ -17,6 +17,8 @@ use arca::{
 };
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
+use prima::device::Signer;
+use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{
@@ -37,7 +39,6 @@ use tokio::time::timeout;
 
 use crate::Core;
 use crate::authority::StandingKind;
-use crate::device::unlock::Ticket;
 use crate::devices;
 use crate::entropy;
 use crate::frames::end_of_session;
@@ -170,6 +171,15 @@ const DIRECTORY_UNREAD: Refusal = Refusal::new(
 /// The two curves an account's keys are on.
 pub(crate) struct Curves;
 
+/// An Ed25519 key of the home's, which signs and is not shown.
+pub(crate) struct Signs<'k>(pub(crate) &'k ed25519_dalek::SigningKey);
+
+impl Signer for Signs<'_> {
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        ed25519_dalek::Signer::sign(self.0, message).to_bytes()
+    }
+}
+
 impl Verifier for Curves {
     fn ed25519(&self, key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
         let signature = ed25519_dalek::Signature::from_bytes(signature);
@@ -193,7 +203,7 @@ pub(crate) fn known_by(token: &Secret<String>) -> Digest {
     Digest::of(token.expose_secret().as_bytes())
 }
 
-/// The same of a ticket a device's browser posts (`device::unlock`), or none
+/// The same of a ticket a device's browser posts (`prima::device::unlock`), or none
 /// for what is no ticket.
 pub(crate) fn ticket_known_by(ticket: &Secret<String>) -> Option<Digest> {
     Ticket::digest_of(ticket.expose_secret())

@@ -16,6 +16,7 @@ mod lane;
 mod links;
 mod manifest;
 mod posture;
+mod prism;
 #[cfg(test)]
 mod scratch;
 mod size;
@@ -37,7 +38,8 @@ usage: workspace-check <check>
       what it may not, does not forbid unsafe code or lets a release have its
       test doubles; a file does what only others may; a program or a crate's
       tests are more than they may be; something is of the hosting
-      application; a home's image or stack is not two users'; a document
+      application; the native client's own workspace reaches the home's by
+      another way than its one, or is held to less; a home's image or stack is not two users'; a document
       links to nothing
   lane <change> [--contracts-gen <path>]
       print `fast` or `fortress`, the lane a change runs in, and on stderr
@@ -148,6 +150,7 @@ fn deps(root: &Path) -> Result<String, String> {
     broken.extend(uses::broken(&workspace)?);
     broken.extend(size::broken(&workspace)?);
     broken.extend(apart::broken(&workspace)?);
+    broken.extend(prism::broken(&workspace)?);
     broken.extend(stack::broken(root)?);
     broken.extend(links::broken(root)?);
     if !broken.is_empty() {

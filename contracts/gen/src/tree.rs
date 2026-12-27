@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::digest;
 use crate::emit::{DESTINATIONS, MARK};
 
 /// Each fragment's path from the workspace's root, and its bytes.
@@ -32,6 +33,11 @@ fn found(root: &Path) -> Result<Fragments, String> {
             let text = std::fs::read_to_string(root.join(&path))
                 .map_err(|why| format!("{path}: {why}"))?;
             found.insert(path, text);
+        }
+    }
+    for path in digest::PLACES {
+        if let Ok(text) = std::fs::read_to_string(root.join(path)) {
+            found.insert(path.to_owned(), text);
         }
     }
     Ok(found)

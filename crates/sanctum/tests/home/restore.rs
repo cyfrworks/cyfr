@@ -174,6 +174,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         | "sanctum_share_uses"
         | "sanctum_disclosures"
         | "sanctum_decisions"
+        | "sanctum_decision_places"
         | "sanctum_rates"
         | "sanctum_settings"
         | "sanctum_cursors"

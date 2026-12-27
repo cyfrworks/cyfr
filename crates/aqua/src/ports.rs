@@ -9,6 +9,7 @@ use arca::{AthanorGrant, AthanorRead, ReadTx, ScopedRead, SeatCheck, Value, Writ
 use compendium::ports::{OwnThreads, ThreadFacts};
 use opus::{PackMount, PackSource};
 use prima::{Generation, MessageId, Refusal, Revision, ScopeSet, ThreadId, TurnId};
+use sanctum::Place;
 
 use crate::crew::Crew;
 use crate::messages;
@@ -57,9 +58,16 @@ impl OwnThreads for Threads {
 pub struct Fences;
 
 impl Fences {
-    fn open(rows: &AthanorRead<'_, '_>, turn: TurnId) -> Result<Option<FenceRow>, Refusal> {
+    /// The row of `turn` while it goes on and `fence` is of whoever carries
+    /// it now.
+    fn open(
+        rows: &AthanorRead<'_, '_>,
+        turn: TurnId,
+        fence: Generation,
+    ) -> Result<Option<FenceRow>, Refusal> {
         let id = turn.to_string();
-        Ok(rows.one(OPEN_FENCE, [("turn", Value::Text(&id))])?)
+        let open: Option<FenceRow> = rows.one(OPEN_FENCE, [("turn", Value::Text(&id))])?;
+        Ok(open.filter(|row| row.fence == fence))
     }
 
     /// Whether `turn` is one of `rows` that goes on, and `fence` is of
@@ -71,8 +79,7 @@ impl Fences {
         turn: TurnId,
         fence: Generation,
     ) -> Result<bool, Refusal> {
-        let open = Self::open(rows, turn)?;
-        Ok(open.is_some_and(|FenceRow(open, _)| open == fence))
+        Ok(Self::open(rows, turn, fence)?.is_some())
     }
 
     /// Everything `turn` has drawn on so far, while `fence` is of whoever
@@ -83,10 +90,19 @@ impl Fences {
         turn: TurnId,
         fence: Generation,
     ) -> Result<Option<ScopeSet>, Refusal> {
-        let open = Self::open(rows, turn)?;
-        Ok(open
-            .filter(|FenceRow(open, _)| *open == fence)
-            .map(|it| it.1))
+        Ok(Self::open(rows, turn, fence)?.map(|row| row.read_scopes))
+    }
+
+    /// Where `turn` may act, while `fence` is of whoever carries it: the
+    /// thread it is of, and the shared thread it was asked beside, if any.
+    pub fn place(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        turn: TurnId,
+        fence: Generation,
+    ) -> Result<Option<Place>, Refusal> {
+        let open = Self::open(rows, turn, fence)?;
+        Ok(open.map(|row| Place::new(row.thread, row.beside)))
     }
 }
 

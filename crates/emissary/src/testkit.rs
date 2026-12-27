@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Door, Effect, Reduces, Replay, ScopeClass, TurnApproval};
 use prima::task::BoxFuture;
 use prima::{
     Catalog, Class, GateRejection, OpDecl, OpName, Plane, Reason, Refusal, Seq, StreamDecl,
@@ -54,6 +54,7 @@ impl ScriptedRoster {
             caller: CallerClass::Any,
             scope: ScopeClass::Athanor,
             kernel_only: false,
+            door: Door::Sync,
             requestable: false,
             fresh: None,
             replay: Replay::Keyed,

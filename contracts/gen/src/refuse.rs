@@ -18,7 +18,7 @@ use crate::{shape, written};
 
 /// Each owner's families: every one is one crate's, and no crate holds a
 /// family that is not here.
-const OWNERS: [(&str, &[&str]); 5] = [
+const OWNERS: [(&str, &[&str]); 6] = [
     (
         "sanctum",
         &[
@@ -56,6 +56,7 @@ const OWNERS: [(&str, &[&str]); 5] = [
             "schedule_runs",
         ],
     ),
+    ("canvas", &["canvas"]),
     (
         "aqua",
         &["thread", "message", "crew", "note", "card", "cards"],
@@ -137,7 +138,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 34] = [
+const OF_OPERATIONS: [Rule<Operation>; 35] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -159,6 +160,10 @@ const OF_OPERATIONS: [Rule<Operation>; 34] = [
     ("kernel_only needs the external plane", |_, op| {
         op.kernel_only && !is_external(&op.planes)
     }),
+    (
+        "door: http needs the external plane: nothing else comes by a door",
+        |_, op| op.is_http_alone() && !is_external(&op.planes),
+    ),
     (
         "requestable and kernel_only contradict: a frame may not ask for what frames may not do",
         |_, op| op.requestable && op.kernel_only,
@@ -854,7 +859,13 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
                 ),
             ])
         }
-        Type::Integer { min, max } => unless([(min > max, "minimum is past maximum")]),
+        Type::Integer { min, max, example } => unless([
+            (min > max, "minimum is past maximum"),
+            (
+                example.is_some_and(|example| !(*min..=*max).contains(&example)),
+                "an example is outside its bounds",
+            ),
+        ]),
         Type::List { items, min, max } => {
             let mut problems = unless([(min > max, "minItems is past maxItems")]);
             problems.extend(of_type(items));

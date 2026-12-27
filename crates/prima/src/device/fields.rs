@@ -5,12 +5,12 @@
 
 use std::fmt;
 
-use prima::b64;
-use prima::digest::Digest;
-use prima::identity::Identifier;
-use prima::identity::grammar::{Home, Invalid, is_shown};
-use prima::jcs;
-use prima::json::{MAX_SAFE_INTEGER, Members, Value};
+use crate::b64;
+use crate::digest::Digest;
+use crate::identity::Identifier;
+use crate::identity::grammar::{Home, Invalid, is_shown};
+use crate::jcs;
+use crate::json::{MAX_SAFE_INTEGER, Members, Value};
 
 const MAX_ID_BYTES: usize = 128;
 
@@ -138,7 +138,7 @@ pub(super) fn time(value: &Value) -> Option<u64> {
 }
 
 /// Whether `text` is of 1 to `max` bytes and one a person may be shown: what
-/// a card has them sign for is held to the same (`prima::confirm`).
+/// a card has them sign for is held to the same (`crate::confirm`).
 pub(super) fn is_line(text: &str, max: usize) -> bool {
     text.len() <= max && is_shown(text)
 }
