@@ -281,19 +281,36 @@ async fn where_a_request_may_go_is_held_to_once_more() {
     }
 }
 
-/// The connection of a chat's socket is held to the same rule as a request,
-/// whoever looked its host up.
+/// The connection of a chat's socket goes to the one platform that makes an
+/// address for each, at its own port, and is held to the same rule as a
+/// request. A bridge that names any other is refused here, whatever let it.
 #[tokio::test]
-async fn a_socket_is_dialed_where_a_request_may_go_and_nowhere_else() {
-    let by = outward(&["chat.lan"], &[]);
+async fn a_socket_is_dialed_to_its_platform_and_nowhere_else() {
+    for host in ["wss.slack.com", "wss-primary.slack.com"] {
+        assert!(takes_sockets(host, 443), "{host}");
+    }
+    let by = outward(&["wss.slack.com", "chat.lan"], &[]);
     for (host, address) in [
-        ("wss.chat.example", "10.0.0.7:443"),
-        ("wss.chat.example", "127.0.0.1:443"),
-        ("wss.chat.example", "169.254.169.254:443"),
-        ("wss.chat.example", "[::1]:443"),
-        ("chat.lan", "10.9.0.3:443"),
-        ("not a name", "93.184.216.34:443"),
+        // Another host, or one that only looks alike.
+        ("wss.chat.example", "93.184.216.34:443"),
+        ("gateway.discord.gg", "93.184.216.34:443"),
+        ("evilslack.com", "93.184.216.34:443"),
+        ("wss.slack.com.evil.example", "93.184.216.34:443"),
+        ("slack.com", "93.184.216.34:443"),
+        ("chat.lan", "10.0.0.7:443"),
+        ("93.184.216.34", "93.184.216.34:443"),
         ("", "93.184.216.34:443"),
+        // Its own, at another port.
+        ("wss.slack.com", "93.184.216.34:80"),
+        ("wss.slack.com", "93.184.216.34:8443"),
+        // And where nothing goes, whoever is said to be there: not even
+        // where its operator listed the name, on this machine and among the
+        // home's own services.
+        ("wss-primary.slack.com", "10.0.0.7:443"),
+        ("wss-primary.slack.com", "169.254.169.254:443"),
+        ("wss.slack.com", "127.0.0.1:443"),
+        ("wss.slack.com", "[::1]:443"),
+        ("wss.slack.com", "10.9.0.3:443"),
     ] {
         let dialed = by.dial(host, address.parse().unwrap()).await;
         assert_eq!(dialed.err(), Some(ELSEWHERE), "{host} at {address}");

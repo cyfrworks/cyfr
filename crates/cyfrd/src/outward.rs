@@ -320,8 +320,18 @@ impl Addresses for Outward {
     }
 }
 
-/// For a chat's socket alone, whose address is all there is to say. Whoever
-/// asks has looked the host up: it is held to the one rule here again.
+/// Below which name a chat platform makes an address for one socket: Slack
+/// does. Discord's take a token, and are the teller's to dial.
+const SOCKETS_BELOW: &str = ".slack.com";
+
+/// Whether a chat's socket goes to `port` of `host` at all.
+fn takes_sockets(host: &str, port: u16) -> bool {
+    port == 443 && host.ends_with(SOCKETS_BELOW)
+}
+
+/// For a chat's socket alone, whose address is all there is to say. Whatever
+/// its bridge was told, it goes to that platform over TLS at its own port,
+/// where the one rule lets it, or nowhere.
 impl Dials for Outward {
     fn dial<'a>(
         &'a self,
@@ -329,6 +339,9 @@ impl Dials for Outward {
         address: SocketAddr,
     ) -> BoxFuture<'a, Result<Connection, Refusal>> {
         Box::pin(async move {
+            if !takes_sockets(host, address.port()) {
+                return Err(ELSEWHERE);
+            }
             let name = self.may_be_at(host, address.ip())?;
             let dialed = dial(address, Some((&self.tls, name))).await;
             dialed.map_err(|_| UNSENT)
