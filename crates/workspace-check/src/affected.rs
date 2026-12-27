@@ -281,6 +281,7 @@ const SUITES: [(&str, bool, &[&str]); 19] = [
             "crates/aqua-memory/migrations/",
             "crates/aqua/migrations/",
             "crates/arca/src/schema/",
+            "crates/canvas/migrations/",
             "crates/compendium/migrations/",
             // Which domains a home is opened with.
             "crates/cyfrd/src/opening.rs",
@@ -650,6 +651,7 @@ mod tests {
                 "homes update",
             ),
             ("crates/arca/src/schema/0003_outbox_age.sql", "update"),
+            ("crates/canvas/migrations/0001_canvas.sql", "update"),
             (
                 "crates/sanctum/migrations/0002_setup_and_link.sql",
                 "consent update",

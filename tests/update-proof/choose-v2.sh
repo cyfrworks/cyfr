@@ -43,6 +43,19 @@ V2_MIGRATIONS=(
   crates/sanctum/migrations
   crates/compendium/migrations
   crates/opus/migrations
+  crates/canvas/migrations
+  crates/aqua/migrations
+  crates/aqua-memory/migrations
+  crates/emissary/migrations
+)
+# The domains every home of this stack has carried since the pinned floor
+# (v2-base); domains added later are absent from the floor and skipped by
+# schema_of until the merge that introduces them.
+V2_FLOOR_MIGRATIONS=(
+  crates/arca/src/schema
+  crates/sanctum/migrations
+  crates/compendium/migrations
+  crates/opus/migrations
   crates/aqua/migrations
   crates/aqua-memory/migrations
   crates/emissary/migrations
@@ -101,7 +114,7 @@ v2_base_holds() {
     echo "${V2_BASE##*/} names ${pin:0:12}, which $head does not come after"
     return 1
   }
-  for folder in "${V2_MIGRATIONS[@]}"; do
+  for folder in "${V2_FLOOR_MIGRATIONS[@]}"; do
     git -C "$repo" cat-file -e "$pin:$folder" 2>/dev/null || {
       echo "${V2_BASE##*/} names ${pin:0:12}, whose tree has no $folder: it installs no home of this stack"
       return 1
