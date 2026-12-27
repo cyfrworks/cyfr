@@ -257,14 +257,16 @@ impl AquaMemory {
     }
 
     /// Publishes until there is nothing to do before something else is
-    /// captured. What fails is tried again at once.
+    /// captured, or until it fails.
     pub async fn publishes(&self) -> Result<(), StoreError> {
         let publish = Arc::new(self.publish());
-        while !matches!(
-            publish.once(self.sanctum.store()).await?,
-            Next::Wait | Next::Over
-        ) {}
-        Ok(())
+        loop {
+            match publish.once(self.sanctum.store()).await? {
+                Next::Again => {}
+                Next::Wait | Next::Over => return Ok(()),
+                Next::Later(_) => return Err(StoreError::Internal),
+            }
+        }
     }
 
     /// Captures and publishes everything that is owed.

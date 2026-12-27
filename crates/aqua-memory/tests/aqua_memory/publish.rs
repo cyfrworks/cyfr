@@ -87,6 +87,27 @@ async fn an_embedder_that_fails_holds_up_nothing() {
     assert_eq!(home.texts(&memory, me(), "milk").await, ["Oat milk"]);
 }
 
+/// What is forgotten is found by its meaning no more than by its words.
+#[tokio::test]
+async fn what_is_forgotten_means_nothing_any_more() {
+    let home = Home::new().await;
+    let source =
+        FakeCaptureSource::default().message(own(), message_of(1, "A dentist", ScopeSet::new()));
+    let memory = embedded(
+        &home,
+        source,
+        FakeEmbedder::default().alike(&["dentist", "teeth"]),
+    );
+    home.says(own(), [message_id(1)]).await;
+    memory.catches_up().await.unwrap();
+    assert_eq!(home.texts(&memory, me(), "teeth").await, ["A dentist"]);
+    let this = json!({ "memory": message_id(1).to_string() });
+    assert_eq!(home.forgets(&memory, me(), this).await, Ok(true));
+    for about in ["teeth", "dentist"] {
+        assert!(home.texts(&memory, me(), about).await.is_empty());
+    }
+}
+
 /// What a turn meant when it ended first is let go of with its words.
 #[tokio::test]
 async fn what_is_learned_again_means_what_it_says_now() {
