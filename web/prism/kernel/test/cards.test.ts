@@ -477,6 +477,23 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
   assert.equal(home.sent.length, sent);
 });
 
+test("a tab whose storage cannot be read holds no call and was left for nothing", async () => {
+  const { home, store, confirmations } = layered();
+  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  await settle();
+  store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 3 }));
+  assert.equal(confirmations.holds(CARD), true);
+  const sent = home.sent.length;
+  store.getItem = () => {
+    throw new DOMException("The operation is insecure.", "SecurityError");
+  };
+  assert.equal(confirmations.returned(), undefined);
+  assert.equal(confirmations.holds(CARD), false);
+  assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } });
+  assert.equal(home.sent.length, sent);
+});
+
 test("what the tab's storage holds under a card that is no call is not signed for: no signature is spent on it", async () => {
   const { home, store, confirmations } = layered();
   const sent = home.sent.length;

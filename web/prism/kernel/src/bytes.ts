@@ -7,10 +7,10 @@ export const utf8 = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder()
 
 export const concat = (...parts: Uint8Array[]): Uint8Array<ArrayBuffer> => Uint8Array.from(parts.flatMap((part) => [...part]));
 
-/** The value of JSON `text`, or nothing when it is none. */
-export function parsed(text: string): unknown {
+/** The value of the JSON `read` gives, or nothing when it is none or cannot be read. */
+export function parsed(read: () => string): unknown {
   try {
-    return JSON.parse(text);
+    return JSON.parse(read());
   } catch {
     return undefined;
   }

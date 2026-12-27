@@ -121,7 +121,7 @@ test("a page that opening anew did not change says which is the older of it and 
     again.home.last.heard.open();
     again.home.say({ ...another, release });
     assert.deepEqual([again.left, again.home.last.closed], [[], true]);
-    assert.equal(again.status.textContent, said, `${page} hears ${release}`);
+    assert.equal(again.status.textContent, said, `${page} hears ${JSON.stringify(release)?.slice(0, 200)}`);
     again.end();
   };
   try {
@@ -134,12 +134,30 @@ test("a page that opening anew did not change says which is the older of it and 
       const next = versions.ascending[at + 1];
       if (next) await says(next, release, homes), await says(release, next, pages);
     }
-    // One that names no release, or none that can be read, is not said to be the older, and neither is the page.
-    for (const unread of [undefined, null, 2, {}, "2.0.0-01", "02.0.0", ...versions.refused]) await says("2.0.0", unread, neither), await says("dev", unread, neither);
+    // A longer number is a greater one, whatever it begins with and however long both are.
+    const [nines, more] = ["9".repeat(99), `1${"0".repeat(99)}`];
+    for (const number of [(digits: string) => `${digits}.0.0`, (digits: string) => `2.0.${digits}`, (digits: string) => `2.0.0-${digits}`, (digits: string) => `2.0.0-rc.${digits}`]) {
+      for (const [less, greater] of [["9", "10"], ["999999999", "1000000000"], [nines, more]] as const) await says(number(greater), number(less), homes), await says(number(less), number(greater), pages);
+    }
+    // One that names no release, or none that can be read, is not said to be the older, and neither is the page: what only turns into a version is none, and neither is one that has no end.
+    const long = ["9".repeat(65_535), "1".repeat(65_536)].map((digits) => `2.0.0-${digits}`);
+    const turns: unknown[] = [["1.0.0"], [["3.0.0"]], { toString: null }, { toString: "1.0.0" }, { length: 5 }];
+    for (const unread of [undefined, null, 2, true, {}, ...turns, ...long, `1.0.0-a${".a".repeat(4_000_000)}`, "2.0.0-01", "02.0.0", ...versions.refused]) await says("2.0.0", unread, neither), await says("dev", unread, neither);
     await says("dev", "2.0.0", neither);
   } finally {
     (globalThis as { CYFR_RELEASE?: string }).CYFR_RELEASE = BUILT.release;
   }
+});
+
+test("a page whose tab's storage cannot be read opens all the same", async () => {
+  const store = new FakeStore();
+  store.getItem = () => {
+    throw new DOMException("The operation is insecure.", "SecurityError");
+  };
+  const kernel = await document_({ store });
+  kernel.home.greet("app1");
+  assert.deepEqual([kernel.signIn.hidden, kernel.frames()], [true, [["app", "/_app/app1/index.html"]]]);
+  kernel.end();
 });
 
 test("a home that runs anew is read from its start, and while it is away nobody is signed out of it", async () => {

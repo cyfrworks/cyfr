@@ -56,7 +56,7 @@ const HANDOFF = "cyfr.handoff";
 /** Why a card is not signed from a tab that did not ask for its change. */
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
 
-const held = <Value>(store: Store, key: string) => (parsed(store.getItem(key) ?? "") ?? undefined) as Value | undefined;
+const held = <Value>(store: Store, key: string) => (parsed(() => store.getItem(key) ?? "") ?? undefined) as Value | undefined;
 
 export class Confirmations {
   readonly #sync: Sync;

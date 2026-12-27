@@ -55,11 +55,11 @@ const REFUSED = "This link was not accepted.";
 /** This page's own release, which the build gives it. */
 declare const CYFR_RELEASE: string;
 const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-(0|[1-9]\d*|\d*[a-z-][\da-z-]*)(\.(0|[1-9]\d*|\d*[a-z-][\da-z-]*))*)?$/i;
-/** `version` as text that orders as SemVer does: each number after its length, any word after every number, and a release after all that leads up to it. Nothing where it is no version. */
-const ordered = (version: string) => VERSION.test(version) && version.replace(/^[^-]+$/, "$&-~").replace("-", ".").split(".").map((part) => (/\D/.test(part) ? "\uffff" : String.fromCharCode(part.length)) + part).join("\0");
+/** `version` as text that orders as SemVer does: each number after its length, any word after every number, and a release after all that leads up to it. Nothing where it is no version, or longer than one ever is. */
+const ordered = (version: unknown) => typeof version === "string" && version.length < 256 && VERSION.test(version) && version.replace(/^[^-]+$/, "$&-~").replace("-", ".").split(".").map((part) => (/\D/.test(part) ? "~" : `${part.length}`.padStart(3)) + part).join(" ");
 /** Which is the older of this page and a home of another catalog, which has `release`, and what helps. Neither, where that cannot be told. */
 function older(release: unknown): string {
-  const [home, page] = [ordered(String(release)), ordered(CYFR_RELEASE)];
+  const [home, page] = [ordered(release), ordered(CYFR_RELEASE)];
   if (!home || !page || home === page) return "This page and your CYFR do not match. Reload it.";
   return home < page ? "Your CYFR is older than this page. Update it." : "This page is older than your CYFR. Reload it.";
 }

@@ -273,7 +273,7 @@ export class Sync {
   }
 
   #read(text: string): void {
-    const frame = parsed(text);
+    const frame = parsed(() => text);
     if (!isObject(frame)) return;
     const id = typeof frame.id === "number" ? frame.id : -1;
     switch (frame.t) {
