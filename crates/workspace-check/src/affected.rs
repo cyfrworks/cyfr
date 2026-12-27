@@ -41,9 +41,10 @@ const READ_BY: [(&str, &[&str]); 4] = [
 const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
 /// The suites that run a part of Prism, each carried part, the stand-in for
-/// the hosting daemon and a home's two programs as they are deployed: whether
-/// it reads the wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 9] = [
+/// the hosting daemon, what the release proofs stand on and a home's two
+/// programs as they are deployed: whether it reads the wires, and its own
+/// files.
+const SUITES: [(&str, bool, &[&str]); 10] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -61,6 +62,18 @@ const SUITES: [(&str, bool, &[&str]); 9] = [
     ("runner", true, &["apps/locus/", "rust-toolchain.toml"]),
     ("codex", true, &["apps/codex/"]),
     ("hostd", false, &["scripts/v2/measure/hosting/"]),
+    (
+        "harness",
+        true,
+        &[
+            "tests/browser/",
+            "tests/lib/",
+            "tests/registry-stand-in/",
+            "tests/release-boot/",
+            "scripts/lib/run-names.sh",
+            "scripts/v2/harness.sh",
+        ],
+    ),
     (
         "stack",
         false,
@@ -209,8 +222,8 @@ mod tests {
         [(); 3].map(|()| values.next().unwrap())
     }
 
-    const WIRED: &str = "codex keeper prism-kernel runner";
-    const WIRED_AND_STACK: &str = "codex keeper prism-kernel runner stack";
+    const WIRED: &str = "codex harness keeper prism-kernel runner";
+    const WIRED_AND_STACK: &str = "codex harness keeper prism-kernel runner stack";
     const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum";
 
     #[test]
@@ -284,6 +297,12 @@ mod tests {
             ("scripts/v2/rings.sh", "prism-rings"),
             ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
             ("scripts/v2/measure/measure.py", ""),
+            ("scripts/v2/harness.sh", "harness"),
+            ("tests/browser/harness-v2.sh", "harness"),
+            ("tests/lib/home.mjs", "harness"),
+            ("tests/registry-stand-in/standin.py", "harness"),
+            ("tests/release-boot/fixture-test.mjs", "harness"),
+            ("tests/release-boot-test.sh", ""),
             ("crates/teller/src/process.rs", "stack"),
             ("crates/prima/src/teller.rs", WIRED_AND_STACK),
             ("crates/cyfrd/src/listen.rs", "stack"),
