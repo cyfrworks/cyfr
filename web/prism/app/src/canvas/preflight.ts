@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What this screen draws within. The home has passed every asset and batch
+// against its own bounds; the same are checked here, from the document and
+// an asset's facts, before a byte of it is asked for. What fails is drawn as
+// a placeholder that says why. One ledger counts what is on the graphics
+// card, across every scene.
+
+import { type Checked, checked, plus, times, unfit } from "./checked.ts";
+import type { BlockBytes } from "./ktx2.ts";
+import type { Asset, AssetId, Blob, Kinds, Material, NodeId, NodeView, PreflightBudget } from "./types.ts";
+import { kindOf, propsOf } from "./types.ts";
+
+const MiB = 1024 * 1024;
+/** The longest edge of a picture a home takes. */
+const EDGE = 4096;
+
+/** A desk draws whatever a home accepts. */
+export const DESK: PreflightBudget = {
+  posture: "desk",
+  asset_bytes: 20_000_000,
+  assets: 64,
+  assets_bytes: 200_000_000,
+  asset_triangles: 500_000,
+  scene_triangles: 1_500_000,
+  asset_vertices: 1_000_000,
+  gltf_nodes: 4096,
+  morph_targets: 128,
+  movements: 64,
+  joints: 256,
+  scenes: 8,
+  scene_nodes: 1000,
+  scene_lights: 8,
+  again_copies: 10_000,
+  scene_copies: 50_000,
+  voxel_fills: 300,
+  voxel_edge: 256,
+  voxel_blocks: 262_144,
+  texture_edge: EDGE,
+  asset_texture_bytes: 192 * MiB,
+  scene_texture_bytes: 256 * MiB,
+  asset_geometry_bytes: 96 * MiB,
+  scene_geometry_bytes: 256 * MiB,
+  ledger_bytes: 512 * MiB,
+};
+
+/** A hand decides from an asset's facts before it asks for a byte. */
+export const HAND: PreflightBudget = {
+  ...DESK,
+  posture: "hand",
+  asset_triangles: 200_000,
+  scene_triangles: 400_000,
+  asset_vertices: 400_000,
+  movements: 32,
+  joints: 128,
+  again_copies: 2000,
+  scene_copies: 10_000,
+  voxel_blocks: 65_536,
+  texture_edge: 2048,
+  asset_texture_bytes: 64 * MiB,
+  scene_texture_bytes: 96 * MiB,
+  asset_geometry_bytes: 32 * MiB,
+  scene_geometry_bytes: 96 * MiB,
+  ledger_bytes: 192 * MiB,
+};
+
+export const budgetOf = (posture: "desk" | "hand"): PreflightBudget => (posture === "hand" ? HAND : DESK);
+
+/** The device pixel ratio that is drawn at. */
+export const pixelRatio = (dpr: number): number => Math.min(dpr, 2);
+
+const many = (count: number) => count.toLocaleString("en");
+
+/** What an asset's facts say of it on this screen. */
+export interface Fitted {
+  /** A power of two this screen divides its longest pictures' edges by as it decodes. */
+  shrink: number;
+  /** The least its pictures take on this screen's graphics card. */
+  texture_bytes: number;
+  geometry_bytes: number;
+  triangles: number;
+}
+
+/**
+ * Whether an asset fits this screen, from its facts alone: nothing is asked
+ * of the home for one that does not.
+ */
+export function preflightAsset(asset: Asset, budget: PreflightBudget, block: BlockBytes): Checked<Fitted> {
+  return checked(() => {
+    if (asset.size > budget.asset_bytes) unfit(`It is ${many(asset.size)} bytes, and ${many(budget.asset_bytes)} is the most.`);
+    const model = asset.model;
+    const edge = model ? model.max_texture_edge : Math.max(asset.width ?? 0, asset.height ?? 0);
+    if (edge > EDGE) unfit(`A picture of it is ${many(edge)} pixels an edge, and ${many(EDGE)} is the most.`);
+    let shrink = 1;
+    while (edge / shrink > budget.texture_edge) shrink *= 2;
+    // The home counts a compressed block at 16 bytes, and this device's own format may take half or four times that.
+    // Of a model only the least is known before its file is: every picture inside compressed, and scaled.
+    const scale = asset.media === "ktx2" ? block / 16 : model && block === 8 ? 0.5 : 1;
+    const texture_bytes = Math.ceil((plus(asset.texture_bytes) * scale) / (shrink * shrink));
+    if (texture_bytes > budget.asset_texture_bytes) unfit(`Its pictures take more memory than this screen gives one ${model ? "model" : "picture"}.`);
+    if (!model) return { shrink, texture_bytes, geometry_bytes: 0, triangles: 0 };
+    const over = (is: number, most: number, what: string) => is > most && unfit(`It has ${many(is)} ${what}, and this screen draws ${many(most)}.`);
+    over(model.triangles, budget.asset_triangles, "triangles");
+    over(model.vertices, budget.asset_vertices, "points");
+    over(model.nodes, budget.gltf_nodes, "parts");
+    over(model.plays, budget.movements, "movements");
+    over(model.joints, budget.joints, "joints in a skeleton");
+    over(model.morphs, budget.morph_targets, "shapes of one mesh");
+    if (model.geometry_bytes > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
+    return { shrink, texture_bytes, geometry_bytes: model.geometry_bytes, triangles: model.triangles };
+  });
+}
+
+/** The triangles a solid is drawn with, at most. */
+export const SOLID_TRIANGLES: Record<NonNullable<Kinds["solid"]["form"]>, number> = { cuboid: 12, sphere: 960, cylinder: 128, cone: 96, capsule: 640, torus: 1536, plane: 2, wedge: 8 };
+
+/** The blocks left standing after every fill, in a box of their own corners. */
+export interface Grid {
+  low: { x: number; y: number; z: number };
+  size: { x: number; y: number; z: number };
+  /** Each place's block: its place in the palette from 1, or 0 where nothing stands. */
+  cells: Uint8Array;
+  standing: number;
+  /** The faces that can be seen: those no other block stands against. */
+  faces: number;
+}
+
+/** Works out what a `voxels` leaves standing: its fills in order, one without a block emptying. */
+export function voxelGrid(voxels: Kinds["voxels"], budget: PreflightBudget): Checked<Grid> {
+  return checked(() => {
+    const fills = voxels.fills ?? [];
+    const blocks = voxels.blocks ?? [];
+    if (fills.length > budget.voxel_fills) unfit(`It has ${many(fills.length)} fills, and ${many(budget.voxel_fills)} is the most.`);
+    if (blocks.length > 255) unfit("It has more kinds of block than are drawn.");
+    const span = (axis: "x" | "y" | "z") => {
+      const all = fills.flatMap(({ from, to }) => [from[axis], to[axis]]);
+      const [low, high] = all.length > 0 ? [Math.min(...all), Math.max(...all)] : [0, -1];
+      if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high) || high - low + 1 > budget.voxel_edge) unfit(`It is more than ${budget.voxel_edge} blocks along an edge.`);
+      return [low, high - low + 1] as const;
+    };
+    const [[x, w], [y, h], [z, d]] = [span("x"), span("y"), span("z")];
+    const cells = new Uint8Array(times(w, h, d));
+    const at = (cx: number, cy: number, cz: number) => (cz * h + cy) * w + cx;
+    for (const { from, to, block } of fills) {
+      const palette = block === undefined ? 0 : blocks.findIndex(({ key }) => key === block) + 1;
+      if (block !== undefined && palette === 0) unfit(`It fills with a block it does not name: ${block}.`);
+      const range = (axis: "x" | "y" | "z", low: number) => [Math.min(from[axis], to[axis]) - low, Math.max(from[axis], to[axis]) - low] as const;
+      const [[x0, x1], [y0, y1], [z0, z1]] = [range("x", x), range("y", y), range("z", z)];
+      for (let cz = z0; cz <= z1; cz++) for (let cy = y0; cy <= y1; cy++) cells.fill(palette, at(x0, cy, cz), at(x1, cy, cz) + 1);
+    }
+    let [standing, faces] = [0, 0];
+    const stands = (cx: number, cy: number, cz: number) => cx >= 0 && cy >= 0 && cz >= 0 && cx < w && cy < h && cz < d && cells[at(cx, cy, cz)] !== 0;
+    for (let cz = 0; cz < d; cz++) {
+      for (let cy = 0; cy < h; cy++) {
+        for (let cx = 0; cx < w; cx++) {
+          if (cells[at(cx, cy, cz)] === 0) continue;
+          standing++;
+          for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const) if (!stands(cx + dx, cy + dy, cz + dz)) faces++;
+        }
+      }
+    }
+    if (standing > budget.voxel_blocks) unfit(`It leaves ${many(standing)} blocks standing, and this screen draws ${many(budget.voxel_blocks)}.`);
+    return { low: { x, y, z }, size: { x: w, y: h, z: d }, cells, standing, faces };
+  });
+}
+
+/** What a canvas as a whole comes to on this screen. */
+export interface CanvasFit {
+  /** Each asset that is past what a canvas holds, and why. */
+  assets: Map<AssetId, string>;
+  /** Each scene past the number a canvas has, and why. */
+  scenes: Map<NodeId, string>;
+}
+
+/**
+ * Holds a canvas to what one holds in all: its assets, in the order of their
+ * names, up to their number and their bytes together, and its scenes, in
+ * their order on the canvas, up to their number. What is past one is drawn
+ * as a placeholder.
+ */
+export function preflightCanvas(assets: readonly Asset[], scenes: readonly NodeId[], budget: PreflightBudget): CanvasFit {
+  const fit: CanvasFit = { assets: new Map(), scenes: new Map() };
+  let bytes = 0;
+  for (const [nth, asset] of assets.entries()) {
+    bytes += asset.size;
+    if (nth >= budget.assets) fit.assets.set(asset.asset, `This canvas has more than ${many(budget.assets)} files.`);
+    else if (!Number.isSafeInteger(bytes) || bytes > budget.assets_bytes) fit.assets.set(asset.asset, `The files of this canvas are more than ${many(budget.assets_bytes)} bytes together.`);
+  }
+  for (const scene of scenes.slice(budget.scenes)) fit.scenes.set(scene, `This canvas has more than ${many(budget.scenes)} scenes.`);
+  return fit;
+}
+
+/** The picture a material is drawn with, where it names one. */
+const pictured = (material: Material | undefined): AssetId[] => (material?.texture === undefined ? [] : [material.texture]);
+/** Every picture the materials of a scene's own nodes name. */
+export const materialTextures = (nodes: readonly NodeView[]): Set<AssetId> => new Set(nodes.flatMap((view) => [...pictured(propsOf(view, "solid")?.material), ...(propsOf(view, "voxels")?.blocks ?? []).flatMap((block) => pictured(block.material)), ...(propsOf(view, "model")?.parts ?? []).flatMap((part) => pictured(part.material))]));
+
+/** What a scene comes to on this screen. */
+export interface SceneFit {
+  /** The scene as a whole is not drawn, and why. */
+  refused?: string;
+  /** Each node of it that is drawn as a placeholder, and why. */
+  placeholders: Map<NodeId, string>;
+  /** Each model asset it draws, once. */
+  blobs: Map<Blob, Fitted>;
+  /** Each picture its materials are drawn with, once. One that does not fit is left out, and said. */
+  textures: Map<AssetId, Fitted>;
+  /** What is said beside the scene of what it draws without. */
+  notes: string[];
+  triangles: number;
+  /** What its solids and blocks take on the graphics card. */
+  declared_bytes: number;
+}
+
+/**
+ * Holds one scene to this screen's budget, from the document and its assets'
+ * facts: its triangles, and what its shapes, its models and its materials'
+ * pictures take together. A node that does not fit is a placeholder; a scene
+ * whose sum does not fit is one as a whole. `assetOf` answers an asset of
+ * the canvas by its name, or why the canvas does not hold it here.
+ */
+export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: AssetId | undefined) => Asset | string | undefined, budget: PreflightBudget, block: BlockBytes): SceneFit {
+  const fit: SceneFit = { placeholders: new Map(), blobs: new Map(), textures: new Map(), notes: [], triangles: 0, declared_bytes: 0 };
+  const sum = checked(() => {
+    if (nodes.length > budget.scene_nodes) unfit(`It holds ${many(nodes.length)} things, and ${many(budget.scene_nodes)} is the most.`);
+    if (nodes.filter((view) => kindOf(view) === "light").length > budget.scene_lights) unfit(`It has more than ${budget.scene_lights} lights.`);
+    let [copies, triangles] = [0, 0];
+    for (const view of nodes) {
+      const one = checked(() => {
+        const solid = propsOf(view, "solid");
+        const voxels = propsOf(view, "voxels");
+        if (solid) {
+          const { count } = solid.again ?? { count: { x: 1, y: 1, z: 1 } };
+          const made = times(Math.max(1, count.x), Math.max(1, count.y), Math.max(1, count.z));
+          if (made > budget.again_copies) unfit(`It is copied ${many(made)} times, and this screen draws ${many(budget.again_copies)}.`);
+          copies = plus(copies, solid.again ? made : 0);
+          const drawn = SOLID_TRIANGLES[solid.form ?? "cuboid"] ?? 12;
+          // One shape, and a place for each copy of it.
+          fit.declared_bytes = plus(fit.declared_bytes, times(drawn, 96), times(made, 64));
+          return times(made, drawn);
+        }
+        if (voxels) {
+          const grid = voxelGrid(voxels, budget);
+          if ("refused" in grid) return unfit(grid.refused);
+          fit.declared_bytes = plus(fit.declared_bytes, 1152, times(grid.ok.standing, 64));
+          return times(grid.ok.faces, 2);
+        }
+        const model = propsOf(view, "model");
+        if (!model) return 0;
+        const asset = assetOf(model.asset);
+        if (typeof asset === "string") return unfit(asset);
+        if (!asset) return model.recipe ? unfit("It has not been made yet.") : unfit("Its model is not on this canvas.");
+        if (!asset.model) return unfit("What it names is no model.");
+        const fitted = preflightAsset(asset, budget, block);
+        if ("refused" in fitted) return unfit(fitted.refused);
+        fit.blobs.set(asset.blob, fitted.ok);
+        return fitted.ok.triangles;
+      });
+      if ("refused" in one) fit.placeholders.set(view.node, one.refused);
+      else triangles = plus(triangles, one.ok);
+    }
+    for (const id of materialTextures(nodes.filter((view) => !fit.placeholders.has(view.node)))) {
+      const asset = assetOf(id);
+      const fitted = typeof asset === "object" && !asset.model ? preflightAsset(asset, budget, block) : { refused: typeof asset === "string" ? asset : "It is not a picture on this canvas." };
+      if ("refused" in fitted) fit.notes.push(`A material's picture is not drawn: ${fitted.refused}`);
+      else fit.textures.set(id, fitted.ok);
+    }
+    if (copies > budget.scene_copies) unfit(`It makes ${many(copies)} copies, and this screen draws ${many(budget.scene_copies)}.`);
+    if (triangles > budget.scene_triangles) unfit(`It has ${many(triangles)} triangles, and this screen draws ${many(budget.scene_triangles)}.`);
+    const taken = [...fit.blobs.values(), ...fit.textures.values()];
+    if (plus(fit.declared_bytes, ...taken.map(({ geometry_bytes }) => geometry_bytes)) > budget.scene_geometry_bytes) unfit("Its shapes take more memory than this screen gives one scene.");
+    if (plus(...taken.map(({ texture_bytes }) => texture_bytes)) > budget.scene_texture_bytes) unfit("Its pictures take more memory than this screen gives one scene.");
+    return triangles;
+  });
+  if ("refused" in sum) fit.refused = sum.refused;
+  else fit.triangles = sum.ok;
+  return fit;
+}
+
+/**
+ * One running total of the geometry and texture bytes on the graphics card,
+ * across every mounted scene. What would pass the total first releases the
+ * scenes looked at longest ago; if it still does not fit, it is not made.
+ */
+export class Ledger {
+  /** The most it holds: a desk's, or a hand's. */
+  limit: number;
+  /** What each scene holds, the one looked at longest ago first. */
+  readonly #scenes = new Map<NodeId, number>();
+  #total = 0;
+
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+
+  get total(): number {
+    return this.#total;
+  }
+
+  of(scene: NodeId): number {
+    return this.#scenes.get(scene) ?? 0;
+  }
+
+  /** `scene` is being looked at: it is the last to be released. */
+  viewed(scene: NodeId): void {
+    const held = this.#scenes.get(scene);
+    if (held === undefined) return;
+    this.#scenes.delete(scene);
+    this.#scenes.set(scene, held);
+  }
+
+  /**
+   * Takes `bytes` for `scene`, releasing other scenes to their posters where
+   * it must. `release` lets go of a scene's uploads. Answers whether the
+   * bytes were taken.
+   */
+  reserve(scene: NodeId, bytes: number, release: (scene: NodeId) => void): boolean {
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > this.limit) return false;
+    this.#make(this.limit - bytes, release, scene);
+    if (this.#total + bytes > this.limit) return false;
+    const held = this.of(scene);
+    this.#scenes.delete(scene);
+    this.#scenes.set(scene, held + bytes);
+    this.#total += bytes;
+    return true;
+  }
+
+  /** Gives back `bytes` that `scene` took: what was let go of, or was never made after all. */
+  free(scene: NodeId, bytes: number): void {
+    const held = this.#scenes.get(scene);
+    if (held === undefined) return;
+    const back = Math.min(held, Math.max(0, bytes));
+    this.#scenes.set(scene, held - back);
+    this.#total -= back;
+  }
+
+  /** Lets go of everything `scene` holds. */
+  release(scene: NodeId): void {
+    this.#total -= this.of(scene);
+    this.#scenes.delete(scene);
+  }
+
+  /** The screen holds less than it did: scenes are released, the one looked at longest ago first, until what is left fits. */
+  shrink(limit: number, release: (scene: NodeId) => void): void {
+    this.limit = limit;
+    this.#make(limit, release);
+  }
+
+  /** Releases scenes other than `keep` until no more than `most` is held. */
+  #make(most: number, release: (scene: NodeId) => void, keep?: NodeId): void {
+    for (const other of [...this.#scenes.keys()]) {
+      if (this.#total <= most) break;
+      if (other === keep) continue;
+      this.release(other);
+      release(other);
+    }
+  }
+}
