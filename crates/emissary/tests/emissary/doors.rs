@@ -357,14 +357,13 @@ async fn a_delivery_goes_to_whoever_owns_the_webhook_as_it_came() {
     assert_eq!(most.why(), refused("unauthenticated", "delivery_refused"));
 
     // No bridge's platform posts to a home: whatever is posted for a chat is
-    // told the same, read within the same bound and no further.
-    let pushed = Ask::verb("POST", "/chat/telegram/std_1").body("{}");
-    let pushed = house.asks(Ingress::Loopback, pushed).await;
-    assert_eq!(pushed.status, 401);
-    assert_eq!(pushed.why(), refused("unauthenticated", "delivery_refused"));
-    let large = Ask::verb("POST", "/chat/telegram/std_1").body(vec![b'x'; 1024 * 1024 + 1]);
-    let large = house.asks(Ingress::Loopback, large).await;
-    assert_eq!(large.why(), refused("invalid_argument", "body_too_large"));
+    // told the same, and none of it is read.
+    for body in [b"{}".to_vec(), vec![b'x'; 1024 * 1024 + 1]] {
+        let pushed = Ask::verb("POST", "/chat/telegram/std_1").body(body);
+        let pushed = house.asks(Ingress::Loopback, pushed).await;
+        assert_eq!(pushed.status, 401);
+        assert_eq!(pushed.why(), refused("unauthenticated", "delivery_refused"));
+    }
 }
 
 #[tokio::test]

@@ -309,6 +309,9 @@ async fn a_browser_signs_in_from_the_homes_own_page_and_from_no_other() {
 #[tokio::test]
 async fn a_hosted_homes_cookie_is_one_no_other_page_can_set() {
     let house = House::new();
+    // The home is set up at its own machine: nobody is its first person
+    // from anywhere else.
+    house.alice().await;
     let https = |ask: Ask| {
         ask.host("home.example")
             .header("x-forwarded-proto", "https")

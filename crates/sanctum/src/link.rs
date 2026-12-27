@@ -22,6 +22,7 @@ use std::future::poll_fn;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
+use std::time::Duration;
 
 use arca::WriteTx;
 use prima::digest::Digest;
@@ -29,6 +30,7 @@ use prima::link::{JoinCode, Path, PeerKey};
 use prima::task::{Canceller, Token};
 use prima::{Class, PersonId, Reason, Refusal, Stage};
 use tokio::sync::{mpsc, watch};
+use tokio::time::timeout;
 
 use crate::Core;
 use crate::rows::{DeviceState, Kept, LinkPeerRow};
@@ -78,8 +80,8 @@ const ASKING_TOO_OFTEN: Refusal = Refusal::new(
 pub enum Reach {
     /// It is listed as this person's installation: all of the home.
     Standing(PersonId),
-    /// Nobody is set up here yet, so any peer may come to set it up, and
-    /// reaches nothing else.
+    /// Nobody is set up here yet and the home has a setup token nobody has
+    /// opened, so any peer may come to set it up, and reaches nothing else.
     Provisional,
     /// The home is open to someone new, or the peer is one a declared
     /// restore suspended and whose person is let in still: it may ask where
@@ -132,6 +134,8 @@ struct State {
     sockets: BTreeMap<PeerKey, Vec<Held>>,
     /// The keys that are joining, each with when its stay began.
     joining: BTreeMap<PeerKey, u64>,
+    /// How many sockets were made their person's since this opening began.
+    let_in: u64,
     pending: BTreeMap<PeerKey, Asked>,
     /// How often each joining peer asked in the minute that began then.
     asks: BTreeMap<PeerKey, (u64, u32)>,
@@ -280,7 +284,14 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
         }
     }
     if rows.people()? == 0 {
-        Ok(Reach::Provisional)
+        // Whoever comes to set the home up brings its token, and there is
+        // one to bring.
+        let open = rows.setup()?.is_some_and(|row| row.spent_at.is_none());
+        Ok(if open {
+            Reach::Provisional
+        } else {
+            Reach::Refused
+        })
     } else if rows.invitations_open(now)? > 0 {
         Ok(Reach::Joining)
     } else {
@@ -480,23 +491,31 @@ impl Link {
     /// more: all of a peer that is refused, which the link service is told
     /// to drop, and of one that is joining every socket that was not opened
     /// as a joining peer's. A peer that stands is counted as joining no
-    /// more. One the rows did not answer for stays as it is.
-    async fn read_again(&self, peers: Vec<PeerKey>) -> Vec<(PeerKey, Reach)> {
-        let Ok(reaches) = self.reaches(peers).await else {
-            return Vec::new();
-        };
-        let mut state = self.state();
-        for (peer, reach) in &reaches {
-            match reach {
-                Reach::Refused => state.lets_go(*peer),
-                Reach::Joining => state.narrows(*peer),
-                Reach::Standing(_) => {
-                    state.joining.remove(peer);
-                }
-                Reach::Provisional => {}
+    /// more.
+    ///
+    /// None when the rows did not answer at all. What was read while a
+    /// device was being let in is read once more: the commit that let it in
+    /// may not have been in it, and its socket is no joining peer's by now.
+    async fn read_again(&self, peers: Vec<PeerKey>) -> Option<Vec<(PeerKey, Reach)>> {
+        loop {
+            let let_in = self.state().let_in;
+            let reaches = self.reaches(peers.clone()).await.ok()?;
+            let mut state = self.state();
+            if state.let_in != let_in {
+                continue;
             }
+            for (peer, reach) in &reaches {
+                match reach {
+                    Reach::Refused => state.lets_go(*peer),
+                    Reach::Joining => state.narrows(*peer),
+                    Reach::Standing(_) => {
+                        state.joining.remove(peer);
+                    }
+                    Reach::Provisional => {}
+                }
+            }
+            return Some(reaches);
         }
-        reaches
     }
 }
 
@@ -515,6 +534,24 @@ async fn first<A, B>(this: impl Future<Output = A>, that: impl Future<Output = B
         Poll::Pending => that.as_mut().poll(cx).map(First::That),
     })
     .await
+}
+
+/// How long rows that did not answer are left before they are asked again.
+const ASK_AGAIN: Duration = Duration::from_secs(1);
+
+/// The next change of what a peer may reach, or the time to read rows again
+/// that were `unread` for not answering.
+async fn changes(
+    changed: &mut watch::Receiver<u64>,
+    unread: bool,
+) -> Result<(), watch::error::RecvError> {
+    if unread {
+        timeout(ASK_AGAIN, changed.changed())
+            .await
+            .unwrap_or(Ok(()))
+    } else {
+        changed.changed().await
+    }
 }
 
 /// One open control channel, for whoever carries it.
@@ -548,7 +585,9 @@ impl Channel {
                 own.report = Some(report);
             }
         }
-        let reaches = self.link.read_again(named).await;
+        // Rows that did not answer leave everyone as they were: the next
+        // report reads them again.
+        let reaches = self.link.read_again(named).await.unwrap_or_default();
         let joining = reaches.iter().filter(|(_, reach)| *reach == Reach::Joining);
         let joining: Vec<_> = joining.map(|(peer, _)| *peer).collect();
         let now = self.link.core.store.now().0;
@@ -564,6 +603,7 @@ impl Channel {
     pub async fn dropped(&mut self) -> PeerKey {
         loop {
             let change = *self.changed.borrow_and_update();
+            let mut unread = false;
             if self.read != Some(change) {
                 let peers = {
                     let state = self.link.state();
@@ -576,11 +616,15 @@ impl Channel {
                     peers.dedup();
                     peers
                 };
-                self.link.read_again(peers).await;
-                // Whoever stops waiting before this has it read again.
-                self.read = Some(change);
+                // Whoever stops waiting before this has it read again, and
+                // so have rows that did not answer.
+                match self.link.read_again(peers).await {
+                    Some(_) => self.read = Some(change),
+                    None => unread = true,
+                }
             }
-            match first(self.dropped.recv(), self.changed.changed()).await {
+            let changes = changes(&mut self.changed, unread);
+            match first(self.dropped.recv(), changes).await {
                 First::This(Some(peer)) => return peer,
                 // Neither is gone for as long as this is kept.
                 First::This(None) | First::That(Err(_)) => return std::future::pending().await,
@@ -615,12 +659,17 @@ impl Tracked {
     pub async fn ended(&mut self) {
         loop {
             let change = *self.changed.borrow_and_update();
+            let mut unread = false;
             if self.read != Some(change) {
-                self.link.read_again(vec![self.peer]).await;
-                // Whoever stops waiting before this has it read again.
-                self.read = Some(change);
+                // Whoever stops waiting before this has it read again, and
+                // so have rows that did not answer.
+                match self.link.read_again(vec![self.peer]).await {
+                    Some(_) => self.read = Some(change),
+                    None => unread = true,
+                }
             }
-            match first(self.ended.cancelled(), self.changed.changed()).await {
+            let changes = changes(&mut self.changed, unread);
+            match first(self.ended.cancelled(), changes).await {
                 First::This(()) => return,
                 First::That(Err(_)) => return std::future::pending().await,
                 First::That(Ok(())) => {}
@@ -638,6 +687,7 @@ impl Tracked {
             held.joining = false;
         }
         state.joining.remove(&self.peer);
+        state.let_in += 1;
     }
 }
 

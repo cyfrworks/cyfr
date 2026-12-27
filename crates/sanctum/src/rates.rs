@@ -228,10 +228,15 @@ const fn window(now: WallTime) -> u64 {
     now.0 - now.0 % WINDOW_MS
 }
 
+/// In how many seconds from `now` whoever tried too often may try again:
+/// when the window they are counted in is over.
+pub fn retry_after_s(now: WallTime) -> u64 {
+    (window(now) + WINDOW_MS - now.0).div_ceil(1_000)
+}
+
 /// What everyone is told who tried too often, whatever it was.
 pub(crate) fn too_often(now: WallTime) -> Refusal {
-    let left = window(now) + WINDOW_MS - now.0;
-    let (seconds, s) = match left.div_ceil(1_000) {
+    let (seconds, s) = match retry_after_s(now) {
         1 => (1, ""),
         seconds => (seconds, "s"),
     };

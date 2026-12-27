@@ -47,7 +47,7 @@ const WRITE_WITHIN: Duration = Duration::from_secs(20);
 pub(crate) const MAX_STREAMS: usize = 64;
 pub(crate) const MAX_SOCKETS: usize = 8;
 pub(crate) const MAX_CALLS: usize = 64;
-const MAX_INVOKES: usize = 16;
+pub(crate) const MAX_INVOKES: usize = 16;
 /// The most items a stream may be asked for ahead.
 pub(crate) const MAX_CREDIT: u32 = 1_024;
 
@@ -103,7 +103,9 @@ pub(crate) struct Socket {
     /// Held by a call of the socket's that ends its own session, until it
     /// is answered.
     leaves: Arc<Semaphore>,
-    pub(crate) invokes: Arc<Semaphore>,
+    /// What its frames wait for: what they invoked, and what they asked
+    /// their person for.
+    pub(crate) places: router::Places,
     /// What its frames tell the ones beside them, and how often.
     pub(crate) telling: router::Telling,
     /// How many pings there has been no word since.
@@ -183,7 +185,7 @@ pub(crate) async fn carry<S>(
         streams: Mutex::default(),
         calls: Arc::new(Semaphore::new(MAX_CALLS)),
         leaves: Arc::new(Semaphore::new(1)),
-        invokes: Arc::new(Semaphore::new(MAX_INVOKES)),
+        places: router::Places::default(),
         telling: router::Telling::default(),
         unanswered: AtomicU32::new(0),
     });

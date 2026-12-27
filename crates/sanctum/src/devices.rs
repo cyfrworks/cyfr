@@ -37,10 +37,10 @@ use crate::link;
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
 use crate::people::{
-    Arrival, Curves, Drawn, NewSession, draw, end_session, end_sessions_where, held_of, keep,
-    known_by, reading, setup_known_by, sign_in_at, ticket_known_by,
+    Arrival, Curves, Drawn, NewSession, Reading, draw, end_session, end_sessions_where, held_of,
+    keep, known_by, reading, setup_known_by, sign_in_at, ticket_known_by,
 };
-use crate::rates::{Client, Kind, Tried};
+use crate::rates::{Client, Counted, Kind, Tried};
 use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
 use crate::tables::{Rows, RowsMut};
 use crate::{Admitted, Core, entropy};
@@ -358,7 +358,9 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     core.connections.end(tx, kid);
     core.unlocking.forget(kid, |_| true);
     rows.signal(DEVICES);
-    // The installation it said hello through stands no more.
+    // The installation it said hello through is listed no more: nothing
+    // makes it a way back for a device its person let go.
+    rows.drop_link_peers_by(&kid)?;
     core.link.changed(tx);
     Ok(())
 }
@@ -717,6 +719,15 @@ pub struct LetIn {
     pub standing: Standing,
 }
 
+/// How a device stands that is let in on its channel and proved its key
+/// there again.
+pub struct Stands {
+    /// The certificate it was issued. None for one that connected under
+    /// its own.
+    pub certificate: Option<Box<Certificate>>,
+    pub standing: Standing,
+}
+
 /// What a hello came to.
 #[must_use]
 pub enum Greeted {
@@ -755,6 +766,36 @@ fn connected(
         certificate: is_new.then(|| Box::new(certificate)),
         standing,
     })
+}
+
+/// The certificate a device that proved its key stands under from here on,
+/// and whether it was issued now: the one it connected under, which is the
+/// last the home issued it, or another for one that asked. Its account is
+/// kept as it was just read first, so a device whose own key is gone from
+/// it, or the key that let it in, stands under none.
+fn stood(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    proving: &Proving,
+    reading: &Reading,
+) -> Result<(DeviceRow, (Certificate, bool)), Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now());
+    let (person, _) = let_in(&rows, proving.kid)?;
+    keep(core, tx, person.id, reading)?;
+    let (person, mut device) = let_in(&rows, proving.kid)?;
+    let home = &proving.home;
+    let certificate = match &proving.certificate {
+        Some(given) => {
+            let good = good_at(core, &device, home, now.0)?;
+            let good = good.filter(|good| *good == **given);
+            (good.ok_or(RENEW)?, false)
+        }
+        None => {
+            let issued = certify(core, &rows, &person, &mut device, home, now.0)?;
+            (issued, true)
+        }
+    };
+    Ok((device, certificate))
 }
 
 /// The device `kid`, if it is let in and so is its person, with them.
@@ -846,11 +887,11 @@ impl Devices {
     /// someone the home knows waits for them, unless it is let in already:
     /// then it has another certificate.
     ///
-    /// A key a declared restore suspended is its person's way back: their
-    /// device that says hello through it, their account read afresh, is let
-    /// in again though the restore removed it, and the installation is
-    /// theirs as it was. Anyone else the home knows is let in through that
-    /// key by nothing.
+    /// A key a declared restore suspended is a way back for the device that
+    /// said hello through it before: that device, its person's account read
+    /// afresh, is let in again though the restore removed it, and the
+    /// installation is theirs as it was. Anyone else the home knows, and
+    /// any other device of theirs, is let in through that key by nothing.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -878,6 +919,7 @@ impl Devices {
             // The installation is listed with the device, once that is let
             // in.
             peer: None,
+            ingress: asking.ingress,
             ids: [entropy::bytes()?, entropy::bytes()?],
         };
         let held = core.clone();
@@ -891,7 +933,9 @@ impl Devices {
                 Some(peer) => rows.link_peer(peer)?.filter(|row| row.suspended),
                 None => None,
             };
-            let returns = suspended.as_ref().is_some_and(|row| row.person == id);
+            let returns = suspended
+                .as_ref()
+                .is_some_and(|row| row.person == id && row.device == Some(asking.kid));
             if suspended.is_some() && !returns && !begins {
                 return Err(NOT_LET_IN);
             }
@@ -979,8 +1023,10 @@ impl Devices {
         client: &Id,
         certificate: Certificate,
     ) -> Result<Proving, Refusal> {
+        let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
         let certificate = Some(Box::new(certificate));
-        self.asks(origin, ingress, client, certificate).await
+        let tried = Tried::from(self.client, Kind::Device);
+        self.asks((home, ingress), client, certificate, tried).await
     }
 
     /// Asks the same device to prove its key for another certificate. The
@@ -991,23 +1037,43 @@ impl Devices {
         ingress: Ingress,
         client: &Id,
     ) -> Result<Proving, Refusal> {
-        self.asks(origin, ingress, client, None).await
+        let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
+        let tried = Tried::from(self.client, Kind::Device);
+        self.asks((home, ingress), client, None, tried).await
+    }
+
+    /// Asks the device of `held`, which is let in on its channel, to prove
+    /// its key there again: for another certificate, or under
+    /// `certificate`, the one its hello was just issued. These tries are
+    /// its own, counted by its key: nobody else where it is spends them.
+    pub async fn again(
+        &self,
+        held: &PersonCaller,
+        certificate: Option<Certificate>,
+    ) -> Result<Proving, Refusal> {
+        let device = held.device().ok_or(NOT_LET_IN)?;
+        let tried = Tried {
+            by: Counted::Device(device.kid),
+            kind: Kind::Device,
+        };
+        let at = (device.home().clone(), held.ingress);
+        let client = client_of(&device.kid)?;
+        self.asks(at, &client, certificate.map(Box::new), tried)
+            .await
     }
 
     async fn asks(
         &self,
-        origin: &str,
-        ingress: Ingress,
+        (home, ingress): (Home, Ingress),
         client: &Id,
         certificate: Option<Box<Certificate>>,
+        tried: Tried,
     ) -> Result<Proving, Refusal> {
-        let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
         let kid = kid_of(client).ok_or(NOT_LET_IN)?;
         let is_its = |it: &Certificate| it.terms().kid == kid && it.terms().client_id == *client;
         if !certificate.as_deref().is_none_or(is_its) {
             return Err(NOT_LET_IN);
         }
-        let tried = Tried::from(self.client, Kind::Device);
         self.core.count(vec![tried]).await?;
         let core = self.core.clone();
         let (account, bound) = {
@@ -1052,26 +1118,53 @@ impl Devices {
         // ones before them. So a depleted home lets a device in too, by
         // which its person takes away what fills it.
         let let_in = core.store.write(Lane::Control, move |tx| {
-            let (rows, now) = (held.rows_mut(tx), tx.now());
-            let (person, _) = self::let_in(&rows, proving.kid)?;
-            keep(&held, tx, person.id, &reading)?;
-            let (person, mut device) = self::let_in(&rows, proving.kid)?;
-            let home = &proving.home;
-            let certificate = match proving.certificate {
-                Some(given) => {
-                    let good = good_at(&held, &device, home, now.0)?;
-                    let good = good.filter(|good| *good == *given);
-                    (good.ok_or(RENEW)?, false)
-                }
-                None => {
-                    let issued = certify(&held, &rows, &person, &mut device, home, now.0)?;
-                    (issued, true)
-                }
-            };
-            let at = (home, proving.ingress);
+            let (device, certificate) = stood(&held, tx, &proving, &reading)?;
+            let at = (&proving.home, proving.ingress);
             connected(&held, tx, &device, certificate, at)
         });
         let_in.await
+    }
+
+    /// Takes the proof of a device that is let in on its channel and
+    /// proved its key there again (`again`). The connection it has goes
+    /// on, until the end of the certificate it is issued if it asked for
+    /// another: nothing it began by that connection ends, and whatever ends
+    /// the device ends it as before.
+    pub async fn proven_again(
+        &self,
+        held: &PersonCaller,
+        proving: Proving,
+        proof: &Proof,
+    ) -> Result<Stands, Refusal> {
+        let core = &self.core;
+        let connection = held.device().ok_or(NOT_LET_IN)?.clone();
+        if proving.kid != connection.kid || proving.home != *connection.home() {
+            return Err(NOT_LET_IN);
+        }
+        let now = core.store.now().0;
+        let proven = proof.verify(Some(&proving.challenge), now);
+        proven.map_err(|_| NOT_LET_IN)?;
+        let reading = reading(core, &proving.account, &proving.home).await?;
+        let held = core.clone();
+        let stands = core.store.write(Lane::Control, move |tx| {
+            if connection.going.is_over(tx.now()) {
+                return Err(NOT_LET_IN);
+            }
+            let (_, (certificate, is_new)) = stood(&held, tx, &proving, &reading)?;
+            let terms = certificate.terms();
+            let standing = Standing {
+                client_id: terms.client_id.clone(),
+                athanor: terms.athanor.clone(),
+                expires_at: terms.expires_at,
+            };
+            let until = WallTime(terms.expires_at);
+            tx.after_commit(move || connection.going.extend(until));
+            Ok(Stands {
+                certificate: is_new.then(|| Box::new(certificate)),
+                standing,
+            })
+        });
+        stands.await
     }
 
     /// Begins the session a device unlocked, for the browser at `origin`

@@ -207,12 +207,19 @@ pub(crate) async fn ping<W: AsyncWrite + Unpin>(to: &mut W) -> io::Result<()> {
 }
 
 pub(crate) async fn close<W: AsyncWrite + Unpin>(to: &mut W, why: Closing) -> io::Result<()> {
-    close_with(to, why.code()).await
+    close_with(to, why.code(), "").await
 }
 
-/// Closes with a code of the protocol the socket carries.
-pub(crate) async fn close_with<W: AsyncWrite + Unpin>(to: &mut W, code: u16) -> io::Result<()> {
-    write(to, frame(0x8, &code.to_be_bytes())).await?;
+/// Closes with a code of the protocol the socket carries, and `reason`
+/// for whoever reads one: a few words, or none.
+pub(crate) async fn close_with<W: AsyncWrite + Unpin>(
+    to: &mut W,
+    code: u16,
+    reason: &str,
+) -> io::Result<()> {
+    let mut said = code.to_be_bytes().to_vec();
+    said.extend(reason.bytes().take(MAX_CONTROL_BYTES - 2));
+    write(to, frame(0x8, &said)).await?;
     to.shutdown().await
 }
 
@@ -340,8 +347,15 @@ mod tests {
         close(&mut out, Closing::GoingAway).await.unwrap();
         assert_eq!(out, b"\x8a\x02hi\x89\x00\x88\x02\x03\xe9");
         let mut out = Vec::new();
-        close_with(&mut out, 4403).await.unwrap();
+        close_with(&mut out, 4403, "").await.unwrap();
         assert_eq!(out, b"\x88\x02\x11\x33");
+        // A reason goes after the code, within what a control frame holds.
+        let mut out = Vec::new();
+        close_with(&mut out, 1013, "later").await.unwrap();
+        assert_eq!(out, b"\x88\x07\x03\xf5later");
+        let mut out = Vec::new();
+        close_with(&mut out, 1013, &"x".repeat(200)).await.unwrap();
+        assert_eq!(out.len(), 2 + 125);
     }
 
     #[test]

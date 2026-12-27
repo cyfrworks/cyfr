@@ -468,8 +468,15 @@ fn things(
         at: 1,
     })?;
     // One a device said hello through, one a browser alone came through,
-    // and one an earlier restore suspended.
-    for (at, device, suspended) in [(1, Some(2), false), (2, None, false), (3, None, true)] {
+    // one an earlier restore suspended, and one of a device that is let in
+    // no more.
+    let peers = [
+        (1, Some(2), false),
+        (2, None, false),
+        (3, None, true),
+        (4, Some(3), false),
+    ];
+    for (at, device, suspended) in peers {
         rows.put_link_peer(&LinkPeerRow {
             key: PeerKey::parse(&format!("{at:02x}").repeat(32)).expect("a tunnel key"),
             person: me,

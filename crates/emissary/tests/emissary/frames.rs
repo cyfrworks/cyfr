@@ -225,15 +225,44 @@ async fn a_frame_asks_for_so_much_at_once_and_no_more() {
     let cookie = house.alice().await;
     let mut kernel = Kernel::ready(&house, &cookie).await;
     let frame = opens(&mut kernel).await;
-    for id in 0..17 {
+    // One frame waits for so much, and is told so past that.
+    for id in 0..9 {
         kernel.says(&invoke(&frame, id, HTTP)).await;
     }
-    let (_, msg) = told(&mut kernel).await;
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!(of, frame);
     assert_eq!(
         (&msg["id"], &msg["refusal"]["class"]),
-        (&json!(16), &json!("rate_limited"))
+        (&json!(8), &json!("rate_limited"))
+    );
+    started(&house, 8).await;
+    // What it waits for keeps no other frame from asking, up to what the
+    // socket waits for in all.
+    let other = opens(&mut kernel).await;
+    for id in 0..9 {
+        kernel.says(&invoke(&other, id, HTTP)).await;
+    }
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!(of, other);
+    assert_eq!(
+        (&msg["id"], &msg["refusal"]["class"]),
+        (&json!(8), &json!("rate_limited"))
     );
     started(&house, 16).await;
+    let third = opens(&mut kernel).await;
+    kernel.says(&invoke(&third, 0, HTTP)).await;
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!(
+        (of, &msg["refusal"]["class"]),
+        (third, &json!("rate_limited"))
+    );
+    // A place is free again once what held it is answered.
+    let run = started(&house, 16).await[0].run;
+    house.ends(run, RunEnd::Completed(value(json!({})))).await;
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!((of, &msg["id"]), (frame.clone(), &json!(0)));
+    kernel.says(&invoke(&frame, 9, HTTP)).await;
+    started(&house, 17).await;
 }
 
 fn tells(frame: &str, value: &Value) -> Value {

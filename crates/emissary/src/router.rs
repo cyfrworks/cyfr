@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use opus::ops::{RunStart, RunStartAnswer};
 use opus::{RUN_ENDED, RUN_EVENTS, RunState};
+use prima::digest::Digest;
 use prima::json::Value;
 use prima::op::Lane;
 use prima::{
@@ -30,7 +31,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::Home;
 use crate::asking::Holder;
-use crate::kernel::{BUSY, NOT_OFFERED, Socket};
+use crate::kernel::{BUSY, MAX_INVOKES, NOT_OFFERED, Socket};
 use crate::serve::surface;
 use crate::sync::{self, Framed, FromFrame, Invoke, Request, Tell};
 
@@ -103,7 +104,7 @@ pub(crate) fn heard(socket: &Arc<Socket>, session: Option<&Session>, framed: &Fr
     let Some(id) = asked else {
         return tasks.effect("sync.frame", work);
     };
-    let Ok(one) = socket.invokes.clone().try_acquire_owned() else {
+    let Some(one) = socket.places.takes(frame) else {
         return says(socket, frame, id, &Err(BUSY.into()));
     };
     let work = async move {
@@ -116,6 +117,63 @@ pub(crate) fn heard(socket: &Arc<Socket>, session: Option<&Session>, framed: &Fr
 fn says(socket: &Socket, frame: FrameId, id: u64, came: &Result<Value, GateRejection>) {
     let said = sync::frame_result(frame, id, came);
     socket.out.say(Lane::Interactive, said);
+}
+
+/// The most one frame waits for at once, of all its socket's frames do
+/// (`MAX_INVOKES`): what a frame asked its person for waits for as long as
+/// they take, and keeps no other frame from what it invokes.
+pub(crate) const MAX_ASKED_A_FRAME: usize = 8;
+
+/// The places of what the frames of one socket wait for.
+pub(crate) struct Places {
+    all: Arc<Semaphore>,
+    /// How many each frame has.
+    each: Arc<Mutex<BTreeMap<FrameId, usize>>>,
+}
+
+impl Default for Places {
+    fn default() -> Self {
+        Self {
+            all: Arc::new(Semaphore::new(MAX_INVOKES)),
+            each: Arc::default(),
+        }
+    }
+}
+
+/// One place, a frame's until this is dropped.
+struct Place {
+    frame: FrameId,
+    each: Arc<Mutex<BTreeMap<FrameId, usize>>>,
+    _one: OwnedSemaphorePermit,
+}
+
+impl Places {
+    /// A place for one more thing `frame` waits for, or none where it has
+    /// its share, or its socket all there are.
+    fn takes(&self, frame: FrameId) -> Option<Place> {
+        let mut each = self.each.lock().unwrap_or_else(PoisonError::into_inner);
+        let has = each.get(&frame).copied().unwrap_or(0);
+        if has >= MAX_ASKED_A_FRAME {
+            return None;
+        }
+        let one = self.all.clone().try_acquire_owned().ok()?;
+        each.insert(frame, has + 1);
+        Some(Place {
+            frame,
+            each: self.each.clone(),
+            _one: one,
+        })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut each = self.each.lock().unwrap_or_else(PoisonError::into_inner);
+        match each.get_mut(&self.frame) {
+            Some(has) if *has > 1 => *has -= 1,
+            _ => drop(each.remove(&self.frame)),
+        }
+    }
 }
 
 /// The most a frame tells at once, in bytes as it is written.
@@ -224,6 +282,8 @@ enum Owner {
 #[derive(PartialEq, Eq)]
 struct Beside {
     entry: EntryRef,
+    /// The release it was opened on: a page that was replaced is another.
+    manifest: Digest,
     binding: FrameBinding,
     /// None for a thread, which is one person's, and for a shared thread,
     /// which is whose sits in it.
@@ -243,6 +303,7 @@ impl Beside {
         };
         Self {
             entry: frame.entry().clone(),
+            manifest: frame.manifest(),
             binding: frame.binding(),
             of,
         }

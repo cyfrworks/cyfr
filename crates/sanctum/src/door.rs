@@ -212,6 +212,9 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     person.rev += 1;
     rows.set_person(&person)?;
     rows.drop_invitations_of(id)?;
+    // No installation is theirs any more: one that is let in again comes
+    // back by none of them.
+    rows.drop_link_peers_of(id)?;
     crate::people::end_sessions(core, tx, id)?;
     crate::devices::end_where(core, tx, id, |_| true)?;
     // Their seats go before what they opened by them does.

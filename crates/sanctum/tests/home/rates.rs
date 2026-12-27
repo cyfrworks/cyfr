@@ -1043,6 +1043,17 @@ async fn so_often_a_device_tries_to_be_let_in_from_one_place_in_a_minute() {
     for place in [from(2), through(2), Client::Here] {
         assert_eq!(renews(place).await, Ok(()));
     }
+    // A device that is let in on its channel proves its key again by tries
+    // of its own: whoever is where it is spent none of them.
+    let again = async || {
+        let devices = devices(from(1));
+        devices.again(&let_in.caller, None).await.map(drop)
+    };
+    for _ in 0..DEVICE_TRIES {
+        assert_eq!(again().await, Ok(()));
+    }
+    assert_eq!(again().await, Err(too_often(left)));
+    assert_eq!(renews(from(2)).await, Ok(()));
     home.clock.advance_ms(MINUTE_MS);
     assert_eq!(renews(from(1)).await, Ok(()));
     assert_eq!(renews(through(1)).await, Ok(()));

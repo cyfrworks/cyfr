@@ -625,6 +625,7 @@ impl House {
             hosts: vec![
                 (Ingress::Loopback, vec!["localhost".to_owned()]),
                 (Ingress::HomeSocket, vec!["home.example".to_owned()]),
+                (Ingress::Proxy, vec!["proxied.example".to_owned()]),
                 (
                     Ingress::Tunnel,
                     vec![LINKED.split(':').next().unwrap().to_owned()],
@@ -1067,6 +1068,8 @@ pub struct Kernel {
     stream: DuplexStream,
     /// The protocol the home agreed to speak over it, if it named one.
     pub protocol: Option<String>,
+    /// What the home said of why it closed the socket, once it has.
+    pub reason: String,
 }
 
 /// What a kernel finds next.
@@ -1108,7 +1111,12 @@ impl Kernel {
                 Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
             );
             let protocol = reply.header("sec-websocket-protocol").map(str::to_owned);
-            return Ok(Self { stream, protocol });
+            let reason = String::new();
+            return Ok(Self {
+                stream,
+                protocol,
+                reason,
+            });
         }
         let length = reply.header("content-length").unwrap().parse().unwrap();
         reply.body = vec![0; length];
@@ -1183,7 +1191,10 @@ impl Kernel {
             self.stream.read_exact(&mut payload).await.unwrap();
             match first {
                 0x81 => Heard::Said(serde_json::from_slice(&payload).unwrap()),
-                0x88 => Heard::Closed(Some(u16::from_be_bytes([payload[0], payload[1]]))),
+                0x88 => {
+                    self.reason = String::from_utf8(payload[2..].to_vec()).unwrap();
+                    Heard::Closed(Some(u16::from_be_bytes([payload[0], payload[1]])))
+                }
                 0x8a => Heard::Said(json!({ "pong": String::from_utf8(payload).unwrap() })),
                 // A home asks a device whether it is there as a kernel is.
                 0x89 => Heard::Said(json!({ "t": "ping" })),

@@ -145,16 +145,17 @@ impl Site {
         let mut own = self.hosts.iter().filter(|(by, _)| *by == ingress);
         let known = own.any(|(_, names)| names.iter().any(|own| own == name));
         known.then_some(())?;
-        // The hosting daemon removes whatever the outside said and says the
-        // scheme itself. Nobody else is believed about it.
+        // The proxy in front of the home, and the hosting daemon, remove
+        // whatever the outside said and say the scheme themselves, as they
+        // say where a request is from. Nobody else is believed about it.
         let scheme = match ingress {
-            Ingress::HomeSocket => match only(headers, &FORWARDED_PROTO).ok()? {
+            Ingress::Proxy | Ingress::HomeSocket => match only(headers, &FORWARDED_PROTO).ok()? {
                 None => None,
                 Some("https") => Some("https"),
                 Some("http") => Some("http"),
                 Some(_) => return None,
             },
-            Ingress::Loopback | Ingress::Proxy | Ingress::Tunnel => None,
+            Ingress::Loopback | Ingress::Tunnel => None,
         };
         Some(Reached { host, scheme })
     }
@@ -307,6 +308,7 @@ mod tests {
             hosts: vec![
                 (Ingress::Loopback, names(&["localhost", "127.0.0.1"])),
                 (Ingress::HomeSocket, names(&["home.example"])),
+                (Ingress::Proxy, names(&["proxied.example"])),
             ],
             ..Site::default()
         }
@@ -440,15 +442,25 @@ mod tests {
     }
 
     #[test]
-    fn only_the_hosting_daemon_is_believed_about_the_scheme() {
+    fn only_whoever_stands_before_the_home_is_believed_about_the_scheme() {
         let forwarded = |ingress, host, scheme| {
             reached(ingress, &[("host", host), ("x-forwarded-proto", scheme)]).unwrap()
         };
-        let hosted = forwarded(Ingress::HomeSocket, "home.example", "https");
-        assert_eq!(hosted.address(), "https://home.example");
-        let says = |origin: &str| hosted.origin(&headers(&[("origin", origin)]));
-        assert!(says("https://home.example").is_ok());
-        assert_eq!(says("http://home.example"), Err(ANOTHER_ORIGIN));
+        // The hosting daemon, and the proxy in front of the home.
+        for (ingress, host) in [
+            (Ingress::HomeSocket, "home.example"),
+            (Ingress::Proxy, "proxied.example"),
+        ] {
+            let served = forwarded(ingress, host, "https");
+            assert_eq!(served.address(), format!("https://{host}"));
+            let says = |origin: &str| served.origin(&headers(&[("origin", origin)]));
+            assert!(says(&format!("https://{host}")).is_ok());
+            assert_eq!(says(&format!("http://{host}")), Err(ANOTHER_ORIGIN));
+            let plain = reached(ingress, &[("host", host)]).unwrap();
+            assert_eq!(plain.address(), format!("http://{host}"));
+            let none = [("host", host), ("x-forwarded-proto", "ftp")];
+            assert_eq!(reached(ingress, &none), None);
+        }
         // Anyone on this machine can say so.
         let here = forwarded(Ingress::Loopback, "localhost", "https");
         assert_eq!(here.address(), "http://localhost");

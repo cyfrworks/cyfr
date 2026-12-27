@@ -98,6 +98,12 @@ pub(super) async fn keeps_out(home: &Home, admin: &Caller, account: &Account) {
     answer(call!(home, admin, DoorDeny, DoorHandlers::deny, named));
 }
 
+/// Lets `account` in again, as `admin`.
+pub(super) async fn lets_back(home: &Home, admin: &Caller, account: &Account) {
+    let named = raw(json!({ "account": account.identifier }));
+    answer(call!(home, admin, DoorAllow, DoorHandlers::allow, named));
+}
+
 /// Has `account` administer the home no more, as `admin`.
 pub(super) async fn demotes(home: &Home, admin: &Caller, account: &Account) {
     let named = raw(json!({ "account": account.identifier }));

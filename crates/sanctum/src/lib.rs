@@ -76,7 +76,7 @@ pub use custody::{
     PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
-pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Waits};
+pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
 pub use events::{
     ATHANOR_PURGING, SEAT_CHANGED, SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged,
     StandingChange, StandingChanged,
@@ -101,7 +101,7 @@ pub use ports::{
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
-pub use rates::Client;
+pub use rates::{Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
 pub use shares::{SharedUse, Shares};

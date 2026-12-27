@@ -152,7 +152,15 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             let state = moved(Machine::Share, &row["state"], "revoke");
             set(&mut row, "state", &state);
         }
-        "sanctum_link_peers" => set(&mut row, "state", "suspended"),
+        // An installation is its person's way back, but for one of a
+        // device that was let in no more: that one is listed no more.
+        "sanctum_link_peers" => {
+            let removed = prima::digest::Digest::of(b"device 3").to_string();
+            if row["state"] == "standing" && row["device_kid"] == removed {
+                return None;
+            }
+            set(&mut row, "state", "suspended");
+        }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {
             let now = arca::testkit::clock().now().0;

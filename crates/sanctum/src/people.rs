@@ -847,6 +847,8 @@ pub(crate) struct Arrival {
     pub(crate) setup: Option<Digest>,
     /// The installation their browser came through the link by.
     pub(crate) peer: Option<PeerKey>,
+    /// The listener they came by.
+    pub(crate) ingress: Ingress,
     /// Drawn for a person and an athanor, if the account is new here.
     pub(crate) ids: [[u8; 10]; 2],
 }
@@ -893,7 +895,8 @@ impl Arrival {
     /// token administers it from then on, and the token is spent: someone
     /// new, or someone the home lets in already. A home that was given a
     /// token makes its first person by that token alone. One that was given
-    /// none takes the first account it meets as its administrator's. After
+    /// none takes the first account it meets on its own machine's listener
+    /// as its administrator's, and nobody from anywhere else. After
     /// that an account comes in by the door: a rule that allows it, or an
     /// invitation nobody has used, which is used up here. A rule that
     /// denies it lets it in by none of these. Whoever begins here is made
@@ -927,7 +930,8 @@ impl Arrival {
             }
             None => {
                 let first = rows.people()? == 0;
-                if first && self.setup.is_none() && rows.setup()?.is_some() {
+                let at_home = self.ingress == Ingress::Loopback;
+                if first && self.setup.is_none() && (rows.setup()?.is_some() || !at_home) {
                     return Err(NOT_SET_UP);
                 }
                 if !first {
@@ -1185,6 +1189,7 @@ impl People {
                 invitation,
                 setup,
                 peer: self.peer,
+                ingress: answer.ingress,
                 ids: [entropy::bytes()?, entropy::bytes()?],
             },
             address: answer.origin,

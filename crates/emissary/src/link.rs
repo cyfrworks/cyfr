@@ -202,7 +202,7 @@ where
                 _ => break NO_MESSAGE,
             }
         };
-        let closed = socket::close_with(&mut to, code);
+        let closed = socket::close_with(&mut to, code, "");
         let _ = timeout(WRITE_WITHIN, closed).await;
     };
     let (mut reads, mut works) = (pin!(reads), pin!(works));

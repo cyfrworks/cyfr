@@ -247,6 +247,12 @@ arca::statements! { SanctumTables;
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
     REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL, signing_kid = NULL" where "state <> 'removed'";
     SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "state = 'standing'";
+    // An installation that stood for nobody the home lets in, or by a device
+    // it does not.
+    DROP_STALE_LINK_PEERS = delete sanctum_link_peers
+        where "state = 'standing' AND (person_id NOT IN (SELECT person_id FROM sanctum_people WHERE state = 'admitted') OR (device_kid IS NOT NULL AND device_kid NOT IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted')))";
+    DROP_LINK_PEERS_OF = delete sanctum_link_peers where "person_id = :person_id";
+    DROP_LINK_PEERS_BY = delete sanctum_link_peers where "device_kid = :device_kid";
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
     END_EVERY_FRAME = update sanctum_frames set "state = 'ended'" where "state = 'open'";
@@ -2125,6 +2131,16 @@ impl RowsMut<'_, '_> {
         self.run(DROP_DOOR, Binds(vec![("door_id", text(id))]))
     }
 
+    /// Lists no installation as `person`'s any more.
+    pub(crate) fn drop_link_peers_of(&self, person: PersonId) -> Kept<()> {
+        self.run(DROP_LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
+    }
+
+    /// Lists no installation by the device `kid` any more.
+    pub(crate) fn drop_link_peers_by(&self, kid: &Digest) -> Kept<()> {
+        self.run(DROP_LINK_PEERS_BY, Binds(vec![("device_kid", text(kid))]))
+    }
+
     /// Drops every invitation of `by`'s that nobody has used.
     pub(crate) fn drop_invitations_of(&self, by: PersonId) -> Kept<()> {
         self.run(DROP_INVITATIONS_OF, Binds(vec![("by_person", text(by))]))
@@ -2487,8 +2503,11 @@ impl RowsMut<'_, '_> {
             DROP_ALLOWING_ANSWERS,
             DROP_CODES,
             DROP_INVITATIONS,
-            REMOVE_DEVICES,
+            // While the devices are as they were: an installation is a way
+            // back only for a device that was let in until now.
+            DROP_STALE_LINK_PEERS,
             SUSPEND_LINK_PEERS,
+            REMOVE_DEVICES,
             END_EVERY_SESSION,
             END_EVERY_FRAME,
         ] {

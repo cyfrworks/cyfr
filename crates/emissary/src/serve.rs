@@ -371,12 +371,9 @@ async fn route<C: AsyncConn>(
             upgraded::<C, _, _>(home, request, agreed, link::carry)
         }
         (AdmissionEntry::WebhookSignature, _) => hook(home, arrived, &rest, request).await,
-        (AdmissionEntry::ChatSignature, _) => {
-            // What is posted is read within its bound, and nothing of it is
-            // looked at.
-            whole(request, MAX_CALL_BYTES).await?;
-            Err(NOT_TAKEN.into())
-        }
+        // No bridge's platform posts to a home: nothing of what is posted
+        // is read.
+        (AdmissionEntry::ChatSignature, _) => Err(NOT_TAKEN.into()),
         (AdmissionEntry::Health, _) => Ok(health(home, route.path).await),
         (AdmissionEntry::Telemetry, _) => Ok(json(StatusCode::OK, home.counts.said(home))),
         // Neither has a route of Emissary's (`routes::tests`).

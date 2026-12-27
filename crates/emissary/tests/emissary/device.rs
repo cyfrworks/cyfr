@@ -29,6 +29,9 @@ struct Device {
     home: &'static str,
 }
 
+/// The home's address as the proxy in front of it serves it.
+const BEHIND: &str = "https://proxied.example";
+
 /// The home's address through the link.
 const AT_LINK: &str = "http://h-xeypbemm44chehc5.localhost:4000";
 
@@ -59,6 +62,23 @@ impl Device {
             socket,
             account,
             home: ORIGIN,
+        }
+    }
+
+    /// The same behind the proxy in front of the home, which says the
+    /// scheme it serves the home under, if it says one.
+    async fn opens_behind(house: &House, account: Account, scheme: Option<&str>) -> Self {
+        let ask = Kernel::asks_at("/device/websocket").host("proxied.example");
+        let ask = match scheme {
+            Some(scheme) => ask.header("x-forwarded-proto", scheme),
+            None => ask,
+        };
+        let socket = Kernel::opens(house, Ingress::Proxy, ask).await;
+        let socket = socket.unwrap_or_else(|why| panic!("{why:?}"));
+        Self {
+            socket,
+            account,
+            home: BEHIND,
         }
     }
 
@@ -144,8 +164,8 @@ impl Device {
         self.says(FromDevice::Proof(Box::new(proof))).await;
     }
 
-    /// Makes one call, and answers what it came to.
-    async fn calls(&mut self, id: &str, operation: &str, args: Value) -> Result<Value, Value> {
+    /// Asks for one call, and waits for no answer.
+    async fn asks(&mut self, id: &str, operation: &str, args: Value) {
         let args: Members = document(&args).as_object().unwrap().clone();
         let intent = Intent {
             id: Id::parse(id).unwrap(),
@@ -154,6 +174,11 @@ impl Device {
             confirmation: None,
         };
         self.says(FromDevice::Intent(Box::new(intent))).await;
+    }
+
+    /// Makes one call, and answers what it came to.
+    async fn calls(&mut self, id: &str, operation: &str, args: Value) -> Result<Value, Value> {
+        self.asks(id, operation, args).await;
         match self.hears().await {
             FromHome::Answer { id: of, outcome } => {
                 assert_eq!(of.as_str(), id);
@@ -495,7 +520,7 @@ async fn a_device_is_answered_while_it_has_yet_to_prove_its_key_again() {
     assert!(house.lets(&cookie).await);
 
     // The last challenge it was given is the one it answers, and a proof
-    // nobody asked for is no message of a channel that stands.
+    // of one before it proves nothing and ends nothing.
     device.says(renew()).await;
     let FromHome::Challenge(stale) = device.hears().await else {
         panic!("it is asked to prove its key")
@@ -510,7 +535,9 @@ async fn a_device_is_answered_while_it_has_yet_to_prove_its_key_again() {
     assert!(matches!(device.hears().await, FromHome::Standing(_)));
     let late = device.account.device_proves(&stale);
     device.says(FromDevice::Proof(Box::new(late))).await;
-    assert_eq!(device.closes().await, Close::Malformed.code());
+    let stopped = device.calls("int_5", "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await, Ok(json!({ "idle": {} })));
+    assert!(house.lets(&cookie).await);
 }
 
 #[tokio::test]
@@ -601,4 +628,205 @@ async fn a_stranger_tries_only_so_often_to_be_let_in_as_a_device_or_by_a_ticket(
         (often.status, often.why().1),
         (429, "rate_limited".to_owned())
     );
+}
+
+/// A device that set the home up over its channel, with the browser beside
+/// it unlocked: what the home calls it, and the cookie the browser keeps.
+async fn set_up(house: &House) -> (Device, Id, String) {
+    let token = house.sanctum.mint_setup_token().await.unwrap();
+    let mut device = Device::opens(house, alice()).await;
+    device.signs_in(Some(Admission::Setup(token))).await;
+    let (client, _) = device.admitted().await;
+    let ticket = device.ticket().await;
+    let unlocked = house.page(completes(&ticket)).await;
+    let cookie = unlocked.header("set-cookie").unwrap();
+    let cookie = cookie.split(';').next().unwrap().to_owned();
+    (device, client, cookie)
+}
+
+#[tokio::test]
+async fn a_device_reaches_a_home_behind_a_proxy_at_the_address_the_proxy_serves() {
+    let house = House::new();
+    let token = house.sanctum.mint_setup_token().await.unwrap();
+    // The proxy says the scheme it serves the home under, and the device is
+    // asked to sign for the home at that address: its own.
+    let mut device = Device::opens_behind(&house, alice(), Some("https")).await;
+    device.signs_in(Some(Admission::Setup(token))).await;
+    let (client, certificate) = device.admitted().await;
+    assert_eq!(certificate.terms().audience.as_str(), BEHIND);
+    let FromHome::Standing(_) = device.connects(&client, &certificate).await else {
+        panic!("it is told how it stands")
+    };
+    device
+        .says(FromDevice::Renew {
+            client_id: client.clone(),
+            certificate: None,
+        })
+        .await;
+    device.proves().await;
+    let FromHome::Certificate(renewed) = device.hears().await else {
+        panic!("it is issued another")
+    };
+    assert_eq!(renewed.terms().audience.as_str(), BEHIND);
+    assert!(matches!(device.hears().await, FromHome::Standing(_)));
+    // On another channel it connects under that one.
+    let mut again = Device::opens_behind(&house, alice(), Some("https")).await;
+    let stands = again.connects(&client, &renewed).await;
+    assert!(matches!(stands, FromHome::Standing(_)));
+
+    // A proxy that says no scheme serves the home as it is reached here,
+    // and one that says what is none is not believed about anything.
+    let mut plain = Device::opens_behind(&house, alice(), None).await;
+    plain.home = "http://proxied.example";
+    plain.signs_in(None).await;
+    let ask = Kernel::asks_at("/device/websocket")
+        .host("proxied.example")
+        .header("x-forwarded-proto", "ftp");
+    let refused = Kernel::opens(&house, Ingress::Proxy, ask).await;
+    assert_eq!(refused.err().unwrap().status, 421);
+}
+
+#[tokio::test]
+async fn what_a_device_began_before_it_proved_its_key_again_goes_on() {
+    let house = House::new();
+    let (mut device, client, cookie) = set_up(&house).await;
+    let ticket = device.ticket().await;
+
+    // It asks for another certificate, and its proof comes with calls it
+    // made just before: each is answered as its person's.
+    device
+        .says(FromDevice::Renew {
+            client_id: client.clone(),
+            certificate: None,
+        })
+        .await;
+    let FromHome::Challenge(challenge) = device.hears().await else {
+        panic!("it is asked to prove its key")
+    };
+    for n in 0..12 {
+        device
+            .asks(
+                &format!("int_c{n}"),
+                "thread.stop",
+                json!({ "thread": THREAD }),
+            )
+            .await;
+    }
+    let proof = device.account.device_proves(&challenge);
+    device.says(FromDevice::Proof(Box::new(proof))).await;
+    let (mut answered, mut issued, mut stands) = (0, 0, 0);
+    while answered + issued + stands < 14 {
+        match device.hears().await {
+            FromHome::Answer { outcome, .. } => {
+                assert_eq!(
+                    outcome.map(|it| plain(&it)).ok(),
+                    Some(json!({ "idle": {} }))
+                );
+                answered += 1;
+            }
+            FromHome::Certificate(_) => issued += 1,
+            FromHome::Standing(_) => stands += 1,
+            _ => panic!("it is answered, issued a certificate and told how it stands"),
+        }
+    }
+    assert_eq!((answered, issued, stands), (12, 1, 1));
+    // The ticket it was issued before opens its session, and the one it
+    // unlocked before goes on.
+    let unlocked = house.page(completes(&ticket)).await;
+    assert_eq!(unlocked.status, 200, "{unlocked:?}");
+    assert!(house.lets(&cookie).await);
+
+    // Once its person is let in no more, all of it ends at once.
+    let ticket = device.ticket().await;
+    let (sanctum, person) = (house.sanctum.clone(), house.person(&cookie).await);
+    let departs = move |tx: &arca::WriteTx<'_>| sanctum::testing::departs(&sanctum, tx, person);
+    let store = house.sanctum.store();
+    store.write(arca::Lane::Control, departs).await.unwrap();
+    assert!(matches!(device.hears().await, FromHome::Revoke { .. }));
+    assert_eq!(device.closes().await, Close::StandingEnded.code());
+    let refused = house.page(completes(&ticket)).await;
+    assert_eq!(refused.status, 401, "{refused:?}");
+    house.locks(&cookie).await;
+}
+
+#[tokio::test]
+async fn strangers_where_a_device_is_keep_it_from_nothing_it_has() {
+    let house = House::new();
+    let (mut device, client, cookie) = set_up(&house).await;
+    // Whoever else is where it is says hello as often as anyone may there.
+    let mut told_later = false;
+    for _ in 0..30 {
+        let mut stranger = Device::opens(&house, bob_and_device()).await;
+        stranger.signs_in(None).await;
+        let FromHome::Refused { class, .. } = stranger.hears().await else {
+            panic!("it is refused")
+        };
+        told_later |= class == prima::Class::RateLimited;
+    }
+    assert!(told_later);
+    // The next is told when to come again, as a device reads it.
+    let mut stranger = Device::opens(&house, bob_and_device()).await;
+    stranger.signs_in(None).await;
+    assert!(matches!(stranger.hears().await, FromHome::Refused { .. }));
+    assert_eq!(stranger.closes().await, Close::TryAgain.code());
+    let after = stranger
+        .socket
+        .reason
+        .strip_prefix("rate_limited; retry_after_s=");
+    let after: u64 = after.expect("it says when").parse().unwrap();
+    assert!((1..=60).contains(&after), "{after}");
+
+    // The device that is let in proves its key again by tries of its own.
+    device
+        .says(FromDevice::Renew {
+            client_id: client,
+            certificate: None,
+        })
+        .await;
+    device.proves().await;
+    assert!(matches!(device.hears().await, FromHome::Certificate(_)));
+    assert!(matches!(device.hears().await, FromHome::Standing(_)));
+    assert!(house.lets(&cookie).await);
+    // As another device it proves nothing here.
+    device
+        .says(FromDevice::Renew {
+            client_id: client_of(&bob_and_device()),
+            certificate: None,
+        })
+        .await;
+    assert_eq!(device.closes().await, Close::Unproven.code());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_challenge_a_device_never_answers_is_forgotten_and_its_channel_goes_on() {
+    let house = House::new();
+    let (mut device, client, cookie) = set_up(&house).await;
+    let renew = || FromDevice::Renew {
+        client_id: client.clone(),
+        certificate: None,
+    };
+    device.says(renew()).await;
+    let FromHome::Challenge(unanswered) = device.hears().await else {
+        panic!("it is asked to prove its key")
+    };
+    // It says nothing of it for longer than a proof is good, and goes on
+    // saying that it is there.
+    for _ in 0..9 {
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        device.socket.says(&capabilities()).await;
+    }
+    let stopped = device.calls("int_5", "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await, Ok(json!({ "idle": {} })));
+    assert!(house.lets(&cookie).await);
+    // A proof that comes after proves nothing, and ends nothing.
+    let late = device.account.device_proves(&unanswered);
+    device.says(FromDevice::Proof(Box::new(late))).await;
+    let stopped = device.calls("int_6", "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await, Ok(json!({ "idle": {} })));
+    // It asks again, and is issued another as before.
+    device.says(renew()).await;
+    device.proves().await;
+    assert!(matches!(device.hears().await, FromHome::Certificate(_)));
+    assert!(matches!(device.hears().await, FromHome::Standing(_)));
+    assert!(house.lets(&cookie).await);
 }

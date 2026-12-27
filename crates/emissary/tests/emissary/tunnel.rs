@@ -125,11 +125,13 @@ async fn the_control_channel_says_who_is_let_in_and_who_is_to_be_dropped() {
         .await
         .unwrap();
     assert_eq!(link.link(), None);
+    house.sanctum.mint_setup_token().await.unwrap();
     channel.says_text(&said("link")).await;
     let Some(FromService::Link(linked)) = FromService::read(&said("link")) else {
         panic!("a link")
     };
-    // Nobody is set up: whoever comes may come to set the home up.
+    // Nobody is set up, and the home has a token to be set up by: whoever
+    // comes may come to set it up.
     channel.says_text(&said("admit")).await;
     let Some(FromService::Admit(key)) = FromService::read(&said("admit")) else {
         panic!("an admit")
@@ -142,7 +144,7 @@ async fn the_control_channel_says_who_is_let_in_and_who_is_to_be_dropped() {
 
     // Once someone is, a key the home does not list is refused, and one
     // the service reports is dropped.
-    house.alice().await;
+    house.set_up_through(peer(9)).await;
     channel.says_text(&said("admit")).await;
     assert_eq!(
         answers(&mut channel).await,
@@ -188,6 +190,11 @@ async fn the_control_channel_says_who_is_let_in_and_who_is_to_be_dropped() {
 async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_does() {
     let house = House::new();
     let key = peer(1).to_string();
+    // A home nobody is set up in, and that has nothing to be set up by,
+    // lets no peer reach anything.
+    let closed = house.linked(peer(1), Ask::get("/setup")).await;
+    assert_eq!(closed.why(), refused("forbidden", "link_refused"));
+    house.sanctum.mint_setup_token().await.unwrap();
     // What names no peer, or two, is nobody's.
     for ask in [
         Ask::get("/setup").host(LINKED),
@@ -285,6 +292,7 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
 #[tokio::test]
 async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
     let house = House::new();
+    house.sanctum.mint_setup_token().await.unwrap();
     // Two installations come while nobody is set up, each with a device's
     // channel open.
     let channel = |by: PeerKey| Kernel::asks_at("/device/websocket").through(by);
@@ -314,6 +322,7 @@ async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
 #[tokio::test]
 async fn each_installation_is_counted_by_itself_and_none_with_whoever_is_at_home() {
     let house = House::new();
+    let token = house.sanctum.mint_setup_token().await.unwrap();
     // A stranger's installation asks to set the home up as often as anyone
     // may in a minute.
     let asks = |by: PeerKey| {
@@ -331,7 +340,6 @@ async fn each_installation_is_counted_by_itself_and_none_with_whoever_is_at_home
     assert_eq!(asks(peer(2)).await.status, 200);
     let at_home = house.page(Ask::post("/auth/setup", &json!({}))).await;
     assert_eq!(at_home.status, 200);
-    let token = house.sanctum.mint_setup_token().await.unwrap();
     let asked = at_home.json()["request"].as_str().unwrap().to_owned();
     let opened = json!({ "signed": alice().passkey_signs(&asked), "token": token.expose_secret() });
     let opened = house.page(Ask::post("/auth/setup", &opened)).await;
