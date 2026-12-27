@@ -936,6 +936,23 @@ impl Core {
         Ok(SeatCheck::mint(&self.cap, tx, thread, person, standing))
     }
 
+    /// The person's seat in every thread they have one in, where `seat` would
+    /// answer each.
+    pub(crate) fn seats<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        basis: &Basis,
+    ) -> Result<Vec<SeatCheck<'x>>, Refusal> {
+        let own = self.enter(tx, basis)?;
+        let person = basis.found.person;
+        let sits_in = self.judge.sits_in(&self.rows(tx), person)?;
+        drop(own);
+        let seats = sits_in.into_iter();
+        Ok(seats
+            .map(|(thread, standing)| SeatCheck::mint(&self.cap, tx, thread, person, standing))
+            .collect())
+    }
+
     /// What `caller`'s right stands on, which is so in `tx`: the rows that
     /// were found there, the session it calls in and the attempt or the
     /// step it is.
@@ -1507,6 +1524,14 @@ impl<O: Operation> Admitted<O> {
         thread: SharedThreadId,
     ) -> Result<SeatCheck<'x>, Refusal> {
         let seated = self.core.seat(tx, &self.admission.basis, thread);
+        self.footing.note(&seated);
+        seated
+    }
+
+    /// The caller's seat in every open shared thread they have one in, in the
+    /// order of the threads' ids, if the right still stands in `tx`.
+    pub fn seats<'x>(&self, tx: &impl Tx<'x>) -> Result<Vec<SeatCheck<'x>>, Refusal> {
+        let seated = self.core.seats(tx, &self.admission.basis);
         self.footing.note(&seated);
         seated
     }
