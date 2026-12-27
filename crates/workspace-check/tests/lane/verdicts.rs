@@ -156,8 +156,8 @@ fn the_fortress_selects_only_suites_it_can_run() {
     for job in reusable["jobs"].as_mapping().unwrap().values() {
         let condition = job["if"].as_str().unwrap();
         let suite = condition
-            .strip_prefix("contains(inputs.suites, '")
-            .and_then(|text| text.strip_suffix("')"))
+            .strip_prefix("contains(format(' {0} ', inputs.suites), ' ")
+            .and_then(|text| text.strip_suffix(" ')"))
             .unwrap();
         if ["workspace", "enterprise"].contains(&suite) {
             assert!(

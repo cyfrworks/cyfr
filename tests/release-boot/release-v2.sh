@@ -26,6 +26,10 @@
 #   people.json   who the proof signed in, and by which cookie (fixture.mjs)
 #   boot.log      what both programs wrote, the home's status among it
 #   directory/    the account directory's stand-in, as release.sh has it
+#   locus/        of a cell with a Locus: its settings, and `locus.log` beside
+#                 it what it wrote (`cell_locus`)
+#   outside/      of a cell that is told of a world outside: who is where, and
+#                 who vouches for them (`cell_outside`)
 #
 # The two programs are static, and run in containers of a pinned image with
 # nothing in it, on the host's network, with a read-only root and no right.
@@ -33,6 +37,10 @@
 # user V2_TELLER_UID in this user's group, and its folder is that user's while
 # it runs and this one's once it has stopped. Neither container has the
 # other's folder.
+#
+# A home has a Locus beside it where its proof says so, and none otherwise: the
+# runtime role as this tree builds it for tests (scripts/locus-bins.sh), which
+# starts each runner itself and needs no right to, under a user of its own.
 #
 # Environment, beside release.sh's: RELEASE_BOOT_IMAGE names an image that
 # Dockerfile.cyfrd built, whose programs, Prism and seed are then the ones that
@@ -44,6 +52,11 @@ REL="$BUILD_PATH/rel"
 V2_FIXTURE="$BUILD_PATH/tools/cyfr-fixture"
 V2_RUNS_IN="busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d"
 V2_TELLER_UID=10002
+# What a Locus runs in, whose runner is no static program: Dockerfile.locus's own.
+V2_LOCUS_IN="debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+V2_LOCUS_UID=10003
+# The runner and the role, as every Locus of the run has them.
+V2_LOCUS_BINS="$BUILD_PATH/tools/locus"
 V2_RUN="${PROOF_RUN_PREFIX:-}cyfr-v2-boot-$$"
 # How long each program has to end once it is told to: its own bound, and a
 # little more.
@@ -127,15 +140,18 @@ for line in sys.stdin:
 }
 
 # The release the image `$1` holds, in `$REL`: the very bytes that would be
-# deployed. No reuse is made of it, so the tree it is from is not recorded.
+# deployed. The link service, which the image has too and no cell starts, stays
+# in it. No reuse is made of it, so the tree it is from is not recorded.
 release_unpack() (
-  image="$1" held=""
+  image="$1" held="" program=""
   rm -rf "${REL:?}" "${BUILD_PATH:?}/release-source"
-  mkdir -p "$REL/share"
+  mkdir -p "$REL/bin" "$REL/share"
   trap '[ -z "$held" ] || docker rm --force "$held" >/dev/null 2>&1' EXIT
   held="$(docker create "$image" 2>/dev/null)" || fail "there is no image $image"
-  docker cp "$held:/usr/local/bin" "$REL/bin" >/dev/null &&
-    docker cp "$held:/usr/share/cyfr" "$REL/share/cyfr" >/dev/null || fail "$image holds no home's release"
+  for program in cyfrd cyfr-teller; do
+    docker cp "$held:/usr/local/bin/$program" "$REL/bin/" >/dev/null || fail "$image holds no $program"
+  done
+  docker cp "$held:/usr/share/cyfr" "$REL/share/cyfr" >/dev/null || fail "$image holds no home's release"
   chmod -R a+rX "$REL"
 )
 
@@ -227,7 +243,8 @@ cell_hostname() {
   local cell="$1" host="$2" port proxy_port value
   [[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] ||
     fail "not a lowercase dotted hostname: '$host'"
-  # The host API's place is taken and left empty: no cell here has a Locus.
+  # The host API's place is taken and left empty: a Locus finds one of its own
+  # (`cell_locus`).
   cell_reserve_ports "${3:-}" "${4:-}" "${5:-}"
   cell_pick_port port "${3:-}" || fail "could not pick CYFR $cell's listener port"
   cell_pick_port proxy_port "${5:-}" || fail "could not pick CYFR $cell's proxy listener port"
@@ -254,6 +271,65 @@ cell_directory() {
   cell_describe "$cell" "$(python3 -I -c '
 import json, sys
 print(json.dumps({"directory": sys.argv[1], "directory_roots": [open(sys.argv[2]).read()]}))' "$url" "$root")"
+}
+
+# Cell `$1`, whose home is not open, finds the world outside where the run has
+# it: each of `$3...`, NAME=ADDRESS, is at that address for its home, its teller
+# and its Locus alike, and whatever serves there is vouched for by the authority
+# in the file `$2`. The addresses are of a network of this machine's own and none
+# of loopback's, which no run and no credential reaches whoever lists it.
+cell_outside() {
+  local cell="$1" root="$2"
+  shift 2
+  mkdir -p "$cell/outside"
+  cp "$root" "$cell/outside/authority.pem"
+  chmod 0644 "$cell/outside/authority.pem"
+  printf '%s\n' "${@/=/:}" >"$cell/outside/hosts"
+  python3 -I - "$cell" "$@" <<'PY' || fail "CYFR $cell was not told of the world outside"
+import json, os, sys
+cell, *there = sys.argv[1:]
+policy = {"private_hosts": [one.split("=")[0] for one in there], "certificate_roots": [open(f"{cell}/outside/authority.pem").read()]}
+with open(f"{cell}/teller/policy.json", "w") as file: json.dump(policy, file)
+PY
+  cell_describe "$cell" "$(python3 -I -c 'import json, sys; print(json.dumps({"private_hosts": [one.split("=")[0] for one in sys.argv[1:]]}))' "$@")"
+}
+
+# Gives cell `$1`, whose home is not open, a Locus of its own, which starts and
+# stops with it. The two find each other on this machine's loopback, at ports
+# picked here, and hold one secret, drawn here: the home has it, and Locus the
+# key of its role, which is made of it.
+cell_locus() {
+  local cell="$1" worker host_api told
+  v2_locus_build
+  cell_pick_port worker || fail "could not pick the port of CYFR $cell's Locus"
+  cell_pick_port host_api || fail "could not pick CYFR $cell's host API port"
+  mkdir -p -m 700 "$cell/locus"
+  told="$(python3 -I - "$cell/locus/env" "$worker" "$host_api" <<'PY'
+import hashlib, hmac, json, os, secrets, sys
+env, worker, host_api = sys.argv[1:]
+service, secret = "wrk_proof", secrets.token_bytes(32)
+key = hmac.new(secret, f"cyfr-locus/v1/runtime\n{service}".encode(), hashlib.sha256).hexdigest()
+settings = {
+    "LOCUS_RUNTIME_SERVICE_ID": service, "LOCUS_RUNTIME_KEY": key, "LOCUS_RUNTIME_HOST_API_URL": f"http://127.0.0.1:{host_api}",
+    "LOCUS_RUNTIME_BIND": "127.0.0.1", "LOCUS_RUNTIME_PORT": worker, "LOCUS_LOG_LEVEL": "warning", "LOCUS_LOG_FORMAT": "json", "TMPDIR": "/tmp",
+}
+with os.fdopen(os.open(env, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+    file.writelines(f"{name}={value}\n" for name, value in settings.items())
+print(json.dumps({"locus": {"worker": f"http://127.0.0.1:{worker}", "service": service, "host_api": f"http://127.0.0.1:{host_api}", "host_bind": f"127.0.0.1:{host_api}", "secret": secret.hex()}}))
+PY
+)" || fail "CYFR $cell was given no Locus"
+  LOG_SECRETS+=("$(field "$told" locus secret)" "$(sed -n 's/^LOCUS_RUNTIME_KEY=//p' "$cell/locus/env")")
+  cell_describe "$cell" "$told"
+}
+
+# The runner and the role as this tree has them, built where they are not.
+v2_locus_build() {
+  local pair
+  pair="$("$ROOT/scripts/locus-bins.sh" build)" || fail "Locus's runner and role did not build"
+  mkdir -p "$V2_LOCUS_BINS"
+  # Every user may read and run them, whatever this one's umask is.
+  install -m 0755 "$(sed -n 1p <<<"$pair")" "$V2_LOCUS_BINS/runner" &&
+    install -m 0755 "$(sed -n 2p <<<"$pair")" "$V2_LOCUS_BINS/role" || fail "Locus's runner and role could not be put at $V2_LOCUS_BINS"
 }
 
 # The run's one directory for cells that share one, once `directory_shared`
@@ -373,6 +449,7 @@ v2_runs_as() {
   local address
   address="$(cell_value "$1" CYFR_DIRECTORY_ADDRESS)"
   [ -z "$address" ] || V2_RUNS+=(--add-host "$(cell_value "$1" CYFR_DIRECTORY_URL | sed -E 's|^https?://([^:/]+).*|\1|'):$address")
+  [ ! -f "$1/outside/hosts" ] || while IFS= read -r address; do V2_RUNS+=(--add-host "$address"); done <"$1/outside/hosts"
 }
 
 # The folders of cell `$1`'s home, which its teller has none of. A cell whose
@@ -426,6 +503,36 @@ cell_teller_start() {
     fail "the teller of CYFR $cell did not start"
 }
 
+# Starts the Locus of cell `$1`, where it has one, and waits until it takes runs.
+# Its standard input is its keeper's, and stays open.
+cell_locus_start() {
+  local cell="$1" container closes=$((SECONDS + 30))
+  local -a V2_RUNS=() trusts=()
+  [ -d "$cell/locus" ] || return 0
+  container="$(v2_container "$cell" locus)"
+  v2_runs_as "$cell" "$V2_LOCUS_UID:$V2_LOCUS_UID"
+  [ ! -d "$cell/outside" ] || trusts=(--volume "$cell/outside/authority.pem:/authority.pem:ro" --env SSL_CERT_FILE=/authority.pem)
+  docker run --detach --interactive --name "$container" --env-file "$cell/locus/env" ${trusts[@]+"${trusts[@]}"} \
+    "${V2_RUNS[@]}" --tmpfs /tmp:mode=1777 --volume "$V2_LOCUS_BINS:/locus:ro" "$V2_LOCUS_IN" \
+    /locus/role role runtime --runner /locus/runner >/dev/null || fail "the Locus of CYFR $cell did not start"
+  until docker logs "$container" 2>&1 | grep -qF 'runtime ready'; do
+    if [ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" != true ] || [ "$SECONDS" -ge "$closes" ]; then
+      docker logs "$container" 2>&1 | tail -n 20 | redact_log "$cell" >&2 || true
+      fail "the Locus of CYFR $cell takes no runs"
+    fi
+    sleep 0.1
+  done
+}
+
+cell_locus_stop() {
+  local container
+  [ -d "$1/locus" ] || return 0
+  container="$(v2_container "$1" locus)"
+  docker stop "$container" >/dev/null 2>&1 || true
+  docker logs "$container" >>"$1/locus.log" 2>&1 || true
+  docker rm --force "$container" >/dev/null 2>&1 || true
+}
+
 # Counts cell `$1` among the servers of the run, before anything of it is
 # started: whatever ends the run from here on stops what there is of it by then
 # (`server_halt`). Nothing follows its log yet.
@@ -446,7 +553,8 @@ v2_accounts_start() {
   rm "$cell/accounts-to-write"
 }
 
-# Starts the home of cell `$1`, its teller and the directory it asks, and waits
+# Starts the home of cell `$1`, its teller, the directory it asks and its Locus,
+# where it has one, and waits
 # until it answers readiness on its own loopback listener. One that nobody was
 # put in is given a setup link first, which `$cell/setup` keeps. What ends
 # before it answers, or never does, fails the run with its log.
@@ -463,6 +571,7 @@ server_start() {
     (umask 077 && cell_admin "$cell" setup-link >"$cell/setup") || fail "CYFR $cell gave its operator no setup link"
   fi
   cell_teller_start "$cell"
+  cell_locus_start "$cell"
   v2_runs_as "$cell" "$(id -u):$(id -g)"
   v2_home_folders "$cell"
   container="$(v2_container "$cell" cyfrd)"
@@ -501,7 +610,7 @@ cell_refused() {
 
 # Stops all there is of the home of cell `$2`, whether or not all of it was
 # started: its program, whose log the background job `$1` follows if there is
-# one, its teller and its directory, and with the last home of the run the
+# one, its Locus, its teller and its directory, and with the last home of the run the
 # directory they share. Answers whether its listener is gone. What the home
 # ended with is in `$cell/exit`: 0 for one that closed.
 server_halt() {
@@ -511,6 +620,7 @@ server_halt() {
   docker inspect --format '{{.State.ExitCode}}' "$container" >"$cell/exit" 2>/dev/null || echo none >"$cell/exit"
   [ -z "$pid" ] || wait "$pid" 2>/dev/null || true
   docker rm --force "$container" "$(v2_container "$cell" once)" >/dev/null 2>&1 || true
+  cell_locus_stop "$cell"
   cell_teller_stop "$cell"
   cell_directory_stop "$cell"
   unset "V2_OPEN[$cell]"

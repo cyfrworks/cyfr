@@ -42,7 +42,8 @@
 #   release_cli CODEX VERSION RELEASES OUT
 #       The command line of the tree whose apps/codex is CODEX, built with
 #       the releaseproof tag at VERSION into OUT, reading its releases from
-#       the folder RELEASES alone.
+#       the folder RELEASES alone. Under RELEASE_BOOT_STACK=v2 it is the one
+#       that installs V2's homes, built with the cyfr_v2 tag too.
 
 # A digest of the manifest's form that names no image, for the enterprise
 # image of a candidate whose run builds none: an ordinary machine's update
@@ -125,7 +126,9 @@ PY
 }
 
 release_cli() {
-  (cd "$1" && CGO_ENABLED=0 go build -mod=readonly -tags releaseproof \
+  local tags=releaseproof
+  [ "${RELEASE_BOOT_STACK:-v1}" != v2 ] || tags="releaseproof cyfr_v2"
+  (cd "$1" && CGO_ENABLED=0 go build -mod=readonly -tags "$tags" \
     -ldflags "-X github.com/cyfr/codex/internal/version.Version=$2 -X github.com/cyfr/codex/cmd.proofReleases=$3" \
     -o "$4" .) || fail "the command line of release $2 did not build"
 }

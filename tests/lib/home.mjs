@@ -13,12 +13,16 @@
 //   const session = await home.signIn(account)        // or setUp, or join
 //   await session.call("athanor.get", {})
 //   await session.confirmed("vault.put", args)
+//   const sync = await session.sync()                 // the home's one socket, kept open
+//   const cards = sync.sub("system.cards")
+//   await cards.until((card) => card.kind === "ask" ? card : undefined)
 //
 // An account is one accounts.mjs made. A call that
 // was not done throws `Refused`, with the refusal as the home wrote it.
 
 import { createHash, createPrivateKey, randomBytes, randomUUID, sign } from "node:crypto";
 import { request } from "node:http";
+import { request as secureRequest } from "node:https";
 
 const WITHIN_MS = 30_000;
 const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
@@ -84,23 +88,39 @@ export function virtualCredential(account) {
   };
 }
 
-/** A home at `origin`, whose listener for it is at `port` of this machine. Each thing asked of it has `within` ms to be answered. */
+/**
+ * A home that browsers find at `origin`, asked where this machine finds it: at
+ * its own listener on `port` of loopback, or at `at`, an address of whatever is
+ * before it, `https://127.0.0.1:8443` for a front that ends TLS or
+ * `http://172.16.241.130:4000` for a listener elsewhere. A front's certificate
+ * is held to the origin's name, and to `authority`, a PEM, where the public ones
+ * do not vouch for it. Each request says the origin's host, and what a front
+ * says of one it passes on where none stands between; `headers` are said beside
+ * them, and one that is null is not said. Each thing asked of it has `within` ms
+ * to be answered.
+ */
 export class Home {
-  constructor({ origin, port, within = WITHIN_MS }) {
+  #dials;
+
+  constructor({ origin, port, at = `http://127.0.0.1:${port}`, authority, headers = {}, within = WITHIN_MS }) {
+    const [{ host, hostname, protocol }, dialed] = [new URL(origin), new URL(at)];
+    if (!["http:", "https:"].includes(dialed.protocol)) throw new Error(`a home is not asked at ${at}`);
+    const isFront = dialed.protocol === "https:";
     this.origin = origin;
-    this.port = port;
+    this.port = Number(dialed.port) || (isFront ? 443 : 80);
     this.within = within;
-    const { host, protocol } = new URL(origin);
-    // What the front before a home says of a request it passes on.
-    const front = protocol === "https:" ? { "x-forwarded-proto": "https", "x-forwarded-for": "127.0.0.1" } : {};
-    this.headers = { host, ...front };
+    const front = protocol === "https:" && !isFront ? { "x-forwarded-proto": "https", "x-forwarded-for": "127.0.0.1" } : {};
+    this.headers = Object.fromEntries(Object.entries({ host, ...front, ...headers }).filter(([, said]) => said !== null));
     this.cookieName = protocol === "https:" ? "__Host-cyfr_session" : "cyfr_session";
+    // An address in brackets is dialed without them.
+    const where = { host: dialed.hostname.replace(/^\[|\]$/g, ""), port: this.port };
+    this.#dials = (options) => (isFront ? secureRequest({ ...where, servername: hostname, ...(authority ? { ca: authority } : {}), ...options }) : request({ ...where, ...options }));
   }
 
   /** One request, and the whole of its answer. Its `origin` is the home's own page's, unless it is null for a machine's. */
   send(method, path, { body, headers = {}, origin = this.origin } = {}) {
     return new Promise((resolve, reject) => {
-      const asks = request({ host: "127.0.0.1", port: this.port, method, path, timeout: this.within, headers: { ...this.headers, ...(origin ? { origin } : {}), ...headers } });
+      const asks = this.#dials({ method, path, timeout: this.within, headers: { ...this.headers, ...(origin ? { origin } : {}), ...headers } });
       asks.on("timeout", () => asks.destroy(new Error(`${method} ${path}: no answer within ${this.within} ms`)));
       asks.on("error", reject);
       asks.on("response", (answer) => {
@@ -109,6 +129,30 @@ export class Home {
         answer.on("end", () => resolve({ status: answer.statusCode, headers: answer.headers, body: Buffer.concat(pieces) }));
       });
       asks.end(body);
+    });
+  }
+
+  /** The WebSocket at `path`, as `{ socket, head }`. Once `signal` is aborted it is given up for the reason, before it is one and after. */
+  upgrade(path, { headers = {}, signal } = {}) {
+    return new Promise((resolve, reject) => {
+      const asks = this.#dials({
+        path,
+        headers: { ...this.headers, origin: this.origin, ...headers, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": randomBytes(16).toString("base64") },
+      });
+      // Whichever there is by then: the request, or the socket it became.
+      let open = asks;
+      signal?.addEventListener("abort", () => open.destroy(signal.reason), { once: true });
+      asks.on("error", reject);
+      asks.on("response", (answer) => {
+        // Nothing of it is waited for: it may never end.
+        answer.destroy();
+        reject(new Error(`${path} answered ${answer.statusCode}`));
+      });
+      asks.on("upgrade", (_, socket, head) => {
+        open = socket;
+        resolve({ socket, head });
+      });
+      asks.end();
     });
   }
 
@@ -211,28 +255,19 @@ export class Session {
     return stored;
   }
 
-  /** The first thing `finds` answers of the items of a stream, read over /sync as the kernel reads it. */
+  /** The first thing `finds` answers of the items of a stream, read over a socket of its own. */
   async first(stream, args, finds) {
-    const lane = stream === "system.cards" ? {} : { credit: 1024 };
-    const socket = await Socket.open(this.home, this.headers);
+    const sync = await this.sync();
     try {
-      socket.say({ t: "hello", v: 1 });
-      for await (const frame of socket) {
-        if (frame.t === "ready") {
-          if (!frame.session_id) throw new Error("the home knows no session here");
-          socket.say({ t: "sub", id: 1, stream, args, ...lane });
-        } else if (frame.t === "ping") socket.say({ t: "pong" });
-        else if (frame.t === "revoke") throw new Error(`the session is over: ${frame.reason}`);
-        else if (frame.t === "end") throw new Error(`the stream ${stream} ended: ${frame.reason}`);
-        else if (frame.t === "ev") {
-          const found = finds(frame.data);
-          if (found !== undefined) return found;
-        }
-      }
-      throw new Error(`the home closed its socket before ${stream} said it`);
+      return await sync.sub(stream, args).until(finds);
     } finally {
-      socket.close();
+      sync.close();
     }
+  }
+
+  /** A socket of this session's to its home, as a kernel has one, open until it is closed. `resume` names the opening it was at before. */
+  sync({ resume } = {}) {
+    return Sync.open(this.home, this.headers, resume);
   }
 }
 
@@ -255,56 +290,255 @@ export async function sealed(intake, aad, document, ephemeral) {
 
 // ── /sync ──────────────────────────────────────────────────────────────────
 
-/**
- * The home's one WebSocket (RFC 6455), as JSON frames. Node's own client says
- * no other Host than the address it dials, and a home answers to its names. It
- * has one deadline, from before it dials until it is closed: a home that
- * accepts and never upgrades is given up like one that never says a thing.
- */
-class Socket {
-  #socket;
-  #held;
-  #late;
+/** The items a stream is asked for ahead, unless its reader says how many: the most there may be (contracts/vectors/sync_wire.json). */
+const CREDIT = 1024;
+/** The streams of the first lane, which take no credit. */
+const FIRST_LANE = ["system.cards"];
 
-  static open(home, headers) {
-    let late;
-    const opened = new Promise((resolve, reject) => {
-      const asks = request({
-        host: "127.0.0.1", port: home.port, path: "/sync",
-        headers: { ...home.headers, origin: home.origin, ...headers, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": randomBytes(16).toString("base64") },
-      });
-      // Whichever there is by then: the request, or the socket it became.
-      let open = asks;
-      late = setTimeout(() => open.destroy(new Error(`/sync did not say it within ${home.within} ms`)), home.within);
-      asks.on("error", reject);
-      asks.on("response", (answer) => {
-        // Nothing of it is waited for: it may never end.
-        answer.destroy();
-        reject(new Error(`/sync answered ${answer.statusCode}`));
-      });
-      asks.on("upgrade", (_, socket, first) => {
-        open = socket;
-        resolve(new Socket(socket, first, late));
-      });
-      asks.end();
+/**
+ * One stream as it was heard, from its first item on. Nothing here sleeps and
+ * looks again: whoever waits is told by the item, the end or the socket that
+ * settles it.
+ *
+ * That something did *not* come is only known by what came after it: the home
+ * says the items of one stream in their order, and an answer to a call may
+ * overtake them. So a proof has something happen that the stream is sure to
+ * tell of, and looks at what came `before` it.
+ */
+export class Stream {
+  /** Every item heard, `{ seq, data }`. */
+  items = [];
+  /** Why it ended, once it has: the home's reason, or `closed` with its socket or by its reader. */
+  ended;
+  #ends;
+  #why;
+  #waits = new Set();
+  #ahead;
+  #says;
+
+  /** `ahead` is how many items are to be on their way, which are asked for anew as they come; `says` says a frame of this stream's. */
+  constructor(name, { ahead, within, says }) {
+    [this.name, this.within, this.#ahead, this.#says] = [name, within, ahead, says];
+    this.ended = new Promise((resolve) => (this.#ends = resolve));
+  }
+
+  /** How many were heard: what comes from here on is `{ from }` this. */
+  get here() {
+    return this.items.length;
+  }
+
+  /** What `finds(data, seq)` first answers that is not undefined, of the items from the `from`th on: those that were heard, and then those that come. */
+  async until(finds, options) {
+    return (await this.#found(finds, options)).found;
+  }
+
+  /** The items from the `from`th on that came before the first one `finds` answers something for. */
+  async before(finds, { from = 0, ...options } = {}) {
+    const { at } = await this.#found(finds, { from, ...options });
+    return this.items.slice(from, at);
+  }
+
+  /** Has the home send `n` more. A stream that was asked for with `credit` alone has what it is given here and no more. */
+  credit(n) {
+    this.#says({ t: "credit", n });
+  }
+
+  /** Reads it no more. */
+  unsub() {
+    if (this.#why) return;
+    this.#says({ t: "unsub" });
+    this.over("closed");
+  }
+
+  /** An item of it, as its socket heard it. */
+  hears({ seq, data }) {
+    const at = this.items.push({ seq, data }) - 1;
+    for (const wait of [...this.#waits]) wait(at);
+    // By half at a time, as a kernel does, unless whoever waited for this one reads no more.
+    if (!this.#why && this.#ahead && (at + 1) % (this.#ahead / 2) === 0) this.credit(this.#ahead / 2);
+  }
+
+  /** It has ended, for `reason`: whoever waits is told `why`. */
+  over(reason, why = new Error(`the stream ${this.name} ended: ${reason}`)) {
+    if (this.#why) return;
+    this.#why = why;
+    this.#ends(reason);
+    for (const wait of [...this.#waits]) wait();
+  }
+
+  #found(finds, { from = 0, within = this.within } = {}) {
+    return new Promise((resolve, reject) => {
+      const settles = (how, value) => {
+        clearTimeout(late);
+        this.#waits.delete(looks);
+        how(value);
+        return true;
+      };
+      // At an item, or with none once there are no more to come.
+      const looks = (at) => {
+        if (at === undefined) return settles(reject, this.#why);
+        if (at < from) return false;
+        try {
+          const found = finds(this.items[at].data, this.items[at].seq);
+          return found !== undefined && settles(resolve, { found, at });
+        } catch (why) {
+          return settles(reject, why);
+        }
+      };
+      const late = setTimeout(() => settles(reject, new Error(`${this.name} did not say it within ${within} ms`)), within);
+      this.#waits.add(looks);
+      for (let at = from; at < this.items.length; at++) if (looks(at)) return;
+      if (this.#why) looks();
     });
-    return opened.catch((why) => {
+  }
+}
+
+/**
+ * The home's one socket, for as long as a proof needs it: any number of streams
+ * and calls over it, each frame answered as it comes. It hears of its own end
+ * and of nobody's silence: it is not opened again, which a proof that wants it
+ * does itself, with `resume` and each stream's last `seq` as its cursor.
+ */
+export class Sync {
+  /** The home's first word: its activation, the session and when that ends. */
+  ready;
+  /** How it ended, once it has: `{ revoked, code, why }`, each where there is one. */
+  over;
+  #socket;
+  #home;
+  #next = 1;
+  #streams = new Map();
+  #calls = new Map();
+  #ended;
+
+  /** Dials, says hello and waits for the home's first word, all within the time one thing has. */
+  static async open(home, headers, resume) {
+    const giving = new AbortController();
+    const late = setTimeout(() => giving.abort(new Error(`/sync did not say it within ${home.within} ms`)), home.within);
+    let socket;
+    try {
+      const { socket: upgraded, head } = await home.upgrade("/sync", { headers, signal: giving.signal });
+      socket = new Socket(upgraded, head);
+      socket.say({ t: "hello", v: 1, ...(resume ? { resume } : {}) });
+      const frames = socket[Symbol.asyncIterator]();
+      for (;;) {
+        const { done, value: frame } = await frames.next();
+        if (done) throw new Error("the home closed its socket before it was ready");
+        if (frame.t === "revoke") throw new Error(`the session is over: ${frame.reason}`);
+        if (frame.t === "ping") socket.say({ t: "pong" });
+        if (frame.t !== "ready") continue;
+        if (!frame.session_id) throw new Error("the home knows no session here");
+        return new Sync(home, socket, frames, frame);
+      }
+    } catch (why) {
+      socket?.close();
+      throw giving.signal.aborted ? giving.signal.reason : why;
+    } finally {
       clearTimeout(late);
-      throw why;
+    }
+  }
+
+  constructor(home, socket, frames, { t, ...ready }) {
+    [this.#home, this.#socket, this.ready] = [home, socket, ready];
+    this.over = this.#reads(frames);
+  }
+
+  /** Reads `stream`, from after `cursor` where there is one. With `credit` the home sends that many and waits for more to be given; without, as many as come. */
+  sub(stream, args = {}, { cursor, credit } = {}) {
+    const id = this.#next++;
+    const ahead = credit === undefined && !FIRST_LANE.includes(stream) ? CREDIT : undefined;
+    const read = new Stream(stream, { ahead, within: this.#home.within, says: (frame) => this.#socket.say({ ...frame, id }) });
+    if (this.#ended) {
+      read.over("closed", this.#ended);
+      return read;
+    }
+    this.#streams.set(id, read);
+    void read.ended.then(() => this.#streams.delete(id));
+    const asked = { cursor, credit: credit ?? ahead };
+    this.#socket.say({ t: "sub", id, stream, args, ...Object.fromEntries(Object.entries(asked).filter(([, said]) => said !== undefined)) });
+    return read;
+  }
+
+  /** Calls an operation over the socket, as `Session.call` does at the home's door. One the socket ended under may or may not have been done. */
+  call(op, args, { idem = randomUUID(), confirmation } = {}) {
+    return new Promise((resolve, reject) => {
+      if (this.#ended) return reject(this.#ended);
+      const id = this.#next++;
+      const settles = (how, value) => {
+        clearTimeout(late);
+        this.#calls.delete(id);
+        how(value);
+      };
+      const late = setTimeout(() => settles(reject, new Error(`${op}: no answer within ${this.#home.within} ms`)), this.#home.within);
+      this.#calls.set(id, { op, resolve: (ok) => settles(resolve, ok), reject: (why) => settles(reject, why) });
+      this.#socket.say({ t: "call", id, op, args, idem, ...(confirmation ? { confirmation } : {}) });
     });
   }
 
-  constructor(socket, first, late) {
-    [this.#socket, this.#held, this.#late] = [socket, first, late];
+  close() {
+    this.#socket.close();
+  }
+
+  async #reads(frames) {
+    let [revoked, why] = [];
+    try {
+      for (;;) {
+        const { done, value: frame } = await frames.next();
+        if (done) break;
+        if (frame.t === "revoke") revoked = frame.reason;
+        else this.#hears(frame);
+      }
+    } catch (broke) {
+      why = broke;
+    }
+    this.#ended = new Error(revoked ? `the session is over: ${revoked}` : "the home closed its socket");
+    for (const stream of this.#streams.values()) stream.over("closed", this.#ended);
+    for (const { reject } of [...this.#calls.values()]) reject(this.#ended);
+    this.#socket.close();
+    return { revoked, code: this.#socket.code, why };
+  }
+
+  #hears(frame) {
+    const stream = this.#streams.get(frame.id);
+    switch (frame.t) {
+      case "ping":
+        return this.#socket.say({ t: "pong" });
+      case "ev":
+        return stream?.hears(frame);
+      case "end":
+        return stream?.over(frame.reason);
+      case "ret": {
+        const call = this.#calls.get(frame.id);
+        return "refusal" in frame ? call?.reject(new Refused(call.op, "refused", frame.refusal)) : call?.resolve(frame.ok);
+      }
+    }
+  }
+}
+
+/**
+ * One WebSocket (RFC 6455) as JSON frames. Node's own client says no other Host
+ * than the address it dials, and a home answers to its names.
+ */
+class Socket {
+  /** What the home closed it with, where it did. */
+  code;
+  #socket;
+  #held;
+
+  constructor(socket, first) {
+    [this.#socket, this.#held] = [socket, first];
   }
 
   #write(kind, payload) {
     const mask = randomBytes(4);
-    const length = payload.length < 126 ? Buffer.from([0x80 | payload.length]) : Buffer.from([0x80 | 126, payload.length >> 8, payload.length & 255]);
+    const length = payload.length < 126 ? Buffer.from([0x80 | payload.length]) : payload.length < 65_536 ? Buffer.from([0x80 | 126, payload.length >> 8, payload.length & 255]) : Buffer.alloc(9, 0x80 | 127);
+    if (length.length === 9) length.writeBigUInt64BE(BigInt(payload.length), 1);
+    // One that is gone takes nothing, and its end is told where it is read.
+    if (this.#socket.destroyed) return;
     this.#socket.write(Buffer.concat([Buffer.from([0x80 | kind]), length, mask, payload.map((byte, at) => byte ^ mask[at % 4])]));
   }
 
-  /** Says one frame, which is under 64 KiB. */
+  /** Says one frame. */
   say(frame) {
     this.#write(1, Buffer.from(JSON.stringify(frame)));
   }
@@ -326,7 +560,10 @@ class Socket {
     const reads = this.#socket[Symbol.asyncIterator]();
     for (;;) {
       for (let frame = this.#next(); frame; frame = this.#next()) {
-        if (frame.kind === 8) return;
+        if (frame.kind === 8) {
+          this.code = frame.payload.length < 2 ? undefined : frame.payload.readUInt16BE(0);
+          return;
+        }
         if (frame.kind === 9) this.#write(10, frame.payload);
         if (frame.kind > 1) continue;
         text.push(frame.payload);
@@ -341,7 +578,6 @@ class Socket {
   }
 
   close() {
-    clearTimeout(this.#late);
     this.#socket.destroy();
   }
 }

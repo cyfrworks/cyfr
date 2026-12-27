@@ -220,7 +220,7 @@ same. What differs is how anybody comes to be there:
   made and seeded before its first home is opened: `cyfr-fixture` never runs
   beside one.
 - No cookie is minted. `browser_sign_in CELL NAME` signs the account `NAME` in in
-  Chromium, on its own page of the directory with its passkey (`session.mjs`),
+  Chromium, by the home's own door and its account's page with its passkey (`session.mjs`),
   and `server_fixture CELL person NAME` signs in as that page would, without a
   browser. Both are by the account alone, and a home that does not let it in so
   refuses: a proof says when somebody comes by the setup link (`setup`,
@@ -230,11 +230,28 @@ same. What differs is how anybody comes to be there:
 - Once a home is open, `server_fixture` and a proof's own fixture go by its
   public addresses alone. The V2 side of a `fixture.exs` is the `fixture.mjs`
   beside it, given the cell's folder and the command (`cell_fixture`), and
-  `tests/lib/home.mjs` is the person's client both are made from.
+  `tests/lib/home.mjs` is the person's client both are made from: calls, changes
+  they sign for, and the home's one socket kept open (`Session.sync`), whose
+  streams a proof awaits by what they say and never by time. In the container it
+  is `../lib/home.mjs`.
+- A cell has a Locus beside its home where its proof gives it one
+  (`cell_locus CELL`), and finds the names a proof serves at a private address
+  of this machine, vouched for by an authority of the proof's (`cell_outside
+  CELL AUTHORITY.pem NAME=ADDRESS...`): its home, its teller and its Locus alike.
+  Both are said before the home is opened (`tests/release-boot/locus-v2.sh`).
+- `account.mjs` asks a home at its doors, `/auth/*`, from an empty page of its
+  origin, so no step of it is of the client the home serves: `signIn`, `setUp`
+  and `join`, `refusedPasskey`, and `confirmHere`, a change signed for in the tab
+  that asked for it. `whileUnreachable` and `closeAccount` ask `run.sh` for the
+  account service's operator's part, which `browser_account_service` does.
+- `device.mjs` speaks the same channel. A device its person has yet to answer for
+  waits (`greetDevice`, `settleDevice`, `readmitDevice`), and one that is let in
+  signs a card it reads by its reference (`confirmCard`).
 
 `run.sh` then shows that: people sign in by a setup link, an invitation and an
-account alone at two homes, and each engine is let in by a home's own cookie and
-by no other (`run-v2.sh`).
+account alone at two homes, each engine is let in by a home's own cookie and by
+no other, and the account's pages are driven as the proofs drive them
+(`run-v2.sh`, `account-facts.mjs`).
 
 ## The multi-home smoke
 
