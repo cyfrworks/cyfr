@@ -6,7 +6,9 @@
 package cmd
 
 // endpointService is the compose service of the server the link reaches,
-// by the name internal/access starts and observes it under.
+// by the name internal/access starts and observes it under. deploy/v2
+// names that service cyfrd: once internal/access names it so, as
+// access.CyfrService, this is that name and nothing of its own.
 const endpointService = "cyfr"
 
 // linkRead is the command that prints the endpoint's link in its container
