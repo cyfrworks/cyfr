@@ -4,7 +4,7 @@
 //! The device key, and the two ways it signs, kept apart by type.
 //!
 //! **Unattended**, to prove the key or to sign in at a home: `Unattended`
-//! holds a parsed proof or a parsed sign-in request, and nothing else fits.
+//! holds a parsed challenge or a parsed sign-in request, and nothing else fits.
 //!
 //! **Attended**, to confirm one change: `sign_confirmation` takes an
 //! `Attended`, which only a person's presence makes. It names one card at
@@ -19,14 +19,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use prima::confirm::Record;
 use prima::digest::Digest;
+use prima::identity::Key;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Purpose, Request, fragment, parse_fragment};
 use prima::json::Value;
 use prima::task::BoxFuture;
 use prima::{CardId, Secret};
 
+/// How the seed is kept at rest, as a home is told.
+pub use prima::device::wire::Holder as HolderKind;
+
 use crate::outside::{Millis, Steady, Wall};
-use crate::proof::Proof;
+use crate::proof::ProofRequest;
 use crate::signin::Attempt;
 
 /// How long a person's presence lasts for the one card it was given for.
@@ -39,7 +43,7 @@ pub struct PublicKey(pub [u8; 32]);
 impl PublicKey {
     /// The key's name (`identity.json`).
     pub fn kid(&self) -> Digest {
-        Digest::of(&self.0)
+        Key::Device { public: self.0 }.kid()
     }
 }
 
@@ -49,22 +53,6 @@ pub struct Signature(pub [u8; 64]);
 impl std::fmt::Debug for Signature {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("a signature")
-    }
-}
-
-/// How the seed is kept at rest, as a home is told.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HolderKind {
-    Chip,
-    Software,
-}
-
-impl HolderKind {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Chip => "chip",
-            Self::Software => "software",
-        }
     }
 }
 
@@ -106,7 +94,7 @@ pub enum HolderError {
 #[derive(Debug, Clone, Copy)]
 pub enum Unattended<'a> {
     /// To connect, renew, unlock or lock.
-    Proof(&'a Proof),
+    Proof(&'a ProofRequest),
     /// To sign in at a home.
     SignIn(&'a SignInRequest),
 }
@@ -115,7 +103,7 @@ impl Unattended<'_> {
     /// The bytes the key signs.
     pub fn message(&self) -> Vec<u8> {
         match self {
-            Self::Proof(proof) => proof.message(),
+            Self::Proof(request) => request.message(),
             Self::SignIn(request) => request.0.digest().as_bytes().to_vec(),
         }
     }
