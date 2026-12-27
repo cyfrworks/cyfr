@@ -17,23 +17,25 @@
 #       what a release runs on is what its image says (`cyfrd admin schema`),
 #       which the proof compares between its two sides.
 #   v2_base REPO
-#       The commit tests/update-proof/v2-base pins: the first of main whose
-#       home is on the schema a release has and that installs whole. Nothing
-#       older is ever the old side.
+#       The commit tests/update-proof/v2-base pins: the floor, the first of
+#       main that installs a home of this stack whole. Nothing older is ever
+#       the old side.
 #   v2_base_holds REPO HEAD MAIN
 #       Fails, saying why, unless that commit is on the first-parent line of
-#       MAIN, is HEAD or before it, and has HEAD's schema. A migration that is
-#       added after it moves the base, and the pin is then moved by whoever
-#       adds it.
+#       MAIN, is before HEAD and is not HEAD, and has a tree with every folder
+#       of a home's migrations. Its schema need not be HEAD's: a change that
+#       adds a migration has a schema no commit of main has yet, and its base
+#       is then the first commit after the floor that has it.
 #   old_side REPO HEAD [TAG...]
 #       The old side, given the published releases' tags newest first: the
 #       newest of them that is of this stack and whose schema is HEAD's
 #       (`release TAG`), else the base (`base COMMIT`): the pinned commit, or
 #       the first after it on HEAD's first-parent line from which every commit
-#       to HEAD has HEAD's schema. A HEAD the pinned commit is not before has
-#       no old side. A release whose tree still has the other
-#       stack's migrations is that stack's, and is passed over: no install of
-#       it becomes a home of this one. The two lines printed are choose.sh's.
+#       to HEAD has HEAD's schema. It chooses nothing where the pin does not
+#       hold for HEAD and main, which is UPDATE_PROOF_MAIN or origin/main. A
+#       release whose tree still has the other stack's migrations is that
+#       stack's, and is passed over: no install of it becomes a home of this
+#       one. The two lines printed are choose.sh's.
 
 # Where a home's migrations are, in the order they are digested.
 V2_MIGRATIONS=(
@@ -83,26 +85,28 @@ v2_on_line() {
   [ "$(git -C "$1" rev-list --first-parent "$3" 2>/dev/null | grep -cx "$2")" = 1 ]
 }
 
-# Fails, saying so, unless the pinned commit PIN is HEAD or before it in REPO.
-v2_before() {
-  git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null || {
-    echo "${V2_BASE##*/} names ${2:0:12}, which $3 does not come after"
+v2_base_holds() {
+  local repo="$1" head="$2" main="$3" pin folder
+  pin="$(v2_base "$repo")" || return 1
+  git -C "$repo" rev-parse -q --verify "$main^{commit}" >/dev/null || {
+    echo "there is no $main to hold ${V2_BASE##*/} to"
     return 1
   }
-}
-
-v2_base_holds() {
-  local repo="$1" head="$2" main="$3" pin
-  pin="$(v2_base "$repo")" || return 1
   v2_on_line "$repo" "$pin" "$main" || {
     echo "${V2_BASE##*/} names ${pin:0:12}, which is not on the first-parent line of $main"
     return 1
   }
-  v2_before "$repo" "$pin" "$head" || return 1
-  [ "$(schema_of "$repo" "$pin")" = "$(schema_of "$repo" "$head")" ] || {
-    echo "${V2_BASE##*/} names ${pin:0:12}, whose schema is $(schema_of "$repo" "$pin" | cut -c1-12), and $head has $(schema_of "$repo" "$head" | cut -c1-12): whoever changed a migration moves the pin to the first commit of main that has it"
+  [ "$pin" != "$(git -C "$repo" rev-parse -q --verify "$head^{commit}")" ] &&
+    git -C "$repo" merge-base --is-ancestor "$pin" "$head" 2>/dev/null || {
+    echo "${V2_BASE##*/} names ${pin:0:12}, which $head does not come after"
     return 1
   }
+  for folder in "${V2_MIGRATIONS[@]}"; do
+    git -C "$repo" cat-file -e "$pin:$folder" 2>/dev/null || {
+      echo "${V2_BASE##*/} names ${pin:0:12}, whose tree has no $folder: it installs no home of this stack"
+      return 1
+    }
+  done
 }
 
 old_side() {
@@ -110,7 +114,7 @@ old_side() {
   shift 2
   schema="$(schema_of "$repo" "$head")" || return 1
   pin="$(v2_base "$repo")" || return 1
-  v2_before "$repo" "$pin" "$head" >&2 || return 1
+  v2_base_holds "$repo" "$head" "${UPDATE_PROOF_MAIN:-origin/main}" >&2 || return 1
   for tag in "$@"; do
     commit="$(git -C "$repo" rev-parse -q --verify "refs/tags/$tag^{commit}")" || continue
     ! git -C "$repo" cat-file -e "$commit:$V2_OTHER_STACK" 2>/dev/null || continue
