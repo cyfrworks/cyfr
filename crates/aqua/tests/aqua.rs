@@ -66,12 +66,20 @@ async fn send(
     (who, key): (PersonId, &str),
     args: serde_json::Value,
 ) -> Result<MessageSendAnswer, GateRejection> {
+    send_as(sanctum, threads, (person(who), key), args).await
+}
+
+async fn send_as(
+    sanctum: &Sanctum,
+    threads: &ScriptedThreads,
+    (caller, key): (Caller, &str),
+    args: serde_json::Value,
+) -> Result<MessageSendAnswer, GateRejection> {
     let raw = RawCall {
         idem: Some(key.to_owned()),
         ..RawCall::new(to_raw_value(&args).unwrap().into())
     };
     let (first, repeat) = (threads.clone(), threads.clone());
-    let caller = person(who);
     let answer = sanctum.gate().answer::<MessageSend>(
         &caller,
         raw,
@@ -140,6 +148,30 @@ async fn a_message_without_a_thread_goes_to_the_daily_one_and_is_answered() {
     let read = async |after| events(&sanctum, &threads, me, (own, after)).await;
     assert_eq!(read(0).await, said);
     assert_eq!(read(1).await, said[1..]);
+}
+
+/// What is pointed at comes back with its message, and nobody points at
+/// anything through a chat, as in a home of Aqua's own.
+#[tokio::test]
+async fn a_person_points_at_what_they_say_and_a_chat_at_nothing() {
+    let sanctum = home(AllowGate::default());
+    let threads = ScriptedThreads::new(&sanctum);
+    let me = people().seated[0];
+    let args = json!({ "body": "This", "pointing": { "revision": 3, "nodes": ["hut"] } });
+    let chat = testing::channel(prima::StandingId::mint(1, [1; 10]), me);
+    let refused = send_as(&sanctum, &threads, (chat, "k1"), args.clone()).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "chat_points_at_nothing");
+    send(&sanctum, &threads, (me, "k2"), args.clone())
+        .await
+        .unwrap();
+    let grant = subscribed(&sanctum, me, own(me)).await.unwrap();
+    let mut items = threads.events(grant, None).await.unwrap();
+    let ThreadEvent::Message(said) = items.next().await.unwrap().data else {
+        panic!("a message")
+    };
+    assert_eq!(json!(said.pointing), args["pointing"]);
+    assert!(items.next().await.is_none());
 }
 
 #[tokio::test]

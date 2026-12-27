@@ -178,6 +178,14 @@ async fn a_picture_is_kept_by_where_it_is_and_shown_as_the_brain_is_asked() {
     assert_eq!(keys, ["1", "3:describe", "3"]);
 }
 
+/// What `file.look` answers of `bytes` at `revision`.
+fn answered(revision: u64, bytes: &[u8]) -> Value {
+    json!({ "picture": {
+        "revision": revision, "blob": Digest::of(bytes).to_string(),
+        "media_type": "image/png", "size": bytes.len(), "width": 640, "height": 480,
+    }})
+}
+
 /// What the file drew on is read by the turn with the answer, before any of
 /// the picture is shown, and so by all it says after.
 #[tokio::test]
@@ -191,10 +199,7 @@ async fn what_a_picture_was_made_from_is_read_by_the_turn_that_looks_at_it() {
         let home = home(script);
         let bytes = png(1, 900);
         let revision = draws(&home, PATH, &bytes).await;
-        let answer = json!({ "picture": {
-            "revision": revision, "blob": Digest::of(&bytes).to_string(),
-            "media_type": "image/png", "size": 900, "width": 640, "height": 480,
-        }});
+        let answer = answered(revision, &bytes);
         let own = ScopeId::Athanor(athanor_of(me()));
         let mut read = ScopeSet::from_iter([own]);
         if from_elsewhere {
@@ -325,6 +330,27 @@ async fn a_picture_that_changed_or_went_since_is_said_and_nothing_is_shown_for_i
         } else {
             assert_eq!((shown, is_gone), (Vec::new(), true), "{what}");
         }
+    }
+}
+
+/// Only the very bytes that were looked at are shown. Others at the same
+/// place and the same revision are another picture.
+#[tokio::test]
+async fn other_bytes_than_were_looked_at_are_not_shown_for_them() {
+    let (looked, there) = (png(4, 900), png(1, 900));
+    for (of, shows) in [(&there, true), (&looked, false)] {
+        let script = Scripted::default()
+            .then(looks_at(PATH))
+            .then(takes(&["image/png"]))
+            .then(ended(&says("I see.")));
+        let home = home(script);
+        let revision = draws(&home, PATH, &there).await;
+        home.tool_says(&answered(revision, of), ScopeSet::new());
+        home.say("k1", "Look").await;
+        home.carry().await;
+        let told = told(&home);
+        assert_eq!(images(&told).len(), usize::from(shows));
+        assert_eq!(results(&told)[0].contains("or is gone"), !shows);
     }
 }
 
