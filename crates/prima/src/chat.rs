@@ -12,13 +12,13 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::dest::Method;
+use crate::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use crate::id::{COMPACT_CHARS, CardId, StandingId};
 use crate::task::BoxFuture;
 use crate::teller::{Placement, Template};
 
 /// A chat platform CYFR speaks to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Platform {
     Telegram,
     Slack,
@@ -307,6 +307,15 @@ pub enum Credential {
     Opener,
 }
 
+/// What a bridge asks of its platform with one of a channel's tokens: a
+/// credential that may not go to all of it carries no chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Need {
+    pub with: Credential,
+    /// No path is any path: the token is in it.
+    pub to: Destination,
+}
+
 /// One request a bridge makes of its platform. The token goes where
 /// `placement` says and appears nowhere else.
 #[derive(Clone, PartialEq, Eq)]
@@ -493,6 +502,9 @@ impl BridgeCx {
 pub trait ChatBridge: Send + Sync {
     fn platform(&self) -> Platform;
     fn transport(&self) -> Transport;
+    /// Where it sends the tokens of a channel. Nobody pairs a chat by one
+    /// that may not go there.
+    fn needs(&self) -> Vec<Need>;
     /// Carries in what is written to the bot of a channel, in whichever of
     /// its chats, until that channel ends. A platform keeps one queue for a
     /// bot, so there is one of these for it at a time. Never asked of a
@@ -515,7 +527,11 @@ pub trait ChatBridge: Send + Sync {
 /// The base address of a platform's own API, which is `https`, a host and
 /// perhaps a port, and ends in its first slash.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Base(String);
+pub struct Base {
+    text: String,
+    host: HostPattern,
+    port: u16,
+}
 
 /// A base address that is none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -533,22 +549,42 @@ impl Base {
     pub fn parse(text: String) -> Result<Self, InvalidBase> {
         let authority = text.strip_prefix("https://");
         let authority = authority.and_then(|rest| rest.strip_suffix('/'));
-        let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':');
-        match authority {
-            Some(authority) if !authority.is_empty() && authority.bytes().all(named) => {
-                Ok(Self(text))
+        let authority = authority.ok_or(InvalidBase)?;
+        let (host, port) = match authority.split_once(':') {
+            // A number reads with a sign too, and no address has one.
+            Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => {
+                (host, port.parse().map_err(|_| InvalidBase)?)
             }
+            Some(_) => return Err(InvalidBase),
+            None => (authority, 443),
+        };
+        let host = HostPattern::parse(&host.to_ascii_lowercase());
+        match host {
+            Ok(host @ HostPattern::Exact(_)) if port > 0 => Ok(Self { text, host, port }),
             _ => Err(InvalidBase),
         }
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
     }
 
     /// The address of `path` there, which begins with no slash.
     pub fn at(&self, path: &str) -> String {
-        format!("{}{path}", self.0)
+        format!("{}{path}", self.text)
+    }
+
+    /// Requests by `method` to `path` there, as a credential's destination
+    /// has them, or to any path.
+    pub fn takes(&self, method: Method, path: Option<&str>) -> Destination {
+        let path = path.and_then(|path| PathPrefix::parse(&format!("/{path}")).ok());
+        Destination {
+            hosts: vec![self.host.clone()],
+            scheme: Scheme::Https,
+            port: self.port,
+            methods: vec![method],
+            paths: path.into_iter().collect(),
+        }
     }
 }
 
@@ -583,6 +619,8 @@ pub fn pieces(body: &str, most: usize, units: impl Fn(char) -> usize) -> Vec<&st
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     const CARD: &str = "card_01a09fee-045b-770b-b745-a62792bb8798";
@@ -738,10 +776,40 @@ mod tests {
             "https://api.telegram.org/?q=/",
             "https://user@api.telegram.org/",
             "https:///",
+            "https://a..b/",
+            "https://-a.example/",
+            "https://*.example.com/",
+            "https://bots.example:0/",
+            "https://bots.example:65536/",
+            "https://bots.example:443:443/",
+            "https://bots.example:/",
+            "https://bots.example:+443/",
+            "https://bots.example:-443/",
+            "https://bots.example: 443/",
             "api.telegram.org/",
             "",
         ] {
             assert_eq!(Base::parse(base.to_owned()), Err(InvalidBase), "{base}");
+        }
+    }
+
+    #[test]
+    fn what_a_base_takes_is_a_destination_there_and_nowhere_else() {
+        let base = Base::parse("https://Bots.Example:8443/".to_owned()).unwrap();
+        for (path, paths) in [
+            (None, json!([])),
+            (Some(""), json!(["/"])),
+            (
+                Some("api/chat.postMessage"),
+                json!(["/api/chat.postMessage"]),
+            ),
+        ] {
+            let takes = serde_json::to_value(base.takes(Method::Post, path)).unwrap();
+            let expected = json!({
+                "hosts": ["bots.example"], "scheme": "https", "port": 8443, "methods": ["POST"],
+                "paths": paths,
+            });
+            assert_eq!(takes, expected, "{path:?}");
         }
     }
 

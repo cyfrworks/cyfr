@@ -14,6 +14,8 @@ mod carried;
 mod conformance;
 #[path = "contracts/golden.rs"]
 mod golden;
+#[path = "contracts/schemas.rs"]
+mod schemas;
 #[path = "contracts/serving.rs"]
 mod serving;
 #[path = "contracts/suite.rs"]

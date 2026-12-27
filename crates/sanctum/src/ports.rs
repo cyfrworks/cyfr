@@ -5,9 +5,11 @@
 //! holds no store of its own, and reads through the transaction it is
 //! given.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use arca::{AthanorRead, SharedTx};
+use prima::chat::{Need, Platform};
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
 use prima::{Catalog, EntryRef, OpName, Refusal, ScopeSet, Seq, StreamName};
@@ -24,8 +26,15 @@ pub struct Ports {
     pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
     pub custody: Custody,
+    /// The chat platforms this home has a bridge to, and where each bridge
+    /// sends the tokens of a chat.
+    pub chats: Chats,
     pub tasks: Arc<dyn Tasks>,
 }
+
+/// What the bridge of each platform needs of the tokens a chat is paired
+/// with. Nobody pairs a chat of one that is not here.
+pub type Chats = BTreeMap<Platform, Vec<Need>>;
 
 /// Which attempt of a run and which step of a turn their owners hold open.
 /// A caller that says it is one is believed only by this.

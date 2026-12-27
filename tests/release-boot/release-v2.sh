@@ -104,10 +104,11 @@ release_assemble() {
   for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
   [ -z "$failed" ] || fail "the release did not build"
   rm -rf "${REL:?}"
-  mkdir -p "$REL/bin" "$REL/share/cyfr"
+  mkdir -p "$REL/bin" "$REL/share/cyfr/seed"
   cp "$target/$triple/release/cyfrd" "$target/$triple/release/cyfr-teller" "$REL/bin/" &&
     cp -R "$ROOT/web/prism/dist" "$REL/share/cyfr/prism" &&
-    tar --exclude=target --exclude=node_modules --exclude='*.tsbuildinfo' -C "$ROOT" -cf - seed | tar -C "$REL/share/cyfr" -xf - ||
+    tar --exclude=target --exclude=node_modules --exclude='*.tsbuildinfo' -C "$ROOT/seed" -cf - entries | tar -C "$REL/share/cyfr/seed" -xf - &&
+    cp -R "$ROOT/seed/aqua-v2" "$REL/share/cyfr/seed/aqua" ||
     fail "no release could be put at $REL"
   chmod -R a+rX "$REL"
 }

@@ -11,9 +11,9 @@
 use std::sync::Arc;
 
 use arca::{Head, Lane, WriteTx};
-use prima::chat::Platform;
+use prima::chat::{Credential, Need, Platform};
 use prima::confirm::Unconfirmable;
-use prima::dest::{Method, Scheme, Target};
+use prima::dest::{Destination, HostPattern, Method};
 use prima::digest::Digest;
 use prima::json;
 use prima::secret::{Secret, eq_ct};
@@ -33,6 +33,7 @@ use crate::live::whose;
 use crate::ops::ChannelPair;
 use crate::ops::channel::{ChannelPairArgs, ChannelUpdateArgs};
 use crate::people::known_by;
+use crate::ports::Chats;
 use crate::rates::{Client, Kind, Tried};
 use crate::rows::{
     Bridged, Carried, ChannelRow, EntryRow, PendingCode, StandingRow, StandingState,
@@ -76,10 +77,10 @@ const NO_OPENER: Refusal = Refusal::new(
     Reason::new("opener_not_found"),
     "There is no such token to connect with in your vault.",
 );
-const OPENS_ELSEWHERE: Refusal = Refusal::new(
+const NOT_CARRIED: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("opener_destination_mismatch"),
-    "The token to connect with may not be sent to slack.com, where Slack is connected to.",
+    Reason::new("chat_app_not_carried"),
+    "This CYFR has no bridge to that chat app.",
 );
 /// What a chat app does not need is refused as what it lacks is: its person
 /// would think that it is in use.
@@ -233,18 +234,51 @@ impl From<&ChannelPairArgs> for Through {
     }
 }
 
-/// Where Slack is asked for the address of a socket: all an opener is for.
-const OPENS_AT: Target<'_> = Target {
-    scheme: Scheme::Https,
-    host: "slack.com",
-    port: 443,
-    method: Method::Post,
-    path: "/api/apps.connections.open",
-};
+/// Why a credential that may be sent to `held` carries no chat of `platform`,
+/// whose bridge has it go as `need` says. It names what is lacking: its person
+/// typed where it may go, and types it again.
+fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusal {
+    let (token, reason) = match need.with {
+        Credential::Bot => ("bot's token", "bot_destination_mismatch"),
+        Credential::Opener => ("token to connect with", "opener_destination_mismatch"),
+    };
+    let Destination {
+        hosts,
+        port,
+        methods,
+        paths,
+        ..
+    } = &need.to;
+    let is_held = |host: &&HostPattern| held.hosts.iter().any(|it| host.is_within(it));
+    let (known, lacking): (Vec<_>, Vec<_>) = hosts.iter().partition(is_held);
+    // Where each host is one it may go to, it is how it goes there.
+    let hosts = if lacking.is_empty() { known } else { lacking };
+    let at = |host: &HostPattern| match port {
+        443 => host.to_string(),
+        port => format!("{host}:{port}"),
+    };
+    let hosts: Vec<_> = hosts.into_iter().map(at).collect();
+    let methods: Vec<_> = methods.iter().map(Method::word).collect();
+    let below = paths
+        .first()
+        .map_or_else(|| "any path".to_owned(), |path| format!("the path {path}"));
+    let message = format!(
+        "{} needs the {token} sent by {} to {} at {below}, and this credential may not go there. \
+         Where a credential may go is never widened: add the token again, with that allowed.",
+        platform.name(),
+        methods.join(" and "),
+        hosts.join(" and "),
+    );
+    Refusal {
+        message: message.into(),
+        ..Refusal::new(Class::InvalidArgument, Reason::new(reason), "")
+    }
+}
 
 /// Fails for a call of `channel.pair` that could pair nothing: nobody is
 /// asked to sign for it. Any other operation is none of this.
 pub(crate) fn may_be_paired(
+    chats: &Chats,
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     decl: &OpDecl,
@@ -256,29 +290,53 @@ pub(crate) fn may_be_paired(
     let written = json::write(&json::Value::Object(asked.0.clone()));
     let args: ChannelPairArgs = serde_json::from_str(&written)
         .map_err(|_| crate::cards::unshowable(&Unconfirmable::PreviewMismatch))?;
-    let theirs = Through::from(&args).is_theirs(rows, athanor);
+    let theirs = Through::from(&args).is_theirs(chats, rows, athanor);
     theirs.map_err(|why| why.at(Stage::Fresh))
 }
 
 impl Through {
-    /// Fails unless it names just what its platform takes, each a live
-    /// credential of `athanor`'s own vault, of the kind it is used as, and
-    /// one to connect with that may be sent where that is done.
-    pub(crate) fn is_theirs(&self, rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<(), Refusal> {
+    /// Fails unless its platform is one of `chats` and it names just what
+    /// that takes, each a live credential of `athanor`'s own vault, of the
+    /// kind it is used as, and one that may go everywhere the platform's
+    /// bridge sends it. What a platform signs with goes nowhere.
+    pub(crate) fn is_theirs(
+        &self,
+        chats: &Chats,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+    ) -> Result<(), Refusal> {
+        let needs = chats.get(&self.platform).ok_or(NOT_CARRIED)?;
         let taken = (has_opener(self.platform), posts(self.platform));
         if (self.opener.is_some(), self.signer.is_some()) != taken {
             return Err(OTHER_CREDENTIALS);
         }
-        for (named, kind, none) in [
-            (Some(self.bot), CredentialKind::Chat, NO_BOT),
-            (self.opener, CredentialKind::Chat, NO_OPENER),
-            (self.signer, CredentialKind::Signing, NO_SIGNING_SECRET),
+        for (named, kind, goes, none) in [
+            (
+                Some(self.bot),
+                CredentialKind::Chat,
+                Some(Credential::Bot),
+                NO_BOT,
+            ),
+            (
+                self.opener,
+                CredentialKind::Chat,
+                Some(Credential::Opener),
+                NO_OPENER,
+            ),
+            (
+                self.signer,
+                CredentialKind::Signing,
+                None,
+                NO_SIGNING_SECRET,
+            ),
         ] {
-            if let Some(entry) = named {
-                let found = credential(rows, athanor, entry, kind)?.ok_or(none)?;
-                if named == self.opener && !found.destination.covers(&OPENS_AT) {
-                    return Err(OPENS_ELSEWHERE);
-                }
+            let Some(entry) = named else {
+                continue;
+            };
+            let found = credential(rows, athanor, entry, kind)?.ok_or(none)?;
+            let mut needs = needs.iter().filter(|need| Some(need.with) == goes);
+            if let Some(need) = needs.find(|need| !need.to.is_within(&found.destination)) {
+                return Err(goes_elsewhere(self.platform, need, &found.destination));
             }
         }
         Ok(())

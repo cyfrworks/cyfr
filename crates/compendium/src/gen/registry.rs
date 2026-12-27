@@ -75,6 +75,8 @@ pub mod registry {
             recorded: true,
             resource: None,
             labels: &[("namespaces", "Namespaces"), ("registries", "Registries")],
+            summary: "The registries everyone here uses unless they choose others.",
+            args_schema: None,
             title: "Registries for everyone",
             sentence: None,
         };
@@ -159,6 +161,8 @@ pub mod registry {
             recorded: true,
             resource: None,
             labels: &[("namespaces", "Namespaces"), ("registries", "Registries")],
+            summary: "Which registries you use, and which namespaces come from each.",
+            args_schema: None,
             title: "Registries",
             sentence: None,
         };

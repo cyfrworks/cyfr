@@ -68,6 +68,10 @@ pub mod crew {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            summary: "Your crew, and what each is told and may use.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+            ),
             title: "Crew",
             sentence: None,
         };
@@ -138,7 +142,7 @@ pub mod crew {
                 ::prima::op::check_text("text", value, 0, 16384)?;
             }
             if let Some(value) = &self.tools {
-                ::prima::op::check_len("tools", value.len(), 0, 32)?;
+                ::prima::op::check_len("tools", value.len(), 0, 48)?;
                 for item in value {
                     ::prima::op::check_text("tools", item, 1, 65)?;
                 }
@@ -188,6 +192,8 @@ pub mod crew {
                 ("text", "Told"),
                 ("tools", "May use"),
             ],
+            summary: "Add one to your crew, or change what one of them is told and may use.",
+            args_schema: None,
             title: "Change your crew",
             sentence: None,
         };
@@ -252,7 +258,7 @@ pub mod crew {
                 9007199254740991,
             )?;
             ::prima::op::check_text("text", &self.text, 0, 16384)?;
-            ::prima::op::check_len("tools", self.tools.len(), 0, 32)?;
+            ::prima::op::check_len("tools", self.tools.len(), 0, 48)?;
             for item in &self.tools {
                 ::prima::op::check_text("tools", item, 1, 65)?;
             }

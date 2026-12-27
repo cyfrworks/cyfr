@@ -13,12 +13,17 @@
 // They set the home up by the link its operator was given; store a model's
 // key; ask their Aqua something and let the key be used; stop a turn before
 // its answer, after it and as it comes; look the weather up in a tincture;
-// pair a chat and are answered there. Then the home's memory, its folder and
-// all that every part wrote are searched for the key and the bot's token, in
-// every form `scan.mjs` lists, and the home closes and opens again.
+// have their Aqua keep a note and ask them something with a card, and answer
+// that on the thread's canvas; pair a chat with their bot on Telegram, on
+// Discord and on WhatsApp, are refused one whose token may not go where it
+// has to, and are answered in each. Then the home's memory, its folder and
+// all that every part wrote are searched for the key, the bots' tokens and
+// the secret WhatsApp's posts are signed with, in every form `scan.mjs`
+// lists. The home closes and opens again: the chats go on, the card is on
+// the canvas as it was answered, and what was said before is remembered.
 //
 // It needs Docker, openssl, Chrome, Node and what builds the parts. Built,
-// it takes about a minute, and it removes all it made. One that fails says at
+// it takes under a minute, and it removes all it made. One that fails says at
 // which step and how each part stands, and nothing anyone wrote or was
 // written; --keep leaves its containers for whoever looks why.
 
@@ -28,14 +33,18 @@ import { readFile } from "node:fs/promises";
 
 import { inventory } from "../../../crates/teller/tests/custody-proof/scan.mjs";
 import { browser, click, says, until } from "../../../web/prism/test/browser.mjs";
-import { APP, FORM, TINCTURE, lookUp, person, say } from "../../../web/prism/test/person.mjs";
+import { APP, FORM, TINCTURE, lookUp, say } from "../../../web/prism/test/person.mjs";
+import { person } from "./acts.mjs";
 import { HOME, PARTS, USERS, heldIn, keeping, stack } from "./stack.mjs";
 
 const KERNEL = /^https:\/\/home\.test\/(login|setup)?(#.*)?$/;
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
-const TOKEN = `${randomBytes(5).readUIntBE(0, 5)}:AA${randomBytes(25).toString("base64url")}`;
-/** The chat the world's person writes in, as Telegram's ids are sent. */
-const CHAT = 4729;
+/** The token of the bot in each chat app, and what Meta signs with for the app that WhatsApp's is of. */
+const TELEGRAM = `${randomBytes(5).readUIntBE(0, 5)}:AA${randomBytes(25).toString("base64url")}`;
+const DISCORD = [randomBytes(14), randomBytes(4), randomBytes(28)].map((part) => part.toString("base64url")).join(".");
+const WHATSAPP = `EAA${randomBytes(90).toString("base64url")}`;
+const SIGNS = randomBytes(16).toString("hex");
+const SECRETS = { key: KEY, "Telegram token": TELEGRAM, "Discord token": DISCORD, "WhatsApp token": WHATSAPP, "app secret": SIGNS };
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -46,12 +55,14 @@ const step = (what) => {
   console.log(`ok  ${((performance.now() - began) / 1000).toFixed(1).padStart(5)} s  ${what}`);
 };
 
-/** Every form of the two secrets, by its name. */
-const secrets = inventory({ key: KEY, token: TOKEN });
+/** Every form of the secrets, by its name. */
+const secrets = inventory(SECRETS);
+/** The same of the word the home makes for Meta, from when it was shown. It is the home's to read, and nobody's to keep. */
+const word = {};
 /** `text` with the name of a form in the place of each that is in it. */
 function redacted(text) {
   let bytes = Buffer.from(text);
-  for (const [name, form] of Object.entries(secrets))
+  for (const [name, form] of Object.entries({ ...secrets, ...word }))
     for (let at = bytes.indexOf(form); at >= 0; at = bytes.indexOf(form))
       bytes = Buffer.concat([bytes.subarray(0, at), Buffer.from(`[${name}]`), bytes.subarray(at + form.length)]);
   return bytes.toString();
@@ -109,7 +120,7 @@ const home = await starting.catch(dies);
 if (ending) await ending.then(() => process.exit());
 opening = browser({ flags: home.flags });
 const page = await opening.catch(dies);
-const { answer, sign, store } = person(page, KERNEL);
+const { answer, asksToPair, pair, press, sign, store } = person(page, KERNEL);
 step("the home is ready: cyfrd, cyfr-teller, Locus and the edge, each under a user of its own");
 
 // ── what the page was told ────────────────────────────────────
@@ -119,21 +130,32 @@ const frames = () => Buffer.from(page.carried.map(({ text }) => text).join("\n")
 /** What the kernel's socket carried, in order. */
 const carried = () => page.carried.map(({ sent, text }) => ({ sent, ...JSON.parse(text) }));
 
+const over = ({ states }) => ["answered", "stopped", "failed"].includes(states.at(-1));
 /** Each turn the thread told of, in order: its states, and what the Aqua said in it. */
 function turns() {
   const all = new Map();
-  let last;
-  for (const { t, data } of carried()) {
-    if (t !== "ev") continue;
-    if (data.turn) {
-      last = all.get(data.turn.id) ?? { id: data.turn.id, states: [], replies: [] };
-      all.set(last.id, last);
-      last.states.push(data.turn.state);
-    } else if (data.message && "aqua" in data.message.author) last.replies.push(data.message.body);
+  const heard = new Set();
+  let [last, replies] = [undefined, []];
+  for (const { t, seq, data } of carried()) {
+    // A thread that is shown anew is told again from where it begins.
+    if (t !== "ev" || !(data.turn || data.message) || heard.has(seq)) continue;
+    heard.add(seq);
+    if (data.message) {
+      if ("aqua" in data.message.author) replies.push(data.message.body);
+      continue;
+    }
+    const { id, state } = data.turn;
+    const isNew = !all.has(id);
+    const turn = all.get(id) ?? { id, states: [], replies: [] };
+    all.set(id, turn);
+    turn.states.push(state);
+    // One that is told of once it is over is told of behind what was said in it. Whatever else was said is of the one before.
+    (isNew && over(turn) ? turn : (last ?? turn)).replies.push(...replies);
+    [last, replies] = [turn, []];
   }
+  last?.replies.push(...replies);
   return [...all.values()];
 }
-const over = ({ states }) => ["answered", "stopped", "failed"].includes(states.at(-1));
 
 /** Says `text` in the application, and answers the number of the turn it begins. */
 async function ask(text) {
@@ -160,14 +182,93 @@ async function askHeld(text, how = "slowly") {
 }
 const stop = () => page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Stop").click());
 
-// ── the two secrets ───────────────────────────────────────────
+/** Whether `schema`, as far as those of the tools go, takes `value`. */
+function takes({ type, properties = {}, required = [], additionalProperties, items, enum: one }, value) {
+  if (one && !one.includes(value)) return false;
+  if (type === "array") return Array.isArray(value) && value.every((item) => takes(items, item));
+  if (type === "object") return required.every((name) => name in value) && Object.entries(value).every(([name, member]) => (name in properties ? takes(properties[name], member) : additionalProperties !== false));
+  return type === undefined || (type === "integer" ? Number.isInteger(value) : typeof value === type);
+}
+/** Asks for what the model calls `tool` for, and answers what the tool came to: as the model was told it, and as it then said. */
+async function askFor(text, tool) {
+  const before = (await model()).length;
+  const done = outcome(await ended(await ask(text)));
+  const [first, then, ...more] = (await model()).slice(before);
+  const [call, came] = then.body.input.slice(-2);
+  assert.deepEqual([call.type, call.name, came.type, came.call_id, more.length], ["function_call", tool, "function_call_output", call.call_id, 0]);
+  const { parameters } = first.body.tools.find(({ name }) => name === tool);
+  assert.ok(takes(parameters, JSON.parse(call.arguments)), `${tool} is called as it was told it is`);
+  assert.deepEqual(done, answered(`${tool} came to ${came.output}`));
+  return JSON.parse(came.output);
+}
+
+/** The cards on the canvas that is open, as they are drawn. */
+const drawn = () =>
+  page.call(TINCTURE, () => {
+    const texts = (card, selector) => [...card.querySelectorAll(selector)].map((made) => made.textContent.trim());
+    return [...document.querySelectorAll("article.item")].map((card) => ({ says: texts(card, ".title, .mark"), offers: texts(card, ".answer-form button"), picked: texts(card, ".answered .picked") }));
+  });
+/** Opens the thread's canvas, and answers its cards once it has any. */
+async function canvas() {
+  await page.call(APP, click, "button", "Canvas");
+  await page.waitFor(TINCTURE, "a card on the canvas", () => document.querySelector("article.item") !== null);
+  return drawn();
+}
+
+/** What is said to the Aqua to be found again: noted by it, and remembered of its person. */
+const NOTE = "The lilacs bloom in May";
+const SAID = "We planted the orchard in April";
+/** What is written from each chat, and to Discord's bot while nobody listens. */
+const HELLO = { Telegram: "Hello from my phone", Discord: "Hello from Discord", WhatsApp: "Hello from WhatsApp" };
+const MEANWHILE = "Written while nobody listened";
+const AFTERWARDS = "Written once somebody did";
+const WRITES = { Telegram: home.telegram, Discord: home.discord, WhatsApp: home.whatsapp };
+/** Where the bot of each chat app speaks, to whom and by which token, and its words in what it sends there. */
+const BOTS = {
+  Telegram: { host: "api.telegram.org", path: "/bot{}/sendMessage", token: TELEGRAM, reads: ({ chat_id, text }) => [chat_id, text], whom: 4729 },
+  Discord: { host: "discord.com", path: "/api/v10/channels/1300000000000000004/messages", token: DISCORD, reads: ({ content }) => [undefined, content], whom: undefined },
+  WhatsApp: { host: "graph.facebook.com", path: "/v27.0/100000000000002/messages", token: WHATSAPP, reads: ({ to, text }) => [to, text.body], whom: "+12025550143" },
+};
+/** All the bot of `app` said there, which was all said to the one it is paired with and by its own token. */
+async function spoken(app) {
+  const { host, path, token, reads, whom } = BOTS[app];
+  return (await home.asked())
+    .filter((request) => request.host === host && request.path !== "/bot{}/getUpdates")
+    .map((request) => {
+      const [to, words] = reads(request.body);
+      assert.deepEqual([request.method, request.path, request.credential, to], ["POST", path, sha256(token), whom]);
+      return words;
+    });
+}
+/** Waits for the Aqua's answer to `text` in `app`: said to the model once, asked of it once, and answered there once. */
+async function answeredIn(app, text) {
+  const answers = async () => (await spoken(app)).filter((words) => words === `You said: ${text}`).length;
+  await until(`the Aqua's answer in ${app}`, async () => (await answers()) > 0, 60_000);
+  const told = (await model()).map(({ body }) => body.input.filter(({ role }) => role === "user").map(({ content }) => content[0].text));
+  const times = Math.max(...told.map((said) => said.filter((words) => words === text).length));
+  assert.deepEqual([times, told.filter((said) => said.at(-1) === text).length, await answers()], [1, 1, 1]);
+}
+/** Sends the code from `app`, which its bot answers first of all, and then a message, by `writes`. */
+async function talks(app, { code }, writes = WRITES[app]) {
+  await WRITES[app](code);
+  await until(`the word of the bot in ${app} that the chat is paired`, async () => (await spoken(app)).length > 0);
+  await writes(HELLO[app]);
+  await answeredIn(app, HELLO[app]);
+  const [paired, ...rest] = await spoken(app);
+  assert.match(paired, new RegExp(`^This chat is paired with your CYFR\\. .* ${app} can read every message`));
+  assert.deepEqual(rest, [`You said: ${HELLO[app]}`]);
+}
+/** Each socket to Discord's Gateway: where, by which token, and the session it began or went on with, and from where on. */
+const sockets = async () => (await home.asked()).filter(({ host }) => host.endsWith(".discord.gg")).map(({ host, path, credential, body: { op, session_id, seq } }) => [host, path, credential, op, session_id, seq]);
+
+// ── the secrets ───────────────────────────────────────────────
 
 /** What every part of the home knows: the search that finds it looks in the right place. */
 const known = { "the home's id": Buffer.from(HOME) };
 
-/** Fails unless all the memory of `role` was read, and holds what is known and neither secret. */
-async function holdsNeither(role) {
-  const seen = await home.memory(role, { ...secrets, ...known });
+/** Fails unless all the memory of `role` was read, and holds what is known and nothing of `wanted`. */
+async function holdsNone(role, wanted = secrets) {
+  const seen = await home.memory(role, { ...wanted, ...known });
   assert.ok(seen.whole, `all of its memory was read: ${JSON.stringify(seen)}`);
   holds(`the memory of ${role}`, seen.found, Object.keys(known));
   return seen;
@@ -232,7 +333,7 @@ try {
   let during;
   for (const [how, then] of [["slowly", "Go on"], ["silently", "And on"]]) {
     const pending = await askHeld("Tell me", how);
-    during ??= await holdsNeither("cyfrd");
+    during ??= await holdsNone("cyfrd");
     await stop();
     assert.deepEqual(outcome(await ended(pending.turn)), { states: ["stopped"], replies: [] });
     await until(`the model hung up on, that was to answer ${how}`, async () => (await model())[pending.request].hung_up);
@@ -285,45 +386,106 @@ try {
   await page.call(APP, click, ".pane button", "Close");
   step("the seed tincture asks through the kernel, the web reagent runs on Locus behind a card for its address, and the weather is drawn");
 
-  // ── 6. a chat ───────────────────────────────────────────────
-  await store("chat", "Telegram bot", TOKEN, "api.telegram.org");
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
-  await page.call(APP, click, "button", "Pair a chat");
-  await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
-  await answer("Pair a chat", "Sign");
-  await sign();
-  await page.waitFor(KERNEL, "the pairing code", says, FORM, "Send this code to your bot");
-  const code = await page.call(KERNEL, () => document.querySelector("dialog.form p").textContent);
-  await page.call(KERNEL, click, "dialog.form button", "Close");
-  const sent = async () => (await home.asked()).filter(({ path }) => path === "/bot{}/sendMessage");
-  await home.telegram(code);
-  await until("the bot's word that the chat is paired", async () => (await sent()).length === 1);
-  await home.telegram("Hello from my phone");
-  await until("the Aqua's answer in the chat", async () => (await sent()).length === 2, 60_000);
-  const messages = await sent();
-  const theirs = [CHAT, sha256(TOKEN)];
-  assert.deepEqual(messages.map(({ body, credential }) => [body.chat_id, credential]), [theirs, theirs]);
-  assert.match(messages[0].body.text, /^This chat is paired with your CYFR\./);
-  assert.equal(messages[1].body.text, "You said: Hello from my phone");
+  // ── 6. what the Aqua itself does, and a card it asks with ───
+  const offered = Object.fromEntries((await model()).at(-1).body.tools.map(({ name, parameters }) => [name, parameters]));
+  const needs = Object.entries({ put_cards: ["cards"], "note-add": ["body"], "memory-recall": ["about"] });
+  assert.deepEqual(needs.map(([tool]) => [tool, offered[tool]?.required]), needs);
+  const { added } = await askFor(`Keep a note: ${NOTE}`, "note-add");
+  assert.equal(typeof added.note, "string");
+  await page.call(APP, click, ".rail button", "Settings");
+  await page.call(APP, click, ".sections button", "Your Aqua");
+  await page.waitFor(APP, "the note among the person's own", (note) => [...document.querySelectorAll(".row")].some((row) => row.textContent.includes(note) && row.textContent.includes("your Aqua")), NOTE);
+  await page.call(APP, click, ".rail button", "Threads");
+  assert.deepEqual(outcome(await ended(await ask(SAID))), answered(`You said: ${SAID}`));
+  step("the model is told what each tool takes, by a schema it calls it by; it keeps a note, which is among its person's own");
+
+  const question = "Which day do we meet?";
+  const { put } = await askFor(`Ask me: ${question}`, "put_cards");
+  assert.deepEqual(await canvas(), [{ says: [question, "Needs you"], offers: ["Monday", "Tuesday"], picked: [] }]);
+  const before = turns().length;
+  await press(".answer-form button", "Tuesday");
+  await until("the card answered on the canvas", async () => (await drawn())[0].picked.length > 0);
+  const settled = [{ says: [question, "Answered"], offers: [], picked: ["✓ Tuesday"] }];
+  assert.deepEqual(await drawn(), settled);
+  // One press is one act, which the home took as the canvas's.
+  const ofFrames = carried().filter(({ t }) => t === "frame");
+  const [act, ...others] = ofFrames.filter(({ sent, msg }) => sent && msg.t === "card");
+  assert.deepEqual([act.msg.acts.map(({ card, act, picked }) => [card, act, picked]), others], [[[put.cards[0].card, "answer", [1]]], []]);
+  const taken = ofFrames.find(({ sent, frame_id, msg }) => !sent && frame_id === act.frame_id && msg.t === "result" && msg.id === act.msg.id);
+  assert.deepEqual(taken.msg.ok, { accepted: {} });
+  await page.call(APP, click, "button", "Messages");
+  await until("a turn for the answered card", () => turns().length > before);
+  const told = `Answered ${put.cards[0].key} "${question}": "Tuesday"`;
+  assert.deepEqual(outcome(await ended(before)), answered(`You said: ${told}`));
+  step("a card its Aqua asks with is on the thread's canvas; its person presses an answer there, and the Aqua is told which");
+
+  // ── 7. chats ────────────────────────────────────────────────
+  await store("chat", "Telegram bot", TELEGRAM, "api.telegram.org");
+  await talks("Telegram", await pair("Telegram", "Telegram bot"));
   step("a chat is paired by its code and told so, and a message from it is answered there, the token placed in the path by the teller");
 
-  // ── 7. custody ──────────────────────────────────────────────
-  const world = await home.memory("world", secrets);
-  assert.ok(world.found.includes("key as it is") && world.found.includes("token as it is"), "the search finds both where they were sent");
-  const after = await holdsNeither("cyfrd");
-  const locus = await holdsNeither("locus");
-  step(`all ${after.mapped} bytes of cyfrd's memory hold neither secret, nor did the ${during.mapped} it had with a request under way, nor do Locus's ${locus.mapped}; the world's hold both`);
+  await store("chat", "Discord bot that cannot listen", DISCORD, "discord.com");
+  const cards = () => carried().filter(({ t, data }) => t === "ev" && data.verdicts).length;
+  const raised = cards();
+  await asksToPair("Discord", "Discord bot that cannot listen");
+  const lacks = await until("why it is not paired", () => page.call(KERNEL, () => document.querySelector("dialog.form[open] .status")?.textContent));
+  assert.match(lacks, /^Discord needs the bot's token sent by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential may not go there\./);
+  // Each page numbers its calls from the first.
+  const asked = carried().findLast(({ sent, op }) => sent && op === "channel.pair");
+  const { refusal } = carried().findLast(({ sent, t, id }) => !sent && t === "ret" && id === asked.id);
+  assert.deepEqual([refusal.class, refusal.reason], ["invalid_argument", "bot_destination_mismatch"]);
+  assert.deepEqual([await page.call(KERNEL, () => document.querySelector("dialog.system").open), cards()], [false, raised]);
+  await page.call(KERNEL, click, "dialog.form button", "Cancel");
+  step("a bot whose token may not go where its app has it go is not paired: the form says what is lacking, and nobody is asked to sign");
 
-  const said = { "what was said": Buffer.from("Hello from my phone") };
+  await store("chat", "Discord bot", DISCORD, "discord.com, *.discord.gg", "GET, POST");
+  const paired = await pair("Discord", "Discord bot");
+  // What is written before a bot listens at all is told to nobody.
+  await until("the bot listening on Discord", async () => (await sockets()).length > 0);
+  await talks("Discord", paired);
+  const { number } = await home.discord(MEANWHILE, { closing: 4000 });
+  await answeredIn("Discord", MEANWHILE);
+  // Had it come again, that would have been before this.
+  await home.discord(AFTERWARDS);
+  for (const text of [AFTERWARDS, MEANWHILE]) await answeredIn("Discord", text);
+  assert.deepEqual(await sockets(), [
+    ["gateway.discord.gg", "/?v=10&encoding=json", sha256(DISCORD), 2, undefined, undefined],
+    ["gateway-slice.discord.gg", "/?v=10&encoding=json", sha256(DISCORD), 6, "slice-session", number - 1],
+  ]);
+  step("a bot on Discord listens on a socket the teller put its token into; closed, its session goes on where it said to, and what was written meanwhile is answered once");
+
+  await store("chat", "WhatsApp bot", WHATSAPP, "graph.facebook.com");
+  await store("signing", "WhatsApp app", SIGNS, "graph.facebook.com");
+  const { code, address, word: given } = await pair("WhatsApp", "WhatsApp bot", "WhatsApp app");
+  Object.assign(word, inventory({ "verify token": given }));
+  assert.match(address, /^https:\/\/home\.test\/chat\/whatsapp\/std_[0-9a-f-]{36}$/);
+  assert.equal((await home.subscribes({ address, word: "another", secret: SIGNS })).status, 401);
+  assert.deepEqual(await home.subscribes({ address, word: given, secret: SIGNS }), { status: 200, said: "1158201444" });
+  await talks("WhatsApp", { code }, async (text) => {
+    // Signed by anybody else, the same is nobody's.
+    assert.equal((await home.whatsapp(text, { forged: true })).status, 401);
+    assert.equal((await home.whatsapp(text)).status, 200);
+  });
+  step("WhatsApp's posts are taken at the address and by the word its person was shown, each signed with the app's secret; what somebody else signed is refused and answered by nobody");
+
+  // ── 8. custody ──────────────────────────────────────────────
+  holds("what the socket carried", heldIn(frames(), secrets), []);
+  const world = await home.memory("world", { ...secrets, ...word });
+  for (const name of [...Object.keys(SECRETS), "verify token"]) assert.ok(world.found.includes(`${name} as it is`), `the search finds the ${name} where it was sent`);
+  const after = await holdsNone("cyfrd");
+  const locus = await holdsNone("locus", { ...secrets, ...word });
+  step(`all ${after.mapped} bytes of cyfrd's memory hold none of the ${Object.keys(SECRETS).length} secrets, nor did the ${during.mapped} it had with a request under way, nor do Locus's ${locus.mapped}; the world's hold them all`);
+
+  const said = Object.fromEntries(Object.entries(HELLO).map(([app, text]) => [`what was said on ${app}`, Buffer.from(text)]));
+  const wanted = { ...secrets, ...word, ...said };
   const files = await home.folder();
-  holds("the home's folder, open,", heldIn(files, { ...secrets, ...said }), Object.keys(said));
+  holds("the home's folder, open,", heldIn(files, wanted), Object.keys(said));
   for (const file of ["./home.db", "./home.db-wal"]) assert.ok(files.includes(`${file}\0`), `${file} was searched`);
   assert.equal(await home.stop(), 0);
-  holds("the home's folder, closed,", heldIn(await home.folder(), { ...secrets, ...said }), Object.keys(said));
+  holds("the home's folder, closed,", heldIn(await home.folder(), wanted), Object.keys(said));
   const logs = Object.fromEntries(await Promise.all(PARTS.map(async (role) => [role, await home.log(role)])));
-  for (const [role, log] of Object.entries(logs)) holds(`the log of ${role}`, heldIn(log, { ...secrets, ...said }), []);
-  step(`neither is in the ${files.length} bytes of its folder, home.db and its log among them, open or closed, nor in what any part wrote`);
+  for (const [role, log] of Object.entries(logs)) holds(`the log of ${role}`, heldIn(log, wanted), []);
+  step(`none is in the ${files.length} bytes of its folder, home.db and its log among them, open or closed, nor in what any part wrote; nor is the word the home made for Meta`);
 
   // ── the same home, opened again ─────────────────────────────
   await home.start();
@@ -331,14 +493,26 @@ try {
   await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
   const again = await ask("Are you still there?");
   assert.deepEqual(outcome(await ended(again)), answered("You said: Are you still there?"));
-  await home.telegram("And here?");
-  await until("the Aqua's answer in the chat", async () => (await sent()).some(({ body }) => body.text === "You said: And here?"), 60_000);
+  for (const [app, writes] of Object.entries(WRITES)) {
+    await writes(`And on ${app}?`);
+    await answeredIn(app, `And on ${app}?`);
+  }
+  // Nothing from before was answered again.
+  for (const [app, text] of [...Object.entries(HELLO), ["Discord", MEANWHILE]]) await answeredIn(app, text);
+  assert.deepEqual((await sockets()).slice(2).map(([host, , , op, session]) => [host, op, session]), [["gateway-slice.discord.gg", 6, "slice-session"]]);
+  step("the home ends with 0 when it is asked to and opens again: the same page and the same chats go on with it, Discord's in the session it had");
+
+  assert.deepEqual(await canvas(), settled);
+  await page.call(APP, click, "button", "Messages");
+  const { recalled } = await askFor("What do you remember of orchard", "memory-recall");
+  assert.ok(recalled.memories.some(({ kind, text }) => kind === "person" && text === SAID), "what was said before the home closed is remembered");
+  step("the card is on the canvas as it was answered, and the Aqua, asked what it remembers, is told what was said before the home closed");
+
   assert.equal(await home.stop(), 0);
   const status = (await home.log("cyfrd")).toString().split("\n").filter((line) => line.startsWith('{"t":')).map((line) => JSON.parse(line));
   // It says that it rests where nobody comes for a while, as before a browser that is slow to open, and that it is at work again. Whatever else it says is held to.
   const steps = status.filter(({ t }) => t !== "idle" && t !== "busy");
   assert.deepEqual(steps.map(({ t, generation }) => (t === "exit" ? [t, generation] : [t])), [["ready"], ["exit", 1], ["ready"], ["exit", 2]]);
-  step("the home ends with 0 when it is asked to, opens again, and the same page and the same chat go on with it");
 
   // A browser's own request for an icon, the tincture's focus at load, which a frame is not given,
   // and the socket's tries while the home was closed.
@@ -351,7 +525,7 @@ try {
   // How many, and nothing read of them: one that does not read is as likely why.
   const sent = page.carried.filter((frame) => frame.sent).length;
   console.error(`the page had ${page.troubles.length} troubles, and its socket carried ${sent} frames out and ${page.carried.length - sent} in`);
-  for (const role of PARTS) console.error(await home.report(role, secrets).catch(String));
+  for (const role of PARTS) console.error(await home.report(role, { ...secrets, ...word }).catch(String));
 } finally {
   await ends();
 }

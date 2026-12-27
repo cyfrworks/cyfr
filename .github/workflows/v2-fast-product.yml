@@ -64,7 +64,8 @@ jobs:
           [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
-      # What main last built of this lockfile with this release of Rust.
+      # What main last built of this lockfile with this release of Rust, or else
+      # of another: a change of either builds again what it changes alone.
       - &cargo-cache
         name: Set out Cargo's cache
         id: cache
@@ -75,7 +76,9 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
-          restore-keys: v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+          restore-keys: |
+            v2-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            v2-cargo-${{ runner.os }}-
 
       - name: Compile contracts-gen and workspace-check
         run: |

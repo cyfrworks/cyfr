@@ -14,10 +14,10 @@ mod wire;
 
 use prima::chat::{
     Base, BridgeCx, BridgeError, BridgeRequest, Came, ChatBridge, Credential, Delivered,
-    InboundSink, InvalidBase, Outbound, Platform, Pushed, RawPush, Socket, SocketRequest,
-    Transport, pieces,
+    InboundSink, Need, Outbound, Platform, Pushed, RawPush, Socket, SocketRequest, Transport,
+    pieces,
 };
-use prima::dest::Method;
+use prima::dest::{HostPattern, Method};
 use prima::json::{self, Value, object};
 use prima::task::BoxFuture;
 use prima::teller::{Placement, Template};
@@ -27,6 +27,12 @@ use wire::{Heard, Place};
 /// Where Discord's API is, and where a bot first asks for a socket.
 pub const API: &str = "https://discord.com/";
 pub const GATEWAY: &str = "https://gateway.discord.gg/";
+
+/// Where the version of the API this bridge speaks is.
+const REST: &str = "api/v10";
+/// Where Discord has a bot come back to a session: at a name of its choosing
+/// below this one.
+const RESUMES_BELOW: &str = "*.discord.gg";
 
 /// Discord turns away whoever does not say what it is.
 const AGENT: &str = "DiscordBot (https://cyfr.run, 1)";
@@ -48,11 +54,8 @@ enum Then {
 impl Discord {
     /// The API at `api` and the Gateway at `gateway`, each `https`: Discord's
     /// own, or those of a server of one's own that speaks as it does.
-    pub fn new(api: String, gateway: String) -> Result<Self, InvalidBase> {
-        Ok(Self {
-            api: Base::parse(api)?,
-            gateway: Base::parse(gateway)?,
-        })
+    pub const fn new(api: Base, gateway: Base) -> Self {
+        Self { api, gateway }
     }
 
     fn request(&self, path: &str, body: &Value) -> Result<BridgeRequest, BridgeError> {
@@ -60,7 +63,7 @@ impl Discord {
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
         Ok(BridgeRequest {
             method: Method::Post,
-            url: self.api.at(&format!("api/v10/{path}")),
+            url: self.api.at(&format!("{REST}/{path}")),
             headers: vec![
                 header("content-type", "application/json"),
                 header("user-agent", AGENT),
@@ -178,6 +181,23 @@ impl ChatBridge for Discord {
 
     fn transport(&self) -> Transport {
         Transport::Socket
+    }
+
+    /// Every channel has a path of its own, and one stands here for them
+    /// all. A socket that may not be come back to loses what was written
+    /// while there was none.
+    fn needs(&self) -> Vec<Need> {
+        // It posts to a chat's channel, and to whatever a press is answered
+        // at, neither of which is known before there is one.
+        let says = self.api.takes(Method::Post, Some(REST));
+        let mut opens = self.gateway.takes(Method::Get, Some(""));
+        opens.hosts.extend(HostPattern::parse(RESUMES_BELOW));
+        [says, opens]
+            .map(|to| Need {
+                with: Credential::Bot,
+                to,
+            })
+            .into()
     }
 
     /// Goes on with the session there was, over one socket after another, or

@@ -30,6 +30,8 @@ A tool is named here as `note.add`; where your own list has `note-add`, it is th
 | use a tool of a server the person connected | `toolserver.list` for what it offers and takes, then `toolserver.call` |
 | show something to look at, answer or keep track of | `put_cards`, and `card.list` for the cards there are |
 
+To read a page, call `run.start {"entry": "r:local.http:2.0.4", "function": "api#read", "input": {"url": "https://example.com"}}`: it answers the page as Markdown, and `api#links` takes the same and answers the page's links.
+
 A call that changes something, or leaves this CYFR, may ask the person first: CYFR shows them what would be done, and the answer comes back to you by itself. A no is an answer: say what is left undone, and look for no way around it. When a call's outcome is not known, say so and check before you make it again.
 
 ## Threads

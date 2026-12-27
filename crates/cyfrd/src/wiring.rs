@@ -11,15 +11,18 @@ use aqua::Aqua;
 use aqua::seed::Shipped as OfAqua;
 use aqua_memory::AquaMemory;
 use arca::{Store, StoreError, WallTime};
+use bridge_discord::Discord;
+use bridge_slack::Slack;
 use bridge_telegram::Telegram;
+use bridge_whatsapp::WhatsApp;
 use compendium::{Compendium, Shipped};
 use emissary::{Emissary, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
 use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
-use prima::chat::ChatBridge;
+use prima::chat::{Base, ChatBridge};
 use prima::task::{Canceller, Exit, Tasks, Token};
 use prima::{Reason, Refusal};
-use sanctum::{Custody, Foundation, Ports, Sanctum, Unfollowed};
+use sanctum::{Custody, Followed, Foundation, Ports, Sanctum, Unfollowed};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 
@@ -67,15 +70,31 @@ impl Prepared {
         let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
         let ships = |at| Ok((Shipped::all(at)?, OfAqua::read(at)?));
         let seed = d.seed.as_deref().map(ships).transpose();
-        let telegram = d.telegram_api.as_deref().unwrap_or(bridge_telegram::API);
-        let telegram =
-            Telegram::new(telegram.to_owned()).map_err(|why| wrong("telegram_api", &why))?;
+        // Where a platform is, as the description says or as itself has it.
+        let at = |name: &str, said: &Option<String>, own: &str| {
+            Base::parse(said.as_deref().unwrap_or(own).to_owned()).map_err(|why| wrong(name, &why))
+        };
+        let telegram = at("telegram_api", &d.telegram_api, bridge_telegram::API)?;
+        let discord = at("discord_api", &d.discord_api, bridge_discord::API)?;
+        let gateway = at(
+            "discord_gateway",
+            &d.discord_gateway,
+            bridge_discord::GATEWAY,
+        )?;
+        let whatsapp = at("whatsapp_api", &d.whatsapp_api, bridge_whatsapp::API)?;
+        // Its sockets are dialed at Slack's own names alone.
+        let slack = at("slack", &None, bridge_slack::API)?;
         let outward = Arc::new(Outward::new(d.egress.clone(), trusts(&[])?));
         let hosts = d.listeners.iter().map(|it| (it.ingress, it.hosts.clone()));
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
             seed: seed.map_err(|why: Refusal| wrong("seed", &why))?,
-            bridges: vec![Box::new(telegram)],
+            bridges: vec![
+                Box::new(Telegram::new(telegram)),
+                Box::new(Slack::new(slack)),
+                Box::new(Discord::new(discord, gateway)),
+                Box::new(WhatsApp::new(whatsapp)),
+            ],
             site: Site {
                 hosts: hosts.collect(),
                 directory: d.directory.as_str().to_owned(),
@@ -156,6 +175,8 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
     let quota = base.quota();
     let locus = Arc::new(LocusClient::new(prepared.locus));
     let (sending, receiving) = mailbox();
+    let chats = prepared.bridges.iter();
+    let chats = chats.map(|it| (it.platform(), it.needs())).collect();
 
     let sanctum = Arc::new(base.open(Ports {
         catalog: catalog(),
@@ -165,6 +186,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         handlers: Arc::new(sending),
         directory: Arc::new(prepared.directory),
         custody,
+        chats,
         tasks: tasks.clone(),
     }));
     let builds = Arc::new(BuildClient::new(locus.clone(), sanctum.store().home()));
@@ -220,6 +242,9 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
 /// was told that nobody is there any more.
 const LEFT_WITHIN: Duration = Duration::from_secs(1);
 
+/// How often a home that follows a release says how far it is.
+const FOLLOWS_EVERY: Duration = Duration::from_secs(2);
+
 /// How often the bytes that nobody holds are looked for.
 const COLLECT_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -259,6 +284,14 @@ async fn carries(emissary: Arc<Emissary>, token: Token) -> Exit {
     Exit::Done
 }
 
+/// What whoever started the home is told of a part of its release that waits
+/// for the next start anywhere, as it does while there is no room. None of one
+/// that everybody has.
+fn is_short((what, followed): (&str, Followed)) -> Option<String> {
+    let told = || format!("this release's {what} are {followed}: the next start tries again");
+    followed.is_short().then(told)
+}
+
 impl Home {
     /// Settles what the last opening left undone, each part after those it
     /// asks. Nobody is let in before it ends.
@@ -270,13 +303,26 @@ impl Home {
     }
 
     /// Has every athanor follow the release the home opens with. Nobody is let
-    /// in before it ends, and whoever had no room is told of by number alone.
+    /// in before it ends, so it says now and then how far it is, and in the end
+    /// how many it had no room for: whoever started the home reads why it
+    /// waits, and nothing of whose it is.
     pub(crate) async fn follow(&self) -> Result<(), Unfollowed> {
         let owed = self.compendium.seed().owes().await?;
-        let entries = self.compendium.seed().brings(&owed).await?;
-        let aqua = self.aqua.brings(&owed).await?;
-        if entries + aqua > 0 {
-            eprintln!("cyfrd: this release had no room in {entries} athanors, its Aqua in {aqua}");
+        let brings = async {
+            let entries = self.compendium.seed().brings(&owed).await?;
+            Ok::<_, Unfollowed>((entries, self.aqua.brings(&owed).await?))
+        };
+        tokio::pin!(brings);
+        let (entries, aqua) = loop {
+            tokio::select! {
+                brought = &mut brings => break brought?,
+                () = sleep(FOLLOWS_EVERY) => eprintln!("cyfrd: {}", owed.progress()),
+            }
+        };
+        for short in [("entries", entries), ("Aqua", aqua)] {
+            if let Some(told) = is_short(short) {
+                eprintln!("cyfrd: {told}");
+            }
         }
         Ok(())
     }

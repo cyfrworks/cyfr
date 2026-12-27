@@ -145,6 +145,15 @@ impl From<RestoreError> for Stop {
     }
 }
 
+impl From<Unfollowed> for Stop {
+    fn from(why: Unfollowed) -> Self {
+        match why {
+            Unfollowed::Changed(_) => Self::Refused(why.to_string()),
+            Unfollowed::GaveUp { .. } | Unfollowed::Failed(_) => Self::Faulted(why.to_string()),
+        }
+    }
+}
+
 const SILENT: &str = "the teller does not answer";
 
 /// What a teller that does not answer as one is.
@@ -250,10 +259,7 @@ pub(crate) async fn home(
     let settled = home.settle().await;
     let left = |why| format!("what the last opening left cannot be settled: {why}");
     settled.map_err(|why| Stop::Faulted(left(why)))?;
-    home.follow().await.map_err(|why| match why {
-        Unfollowed::Changed(_) => Stop::Refused(why.to_string()),
-        _ => Stop::Faulted(why.to_string()),
-    })?;
+    home.follow().await?;
     home.start();
     // The last there is: nothing outside reaches the home before all of it is
     // at work. What began ends with `root` where one of these is not had.
@@ -263,4 +269,4 @@ pub(crate) async fn home(
 
 #[cfg(test)]
 #[path = "../tests/unit/opening.rs"]
-mod tests;
+pub(crate) mod tests;

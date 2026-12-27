@@ -327,6 +327,39 @@ fn every_tool_it_names_is_one_a_turn_has() {
     }
 }
 
+/// Whatever `text` names of `tools`.
+fn named(text: &str, tools: &BTreeMap<String, Takes>) -> BTreeSet<String> {
+    let of_a_name = |c: char| c.is_ascii_alphanumeric() || "_.".contains(c);
+    let runs = text.split(|c: char| !of_a_name(c));
+    let runs = runs.map(|run| run.trim_matches('.'));
+    let known = runs.filter(|run| tools.contains_key(*run));
+    known.map(str::to_owned).collect()
+}
+
+/// A person's Aqua is offered each operation it is told of, and no other: it
+/// would say of the one that it cannot, and never use the other.
+#[tokio::test]
+async fn an_aqua_nobody_changed_is_offered_every_operation_it_is_told_of() {
+    let of_turns = of_turns();
+    let told = told("aqua-v2");
+    let told: BTreeSet<_> = told.values().flat_map(|it| named(it, &of_turns)).collect();
+    let home = home(Scripted::default());
+    let who = home.sanctum.store().read(|tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        Crew::who(&rows, None)
+    });
+    let offered = who.await.unwrap().tools;
+    // Once each, and as many as one may be given at the most.
+    assert_eq!(BTreeSet::from_iter(offered.iter().cloned()), told);
+    assert_eq!(offered.len(), told.len());
+    let most = std::fs::read_to_string(root().join("contracts/catalog/crew.yaml")).unwrap();
+    let (_, most) = most
+        .split_once("  Tools:\n    type: array\n    maxItems: ")
+        .unwrap();
+    let most: usize = most.lines().next().unwrap().parse().unwrap();
+    assert!(told.len() <= most, "{} of {most}", told.len());
+}
+
 /// The control: what the release before names is found, a name at a time.
 #[test]
 fn a_tool_there_is_not_is_found_wherever_it_is_named() {

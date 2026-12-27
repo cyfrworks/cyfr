@@ -60,6 +60,8 @@ pub mod system {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "What you allowed or denied for good.",
+            args_schema: None,
             title: "Standing answers",
             sentence: None,
         };
@@ -121,6 +123,8 @@ pub mod system {
                 kind: "standing_answer",
             }),
             labels: &[("answer", "Answer")],
+            summary: "Have something you allowed a reagent for good hold for any that asks it.",
+            args_schema: None,
             title: "Allow this for any reagent",
             sentence: Some(
                 "Any reagent that asks for this is then allowed, without asking you.",
@@ -182,6 +186,8 @@ pub mod system {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "A change of yours that waits for your signature.",
+            args_schema: None,
             title: "Waits for your signature",
             sentence: None,
         };
@@ -243,6 +249,8 @@ pub mod system {
                 kind: "standing_answer",
             }),
             labels: &[("answer", "Answer")],
+            summary: "Take back something you allowed or denied for good.",
+            args_schema: None,
             title: "Forget this answer",
             sentence: None,
         };
@@ -301,6 +309,8 @@ pub mod system {
             recorded: true,
             resource: None,
             labels: &[("item", "What")],
+            summary: "Have something of yours that was suspended be in use again.",
+            args_schema: None,
             title: "Use this again",
             sentence: Some("It is in use again, as it was before it was suspended."),
         };
@@ -380,6 +390,8 @@ pub mod system {
                 kind: "card",
             }),
             labels: &[],
+            summary: "Answer a card.",
+            args_schema: None,
             title: "Answer",
             sentence: None,
         };

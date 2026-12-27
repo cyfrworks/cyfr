@@ -150,7 +150,7 @@ impl ChannelHandlers for Sanctum {
             let core = self.core.clone();
             let paired = self.core.store.write(Lane::Normal, move |tx| {
                 let grant = call.enter(tx)?;
-                through.is_theirs(&core.rows(tx), grant.athanor())?;
+                through.is_theirs(&core.chats, &core.rows(tx), grant.athanor())?;
                 // Everything that could refuse the pairing has. The
                 // signature is used up in the commit that makes it.
                 drop(call.consume_confirmation(tx)?);

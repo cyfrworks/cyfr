@@ -58,6 +58,8 @@ pub mod shared_thread {
                 kind: "shared_thread",
             }),
             labels: &[("person", "Person"), ("thread", "Thread")],
+            summary: "Seat someone of this CYFR in a shared thread.",
+            args_schema: None,
             title: "Add someone",
             sentence: Some("They can read everything said there from now on."),
         };
@@ -116,6 +118,8 @@ pub mod shared_thread {
             recorded: true,
             resource: None,
             labels: &[("title", "Title")],
+            summary: "Start a shared thread, with you in it.",
+            args_schema: None,
             title: "New shared thread",
             sentence: None,
         };
@@ -182,6 +186,8 @@ pub mod shared_thread {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "The shared threads you sit in.",
+            args_schema: None,
             title: "Shared threads",
             sentence: None,
         };
@@ -243,6 +249,8 @@ pub mod shared_thread {
                 kind: "person",
             }),
             labels: &[("person", "Person")],
+            summary: "Open the thread you and one other person have between you.",
+            args_schema: None,
             title: "Talk with someone",
             sentence: None,
         };
@@ -314,6 +322,8 @@ pub mod shared_thread {
                 kind: "shared_thread",
             }),
             labels: &[("thread", "Thread")],
+            summary: "Who sits in a shared thread you sit in.",
+            args_schema: None,
             title: "People here",
             sentence: None,
         };
@@ -381,6 +391,8 @@ pub mod shared_thread {
                 kind: "shared_thread",
             }),
             labels: &[("person", "Person"), ("thread", "Thread")],
+            summary: "Take a seat away in a shared thread, or leave it.",
+            args_schema: None,
             title: "Remove from this thread",
             sentence: Some(
                 "They read nothing said there after this. What they said stays.",
@@ -470,6 +482,8 @@ pub mod shared_thread {
                 ("thread", "Thread"),
                 ("title", "Title"),
             ],
+            summary: "Rename a shared thread, or change how you sit in it.",
+            args_schema: None,
             title: "Change this thread",
             sentence: None,
         };

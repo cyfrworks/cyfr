@@ -15,8 +15,8 @@ mod wire;
 
 use prima::chat::{
     Base, BridgeCx, BridgeError, BridgeRequest, Came, ChatBridge, Credential, Delivered,
-    InboundSink, InvalidBase, Outbound, Platform, Pushed, RawPush, Socket, SocketRequest,
-    Transport, pieces,
+    InboundSink, Need, Outbound, Platform, Pushed, RawPush, Socket, SocketRequest, Transport,
+    pieces,
 };
 use prima::dest::Method;
 use prima::json::{self, Value};
@@ -28,6 +28,10 @@ use wire::Heard;
 /// Where Slack's Web API is. Its sockets are at hosts below the same.
 pub const API: &str = "https://slack.com/";
 
+/// The methods of the Web API that a chat is carried by.
+const SAYS: &str = "chat.postMessage";
+const OPENS: &str = "apps.connections.open";
+
 const JSON: &str = "application/json; charset=utf-8";
 const FORM: &str = "application/x-www-form-urlencoded";
 
@@ -38,8 +42,8 @@ pub struct Slack {
 impl Slack {
     /// The Web API at `base`: `https://slack.com/`, or a server of one's own
     /// that speaks it.
-    pub fn new(base: String) -> Result<Self, InvalidBase> {
-        Base::parse(base).map(|base| Self { base })
+    pub const fn new(base: Base) -> Self {
+        Self { base }
     }
 
     /// Calls `method` of the Web API with `body`, if there is any, and
@@ -68,7 +72,7 @@ impl Slack {
 
     /// A new socket. Slack makes each one's address for it alone.
     async fn connects(&self, cx: &BridgeCx) -> Result<Box<dyn Socket>, BridgeError> {
-        let opener = ("apps.connections.open", Credential::Opener);
+        let opener = (OPENS, Credential::Opener);
         let opened = self.call(cx, opener, None).await?;
         let url = opened.get("url").and_then(Value::as_text);
         let request = SocketRequest::Alone {
@@ -86,6 +90,19 @@ impl ChatBridge for Slack {
 
     fn transport(&self) -> Transport {
         Transport::Socket
+    }
+
+    fn needs(&self) -> Vec<Need> {
+        let calls = |with, method: &str| Need {
+            with,
+            to: self
+                .base
+                .takes(Method::Post, Some(&format!("api/{method}"))),
+        };
+        vec![
+            calls(Credential::Bot, SAYS),
+            calls(Credential::Opener, OPENS),
+        ]
     }
 
     /// Hands on what comes over one socket after another. Slack is told that
@@ -156,7 +173,7 @@ impl ChatBridge for Slack {
             for (nth, text) in texts.iter().enumerate() {
                 let with = (is_card && nth + 1 == texts.len()).then_some(&out);
                 let message = wire::message(&out.chat, text, with);
-                let bot = ("chat.postMessage", Credential::Bot);
+                let bot = (SAYS, Credential::Bot);
                 let sent = self.call(cx, bot, Some(&message)).await;
                 delivered = match sent.and_then(|sent| wire::sent(&sent)) {
                     Ok(message) => Ok(Delivered { message }),

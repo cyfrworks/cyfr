@@ -11,15 +11,13 @@
 //! stages them, and goes on. A record that is refused so often for want of
 //! bytes that cannot be staged is given up on as any other is.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Consumer, ConsumerSpec, Delivered, Delivery, Reaction, Store, StoreError, WriteTx};
 use prima::task::{BoxFuture, Canceller, Exit, Token};
 use prima::{AthanorId, Refusal};
 use sanctum::{
-    ATHANOR_FOLLOW, ATHANOR_MADE, Entered, Following, Sanctum, Unfollowed, disk_has_no_room,
-    has_no_room,
+    ATHANOR_FOLLOW, ATHANOR_MADE, Bringing, Entered, Followed, Following, Sanctum, Unfollowed,
 };
 
 use super::seed_hook::AthanorSeeder;
@@ -33,17 +31,17 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Aqua {
     /// Has every athanor that is owed one of `owed` follow what the release
-    /// ships of Aqua, each in a commit of its own, and answers once
-    /// `aqua.fill` has passed them all: how many of them had no room for what
-    /// is new. It runs before the consumer itself is started, which goes on
-    /// from there. With nobody to bring anything there is nothing to follow.
-    pub async fn brings(&self, owed: &Following) -> Result<usize, Unfollowed> {
+    /// ships of Aqua, each in a commit of its own, and answers what came of it
+    /// once `aqua.fill` has passed them all. It runs before the consumer itself
+    /// is started, which goes on from there. With nobody to bring anything
+    /// there is nothing to follow.
+    pub async fn brings(&self, owed: &Following) -> Result<Followed, Unfollowed> {
         let Some(seeder) = &self.seeder else {
-            return Ok(0);
+            return Ok(Followed::default());
         };
         let fill = Fill::new(&self.engine.sanctum, seeder.clone());
-        while owed.goes_on(Fill::SPEC.name, fill.next().await).await? {}
-        Ok(fill.full.load(Ordering::Relaxed))
+        owed.passed_by(Fill::SPEC.name, &fill.came, || fill.next())
+            .await
     }
 }
 
@@ -60,8 +58,8 @@ pub(crate) struct Fill {
     ready: Mutex<Option<Staged>>,
     /// Stops the handing out of records.
     stop: Mutex<Option<Canceller>>,
-    /// How many athanors were left as they are, with no room for what is new.
-    full: Arc<AtomicUsize>,
+    /// What came of the release in each athanor that follows it.
+    came: Arc<Bringing>,
 }
 
 impl Fill {
@@ -72,7 +70,7 @@ impl Fill {
             wanted: Mutex::default(),
             ready: Mutex::default(),
             stop: Mutex::default(),
-            full: Arc::default(),
+            came: Arc::default(),
         })
     }
 
@@ -148,34 +146,57 @@ impl Consumer for Fill {
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        match self.fills(tx, record) {
+            Ok(Some(reaction)) => Ok(reaction),
+            // It has not failed: it comes again with what it asked for.
+            Ok(None) => Err(NOT_STAGED),
+            Err(why) => {
+                if record.is(ATHANOR_FOLLOW) {
+                    self.came.fails(record.seq(), &why);
+                }
+                Err(why)
+            }
+        }
+    }
+}
+
+impl Fill {
+    /// Gives the athanor `record` is of what it lacks. None where nothing of
+    /// that is staged, and it asked for the bytes.
+    fn fills<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        record: &Delivered<'x>,
+    ) -> Result<Option<Reaction>, Refusal> {
         let entered = self.sanctum.reactions().enter(tx, record)?;
         let Entered::Athanor(grant) = entered else {
-            return Ok(Reaction::Done);
+            return Ok(Some(Reaction::Done));
         };
         let rows = tx.athanor(&grant);
         let follows = record.is(ATHANOR_FOLLOW);
+        let athanor = grant.athanor();
         let ready = lock(&self.ready).take();
-        let ready = ready.filter(|(athanor, _)| *athanor == grant.athanor());
+        let ready = ready.filter(|(of, _)| *of == athanor);
         match ready.map(|(_, staged)| staged) {
-            // Whoever is full keeps what they have, and nobody waits for them.
-            Some(Err(why)) if follows && has_no_room(&why) => {
-                let full = self.full.clone();
-                tx.after_commit(move || {
-                    full.fetch_add(1, Ordering::Relaxed);
-                });
+            // Whoever there is no room for keeps what they have, and nobody
+            // waits for them.
+            Some(Err(why)) if follows && self.came.passes(tx, athanor, &why) => {
+                return Ok(Some(Reaction::Done));
             }
-            Some(Err(why)) if follows && disk_has_no_room(&why) => {}
             Some(staged) => Crew::seed(&rows, staged?)?,
             None => {
                 if let Some(lacks) = self.seeder.lacks(&rows)? {
-                    *lock(&self.wanted) = Some((grant.athanor(), lacks));
+                    *lock(&self.wanted) = Some((athanor, lacks));
                     if let Some(stop) = lock(&self.stop).take() {
                         stop.cancel();
                     }
-                    return Err(NOT_STAGED);
+                    return Ok(None);
                 }
             }
         }
-        Ok(Reaction::Done)
+        if follows {
+            self.came.brings(tx, athanor);
+        }
+        Ok(Some(Reaction::Done))
     }
 }
