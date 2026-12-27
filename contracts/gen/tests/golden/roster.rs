@@ -81,6 +81,16 @@ pub(super) mod note {
             let owner = owner.clone();
             table
                 .stream::<
+                    ::aqua::ops::NoteBoard,
+                >(move |grant, after| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.board(grant, after).await })
+                });
+        }
+        {
+            let owner = owner.clone();
+            table
+                .stream::<
                     ::aqua::ops::NoteChanges,
                 >(move |grant, after| {
                     let owner = owner.clone();
@@ -135,6 +145,7 @@ pub(super) mod note {
         held.operation::<::aqua::ops::NoteGather>().await;
         held.operation::<::aqua::ops::NotePublish>().await;
         held.operation::<::aqua::ops::NoteWrite>().await;
+        held.stream::<::aqua::ops::NoteBoard>().await;
         held.stream::<::aqua::ops::NoteChanges>().await;
         held.stream::<::aqua::ops::NoteSound>().await;
         held.stream::<::aqua::ops::NoteTags>().await;

@@ -504,6 +504,15 @@ impl Writer<'_> {
         self.closed_debug(&name);
     }
 
+    /// The type of what whoever reads `stream` is sent.
+    fn sent(&mut self, stream: &Stream) -> String {
+        let item = self.kind(&stream.item, &Type::Ref(stream.item.clone()));
+        match stream.is_projection() {
+            true => format!("::prima::op::Projected<{item}>"),
+            false => item,
+        }
+    }
+
     fn stream(&mut self, stream: &Stream) {
         let name = pascal(&stream.name);
         self.takes(&name, None);
@@ -513,7 +522,7 @@ impl Writer<'_> {
             &format!("{name}Subject"),
             &Type::Object(stream.subject.clone()),
         );
-        let item = self.kind(&stream.item, &Type::Ref(stream.item.clone()));
+        let item = self.sent(stream);
         self.items.push(format!(
             "impl ::prima::Stream for {name} {{\n\
                  const NAME: ::prima::StreamName = ::prima::StreamName::declared({name_text:?});\n\
@@ -571,7 +580,7 @@ impl Writer<'_> {
             let name = pascal(&stream.name);
             // As the stream itself says it: a text or a list of its own has no
             // type of that name.
-            let item = self.kind(&stream.item, &Type::Ref(stream.item.clone()));
+            let item = self.sent(stream);
             methods.push(format!(
                 "/// {}\nfn {}(&self, grant: ::sanctum::Grant<{name}>, after: Option<::prima::Seq>)\n\
                  -> ::prima::task::BoxFuture<'_, Result<::sanctum::Source<::sanctum::Event<{item}>>, ::prima::Refusal>>;",

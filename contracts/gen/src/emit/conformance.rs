@@ -51,9 +51,16 @@ pub fn fragment(family: &Family) -> String {
         .iter()
         .map(|stream| {
             let item = Type::Ref(stream.item.clone());
+            let sent = |size, refresh| {
+                let item = sample(family, &item, size);
+                match stream.is_projection() {
+                    true => json!({ "item": { "refresh": refresh, "data": item } }),
+                    false => item,
+                }
+            };
             let items = json!({
-                "least": sample(family, &item, Size::Least),
-                "most": sample(family, &item, Size::Most),
+                "least": sent(Size::Least, false),
+                "most": sent(Size::Most, true),
             });
             let subjects = cases(family, &stream.subject, &stream.cases);
             let value = json!({ "subjects": subjects, "items": items });

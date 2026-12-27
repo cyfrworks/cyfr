@@ -5,6 +5,6 @@
 
 /** What the kernel forwards for a frame, of `note`. */
 export const operations: readonly string[] = ["note.count","note.erase","note.write"];
-export const streams: readonly string[] = ["note.changes","note.typing","note.words"];
+export const streams: readonly string[] = ["note.board","note.changes","note.typing","note.words"];
 /** What a tincture's app may ask to have done as its person, on a card. */
 export const requestable: readonly string[] = ["note.write"];

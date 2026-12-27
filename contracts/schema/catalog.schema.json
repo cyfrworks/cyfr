@@ -168,7 +168,7 @@
         "subject": { "$ref": "#/$defs/Object" },
         "item": { "$ref": "#/$defs/Ref" },
         "lane": { "enum": ["system", "interactive", "bulk"] },
-        "kind": { "enum": ["journal", "delta", "bytes"] },
+        "kind": { "enum": ["journal", "delta", "bytes", "projection"] },
         "replay_window": {
           "type": "object",
           "additionalProperties": false,
@@ -300,6 +300,7 @@
         "prima::ShareId",
         "prima::SharedThreadId",
         "prima::StandingId",
+        "prima::ThreadCardId",
         "prima::ThreadId",
         "prima::ThreadRef",
         "prima::TurnId"

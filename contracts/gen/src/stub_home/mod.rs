@@ -345,7 +345,7 @@ impl StubHome {
             }
             for stream in &family.streams {
                 let sizes = &examples["streams"][&stream.name]["items"];
-                let kind = Type::Ref(stream.item.clone());
+                let kind = stream.sent();
                 let mut items = Vec::new();
                 for size in ["least", "most"] {
                     items.push(example(family, &stream.name, &kind, sizes, size)?);

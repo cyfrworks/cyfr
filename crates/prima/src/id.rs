@@ -154,6 +154,8 @@ ids! {
     EntryId = "ent";
     /// One system card.
     CardId = "card";
+    /// One card a person's Aqua put in a thread.
+    ThreadCardId = "tcd";
     /// A key, schedule, webhook, feed or channel that acts for its person.
     StandingId = "std";
     /// One open frame.
@@ -417,6 +419,7 @@ mod tests {
             TurnId,
             EntryId,
             CardId,
+            ThreadCardId,
             StandingId,
             FrameId,
             SessionId,

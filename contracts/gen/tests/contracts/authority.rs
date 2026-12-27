@@ -729,7 +729,7 @@ fn no_card_outgrows_a_frame_of_sync() {
         .iter()
         .find(|stream| stream.name == "system.cards")
         .unwrap();
-    let item = Type::Ref(cards.item.clone());
+    let item = cards.sent();
     let (narrow, wide) = (most(system, &item, 1), most(system, &item, 6));
     // What is around an item in its frame: its kind, its stream and its place.
     let around = 256;
@@ -737,7 +737,7 @@ fn no_card_outgrows_a_frame_of_sync() {
     // And the same of every stream there is.
     for family in families {
         for stream in &family.streams {
-            let item = Type::Ref(stream.item.clone());
+            let item = stream.sent();
             let wide = most(family, &item, 6);
             assert!(wide + around < frame, "{}: {wide} of {frame}", stream.name);
         }

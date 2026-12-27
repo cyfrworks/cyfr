@@ -242,6 +242,18 @@ streams:
     caller: channel
     scope: athanor
     kernel_only: false
+  # How things stand, and what moves after that.
+  note.board:
+    summary: The notes as they stand.
+    subject: { type: object, additionalProperties: false }
+    item: { $ref: "#/$defs/Change" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
   note.tags:
     summary: The tags there are.
     subject: { type: object, additionalProperties: false }

@@ -119,6 +119,50 @@ pub struct Field {
     pub kind: Type,
 }
 
+impl Stream {
+    /// Whether it says how things stand, and what moves after that.
+    pub fn is_projection(&self) -> bool {
+        self.kind == "projection"
+    }
+
+    /// What whoever reads it is sent: its item, or for a projection what
+    /// `prima::op::Projected` holds one in.
+    pub fn sent(&self) -> Type {
+        let item = Type::Ref(self.item.clone());
+        if !self.is_projection() {
+            return item;
+        }
+        let object = |fields: Vec<(&str, Type)>| {
+            let field = |(name, kind): (&str, Type)| Field {
+                name: name.to_owned(),
+                required: true,
+                kind,
+            };
+            Type::Object(Object {
+                fields: fields.into_iter().map(field).collect(),
+                ..Object::default()
+            })
+        };
+        let whole = || Type::Integer {
+            min: 0,
+            max: 9_007_199_254_740_991,
+        };
+        let cases = [
+            (
+                "item",
+                object(vec![("refresh", Type::Boolean), ("data", item)]),
+            ),
+            (
+                "snapshot",
+                object(vec![("at", whole()), ("revision", whole())]),
+            ),
+            ("resync", object(Vec::new())),
+        ];
+        let named = |(name, kind): (&str, Type)| (name.to_owned(), kind);
+        Type::OneOf(cases.into_iter().map(named).collect())
+    }
+}
+
 /// `message.send` as its two words.
 pub fn halves(name: &str) -> (&str, &str) {
     name.split_once('.').unwrap_or((name, ""))

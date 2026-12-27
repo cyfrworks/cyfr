@@ -452,6 +452,41 @@ pub mod note {
         }
     }
     impl ::prima::op::Keyed for NoteWrite {}
+    /// The notes as they stand.
+    pub struct NoteBoard;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct NoteBoardSubject {}
+    ::prima::object_only!(NoteBoardSubject);
+    impl ::std::fmt::Debug for NoteBoardSubject {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("NoteBoardSubject")
+        }
+    }
+    impl ::prima::op::Bounded for NoteBoardSubject {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    impl ::prima::Stream for NoteBoard {
+        const NAME: ::prima::StreamName = ::prima::StreamName::declared("note.board");
+        const DECL: &'static ::prima::StreamDecl = &::prima::StreamDecl {
+            name: Self::NAME,
+            owner: "aqua",
+            lane: ::prima::op::Lane::Interactive,
+            kind: ::prima::op::StreamKind::Projection,
+            replay_items: 0,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+        };
+        type Subject = NoteBoardSubject;
+        type Item = ::prima::op::Projected<Change>;
+        fn thread(_subject: &Self::Subject) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// What becomes of the notes.
     pub struct NoteChanges;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -815,6 +850,18 @@ pub mod note {
             &self,
             call: ::sanctum::Repeat<NoteWrite>,
         ) -> ::prima::task::BoxFuture<'_, Result<NoteWriteAnswer, ::prima::Refusal>>;
+        /// The notes as they stand.
+        fn board(
+            &self,
+            grant: ::sanctum::Grant<NoteBoard>,
+            after: Option<::prima::Seq>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<
+                ::sanctum::Source<::sanctum::Event<::prima::op::Projected<Change>>>,
+                ::prima::Refusal,
+            >,
+        >;
         /// What becomes of the notes.
         fn changes(
             &self,
@@ -869,6 +916,7 @@ pub mod note {
             .with::<NoteGather>()
             .with::<NotePublish>()
             .with::<NoteWrite>()
+            .with_stream::<NoteBoard>()
             .with_stream::<NoteChanges>()
             .with_stream::<NoteSound>()
             .with_stream::<NoteTags>()
@@ -877,10 +925,10 @@ pub mod note {
     }
 }
 pub use note::{
-    NoteChanges, NoteChangesSubject, NoteCount, NoteCountAnswer, NoteCountArgs,
-    NoteErase, NoteEraseAnswer, NoteEraseArgs, NoteGather, NoteGatherAnswer,
-    NoteGatherArgs, NoteHandlers, NotePublish, NotePublishAnswer, NotePublishArgs,
-    NoteSound, NoteSoundSubject, NoteTags, NoteTagsSubject, NoteTyping,
-    NoteTypingSubject, NoteWords, NoteWordsSubject, NoteWrite, NoteWriteAnswer,
-    NoteWriteArgs,
+    NoteBoard, NoteBoardSubject, NoteChanges, NoteChangesSubject, NoteCount,
+    NoteCountAnswer, NoteCountArgs, NoteErase, NoteEraseAnswer, NoteEraseArgs,
+    NoteGather, NoteGatherAnswer, NoteGatherArgs, NoteHandlers, NotePublish,
+    NotePublishAnswer, NotePublishArgs, NoteSound, NoteSoundSubject, NoteTags,
+    NoteTagsSubject, NoteTyping, NoteTypingSubject, NoteWords, NoteWordsSubject,
+    NoteWrite, NoteWriteAnswer, NoteWriteArgs,
 };
