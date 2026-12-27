@@ -49,7 +49,6 @@ export type FromFrame =
   | { t: "credential"; id: number; name: string }
   | { t: "tell"; value: unknown }
   | { t: "invoke"; id: number; ref: string; fn: string; args: object }
-  | { t: "action"; id: number; name: string; args: object }
   | { t: "request"; id: number; operation: string; args: object }
   | { t: "sub"; id: number; stream: string; subject: string | null }
   | { t: "unsub"; id: number }
@@ -107,15 +106,9 @@ export const KEY = /^[\x21-\x7e]{1,128}$/;
 /** Whether `args` is an object with nothing in it. */
 export const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0;
 
-/** The most a value a frame keeps or tells is, in bytes of its JSON. */
+/** The most a value a frame keeps or tells is, in bytes of its JSON, which all of its message is. */
 const VALUE_BYTES = 3072;
-function isValue(value: unknown): boolean {
-  try {
-    return utf8(JSON.stringify(value)).length <= VALUE_BYTES;
-  } catch {
-    return false;
-  }
-}
+const isValue = (value: unknown) => value !== undefined && utf8(JSON.stringify(value)).length <= VALUE_BYTES;
 
 /** The most a message is read of, in its parts and the letters of its text: each is a byte of its JSON at the least, and a frame of `/sync` holds no more. */
 const PARTS = 256 * 1024;
@@ -237,11 +230,9 @@ function fromFrame(m: Held): boolean {
     case "credential":
       return only(m, "t", "id", "name") && count(m.id) && text(m.name, 80);
     case "tell":
-      return only(m, "t", "value") && m.value !== undefined && isValue(m.value);
+      return only(m, "t", "value") && isValue(m.value);
     case "invoke":
       return only(m, "t", "id", "ref", "fn", "args") && count(m.id) && text(m.ref, 200) && reagent.test(m.ref) && text(m.fn, 512) && isObject(m.args);
-    case "action":
-      return only(m, "t", "id", "name", "args") && count(m.id) && text(m.name, 200) && isObject(m.args);
     case "request":
       return only(m, "t", "id", "operation", "args") && count(m.id) && text(m.operation, 127) && operation.test(m.operation) && isObject(m.args);
     case "sub":
@@ -254,7 +245,6 @@ function fromFrame(m: Held): boolean {
         count(m.id) &&
         typeof m.key === "string" &&
         /^[A-Za-z0-9_.:/-]{1,128}$/.test(m.key) &&
-        m.value !== undefined &&
         isValue(m.value) &&
         count(m.base) &&
         typeof m.send === "boolean"

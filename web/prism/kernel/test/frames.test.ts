@@ -337,7 +337,6 @@ test("what a frame reads, keeps and does goes to the home as that frame's, and n
     { t: "put", id: 2, key: "draft", value: { days: 4 }, base: 0, send: true },
     { t: "card", id: 3, acts: [{ card: "msg_1", act: "dismiss" }] },
     { t: "prefs", id: 4, document: { widgets: {} }, base: 3 },
-    { t: "action", id: 5, name: "refresh", args: {} },
     { t: "unsub", id: 1 },
   ];
   for (const message of messages) port.postMessage(message);
@@ -350,7 +349,7 @@ test("what a frame reads, keeps and does goes to the home as that frame's, and n
   // The stream it let go and the put that was answered are not waited for.
   frames.lost();
   await settle();
-  assert.deepEqual(heard.map(({ id, refusal }) => [id, refusal.class]), [[3, "uncertain"], [4, "uncertain"], [5, "uncertain"]]);
+  assert.deepEqual(heard.map(({ id, refusal }) => [id, refusal.class]), [[3, "uncertain"], [4, "uncertain"]]);
   port.close();
 });
 

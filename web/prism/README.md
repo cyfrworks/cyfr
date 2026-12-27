@@ -78,7 +78,6 @@ It carries these to the home, where the frame's row decides. An outcome is an `o
 | Message | The home's answer |
 |---|---|
 | `{t: "invoke", id, ref, fn, args}` | `event`s of its run, then what it returned. |
-| `{t: "action", id, name, args}` | What the action returned. |
 | `{t: "request", id, operation, args}` | An `event` of `{requested: <id>}` once its person is asked, then `{approved: {}}` or `{cancelled: {}}`. The SDK waits half a minute for the first of them and ten minutes once they are asked. |
 | `{t: "sub", id, stream, subject}` | `event`s as `tests/fixtures/tincture_wire.json` has them, without `v` and `sub`: `subscribed`, `event`, `snapshot`, `resync`, `stale`, `ended`. A refusal ends the stream. A `cards.changes` item of the kind `reset` is no item: the SDK lets the stream go, reads it again a quarter of a second later, and its page hears a `resync` and a fresh picture. |
 | `{t: "unsub", id}` | None. It is carried for a stream that is read, and dropped for any other number. |
