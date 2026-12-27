@@ -545,25 +545,30 @@ impl Engine {
             let began = brain.began().clone();
             *mind = Some(Mind {
                 brain,
-                began: Some(began.clone()),
+                began: Some(began),
+                noted: false,
                 made: BTreeSet::new(),
                 at: None,
             });
-            // Only what the program has is its to answer still.
-            let (of, held) = (open.clone(), began.held);
-            let noted = self.write(turn, move |_, _, turns| {
-                turns.note_session(&of, &began.session, held)
-            });
-            if noted.await?.is_none() {
-                return Ok(None);
-            }
         }
         let Some(mind) = mind.as_mut() else {
             return Ok(None);
         };
+        if !mind.noted {
+            // Only what the program has is its to answer still.
+            let began = mind.brain.began();
+            let (of, session, held) = (open.clone(), began.session.clone(), began.held.clone());
+            let noted = self.write(turn, move |_, _, turns| {
+                turns.note_session(&of, &session, held)
+            });
+            if noted.await?.is_none() {
+                return Ok(None);
+            }
+            mind.noted = true;
+        }
         if mind.at.as_ref().is_none_or(|at| at.seq != open.seq) {
             // How this process began, for the first it is told.
-            let began = mind.began.take();
+            let began = mind.began.clone();
             let has = |posts: &[String]| posts.contains(&open.idem);
             let telling = brain::telling(request);
             let own =
@@ -617,6 +622,7 @@ impl Engine {
                 }
                 Ok(_) => {}
             }
+            mind.began = None;
             mind.at = Some(Thinking {
                 seq: open.seq,
                 hearing: Hearing::default(),
@@ -946,6 +952,8 @@ struct Mind {
     brain: Brain,
     /// How it began, until it was told the first thing.
     began: Option<BrainBegan>,
+    /// Whether its session is written down with its turn.
+    noted: bool,
     /// The calls this process made and was not told of yet.
     made: BTreeSet<String>,
     /// The step it thinks for.
