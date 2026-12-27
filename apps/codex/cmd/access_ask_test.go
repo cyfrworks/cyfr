@@ -112,7 +112,7 @@ func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
 			[]string{"3", "cyfr.example.com", "yes"}, false, "the address could not be installed\n" + asBefore},
 		{"a change that leaves CYFR stopped and Locus running", func(s *fakeStack) {
 			s.switchErr = errors.New("CYFR did not start again")
-			s.status.Containers = []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "exited"}, {Service: "locus", Name: "p-locus-1", State: "running"}}
+			s.status.Containers = []access.Container{{Service: endpointService, Name: "p-cyfr-1", State: "exited"}, {Service: "locus", Name: "p-locus-1", State: "running"}}
 		}, []string{"3", "cyfr.example.com", "yes"}, false, "CYFR did not start again\n" + look},
 		{"a tailnet not ready", func(s *fakeStack) {
 			local := startedLocalReceipt("switch")
@@ -129,7 +129,7 @@ func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
 			s.answer("rpc.out", linkText(serverLink(t)))
-			s.engine.status.Containers = []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}
+			s.engine.status.Containers = []access.Container{{Service: endpointService, Name: "p-cyfr-1", State: "running"}}
 			c.set(s.engine)
 			var out string
 			var err error
@@ -280,7 +280,7 @@ func cyfrBehind(t *testing.T) *url.URL {
 	mux.HandleFunc("/login", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`<!doctype html><div data-account-directory="https://cyfr.run"></div>`))
 	})
-	mux.HandleFunc("/live/websocket", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(strings.SplitN(livePath, "?", 2)[0], func(w http.ResponseWriter, r *http.Request) {
 		if ws, err := websocket.Accept(w, r, nil); err == nil {
 			_, _, _ = ws.Read(r.Context())
 		}

@@ -441,7 +441,7 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	// the command does, and the look after it reads it once more: two
 	// reads of the endpoint's link.
 	on := shownWay(t, desktop.Way{Link: access.LinkOn})
-	rpcs := func() int { return strings.Count(strings.Join(s.log(), "\n"), " rpc ") }
+	rpcs := func() int { return strings.Count(strings.Join(s.log(), "\n"), linkReadLine) }
 	before := rpcs()
 	made, err = waysWork(t, desktop.WaysChange, &on)
 	if err != nil {

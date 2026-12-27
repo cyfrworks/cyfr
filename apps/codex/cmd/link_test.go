@@ -134,7 +134,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	sel := headSelection(t, s)
 	want0 := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", sel + "up -d", sel + "ps -q cyfr",
 		"inspect --format {{.State.StartedAt}} c0ffee", sel + "logs --no-color --no-log-prefix --since " + linkStartedAt + " cyfr",
-		sel + "exec -T cyfr bin/cyfr rpc " + linkExpr}
+		sel + linkReadLine}
 	if log := s.log(); !slices.Equal(log, want0) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want0, "\n"))
 	}
@@ -213,7 +213,7 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 			}
-			if !slices.ContainsFunc(s.log(), func(line string) bool { return strings.Contains(line, " rpc ") }) {
+			if !slices.ContainsFunc(s.log(), func(line string) bool { return strings.HasSuffix(line, linkReadLine) }) {
 				t.Errorf("the endpoint was not asked:\n%s", strings.Join(s.log(), "\n"))
 			}
 			if holder := s.engine.held(); holder != "" {
@@ -437,7 +437,7 @@ func TestAccessLinkShow(t *testing.T) {
 	if err == nil || err.Error() != "The link for the CYFR app is not ready yet (the link service has not given the server its link). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped." {
 		t.Errorf("show of a link not ready answered %v", err)
 	}
-	if n := strings.Count(strings.Join(s.log(), "\n"), " rpc "); n != 3 {
+	if n := strings.Count(strings.Join(s.log(), "\n"), linkReadLine); n != 3 {
 		t.Errorf("show asked the endpoint %d times over three shows, want once each", n)
 	}
 	s.edit(".env", scenarioEnv)

@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//go:build cyfr_v2
+
+package shell
+
+import (
+	"crypto/sha256"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/cyfr/codex/internal/account"
+)
+
+// waitingRef names the device the tests have wait at the CYFR: the id of
+// its key.
+const waitingRef = "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a"
+
+// waitingPasskey is what pairing.waiting lists of the device ref names.
+func waitingPasskey(ref string, _ account.Key) map[string]any {
+	return map[string]any{"at": 1790000000000, "device": ref, "name": "A laptop"}
+}
+
+// What gates letting a device in once the PIN opened the key: the call
+// that tells the CYFR.
+const approvalIntent = "pairing.settle"
+
+var approvalRequest func(*http.Request) bool
+
+// approveButton is the button that lets a drawn device in.
+const approveButton = "Let it in</button>"
+
+// untitledReason is how the system's prompt names a change of vault.create
+// to github, whose card is titled by its operation.
+const untitledReason = "vault.create github"
+
+// approvalReason is how the system's prompt names letting the device in.
+func approvalReason(string, account.Key) string { return "let the device A laptop in" }
+
+// approved is whether the CYFR was told to let the device in.
+func approved(_ *testing.T, home *fakeHome, _ string, _ account.Key) bool {
+	return slices.Contains(home.decided(), waitingRef+" admit")
+}
+
+// approveLocked is what a locked device says where it is asked to approve.
+const approveLocked = "Unlock this device first, then let the device in again from the page that asked."
+
+// approvalOpen is what a plain read says while a device that waits is
+// drawn.
+const approvalOpen = "<h1>A device asks to be let in</h1>"
+
+// approvalCode is the code the page of the device that waits under ref
+// shows.
+func approvalCode(ref string, _ account.Key) string { return account.ShortCode(ref) }
+
+// approvalDigest is the digest the page of the device that waits under ref
+// carries back.
+func approvalDigest(ref string, key account.Key) string {
+	raw, _ := account.JCS(normalJSON(waitingPasskey(ref, key)))
+	sum := sha256.Sum256(raw)
+	return account.B64(sum[:])
+}

@@ -78,7 +78,7 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{else if eq .Answer "answered"}}
 <h1>Done</h1><script>{{.Close}}</script>
 {{else if eq .Answer "ended"}}
-<h1>Add a passkey to your account</h1>
+{{template "approval ended"}}
 {{else if .Signing}}{{template "signing" .}}
 {{else if and .SignIn (eq .Page "enroll") (eq .Way "")}}{{template "ways" .}}
 {{else if and .SignIn (eq .Page "setup") (eq .Way "signin") .Store}}{{template "ways" .}}
@@ -141,19 +141,9 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 <button name="decision" value="cancel" class="quiet" formnovalidate>Cancel</button>
 </form>
 {{else if and (eq .Page "passkey") (not .Passkey)}}
-<h1>A passkey request is open</h1>
-<p>It is shown in the window that asked for it.</p>
+{{template "approval open"}}
 {{else if eq .Page "passkey"}}
-<h1>Add a passkey to your account</h1>
-<p>Approve it only if the browser that asks shows this same code:</p>
-<p class="code">{{.Passkey.Code}}</p>
-<form class="decide" method="post" action="/passkey/decide">{{template "proof"}}
-<input type="hidden" name="ref" value="{{.Passkey.Ref}}">
-<input type="hidden" name="key" value="{{.Passkey.Digest}}">
-{{if not .Store}}{{template "again" .}}{{end}}
-<button name="decision" value="approve"{{if .Store}} autofocus{{end}}>Approve</button>
-<button name="decision" value="cancel" class="quiet" formnovalidate>Cancel</button>
-</form>
+{{template "approval" .}}
 {{else}}
 <h1>CYFR is unlocked</h1>
 <form method="post" action="/open">{{template "proof"}}<button autofocus>Open CYFR</button></form>
@@ -254,4 +244,4 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{define "proof"}}<input type="hidden" name="proof">{{end}}
 {{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required title=""></label>{{end}}
 {{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
-{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><div class="terms"{{if .Links}} data-links{{end}}>{{.TermsText}}</div></details><script type="module">{{.TermsScript}}</script>{{else}}<p>The terms are at <span class="code">{{if .Links}}<a href="{{.Terms}}" target="_blank" rel="noopener">{{.Terms}}</a>{{else}}{{.Terms}}{{end}}</span></p>{{end}}{{end}}{{end}}`))
+{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><div class="terms"{{if .Links}} data-links{{end}}>{{.TermsText}}</div></details><script type="module">{{.TermsScript}}</script>{{else}}<p>The terms are at <span class="code">{{if .Links}}<a href="{{.Terms}}" target="_blank" rel="noopener">{{.Terms}}</a>{{else}}{{.Terms}}{{end}}</span></p>{{end}}{{end}}{{end}}` + approvalPages))

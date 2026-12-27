@@ -206,7 +206,7 @@ func TestServer_EntriesAreTheFixtures(t *testing.T) {
 	}
 	b := newBox(t, newFakeHome(t), t.TempDir())
 	w := b.do(sh.Passkey.Method, sh.Passkey.Path+"?"+sh.Passkey.Query[0]+"=pkw_x", "", nil)
-	if w.Code != http.StatusOK || !strings.Contains(body(w), "Unlock this device first, then approve the passkey again in Settings, under Devices.") {
+	if w.Code != http.StatusOK || !strings.Contains(body(w), approveLocked) {
 		t.Fatalf("the fixture's passkey entry answered %d:\n%s", w.Code, body(w))
 	}
 }
@@ -719,17 +719,17 @@ func TestServer_APlainReadShowsNoConfirmation(t *testing.T) {
 // another are shown neither, and the request stays drawn for its own.
 func TestServer_APlainReadShowsNoPasskeyRequest(t *testing.T) {
 	_, b, _, _, key := passkeyAsked(t)
-	code := account.ShortCode(key.Kid)
-	if drawn := body(b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil)); !strings.Contains(drawn, code) || !strings.Contains(drawn, `value="pkw_1"`) {
+	code := approvalCode(waitingRef, key)
+	if drawn := body(b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)); !strings.Contains(drawn, code) || !strings.Contains(drawn, `value="`+waitingRef+`"`) {
 		t.Fatalf("the drawing request is not shown its passkey request:\n%s", drawn)
 	}
 	for name, path := range map[string]string{"a plain read": "/", "no ref": "/passkey", "another ref": "/passkey?ref=pkw_2"} {
 		page := body(b.do(http.MethodGet, path, "", nil))
-		if strings.Contains(page, code) || strings.Contains(page, "pkw_1") || !strings.Contains(page, "<h1>A passkey request is open</h1>") {
+		if strings.Contains(page, code) || strings.Contains(page, waitingRef) || !strings.Contains(page, approvalOpen) {
 			t.Errorf("%s with a passkey request drawn:\n%s", name, page)
 		}
 	}
-	if again := body(b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil)); !strings.Contains(again, code) {
+	if again := body(b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)); !strings.Contains(again, code) {
 		t.Fatalf("the request is no longer drawn for its own reference:\n%s", again)
 	}
 }

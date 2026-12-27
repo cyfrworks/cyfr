@@ -377,11 +377,11 @@ func (l *listening) session(intent, hello map[string]any, id, athanor string, so
 	args, _ := intent["args"].(map[string]any)
 	switch {
 	case intent["operation"] == "session.lock":
-		return map[string]any{"locked": true}
+		return lockedAnswer()
 	case intent["operation"] != "session.unlock":
 		return nil
 	case args["proof"] != nil:
-		return map[string]any{"ticket": "a-ticket", "session_id": "ses_1", "expires_at": soon}
+		return ticketedAnswer(map[string]any{"ticket": "a-ticket", "session_id": "ses_1", "expires_at": soon})
 	}
 	identifier, _ := hello["identifier"].(string)
 	kid, _ := hello["kid"].(string)

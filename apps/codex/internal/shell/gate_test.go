@@ -260,10 +260,10 @@ func passkeyDrawn(t *testing.T, edit func(*Config), draw bool) (*fakeHome, *box,
 	home, b, p := opened(t, edit)
 	key := newPasskey(t)
 	home.mu.Lock()
-	home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+	home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
 	home.mu.Unlock()
 	if draw {
-		b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil)
+		b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)
 	}
 	return home, b, p, key
 }
@@ -299,14 +299,14 @@ func handlerCases() []handlerCase {
 		}},
 		{"GET /passkey", "", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, _, _ := passkeyDrawn(t, e, false)
-			return scene{b: b, home: home, query: "?ref=pkw_1"}
+			return scene{b: b, home: home, query: "?ref=" + waitingRef}
 		}},
 		{"GET /passkey", "drawn again, gone", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, _, _ := passkeyDrawn(t, e, true)
 			home.mu.Lock()
 			clear(home.waiting)
 			home.mu.Unlock()
-			return scene{b: b, home: home, query: "?ref=pkw_1"}
+			return scene{b: b, home: home, query: "?ref=" + waitingRef}
 		}},
 		{"POST /passphrase", "", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b := aBox(t, e)
@@ -540,18 +540,18 @@ func handlerCases() []handlerCase {
 		}},
 		{"POST /passkey/decide", "approve", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, p, key := passkeyDrawn(t, e, true)
-			return scene{b: b, home: home, fields: url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}, "secret": {p}}}
+			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}, "secret": {p}}}
 		}},
 		{"POST /passkey/decide", "approve, the request gone", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, p, key := passkeyDrawn(t, e, true)
 			home.mu.Lock()
 			clear(home.waiting)
 			home.mu.Unlock()
-			return scene{b: b, home: home, fields: url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}, "secret": {p}}}
+			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}, "secret": {p}}}
 		}},
 		{"POST /passkey/decide", "cancel", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, _, key := passkeyDrawn(t, e, true)
-			return scene{b: b, home: home, fields: url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"cancel"}}}
+			return scene{b: b, home: home, fields: url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"cancel"}}}
 		}},
 	}
 }
@@ -887,13 +887,15 @@ func TestGate_OnlyTheWaitForTheShellSaysBusy(t *testing.T) {
 func entries() map[string]func(b *box, ctx context.Context, p string) {
 	secret := func(p string) []byte { return []byte(strings.Clone(p)) }
 	return map[string]func(b *box, ctx context.Context, p string){
-		"Begin":          func(b *box, ctx context.Context, _ string) { b.shell.Begin(ctx) },
-		"CheckListed":    func(b *box, ctx context.Context, _ string) { b.shell.CheckListed(ctx) },
-		"Create":         func(b *box, ctx context.Context, _ string) { b.shell.Create(ctx, "bob", "") },
-		"Decide":         func(b *box, ctx context.Context, p string) { b.shell.Decide(ctx, "cnr_1", true, secret(p)) },
-		"DecidePasskey":  func(b *box, ctx context.Context, p string) { b.shell.DecidePasskey(ctx, "pkw_1", "x", true, secret(p)) },
+		"Begin":       func(b *box, ctx context.Context, _ string) { b.shell.Begin(ctx) },
+		"CheckListed": func(b *box, ctx context.Context, _ string) { b.shell.CheckListed(ctx) },
+		"Create":      func(b *box, ctx context.Context, _ string) { b.shell.Create(ctx, "bob", "") },
+		"Decide":      func(b *box, ctx context.Context, p string) { b.shell.Decide(ctx, "cnr_1", true, secret(p)) },
+		"DecidePasskey": func(b *box, ctx context.Context, p string) {
+			b.shell.DecidePasskey(ctx, waitingRef, "x", true, secret(p))
+		},
 		"Draw":           func(b *box, ctx context.Context, _ string) { b.shell.Draw(ctx, "cnr_1") },
-		"DrawPasskey":    func(b *box, ctx context.Context, _ string) { b.shell.DrawPasskey(ctx, "pkw_1") },
+		"DrawPasskey":    func(b *box, ctx context.Context, _ string) { b.shell.DrawPasskey(ctx, waitingRef) },
 		"Rename":         func(b *box, ctx context.Context, _ string) { b.shell.Rename(ctx, "bob") },
 		"Resume":         func(b *box, ctx context.Context, _ string) { b.shell.Resume(ctx, "CYFR-0000") },
 		"Terms":          func(b *box, ctx context.Context, _ string) { _, _ = b.shell.Terms(ctx) },
@@ -905,7 +907,7 @@ func entries() map[string]func(b *box, ctx context.Context, p string) {
 		"enrollByPage":   func(b *box, ctx context.Context, _ string) { b.shell.enrollByPage(ctx, "bob", time.Second, nil) },
 		"makeKey":        func(b *box, ctx context.Context, p string) { b.shell.makeKey(ctx, secret(p), secret(p)) },
 		"pageView":       func(b *box, ctx context.Context, _ string) { b.shell.pageView(ctx, nil) },
-		"passkeyView":    func(b *box, ctx context.Context, _ string) { b.shell.passkeyView(ctx, "pkw_1") },
+		"passkeyView":    func(b *box, ctx context.Context, _ string) { b.shell.passkeyView(ctx, waitingRef) },
 		"reached":        func(b *box, ctx context.Context, _ string) { b.shell.reached(ctx, 1) },
 		"readTerms":      func(b *box, ctx context.Context, _ string) { b.shell.readTerms(ctx) },
 		"resumeByPage":   func(b *box, ctx context.Context, _ string) { b.shell.resumeByPage(ctx, "CYFR-0000") },

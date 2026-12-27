@@ -69,12 +69,12 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 			p := setUpAndOpen(t, home, b)
 			key := newPasskey(t)
 			home.mu.Lock()
-			home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+			home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
 			home.mu.Unlock()
 			if draw {
-				b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil)
+				b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)
 			}
-			return made{b, url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}, "secret": {p}}}
+			return made{b, url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}, "secret": {p}}}
 		}
 	}
 	locked := func(t *testing.T, home *fakeHome, e func(*Config)) made {
@@ -128,13 +128,13 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 			},
 			request: anyRequest, code: http.StatusSeeOther, says: []string{"The account service could not be reached", deadline}},
 		{name: "drawing a confirmation", route: "GET /confirm?ref=cnr_1", made: confirming(false),
-			intent: "confirmation.pending", code: http.StatusOK, says: []string{deadline}},
+			intent: callPending, code: http.StatusOK, says: []string{deadline}},
 		{name: "confirming", route: "POST /confirm/decide", made: confirming(true),
-			intent: "confirmation.request", code: http.StatusOK, says: []string{"CYFR did not take the confirmation: " + deadline}},
-		{name: "drawing a passkey", route: "GET /passkey?ref=pkw_1", made: approving(false),
+			intent: callAsked, code: http.StatusOK, says: []string{"CYFR did not take the confirmation: " + deadline}},
+		{name: "drawing a passkey", route: "GET /passkey?ref=" + waitingRef, made: approving(false),
 			intent: "pairing.waiting", code: http.StatusOK, says: []string{`class="notice"`}},
 		{name: "approving a passkey", route: "POST /passkey/decide", made: approving(true),
-			request: anyRequest, code: http.StatusOK, says: []string{`class="notice"`}},
+			intent: approvalIntent, request: approvalRequest, code: http.StatusOK, says: []string{`class="notice"`}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home := newFakeHome(t)
