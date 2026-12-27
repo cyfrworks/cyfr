@@ -30,8 +30,8 @@ use prima::{
     Seq, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::testing::{
-    AllowGate, Decisions, NoQuota, Nothing, Parts, Rights, athanor_of, channel, people, person,
-    signed_in,
+    AllowGate, Decisions, LineAnswer, NoQuota, Nothing, Parts, Rights, athanor_of, channel, people,
+    person, signed_in,
 };
 use sanctum::{
     Answered, Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, RawCall,
@@ -58,6 +58,8 @@ struct Owners {
     loses: AtomicBool,
     /// What the next calls that start no run are answered, in order.
     says: Mutex<VecDeque<Answered>>,
+    /// The names of those calls, as they came.
+    asked: Mutex<Vec<String>>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -69,6 +71,7 @@ const LOST: Refusal = Refusal::new(
 impl Handlers for Owners {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
         if call.name.as_str() != "run.start" {
+            self.asked.lock().unwrap().push(call.name.to_string());
             let said = self.says.lock().unwrap().pop_front();
             let said = said.unwrap_or_else(|| panic!("nobody answers {}", call.name));
             return Box::pin(async { Ok(said) });
@@ -176,23 +179,30 @@ impl Tasks for Handed {
 pub(crate) struct Home {
     pub(crate) sanctum: Arc<Sanctum>,
     pub(crate) aqua: Arc<Aqua>,
+    pub(crate) opus: Arc<Opus>,
     pub(crate) runs: Scripted,
     owners: Arc<Owners>,
     pub(crate) steps: Arc<Steps>,
     tasks: Arc<Handed>,
-    decisions: Decisions,
-    rights: Rights,
+    pub(crate) decisions: Decisions,
+    pub(crate) rights: Rights,
 }
 
 /// A home whose people may do what they ask, until a test says otherwise.
-fn home(runs: Scripted) -> Home {
+pub(crate) fn home(runs: Scripted) -> Home {
+    home_with(runs, Parts::default(), None)
+}
+
+/// The same, of `parts`, whose guarded lines are answered as `lines` says.
+pub(crate) fn home_with(runs: Scripted, parts: Parts, lines: Option<Vec<LineAnswer>>) -> Home {
     let (rights, decisions) = (Rights::default(), Decisions::default());
     let gate = AllowGate {
         rights: rights.clone(),
         decisions: decisions.clone(),
+        lines,
         ..AllowGate::default()
     };
-    let home = home_of(runs, Parts::default(), |parts| gate.sanctum(parts));
+    let home = home_of(runs, parts, |parts| gate.sanctum(parts));
     Home {
         rights,
         decisions,
@@ -218,10 +228,11 @@ pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> 
     let opus = Arc::new(runs.opus(sanctum.clone(), compendium.clone()));
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
     assert!(owned.is_ok());
-    let aqua = Aqua::new(sanctum.clone(), compendium, opus, Arc::new(NoQuota));
+    let aqua = Aqua::new(sanctum.clone(), compendium, opus.clone(), Arc::new(NoQuota));
     Home {
         sanctum,
         aqua: Arc::new(aqua),
+        opus,
         runs,
         owners,
         steps,
@@ -231,11 +242,11 @@ pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> 
     }
 }
 
-fn me() -> PersonId {
+pub(crate) fn me() -> PersonId {
     people().seated[0]
 }
 
-fn raw(args: &serde_json::Value, key: &str) -> RawCall {
+pub(crate) fn raw(args: &serde_json::Value, key: &str) -> RawCall {
     RawCall {
         idem: Some(key.to_owned()),
         ..RawCall::new(to_raw_value(args).unwrap().into())
@@ -260,7 +271,7 @@ impl Home {
     }
 
     /// `me` says `body` in their Daily thread.
-    async fn say(&self, key: &str, body: &str) -> ThreadId {
+    pub(crate) async fn say(&self, key: &str, body: &str) -> ThreadId {
         let me = person(me());
         let sent = self.send(&me, key, json!({ "body": body }));
         let MessageSendAnswer::Sent { thread, .. } = sent.await.unwrap();
@@ -296,11 +307,29 @@ impl Home {
         called.await.map(drop).map_err(|why| why.class())
     }
 
-    async fn stop(&self, who: PersonId, thread: ThreadId) -> Result<ThreadStopAnswer, Refusal> {
+    pub(crate) async fn stop(
+        &self,
+        who: PersonId,
+        thread: ThreadId,
+    ) -> Result<ThreadStopAnswer, Refusal> {
         let call = raw(&json!({ "thread": thread }), "stop");
         let gate = self.sanctum.gate();
         let call = gate.admit::<ThreadStop>(&person(who), call).await;
         self.aqua.stop(call.unwrap()).await
+    }
+
+    /// The next call that starts no run is answered `answer`, having read
+    /// `read`.
+    pub(crate) fn tool_says(&self, answer: &serde_json::Value, read: ScopeSet) {
+        self.owners.says.lock().unwrap().push_back(Answered {
+            answer: to_raw_value(answer).unwrap(),
+            read,
+        });
+    }
+
+    /// The names of the calls that started no run, as they came.
+    pub(crate) fn tools_asked(&self) -> Vec<String> {
+        self.owners.asked.lock().unwrap().clone()
     }
 
     /// Lets the home do whatever it does by itself.
@@ -478,7 +507,7 @@ pub(crate) fn says(text: &str) -> serde_json::Value {
     model(&json!([{ "text": text }]))
 }
 
-fn calls(name: &str, arguments: &str) -> serde_json::Value {
+pub(crate) fn calls(name: &str, arguments: &str) -> serde_json::Value {
     model(&json!([
         { "text": "I will look." },
         { "tool-call": { "id": "c1", "name": name, "arguments": arguments } },
@@ -542,7 +571,7 @@ async fn a_message_is_answered_with_what_a_tool_found() {
 }
 
 /// The turn of what `me` was told last.
-async fn turn(home: &Home, thread: ThreadId) -> TurnId {
+pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
     let mut events = home.events(&person(me()), thread, None).await.unwrap();
     loop {
         if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {

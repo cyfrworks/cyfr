@@ -48,6 +48,26 @@ pub(crate) fn start(engine: &Engine, seeder: Option<Arc<dyn AthanorSeeder>>) {
     sanctum.consumes(purge::Purge(sanctum.clone()));
 }
 
+/// Hands the consumer `name` the next record it is owed, for a test.
+#[cfg(feature = "testkit")]
+pub(crate) async fn deliver(
+    engine: &Engine,
+    seeder: Option<Arc<dyn AthanorSeeder>>,
+    name: &str,
+) -> Result<arca::Delivery, arca::StoreError> {
+    let (store, engine) = (engine.store().clone(), engine.clone());
+    match name {
+        "aqua.fill" => fill::Fill::deliver(&engine.sanctum, seeder).await,
+        "aqua.wake" => store.deliver(&Arc::new(wake::Wake(engine))).await,
+        "aqua.work" => store.deliver(&Arc::new(work::Work(engine))).await,
+        "aqua.card" => store.deliver(&Arc::new(card::Settled(engine))).await,
+        "aqua.standing" => store.deliver(&Arc::new(standing::Changes(engine))).await,
+        "aqua.seat" => store.deliver(&Arc::new(seat::Seats(engine))).await,
+        "aqua.purge" => store.deliver(&Arc::new(purge::Purge(engine.sanctum))).await,
+        _ => Err(arca::StoreError::Internal),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,750 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a person keeps with their Aqua besides what is said: threads of
+//! their own, their crew, notes, thread cards and what they attach; and
+//! what Aqua does about what happens elsewhere in the home.
+
+use std::sync::Arc;
+
+use aqua::consumers::AthanorSeeder;
+use aqua::ops::{
+    CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
+    CrewSetAnswer, MessageSendAnswer, NoteAdd, NoteHandlers, NoteList, NoteListAnswer, NoteRemove,
+    NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadUpdate, ThreadUpdateAnswer,
+};
+use aqua::ports::{Capture, Fences, Packs};
+use aqua::testkit::{delivers, recovers};
+use aqua::{SeedFile, Seeding};
+use arca::{Delivery, Lane, OutboxRecord, ScopedTx as _};
+use opus::testkit::Scripted;
+use opus::{PackSource as _, RunState};
+use prima::task::BoxFuture;
+use prima::{
+    AthanorId, CardId, Class, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
+    StandingId, ThreadRef, TurnId,
+};
+use sanctum::testing::{self, NoQuota, athanor_of, people, person};
+use sanctum::{Admitted, StandingChange, StandingChanged};
+use serde_json::{Value, json};
+
+use super::turns::{Home, calls, ended, home, lines, me, raw, says, turn};
+
+/// The call `O` of `args` as `who`, under `key`, as the Gate lets it in.
+async fn admitted<O: Operation>(
+    home: &Home,
+    who: PersonId,
+    key: &str,
+    args: &Value,
+) -> Admitted<O> {
+    let caller = person(who);
+    let admitted = home.sanctum.gate().admit::<O>(&caller, raw(args, key));
+    admitted
+        .await
+        .unwrap_or_else(|why| panic!("{}: {why:?}", O::NAME))
+}
+
+/// What `me` is answered when they make a call of `$op`.
+macro_rules! op {
+    ($home:expr, $handlers:ident :: $method:ident, $op:ty, $key:expr, $args:expr) => {
+        $handlers::$method(
+            &*$home.aqua,
+            admitted::<$op>($home, me(), $key, &$args).await,
+        )
+        .await
+        .unwrap()
+    };
+}
+
+/// What the Gate answers `me` each time, when they make the same keyed call
+/// of `$op` twice.
+macro_rules! twice {
+    ($home:expr, $handlers:ident :: $first:ident / $repeat:ident, $op:ty, $key:expr, $args:expr) => {{
+        let mut answered = Vec::new();
+        for _ in 0..2 {
+            let (first, repeat, caller) = ($home.aqua.clone(), $home.aqua.clone(), person(me()));
+            let answer = $home.sanctum.gate().answer::<$op>(
+                &caller,
+                raw(&$args, $key),
+                |call| Box::pin(async move { $handlers::$first(&*first, call).await }),
+                |call| Box::pin(async move { $handlers::$repeat(&*repeat, call).await }),
+            );
+            answered.push(answer.await.unwrap().get().to_owned());
+        }
+        answered
+    }};
+}
+
+/// Why `$who` is refused a call of `$op`.
+macro_rules! refused {
+    ($home:expr, $who:expr, $handlers:ident :: $method:ident, $op:ty, $args:expr) => {
+        $handlers::$method(
+            &*$home.aqua,
+            admitted::<$op>($home, $who, "bad", &$args).await,
+        )
+        .await
+        .unwrap_err()
+        .class
+    };
+}
+
+async fn threads(home: &Home, args: Value) -> Vec<(String, String)> {
+    let ThreadListAnswer::Threads { threads, next } =
+        op!(home, ThreadHandlers::list, ThreadList, "l", args);
+    assert_eq!(next, None);
+    let named = threads.into_iter();
+    named
+        .map(|it| (format!("{:?}", it.kind), it.title))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_person_keeps_threads_for_work_and_with_their_crew() {
+    let home = home(Scripted::default());
+    let made = json!({ "title": "Taxes" });
+    // The same call again made nothing more.
+    let made = twice!(
+        &home,
+        ThreadHandlers::create / create_repeat,
+        ThreadCreate,
+        "t1",
+        made
+    );
+    assert_eq!(made[0], made[1]);
+    let ThreadCreateAnswer::Created { thread } = serde_json::from_str(&made[0]).unwrap();
+    let daily = home.say("k1", "Hi").await;
+    assert_ne!(daily, thread);
+    let listed = threads(&home, json!({})).await;
+    let title = |title: &str| title.to_owned();
+    assert_eq!(
+        listed,
+        [
+            ("Daily".to_owned(), title("")),
+            ("Workspace".to_owned(), title("Taxes"))
+        ]
+    );
+    // Nobody of that name is in their crew, so no thread is with them.
+    let with = json!({ "title": "Ada", "member": "ada" });
+    let refused = refused!(&home, me(), ThreadHandlers::create, ThreadCreate, with);
+    assert_eq!(refused, Class::NotFound);
+
+    let changed = json!({ "thread": thread, "title": "Taxes 2027", "archived": true });
+    let ThreadUpdateAnswer::Updated { thread: now } =
+        op!(&home, ThreadHandlers::update, ThreadUpdate, "u1", changed);
+    assert_eq!((now.title.as_str(), now.archived), ("Taxes 2027", true));
+    assert_eq!(threads(&home, json!({})).await.len(), 1);
+    let away = threads(&home, json!({ "archived": true })).await;
+    assert_eq!(away, [("Workspace".to_owned(), title("Taxes 2027"))]);
+    // A day's thread is called by its day.
+    let renamed = json!({ "thread": daily, "title": "Mine" });
+    let refused = refused!(&home, me(), ThreadHandlers::update, ThreadUpdate, renamed);
+    assert_eq!(refused, Class::InvalidArgument);
+    // Another person's thread is none of theirs.
+    let (theirs, other) = (json!({ "thread": thread }), people().seated[1]);
+    let refused = refused!(&home, other, ThreadHandlers::update, ThreadUpdate, theirs);
+    assert_eq!(refused, Class::NotFound);
+}
+
+async fn crew(home: &Home) -> Vec<aqua::ops::crew::Member> {
+    let CrewListAnswer::Crew { members } = op!(home, CrewHandlers::list, CrewList, "c", json!({}));
+    members
+}
+
+#[tokio::test]
+async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it_is_with() {
+    let script = Scripted::default().then(ended(&says("Ahoy.")));
+    let home = home(script);
+    // Before anything is written, their Aqua is as it ships.
+    let aqua = &crew(&home).await[0];
+    assert_eq!(
+        (aqua.name.as_str(), aqua.revision, aqua.shipped),
+        ("aqua", 0, true)
+    );
+
+    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
+    let ada = json!({
+        "name": "ada", "seen": 0, "text": "You are Ada. You count.", "tools": ["note.add"],
+        "brain": model,
+    });
+    let CrewSetAnswer::Set { member } = op!(&home, CrewHandlers::set, CrewSet, "s1", ada.clone())
+    else {
+        panic!("she is new")
+    };
+    assert_eq!((member.revision, member.tools.len()), (1, 1));
+    // Whoever changes what another changed first is told so.
+    let stale = op!(&home, CrewHandlers::set, CrewSet, "s2", ada);
+    assert!(matches!(stale, CrewSetAnswer::Changed { revision: 1 }));
+    let told = json!({ "name": "ada", "seen": 1, "text": "You are Ada. You count twice." });
+    let CrewSetAnswer::Set { member } = op!(&home, CrewHandlers::set, CrewSet, "s3", told) else {
+        panic!("it was seen")
+    };
+    // What was left out stays as it was.
+    assert_eq!(
+        (member.revision, member.tools.as_slice()),
+        (2, &["note.add".to_owned()][..])
+    );
+    let names: Vec<_> = crew(&home).await.into_iter().map(|it| it.name).collect();
+    assert_eq!(names, ["aqua", "ada"]);
+    for bad in [
+        json!({ "name": "Ada B", "text": "x" }),
+        json!({ "name": "rules", "text": "x" }),
+        json!({ "name": "bob" }),
+        json!({ "name": "aqua", "retired": true }),
+        json!({ "name": "bob", "text": "x", "brain": { "model": { "reagent": "nope", "model": "m" } } }),
+    ] {
+        let refused = refused!(&home, me(), CrewHandlers::set, CrewSet, bad);
+        assert_eq!(refused, Class::InvalidArgument, "{bad}");
+    }
+
+    // A thread with her is answered by her: her model, and what she is told.
+    let with = json!({ "title": "Sums", "member": "ada" });
+    let ThreadCreateAnswer::Created { thread } =
+        op!(&home, ThreadHandlers::create, ThreadCreate, "t1", with);
+    let (caller, said) = (person(me()), json!({ "body": "2+2?", "thread": thread }));
+    home.send(&caller, "k1", said).await.unwrap();
+    home.carry().await;
+    let asked = &home.runs.started()[0];
+    assert_eq!(asked.entry.to_string(), "r:local.openrouter:2.0.4");
+    let told = prima::json::write(&asked.input);
+    assert!(
+        told.contains("You count twice.") && told.contains(r#""model":"m-1""#),
+        "{told}"
+    );
+    // And by what she may use: a note, and what a turn does itself.
+    assert!(
+        told.contains("note-add") && !told.contains("run-start"),
+        "{told}"
+    );
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Answered");
+}
+
+struct Ships(&'static str, &'static [u8]);
+
+impl AthanorSeeder for Ships {
+    fn stage(&self, athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>> {
+        unreachable!("{athanor}: this test stages by hand")
+    }
+}
+
+/// What a release of `soul` and of one scroll file of `bytes` brings.
+async fn shipped(home: &Home, Ships(soul, bytes): Ships) -> Seeding {
+    let blobs = home.sanctum.store().blobs(Arc::new(NoQuota));
+    let own = athanor_of(me());
+    let charge = blobs.charge(own, bytes.len() as u64).await.unwrap();
+    let staged = blobs.stage(ScopeId::Athanor(own), &charge, bytes.to_vec());
+    Seeding {
+        soul: soul.to_owned(),
+        rules: "Be kind.".to_owned(),
+        files: vec![SeedFile {
+            path: "cyfr/skills/web/SKILL.md".to_owned(),
+            staged: staged.await.unwrap(),
+            charge,
+        }],
+    }
+}
+
+async fn seeds(home: &Home, ships: Ships) {
+    let seeding = shipped(home, ships).await;
+    let seeded = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        aqua::Crew::seed(&rows, seeding)
+    });
+    seeded.await.unwrap();
+}
+
+/// The packs `me`'s program sessions are given, each by its path and size.
+async fn packs(home: &Home) -> Vec<(String, u64)> {
+    let read = home.sanctum.store().read(|tx| {
+        let grant = arca::testkit::athanor(tx, athanor_of(me()));
+        Packs.packs(tx, &grant)
+    });
+    let mounts = read.await.unwrap().into_iter();
+    mounts.map(|mount| (mount.path, mount.blob.size)).collect()
+}
+
+#[tokio::test]
+async fn what_nobody_changed_follows_the_release_and_what_was_changed_is_kept() {
+    let home = home(Scripted::default());
+    seeds(&home, Ships("You are Aqua, v1.", b"web v1")).await;
+    let aqua = crew(&home).await.remove(0);
+    assert_eq!(
+        (aqua.text.as_str(), aqua.revision, aqua.shipped),
+        ("You are Aqua, v1.", 1, true)
+    );
+    let path = "cyfr/skills/web/SKILL.md".to_owned();
+    assert_eq!(packs(&home).await, [(path.clone(), 6)]);
+    // The same release again brings nothing.
+    seeds(&home, Ships("You are Aqua, v1.", b"web v1")).await;
+    assert_eq!(crew(&home).await[0].revision, 1);
+
+    // Nobody changed them, so they follow the next release.
+    seeds(&home, Ships("You are Aqua, v2.", b"web v2, longer")).await;
+    let aqua = crew(&home).await.remove(0);
+    assert_eq!(
+        (aqua.text.as_str(), aqua.revision, aqua.shipped),
+        ("You are Aqua, v2.", 2, true)
+    );
+    assert_eq!(packs(&home).await, [(path.clone(), 14)]);
+
+    // What its person changed is kept, and the new one stands beside it.
+    let mine = json!({ "name": "aqua", "seen": 2, "text": "You are mine." });
+    let changed = op!(&home, CrewHandlers::set, CrewSet, "s1", mine);
+    assert!(matches!(changed, CrewSetAnswer::Set { .. }));
+    seeds(&home, Ships("You are Aqua, v3.", b"web v3")).await;
+    let aqua = crew(&home).await.remove(0);
+    assert_eq!(
+        (aqua.text.as_str(), aqua.revision, aqua.shipped),
+        ("You are mine.", 3, false)
+    );
+    // And it is not brought again by the same release.
+    seeds(&home, Ships("You are Aqua, v3.", b"web v3")).await;
+    assert_eq!(crew(&home).await[0].revision, 3);
+    assert_eq!(packs(&home).await, [(path, 6)]);
+    // Nobody else's sessions are given any of it.
+    let theirs = home.sanctum.store().read(|tx| {
+        let grant = arca::testkit::athanor(tx, athanor_of(people().seated[1]));
+        Packs.packs(tx, &grant)
+    });
+    assert_eq!(theirs.await.unwrap().len(), 0);
+}
+
+async fn notes(home: &Home) -> Vec<(String, String, String)> {
+    let NoteListAnswer::Notes { notes, next } =
+        op!(home, NoteHandlers::list, NoteList, "n", json!({}));
+    assert_eq!(next, None);
+    let kept = notes.into_iter();
+    kept.map(|it| (it.note, format!("{:?}", it.by), it.body))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_note_is_kept_once_listed_newest_first_and_thrown_away() {
+    let home = home(Scripted::default());
+    // The same call again is the note it kept.
+    let milk = json!({ "body": "Milk" });
+    let kept = twice!(&home, NoteHandlers::add / add_repeat, NoteAdd, "n1", milk);
+    assert_eq!(kept, [r#"{"added":{"note":"1"}}"#; 2]);
+    op!(
+        &home,
+        NoteHandlers::add,
+        NoteAdd,
+        "n2",
+        json!({ "body": "Eggs" })
+    );
+    let person = |note: &str, body: &str| (note.to_owned(), "Person".to_owned(), body.to_owned());
+    assert_eq!(
+        notes(&home).await,
+        [person("2", "Eggs"), person("1", "Milk")]
+    );
+    let gone = op!(
+        &home,
+        NoteHandlers::remove,
+        NoteRemove,
+        "r1",
+        json!({ "note": "1" })
+    );
+    assert!(matches!(gone, NoteRemoveAnswer::Removed {}));
+    let gone = op!(
+        &home,
+        NoteHandlers::remove,
+        NoteRemove,
+        "r2",
+        json!({ "note": "1" })
+    );
+    assert!(matches!(gone, NoteRemoveAnswer::Absent {}));
+    assert_eq!(notes(&home).await, [person("2", "Eggs")]);
+    // And nobody else reads any of them.
+    let theirs = admitted::<NoteList>(&home, people().seated[1], "n", &json!({})).await;
+    let NoteListAnswer::Notes { notes, .. } =
+        NoteHandlers::list(&*home.aqua, theirs).await.unwrap();
+    assert!(notes.is_empty());
+}
+
+/// The scopes the turn `id` of `me` has drawn on, while it goes on.
+async fn read_by(home: &Home, id: TurnId) -> Option<ScopeSet> {
+    use arca::Tx as _;
+    let read = home.sanctum.store().read(move |tx| {
+        let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        Fences.read_scopes(&rows, id, prima::Generation::FIRST)
+    });
+    read.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_tool_of_another_part_of_the_home_is_called_through_the_gate_and_what_it_read_is_read() {
+    // Whatever answers for a name is the roster's to say: Aqua names none of
+    // it. So is what remembers, which a turn asks as it asks anything.
+    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
+    let script = Scripted::default()
+        .then(ended(&calls("note-list", "{}")))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    home.tool_says(
+        &json!({ "notes": { "notes": [] } }),
+        ScopeSet::from_iter([lent]),
+    );
+    let thread = home.say("k1", "What do I know?").await;
+    let id = turn(&home, thread).await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    assert_eq!(home.tools_asked(), ["note.list"]);
+    // What its call read, the turn has read: whatever it writes next is
+    // written from that too.
+    let own = ScopeId::Athanor(athanor_of(me()));
+    assert_eq!(
+        read_by(&home, id).await,
+        Some(ScopeSet::from_iter([own, lent]))
+    );
+    // Nobody else is told what a turn of theirs drew on, at any fence.
+    assert_eq!(read_by(&home, TurnId::mint(1, [9; 10])).await, None);
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(read_by(&home, id).await, None);
+}
+
+#[tokio::test]
+async fn a_call_the_brain_was_not_offered_or_that_does_not_read_is_refused_and_told() {
+    let bad = json!([
+        { "tool-call": { "id": "c1", "name": "thread-stop", "arguments": "{}" } },
+        { "tool-call": { "id": "c2", "name": "note-add", "arguments": "{" } },
+        { "tool-call": { "id": "c3", "name": "say_aloud", "arguments": "{\"body\":\"Hi\"}" } },
+    ]);
+    let model = json!({ "ok": {
+        "model": "m", "content": bad, "stop-reason": "end-turn",
+        "usage": { "input-tokens": 1, "output-tokens": 1, "cache-read-tokens": 0, "cache-write-tokens": 0 },
+    }});
+    let script = Scripted::default()
+        .then(ended(&model))
+        .then(ended(&says("Sorry.")));
+    let home = home(script);
+    let thread = home.say("k1", "Hi").await;
+    home.carry().await;
+    // None of them reached anything, and the brain was told each.
+    assert!(home.tools_asked().is_empty());
+    let told = prima::json::write(&home.runs.started()[1].input);
+    for call in ["c1", "c2", "c3"] {
+        let result = format!(r#""tool-call-id":"{call}""#);
+        assert!(told.contains(&result), "{call}: {told}");
+    }
+    assert_eq!(told.matches(r#""is-error":true"#).count(), 3, "{told}");
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Answered");
+}
+
+fn places(args: &Value) -> Value {
+    calls("place_card", &args.to_string())
+}
+
+#[tokio::test]
+async fn a_card_a_turn_places_is_read_in_the_thread_and_using_it_is_said_to_aqua() {
+    let poll = json!({ "kind": "poll", "content": { "q": "Tea?" }, "acts": ["yes", "no"] });
+    let script = Scripted::default()
+        .then(ended(&places(&poll)))
+        .then(ended(&says("Asked.")))
+        .then(ended(&says("Tea it is.")));
+    let home = home(script);
+    let thread = home.say("k1", "Ask me about tea").await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let expected = [
+        (1, "person: Ask me about tea"),
+        (3, "card: poll"),
+        (4, "aqua: Asked."),
+        (5, "Answered"),
+    ];
+    assert_eq!(read, lines(expected));
+
+    let act =
+        |act: &str, seen: u64| json!({ "thread": thread, "card": 3, "act": act, "seen": seen });
+    // Only what the card declares is done with it.
+    let refused = refused!(&home, me(), CardHandlers::act, CardAct, act("maybe", 1));
+    assert_eq!(refused, Class::InvalidArgument);
+    let acted = op!(&home, CardHandlers::act, CardAct, "a1", act("yes", 1));
+    assert!(matches!(acted, CardActAnswer::Acted { revision: 2 }));
+    // Whoever saw it before that is told it is another by now.
+    let late = op!(&home, CardHandlers::act, CardAct, "a2", act("no", 1));
+    assert!(matches!(late, CardActAnswer::Changed { revision: 2 }));
+    // It is said to their Aqua, which answers it.
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    let after = [
+        "aqua: Asked.",
+        "Answered",
+        "card: poll yes",
+        "home: Card 3: yes.",
+        "aqua: Tea it is.",
+        "Answered",
+    ];
+    assert_eq!(said[1..], after);
+    // Nobody else uses it: it is no card of theirs.
+    let stranger = people().seated[1];
+    let refused = refused!(&home, stranger, CardHandlers::act, CardAct, act("no", 2));
+    assert_eq!(refused, Class::NotFound);
+}
+
+#[tokio::test]
+async fn what_is_attached_is_kept_with_its_message_and_told_of() {
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    let file = json!({ "name": "a.txt", "media_type": "text/plain", "base64": "aGVsbG8=" });
+    let said = json!({ "body": "See this", "attachments": [file] });
+    let sent = home.send(&person(me()), "k1", said.clone()).await.unwrap();
+    let MessageSendAnswer::Sent {
+        thread, message, ..
+    } = sent;
+    // The same call again attaches nothing more.
+    let MessageSendAnswer::Sent { message: again, .. } =
+        home.send(&person(me()), "k1", said).await.unwrap();
+    assert_eq!(again, message);
+    let mut events = home.events(&person(me()), thread, None).await.unwrap();
+    let first = events.next().await.unwrap().data;
+    let aqua::ops::thread::ThreadEvent::Message(posted) = first else {
+        panic!("a message")
+    };
+    let attached = posted.attachments.unwrap();
+    assert_eq!(attached.len(), 1);
+    assert_eq!(
+        (
+            attached[0].name.as_str(),
+            attached[0].media_type.as_str(),
+            attached[0].size
+        ),
+        ("a.txt", "text/plain", 5)
+    );
+    // What does not read is not taken, and nothing is said.
+    let bad = json!({ "name": "b", "media_type": "text/plain", "base64": "***" });
+    let said = json!({ "body": "And this", "attachments": [bad] });
+    let refused = home.send(&person(me()), "k2", said).await.unwrap_err();
+    assert_eq!(refused.class(), Class::InvalidArgument);
+}
+
+/// Writes a record of `kind` in `me`'s athanor, as its owner would.
+async fn owes(home: &Home, kind: arca::RecordKind, source: String, payload: Value) {
+    let owed = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        rows.emit(OutboxRecord {
+            kind,
+            source_id: source,
+            source_revision: Revision(1),
+            payload,
+        })?;
+        Ok::<_, Refusal>(())
+    });
+    owed.await.unwrap();
+}
+
+/// Hands `consumer` every record it is owed.
+async fn hears(home: &Home, consumer: &str) {
+    for _ in 0..64 {
+        match delivers(&home.aqua, consumer).await.unwrap() {
+            Delivery::Idle => return,
+            Delivery::Passed(_) | Delivery::More(_) => {}
+            other => panic!("{consumer}: {other:?}"),
+        }
+    }
+    panic!("{consumer} is never through");
+}
+
+fn asked_on(card: CardId) -> Value {
+    json!({ "asked": { "card": card } })
+}
+
+#[tokio::test]
+async fn a_turn_waits_at_a_card_and_makes_its_call_again_once_its_person_said_yes() {
+    let card = CardId::mint(1, [5; 10]);
+    let script = Scripted::default()
+        .then(ended(&calls("note-add", r#"{"body":"Milk"}"#)))
+        .then(ended(&says("Kept.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    // Its person is asked first, and nothing is done.
+    home.tool_says(&asked_on(card), ScopeSet::new());
+    let thread = home.say("k1", "Keep a note").await;
+    home.carry().await;
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Waiting");
+    assert_eq!(home.tools_asked().len(), 1);
+
+    home.tool_says(&json!({ "added": { "note": "1" } }), ScopeSet::new());
+    testing::settle(&home.sanctum, me(), card, true).await;
+    hears(&home, "aqua.card").await;
+    home.carry().await;
+    // The same call again, under another key, and then its answer.
+    assert_eq!(home.tools_asked(), ["note.add", "note.add"]);
+    let read = home.read(me(), thread).await;
+    assert_eq!(read[1..], lines([(5, "aqua: Kept."), (6, "Answered")]));
+    let told = prima::json::write(&home.runs.started()[1].input);
+    assert!(told.contains(r#"{\"added\":{\"note\":\"1\"}}"#), "{told}");
+}
+
+#[tokio::test]
+async fn a_no_to_a_card_is_told_to_the_brain_and_nothing_is_done() {
+    let card = CardId::mint(1, [5; 10]);
+    let script = Scripted::default()
+        .then(ended(&calls("note-add", r#"{"body":"Milk"}"#)))
+        .then(ended(&says("Then not.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    home.tool_says(&asked_on(card), ScopeSet::new());
+    let thread = home.say("k1", "Keep a note").await;
+    home.carry().await;
+    testing::settle(&home.sanctum, me(), card, false).await;
+    hears(&home, "aqua.card").await;
+    home.carry().await;
+    assert_eq!(home.tools_asked().len(), 1);
+    let told = prima::json::write(&home.runs.started()[1].input);
+    assert!(told.contains("Your person said no to this."), "{told}");
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Answered");
+    // A card of a turn that ended says nothing to anyone.
+    testing::settle(&home.sanctum, me(), CardId::mint(1, [6; 10]), true).await;
+    hears(&home, "aqua.card").await;
+    assert!(home.begun().is_none());
+}
+
+#[tokio::test]
+async fn a_turn_the_home_was_closed_on_is_taken_over_and_goes_on_under_the_same_keys() {
+    let script = Scripted::default()
+        .then(ended(&calls("note-list", "{}")))
+        .then(ended(&says("Nothing yet.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = home.say("k1", "What do I know?").await;
+    let id = turn(&home, thread).await;
+    // Whoever carried it is gone before it did anything.
+    drop(home.begun().unwrap());
+    assert_eq!(home.fence(me(), id).await, Some(1));
+    recovers(&home.aqua).await;
+    // It is another's now, and the one it was taken from carries nothing.
+    assert_eq!(home.fence(me(), id).await, Some(2));
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    assert_eq!(
+        read[1..],
+        lines([(3, "aqua: Nothing yet."), (4, "Answered")])
+    );
+    // Each run was asked for once, under the key of its step.
+    let written = home.decisions.written();
+    let keys: Vec<_> = written
+        .iter()
+        .filter(|it| it.named == "run.start")
+        .map(|it| {
+            it.idem
+                .as_deref()
+                .unwrap()
+                .rsplit_once(':')
+                .unwrap()
+                .1
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(keys, ["1", "3"]);
+    // One that is carried, and one that ended, is nobody's to take over.
+    recovers(&home.aqua).await;
+    assert!(home.begun().is_none());
+}
+
+#[tokio::test]
+async fn a_turn_whose_standing_ended_is_stopped_and_what_was_said_meanwhile_is_not_lost() {
+    let chat = StandingId::mint(1, [1; 10]);
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    testing::resident(&home.sanctum, me()).await;
+    let by_chat = testing::channel(chat, me());
+    let sent = home
+        .send(&by_chat, "k1", json!({ "body": "Hi" }))
+        .await
+        .unwrap();
+    let MessageSendAnswer::Sent {
+        thread: ThreadRef::Own(thread),
+        ..
+    } = sent
+    else {
+        panic!("their own")
+    };
+    let id = turn(&home, thread).await;
+    // Another standing's end is nothing to it.
+    let changed = |standing| StandingChanged {
+        person: me(),
+        standing: Some(standing),
+        change: StandingChange::Suspended,
+    };
+    let other = StandingId::mint(1, [2; 10]);
+    let record = |of: StandingId| {
+        (
+            sanctum::STANDING_CHANGED,
+            of.to_string(),
+            json!(changed(of)),
+        )
+    };
+    let (kind, source, payload) = record(other);
+    owes(&home, kind, source, payload).await;
+    hears(&home, "aqua.standing").await;
+    assert_eq!(home.fence(me(), id).await, Some(1));
+    let (kind, source, payload) = record(chat);
+    owes(&home, kind, source, payload).await;
+    hears(&home, "aqua.standing").await;
+    assert_eq!(home.fence(me(), id).await, None);
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Stopped");
+}
+
+#[tokio::test]
+async fn everything_of_an_athanor_that_is_erased_is_deleted_and_nothing_of_another() {
+    let script = Scripted::default()
+        .then(ended(&says("Hello.")))
+        .then(ended(&says("Hello.")));
+    let home = home(script);
+    let other = people().seated[1];
+    testing::resident(&home.sanctum, me()).await;
+    testing::resident(&home.sanctum, other).await;
+    let file = json!({ "name": "a.txt", "media_type": "text/plain", "base64": "aGVsbG8=" });
+    let said = json!({ "body": "Hi", "attachments": [file] });
+    home.send(&person(me()), "k1", said).await.unwrap();
+    home.carry().await;
+    op!(
+        &home,
+        NoteHandlers::add,
+        NoteAdd,
+        "n1",
+        json!({ "body": "Milk" })
+    );
+    let ada = json!({ "name": "ada", "text": "You are Ada." });
+    op!(&home, CrewHandlers::set, CrewSet, "s1", ada);
+    // A turn of theirs goes on as they are erased.
+    let thread = home.say("k2", "And?").await;
+    drop(home.begun());
+    let theirs = home
+        .send(&person(other), "k1", json!({ "body": "Hi" }))
+        .await;
+    let MessageSendAnswer::Sent {
+        thread: ThreadRef::Own(kept),
+        ..
+    } = theirs.unwrap()
+    else {
+        panic!("their own")
+    };
+    home.carry().await;
+
+    assert_eq!(home.read(me(), thread).await.len(), 5);
+    let first = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor_of(me()));
+        let id = aqua::testkit::daily_message(tx, &grant)?;
+        Ok::<_, Refusal>((id, Capture::message(tx, &grant, id)?.is_some()))
+    });
+    let (message, there) = first.await.unwrap();
+    assert!(there);
+
+    testing::purging(&home.sanctum, me()).await;
+    hears(&home, "aqua.purge").await;
+    // Nothing is left of what was said, kept or made, or of who answers.
+    let gone = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor_of(me()));
+        Ok::<_, Refusal>(Capture::message(tx, &grant, message)?.is_none())
+    });
+    assert!(gone.await.unwrap());
+    assert!(notes(&home).await.is_empty());
+    assert!(threads(&home, json!({})).await.is_empty());
+    assert_eq!(crew(&home).await.len(), 1);
+    // Nothing of them goes on, so nothing of them is taken over.
+    recovers(&home.aqua).await;
+    assert!(home.begun().is_none());
+    // The other's is as it was.
+    assert_eq!(home.read(other, kept).await.len(), 3);
+}

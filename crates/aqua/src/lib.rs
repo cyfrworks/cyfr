@@ -120,7 +120,7 @@ impl Engine {
     /// Takes over every turn that goes on and that nobody carries: each is
     /// entered by the fence it was left at, and goes on at the next. One
     /// that cannot be entered is its person's to end, or the next message's.
-    async fn recovers(&self) {
+    pub(crate) async fn recovers(&self) {
         let mut after = String::new();
         loop {
             let from = after.clone();

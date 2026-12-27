@@ -37,14 +37,18 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
-    pub(crate) fn start(sanctum: &Arc<Sanctum>, seeder: Option<Arc<dyn AthanorSeeder>>) {
-        let fill = Arc::new(Self {
+    fn new(sanctum: &Arc<Sanctum>, seeder: Option<Arc<dyn AthanorSeeder>>) -> Arc<Self> {
+        Arc::new(Self {
             sanctum: sanctum.clone(),
             seeder,
             wanted: Mutex::default(),
             ready: Mutex::default(),
             stop: Mutex::default(),
-        });
+        })
+    }
+
+    pub(crate) fn start(sanctum: &Arc<Sanctum>, seeder: Option<Arc<dyn AthanorSeeder>>) {
+        let fill = Self::new(sanctum, seeder);
         let work = move |token: Token| -> BoxFuture<'static, Exit> {
             let fill = fill.clone();
             Box::pin(async move {
@@ -70,11 +74,34 @@ impl Fill {
             let Some(athanor) = wanted.filter(|_| !token.is_cancelled()) else {
                 return;
             };
-            let staged = match &self.seeder {
-                Some(seeder) => seeder.stage(athanor).await,
-                None => Ok(None),
+            self.stages(athanor).await;
+        }
+    }
+
+    /// Has what `athanor` is to be given staged, for the reaction that
+    /// asked for it.
+    async fn stages(&self, athanor: AthanorId) {
+        let staged = match &self.seeder {
+            Some(seeder) => seeder.stage(athanor).await,
+            None => Ok(None),
+        };
+        lock(&self.ready).insert(athanor, staged);
+    }
+
+    /// Hands it the next record it is owed, with whatever that asks to have
+    /// staged, for a test.
+    #[cfg(feature = "testkit")]
+    pub(crate) async fn deliver(
+        sanctum: &Arc<Sanctum>,
+        seeder: Option<Arc<dyn AthanorSeeder>>,
+    ) -> Result<arca::Delivery, arca::StoreError> {
+        let fill = Self::new(sanctum, seeder);
+        loop {
+            let delivery = fill.store().deliver(&fill).await?;
+            let Some(athanor) = lock(&fill.wanted).take() else {
+                return Ok(delivery);
             };
-            lock(&self.ready).insert(athanor, staged);
+            fill.stages(athanor).await;
         }
     }
 }

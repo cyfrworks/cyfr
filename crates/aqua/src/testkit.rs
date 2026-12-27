@@ -7,12 +7,13 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, ReadTx, ScopedRead, Store, WriteTx};
+use arca::{Delivery, Lane, ReadTx, ScopedRead, Store, StoreError, WriteTx};
 use prima::task::BoxFuture;
 use prima::{MessageId, PersonId, Refusal, ScopeId, Seq, ThreadId, ThreadRef};
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 
+use crate::Aqua;
 pub use crate::consumers::NoSeed;
 use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
@@ -20,6 +21,30 @@ use crate::ops::{
     ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
     ThreadUpdate, ThreadUpdateAnswer,
 };
+
+/// Hands the consumer `name` of `aqua` the next record it is owed, as the
+/// home does when it is open, and answers what came of it.
+pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
+    crate::consumers::deliver(&aqua.engine, aqua.seeder.clone(), name).await
+}
+
+/// Takes over every turn of `aqua`'s home that goes on and that nobody
+/// carries, as a home that opens does.
+pub async fn recovers(aqua: &Aqua) {
+    aqua.engine.recovers().await;
+}
+
+/// The first message of today's Daily thread of the athanor `grant` is of.
+pub fn daily_message<'x>(
+    tx: &WriteTx<'x>,
+    grant: &arca::AthanorGrant<'x>,
+) -> Result<MessageId, Refusal> {
+    let rows = tx.athanor(grant);
+    let thread = crate::threads::Threads::daily(&rows)?;
+    let mut said = crate::messages::latest(&rows, ThreadRef::Own(thread), 1_000)?;
+    let first = said.pop().ok_or(crate::threads::NO_THREAD)?;
+    Ok(first.id)
+}
 
 /// Where a thread's rows would be: in its person's scope, or in one of its
 /// own when it is shared. The same id in two people's scopes is two threads.
