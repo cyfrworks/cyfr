@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The closed catalog of kinds: what each holds, what a new one needs, how it
+//! is made, and which of its properties name something else on the canvas.
+
+use serde_json::{Map, Value as Json, json};
+
+use crate::ops::canvas::{Kind, OutlinedKind};
+
+/// What a node of any kind has beside what its kind has.
+pub(crate) const COMMON: [&str; 5] = ["align_to", "hidden", "locked", "name", "rect"];
+/// Those of them a writer may take out again. What is hidden or locked is
+/// shown and unlocked instead.
+const LETS_GO: [&str; 3] = ["align_to", "name", "rect"];
+
+/// The lists whose entries merge by what each goes by. `parts` go by their
+/// place in the file, and the rest by `key`.
+const KEYED: [&str; 7] = [
+    "blocks", "columns", "fields", "params", "parts", "rows", "series",
+];
+
+pub(crate) fn is_keyed(list: &str) -> bool {
+    KEYED.contains(&list)
+}
+
+/// What an entry of `list` goes by.
+pub(crate) fn key_of(list: &str, entry: &Json) -> Option<String> {
+    if list == "parts" {
+        return entry.get("node_index")?.as_u64().map(|at| at.to_string());
+    }
+    entry.get("key")?.as_str().map(str::to_owned)
+}
+
+use OutlinedKind::{
+    Annotation, Button, Camera, Card, Chart, Connector, Form, Group, Image, Inspector, Light,
+    Markdown, Measure, Model, Note, Scene, Shape, Slider, Solid, Stroke, Table, Toggle, Voxels,
+};
+
+pub(crate) const KINDS: [OutlinedKind; 23] = [
+    Card, Table, Form, Chart, Inspector, Slider, Toggle, Button, Markdown, Group, Shape, Note,
+    Connector, Stroke, Image, Annotation, Scene, Solid, Voxels, Model, Light, Camera, Measure,
+];
+
+/// A kind's own word, as the wire has it.
+pub(crate) const fn word(kind: OutlinedKind) -> &'static str {
+    match kind {
+        Card => "card",
+        Table => "table",
+        Form => "form",
+        Chart => "chart",
+        Inspector => "inspector",
+        Slider => "slider",
+        Toggle => "toggle",
+        Button => "button",
+        Markdown => "markdown",
+        Group => "group",
+        Shape => "shape",
+        Note => "note",
+        Connector => "connector",
+        Stroke => "stroke",
+        Image => "image",
+        Annotation => "annotation",
+        Scene => "scene",
+        Solid => "solid",
+        Voxels => "voxels",
+        Model => "model",
+        Light => "light",
+        Camera => "camera",
+        Measure => "measure",
+    }
+}
+
+pub(crate) fn of_word(word: &str) -> Option<OutlinedKind> {
+    KINDS.into_iter().find(|kind| self::word(*kind) == word)
+}
+
+/// The properties of a kind's own.
+pub(crate) const fn properties(kind: OutlinedKind) -> &'static [&'static str] {
+    match kind {
+        Card => &["title", "text", "tone", "shows", "layout"],
+        Table => &["columns", "rows", "sort_by", "falling"],
+        Form => &["title", "fields", "send"],
+        Chart => &["title", "drawn_as", "along", "series", "decimals", "unit"],
+        Inspector => &["of", "shows"],
+        Slider => &[
+            "label", "moves", "value", "least", "most", "step", "decimals", "unit", "tells",
+        ],
+        Toggle => &["label", "moves", "is_on", "tells"],
+        Button => &["label", "tone"],
+        Markdown => &["text"],
+        Group => &["title", "fill", "layout", "pose"],
+        Shape => &["form", "text", "fill", "line", "width", "dashed"],
+        Note => &["text", "fill"],
+        Connector => &[
+            "from", "to", "form", "heads", "label", "line", "width", "dashed",
+        ],
+        Stroke => &["points", "pen", "line", "width"],
+        Image => &["asset", "says", "fit"],
+        Annotation => &["about", "text", "tone", "resolved"],
+        Scene => &["ground", "sky", "unit", "opens_at"],
+        Solid => &["form", "size", "pose", "material", "again"],
+        Voxels => &["pose", "edge", "blocks", "fills"],
+        Model => &[
+            "pose",
+            "asset",
+            "made_from",
+            "recipe",
+            "params",
+            "parts",
+            "plays",
+            "face",
+            "watches_you",
+        ],
+        Light => &["form", "color", "strength", "pose", "cone"],
+        Camera => &["eye", "looks_at", "field"],
+        Measure => &["from", "to", "along"],
+    }
+}
+
+/// Whether a node of `kind` may be without `what`: one of its properties, or
+/// an entry of one of its keyed lists.
+pub(crate) fn may_be_without(kind: OutlinedKind, what: &str) -> bool {
+    match what.split_once('.') {
+        Some((list, key)) => is_keyed(list) && properties(kind).contains(&list) && !key.is_empty(),
+        None => LETS_GO.contains(&what) || properties(kind).contains(&what),
+    }
+}
+
+/// Whether people act on it.
+pub(crate) const fn is_control(kind: OutlinedKind) -> bool {
+    matches!(kind, Button | Form | Slider | Toggle)
+}
+
+/// Whether anything can be inside it.
+pub(crate) const fn is_container(kind: OutlinedKind) -> bool {
+    matches!(kind, Card | Group | Scene)
+}
+
+/// Whether one of `kind` is among those a scene holds, or a group in one.
+pub(crate) const fn is_of_scenes(kind: OutlinedKind) -> bool {
+    matches!(
+        kind,
+        Annotation | Camera | Group | Light | Measure | Model | Solid | Voxels
+    )
+}
+
+/// Whether one of `kind` is among those the board holds, or what is on it.
+pub(crate) const fn is_of_boards(kind: OutlinedKind) -> bool {
+    !matches!(kind, Camera | Light | Measure | Model | Solid | Voxels)
+}
+
+/// How wide and high one is made where nobody wrote it and its content does
+/// not say.
+pub(crate) const fn made(kind: OutlinedKind) -> (i64, i64) {
+    match kind {
+        Card | Inspector => (320, 0),
+        Table | Chart => (480, 320),
+        Form => (360, 0),
+        Slider => (320, 64),
+        Toggle => (240, 40),
+        Button => (160, 40),
+        Markdown => (480, 0),
+        Shape => (160, 96),
+        Note => (200, 200),
+        Annotation => (240, 0),
+        Scene => (640, 400),
+        Group => (160, 96),
+        Connector | Stroke | Image => (0, 0),
+        // Nothing in a scene has a rectangle.
+        Solid | Voxels | Model | Light | Camera | Measure => (0, 0),
+    }
+}
+
+/// `own` as the type the catalog has for `kind`.
+pub(crate) fn typed(kind: OutlinedKind, own: Map<String, Json>) -> Option<Kind> {
+    let whole = json!({ word(kind): own });
+    serde_json::from_value(whole).ok()
+}
+
+/// A kind as it came, as its word and its properties.
+pub(crate) fn untyped(kind: &Kind) -> Option<(OutlinedKind, Map<String, Json>)> {
+    let Json::Object(whole) = serde_json::to_value(kind).ok()? else {
+        return None;
+    };
+    let (word, own) = whole.into_iter().next()?;
+    match own {
+        Json::Object(own) => Some((of_word(&word)?, own)),
+        _ => None,
+    }
+}
+
+/// Every property by the name its mark has, each entry of a keyed list by its
+/// own.
+pub(crate) fn each(props: &Map<String, Json>) -> impl Iterator<Item = (String, &Json)> {
+    props.iter().flat_map(|(name, value)| {
+        let entries = value.as_array().filter(|_| is_keyed(name));
+        let alone = entries.is_none().then(|| (name.clone(), value));
+        let entries = entries.into_iter().flatten();
+        let entries = entries
+            .filter_map(move |entry| Some((format!("{name}.{}", key_of(name, entry)?), entry)));
+        alone.into_iter().chain(entries)
+    })
+}
+
+/// What a property is to the node it names, which says what becomes of it
+/// when that goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Grip {
+    /// It is nothing without it: a connector, an annotation, a measure, an
+    /// inspector or a control is removed with what it holds.
+    Firm,
+    /// It is cleared: a row's `about`, an `align_to`, a scene's `opens_at`.
+    Loose,
+}
+
+/// One node that a property names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Holding<'a> {
+    pub(crate) node: &'a str,
+    /// The part of its model, by its place in the file.
+    pub(crate) part: Option<u64>,
+    /// The parameter of it, for a control that moves one.
+    pub(crate) param: Option<&'a str>,
+    pub(crate) grip: Grip,
+}
+
+/// What the property `what` holds on to, if it names a node.
+pub(crate) fn holding<'a>(what: &str, value: &'a Json) -> Option<Holding<'a>> {
+    let hold = |hold: &'a Json, grip| {
+        Some(Holding {
+            node: hold.get("node")?.as_str()?,
+            part: hold.get("node_index").and_then(Json::as_u64),
+            param: hold.get("param").and_then(Json::as_str),
+            grip,
+        })
+    };
+    let named = |node: &'a str, grip| Holding {
+        node,
+        part: None,
+        param: None,
+        grip,
+    };
+    match what {
+        "from" | "to" | "about" | "moves" => hold(value, Grip::Firm),
+        "of" => value.as_str().map(|node| named(node, Grip::Firm)),
+        "align_to" => hold(value, Grip::Loose),
+        "opens_at" => value.as_str().map(|node| named(node, Grip::Loose)),
+        _ if what.starts_with("rows.") => hold(value.get("about")?, Grip::Loose),
+        _ => None,
+    }
+}
+
+/// The value `what` without the node it held, and none where it was nothing
+/// else.
+pub(crate) fn let_go(what: &str, value: &Json) -> Option<Json> {
+    if !what.starts_with("rows.") {
+        return None;
+    }
+    let mut row = value.clone();
+    row.as_object_mut()?.remove("about");
+    Some(row)
+}
+
+/// The assets the property `what` names.
+pub(crate) fn assets<'a>(what: &str, value: &'a Json) -> Vec<&'a str> {
+    let texture = |material: Option<&'a Json>| material?.get("texture")?.as_str();
+    let named = match what {
+        "asset" => value.as_str(),
+        "material" => texture(Some(value)),
+        _ if what.starts_with("blocks.") || what.starts_with("parts.") => {
+            texture(value.get("material"))
+        }
+        _ => None,
+    };
+    named.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::CanvasApply;
+    use prima::Operation as _;
+
+    /// The lists above are the catalog's own: each kind, each of its
+    /// properties, and each list whose entries have a key.
+    #[test]
+    fn every_kind_has_the_properties_the_catalog_gives_it() {
+        let schema: Json = serde_json::from_str(CanvasApply::DECL.args_schema.unwrap()).unwrap();
+        let text = schema.to_string();
+        let find = |word: &str| -> Json {
+            // A kind is an object of one member, which is its word.
+            let mut stack = vec![&schema];
+            while let Some(at) = stack.pop() {
+                if at["required"] == json!([word])
+                    && at["properties"][word]["type"] == "object"
+                    && at["properties"].as_object().unwrap().len() == 1
+                {
+                    return at["properties"][word].clone();
+                }
+                match at {
+                    Json::Object(held) => stack.extend(held.values()),
+                    Json::Array(held) => stack.extend(held),
+                    _ => {}
+                }
+            }
+            panic!("{word} is not in {}", &text[..200])
+        };
+        let mut keyed = std::collections::BTreeSet::new();
+        for kind in KINDS {
+            assert_eq!(of_word(word(kind)), Some(kind));
+            let declared = find(word(kind));
+            let declared = declared["properties"].as_object().unwrap();
+            let mut own = properties(kind).to_vec();
+            own.sort_unstable();
+            assert_eq!(own, declared.keys().collect::<Vec<_>>(), "{}", word(kind));
+            for (name, value) in declared {
+                let by = if name == "parts" { "node_index" } else { "key" };
+                if value["items"]["properties"].get(by).is_some() {
+                    keyed.insert(name.clone());
+                }
+            }
+        }
+        assert_eq!(keyed.into_iter().collect::<Vec<_>>(), KEYED);
+    }
+
+    #[test]
+    fn what_a_node_may_be_without_is_a_property_of_its_kind() {
+        for (kind, what, may) in [
+            (Table, "rows.r7", true),
+            (Table, "rows", true),
+            (Table, "text", false),
+            (Table, "rows.", false),
+            (Card, "rows.r7", false),
+            (Card, "layout", true),
+            (Card, "layout.gap", false),
+            (Card, "name", true),
+            (Card, "locked", false),
+            (Card, "hidden", false),
+            (Model, "parts.3", true),
+        ] {
+            assert_eq!(may_be_without(kind, what), may, "{what}");
+        }
+    }
+}

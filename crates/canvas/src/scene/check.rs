@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What of a batch can be told from the batch alone, before anything is read:
+//! its names, its texts, its colours, its size, and that it says each thing
+//! once.
+
+use std::collections::BTreeSet;
+
+use prima::Refusal;
+use prima::canvas::{Key, NodeId};
+use prima::digest::Digest;
+use serde_json::Value as Json;
+
+use crate::ops::CanvasApplyArgs;
+use crate::ops::canvas::{Bring, Kind, Op};
+use crate::scene::bounds::Known;
+use crate::scene::kinds::{is_keyed, key_of};
+use crate::scene::refusals::{self as no, at};
+use crate::scene::voxels::{self, Standing};
+
+/// The most bytes one batch is, as JSON.
+pub(crate) const MAX_BATCH: usize = 128 * 1024;
+
+/// The colours that go by a name, and stay legible in light and dark.
+const THEME: [&str; 15] = [
+    "accent", "blue", "gray", "green", "ground", "ink", "line", "orange", "pink", "purple",
+    "quiet", "raised", "red", "teal", "yellow",
+];
+
+/// A batch that passed every rule that needs no row. Nothing else reaches a
+/// transaction.
+#[derive(Debug, Clone)]
+pub struct Checked {
+    base: u64,
+    ops: Vec<Op>,
+    known: Known,
+}
+
+impl Checked {
+    /// The revision its writer had read.
+    pub(crate) fn base(&self) -> u64 {
+        self.base
+    }
+
+    pub(crate) fn ops(&self) -> &[Op] {
+        &self.ops
+    }
+
+    /// What its blocks leave standing.
+    pub(crate) fn known(&self) -> &Known {
+        &self.known
+    }
+
+    /// Each file it brings in, in its order.
+    pub(crate) fn brings(&self) -> impl Iterator<Item = &Bring> {
+        self.ops.iter().filter_map(|op| match op {
+            Op::Bring(bring) => Some(bring),
+            _ => None,
+        })
+    }
+}
+
+pub(crate) fn check(args: &CanvasApplyArgs) -> Result<Checked, Refusal> {
+    let written = serde_json::to_string(&args.ops).map_err(|_| no::BATCH_TOO_LONG)?;
+    if written.len() > MAX_BATCH {
+        return Err(no::BATCH_TOO_LONG);
+    }
+    let mut added = BTreeSet::new();
+    for (nth, op) in args.ops.iter().enumerate() {
+        if matches!(op, Op::Undo(_)) && args.ops.len() > 1 {
+            return Err(no::UNDO_ALONE);
+        }
+        one(op, &mut added).map_err(|why| at(nth, why))?;
+    }
+    Ok(Checked {
+        base: args.base,
+        known: args.ops.iter().filter_map(stands).collect(),
+        ops: args.ops.clone(),
+    })
+}
+
+/// What the blocks an operation gives leave standing, by the JSON of its
+/// fills.
+fn stands(op: &Op) -> Option<(String, Standing)> {
+    let kind = match op {
+        Op::Add(add) => &add.is,
+        Op::Set(set) => set.to.as_ref()?,
+        Op::Place(_) | Op::Remove(_) | Op::Bring(_) | Op::Undo(_) => return None,
+    };
+    let Kind::Voxels(voxels) = kind else {
+        return None;
+    };
+    let fills = voxels.fills.as_ref()?;
+    let written = serde_json::to_value(fills).ok()?.to_string();
+    Some((written, voxels::standing(fills)))
+}
+
+fn one<'a>(op: &'a Op, added: &mut BTreeSet<&'a str>) -> Result<(), Refusal> {
+    let written = serde_json::to_value(op).map_err(|_| no::INCONSISTENT)?;
+    reads(None, &written)?;
+    match op {
+        Op::Add(add) => {
+            if !added.insert(&add.node) {
+                return Err(no::ADDED_TWICE);
+            }
+        }
+        Op::Set(set) => {
+            let without = set.without.iter().flatten();
+            let distinct: BTreeSet<_> = without.clone().collect();
+            if distinct.len() != without.count() {
+                return Err(no::KEY_TWICE);
+            }
+        }
+        Op::Place(_) | Op::Remove(_) | Op::Bring(_) | Op::Undo(_) => {}
+    }
+    Ok(())
+}
+
+/// Whether `text` has only what a person would see where it stands.
+pub(crate) fn is_shown(text: &str) -> bool {
+    text.chars().all(|c| {
+        let turns = matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        !turns && (!c.is_control() || matches!(c, '\n' | '\t'))
+    })
+}
+
+fn is_color(text: &str) -> bool {
+    let hex = |digits: &str| {
+        digits.len() == 6
+            && digits
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    text.strip_prefix('#')
+        .map_or_else(|| THEME.contains(&text), hex)
+}
+
+/// Holds a value of an operation, held as `name`, to what its schema does not
+/// say: how a name, a colour and a digest are spelled, and that every text
+/// can be shown.
+fn reads(name: Option<&str>, value: &Json) -> Result<(), Refusal> {
+    match value {
+        Json::Null | Json::Bool(_) | Json::Number(_) => Ok(()),
+        Json::String(text) => {
+            if !is_shown(text) {
+                return Err(no::TEXT);
+            }
+            match name {
+                Some("node" | "inside" | "after" | "remove" | "of" | "opens_at" | "texture") => {
+                    NodeId::parse(text).map(drop).map_err(|_| no::NAME)
+                }
+                Some("asset" | "key" | "param" | "block" | "sort_by") => {
+                    Key::parse(text).map(drop).map_err(|_| no::NAME)
+                }
+                Some("color" | "fill" | "glow" | "line" | "sky") if !is_color(text) => {
+                    Err(no::COLOR)
+                }
+                Some("made_from") => Digest::parse(text).map(drop).map_err(|_| no::DIGEST),
+                _ => Ok(()),
+            }
+        }
+        Json::Array(items) => {
+            if let Some(list) = name.filter(|name| is_keyed(name)) {
+                let keys: Vec<_> = items.iter().filter_map(|it| key_of(list, it)).collect();
+                let distinct: BTreeSet<_> = keys.iter().collect();
+                if distinct.len() != keys.len() {
+                    return Err(no::KEY_TWICE);
+                }
+            }
+            items.iter().try_for_each(|item| reads(None, item))
+        }
+        Json::Object(held) => held
+            .iter()
+            .try_for_each(|(name, value)| reads(Some(name), value)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const THREAD: &str = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+
+    fn checked(ops: Json) -> Result<Checked, Refusal> {
+        let args = json!({ "thread": THREAD, "base": 0, "ops": ops });
+        check(&prima::op::read(&args.to_string()).unwrap())
+    }
+
+    fn reason(ops: Json) -> String {
+        let why = checked(ops).unwrap_err();
+        why.reason.as_str().to_owned()
+    }
+
+    fn note(node: &str, text: &str) -> Json {
+        json!({ "add": { "node": node, "is": { "note": { "text": text } } } })
+    }
+
+    #[test]
+    fn a_batch_is_held_to_what_its_schema_does_not_say() {
+        assert!(checked(json!([note("a", "Hi\n\tthere"), note("b", "é")])).is_ok());
+        for (ops, why) in [
+            (json!([note("A", "")]), "name_unreadable"),
+            (json!([note("a", "\u{0}")]), "text_unshown"),
+            (json!([note("a", "x\u{202e}y")]), "text_unshown"),
+            (json!([note("a", ""), note("a", "")]), "node_added_twice"),
+            (json!([{ "undo": 1 }, note("a", "")]), "undo_not_alone"),
+            (json!([{ "remove": "a b" }]), "name_unreadable"),
+            (
+                json!([{ "place": { "node": "a", "at": { "inside": "B" } } }]),
+                "name_unreadable",
+            ),
+            (
+                json!([{ "set": { "node": "a", "to": { "note": { "fill": "url(x)" } } } }]),
+                "color_unknown",
+            ),
+            (
+                json!([{ "set": { "node": "a", "to": { "note": { "fill": "#FFFFFF" } } } }]),
+                "color_unknown",
+            ),
+            (
+                json!([{ "set": { "node": "a", "to": { "table": {
+                    "rows": [{ "key": "a" }, { "key": "a" }] } } } }]),
+                "key_given_twice",
+            ),
+            (
+                json!([{ "set": { "node": "a", "to": { "model": {
+                    "parts": [{ "node_index": 1 }, { "node_index": 1 }] } } } }]),
+                "key_given_twice",
+            ),
+            (
+                json!([{ "set": { "node": "a", "without": ["text", "text"] } }]),
+                "key_given_twice",
+            ),
+            (
+                json!([{ "set": { "node": "a", "to": { "model": {
+                    "made_from": format!("sha256:{}", "A".repeat(64)) } } } }]),
+                "digest_unreadable",
+            ),
+            (
+                json!([{ "bring": { "asset": "a/b", "file": "data/a.glb", "seen": 1 } }]),
+                "name_unreadable",
+            ),
+        ] {
+            assert_eq!(reason(ops.clone()), why, "{ops}");
+        }
+        // It says where, and nothing of what was written there.
+        let why = checked(json!([note("a", ""), note("b", "secret\u{7}")])).unwrap_err();
+        assert!(why.message.starts_with("Operation 2: "));
+        assert!(!why.message.contains("secret"));
+    }
+
+    #[test]
+    fn a_batch_past_its_size_is_refused_whole() {
+        let ops = |count: usize| {
+            let ops = (0..count).map(|nth| note(&format!("n{nth}"), &"a".repeat(4_000)));
+            Json::Array(ops.collect())
+        };
+        assert!(checked(ops(32)).is_ok());
+        assert_eq!(reason(ops(33)), "batch_too_long");
+    }
+}

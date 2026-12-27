@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The rules, over a canvas that is drawn on batch by batch.
+
+mod acts;
+mod batches;
+mod bounds;
+mod consequences;
+mod disclosure;
+mod layout;
+mod pointing;
+mod properties;
+mod undo;
+mod vectors;
+
+use std::collections::BTreeMap;
+
+use prima::canvas::NodeId;
+use prima::digest::Digest;
+use prima::{AthanorId, PersonId, ScopeId, ScopeSet};
+use serde_json::{Value as Json, json};
+
+use crate::ops::canvas::{Media, ModelFacts, NodeView, Part, Vector};
+use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
+use crate::scene::check::{self, Checked};
+use crate::scene::doc::{Asset, By, Doc, Gone};
+use crate::scene::draft::News;
+use crate::scene::undo::Piece;
+use crate::scene::view;
+
+const THREAD: &str = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+
+pub(super) fn person(nth: u8) -> PersonId {
+    PersonId::mint(1, [nth; 10])
+}
+
+pub(super) fn scope(nth: u8) -> ScopeId {
+    ScopeId::Athanor(AthanorId::mint(1, [nth; 10]))
+}
+
+pub(super) fn id(text: &str) -> NodeId {
+    NodeId::parse(text).unwrap()
+}
+
+/// A canvas, and what is kept of how it came to be.
+#[derive(Clone, Default)]
+pub(super) struct Board {
+    pub(super) doc: Doc,
+    pub(super) kept: BTreeMap<u64, (By, Vec<Piece>)>,
+    /// The files a batch may bring in, by their paths.
+    pub(super) files: BTreeMap<String, Asset>,
+    pub(super) sources: ScopeSet,
+}
+
+/// What a batch came to, for a test to look at.
+#[derive(Debug)]
+pub(super) enum Came {
+    Applied(Vec<News>),
+    Changed(Vec<News>),
+    Refused(String),
+}
+
+impl Came {
+    pub(super) fn applied(self) -> Vec<(String, String)> {
+        match self {
+            Self::Applied(replaced) => named(&replaced),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub(super) fn changed(self) -> Vec<(String, String)> {
+        match self {
+            Self::Changed(newer) => named(&newer),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub(super) fn refused(self) -> String {
+        match self {
+            Self::Refused(why) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn named(news: &[News]) -> Vec<(String, String)> {
+    let named = news.iter().map(|it| (it.node.to_string(), it.what.clone()));
+    named.collect()
+}
+
+/// What `named` answers, written short.
+pub(super) fn told(all: &[(&str, &str)]) -> Vec<(String, String)> {
+    let all = all.iter();
+    all.map(|(node, what)| ((*node).to_owned(), (*what).to_owned()))
+        .collect()
+}
+
+pub(super) fn checked(base: u64, ops: &Json) -> Result<Checked, prima::Refusal> {
+    let args = json!({ "thread": THREAD, "base": base, "ops": ops });
+    check::check(&prima::op::read(&args.to_string()).expect("a call that reads"))
+}
+
+impl Board {
+    pub(super) fn revision(&self) -> u64 {
+        self.doc.revision
+    }
+
+    /// Does `ops` as `by`, who had read `base`, without keeping anything.
+    pub(super) fn tries(&self, by: By, base: u64, ops: &Json) -> Result<Outcome, prima::Refusal> {
+        let batch = checked(base, ops)?;
+        let brought = batch.brings().map(|bring| Asset {
+            id: bring.asset.clone(),
+            ..self.files[&bring.file].clone()
+        });
+        let undone = ops[0].get("undo").and_then(Json::as_u64);
+        let kept = undone.map_or(Kept::Unasked, |at| {
+            self.kept
+                .get(&at)
+                .map_or(Kept::Gone, |(by, pieces)| Kept::There {
+                    by: *by,
+                    pieces: pieces.clone(),
+                })
+        });
+        let writing = Writing {
+            by,
+            sources: self.sources.clone(),
+        };
+        batch::apply(self.doc.clone(), &batch, writing, brought.collect(), kept)
+    }
+
+    pub(super) fn does(&mut self, by: By, base: u64, ops: Json) -> Came {
+        match self.tries(by, base, &ops) {
+            Err(why) => Came::Refused(why.reason.as_str().to_owned()),
+            Ok(Outcome::Changed { newer, .. }) => Came::Changed(newer),
+            Ok(Outcome::Done(done)) => {
+                let replaced = done.replaced.clone();
+                self.keeps(*done);
+                Came::Applied(replaced)
+            }
+        }
+    }
+
+    /// Commits what a batch leaves, as the home's rows would have it.
+    pub(super) fn keeps(&mut self, done: Done) {
+        let mut gone = self.doc.gone.clone();
+        for (id, was) in done.doc.before() {
+            match (was, done.doc.get(id)) {
+                (Some(_), None) => {
+                    let (at, by) = (done.revision, done.by);
+                    gone.insert(id.clone(), Gone { at, by });
+                }
+                (_, Some(_)) => {
+                    gone.remove(id);
+                }
+                (None, None) => {}
+            }
+        }
+        // What is kept of undoing is read back as it was written.
+        let pieces = crate::scene::undo::written(&done.pieces);
+        let pieces = crate::scene::undo::read(&pieces).expect("what was written");
+        assert_eq!(pieces, done.pieces);
+        self.kept.insert(done.revision, (done.by, pieces));
+        let nodes: Vec<_> = done.doc.nodes().cloned().collect();
+        let assets: Vec<_> = done.doc.assets.values().cloned().collect();
+        self.doc = Doc::new(done.revision, nodes, assets);
+        self.doc.gone = gone;
+        assert!(!self.doc.is_corrupt());
+    }
+
+    /// A person's own hand, on the canvas as it is now.
+    pub(super) fn hand(&mut self, ops: Json) -> Came {
+        self.does(By::hand(person(1)), self.revision(), ops)
+    }
+
+    pub(super) fn aqua(&mut self, base: u64, ops: Json) -> Came {
+        self.does(By::aqua(person(1)), base, ops)
+    }
+
+    pub(super) fn view(&self, node: &str) -> NodeView {
+        view::view(&self.doc, self.doc.get(&id(node)).unwrap()).unwrap()
+    }
+
+    pub(super) fn has(&self, node: &str) -> bool {
+        self.doc.has(&id(node))
+    }
+
+    /// `[x, y, w, h]` of `node`.
+    pub(super) fn rect(&self, node: &str) -> [i64; 4] {
+        let placed = self.doc.get(&id(node)).unwrap().placed.clone().unwrap();
+        [placed.x, placed.y, placed.w as i64, placed.h as i64]
+    }
+
+    /// The whole of the document as every reader is told it, without when
+    /// anything of it was.
+    pub(super) fn timeless(&self) -> Json {
+        let nodes = self.doc.nodes().map(|node| {
+            let mut told = serde_json::to_value(view::view(&self.doc, node).unwrap()).unwrap();
+            for when in ["changed", "by"] {
+                told.as_object_mut().unwrap().remove(when);
+            }
+            told
+        });
+        nodes.collect()
+    }
+
+    /// Lets the batches bring in a model of these parts from `path`.
+    pub(super) fn has_model(&mut self, path: &str, parts: &[(u64, Option<&str>)]) {
+        let corner = |at| Vector {
+            x: at,
+            y: at,
+            z: at,
+        };
+        let model = ModelFacts {
+            geometry_bytes: 1_000,
+            high: corner(1_000_000),
+            joints: 0,
+            low: corner(0),
+            max_texture_edge: 0,
+            morphs: 0,
+            nodes: parts.len() as u64,
+            parts: parts.len() as u64,
+            plays: 1,
+            surfaces: true,
+            triangles: 12,
+            vertices: 24,
+        };
+        let parts = parts.iter().map(|(node_index, name)| Part {
+            node_index: *node_index,
+            part_name: name.map(str::to_owned),
+        });
+        let asset = Asset {
+            id: String::new(),
+            blob: Digest::of(path.as_bytes()),
+            media: Media::Glb,
+            size: 1_000,
+            texture_bytes: 0,
+            edges: None,
+            model: Some(model),
+            parts: parts.collect(),
+            plays: vec!["walk".to_owned()],
+            sources: ScopeSet::new(),
+        };
+        self.files.insert(path.to_owned(), asset);
+    }
+
+    pub(super) fn has_picture(&mut self, path: &str, width: u64, height: u64) {
+        let asset = Asset {
+            id: String::new(),
+            blob: Digest::of(path.as_bytes()),
+            media: Media::Png,
+            size: 1_000,
+            texture_bytes: width * height * 16 / 3,
+            edges: Some((width, height)),
+            model: None,
+            parts: Vec::new(),
+            plays: Vec::new(),
+            sources: ScopeSet::new(),
+        };
+        self.files.insert(path.to_owned(), asset);
+    }
+}
+
+pub(super) fn note(node: &str) -> Json {
+    json!({ "add": { "node": node, "is": { "note": { "text": node } } } })
+}
+
+pub(super) fn inside(container: &str, mut op: Json) -> Json {
+    op["add"]["at"] = json!({ "inside": container });
+    op
+}
+
+pub(super) fn cube(node: &str, scene: &str) -> Json {
+    inside(
+        scene,
+        json!({ "add": { "node": node, "is": { "solid": {
+            "form": "cuboid", "size": { "x": 1_000, "y": 1_000, "z": 1_000 } } } } }),
+    )
+}
+
+pub(super) fn scene(node: &str) -> Json {
+    json!({ "add": { "node": node, "is": { "scene": {} } } })
+}
+
+pub(super) fn connector(node: &str, from: &str, to: &str) -> Json {
+    json!({ "add": { "node": node, "is": { "connector": {
+        "from": { "node": from }, "to": { "node": to } } } } })
+}
+
+pub(super) fn text(node: &str, text: &str) -> Json {
+    json!({ "set": { "node": node, "to": { "note": { "text": text } } } })
+}
