@@ -9,9 +9,9 @@ use std::collections::VecDeque;
 use std::sync::atomic::AtomicU64;
 
 use aqua_core::{
-    BrainRequest, CallId, CardSpec, Decision, Delta, EndReason, Message, NewMessage, OwnThreadKind,
-    Phase, Place, ScheduleNote, Settlement, StateKey, StepRecord, StopReason, TURN_ENDED, ToolCall,
-    ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
+    BrainEnd, BrainRequest, CallId, CardSpec, Decision, Delta, EndReason, Message, NewMessage,
+    OwnThreadKind, Phase, Place, ScheduleNote, Settlement, StateKey, StepRecord, StopReason,
+    TURN_ENDED, ToolCall, ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
 use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WriteTx};
 use compendium::Frames;
@@ -32,10 +32,11 @@ use crate::crew::Crew;
 use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
 use crate::tables::{
-    ADD_LIVE, ADD_STEP, ADD_TURN, Author, DROP_LIVE, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN,
-    LIVE_TURNS, MessageRow, NOTE_CARD, NOTE_RUN, PENDING_STEPS, SAVE_TURN, SET_LIVE, SETTLE_STEP,
-    SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow, integer,
-    json as written, maybe,
+    ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, Author, BEING_CALLED, DROP_ALL_SETTLED, DROP_LIVE,
+    DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER, MessageRow,
+    NOTE_CARD, NOTE_RUN, PENDING_STEPS, Pinned, SAVE_TURN, SET_LIVE, SETTLE_STEP, SETTLED,
+    SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow, TURN, ThreadKind, TurnRow,
+    integer, json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -46,8 +47,15 @@ pub const ENDED: RecordKind = RecordKind::new(TURN_ENDED);
 /// in the home, whatever became of the session they asked in, and the
 /// standing that asked for them, if one did.
 ///
-/// A live turn nobody carries on was left so when the home was closed on it.
-/// The home that opens again takes it over, at the next fence.
+/// A live turn nobody carries on waits for its person at a card, or was left
+/// so by a home that closed or could not write its end. The home that opens
+/// again takes it over, at the next fence.
+///
+/// The fence is its carrier's, and every step of one carrier is made under
+/// it. So a call an earlier step of the same carrier made, and that comes to
+/// the Gate late, is let in while the turn goes on: what keeps a step from
+/// being done twice is its own row, which only the first to land marks, and
+/// the key each call is made under.
 pub(crate) struct Carrying {
     pub(crate) turn: TurnId,
     pub(crate) thread: ThreadId,
@@ -123,8 +131,12 @@ pub(crate) struct Open {
     pub(crate) member: Option<String>,
     /// The shared thread the turn was asked beside.
     pub(crate) beside: Option<SharedThreadId>,
-    /// The session of the program that thinks for the turn, once it has one.
+    /// The session of the program that thinks for the turn, once it has one,
+    /// and the posts of it nobody knows the program to have answered.
     pub(crate) session: Option<String>,
+    pub(crate) posts: Vec<String>,
+    /// The revisions of the crew the turn began with.
+    pub(crate) crew: Pinned,
     /// When the turn began, or was last taken up.
     pub(crate) since: u64,
 }
@@ -222,6 +234,8 @@ pub(crate) fn open(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Open>,
         member: row.member,
         beside: row.state.beside,
         session: row.brain_session,
+        posts: row.posts,
+        crew: row.crew,
         since: row.since,
     }))
 }
@@ -238,7 +252,7 @@ fn shown(phase: &Phase) -> &'static str {
 }
 
 /// Why a turn ended, as its row says it.
-fn ended(phase: &Phase) -> Option<&'static str> {
+pub(crate) fn ended(phase: &Phase) -> Option<&'static str> {
     Some(match phase {
         Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => return None,
         Phase::Ended(EndReason::Answered) => "answered",
@@ -302,17 +316,36 @@ pub(crate) struct Turns<'r, 't, 'x> {
 }
 
 impl Turns<'_, '_, '_> {
-    /// Begins a turn that answers what `thread` holds unanswered, unless one
-    /// is carried on there: that one's end begins the next. One that goes on
-    /// and that nobody carries waits at a card, or was left so by a home
-    /// that closed: what its person says next ends it, and is answered. A
-    /// turn that ended at a card its person has settled since goes on first.
+    /// Begins the turn that answers what its person has just said in
+    /// `thread`. What they say ends a turn that waits for them at a card,
+    /// and one that nobody carries on. One that is carried on goes on, and
+    /// its end begins the next.
+    pub(crate) fn answer(&self, thread: ThreadId) -> Result<Option<Begun>, Refusal> {
+        let Some(turn) = self.live(thread)? else {
+            return self.begin(thread);
+        };
+        let waits = turn.state.phase == Phase::AwaitCard;
+        if !waits && self.hand.has(Doing::Carrying(turn.id)) {
+            return Ok(None);
+        }
+        self.ends(turn, StopReason::Abandoned)
+    }
+
+    /// Ends `turn`, and begins what its thread holds next.
+    fn ends(&self, turn: TurnRow, why: StopReason) -> Result<Option<Begun>, Refusal> {
+        let turn = self.take(turn, None, vec![TurnEvent::Stop(why)])?;
+        self.begin(turn.thread)
+    }
+
+    /// Begins what `thread` holds to be done, unless a turn goes on there:
+    /// whatever ends that one begins the next. A turn that ended at a card
+    /// its person has settled since goes on first, and then what was said
+    /// and is not answered. Whatever else happens in a thread waits so: a
+    /// schedule that fires, a build that ends and a card that is pressed
+    /// end no turn.
     pub(crate) fn begin(&self, thread: ThreadId) -> Result<Option<Begun>, Refusal> {
-        if let Some(turn) = self.live(thread)? {
-            if self.hand.has(Doing::Carrying(turn.id)) {
-                return Ok(None);
-            }
-            self.take(turn, None, vec![TurnEvent::Stop(StopReason::Abandoned)])?;
+        if self.live(thread)?.is_some() {
+            return Ok(None);
         }
         let of = thread.to_string();
         let settled: Option<TurnRow> = self
@@ -332,18 +365,20 @@ impl Turns<'_, '_, '_> {
         };
         let place = Threads::get(self.rows, thread)?;
         // One who was retired since is answered for by the person's Aqua.
-        let who = Crew::who(self.rows, place.member.as_deref())
-            .or_else(|_| Crew::who(self.rows, None))?;
+        let (who, crew) = Crew::now(self.rows, place.member.as_deref())
+            .or_else(|_| Crew::now(self.rows, None))?;
         let mut read_scopes = ScopeSet::from_iter([self.rows.scope()]);
+        // What it answers was written from something too.
+        read_scopes.absorb(&question.source_scopes);
         let before = before.into_iter().chain(unanswered).map(|message| {
             read_scopes.absorb(&message.source_scopes);
             told(message)
         });
         let transcript = Transcript(before.collect());
         let catalog = self.sanctum.gate().catalog();
-        let session = last
+        let (session, posts) = last
             .filter(|turn| turn.member == who.name)
-            .and_then(|turn| turn.brain_session);
+            .map_or((None, Vec::new()), |turn| (turn.brain_session, turn.posts));
         let mut turn = TurnRow {
             id: TurnId::mint(self.rows.now().0, threads::random()?),
             thread,
@@ -374,12 +409,19 @@ impl Turns<'_, '_, '_> {
             member: who.name,
             standing: question.standing,
             brain_session: session,
+            posts,
+            crew,
             settled: None,
             since: self.rows.now().0,
         };
         self.add(&turn)?;
-        if let Some(beside) = question.beside {
-            self.hears(&mut turn, beside)?;
+        if let Some(beside) = question.beside
+            && !self.hears(&mut turn, beside)?
+        {
+            // They sit there no more, and nothing is asked beside a thread
+            // its asker does not read: it ends unanswered, and what was
+            // said after it is next.
+            return self.ends(turn, StopReason::SeatLost);
         }
         let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = self.carrying(&turn);
@@ -399,9 +441,12 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Tells `turn` what was last said in the shared thread it was asked
-    /// beside, if its person sits there now. It has read that thread then,
-    /// and all that was drawn on by what was said there.
-    fn hears(&self, turn: &mut TurnRow, beside: SharedThreadId) -> Result<(), Refusal> {
+    /// beside, and answers whether its person sits there now. It has read
+    /// that thread then, and all that was drawn on by what was said there.
+    ///
+    /// Each message is a line of JSON, so that nothing said there reads as
+    /// another's line.
+    fn hears(&self, turn: &mut TurnRow, beside: SharedThreadId) -> Result<bool, Refusal> {
         let claim = Execution::Turn {
             turn: turn.id,
             fence: turn.fence,
@@ -409,15 +454,18 @@ impl Turns<'_, '_, '_> {
         let seat = self
             .sanctum
             .seat_execution(self.tx, turn.person, claim, turn.standing, beside);
-        let Ok(seat) = seat else {
-            return Ok(());
+        let seat = match seat {
+            Ok(seat) => seat,
+            Err(why) if why.class == Class::NotFound => return Ok(false),
+            Err(why) => return Err(why),
         };
         let rows = self.tx.shared(&seat);
         let mut said = messages::latest(&rows, ThreadRef::Shared(beside), BESIDE)?;
         said.reverse();
         let mut note = String::from(
             "This is asked beside a shared thread. Its person reads your answer alone, and \
-             everyone seated there reads what you say there. The last that was said there:",
+             everyone seated there reads what you say there. The last that was said there, \
+             each message a line of JSON that names who said it:",
         );
         turn.state.read_scopes.insert(ScopeId::Shared(beside));
         for message in said {
@@ -427,10 +475,12 @@ impl Turns<'_, '_, '_> {
                 Author::Aqua => format!("the Aqua of {}", message.person),
                 Author::Home => "the home".to_owned(),
             };
-            note.push_str(&format!("\n{who}: {}", message.body));
+            let line = serde_json::json!({ "by": who, "said": message.body });
+            note.push('\n');
+            note.push_str(&line.to_string());
         }
         turn.state.transcript.0.push(Message::Note { body: note });
-        Ok(())
+        Ok(true)
     }
 
     /// Carries on the turn that ended at a card its person has settled
@@ -438,15 +488,10 @@ impl Turns<'_, '_, '_> {
     /// what they allowed it once is allowed to it.
     fn goes_on(&self, mut turn: TurnRow) -> Result<Begun, Refusal> {
         let (call, allowed) = turn.settled.take().ok_or(NOT_DECIDED)?;
-        let who =
-            Crew::who(self.rows, turn.member.as_deref()).or_else(|_| Crew::who(self.rows, None))?;
-        let catalog = self.sanctum.gate().catalog();
-        let beside = turn.state.beside;
         turn.state = TurnState {
             phase: Phase::Idle,
             // Their person has just answered it.
             watched: true,
-            offered: brain::offered(catalog, &who.tools, beside.is_some()),
             pending: Vec::new(),
             held: None,
             budget: brain::BUDGET,
@@ -460,14 +505,9 @@ impl Turns<'_, '_, '_> {
         self.lives(&turn)?;
         let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = self.carrying(&turn);
-        let outcome = if allowed {
-            Settlement::Allowed
-        } else {
-            Settlement::Denied
-        };
         let settled = TurnEvent::CardSettled {
             call: CallId(call),
-            outcome,
+            outcome: settlement(allowed),
         };
         self.take(turn, None, vec![settled])?;
         Ok(Begun { carrying, held })
@@ -477,7 +517,13 @@ impl Turns<'_, '_, '_> {
     /// one's end leaves something unanswered. The turn is at that step, by
     /// which these rows were entered.
     pub(crate) fn land(&self, of: &Open, events: Vec<TurnEvent>) -> Result<Landed, Refusal> {
-        let turn = self.take(self.turn(of.turn)?, Some(of), events)?;
+        let mut turn = self.turn(of.turn)?;
+        let said = |event: &TurnEvent| matches!(event, TurnEvent::BrainDone(BrainEnd::Said(_)));
+        if events.iter().any(said) {
+            // A program that answered has answered all it was told.
+            turn.posts.clear();
+        }
+        let turn = self.take(turn, Some(of), events)?;
         let landed = if turn.live {
             Landed::On
         } else {
@@ -508,26 +554,28 @@ impl Turns<'_, '_, '_> {
         })
     }
 
-    /// Ends what goes on in `thread`, and says which turn it was: none when
-    /// nothing does, or its answer landed first.
-    pub(crate) fn stop(&self, thread: ThreadId) -> Result<Option<TurnId>, Refusal> {
+    /// Ends what goes on in `thread`, and says which turn it was, with what
+    /// its thread holds next: none when nothing goes on, or its answer
+    /// landed first.
+    pub(crate) fn stop(
+        &self,
+        thread: ThreadId,
+    ) -> Result<Option<(TurnId, Option<Begun>)>, Refusal> {
         let Some(turn) = self.live(thread)? else {
             return Ok(None);
         };
         let id = turn.id;
-        self.take(turn, None, vec![TurnEvent::Stop(StopReason::Person)])?;
-        Ok(Some(id))
+        Ok(Some((id, self.ends(turn, StopReason::Person)?)))
     }
 
-    /// Ends the turn `id`, which these rows were entered by, and begins the
-    /// one that answers what was said meanwhile.
+    /// Ends the turn `id`, which these rows were entered by, and begins
+    /// what its thread holds next.
     pub(crate) fn give_up(&self, id: TurnId, why: StopReason) -> Result<Option<Begun>, Refusal> {
-        let turn = self.take(self.turn(id)?, None, vec![TurnEvent::Stop(why)])?;
-        self.begin(turn.thread)
+        self.ends(self.turn(id)?, why)
     }
 
     /// Ends every turn of these rows that goes on and that `which` names,
-    /// and begins in each one's thread what was said meanwhile.
+    /// and begins what each one's thread holds next.
     pub(crate) fn end_where(
         &self,
         why: StopReason,
@@ -536,14 +584,14 @@ impl Turns<'_, '_, '_> {
         let going: Vec<TurnRow> = self.rows.many(LIVE_TURNS, ())?;
         let mut next = Vec::new();
         for turn in going.into_iter().filter(which) {
-            let turn = self.take(turn, None, vec![TurnEvent::Stop(why)])?;
-            next.extend(self.begin(turn.thread)?);
+            next.extend(self.ends(turn, why)?);
         }
         Ok(next)
     }
 
     /// Tells the turn that waits at `card` how it was settled. One that
-    /// goes on is carried on from it. One that ended there, with nobody to
+    /// goes on is carried on from it, with all its time again: nobody says
+    /// how long its person may take. One that ended there, with nobody to
     /// ask, goes on as soon as its thread is free. A card of a turn that
     /// ended otherwise says nothing to anyone.
     pub(crate) fn card_settled(
@@ -554,14 +602,10 @@ impl Turns<'_, '_, '_> {
         let id = card.to_string();
         let asked: Option<StepRow> = self.rows.one(STEP_OF_CARD, [("card", Value::Text(&id))])?;
         let Some((turn, Some(call))) = asked.map(|step| (step.turn, step.call)) else {
+            self.settled_early(card, allowed)?;
             return Ok(None);
         };
         let mut turn = self.turn(turn)?;
-        let outcome = if allowed {
-            Settlement::Allowed
-        } else {
-            Settlement::Denied
-        };
         if turn.live {
             let waits = turn.state.pending.iter();
             if !waits
@@ -570,9 +614,10 @@ impl Turns<'_, '_, '_> {
             {
                 return Ok(None);
             }
+            turn.since = self.rows.now().0;
             let settled = TurnEvent::CardSettled {
                 call: CallId(call),
-                outcome,
+                outcome: settlement(allowed),
             };
             let turn = self.take(turn, None, vec![settled])?;
             return self.carried_on(&turn);
@@ -585,17 +630,50 @@ impl Turns<'_, '_, '_> {
         self.begin(turn.thread)
     }
 
+    /// Keeps how `card` was settled, of which no step says that it waits
+    /// there, while a call is being made that may yet say so: the card was
+    /// raised for it, and its answer is on its way. While none is, no card
+    /// is anybody's here, and none is kept.
+    fn settled_early(&self, card: CardId, allowed: bool) -> Result<(), Refusal> {
+        let at = integer(self.rows.now().0);
+        let called: Option<StepRow> = self.rows.one(BEING_CALLED, ())?;
+        if called.is_none() {
+            self.rows.run(DROP_ALL_SETTLED, [("at", at)])?;
+            return Ok(());
+        }
+        let id = card.to_string();
+        let kept: Option<SettledRow> = self.rows.one(SETTLED, [("card", Value::Text(&id))])?;
+        if kept.is_none() {
+            let row = [
+                ("card_id", Value::Text(&id)),
+                ("allowed", integer(allowed.into())),
+                ("at", at),
+            ];
+            self.rows.run(ADD_SETTLED, row)?;
+        }
+        Ok(())
+    }
+
+    /// How `card` was settled before now, if it was: it is taken from where
+    /// it was kept.
+    fn settled_before(&self, card: CardId) -> Result<Option<bool>, Refusal> {
+        let id = card.to_string();
+        let of = [("card", Value::Text(&id))];
+        let kept: Option<SettledRow> = self.rows.one(SETTLED, of)?;
+        if kept.is_some() {
+            self.rows.run(DROP_SETTLED, of)?;
+        }
+        Ok(kept.map(|SettledRow(allowed)| allowed))
+    }
+
     /// Whoever carries `turn` on from here, if nobody does yet: it goes on,
-    /// or what was said meanwhile is begun.
+    /// or what its thread holds next is begun.
     fn carried_on(&self, turn: &TurnRow) -> Result<Option<Begun>, Refusal> {
         if !turn.live {
             return self.begin(turn.thread);
         }
-        if self.hand.has(Doing::Carrying(turn.id)) {
-            return Ok(None);
-        }
-        let held = self.hand.take(Doing::Carrying(turn.id));
-        Ok(Some(Begun {
+        let held = self.hand.take_alone(Doing::Carrying(turn.id));
+        Ok(held.map(|held| Begun {
             carrying: self.carrying(turn),
             held,
         }))
@@ -607,9 +685,12 @@ impl Turns<'_, '_, '_> {
     /// and is told as not known where it does not.
     pub(crate) fn recover(&self, id: TurnId) -> Result<Option<Begun>, Refusal> {
         let mut turn = self.turn(id)?;
-        if !turn.live || self.hand.has(Doing::Carrying(turn.id)) {
+        if !turn.live {
             return Ok(None);
         }
+        let Some(held) = self.hand.take_alone(Doing::Carrying(turn.id)) else {
+            return Ok(None);
+        };
         turn.fence = turn.fence.next().ok_or(NOT_DECIDED)?;
         turn.since = self.rows.now().0;
         self.lives(&turn)?;
@@ -647,7 +728,13 @@ impl Turns<'_, '_, '_> {
             self.commit(&turn, decision, None)?;
         }
         let turn = self.finish(turn, true)?;
-        self.carried_on(&turn)
+        if !turn.live {
+            return self.begin(turn.thread);
+        }
+        Ok(Some(Begun {
+            carrying: self.carrying(&turn),
+            held,
+        }))
     }
 
     /// Carries on the turn that waits for `run`, if nobody does: whoever
@@ -679,11 +766,40 @@ impl Turns<'_, '_, '_> {
         Ok(())
     }
 
-    /// Writes down the session of the program that thinks for `of`'s turn.
-    pub(crate) fn note_session(&self, of: &Open, session: &str) -> Result<(), Refusal> {
+    /// Writes down the session of the program that thinks for `of`'s turn,
+    /// and the posts of it the program has and may not have answered.
+    pub(crate) fn note_session(
+        &self,
+        of: &Open,
+        session: &str,
+        posts: Vec<String>,
+    ) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
         turn.brain_session = Some(session.to_owned());
+        turn.posts = posts;
         self.save(&turn)
+    }
+
+    /// Writes down that the step `of` is about to be posted to the program
+    /// that thinks for its turn. From here on nobody knows that the program
+    /// does not have it, and it is never posted again.
+    pub(crate) fn note_post(&self, of: &Open) -> Result<(), Refusal> {
+        let mut turn = self.turn(of.turn)?;
+        if !turn.posts.contains(&of.idem) {
+            turn.posts.push(of.idem.clone());
+        }
+        self.save(&turn)
+    }
+
+    /// The message `turn` began to answer.
+    pub(crate) fn question(&self, turn: &TurnRow) -> Result<Option<MessageRow>, Refusal> {
+        let thread = ThreadRef::Own(turn.thread).to_string();
+        let of = [
+            ("thread", Value::Text(&thread)),
+            ("after", integer(turn.asked.0.saturating_sub(1))),
+            ("limit", integer(1)),
+        ];
+        Ok(self.rows.one(MESSAGES_AFTER, of)?)
     }
 
     fn live(&self, thread: ThreadId) -> Result<Option<TurnRow>, Refusal> {
@@ -722,16 +838,31 @@ impl Turns<'_, '_, '_> {
         let mut waiting: VecDeque<_> = events.into_iter().map(|event| (event, from)).collect();
         while let Some((event, from)) = waiting.pop_front() {
             let raised = match &event {
-                TurnEvent::CardRaised { card, .. } => Some(*card),
+                TurnEvent::CardRaised { call, card } => Some((call.clone(), *card)),
                 _ => None,
             };
-            if let (Some(card), Some(seq)) = (raised, from) {
-                self.note_card(turn.id, seq, card)?;
+            let mut early = None;
+            if let (Some((_, card)), Some(seq)) = (&raised, from) {
+                self.note_card(turn.id, seq, *card)?;
+                early = self.settled_before(*card)?;
             }
             let (state, decided) = step(&turn.state, event);
             turn.state = state;
+            let card = raised.as_ref().map(|(_, card)| *card);
             for decision in decided {
-                waiting.extend(self.commit(&turn, decision, raised)?);
+                waiting.extend(self.commit(&turn, decision, card)?);
+            }
+            // Its person was quicker than the answer that says it waits.
+            if let (Some((call, _)), Some(allowed)) = (raised, early) {
+                if turn.state.phase == Phase::Ended(EndReason::Waiting) {
+                    turn.settled = Some((call.0, allowed));
+                } else {
+                    let settled = TurnEvent::CardSettled {
+                        call,
+                        outcome: settlement(allowed),
+                    };
+                    waiting.push_front((settled, None));
+                }
             }
         }
         self.finish(turn, was_live)
@@ -857,10 +988,12 @@ impl Turns<'_, '_, '_> {
         })
     }
 
-    /// Ends whatever an ended turn still had going, and says that it ended.
-    /// A run that was started and never written down is found by the key of
-    /// its step; one that was not started by now is refused, since the turn
-    /// has no step open.
+    /// Ends whatever an ended turn still had going, and says that it ended
+    /// once it has for good: one that waits for its person at a card goes
+    /// on as the same turn, and whoever hears that a turn ended takes back
+    /// all that turn asked. A run that was started and never written down
+    /// is found by the key of its step; one that was not started by now is
+    /// refused, since the turn has no step open.
     fn let_go(&self, turn: &TurnRow) -> Result<(), Refusal> {
         let id = turn.id.to_string();
         let steps: Vec<StepRow> = self
@@ -875,10 +1008,12 @@ impl Turns<'_, '_, '_> {
             self.settle(turn.id, step.seq, "dropped")?;
         }
         self.rows.run(DROP_LIVE, [("turn_id", Value::Text(&id))])?;
+        if turn.state.phase == Phase::Ended(EndReason::Waiting) {
+            return Ok(());
+        }
         self.rows.emit(OutboxRecord {
             kind: ENDED,
             source_id: id,
-            // A turn that goes on from a card ends again, at another fence.
             source_revision: Revision(turn.fence.get()),
             payload: serde_json::json!(TurnEnded { turn: turn.id }),
         })?;
@@ -949,6 +1084,7 @@ impl Turns<'_, '_, '_> {
             turn.person.to_string(),
         );
         let (state, read) = (written(&turn.state)?, written(&turn.state.read_scopes)?);
+        let (posts, crew) = (written(&turn.posts)?, written(&turn.crew)?);
         let standing = turn.standing.map(|id| id.to_string());
         let beside = turn.state.beside.map(|id| id.to_string());
         let row = [
@@ -967,6 +1103,8 @@ impl Turns<'_, '_, '_> {
             ("read_scopes", Value::Text(&read)),
             ("ended", Value::Null),
             ("brain_session", maybe(turn.brain_session.as_deref())),
+            ("brain_posts", Value::Text(&posts)),
+            ("crew_revisions", Value::Text(&crew)),
             ("settled_call", Value::Null),
             ("settled_allowed", Value::Null),
             ("at", integer(turn.since)),
@@ -977,7 +1115,7 @@ impl Turns<'_, '_, '_> {
 
     fn save(&self, turn: &TurnRow) -> Result<(), Refusal> {
         let (id, state) = (turn.id.to_string(), written(&turn.state)?);
-        let read = written(&turn.state.read_scopes)?;
+        let (read, posts) = (written(&turn.state.read_scopes)?, written(&turn.posts)?);
         let settled = turn.settled.as_ref();
         let row = [
             ("turn", Value::Text(&id)),
@@ -989,6 +1127,7 @@ impl Turns<'_, '_, '_> {
             ("read_scopes", Value::Text(&read)),
             ("ended", maybe(ended(&turn.state.phase))),
             ("brain_session", maybe(turn.brain_session.as_deref())),
+            ("brain_posts", Value::Text(&posts)),
             (
                 "settled_call",
                 maybe(settled.map(|(call, _)| call.as_str())),
@@ -1002,6 +1141,14 @@ impl Turns<'_, '_, '_> {
         self.rows.run(SAVE_TURN, row)?;
         self.rows.signal(EVENTS);
         Ok(())
+    }
+}
+
+fn settlement(allowed: bool) -> Settlement {
+    if allowed {
+        Settlement::Allowed
+    } else {
+        Settlement::Denied
     }
 }
 

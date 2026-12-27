@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Delivery, Lane, ReadTx, ScopedRead, Store, StoreError, WriteTx};
 use prima::task::BoxFuture;
-use prima::{MessageId, PersonId, Refusal, ScopeId, Seq, ThreadId, ThreadRef};
+use prima::{MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadId, ThreadRef, TurnId};
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 
@@ -21,6 +21,7 @@ use crate::ops::{
     ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
     ThreadUpdate, ThreadUpdateAnswer,
 };
+use crate::tables::{TURN, TurnRow};
 
 /// Hands the consumer `name` of `aqua` the next record it is owed, as the
 /// home does when it is open, and answers what came of it.
@@ -32,6 +33,28 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
 /// carries, as a home that opens does.
 pub async fn recovers(aqua: &Aqua) {
     aqua.engine.recovers().await;
+}
+
+/// Why the turn `turn` of these rows ended, as its row says it. None for
+/// one that goes on, or that there is not.
+pub fn ended(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<String>, Refusal> {
+    let id = turn.to_string();
+    let row: Option<TurnRow> = rows.one(TURN, [("turn", arca::Value::Text(&id))])?;
+    Ok(row.and_then(|turn| crate::turns::ended(&turn.state.phase).map(str::to_owned)))
+}
+
+/// What each message of `thread` was written from, the oldest first.
+pub fn sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet>, Refusal> {
+    let mut said = crate::messages::latest(rows, thread, 1_000)?;
+    said.reverse();
+    Ok(said.into_iter().map(|it| it.source_scopes).collect())
+}
+
+/// What each card of `thread` was written from, in the order they were
+/// placed.
+pub fn card_sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet>, Refusal> {
+    let placed = crate::cards::Cards::after(rows, thread, Seq(0), 1_000)?;
+    Ok(placed.into_iter().map(|it| it.source_scopes).collect())
 }
 
 /// The first message of today's Daily thread of the athanor `grant` is of.

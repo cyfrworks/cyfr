@@ -51,7 +51,7 @@ const HEARD: &[(&str, &[&str])] = &[
     ("compendium.entry.removed", &["opus.entry", "sanctum.entry"]),
     ("compendium.build.ended", &["aqua.work"]),
     ("opus.run.ended", &["aqua.work", "opus.feed", "sanctum.run"]),
-    ("opus.session.ended", &["aqua.work", "sanctum.run"]),
+    ("opus.session.ended", &["sanctum.run"]),
     ("opus.schedule.fired", &["aqua.wake"]),
     ("opus.webhook.received", &["aqua.wake"]),
     ("aqua.turn.ended", &["sanctum.run"]),

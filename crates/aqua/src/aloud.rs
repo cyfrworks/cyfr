@@ -3,6 +3,11 @@
 
 //! What a person's Aqua says or places where others read. Each takes the
 //! clearance its own transaction made of exactly what it writes.
+//!
+//! What was cleared to be read by everyone seated in a thread is of that
+//! thread from then on, and of nothing else: whoever reads it there has
+//! read the thread. What its turn drew on stays with the turn, with its
+//! person's own rows and with the card they allowed it on.
 
 use aqua_core::{CardSpec, NewMessage};
 use arca::{ScopedRead, SharedTx};
@@ -76,7 +81,7 @@ impl Aloud {
             person: step.person,
             turn: step.turn,
             member: step.member.as_deref(),
-            read: &step.read,
+            read: &of_thread(thread),
         };
         messages::add(tx, ThreadRef::Shared(thread), &by, &line)
     }
@@ -92,6 +97,11 @@ impl Aloud {
         let thread = clear.thread();
         Self::holds(tx, &clear, step, Self::placed(thread, card))?;
         let by = (step.person, step.turn);
-        Cards::place(tx, ThreadRef::Shared(thread), by, card, &step.read)
+        Cards::place(tx, ThreadRef::Shared(thread), by, card, &of_thread(thread))
     }
+}
+
+/// What a write that was cleared for `thread` is kept as written from.
+fn of_thread(thread: SharedThreadId) -> ScopeSet {
+    ScopeSet::from_iter([ScopeId::Shared(thread)])
 }

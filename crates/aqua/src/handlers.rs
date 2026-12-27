@@ -83,20 +83,17 @@ fn receive(
             }
             return Ok((sent(&posted(&rows, id)?), None));
         }
-        (Some(ThreadRef::Shared(thread)), true) => {
-            // They sit there now, or they ask nothing beside it.
-            drop(call.seat(tx, thread)?);
-            Some(thread)
-        }
+        // They sit there now, or they ask nothing beside it.
+        (Some(ThreadRef::Shared(thread)), true) => Some(call.seat(tx, thread)?),
         (Some(ThreadRef::Own(_)) | None, true) => return Err(NOT_ASIDE),
         (Some(ThreadRef::Own(_)) | None, false) => None,
     };
     let rows = tx.athanor(&call.enter(tx)?);
-    let (id, first) = match beside {
+    let (id, first) = match &beside {
         None => (Messages::post(&rows, call, message)?, true),
-        Some(_) => {
+        Some(seat) => {
             let thread = ThreadRef::Own(Threads::daily(&rows)?);
-            messages::say(&rows, thread, call, beside, &message)?
+            messages::say(&rows, thread, call, Some(seat.thread()), &message)?
         }
     };
     // What a repeated call attaches is there already, or was never taken.
@@ -104,8 +101,13 @@ fn receive(
         messages::attach(&rows, id, files)?;
     }
     let said = posted(&rows, id)?;
+    // The call reaches the shared thread, which says where it went when it
+    // is made again.
+    if let (Some(seat), Some(key)) = (&beside, call.key()) {
+        messages::keep_aside(&tx.shared(seat), key, &said)?;
+    }
     let turn = match said.thread {
-        ThreadRef::Own(thread) => engine.turns(tx, &rows).begin(thread)?,
+        ThreadRef::Own(thread) => engine.turns(tx, &rows).answer(thread)?,
         ThreadRef::Shared(_) => None,
     };
     Ok((sent(&said), turn))
@@ -177,10 +179,20 @@ impl MessageHandlers for Aqua {
         call: Repeat<MessageSend>,
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         Box::pin(self.engine.store().read(move |tx| {
-            let key = call.key();
-            let said = messages::sent(&call.read(tx)?, key.person(), key.key())?;
-            let said = said.ok_or(Repeat::<MessageSend>::unanswerable())?;
-            Ok(sent(&said))
+            // The rows the call reached, by the right and the seat it had.
+            let (rows, key) = (call.read(tx)?, call.key());
+            if let Some(said) = messages::sent(&rows, key.person(), key.key())? {
+                return Ok(sent(&said));
+            }
+            // What was said aside is kept among its person's own, and the
+            // shared thread it was said beside says where.
+            let kept = messages::aside(&rows, key.person(), key.key())?;
+            let kept = kept.ok_or(Repeat::<MessageSend>::unanswerable())?;
+            Ok(MessageSendAnswer::Sent {
+                message: kept.message,
+                seq: kept.seq.0,
+                thread: kept.thread,
+            })
         }))
     }
 }
@@ -281,10 +293,12 @@ impl ThreadHandlers for Aqua {
                 let _stopping = stopping;
                 let rows = tx.athanor(&call.enter(tx)?);
                 Threads::get(&rows, thread)?;
-                let stopped = engine.turns(tx, &rows).stop(thread)?;
-                Ok(stopped.map_or(ThreadStopAnswer::Idle {}, |turn| {
-                    ThreadStopAnswer::Stopped { turn }
-                }))
+                let Some((turn, next)) = engine.turns(tx, &rows).stop(thread)? else {
+                    return Ok(ThreadStopAnswer::Idle {});
+                };
+                // What waited for the thread to be free goes on.
+                engine.starts_after(tx, next.into_iter().collect());
+                Ok(ThreadStopAnswer::Stopped { turn })
             });
             stopped.await
         })
@@ -422,11 +436,15 @@ impl CardHandlers for Aqua {
                         // In their own thread it is said to their Aqua,
                         // which answers it.
                         let key = format!("home:card:{thread}:{}:{revision}", args.card);
+                        // Whoever answers it has read what the card was
+                        // written from.
+                        let read = Cards::get(&rows, at, args.card)?.source_scopes;
                         let by = By::Home {
                             person: call.person(),
                             standing: None,
                             surface: "card",
                             key: &key,
+                            read: &read,
                         };
                         let body = format!("Card {}: {}.", args.card, args.act);
                         messages::note(&rows, at, &by, &body)?;
@@ -468,9 +486,13 @@ mod tests {
     use crate::turns;
 
     fn aqua() -> (Arc<Sanctum>, Arc<Aqua>) {
+        aqua_of(Parts::default())
+    }
+
+    fn aqua_of(parts: Parts) -> (Arc<Sanctum>, Arc<Aqua>) {
         let parts = Parts {
             catalog: crate::ops::declare(Catalog::default()),
-            ..Parts::default()
+            ..parts
         };
         let domains = [compendium::DOMAIN, opus::DOMAIN, crate::DOMAIN];
         let sanctum = AllowGate::default().sanctum(parts.with_domains(&domains));
@@ -569,5 +591,129 @@ mod tests {
             let idle = matches!(stopped, ThreadStopAnswer::Idle {});
             assert_eq!(idle, commits);
         }
+    }
+
+    /// A home that starts nobody: a test carries its turns itself.
+    struct Nobody;
+
+    impl prima::task::Tasks for Nobody {
+        fn effect(&self, _: &'static str, _: BoxFuture<'static, ()>) {}
+
+        fn run(&self, _: &'static str, _: prima::task::Work) {}
+    }
+
+    /// Holds a turn to its rows, as a home's fences do.
+    struct Fenced;
+
+    impl sanctum::ExecutionFences for Fenced {
+        fn holds(
+            &self,
+            rows: &arca::AthanorRead<'_, '_>,
+            execution: Execution,
+        ) -> Result<bool, Refusal> {
+            match execution {
+                Execution::Turn { turn, fence } => crate::ports::Fences.holds(rows, turn, fence),
+                Execution::Run { .. } => Ok(false),
+            }
+        }
+    }
+
+    /// What comes for a turn while somebody carries it starts nobody: its
+    /// person's yes as whoever carried it to the card is leaving. So they
+    /// let go of it and look once more, and take it up again if it has
+    /// something to do by then.
+    #[test]
+    fn whoever_leaves_a_turn_looks_once_more_after_letting_go_of_it() {
+        use aqua_core::{CallId, ToolCall};
+        use prima::CardId;
+
+        use crate::turns::Carrying;
+
+        let parts = Parts {
+            tasks: Arc::new(Nobody),
+            fences: Arc::new(Fenced),
+            ..Parts::default()
+        };
+        let (sanctum, aqua) = aqua_of(parts);
+        let me = people().seated[0];
+        let args = MessageSendArgs {
+            aside: None,
+            attachments: None,
+            body: "Keep a note".to_owned(),
+            thread: None,
+        };
+        let (engine, store) = (aqua.engine.clone(), sanctum.store().clone());
+        let card = CardId::mint(1, [5; 10]);
+        let asked = || CallId("c1".to_owned());
+        block_on(async {
+            let call = admitted::<MessageSend>(&sanctum, &person(me), &args).await;
+            let MessageSendAnswer::Sent { thread, .. } = aqua.send(call).await.unwrap();
+            let ThreadRef::Own(thread) = thread else {
+                panic!("it is their own")
+            };
+            // Its brain asks for a call, and its person is asked first.
+            let of = engine.clone();
+            let waits = store.write(Lane::Normal, move |tx| {
+                let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
+                let turns = of.turns(tx, &rows);
+                let id = thread.to_string();
+                let last: Option<TurnRow> = rows.one(LAST_TURN, [("thread", Value::Text(&id))])?;
+                let turn = last.unwrap();
+                let call = ToolCall {
+                    id: asked(),
+                    operation: "note.add".to_owned(),
+                    args: r#"{"body":"Milk"}"#.to_owned(),
+                    provider: None,
+                };
+                let open = turns::open(&rows, turn.id)?.unwrap();
+                let calls = vec![
+                    TurnEvent::BrainToolCall(call),
+                    TurnEvent::BrainDone(BrainEnd::Asked),
+                ];
+                turns.land(&open, calls)?;
+                let open = turns::open(&rows, turn.id)?.unwrap();
+                let raised = TurnEvent::CardRaised {
+                    call: asked(),
+                    card,
+                };
+                turns.land(&open, vec![raised])?;
+                assert!(turns::open(&rows, turn.id)?.is_none());
+                Ok::<_, Refusal>(Carrying {
+                    turn: turn.id,
+                    thread,
+                    person: me,
+                    standing: None,
+                    fence: turn.fence,
+                    landed: std::sync::atomic::AtomicU64::new(0),
+                })
+            });
+            let turn = Arc::new(waits.await.unwrap());
+            let carrying = Doing::Carrying(turn.turn);
+            // Whoever carried it there has it still as its person says yes.
+            let carries = engine.hand.take(carrying);
+            let of = engine.clone();
+            let started = store.write(Lane::Normal, move |tx| {
+                let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
+                let next = of.turns(tx, &rows).card_settled(card, true)?;
+                Ok::<_, Refusal>(next.is_some())
+            });
+            assert!(!started.await.unwrap());
+            drop(carries);
+            assert!(!engine.hand.has(carrying));
+            let token = prima::task::Token::default();
+            let theirs = engine.left(&turn, &token).await;
+            assert!(theirs.is_some());
+            // And nobody's besides, for as long.
+            assert!(engine.left(&turn, &token).await.is_none());
+            drop(theirs);
+            // One that has nothing to do is left as it is.
+            let of = engine.clone();
+            let stopped = store.write(Lane::Control, move |tx| {
+                let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
+                Ok::<_, Refusal>(of.turns(tx, &rows).stop(thread)?.is_some())
+            });
+            assert!(stopped.await.unwrap());
+            assert!(engine.left(&turn, &token).await.is_none());
+        });
     }
 }

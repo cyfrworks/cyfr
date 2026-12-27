@@ -101,7 +101,8 @@ impl Capture {
         // One that goes on has nothing to be remembered of it yet.
         Ok(row.filter(|row| !row.live).map(|row| CapturedTurn {
             id: row.id,
-            // A turn that went on from a card ended again, at another fence.
+            // One that went on from a card ends at the fence of whoever
+            // carried it last.
             revision: Revision(row.fence.get()),
             text: row.state.summary(),
             source_scopes: row.state.read_scopes,

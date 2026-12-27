@@ -60,6 +60,8 @@ struct Owners {
     loses: AtomicBool,
     /// What the next calls that start no run are answered, in order.
     says: Mutex<VecDeque<Answered>>,
+    /// What happens before the next of those calls is answered.
+    answering: Mutex<VecDeque<Meanwhile>>,
     /// The names of those calls, as they came.
     asked: Mutex<Vec<String>>,
 }
@@ -76,7 +78,13 @@ impl Handlers for Owners {
             self.asked.lock().unwrap().push(call.name.to_string());
             let said = self.says.lock().unwrap().pop_front();
             let said = said.unwrap_or_else(|| panic!("nobody answers {}", call.name));
-            return Box::pin(async { Ok(said) });
+            let first = self.answering.lock().unwrap().pop_front();
+            return Box::pin(async {
+                if let Some(first) = first {
+                    first().await;
+                }
+                Ok(said)
+            });
         }
         let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
         let (first, repeat) = (opus.clone(), opus.clone());
@@ -407,6 +415,12 @@ impl Home {
         });
     }
 
+    /// What happens once the next call that starts no run was made, before
+    /// whoever made it is answered.
+    pub(crate) fn before_the_answer(&self, first: Meanwhile) {
+        self.owners.answering.lock().unwrap().push_back(first);
+    }
+
     /// The names of the calls that started no run, as they came.
     pub(crate) fn tools_asked(&self) -> Vec<String> {
         self.owners.asked.lock().unwrap().clone()
@@ -656,6 +670,23 @@ pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
     loop {
         if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {
             return turn.id;
+        }
+    }
+}
+
+/// Every turn of `thread`, in the order `me` reads them.
+pub(crate) async fn turns_of(home: &Home, thread: ThreadId) -> Vec<TurnId> {
+    let mut events = home.events(&person(me()), thread, None).await.unwrap();
+    let mut found = Vec::new();
+    loop {
+        let mut next: BoxFuture<'_, _> = Box::pin(events.next());
+        match until_it_waits(&mut next).await {
+            Some(Some(event)) => {
+                if let ThreadEvent::Turn(turn) = event.data {
+                    found.push(turn.id);
+                }
+            }
+            Some(None) | None => return found,
         }
     }
 }
@@ -1182,6 +1213,27 @@ async fn a_turn_that_waits_for_room_leaves_off_when_the_home_closes() {
     clock.pass_ms(15_000);
     assert_eq!(work(Token::default()).await, Exit::Done);
     assert_eq!(told.elapsed(), std::time::Duration::ZERO);
+}
+
+/// A home that opens on a disk with no room takes over what it can once
+/// there is some: it asks again for a while, and leaves nothing for the
+/// opening after it that it could take itself.
+#[tokio::test(start_paused = true)]
+async fn a_home_that_opens_where_there_is_no_room_takes_its_turns_over_once_there_is() {
+    let clock = arca::testkit::clock();
+    let (home, thread, work) = answered_on_a_full_disk(&clock).await;
+    // Nothing of the opening before it is in anybody's hand.
+    drop(work);
+    let mut opening: BoxFuture<'_, ()> = Box::pin(aqua::testkit::recovers(&home.aqua));
+    let soon = std::time::Duration::from_secs(2);
+    assert!(tokio::time::timeout(soon, &mut opening).await.is_err());
+    assert!(home.begun().is_none());
+    clock.leave_free(1 << 40);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    opening.await;
+    home.carry().await;
+    let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
+    assert_eq!(home.read(me(), thread).await, read);
 }
 
 #[tokio::test]

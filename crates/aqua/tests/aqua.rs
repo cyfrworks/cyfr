@@ -20,6 +20,8 @@ mod live;
 mod program;
 #[path = "aqua/turns.rs"]
 mod turns;
+#[path = "aqua/waiting.rs"]
+mod waiting;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

@@ -30,11 +30,13 @@ arca::domain! {
         aqua_messages: Either,
         aqua_turns: Athanor,
         aqua_steps: Athanor,
+        aqua_settled: Athanor,
         aqua_live: Home,
         aqua_crew: Athanor,
         aqua_crew_revisions: Athanor,
         aqua_notes: Athanor,
         aqua_cards: Either,
+        aqua_asides: Either,
         aqua_attachments: Either,
         aqua_outbox_cursors: Home,
         aqua_parked: Home,
@@ -65,6 +67,9 @@ arca::statements! { AquaTables;
         WHERE m.person_id = :person AND m.idem = :idem";
     LAST_MESSAGES = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread ORDER BY m.seq DESC LIMIT :limit";
+    ADD_ASIDE = insert aqua_asides (person_id, idem, message_id, thread_id, seq);
+    ASIDE = query "SELECT a.* FROM own_aqua_asides a
+        WHERE a.person_id = :person AND a.idem = :idem";
     MESSAGES_AFTER = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread AND m.seq > :after ORDER BY m.seq LIMIT :limit";
 
@@ -80,12 +85,14 @@ arca::statements! { AquaTables;
 
     ADD_TURN = insert aqua_turns (
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
-        standing_id, beside, read_scopes, ended, brain_session, settled_call, settled_allowed, at
+        standing_id, beside, read_scopes, ended, brain_session, brain_posts, crew_revisions,
+        settled_call, settled_allowed, at
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
-            settled_call = :settled_call, settled_allowed = :settled_allowed, at = :at"
+            brain_posts = :brain_posts, settled_call = :settled_call,
+            settled_allowed = :settled_allowed, at = :at"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
@@ -124,12 +131,23 @@ arca::statements! { AquaTables;
         WHERE s.turn_id = :turn AND s.outcome = 'pending' ORDER BY s.seq";
     SETTLE_STEP = update aqua_steps set "outcome = :outcome"
         where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
-    NOTE_RUN = update aqua_steps set "run_id = :run_id" where "turn_id = :turn AND seq = :seq";
+    NOTE_RUN = update aqua_steps set "run_id = :run_id"
+        where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
     NOTE_CARD = update aqua_steps set "card_id = :card_id"
         where "turn_id = :turn AND seq = :seq";
     STEP_OF_CARD = query "SELECT s.* FROM own_aqua_steps s WHERE s.card_id = :card";
     STEP_OF_RUN = query "SELECT s.* FROM own_aqua_steps s
         WHERE s.run_id = :run AND s.outcome = 'pending'";
+    BEING_CALLED = query "SELECT s.* FROM own_aqua_steps s
+        CROSS JOIN own_aqua_turns t ON t.turn_id = s.turn_id
+        WHERE t.live = 1 AND s.outcome = 'pending' AND s.decision = 'call_tool'
+            AND s.card_id IS NULL AND s.run_id IS NULL
+        LIMIT 1";
+
+    ADD_SETTLED = insert aqua_settled (card_id, allowed, at);
+    SETTLED = query "SELECT s.* FROM own_aqua_settled s WHERE s.card_id = :card";
+    DROP_SETTLED = delete aqua_settled where "card_id = :card";
+    DROP_ALL_SETTLED = delete aqua_settled where "at <= :at";
 
     CREW = query "SELECT c.name, c.kind, c.revision, c.retired, c.shipped, c.offered,
             r.text, r.tools, r.brain, r.digest, r.size, r.content
@@ -149,16 +167,22 @@ arca::statements! { AquaTables;
     ADD_REVISION = insert aqua_crew_revisions (
         name, revision, text, tools, brain, digest, holder, size, content, at
     );
+    CREW_AT = query "SELECT c.name, c.kind, r.revision, c.retired, c.shipped, c.offered,
+            r.text, r.tools, r.brain, r.digest, r.size, r.content
+        FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
+        WHERE c.name = :name AND r.revision = :revision";
     LAST_REVISION = query "SELECT r.revision FROM own_aqua_crew_revisions r
         WHERE r.name = :name ORDER BY r.revision DESC LIMIT 1";
 
     ADD_NOTE = insert aqua_notes (
-        number, body, person_id, author, turn_id, source_scopes, idem, at
+        number, gone, body, person_id, author, turn_id, source_scopes, idem, at
     );
     NOTES = query "SELECT n.* FROM own_aqua_notes n
-        WHERE n.number < :before ORDER BY n.number DESC LIMIT :limit";
+        WHERE n.gone = 0 AND n.number < :before ORDER BY n.number DESC LIMIT :limit";
+    LAST_NOTE = query "SELECT n.* FROM own_aqua_notes n ORDER BY n.number DESC LIMIT 1";
     NOTE_MADE = query "SELECT n.* FROM own_aqua_notes n WHERE n.idem = :idem";
-    DROP_NOTE = delete aqua_notes where "number = :number";
+    DROP_NOTE = update aqua_notes set "gone = 1, body = '', source_scopes = '[]'"
+        where "number = :number AND gone = 0";
 
     ADD_CARD = insert aqua_cards (
         thread_id, card, seq, person_id, turn_id, kind, acts, content, acted, acted_by,
@@ -372,6 +396,10 @@ pub(crate) struct TurnRow {
     pub(crate) standing: Option<StandingId>,
     /// The session of the program that thinks for it, once it has one.
     pub(crate) brain_session: Option<String>,
+    /// The posts of that session nobody knows its program to have answered.
+    pub(crate) posts: Vec<String>,
+    /// The revisions of the crew it began with.
+    pub(crate) crew: Pinned,
     /// The call a card it ended at was settled for, and how.
     pub(crate) settled: Option<(String, bool)>,
     /// When it began, or was last taken up.
@@ -395,11 +423,18 @@ impl Record for TurnRow {
             member: text(row, "member")?,
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
             brain_session: text(row, "brain_session")?,
+            posts: read_json(row, "brain_posts")?,
+            crew: read_json(row, "crew_revisions")?,
             settled: call.zip(allowed),
             since: number(row, "at")?,
         })
     }
 }
+
+/// The revisions one of the crew answers at: the soul's, the rules' and the
+/// member's own. 0 is one that was not written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub(crate) struct Pinned(pub(crate) u64, pub(crate) u64, pub(crate) u64);
 
 /// The fence of a turn that goes on, and what it has drawn on.
 pub(crate) struct FenceRow(pub(crate) Generation, pub(crate) ScopeSet);
@@ -538,6 +573,8 @@ pub(crate) struct CardRow {
     pub(crate) content: String,
     pub(crate) acted: Option<(String, PersonId)>,
     pub(crate) revision: u64,
+    /// Everything it was written from.
+    pub(crate) source_scopes: ScopeSet,
 }
 
 impl Record for CardRow {
@@ -553,6 +590,33 @@ impl Record for CardRow {
             content: row.text("content")?.to_owned(),
             acted: act.zip(by),
             revision: number(row, "revision")?,
+            source_scopes: read_json(row, "source_scopes")?,
+        })
+    }
+}
+
+/// How a card was settled before any step said it waits at it.
+pub(crate) struct SettledRow(pub(crate) bool);
+
+impl Record for SettledRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        flag(row, "allowed").map(Self)
+    }
+}
+
+/// Where what was said aside was kept.
+pub(crate) struct AsideRow {
+    pub(crate) message: MessageId,
+    pub(crate) thread: ThreadRef,
+    pub(crate) seq: Seq,
+}
+
+impl Record for AsideRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            message: parsed(row, "message_id")?,
+            thread: parsed(row, "thread_id")?,
+            seq: Seq(number(row, "seq")?),
         })
     }
 }

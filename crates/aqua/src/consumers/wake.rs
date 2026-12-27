@@ -7,7 +7,7 @@
 
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use opus::{SCHEDULE_FIRED, ScheduleFired, WEBHOOK_RECEIVED, WebhookReceived};
-use prima::{Class, Refusal, ThreadRef};
+use prima::{Class, Refusal, ScopeSet, ThreadRef};
 use sanctum::Entered;
 
 use crate::engine::Engine;
@@ -61,11 +61,13 @@ impl Consumer for Wake {
             record.source_id(),
             record.source_revision().0
         );
+        // What it says is its person's own words, written from nothing else.
         let by = By::Home {
             person: live.person(),
             standing: Some(standing),
             surface,
             key: &key,
+            read: &ScopeSet::new(),
         };
         messages::note(&rows, ThreadRef::Own(thread), &by, &note.note)?;
         let next = engine.turns(tx, &rows).begin(thread)?;

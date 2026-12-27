@@ -68,6 +68,12 @@ ALTER TABLE aqua_turns ADD COLUMN beside TEXT;
 ALTER TABLE aqua_turns ADD COLUMN read_scopes TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE aqua_turns ADD COLUMN ended TEXT;
 ALTER TABLE aqua_turns ADD COLUMN brain_session TEXT;
+-- The posts of that session nobody knows its program to have answered, as a
+-- JSON list. The start that goes on with the session names them.
+ALTER TABLE aqua_turns ADD COLUMN brain_posts TEXT NOT NULL DEFAULT '[]';
+-- The revisions of the soul, the rules and the member it began with, as a
+-- JSON list. 0 is one that was not written then.
+ALTER TABLE aqua_turns ADD COLUMN crew_revisions TEXT NOT NULL DEFAULT '[0,0,0]';
 -- The call a card it ended at was settled for, and how, until it goes on.
 ALTER TABLE aqua_turns ADD COLUMN settled_call TEXT;
 ALTER TABLE aqua_turns ADD COLUMN settled_allowed INTEGER;
@@ -107,6 +113,17 @@ DROP TABLE aqua_steps;
 ALTER TABLE aqua_steps_next RENAME TO aqua_steps;
 
 CREATE INDEX aqua_steps_card ON aqua_steps (athanor_id, card_id) WHERE card_id IS NOT NULL;
+
+-- How a card was settled before the step that waits at it said so: the
+-- call that raised it was still being answered. The step takes it as it
+-- lands.
+CREATE TABLE aqua_settled (
+    athanor_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    allowed INTEGER NOT NULL CHECK (allowed IN (0, 1)),
+    at INTEGER NOT NULL,
+    PRIMARY KEY (athanor_id, card_id)
+) STRICT, WITHOUT ROWID;
 
 -- The turns that go on, for the home that opens again to find them: each
 -- is its person's row, entered by the fence kept here.
@@ -160,9 +177,12 @@ CREATE TABLE aqua_crew_revisions (
     CHECK ((digest IS NULL) <> (text IS NULL))
 ) STRICT, WITHOUT ROWID;
 
+-- A note keeps its number for good. One that was thrown away keeps nothing
+-- else, so that no later note is ever taken for it.
 CREATE TABLE aqua_notes (
     athanor_id TEXT NOT NULL,
     number INTEGER NOT NULL,
+    gone INTEGER NOT NULL CHECK (gone IN (0, 1)),
     body TEXT NOT NULL,
     person_id TEXT NOT NULL,
     author TEXT NOT NULL CHECK (author IN ('person', 'aqua')),
@@ -199,6 +219,19 @@ CREATE TABLE aqua_cards (
     PRIMARY KEY (scope_id, thread_id, card),
     UNIQUE (scope_id, thread_id, seq),
     CHECK ((acted IS NULL) = (acted_by IS NULL))
+) STRICT, WITHOUT ROWID;
+
+-- Where what somebody said beside a shared thread, to their own Aqua alone,
+-- was kept: the call that said it reaches the shared thread, and is answered
+-- by this when it is made again. Nothing of what was said is here.
+CREATE TABLE aqua_asides (
+    scope_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    idem TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (scope_id, person_id, idem)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE aqua_attachments (

@@ -27,8 +27,8 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub(crate) struct Fill {
     sanctum: Arc<Sanctum>,
-    /// Who brings what is shipped. None brings nothing.
-    seeder: Option<Arc<dyn AthanorSeeder>>,
+    /// Who brings what is shipped.
+    seeder: Arc<dyn AthanorSeeder>,
     /// The athanor whose bytes are asked for.
     wanted: Mutex<Option<AthanorId>>,
     ready: Mutex<BTreeMap<AthanorId, Result<Option<Seeding>, Refusal>>>,
@@ -37,7 +37,7 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
-    fn new(sanctum: &Arc<Sanctum>, seeder: Option<Arc<dyn AthanorSeeder>>) -> Arc<Self> {
+    fn new(sanctum: &Arc<Sanctum>, seeder: Arc<dyn AthanorSeeder>) -> Arc<Self> {
         Arc::new(Self {
             sanctum: sanctum.clone(),
             seeder,
@@ -47,7 +47,7 @@ impl Fill {
         })
     }
 
-    pub(crate) fn start(sanctum: &Arc<Sanctum>, seeder: Option<Arc<dyn AthanorSeeder>>) {
+    pub(crate) fn start(sanctum: &Arc<Sanctum>, seeder: Arc<dyn AthanorSeeder>) {
         let fill = Self::new(sanctum, seeder);
         let work = move |token: Token| -> BoxFuture<'static, Exit> {
             let fill = fill.clone();
@@ -81,10 +81,7 @@ impl Fill {
     /// Has what `athanor` is to be given staged, for the reaction that
     /// asked for it.
     async fn stages(&self, athanor: AthanorId) {
-        let staged = match &self.seeder {
-            Some(seeder) => seeder.stage(athanor).await,
-            None => Ok(None),
-        };
+        let staged = self.seeder.stage(athanor).await;
         lock(&self.ready).insert(athanor, staged);
     }
 
@@ -93,7 +90,7 @@ impl Fill {
     #[cfg(feature = "testkit")]
     pub(crate) async fn deliver(
         sanctum: &Arc<Sanctum>,
-        seeder: Option<Arc<dyn AthanorSeeder>>,
+        seeder: Arc<dyn AthanorSeeder>,
     ) -> Result<arca::Delivery, arca::StoreError> {
         let fill = Self::new(sanctum, seeder);
         loop {
@@ -120,9 +117,6 @@ impl Consumer for Fill {
         let Entered::Athanor(grant) = entered else {
             return Ok(Reaction::Done);
         };
-        if self.seeder.is_none() {
-            return Ok(Reaction::Done);
-        }
         let ready = lock(&self.ready).remove(&grant.athanor());
         let Some(staged) = ready else {
             *lock(&self.wanted) = Some(grant.athanor());

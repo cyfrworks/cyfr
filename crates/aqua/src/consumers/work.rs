@@ -2,19 +2,21 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `aqua.work`: tells a turn what the work it waited for came to. A run
-//! that ended while nobody carried its turn has the turn carried on, a
-//! program whose session ended ends the turn it thought for, and a build
-//! that ended is said in the thread of the turn that ordered it.
+//! that ended while nobody carried its turn has the turn carried on, and a
+//! build that ended is said in the thread of the turn that ordered it.
+//!
+//! A program's session that ends is heard by whoever carries its turn, from
+//! the program itself. A turn nobody carries waits for its person at a card,
+//! which the end of a session does not answer, or is the next opening's to
+//! take over.
 
-use aqua_core::StopReason;
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use compendium::{BUILD_ENDED, BuildEnded};
-use opus::{RUN_ENDS, RunEnded, SESSION_ENDS};
+use opus::{RUN_ENDS, RunEnded};
 use prima::{Actor, Refusal, ThreadRef};
-use sanctum::{Entered, ProgramSessionEnded};
+use sanctum::Entered;
 
 use crate::engine::Engine;
-use crate::hand::Doing;
 use crate::messages::{self, By};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
 
@@ -24,7 +26,7 @@ impl Consumer for Work {
     type Domain = AquaTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "aqua.work",
-        subscribes: &[RUN_ENDS, SESSION_ENDS, BUILD_ENDED],
+        subscribes: &[RUN_ENDS, BUILD_ENDED],
         cursors: CURSORS,
         parked: GIVEN_UP,
     };
@@ -39,14 +41,6 @@ impl Consumer for Work {
         let next: Vec<_> = if record.is(RUN_ENDS) {
             let RunEnded { run } = record.read()?;
             turns.run_ended(run)?.into_iter().collect()
-        } else if record.is(SESSION_ENDS) {
-            let ProgramSessionEnded { session, .. } = record.read()?;
-            // One that is carried on hears it from the program itself.
-            let hand = &engine.hand;
-            turns.end_where(StopReason::Abandoned, |turn| {
-                let thought = turn.brain_session.as_deref() == Some(&session);
-                thought && !hand.has(Doing::Carrying(turn.id))
-            })?
         } else {
             let BuildEnded {
                 entry, by, built, ..
@@ -57,13 +51,25 @@ impl Consumer for Work {
             let Ok(ordered) = turns.turn(id) else {
                 return Ok(Reaction::Done);
             };
+            // It is said as what began that turn was: to somebody who is
+            // there, or for a schedule or a webhook, under which the turn
+            // that answers it goes on too.
+            let began = turns.question(&ordered)?;
+            let unwatched = began.filter(|_| !ordered.state.watched);
+            let (standing, surface) = match &unwatched {
+                Some(began) if began.surface == "webhook" => (began.standing, "webhook"),
+                Some(began) => (began.standing, "schedule"),
+                None => (None, "turn"),
+            };
             let thread = ThreadRef::Own(ordered.thread);
             let key = format!("home:build:{}", record.source_id());
+            // Whoever answers it has read what the turn that ordered it did.
             let by = By::Home {
                 person,
-                standing: None,
-                surface: "turn",
+                standing,
+                surface,
                 key: &key,
+                read: &ordered.state.read_scopes,
             };
             let came = if built {
                 "is built"

@@ -6,7 +6,9 @@
 use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use prima::{PersonId, Refusal, ScopeSet, TurnId};
 
-use crate::tables::{ADD_NOTE, DROP_NOTE, NOTE_MADE, NOTES, NoteRow, integer, json, maybe};
+use crate::tables::{
+    ADD_NOTE, DROP_NOTE, LAST_NOTE, NOTE_MADE, NOTES, NoteRow, integer, json, maybe,
+};
 
 /// How many notes are listed at once.
 pub(crate) const PAGE: u64 = 25;
@@ -21,8 +23,8 @@ pub enum NoteBy<'a> {
 pub struct Notes;
 
 impl Notes {
-    /// Keeps a note, and answers its number. The same call twice keeps one:
-    /// its key names the note.
+    /// Keeps a note, and answers its number, which no note had before it.
+    /// The same call twice keeps one: its key names the note.
     pub fn add(
         rows: &AthanorTx<'_, '_>,
         by: &NoteBy<'_>,
@@ -32,7 +34,8 @@ impl Notes {
         if let Some(made) = key.map(|key| Self::made(rows, key)).transpose()?.flatten() {
             return Ok(made);
         }
-        let last = Self::list(rows, None, 1)?.pop();
+        // The number after the last there ever was, kept or thrown away.
+        let last: Option<NoteRow> = rows.one(LAST_NOTE, ())?;
         let number = last.map_or(1, |note| note.number + 1);
         let nothing = ScopeSet::new();
         let (author, person, turn, sources) = match by {
@@ -42,6 +45,7 @@ impl Notes {
         let (person, sources) = (person.to_string(), json(sources)?);
         let row = [
             ("number", integer(number)),
+            ("gone", integer(0)),
             ("body", Value::Text(body)),
             ("person_id", Value::Text(&person)),
             ("author", Value::Text(author)),
@@ -54,7 +58,8 @@ impl Notes {
         Ok(number)
     }
 
-    /// The note the call of `key` kept, if it kept one.
+    /// The note the call of `key` kept, if it kept one, whether or not it
+    /// was thrown away since.
     pub fn made(rows: &impl ScopedRead, key: &str) -> Result<Option<u64>, Refusal> {
         let made: Option<NoteRow> = rows.one(NOTE_MADE, [("idem", Value::Text(key))])?;
         Ok(made.map(|note| note.number))
@@ -73,7 +78,8 @@ impl Notes {
         Ok(rows.many(NOTES, of)?)
     }
 
-    /// Throws the note away, and answers whether there was one.
+    /// Throws the note away, and answers whether there was one. Its number
+    /// stays its own: nothing kept later is ever thrown away under it.
     pub fn remove(rows: &AthanorTx<'_, '_>, number: u64) -> Result<bool, Refusal> {
         let gone = rows.run(DROP_NOTE, [("number", integer(number))])?;
         Ok(gone.0 > 0)

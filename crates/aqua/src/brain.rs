@@ -10,7 +10,7 @@ use aqua_core::{
     TurnEvent,
 };
 use opus::ops::{RunStart, RunStartArgs};
-use opus::{BrainFailure, BrainSaid, BrainStop, BrainTool};
+use opus::{BrainBlock, BrainFailure, BrainSaid, BrainStop, BrainTool};
 use prima::json::{self, Document, Members, Value};
 use prima::model::{CHAT, ChatArgs, Tool};
 use prima::{Catalog, Class, EntryRef, OpName, Operation as _, Plane, Reason, Refusal};
@@ -144,37 +144,181 @@ pub(crate) fn for_program(tools: &[Tool]) -> Result<Vec<BrainTool>, Refusal> {
     offered.collect()
 }
 
-/// What a program is told next: the question the turn answers, when it has
-/// not been told it, or else what its calls came to since.
-pub(crate) enum Telling {
-    Question(String),
-    Results(Vec<(String, String, bool)>),
+/// The most bytes a program is told at once of what was said before, and of
+/// what its calls came to: what is longest ago, and the end of what is too
+/// long, is left out.
+const MAX_TOLD_BYTES: usize = 262_144;
+
+/// What a program is told next, and all that was said before it.
+pub(crate) struct Telling {
+    pub(crate) next: Next,
+    /// What was said before that, each as a program reads it, the oldest
+    /// first.
+    before: Vec<String>,
+    /// How many of those were said before the brain of this thread last
+    /// spoke: a program that goes on with its session has heard them.
+    heard: usize,
 }
 
-/// What of `request` a program that keeps its own session has not heard.
+pub(crate) enum Next {
+    /// The question the turn answers.
+    Question(String),
+    /// What the calls it made in this turn came to since it last spoke.
+    Results(Vec<Came>),
+}
+
+/// What a call came to, as a program is told it.
+pub(crate) struct Came {
+    pub(crate) call: String,
+    /// The tool it called, under the name the program knows it by.
+    tool: String,
+    pub(crate) content: String,
+    pub(crate) failed: bool,
+}
+
+/// What of `request` a program is to be told.
 pub(crate) fn telling(request: &BrainRequest) -> Telling {
     let said = &request.transcript.0;
-    let answered = said
+    // Only this turn's own calls are told as calls: what was said in the
+    // turns before it is words.
+    let called = said
         .iter()
         .rposition(|message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()));
-    let Some(at) = answered else {
-        let asks = said.iter().rev().find_map(|message| match message {
-            Message::Person { body, .. } | Message::Note { body } => Some(body.clone()),
-            Message::Aqua { .. } | Message::Tool { .. } => None,
-        });
-        return Telling::Question(asks.unwrap_or_default());
+    let heard = |before: &[Message]| {
+        let spoke = before
+            .iter()
+            .rposition(|message| matches!(message, Message::Aqua { .. }));
+        spoke.map_or(0, |at| at + 1)
+    };
+    let Some(at) = called else {
+        let asks = said
+            .iter()
+            .rposition(|message| matches!(message, Message::Person { .. } | Message::Note { .. }));
+        let (before, question) = match asks {
+            Some(at) => (&said[..at], words(&said[at])),
+            None => (&said[..], String::new()),
+        };
+        return Telling {
+            next: Next::Question(question),
+            heard: heard(before),
+            before: before.iter().map(read).collect(),
+        };
+    };
+    let calls = match &said[at] {
+        Message::Aqua { calls, .. } => calls.as_slice(),
+        Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
     };
     let results = said[at + 1..].iter().filter_map(|message| match message {
-        Message::Tool { call, outcome } => Some(result(call, outcome)),
+        Message::Tool { call, outcome } => {
+            let made = calls.iter().find(|it| it.id == *call);
+            let tool = made.map_or_else(String::new, |it| aqua_core::to_model(&it.operation));
+            let (content, failed) = result(outcome);
+            Some(Came {
+                call: call.0.clone(),
+                tool,
+                content,
+                failed,
+            })
+        }
         Message::Person { .. } | Message::Note { .. } | Message::Aqua { .. } => None,
     });
-    Telling::Results(results.collect())
+    Telling {
+        next: Next::Results(results.collect()),
+        // Its calls are the last it said.
+        heard: at + 1,
+        before: said[..=at].iter().map(read).collect(),
+    }
 }
 
-/// What a call came to, as a program is told it: the call, the words, and
-/// whether it failed.
-fn result(call: &CallId, outcome: &ToolOutcome) -> (String, String, bool) {
-    let (content, failed) = match outcome {
+impl Telling {
+    /// What goes before what it is told next, for a program that did not
+    /// hear it: all of it for one whose session is new, and for one that
+    /// goes on with its session what was said since it last spoke.
+    pub(crate) fn context(&self, fresh: bool) -> Vec<BrainBlock> {
+        let unheard = if fresh {
+            &self.before[..]
+        } else {
+            &self.before[self.heard..]
+        };
+        let mut bytes = 0;
+        let mut told: Vec<_> = unheard
+            .iter()
+            .rev()
+            .take_while(|it| {
+                bytes += it.len();
+                bytes <= MAX_TOLD_BYTES
+            })
+            .map(|it| BrainBlock::Text(it.clone()))
+            .collect();
+        told.reverse();
+        told
+    }
+}
+
+/// What a program's calls came to, in words: for one that is not the
+/// process that made them, which takes no answer to a call it does not wait
+/// for.
+pub(crate) fn in_words(results: &[Came]) -> String {
+    let most = MAX_TOLD_BYTES / results.len().max(1);
+    let mut said = String::from("What the calls you made came to:");
+    for came in results {
+        let how = if came.failed {
+            "was not done"
+        } else {
+            "came to"
+        };
+        let mut end = came.content.len().min(most);
+        while !came.content.is_char_boundary(end) {
+            end -= 1;
+        }
+        said.push_str(&format!(
+            "\n\n{} ({}) {how}:\n{}",
+            came.tool,
+            came.call,
+            &came.content[..end]
+        ));
+    }
+    said
+}
+
+/// What a message says, without who said it.
+fn words(message: &Message) -> String {
+    match message {
+        Message::Person { body, .. } | Message::Note { body } | Message::Aqua { body, .. } => {
+            body.clone()
+        }
+        Message::Tool { outcome, .. } => result(outcome).0,
+    }
+}
+
+/// A message as a program reads it that was not there when it was said.
+fn read(message: &Message) -> String {
+    match message {
+        Message::Person { body, .. } => format!("Your person said:\n{body}"),
+        Message::Note { body } => format!("The home said:\n{body}"),
+        Message::Aqua { body, calls } => {
+            let mut said = format!("You said:\n{body}");
+            for call in calls {
+                let tool = aqua_core::to_model(&call.operation);
+                said.push_str(&format!(
+                    "\nYou called {tool} ({}): {}",
+                    call.id.0, call.args
+                ));
+            }
+            said
+        }
+        Message::Tool { call, outcome } => {
+            let (content, failed) = result(outcome);
+            let how = if failed { "was not done" } else { "came to" };
+            format!("Your call {} {how}:\n{content}", call.0)
+        }
+    }
+}
+
+/// What a call came to, as a program is told it: the words, and whether it
+/// failed.
+fn result(outcome: &ToolOutcome) -> (String, bool) {
+    match outcome {
         ToolOutcome::Done(answer) => (json::write(answer.value()), false),
         ToolOutcome::Refused(why) => (why.message.clone().into_owned(), true),
         ToolOutcome::Uncertain => (
@@ -182,8 +326,7 @@ fn result(call: &CallId, outcome: &ToolOutcome) -> (String, String, bool) {
                 .to_owned(),
             true,
         ),
-    };
-    (call.0.clone(), content, failed)
+    }
 }
 
 const BRAIN_FAILED: Refusal = Refusal::new(
@@ -200,6 +343,14 @@ const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_said_nothing"),
     "The program gave no answer.",
+);
+
+/// Nobody knows whether the program was told what the turn asks, and it is
+/// not told again by itself.
+pub(crate) const NOT_KNOWN_TOLD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("program_post_uncertain"),
+    "It is not known whether the program was asked this. Ask again if you like.",
 );
 
 /// How a failure of a program reads to the turn's person.
@@ -389,6 +540,14 @@ mod tests {
         assert_eq!(run(&asked, &model, &who, &[]).unwrap_err(), TOO_LONG);
     }
 
+    fn texts(blocks: &[BrainBlock]) -> Vec<&str> {
+        let texts = blocks.iter().map(|block| match block {
+            BrainBlock::Text(text) => text.as_str(),
+            BrainBlock::File { .. } => panic!("it is told words"),
+        });
+        texts.collect()
+    }
+
     #[test]
     fn a_program_is_told_the_question_and_then_what_its_calls_came_to() {
         let call = ToolCall {
@@ -398,7 +557,9 @@ mod tests {
             provider: None,
         };
         let asked = request(&["Hi".to_owned()], ToolList::default());
-        assert!(matches!(telling(&asked), Telling::Question(body) if body == "Hi"));
+        let told = telling(&asked);
+        assert!(matches!(&told.next, Next::Question(body) if body == "Hi"));
+        assert!(told.context(true).is_empty());
         let mut said = asked.transcript.0.clone();
         said.push(Message::Aqua {
             body: String::new(),
@@ -412,10 +573,67 @@ mod tests {
             transcript: Transcript(said),
             tools: ToolList::default(),
         };
-        let Telling::Results(results) = telling(&asked) else {
+        let told = telling(&asked);
+        let Next::Results(results) = &told.next else {
             panic!("results")
         };
         assert_eq!(results.len(), 1);
-        assert!(results[0].2);
+        assert!(results[0].failed);
+        // The process that made the call heard all of it. Another is told
+        // it in words, and one whose session is new what went before.
+        assert!(told.context(false).is_empty());
+        let before = told.context(true);
+        assert_eq!(before.len(), 2);
+        assert_eq!(texts(&before)[0], "Your person said:\nHi");
+        assert!(texts(&before)[1].contains("You called note-add (c1)"));
+        assert!(in_words(results).contains("note-add (c1) was not done:"));
+    }
+
+    #[test]
+    fn a_program_is_told_what_it_did_not_hear_and_all_of_it_when_it_is_new() {
+        let said = vec![
+            person("One."),
+            Message::Aqua {
+                body: "One.".to_owned(),
+                calls: Vec::new(),
+            },
+            Message::Note {
+                body: "Good morning".to_owned(),
+            },
+            person("My sister is called Ada."),
+            person("What is she called?"),
+        ];
+        let asked = BrainRequest {
+            transcript: Transcript(said),
+            tools: ToolList::default(),
+        };
+        let told = telling(&asked);
+        assert!(matches!(&told.next, Next::Question(body) if body == "What is she called?"));
+        let since = told.context(false);
+        let since = texts(&since);
+        let unheard = [
+            "The home said:\nGood morning",
+            "Your person said:\nMy sister is called Ada.",
+        ];
+        assert_eq!(since, unheard);
+        let all = told.context(true);
+        assert_eq!(
+            texts(&all)[..2],
+            ["Your person said:\nOne.", "You said:\nOne."]
+        );
+        assert_eq!(texts(&all)[2..], unheard);
+    }
+
+    #[test]
+    fn what_was_said_longest_ago_is_left_out_of_what_a_program_is_told_before() {
+        let long = |of: &str| person(&of.repeat(100_000));
+        let said = vec![long("a"), long("b"), long("c"), person("And?")];
+        let asked = BrainRequest {
+            transcript: Transcript(said),
+            tools: ToolList::default(),
+        };
+        let before = telling(&asked).context(true);
+        assert_eq!(before.len(), 2);
+        assert!(texts(&before)[0].ends_with('b'));
     }
 }

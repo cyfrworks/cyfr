@@ -12,8 +12,8 @@ use prima::{Class, EntryRef, Reason, Refusal};
 use crate::ops::crew::{Brain, Member, Model};
 use crate::ops::{CrewSetAnswer, CrewSetArgs};
 use crate::tables::{
-    ADD_CREW, ADD_REVISION, CREW, CREW_ONE, CrewRow, LAST_REVISION, RevisionRow, SET_CREW, integer,
-    json, maybe,
+    ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_ONE, CrewRow, LAST_REVISION, Pinned, RevisionRow,
+    SET_CREW, integer, json, maybe,
 };
 
 /// The name of a person's Aqua itself among their crew.
@@ -144,6 +144,48 @@ fn is_name(name: &str) -> bool {
 
 fn one(rows: &impl ScopedRead, name: &str) -> Result<Option<CrewRow>, Refusal> {
     Ok(rows.one(CREW_ONE, [("name", Value::Text(name))])?)
+}
+
+/// What `name` was at `revision`. None was written at 0.
+fn revision(rows: &impl ScopedRead, name: &str, revision: u64) -> Result<Option<CrewRow>, Refusal> {
+    if revision == 0 {
+        return Ok(None);
+    }
+    let of = [("name", Value::Text(name)), ("revision", integer(revision))];
+    Ok(rows.one(CREW_AT, of)?)
+}
+
+/// Who answers, of these rows: what the soul says, then the rules, then
+/// what the member is told. Without a soul's it is the Aqua as it ships.
+fn crewed(
+    soul: Option<CrewRow>,
+    rules: Option<CrewRow>,
+    answers: Option<CrewRow>,
+) -> Result<Crewed, Refusal> {
+    let soul = soul.map_or_else(|| Ok(unwritten()), |row| member(&row))?;
+    let mut text = soul.text.clone();
+    let rules = rules.and_then(|row| row.text);
+    for more in rules.iter().filter(|it| !it.trim().is_empty()) {
+        text.push_str("\n\n");
+        text.push_str(more);
+    }
+    let Some(answers) = answers else {
+        return Ok(Crewed {
+            name: None,
+            text,
+            tools: soul.tools,
+            brain: soul.brain,
+        });
+    };
+    let answers = member(&answers)?;
+    text.push_str("\n\n");
+    text.push_str(&answers.text);
+    Ok(Crewed {
+        name: Some(answers.name),
+        text,
+        tools: answers.tools,
+        brain: answers.brain,
+    })
 }
 
 fn of_kind(rows: &impl ScopedRead, kind: &str, most: u64) -> Result<Vec<CrewRow>, Refusal> {
@@ -327,31 +369,45 @@ impl Crew {
     /// Who answers for `name`, or for the person's Aqua itself: what the
     /// soul says, then the rules, then what the member is told.
     pub fn who(rows: &impl ScopedRead, name: Option<&str>) -> Result<Crewed, Refusal> {
-        let soul = one(rows, SOUL)?.map_or_else(|| Ok(unwritten()), |row| member(&row))?;
-        let rules = one(rows, RULES)?.and_then(|row| row.text);
-        let mut text = soul.text.clone();
-        for more in rules.iter().filter(|it| !it.trim().is_empty()) {
-            text.push_str("\n\n");
-            text.push_str(more);
-        }
-        let Some(name) = name else {
-            return Ok(Crewed {
-                name: None,
-                text,
-                tools: soul.tools,
-                brain: soul.brain,
-            });
+        Self::now(rows, name).map(|(who, _)| who)
+    }
+
+    /// The same, with the revisions each of them is at now: what a turn that
+    /// begins goes on with.
+    pub(crate) fn now(
+        rows: &impl ScopedRead,
+        name: Option<&str>,
+    ) -> Result<(Crewed, Pinned), Refusal> {
+        let (soul, rules) = (one(rows, SOUL)?, one(rows, RULES)?);
+        let answers = match name {
+            Some(name) => {
+                let row = one(rows, name)?.filter(|row| row.kind == "member" && !row.retired);
+                Some(row.ok_or(NO_MEMBER)?)
+            }
+            None => None,
         };
-        let row = one(rows, name)?.filter(|row| row.kind == "member" && !row.retired);
-        let member = member(&row.ok_or(NO_MEMBER)?)?;
-        text.push_str("\n\n");
-        text.push_str(&member.text);
-        Ok(Crewed {
-            name: Some(member.name),
-            text,
-            tools: member.tools,
-            brain: member.brain,
-        })
+        let at = |row: &Option<CrewRow>| row.as_ref().map_or(0, |row| row.revision);
+        let pinned = Pinned(at(&soul), at(&rules), at(&answers));
+        Ok((crewed(soul, rules, answers)?, pinned))
+    }
+
+    /// Who answers for `name` in a turn that began with the revisions `at`,
+    /// whatever was written of them since, and whoever was retired.
+    pub(crate) fn at(
+        rows: &impl ScopedRead,
+        name: Option<&str>,
+        at: Pinned,
+    ) -> Result<Crewed, Refusal> {
+        let Pinned(soul, rules, answers) = at;
+        let answers = match name {
+            Some(name) => Some(revision(rows, name, answers)?.ok_or(NO_MEMBER)?),
+            None => None,
+        };
+        crewed(
+            revision(rows, SOUL, soul)?,
+            revision(rows, RULES, rules)?,
+            answers,
+        )
     }
 
     /// The person's Aqua, then the members of their crew by name: those

@@ -10,9 +10,9 @@ use std::sync::Arc;
 use aqua::consumers::AthanorSeeder;
 use aqua::ops::{
     CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
-    CrewSetAnswer, MessageSendAnswer, NoteAdd, NoteHandlers, NoteList, NoteListAnswer, NoteRemove,
-    NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers, ThreadList,
-    ThreadListAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    CrewSetAnswer, MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers, NoteList,
+    NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
+    ThreadList, ThreadListAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use aqua::ports::{Capture, Fences, Packs};
 use aqua::testkit::{delivers, recovers};
@@ -366,7 +366,7 @@ async fn a_note_is_kept_once_listed_newest_first_and_thrown_away() {
 }
 
 /// The scopes the turn `id` of `me` has drawn on, while it goes on.
-async fn read_by(home: &Home, id: TurnId) -> Option<ScopeSet> {
+pub(super) async fn read_by(home: &Home, id: TurnId) -> Option<ScopeSet> {
     use arca::Tx as _;
     let read = home.sanctum.store().read(move |tx| {
         let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor_of(me())));
@@ -522,7 +522,7 @@ async fn what_is_attached_is_kept_with_its_message_and_told_of() {
 }
 
 /// Writes a record of `kind` in `me`'s athanor, as its owner would.
-async fn owes(home: &Home, kind: arca::RecordKind, source: String, payload: Value) {
+pub(super) async fn owes(home: &Home, kind: arca::RecordKind, source: String, payload: Value) {
     let owed = home.sanctum.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
         rows.emit(OutboxRecord {
@@ -537,7 +537,7 @@ async fn owes(home: &Home, kind: arca::RecordKind, source: String, payload: Valu
 }
 
 /// Hands `consumer` every record it is owed.
-async fn hears(home: &Home, consumer: &str) {
+pub(super) async fn hears(home: &Home, consumer: &str) {
     for _ in 0..64 {
         match delivers(&home.aqua, consumer).await.unwrap() {
             Delivery::Idle => return,
@@ -548,7 +548,7 @@ async fn hears(home: &Home, consumer: &str) {
     panic!("{consumer} is never through");
 }
 
-fn asked_on(card: CardId) -> Value {
+pub(super) fn asked_on(card: CardId) -> Value {
     json!({ "asked": { "card": card } })
 }
 
@@ -812,7 +812,7 @@ async fn an_athanor_whose_seeder_brings_nothing_is_passed_and_stays_as_it_ships(
 }
 
 /// A workspace thread of `me`'s.
-async fn workspace(home: &Home) -> prima::ThreadId {
+pub(super) async fn workspace(home: &Home) -> prima::ThreadId {
     let made = json!({ "title": "Mornings" });
     let ThreadCreateAnswer::Created { thread } =
         op!(home, ThreadHandlers::create, ThreadCreate, "w1", made);
@@ -820,7 +820,7 @@ async fn workspace(home: &Home) -> prima::ThreadId {
 }
 
 /// A schedule of `me`'s that says `note` in `thread` when it fires.
-async fn schedule(home: &Home, thread: prima::ThreadId, note: &str) -> StandingId {
+pub(super) async fn schedule(home: &Home, thread: prima::ThreadId, note: &str) -> StandingId {
     use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
     let says = json!({ "thread": thread, "note": note });
     let set = json!({
@@ -834,7 +834,7 @@ async fn schedule(home: &Home, thread: prima::ThreadId, note: &str) -> StandingI
 }
 
 /// The schedule fires, and whoever hears of it is told.
-async fn fires(home: &Home, schedule: StandingId, thread: prima::ThreadId, nth: u64) {
+pub(super) async fn fires(home: &Home, schedule: StandingId, thread: prima::ThreadId, nth: u64) {
     let fired = opus::ScheduleFired {
         schedule,
         due_at: nth,
@@ -964,4 +964,252 @@ async fn a_build_that_ended_is_said_in_the_thread_of_the_turn_that_ordered_it() 
         "Answered",
     ];
     assert_eq!(said[3..], after);
+}
+
+/// What each message of `thread` of `me`'s was written from, the oldest
+/// first.
+async fn written_from(home: &Home, thread: prima::ThreadId) -> Vec<ScopeSet> {
+    use arca::Tx as _;
+    let read = home.sanctum.store().read(move |tx| {
+        let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        aqua::testkit::sources(&rows, ThreadRef::Own(thread))
+    });
+    read.await.unwrap()
+}
+
+/// A card that was written from what another lent is pressed. What the
+/// home says of that was written from the same, and whoever answers it has
+/// read it: nothing of it is left behind with the card.
+#[tokio::test]
+async fn what_a_card_was_written_from_is_read_by_whoever_answers_its_press() {
+    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
+    let poll = json!({ "kind": "poll", "content": { "q": "?" }, "acts": ["yes"] });
+    let script = Scripted::default()
+        .then(ended(&calls("note-list", "{}")))
+        .then(ended(&places(&poll)))
+        .then(ended(&says("Asked.")))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    home.tool_says(
+        &json!({ "notes": { "notes": [] } }),
+        ScopeSet::from_iter([lent]),
+    );
+    let thread = workspace(&home).await;
+    let asks = json!({ "body": "Ask me", "thread": thread });
+    home.send(&person(me()), "k1", asks).await.unwrap();
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let place = read.iter().find(|(_, it)| it == "card: poll").unwrap().0;
+    let press = json!({ "thread": thread, "card": place, "act": "yes", "seen": 1 });
+    let acted = op!(&home, CardHandlers::act, CardAct, "a1", press);
+    assert!(matches!(acted, CardActAnswer::Acted { .. }));
+    let sources = written_from(&home, thread).await;
+    assert!(sources.last().unwrap().contains(&lent), "{sources:?}");
+    // The turn that answers it has read that by the note itself, whatever
+    // else of the thread it was told.
+    let turns = super::turns::turns_of(&home, thread).await;
+    let read = read_by(&home, *turns.last().unwrap()).await.unwrap();
+    assert!(read.contains(&lent), "{read:?}");
+}
+
+/// What a schedule says was written from nothing but its person's own, and
+/// a build's end from all the turn that ordered it drew on.
+#[tokio::test]
+async fn what_the_home_says_of_a_build_was_written_from_what_its_turn_drew_on() {
+    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
+    let script = Scripted::default()
+        .then(ended(&calls("note-list", "{}")))
+        .then(ended(&says("Ordered.")))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    home.tool_says(
+        &json!({ "notes": { "notes": [] } }),
+        ScopeSet::from_iter([lent]),
+    );
+    let thread = home.say("k1", "Build it").await;
+    let id = turn(&home, thread).await;
+    home.carry().await;
+    let built = compendium::BuildEnded {
+        build: prima::RunId::mint(1, [3; 10]),
+        entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
+        by: prima::Actor::Turn { id, person: me() },
+        built: true,
+    };
+    let source = "build-1".to_owned();
+    owes(&home, compendium::BUILD_ENDED, source, json!(built)).await;
+    hears(&home, "aqua.work").await;
+    let sources = written_from(&home, thread).await;
+    assert!(sources.last().unwrap().contains(&lent), "{sources:?}");
+}
+
+/// Somebody wrote the key first, from what another lent. The brain is told
+/// what stands, so its turn has read what that was written from.
+#[tokio::test]
+async fn a_turn_told_what_stands_under_a_key_has_read_what_that_was_written_from() {
+    use compendium::testkit::Shelf;
+    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
+    let state = json!({ "key": "board", "value": { "n": 2 }, "at_revision": 0 });
+    let script = Scripted::default()
+        .then(ended(&calls("write_frame_state", &state.to_string())))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    let thread = workspace(&home).await;
+    let shelf = Shelf::default().compendium(home.sanctum.clone());
+    let wrote = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        let (binding, key) = (
+            compendium::Binding::Thread(thread),
+            compendium::StateKey::parse("board")?,
+        );
+        let value = prima::json::read(br#"{"n":1}"#).map_err(|_| arca::StoreError::Internal)?;
+        let drew_on = ScopeSet::from_iter([lent]);
+        let frames = shelf.frames();
+        frames.write_own(&rows, &binding, &drew_on, &key, &value, Revision(0))
+    });
+    assert!(matches!(
+        wrote.await.unwrap(),
+        compendium::StateWrite::Written { .. }
+    ));
+    let asks = json!({ "body": "Count on", "thread": thread });
+    home.send(&person(me()), "k1", asks).await.unwrap();
+    let id = turn(&home, thread).await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    let told = prima::json::write(&home.runs.started()[1].input);
+    assert!(told.contains("conflict"), "{told}");
+    let read = read_by(&home, id).await.unwrap();
+    assert!(read.contains(&lent), "{read:?}");
+}
+
+/// A note keeps its number for good. One that is kept after another was
+/// thrown away has a number of its own, so the same throwing away again
+/// throws nothing else away.
+#[tokio::test]
+async fn no_note_is_ever_taken_for_one_that_was_thrown_away() {
+    let home = home(Scripted::default());
+    let add = |key: &'static str, body: &'static str| {
+        let home = &home;
+        async move {
+            op!(
+                home,
+                NoteHandlers::add,
+                NoteAdd,
+                key,
+                json!({ "body": body })
+            )
+        }
+    };
+    let remove = |key: &'static str| {
+        let home = &home;
+        async move {
+            let gone = json!({ "note": "1" });
+            op!(home, NoteHandlers::remove, NoteRemove, key, gone)
+        }
+    };
+    let milk = || json!({ "body": "Milk" });
+    let kept = twice!(&home, NoteHandlers::add / add_repeat, NoteAdd, "n1", milk());
+    assert_eq!(kept[0], r#"{"added":{"note":"1"}}"#);
+    assert!(matches!(remove("r1").await, NoteRemoveAnswer::Removed {}));
+    assert!(matches!(add("n2", "Eggs").await, NoteAddAnswer::Added { note } if note == "2"));
+    // The first is thrown away once more, as a call that is made again is.
+    assert!(matches!(remove("r2").await, NoteRemoveAnswer::Absent {}));
+    let kept = notes(&home).await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].0.as_str(), kept[0].2.as_str()), ("2", "Eggs"));
+    // And the call that kept the first is answered as it was.
+    let again = twice!(&home, NoteHandlers::add / add_repeat, NoteAdd, "n1", milk());
+    assert_eq!(again, [r#"{"added":{"note":"1"}}"#; 2]);
+}
+
+/// A home that opens with nobody to bring what a release ships passes no
+/// athanor that was made: each stays owed it, for the home that opens with
+/// somebody who does.
+#[tokio::test]
+async fn an_athanor_stays_owed_what_ships_until_a_home_opens_that_brings_it() {
+    let home = Arc::new(home(Scripted::default()));
+    testing::resident(&home.sanctum, me()).await;
+    let made = sanctum::AthanorMade { person: me() };
+    owes(&home, sanctum::ATHANOR_MADE, me().to_string(), json!(made)).await;
+    assert_eq!(delivers(&home.aqua, "aqua.fill").await, Ok(Delivery::Idle));
+    assert_eq!(crew(&home).await[0].revision, 0);
+
+    let seeder = Arc::new(Later::default());
+    assert!(seeder.0.set(home.clone()).is_ok());
+    let shelf = compendium::testkit::Shelf::default().compendium(home.sanctum.clone());
+    let (sanctum, opus) = (home.sanctum.clone(), home.opus.clone());
+    let brings = aqua::Aqua::new(sanctum, Arc::new(shelf), opus, Arc::new(NoQuota));
+    let brings = brings.seeded_by(seeder);
+    let passed = delivers(&brings, "aqua.fill").await;
+    assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");
+    let aqua = crew(&home).await.remove(0);
+    assert_eq!(aqua.text, "You are Aqua, as shipped.");
+}
+
+/// A turn goes on with the crew as it was when it began, whatever is
+/// written of it meanwhile. The next begins with what stands then.
+#[tokio::test]
+async fn a_turn_goes_on_with_the_crew_it_began_with() {
+    let script = Scripted::default()
+        .then(ended(&calls("note-add", r#"{"body":"Milk"}"#)))
+        .then(ended(&says("Kept.")))
+        .then(ended(&says("Ahoy.")));
+    let home = home(script);
+    let (sanctum, aqua) = (home.sanctum.clone(), home.aqua.clone());
+    // Its person writes their Aqua anew while its call is being made.
+    home.before_the_answer(Box::new(move || {
+        Box::pin(async move {
+            let told = json!({ "name": "aqua", "seen": 0, "text": "You are Ada now." });
+            let me = person(me());
+            let call = sanctum.gate().admit::<CrewSet>(&me, raw(&told, "c1"));
+            let set = CrewHandlers::set(&*aqua, call.await.unwrap()).await;
+            assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })));
+        })
+    }));
+    home.tool_says(&json!({ "added": { "note": "1" } }), ScopeSet::new());
+    home.say("k1", "Keep a note").await;
+    home.carry().await;
+    home.say("k2", "Who are you?").await;
+    home.carry().await;
+    let started = home.runs.started();
+    let told: Vec<_> = started
+        .iter()
+        .map(|it| prima::json::write(&it.input))
+        .collect();
+    assert!(told[1].contains("You are Aqua, the assistant") && !told[1].contains("Ada"));
+    assert!(told[2].contains("You are Ada now."), "{}", told[2]);
+}
+
+/// What the home says of a build that a turn nobody watched ordered is
+/// answered by a turn nobody watches either: at a card it ends, and the
+/// card waits for its person.
+#[tokio::test]
+async fn what_follows_a_build_nobody_watched_is_not_watched_either() {
+    let script = Scripted::default()
+        .then(ended(&says("Ordered.")))
+        .then(ended(&calls("note-add", r#"{"body":"Built"}"#)));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "Build it").await;
+    fires(&home, schedule, thread, 1).await;
+    let id = turn(&home, thread).await;
+    home.carry().await;
+    let built = compendium::BuildEnded {
+        build: prima::RunId::mint(1, [3; 10]),
+        entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
+        by: prima::Actor::Turn { id, person: me() },
+        built: true,
+    };
+    let source = "build-1".to_owned();
+    owes(&home, compendium::BUILD_ENDED, source, json!(built)).await;
+    hears(&home, "aqua.work").await;
+    home.tool_says(&asked_on(CardId::mint(1, [5; 10])), ScopeSet::new());
+    home.carry().await;
+    let turns = super::turns::turns_of(&home, thread).await;
+    let follows = *turns.last().unwrap();
+    assert_ne!(follows, id);
+    assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Waiting");
+    // It has ended there: one that is watched goes on, and waits.
+    assert_eq!(home.fence(me(), follows).await, None);
 }

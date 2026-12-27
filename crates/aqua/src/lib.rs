@@ -88,7 +88,8 @@ impl Aqua {
     }
 
     /// The same, with `seeder` bringing each new athanor what a release
-    /// ships of Aqua. Without one, a new athanor is given nothing.
+    /// ships of Aqua. Without one nothing is brought, and every athanor that
+    /// is made stays owed it until a home opens with one.
     #[must_use]
     pub fn seeded_by(mut self, seeder: Arc<dyn AthanorSeeder>) -> Self {
         self.seeder = Some(seeder);
@@ -120,19 +121,23 @@ impl Engine {
     /// Takes over every turn that goes on and that nobody carries: each is
     /// entered by the fence it was left at, and goes on at the next. One
     /// that cannot be entered is its person's to end, or the next message's.
+    /// A home that cannot write just now is tried again for a while, and
+    /// what is left then is the next opening's.
     pub(crate) async fn recovers(&self) {
         let mut after = String::new();
         loop {
-            let from = after.clone();
-            let read = self.store().read(move |tx| {
-                let of = [
-                    ("after", Value::Text(&from)),
-                    ("limit", tables::integer(RECOVERED_AT_ONCE)),
-                ];
-                let going: Vec<LiveRow> = tx.home::<AquaTables>().many(LIVE_AFTER, of)?;
-                Ok::<_, Refusal>(going)
-            });
-            let Ok(going) = read.await else {
+            let read = || {
+                let from = after.clone();
+                self.store().read(move |tx| {
+                    let of = [
+                        ("after", Value::Text(&from)),
+                        ("limit", tables::integer(RECOVERED_AT_ONCE)),
+                    ];
+                    let going: Vec<LiveRow> = tx.home::<AquaTables>().many(LIVE_AFTER, of)?;
+                    Ok::<_, Refusal>(going)
+                })
+            };
+            let Ok(going) = engine::tries(read).await else {
                 return;
             };
             let Some(last) = going.last() else {
@@ -143,21 +148,23 @@ impl Engine {
                 if self.hand.has(Doing::Carrying(live.turn)) {
                     continue;
                 }
-                let engine = self.clone();
-                let taken = self.store().write(Lane::Normal, move |tx| {
-                    let claim = Execution::Turn {
-                        turn: live.turn,
-                        fence: live.fence,
-                    };
-                    let sanctum = &engine.sanctum;
-                    let grant = sanctum.enter_execution(tx, live.person, claim, live.standing)?;
-                    engine.turns(tx, &tx.athanor(&grant)).recover(live.turn)
-                });
-                match taken.await {
+                let (turn, person, standing) = (live.turn, live.person, live.standing);
+                let claim = Execution::Turn {
+                    turn,
+                    fence: live.fence,
+                };
+                let takes = || {
+                    let engine = self.clone();
+                    self.store().write(Lane::Normal, move |tx| {
+                        let sanctum = &engine.sanctum;
+                        let grant = sanctum.enter_execution(tx, person, claim, standing)?;
+                        engine.turns(tx, &tx.athanor(&grant)).recover(turn)
+                    })
+                };
+                match engine::tries(takes).await {
                     Ok(Some(turn)) => self.start(turn),
                     Ok(None) => {}
-                    // The home is closing, or cannot write just now: what
-                    // is left is taken over by the next opening.
+                    // The home is closing, or cannot write for so long.
                     Err(why) if matches!(why.class, Class::NotOwner | Class::Unavailable) => {
                         return;
                     }
