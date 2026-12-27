@@ -33,6 +33,9 @@
 //       Their program, whose folder is kept: made and MARK written into that
 //       folder, or without one opened again. Answers the uid it runs as, its
 //       folder, whose the folder and the file in it are, and what the file has.
+//
+// MARK is the run's own, `update-proof-` and twelve hexadecimal digits, and
+// nothing else is taken for one.
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -43,6 +46,8 @@ import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
 import { Home } from "../lib/home.mjs";
 
 const NAME = "update-proof";
+const MARK = /^update-proof-[0-9a-f]{12}$/;
+const USAGE = "usage: person-v2.mjs account|sets-up|makes|reads|runs|builds|program PERSON ...";
 const FILES = "r:local.files";
 const BUILT = `r:local.${NAME}`;
 const KEPT = `data/${NAME}/kept.bin`;
@@ -62,6 +67,12 @@ const held = (person) => JSON.parse(readFileSync(kept(person, "made.json"), "utf
 const account = (person) => accountsIn(kept(person, "accounts.json"))[NAME];
 const homeAt = (port) => new Home({ origin: `http://localhost:${port}`, port: Number(port) });
 const sessionOf = (person, port) => homeAt(port).session(readFileSync(kept(person, "cookie"), "utf8"), account(person));
+
+/** `mark`, which is written into files and typed into a shell, where it is a run's. */
+function marked(mark) {
+  if (!MARK.test(mark)) throw new Error(`${JSON.stringify(mark)} is not a run's mark`);
+  return mark;
+}
 
 /** Asks until `asks` answers something, for as long as the home may take. */
 async function until(what, asks) {
@@ -145,7 +156,7 @@ const commands = {
     await published(standIn, made);
   },
 
-  async "sets-up"(person, port) {
+  async setsUp(person, port) {
     const session = await homeAt(port).setUp(account(person), readFileSync(0, "utf8").trim());
     keeps(person, "cookie", session.cookie);
     const { athanor } = await session.call("athanor.get", {});
@@ -240,7 +251,7 @@ const commands = {
     try {
       const { opened } = await sync.call("program.session", { program: NAME, act: { open: { columns: 1000, rows: 24 } } });
       const shown = sync.sub("program.output", { program: NAME, session: opened.session });
-      const writes = mark === undefined ? "" : `printf %s ${mark} >mark; `;
+      const writes = mark === undefined ? "" : `printf %s '${mark}' >mark; `;
       // What is typed is shown too, and has no digit where the answer has one.
       const asks = `${writes}printf '{"uid":%s,"home":"%s","home_owner":%s,"mark":"%s","mark_owner":%s}\\n' "$(id -u)" "$PWD" "$(stat -c %u .)" "$(cat mark)" "$(stat -c %u mark)"\n`;
       await sync.call("program.session", { program: NAME, act: { write: { session: opened.session, base64: Buffer.from(asks).toString("base64") } } });
@@ -261,13 +272,36 @@ const commands = {
   },
 };
 
+/** The command's answer, where it has one. */
+function does(command, person, [first, second]) {
+  switch (command) {
+    case "account":
+      return commands.account(person, first, second);
+    case "sets-up":
+      return commands.setsUp(person, first);
+    case "makes":
+      return commands.makes(person, first, marked(second));
+    case "reads":
+      return commands.reads(person, first);
+    case "runs":
+      return commands.runs(person, first, marked(second));
+    case "builds":
+      return commands.builds(person, first, second);
+    case "program":
+      return commands.program(person, first, second === undefined ? undefined : marked(second));
+    default:
+      console.error(USAGE);
+      process.exit(64);
+  }
+}
+
 const [command, person, ...rest] = process.argv.slice(2);
-if (!person || !Object.hasOwn(commands, command) || !existsSync(person)) {
-  console.error(`usage: person-v2.mjs ${Object.keys(commands).join("|")} PERSON ...`);
+if (!person || !existsSync(person)) {
+  console.error(USAGE);
   process.exit(64);
 }
 try {
-  const answer = await commands[command](person, ...rest);
+  const answer = await does(command, person, rest);
   if (answer) console.log(JSON.stringify(answer));
 } catch (why) {
   console.error(`${command}: ${why.message}`);
