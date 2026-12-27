@@ -29,9 +29,8 @@ mod words;
 
 use std::sync::Arc;
 
-use arca::{Consumer, Quota};
+use arca::Consumer;
 use opus::Opus;
-use prima::Refusal;
 use prima::task::{BoxFuture, Exit};
 use sanctum::Sanctum;
 
@@ -61,13 +60,7 @@ pub struct AquaMemory {
 }
 
 impl AquaMemory {
-    /// What is remembered is rows and no blob, so `quota` is asked nothing.
-    pub fn new(
-        sanctum: Arc<Sanctum>,
-        opus: Arc<Opus>,
-        source: Arc<dyn CaptureSource>,
-        _quota: Arc<dyn Quota>,
-    ) -> Self {
+    pub fn new(sanctum: Arc<Sanctum>, opus: Arc<Opus>, source: Arc<dyn CaptureSource>) -> Self {
         Self::of(sanctum, opus, source)
     }
 
@@ -100,15 +93,9 @@ impl AquaMemory {
         Publish::new(self.sanctum.clone(), self.embedder.clone())
     }
 
-    /// Settles what the last opening left undone. It runs before the Gate
-    /// opens, and nothing of Memory's is owed then: what was captured and
-    /// not published is published once the home is open (`start`).
-    pub fn settle(&self) -> BoxFuture<'_, Result<(), Refusal>> {
-        Box::pin(async { Ok(()) })
-    }
-
     /// Starts what Memory does by itself: it writes down what is said and
-    /// done, publishes that, and deletes what an erased scope left.
+    /// done, publishes that and what the last opening left unpublished, and
+    /// deletes what an erased scope left.
     pub fn start(&self) {
         self.sanctum.consumes(self.capture());
         self.sanctum.consumes(Purge(self.sanctum.clone()));

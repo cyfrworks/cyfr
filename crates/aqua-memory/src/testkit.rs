@@ -222,10 +222,10 @@ pub fn remembers(
     rows: &impl ScopedTx,
     message: CapturedMessage,
 ) -> Result<(), StoreError> {
-    let kept = Learned::from(message).keep(tx, rows, tx.now());
+    let kept = Learned::from(message).keep(rows, tx.now());
     kept.map_err(|_| StoreError::Internal)?;
     let meaning = Meaning::new(REMEMBERED_BY, &[1.0]);
-    publish::now(rows, meaning.as_ref()).map_err(|_| StoreError::Internal)
+    publish::now(tx, rows, meaning.as_ref()).map_err(|_| StoreError::Internal)
 }
 
 /// What a memory was written from: these threads, and nothing else.

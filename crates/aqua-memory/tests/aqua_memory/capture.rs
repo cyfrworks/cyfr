@@ -11,10 +11,10 @@ use aqua_memory::ops::memory::RememberedKind;
 use aqua_memory::testkit::{FakeCaptureSource, FakeRuns, drawn_from, message_of, run_ended};
 use aqua_memory::{AquaMemory, CaptureScope, CaptureSource};
 use arca::{AthanorGrant, Delivery, Lane, WriteTx};
-use opus::RunEnd;
+use opus::{Origin, RunEnd, RunView};
 use prima::json::Value;
-use prima::{Class, MessageId, Reason, Refusal, ScopeId, ScopeSet, Seq, TurnId};
-use sanctum::testing::people;
+use prima::{Class, MessageId, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq, TurnId};
+use sanctum::testing::{numbered, people};
 use serde_json::json;
 
 use crate::support::*;
@@ -128,9 +128,9 @@ async fn a_capture_is_whole_before_anything_is_made_of_it() {
 }
 
 /// A source that is in trouble until it is not.
-struct Troubled {
-    is_down: Arc<AtomicBool>,
-    source: FakeCaptureSource,
+pub(crate) struct Troubled {
+    pub(crate) is_down: Arc<AtomicBool>,
+    pub(crate) source: FakeCaptureSource,
 }
 
 impl Troubled {
@@ -232,6 +232,69 @@ async fn what_is_gone_or_is_nobodys_any_more_is_passed() {
     assert_eq!(there, Vec::<String>::new());
     // The Gate of a test's home lets them ask all the same.
     assert!(home.texts(&memory, me(), "guest").await.is_empty());
+}
+
+/// A turn that waited is forgotten, goes on from its card and ends again:
+/// nothing of it is remembered, however often.
+#[tokio::test]
+async fn a_turn_that_was_forgotten_stays_forgotten() {
+    let home = Home::new().await;
+    let of = |revision, text| {
+        home.memory(FakeCaptureSource::default().turn(own(), turn(revision, text, ScopeSet::new())))
+    };
+    home.ends_turn(turn_id(), 1).await;
+    let first = of(1, "Called note.add. Waits for its person.");
+    first.catches_up().await.unwrap();
+    let this = || json!({ "memory": turn_id().to_string() });
+    assert_eq!(home.forgets(&first, me(), this()).await, Ok(true));
+    for revision in 2..=3 {
+        home.ends_turn(turn_id(), revision).await;
+        let again = of(revision, "Called note.add. Answered.");
+        again.catches_up().await.unwrap();
+        assert!(home.texts(&again, me(), "note").await.is_empty());
+        let (listed, _) = home.lists(&again, me(), json!({})).await.unwrap();
+        assert!(listed.is_empty());
+        assert_eq!(home.forgets(&again, me(), this()).await, Ok(false));
+    }
+}
+
+/// What a person said about the weather, among ten times the weather was
+/// asked for and one time that failed: a question of theirs is remembered as
+/// what was said.
+#[tokio::test]
+async fn what_was_said_is_not_buried_under_runs_that_say_nothing() {
+    let home = Home::new().await;
+    let said = "We called off the boat trip because the weather in Lisbon was awful, and Ada \
+                said she would rather go in the spring";
+    let ran = |number, end| RunView {
+        id: RunId::mint(1, numbered(number)),
+        origin: Origin::Interactive,
+        ..run(end, ScopeSet::new())
+    };
+    let done = || RunEnd::Completed(Value::Text("ok".to_owned()));
+    let mut runs: Vec<_> = (1..=10).map(|number| ran(number, done())).collect();
+    runs.push(ran(11, RunEnd::Uncertain));
+    let ids: Vec<_> = runs.iter().map(|run| run.id).collect();
+    let runs = runs
+        .into_iter()
+        .fold(FakeRuns::default(), |all, run| all.run(own(), run));
+    let source = FakeCaptureSource::default().message(own(), message_of(1, said, ScopeSet::new()));
+    let memory = home.memory_with(source, runs);
+    home.says(own(), [message_id(1)]).await;
+    home.commits(move |tx| {
+        let grant = arca::testkit::athanor(tx, mine());
+        let rows = tx.athanor(&grant);
+        ids.into_iter().try_for_each(|id| run_ended(&rows, id))
+    })
+    .await;
+    memory.catches_up().await.unwrap();
+    let uncertain = "r:local.weather:1.0.0 today may or may not have been done.";
+    assert_eq!(
+        home.texts(&memory, me(), "weather").await,
+        [said, uncertain]
+    );
+    let (listed, _) = home.lists(&memory, me(), json!({})).await.unwrap();
+    assert_eq!(listed.len(), 2);
 }
 
 /// A turn that goes on from a card ends again, and is remembered as it

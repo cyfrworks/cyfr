@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use arca::{
-    Consumer, ConsumerSpec, Delivered, Delivery, Reaction, ScopedTx, Store, StoreError, Value,
-    WriteTx,
+    Consumer, ConsumerSpec, Delivered, Delivery, Head, Reaction, ScopedTx, Store, StoreError,
+    Value, WriteTx,
 };
 use prima::task::Token;
 use prima::{Refusal, Revision, ScopeId};
@@ -125,10 +125,14 @@ impl Publish {
     /// closed.
     pub(crate) async fn run(self: Arc<Self>, store: Store, token: Token) {
         let mut captured = store.signal(CAPTURED);
+        // One that the capture gives up on it is past as well, and says so of
+        // no commit of its own.
+        let mut parked = store.signal(Head::PARKED);
         let mut troubled = 0;
         while !token.is_cancelled() {
             // What was captured by now, the delivery sees.
             captured.mark_unchanged();
+            parked.mark_unchanged();
             let next = tokio::select! {
                 () = token.cancelled() => return,
                 next = self.once(&store) => next,
@@ -136,7 +140,10 @@ impl Publish {
             let waits = async {
                 match next {
                     Ok(Next::Again) => {}
-                    Ok(Next::Wait) => drop(captured.changed().await),
+                    Ok(Next::Wait) => tokio::select! {
+                        _ = captured.changed() => {}
+                        _ = parked.changed() => {}
+                    },
                     Ok(Next::Later(times)) => sleep(backoff(times)).await,
                     Ok(Next::Over) => token.cancelled().await,
                     Err(_) => sleep(backoff(troubled)).await,
@@ -184,9 +191,14 @@ impl Publish {
     }
 
     /// Publishes what is ready of `rows`, and hands out what is next.
-    fn step(&self, rows: &impl ScopedTx, ready: Option<Projection>) -> Result<Reaction, Refusal> {
+    fn step(
+        &self,
+        tx: &WriteTx<'_>,
+        rows: &impl ScopedTx,
+        ready: Option<Projection>,
+    ) -> Result<Reaction, Refusal> {
         if let Some(ready) = ready.filter(|ready| ready.of.scope == rows.scope()) {
-            ready.commit(rows, self.sanctum.store().generation().get())?;
+            ready.commit(rows, tx.fence())?;
         }
         let Some(draft) = Draft::next(rows)? else {
             return Ok(Reaction::Done);
@@ -198,14 +210,15 @@ impl Publish {
 
 impl Projection {
     /// Writes it where it is found, by its words and by what it means, if
-    /// what it was made from is still what there is.
-    fn commit(&self, rows: &impl ScopedTx, generation: u64) -> Result<(), Refusal> {
+    /// what it was made from is still what there is. `fence` is of the lease
+    /// that the transaction was found to hold.
+    fn commit(&self, rows: &impl ScopedTx, fence: u64) -> Result<(), Refusal> {
         let source = ("source_event", Value::Text(&self.of.source));
         let published = [
             source,
             ("text", Value::Text(&self.text)),
             ("revision", integer(self.of.revision.0)),
-            ("published_fence", integer(generation)),
+            ("published_fence", integer(fence)),
         ];
         if rows.run(PUBLISH, published)?.0 == 0 {
             return Ok(());
@@ -226,11 +239,15 @@ impl Projection {
 
 /// Publishes everything of `rows` at once, each as if it meant `meaning`.
 #[cfg(feature = "testkit")]
-pub(crate) fn now(rows: &impl ScopedTx, meaning: Option<&Meaning>) -> Result<(), Refusal> {
+pub(crate) fn now(
+    tx: &WriteTx<'_>,
+    rows: &impl ScopedTx,
+    meaning: Option<&Meaning>,
+) -> Result<(), Refusal> {
     while let Some(draft) = Draft::next(rows)? {
         let mut ready = draft.projected();
         ready.meaning = meaning.cloned();
-        ready.commit(rows, 1)?;
+        ready.commit(rows, tx.fence())?;
     }
     Ok(())
 }
@@ -261,9 +278,9 @@ impl Consumer for Publish {
             return Ok(Reaction::More);
         }
         match self.sanctum.reactions().enter(tx, record)? {
-            Entered::Athanor(grant) => self.step(&tx.athanor(&grant), ready),
+            Entered::Athanor(grant) => self.step(tx, &tx.athanor(&grant), ready),
             Entered::Seats(seats) => match seats.first() {
-                Some(seat) => self.step(&tx.shared(seat), ready),
+                Some(seat) => self.step(tx, &tx.shared(seat), ready),
                 None => Ok(Reaction::Done),
             },
             Entered::Nothing => Ok(Reaction::Done),

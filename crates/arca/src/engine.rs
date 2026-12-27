@@ -141,6 +141,8 @@ pub(crate) struct Engine {
     /// When the lease that the open transaction began under is taken for
     /// lost, since the machine started.
     pub(crate) until: Cell<u64>,
+    /// That lease's fence, as the transaction that is open read it.
+    pub(crate) fence: Cell<u64>,
     /// Whether this opening holds the home for nobody any more, on every
     /// connection it has.
     pub(crate) ended: Arc<AtomicBool>,
@@ -408,6 +410,8 @@ impl Engine {
         }
         let held = read_lease(&self.db).map(|lease| {
             let lease = lease.filter(|lease| lease.is_of(self.claim));
+            self.fence
+                .set(lease.as_ref().map_or(0, |lease| lease.fence));
             self.until.set(lease.map_or(0, |lease| lease.until()));
             self.owns().is_ok()
         });

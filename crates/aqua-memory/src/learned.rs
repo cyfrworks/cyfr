@@ -4,14 +4,14 @@
 //! What is learned from a message, a turn or a run, and writing it down.
 
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
-use arca::{ScopedTx, Value, WallTime, WriteTx};
+use arca::{ScopedTx, Value, WallTime};
 use opus::{Origin, RunEnd, RunState, RunView};
 use prima::json::{self, Value as Json};
-use prima::{Refusal, Revision, ScopeId, ScopeSet};
+use prima::{Refusal, Revision, ScopeSet};
 
 use crate::tables::{
-    ADD_ITEM, ADD_THREAD, AquaMemoryTables, DROP_VECTOR, ITEM, ItemRow, LAST_PLACE, LEARN_AGAIN,
-    PlaceRow, THREAD, ThreadRow, integer, json,
+    ADD_ITEM, DROP_VECTOR, FORGOTTEN, ForgottenRow, ITEM, ItemRow, LAST_PLACE, LEARN_AGAIN,
+    PlaceRow, integer, json,
 };
 
 /// The most characters kept of anything. A message has no more.
@@ -91,21 +91,29 @@ impl From<CapturedTurn> for Learned {
 impl Learned {
     /// What `run` came to, once it has ended. It ends once, so there is one
     /// revision of it.
+    ///
+    /// Of a run somebody waited for, only that it did not do what was asked:
+    /// what it did they were told, and that is remembered from what was said.
+    /// Of a schedule's or a webhook's, what it returned too, which nobody was
+    /// told. A feed's values are Opus's to keep, the latest of each.
     pub(crate) fn of_run(run: RunView) -> Option<Self> {
         let RunState::Ended(end) = &run.state else {
             return None;
         };
-        let what = format!("{} {}", run.entry, run.function);
-        let text = match end {
-            RunEnd::Completed(returned) if is_unattended(run.origin) => {
-                format!("{what} returned: {}", returned_text(returned))
-            }
-            RunEnd::Completed(_) => format!("{what} was done."),
-            RunEnd::Failed(why) => format!("{what} failed: {}", why.message),
-            RunEnd::Stopped => format!("{what} was stopped."),
-            RunEnd::Lapsed => format!("{what} stopped: nobody was there to allow it."),
-            RunEnd::Uncertain => format!("{what} may or may not have been done."),
+        let waited_for = match run.origin {
+            Origin::Interactive | Origin::Programmatic => true,
+            Origin::Schedule | Origin::Webhook => false,
+            Origin::Feed => return None,
         };
+        let came_to = match end {
+            RunEnd::Completed(_) | RunEnd::Stopped if waited_for => return None,
+            RunEnd::Completed(returned) => format!("returned: {}", returned_text(returned)),
+            RunEnd::Stopped => "was stopped.".to_owned(),
+            RunEnd::Failed(why) => format!("failed: {}", why.message),
+            RunEnd::Lapsed => "stopped: nobody was there to allow it.".to_owned(),
+            RunEnd::Uncertain => "may or may not have been done.".to_owned(),
+        };
+        let text = format!("{} {} {came_to}", run.entry, run.function);
         Some(Self {
             source: run.id.to_string(),
             revision: Revision(1),
@@ -116,20 +124,19 @@ impl Learned {
     }
 
     /// Writes it down in `rows`, to be published. What is there already at
-    /// this revision or a later one stays as it is. An empty message says
-    /// nothing to remember.
-    pub(crate) fn keep(
-        self,
-        tx: &WriteTx<'_>,
-        rows: &impl ScopedTx,
-        at: WallTime,
-    ) -> Result<(), Refusal> {
+    /// this revision or a later one stays as it is, and what was forgotten
+    /// stays so. An empty message says nothing to remember.
+    pub(crate) fn keep(self, rows: &impl ScopedTx, at: WallTime) -> Result<(), Refusal> {
         if self.text.trim().is_empty() {
             return Ok(());
         }
         let captured: String = self.text.chars().take(MAX_CHARS).collect();
         let scopes = json(&self.source_scopes)?;
         let source = ("source_event", Value::Text(&self.source));
+        let forgotten: Option<ForgottenRow> = rows.one(FORGOTTEN, [source])?;
+        if forgotten.is_some() {
+            return Ok(());
+        }
         let there: Option<ItemRow> = rows.one(ITEM, [source])?;
         if there.is_some() {
             let again = [
@@ -157,36 +164,7 @@ impl Learned {
             ];
             rows.run(ADD_ITEM, row)?;
         }
-        let own = rows.scope();
-        for scope in self.source_scopes.iter().chain([&own]) {
-            note(tx, *scope)?;
-        }
         Ok(())
-    }
-}
-
-/// Keeps in mind that a seat in `scope` is worth asking for, if it is a
-/// shared thread.
-fn note(tx: &WriteTx<'_>, scope: ScopeId) -> Result<(), Refusal> {
-    let ScopeId::Shared(thread) = scope else {
-        return Ok(());
-    };
-    let home = tx.home::<AquaMemoryTables>();
-    let id = thread.to_string();
-    let of = [("shared_thread_id", Value::Text(&id))];
-    let there: Option<ThreadRow> = home.one(THREAD, of)?;
-    if there.is_none() {
-        home.run(ADD_THREAD, of)?;
-    }
-    Ok(())
-}
-
-/// Whether nobody waited for what a run returned. Of one that somebody asked
-/// for, what they were told of it is remembered from what was said.
-const fn is_unattended(origin: Origin) -> bool {
-    match origin {
-        Origin::Interactive | Origin::Programmatic => false,
-        Origin::Schedule | Origin::Webhook | Origin::Feed => true,
     }
 }
 
@@ -221,10 +199,12 @@ mod tests {
         }
     }
 
-    fn text(origin: Origin, end: RunEnd) -> String {
-        Learned::of_run(run(origin, RunState::Ended(end)))
-            .unwrap()
-            .text
+    fn text(origin: Origin, end: RunEnd) -> Option<String> {
+        Learned::of_run(run(origin, RunState::Ended(end))).map(|it| it.text)
+    }
+
+    fn said(what: &str) -> Option<String> {
+        Some(format!("r:local.weather:1.0.0 today {what}"))
     }
 
     /// Whoever asked for a run was told what it returned, and that is
@@ -232,31 +212,41 @@ mod tests {
     #[test]
     fn what_a_run_returned_is_kept_where_nobody_waited_for_it() {
         let returned = || RunEnd::Completed(Json::Text("Rain at noon".to_owned()));
-        for watched in [Origin::Interactive, Origin::Programmatic] {
-            let done = "r:local.weather:1.0.0 today was done.";
-            assert_eq!(text(watched, returned()), done);
+        for waited_for in [Origin::Interactive, Origin::Programmatic] {
+            assert_eq!(text(waited_for, returned()), None);
+            assert_eq!(text(waited_for, RunEnd::Stopped), None);
         }
-        for unattended in [Origin::Schedule, Origin::Webhook, Origin::Feed] {
-            let told = "r:local.weather:1.0.0 today returned: Rain at noon";
+        for unattended in [Origin::Schedule, Origin::Webhook] {
+            let told = said("returned: Rain at noon");
             assert_eq!(text(unattended, returned()), told);
+            assert_eq!(text(unattended, RunEnd::Stopped), said("was stopped."));
         }
         let long = RunEnd::Completed(Json::Text("é".repeat(MAX_RETURNED_CHARS + 1)));
-        let kept = text(Origin::Schedule, long);
+        let kept = text(Origin::Schedule, long).unwrap();
         assert_eq!(kept.matches('é').count(), MAX_RETURNED_CHARS);
     }
 
     #[test]
-    fn how_a_run_ended_is_said_whoever_asked_for_it() {
+    fn that_a_run_did_not_do_what_was_asked_is_kept_of_all_but_a_feeds() {
         let why = Refusal::new(Class::Timeout, Reason::new("late"), "It took too long.");
-        for (end, said) in [
+        let ends = [
             (RunEnd::Failed(why), "failed: It took too long."),
-            (RunEnd::Stopped, "was stopped."),
             (RunEnd::Lapsed, "stopped: nobody was there to allow it."),
             (RunEnd::Uncertain, "may or may not have been done."),
-        ] {
-            let said = format!("r:local.weather:1.0.0 today {said}");
-            assert_eq!(text(Origin::Interactive, end), said);
+        ];
+        for (end, what) in ends {
+            for origin in [
+                Origin::Interactive,
+                Origin::Programmatic,
+                Origin::Schedule,
+                Origin::Webhook,
+            ] {
+                assert_eq!(text(origin, end.clone()), said(what));
+            }
+            assert_eq!(text(Origin::Feed, end), None);
         }
+        let value = RunEnd::Completed(Json::Text("21".to_owned()));
+        assert_eq!(text(Origin::Feed, value), None);
         assert!(Learned::of_run(run(Origin::Schedule, RunState::Running)).is_none());
     }
 

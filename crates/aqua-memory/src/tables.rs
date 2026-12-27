@@ -4,7 +4,7 @@
 //! The tables of this crate, which no other crate's statements reach.
 
 use arca::{Record, Row, StoreError, Value, WallTime};
-use prima::{Revision, ScopeSet, SharedThreadId};
+use prima::{Revision, ScopeSet};
 
 use crate::learned::Kind;
 
@@ -22,7 +22,7 @@ arca::domain! {
     tables {
         aqua_memory_items: Either,
         aqua_memory_vectors: Either,
-        aqua_memory_threads: Home,
+        aqua_memory_forgotten: Either,
         aqua_memory_outbox_cursors: Home,
         aqua_memory_parked: Home,
     }
@@ -51,24 +51,27 @@ arca::statements! { AquaMemoryTables;
         where "source_event = :source_event AND revision = :revision
             AND published_fence IS NULL";
     DROP_ITEM = delete aqua_memory_items where "source_event = :source_event";
+    FORGET = insert aqua_memory_forgotten (source_event);
+    FORGOTTEN = query "SELECT f.source_event FROM own_aqua_memory_forgotten f
+        WHERE f.source_event = :source_event";
+
+    // Every set of scopes that something here was written from.
+    SOURCES = query "SELECT DISTINCT i.source_scopes FROM own_aqua_memory_items i";
+    // Of these, what is written from a set among `:hidden` takes no place that
+    // something else would have: it is left out before any limit.
     LISTED = query "SELECT i.* FROM own_aqua_memory_items i
         WHERE i.place < :place AND i.published_fence IS NOT NULL
+            AND instr(:hidden, i.source_scopes) = 0
         ORDER BY i.place DESC LIMIT :limit";
-    RECALL = search aqua_memory_fts for ":words" in "own_aqua_memory_items i" limit 100;
+    RECALL = search aqua_memory_fts for ":words" in "own_aqua_memory_items i"
+        where "instr(:hidden, i.source_scopes) = 0" limit 50;
+    VECTORS = query "SELECT v.source_event, v.vector FROM own_aqua_memory_vectors v
+        CROSS JOIN own_aqua_memory_items i ON i.source_event = v.source_event
+        WHERE v.embedder = :embedder AND instr(:hidden, i.source_scopes) = 0
+        ORDER BY v.place DESC LIMIT 1000";
 
     ADD_VECTOR = insert aqua_memory_vectors (source_event, place, embedder, vector);
     DROP_VECTOR = delete aqua_memory_vectors where "source_event = :source_event";
-    VECTORS = query "SELECT v.source_event, v.vector, i.source_scopes
-        FROM own_aqua_memory_vectors v
-        JOIN own_aqua_memory_items i ON i.source_event = v.source_event
-        WHERE v.embedder = :embedder ORDER BY v.place DESC LIMIT 1000";
-
-    THREAD = query "SELECT t.shared_thread_id FROM aqua_memory_threads t
-        WHERE t.shared_thread_id = :shared_thread_id";
-    THREADS = query "SELECT t.shared_thread_id FROM aqua_memory_threads t
-        ORDER BY t.shared_thread_id";
-    ADD_THREAD = insert aqua_memory_threads (shared_thread_id);
-    DROP_THREAD = delete aqua_memory_threads where "shared_thread_id = :shared_thread_id";
 
     PASSED = query "SELECT c.seq FROM aqua_memory_outbox_cursors c
         WHERE c.consumer = :consumer";
@@ -128,11 +131,10 @@ impl Record for ItemRow {
     }
 }
 
-/// What one of them means, and what it was written from.
+/// What one of them means.
 pub(crate) struct VectorRow {
     pub(crate) source: String,
     pub(crate) vector: Vec<u8>,
-    pub(crate) source_scopes: ScopeSet,
 }
 
 impl Record for VectorRow {
@@ -143,8 +145,31 @@ impl Record for VectorRow {
         Ok(Self {
             source: row.text("source_event")?.to_owned(),
             vector: vector.to_vec(),
-            source_scopes: scopes(row)?,
         })
+    }
+}
+
+/// One set of scopes, and the text a column has of it.
+pub(crate) struct SourcesRow {
+    pub(crate) text: String,
+    pub(crate) scopes: ScopeSet,
+}
+
+impl Record for SourcesRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            text: row.text("source_scopes")?.to_owned(),
+            scopes: scopes(row)?,
+        })
+    }
+}
+
+/// Something that was forgotten.
+pub(crate) struct ForgottenRow;
+
+impl Record for ForgottenRow {
+    fn read(_row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self)
     }
 }
 
@@ -163,16 +188,6 @@ pub(crate) struct PassedRow(pub(crate) u64);
 impl Record for PassedRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         number(row, "seq").map(Self)
-    }
-}
-
-pub(crate) struct ThreadRow(pub(crate) SharedThreadId);
-
-impl Record for ThreadRow {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let id = row.text("shared_thread_id")?;
-        let id = SharedThreadId::parse(id).map_err(|_| corrupt("shared_thread_id"))?;
-        Ok(Self(id))
     }
 }
 

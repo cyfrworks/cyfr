@@ -17,11 +17,11 @@ CREATE TABLE aqua_memory_items (
     text            TEXT    NOT NULL,
     -- As it was captured, until it is published.
     captured        TEXT,
-    -- Everything it was written from, as JSON.
+    -- Everything it was written from, as JSON: the same set is the same text.
     source_scopes   TEXT    NOT NULL,
     -- That of what it was learned from. What is published is of this one.
     revision        INTEGER NOT NULL,
-    -- The home's generation that published it.
+    -- The fence of the home's lease that it was published under.
     published_fence INTEGER,
     at              INTEGER NOT NULL,
     PRIMARY KEY (scope_id, source_event),
@@ -32,6 +32,7 @@ CREATE TABLE aqua_memory_items (
 
 CREATE INDEX aqua_memory_unpublished ON aqua_memory_items (scope_id, place)
     WHERE published_fence IS NULL;
+CREATE INDEX aqua_memory_items_sources ON aqua_memory_items (scope_id, source_scopes);
 
 -- What each published one means, by the embedder that said so. Two of
 -- different embedders are not compared.
@@ -48,12 +49,13 @@ CREATE TABLE aqua_memory_vectors (
 
 CREATE INDEX aqua_memory_vectors_newest ON aqua_memory_vectors (scope_id, embedder, place);
 
--- Every shared thread that something remembered was learned in or drawn
--- from. It says which seats are worth asking Sanctum for, and nothing of who
--- has one.
-CREATE TABLE aqua_memory_threads (
-    shared_thread_id TEXT NOT NULL PRIMARY KEY
-) STRICT;
+-- What was forgotten, by what it was learned from: a turn that goes on from a
+-- card ends again, and is not learned again.
+CREATE TABLE aqua_memory_forgotten (
+    scope_id     TEXT NOT NULL,
+    source_event TEXT NOT NULL,
+    PRIMARY KEY (scope_id, source_event)
+) STRICT, WITHOUT ROWID;
 
 -- Where Memory's consumers of records stand, and what they gave up on. The
 -- store writes both.

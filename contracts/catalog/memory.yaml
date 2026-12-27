@@ -63,8 +63,6 @@ operations:
         # What was learned before this place.
         before: { $ref: "#/$defs/Place" }
     answers:
-      # A page may hold fewer than there is room for, or none, and be
-      # followed by another.
       remembered:
         type: object
         additionalProperties: false
@@ -107,7 +105,7 @@ operations:
       absent: { type: object, additionalProperties: false, properties: {} }
     words:
       title: Forget this
-      sentence: It is remembered no more. What it was learned from stays.
+      sentence: It is remembered no more, and one of a shared thread by nobody there. What it was learned from stays.
       labels: { memory: Memory, thread: Thread }
 
 $defs:

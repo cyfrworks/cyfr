@@ -10,7 +10,9 @@ use prima::{Refusal, ScopeId, ScopeSet};
 
 use crate::embed::Meaning;
 use crate::learned::Kind;
-use crate::tables::{ITEM, ItemRow, LISTED, RECALL, VECTORS, VectorRow, integer};
+use crate::tables::{
+    ITEM, ItemRow, LISTED, RECALL, SOURCES, SourcesRow, VECTORS, VectorRow, integer,
+};
 use crate::words::Words;
 
 /// The most that one recall answers.
@@ -93,25 +95,28 @@ impl Memory {
             .collect())
     }
 
-    /// What is remembered in `rows` before the place `before`, the newest
-    /// first, and of it what `open` lets be seen.
+    /// What is remembered in `rows` before the place `before` and `open` lets
+    /// be seen, the newest first.
     pub(crate) fn list(
         rows: &impl ScopedRead,
         open: &Open,
         before: Option<u64>,
     ) -> Result<Page, Refusal> {
+        let hidden = open.hides(rows)?;
         let of = [
             ("place", integer(before.unwrap_or(u64::MAX))),
+            ("hidden", Value::Text(&hidden)),
             ("limit", integer(PAGE)),
         ];
         let listed: Vec<ItemRow> = rows.many(LISTED, of)?;
         let is_full = listed.len() as u64 == PAGE;
         let next = listed.last().filter(|_| is_full).map(|last| last.place);
         let (learned_in, all) = (rows.scope(), Words::of(""));
-        let shown = listed.into_iter();
-        let shown = shown.filter(|row| open.shows(learned_in, &row.source_scopes));
         Ok(Page {
-            hits: shown.map(|row| hit(row, learned_in, &all)).collect(),
+            hits: listed
+                .into_iter()
+                .map(|row| hit(row, learned_in, &all))
+                .collect(),
             next,
         })
     }
@@ -147,6 +152,19 @@ impl Open {
             ScopeId::Shared(_) => true,
         }
     }
+
+    /// Every set of scopes that something of `rows` was written from and that
+    /// is not shown, one after the other as the column has them. Each is a
+    /// list between brackets, so none is found within another.
+    fn hides(&self, rows: &impl ScopedRead) -> Result<String, Refusal> {
+        if let ScopeId::Shared(_) = rows.scope() {
+            return Ok(String::new());
+        }
+        let sets: Vec<SourcesRow> = rows.many(SOURCES, ())?;
+        let hidden = sets.into_iter();
+        let hidden = hidden.filter(|set| !self.shows(rows.scope(), &set.scopes));
+        Ok(hidden.map(|set| set.text).collect())
+    }
 }
 
 struct Asked<'a> {
@@ -174,12 +192,15 @@ impl Asked<'_> {
     /// The best of one scope, by its words and by its meaning.
     fn look(&self, rows: &impl ScopedRead) -> Result<Vec<Found>, Refusal> {
         let learned_in = rows.scope();
-        let shows = |sources: &ScopeSet| self.open.shows(learned_in, sources);
+        let hidden = self.open.hides(rows)?;
         let mut found: BTreeMap<String, Found> = BTreeMap::new();
         if let Some(expression) = &self.expression {
-            let worded: Vec<ItemRow> = rows.many(RECALL, [("words", Value::Text(expression))])?;
-            let worded = worded.into_iter().filter(|row| shows(&row.source_scopes));
-            for (rank, row) in worded.take(self.limit).enumerate() {
+            let of = [
+                ("words", Value::Text(expression)),
+                ("hidden", Value::Text(&hidden)),
+            ];
+            let worded: Vec<ItemRow> = rows.many(RECALL, of)?;
+            for (rank, row) in worded.into_iter().take(self.limit).enumerate() {
                 let score = counts(rank);
                 found.insert(
                     row.source.clone(),
@@ -191,7 +212,7 @@ impl Asked<'_> {
                 );
             }
         }
-        for (rank, source) in self.nearest(rows, shows)?.into_iter().enumerate() {
+        for (rank, source) in self.nearest(rows, &hidden)?.into_iter().enumerate() {
             if let Some(found) = found.get_mut(&source) {
                 found.score += counts(rank);
                 continue;
@@ -213,19 +234,20 @@ impl Asked<'_> {
         Ok(found.into_values().collect())
     }
 
-    /// Those of the newest that mean the most alike, the nearest first.
-    fn nearest(
-        &self,
-        rows: &impl ScopedRead,
-        shows: impl Fn(&ScopeSet) -> bool,
-    ) -> Result<Vec<String>, Refusal> {
+    /// Those of the newest that mean the most alike, the nearest first, and
+    /// none that was written from a set among `hidden`.
+    fn nearest(&self, rows: &impl ScopedRead, hidden: &str) -> Result<Vec<String>, Refusal> {
         let Some(meaning) = self.meaning else {
             return Ok(Vec::new());
         };
-        let of = [("embedder", Value::Text(meaning.embedder()))];
+        let of = [
+            ("embedder", Value::Text(meaning.embedder())),
+            ("hidden", Value::Text(hidden)),
+        ];
         let meant: Vec<VectorRow> = rows.many(VECTORS, of)?;
-        let meant = meant.into_iter().filter(|row| shows(&row.source_scopes));
-        let near = meant.filter_map(|row| Some((meaning.nearness(&row.vector)?, row.source)));
+        let near = meant
+            .into_iter()
+            .filter_map(|row| Some((meaning.nearness(&row.vector)?, row.source)));
         let mut near: Vec<_> = near.filter(|(nearness, _)| *nearness > 0.0).collect();
         near.sort_by(|(a, _), (b, _)| b.total_cmp(a));
         near.truncate(self.limit);

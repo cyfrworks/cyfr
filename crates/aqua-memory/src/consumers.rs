@@ -9,16 +9,16 @@
 use std::sync::Arc;
 
 use arca::{
-    AthanorGrant, AthanorTx, Consumer, ConsumerSpec, Delivered, Head, PurgeCap, Purged, Reaction,
-    RecordKind, Value, WriteTx,
+    AthanorGrant, AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Purged, Reaction, RecordKind,
+    WriteTx,
 };
 use opus::{Opus, RUN_ENDS, RunEnded, RunView};
-use prima::{MessageId, Refusal, RunId, ScopeId};
+use prima::{MessageId, Refusal, RunId};
 use sanctum::{ATHANOR_PURGING, Entered, SHARED_THREAD_PURGING, Sanctum, TURN_ENDED, TurnEnded};
 use serde::Deserialize;
 
 use crate::learned::Learned;
-use crate::tables::{AquaMemoryTables, CURSORS, DROP_THREAD, GIVEN_UP};
+use crate::tables::{AquaMemoryTables, CURSORS, GIVEN_UP};
 use crate::{CaptureScope, CaptureSource};
 
 /// Owed when a message is committed, in the scope it was said in. Aqua names
@@ -106,7 +106,7 @@ impl Consumer for Capture {
         match self.sanctum.reactions().enter(tx, record)? {
             Entered::Athanor(grant) => {
                 if let Some(learned) = self.own(tx, &grant, record)? {
-                    learned.keep(tx, &tx.athanor(&grant), record.at())?;
+                    learned.keep(&tx.athanor(&grant), record.at())?;
                 }
             }
             Entered::Seats(seats) => {
@@ -114,7 +114,7 @@ impl Consumer for Capture {
                 if let Some(seat) = seats.first()
                     && let Some(learned) = self.said(tx, CaptureScope::Shared(seat), record)?
                 {
-                    learned.keep(tx, &tx.shared(seat), record.at())?;
+                    learned.keep(&tx.shared(seat), record.at())?;
                 }
             }
             Entered::Nothing => {}
@@ -145,61 +145,10 @@ impl Consumer for Purge {
     const REDUCES_AUTHORITY: bool = true;
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        batch(tx, &self.0.reactions().purge(tx, record)?, BATCH)
-    }
-}
-
-/// Deletes up to `most` rows of the scope `gone` names. The record comes
-/// again until none is left. No seat in an erased thread is worth asking for,
-/// so the home's own list lets go of it with the first of them.
-fn batch<'x>(tx: &WriteTx<'x>, gone: &PurgeCap<'x>, most: u32) -> Result<Reaction, Refusal> {
-    if let ScopeId::Shared(thread) = gone.scope() {
-        let id = thread.to_string();
-        let home = tx.home::<AquaMemoryTables>();
-        home.run(DROP_THREAD, [("shared_thread_id", Value::Text(&id))])?;
-    }
-    Ok(match tx.purge(gone).rows::<AquaMemoryTables>(most)? {
-        Purged::More => Reaction::More,
-        Purged::Done => Reaction::Done,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use arca::testkit::{athanor, clock, opening_with_domains, seated};
-    use arca::{Lane, StoreError};
-    use prima::{ScopeSet, SharedThreadId};
-    use sanctum::testing::{athanor_of, people};
-
-    use super::*;
-    use crate::tables::{THREADS, ThreadRow};
-    use crate::testkit::{SAYS, drawn_from, message_of, remembers};
-
-    /// What the home's own list has of an erased thread goes with it, and
-    /// every other thread stays: those that only a person's own memory was
-    /// written from among them.
-    #[tokio::test]
-    async fn the_homes_own_list_keeps_nothing_of_an_erased_thread() {
-        let opening = opening_with_domains(&clock(), &[sanctum::DOMAIN, SAYS, crate::DOMAIN]);
-        let (gone, other) = (people().thread, people().pair);
-        let me = people().seated[0];
-        let listed = |tx: &WriteTx<'_>| {
-            let threads: Vec<ThreadRow> = tx.home::<AquaMemoryTables>().many(THREADS, ())?;
-            Ok::<Vec<SharedThreadId>, StoreError>(threads.into_iter().map(|it| it.0).collect())
-        };
-        let (store, cap) = (opening.store, opening.cap);
-        let lists = store.write(Lane::Normal, move |tx| {
-            let grant = athanor(tx, athanor_of(me));
-            let noted = message_of(1, "noted", drawn_from([other]));
-            remembers(tx, &tx.athanor(&grant), noted)?;
-            let said = message_of(2, "said", ScopeSet::new());
-            remembers(tx, &tx.shared(&seated(tx, gone, me)), said)?;
-            let before = listed(tx)?;
-            let erased = PurgeCap::mint(&cap, tx, ScopeId::Shared(gone));
-            assert_eq!(batch(tx, &erased, 1)?, Reaction::More);
-            assert_eq!(batch(tx, &erased, BATCH)?, Reaction::Done);
-            Ok::<_, Refusal>((before, listed(tx)?))
-        });
-        assert_eq!(lists.await.unwrap(), (vec![gone, other], vec![other]));
+        let gone = self.0.reactions().purge(tx, record)?;
+        Ok(match tx.purge(&gone).rows::<AquaMemoryTables>(BATCH)? {
+            Purged::More => Reaction::More,
+            Purged::Done => Reaction::Done,
+        })
     }
 }

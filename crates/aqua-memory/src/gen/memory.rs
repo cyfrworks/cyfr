@@ -68,7 +68,9 @@ pub mod memory {
             }),
             labels: &[("memory", "Memory"), ("thread", "Thread")],
             title: "Forget this",
-            sentence: Some("It is remembered no more. What it was learned from stays."),
+            sentence: Some(
+                "It is remembered no more, and one of a shared thread by nobody there. What it was learned from stays.",
+            ),
         };
         type Args = MemoryForgetArgs;
         type Answer = MemoryForgetAnswer;

@@ -5,9 +5,9 @@
 
 use std::time::Duration;
 
-use arca::{ReadTx, ScopedTx, SeatCheck, Value};
+use arca::{ScopedTx, Value};
 use prima::task::BoxFuture;
-use prima::{Class, Operation, Refusal, ScopeId};
+use prima::{Operation, Refusal, ScopeId};
 use sanctum::Admitted;
 
 use crate::AquaMemory;
@@ -19,31 +19,12 @@ use crate::ops::{
     MemoryForget, MemoryForgetAnswer, MemoryHandlers, MemoryList, MemoryListAnswer, MemoryRecall,
     MemoryRecallAnswer,
 };
-use crate::tables::{AquaMemoryTables, DROP_ITEM, DROP_VECTOR, THREADS, ThreadRow};
+use crate::tables::{DROP_ITEM, DROP_VECTOR, FORGET};
 
 /// How many are found where nobody says how many.
 const USUAL_HITS: usize = 10;
 /// How long what somebody asks for means is waited for. They wait too.
 const MEANT_WITHIN: Duration = Duration::from_secs(2);
-
-/// The seat of whoever calls in each shared thread that anything here is of,
-/// where they have one now. The home's list says which to ask for, and
-/// Sanctum says which there are.
-fn seats<'x, O: Operation>(
-    call: &Admitted<O>,
-    tx: &ReadTx<'x>,
-) -> Result<Vec<SeatCheck<'x>>, Refusal> {
-    let threads: Vec<ThreadRow> = tx.home::<AquaMemoryTables>().many(THREADS, ())?;
-    let mut seats = Vec::new();
-    for ThreadRow(thread) in threads {
-        match call.seat(tx, thread) {
-            Ok(seat) => seats.push(seat),
-            Err(why) if why.class == Class::NotFound => {}
-            Err(why) => return Err(why),
-        }
-    }
-    Ok(seats)
-}
 
 /// `hits` as they are answered. Whoever is answered has read all that each
 /// was written from, too.
@@ -71,12 +52,16 @@ fn told<O: Operation>(call: &Admitted<O>, hits: Vec<MemoryHit>) -> Vec<Remembere
     hits.into_iter().map(told).collect()
 }
 
-/// Forgets what was learned from `source`, and answers whether there was
-/// anything.
+/// Forgets what was learned from `source`, for good, and answers whether
+/// there was anything.
 fn forgets(rows: &impl ScopedTx, source: &str) -> Result<bool, Refusal> {
     let of = [("source_event", Value::Text(source))];
     rows.run(DROP_VECTOR, of)?;
-    Ok(rows.run(DROP_ITEM, of)?.0 > 0)
+    let there_was = rows.run(DROP_ITEM, of)?.0 > 0;
+    if there_was {
+        rows.run(FORGET, of)?;
+    }
+    Ok(there_was)
 }
 
 impl MemoryHandlers for AquaMemory {
@@ -108,7 +93,7 @@ impl MemoryHandlers for AquaMemory {
                 limit,
             };
             let recalled = store.read(move |tx| {
-                let (own, seats) = (call.enter(tx)?, seats(&call, tx)?);
+                let (own, seats) = (call.enter(tx)?, call.seats(tx)?);
                 let seated: Vec<_> = seats.iter().map(|seat| tx.shared(seat)).collect();
                 let hits = Memory::recall(&tx.athanor(&own), &seated, &query)?;
                 Ok(MemoryRecallAnswer::Recalled {
@@ -123,7 +108,7 @@ impl MemoryHandlers for AquaMemory {
         Box::pin(async move {
             let listed = self.sanctum.store().read(move |tx| {
                 let before = call.args().before;
-                let (own, seats) = (call.enter(tx)?, seats(&call, tx)?);
+                let (own, seats) = (call.enter(tx)?, call.seats(tx)?);
                 let own = tx.athanor(&own);
                 let seated: Vec<_> = seats.iter().map(|seat| tx.shared(seat)).collect();
                 let open = Open::of(&own, &seated);

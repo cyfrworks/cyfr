@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use aqua_memory::testkit::{FakeCaptureSource, drawn_from, message_of};
+use aqua_memory::testkit::{FakeCaptureSource, drawn_from, message_of, remembers};
 use aqua_memory::{AquaMemory, MAX_HITS, Meaning, Memory, RecallQuery};
 use prima::{Class, Generation, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, TurnId};
 use proptest::prelude::*;
@@ -81,6 +81,74 @@ async fn a_lost_seat_cuts_off_what_was_learned_there_and_what_was_written_from_i
     assert_eq!(home.texts(&memory, me(), "milk").await, all);
 }
 
+/// A person's own thing among more than any search looks through that they may
+/// not see now, all of which would be found before it, by its words and by
+/// what it means.
+#[tokio::test]
+async fn what_may_be_shown_is_not_crowded_out_by_what_may_not() {
+    const MINE: &str = "Buy milk for the pancakes on Sunday, and some eggs too";
+    let home = Home::new().await;
+    home.commits(|tx| {
+        let grant = arca::testkit::athanor(tx, mine());
+        let rows = tx.athanor(&grant);
+        // The first of all, so that it is the last of the newest.
+        remembers(tx, &rows, message_of(1, MINE, ScopeSet::new()))?;
+        (2..=1_102).try_for_each(|number| {
+            remembers(
+                tx,
+                &rows,
+                message_of(number, "milk", drawn_from([studio()])),
+            )
+        })
+    })
+    .await;
+    let finds = async |words: &str, meaning: Option<Meaning>, seated: bool| {
+        let query = RecallQuery {
+            words: words.to_owned(),
+            meaning,
+            limit: 5,
+        };
+        let found = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, mine());
+            let seat = arca::testkit::seated(tx, studio(), me());
+            let seated: Vec<_> = seated.then(|| tx.shared(&seat)).into_iter().collect();
+            Memory::recall(&tx.athanor(&grant), &seated, &query)
+        });
+        let found = found.await.unwrap().into_iter();
+        found.map(|hit| hit.text).collect::<Vec<_>>()
+    };
+    let meaning = || Meaning::new(aqua_memory::testkit::REMEMBERED_BY, &[1.0]);
+    // With the seat they do come first.
+    assert_eq!(finds("milk", None, true).await, ["milk"; 5]);
+    assert_eq!(finds("milk", None, false).await, [MINE]);
+    assert_eq!(finds("", meaning(), false).await, [MINE]);
+    assert_eq!(finds("milk", meaning(), false).await, [MINE]);
+}
+
+#[tokio::test]
+async fn words_are_found_as_people_write_them() {
+    let home = Home::new().await;
+    let source = FakeCaptureSource::default()
+        .message(
+            own(),
+            message_of(1, "My sister is called Ada", ScopeSet::new()),
+        )
+        .message(own(), message_of(2, "It's raining", ScopeSet::new()));
+    let memory = home.memory(source);
+    home.says(own(), [message_id(1), message_id(2)]).await;
+    memory.catches_up().await.unwrap();
+    for about in [
+        "sister",
+        "sister's name",
+        "sister\u{2019}s",
+        "(sister)/brother",
+        "what's-her-name, my sister?",
+    ] {
+        let found = home.texts(&memory, me(), about).await;
+        assert_eq!(found, ["My sister is called Ada"], "{about}");
+    }
+}
+
 /// Whoever is answered has read what each was written from: a turn's own
 /// list of that grows by all of it.
 #[tokio::test]
@@ -151,10 +219,10 @@ async fn what_is_remembered_is_listed_a_page_at_a_time() {
     let named = |of: &mut dyn Iterator<Item = u32>| of.map(|it| format!("note {it}")).collect();
     let all: Vec<String> = named(&mut notes(1));
     assert_eq!(pages().await, (vec![50, 50, 20], all));
-    // A page may lack what is not shown, and what comes after is still there.
+    // What is not shown takes no place on a page.
     home.rights.unseat(me(), studio());
     let odd: Vec<String> = named(&mut notes(2));
-    assert_eq!(pages().await, (vec![25, 25, 10], odd));
+    assert_eq!(pages().await, (vec![50, 10], odd));
 }
 
 #[tokio::test]

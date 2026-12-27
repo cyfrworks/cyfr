@@ -105,10 +105,13 @@ pub enum Shape {
     /// first, and answers with every column of each. `words` is a parameter
     /// whose value is an FTS5 expression: what a person typed is quoted by
     /// whoever binds it. `from` is `own_<table>` and the name it is given.
+    /// `condition` is of the row that was found and of no other: one it does
+    /// not hold of takes no place within `limit`.
     Search {
         index: &'static str,
         words: &'static str,
         from: &'static str,
+        condition: &'static str,
         limit: u32,
     },
     Insert {
@@ -272,7 +275,8 @@ macro_rules! domain {
 ///     ADD = insert aqua_messages (thread_id, seq, body);
 ///     EDIT = update aqua_messages set "body = :body" where "seq = :seq";
 ///     DROP = delete aqua_messages where "seq = :seq";
-///     FIND = search aqua_messages_fts for ":words" in "own_aqua_messages m" limit 50;
+///     FIND = search aqua_messages_fts for ":words" in "own_aqua_messages m"
+///         where "m.seq <> :but" limit 50;
 /// }
 /// ```
 #[macro_export]
@@ -291,8 +295,20 @@ macro_rules! statements {
         $name:ident = search $index:ident for $words:literal in $from:literal limit $limit:literal;
         $($rest:tt)*
     ) => {
+        $crate::statements!(@of $domain [$($all)*]
+            $name = search $index for $words in $from where "1" limit $limit;
+            $($rest)*
+        );
+    };
+    (
+        @of $domain:ident [$($all:ident)*]
+        $name:ident = search $index:ident for $words:literal in $from:literal
+            where $condition:literal limit $limit:literal;
+        $($rest:tt)*
+    ) => {
         $crate::statements!(@one Query $domain $name $crate::Shape::Search {
-            index: stringify!($index), words: $words, from: $from, limit: $limit
+            index: stringify!($index), words: $words, from: $from,
+            condition: $condition, limit: $limit
         });
         $crate::statements!(@of $domain [$($all)* $name] $($rest)*);
     };

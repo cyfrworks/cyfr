@@ -104,7 +104,7 @@ impl Rows {
         left.await.unwrap()
     }
 
-    /// Whose memory of `thread` a home still asks Sanctum about.
+    /// Has `thread` be erased from here on, and owes the record that says so.
     async fn owes_purge(&self, thread: SharedThreadId) {
         erasing(&self.sanctum, thread).await;
         let person = self.people[0];
