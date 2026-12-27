@@ -64,10 +64,24 @@ pub fn is_object(rust: &str, value: &Value) -> Option<bool> {
                 && may("/pick/geometry", is_digest)
                 && may("/pick/part_name", |name| {
                     (1..=128).contains(&name.chars().count())
-                }),
+                })
+                && value.pointer("/pick/normal").is_none_or(is_unit),
         ),
         _ => None,
     }
+}
+
+/// Whether `direction` is one unit long, in whole millionths of it: off by no
+/// more than rounding each axis leaves. One whose axes are no such numbers is
+/// not this one's to refuse.
+fn is_unit(direction: &Value) -> bool {
+    let axes = ["x", "y", "z"].map(|axis| direction[axis].as_i64().unwrap_or(0));
+    let most = 1_000_000;
+    if axes.iter().any(|along| !(-most..=most).contains(along)) {
+        return true;
+    }
+    let long: i64 = axes.iter().map(|along| along * along).sum();
+    ((most - 2) * (most - 2)..=(most + 2) * (most + 2)).contains(&long)
 }
 
 /// What a node of a canvas and an entry of a keyed list go by.
@@ -275,7 +289,10 @@ mod tests {
         let digest = format!("sha256:{}", "0a".repeat(32));
         let whole = json!({
             "revision": 1, "nodes": ["hut", "note-1"], "row": "r_7",
-            "pick": { "asset": digest, "geometry": digest, "part_name": "Plate 1" }
+            "pick": {
+                "asset": digest, "geometry": digest, "part_name": "Plate 1",
+                "normal": { "x": 577_350, "y": -577_350, "z": 577_351 }
+            }
         });
         assert!(is_one(&whole) && is_one(&json!({ "revision": 0, "nodes": [] })));
         for (at, other) in [
@@ -287,6 +304,15 @@ mod tests {
             ("/pick/geometry", json!(&digest[7..])),
             ("/pick/part_name", json!("")),
             ("/pick/part_name", json!("é".repeat(129))),
+            ("/pick/normal", json!({ "x": 0, "y": 0, "z": 0 })),
+            (
+                "/pick/normal",
+                json!({ "x": 1_000_000, "y": 1_000_000, "z": 0 }),
+            ),
+            (
+                "/pick/normal",
+                json!({ "x": 577_352, "y": 577_352, "z": 577_352 }),
+            ),
         ] {
             let mut changed = whole.clone();
             *changed.pointer_mut(at).unwrap() = other;

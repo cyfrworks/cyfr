@@ -20,7 +20,7 @@ use crate::tree::Fragments;
 
 /// What of an operation tells a reader something, and of a stream.
 const TOLD_OF_AN_OPERATION: [&str; 3] = ["summary", "words", "cases"];
-const TOLD_OF_A_STREAM: [&str; 1] = ["summary"];
+const TOLD_OF_A_STREAM: [&str; 2] = ["summary", "cases"];
 /// The same of a type: a keyword of its own, beside `type`.
 const TOLD_OF_A_TYPE: &str = "examples";
 

@@ -2151,6 +2151,13 @@ fn a_family_is_its_owners_and_its_names_are_its_own() {
             "minimum is past maximum",
         ),
         (
+            "an example of a number past its most",
+            vec![title(json!({
+                "type": "integer", "minimum": 0, "maximum": 4, "examples": [5]
+            }))],
+            "an example is outside its bounds",
+        ),
+        (
             "more items than there may be",
             vec![title(json!({
                 "type": "array", "minItems": 5, "maxItems": 4, "items": { "type": "boolean" }

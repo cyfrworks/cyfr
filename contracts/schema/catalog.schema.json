@@ -433,9 +433,9 @@
                 "additionalProperties": false,
                 "required": ["x", "y", "z"],
                 "properties": {
-                  "x": { "type": "integer", "minimum": -1000000, "maximum": 1000000 },
-                  "y": { "type": "integer", "minimum": -1000000, "maximum": 1000000 },
-                  "z": { "type": "integer", "minimum": -1000000, "maximum": 1000000 }
+                  "x": { "type": "integer", "minimum": -1000000, "maximum": 1000000, "examples": [0] },
+                  "y": { "type": "integer", "minimum": -1000000, "maximum": 1000000, "examples": [0] },
+                  "z": { "type": "integer", "minimum": -1000000, "maximum": 1000000, "examples": [1000000] }
                 }
               }
             }
@@ -468,7 +468,13 @@
       "properties": {
         "type": { "const": "integer" },
         "minimum": { "$ref": "#/$defs/Whole" },
-        "maximum": { "$ref": "#/$defs/Whole" }
+        "maximum": { "$ref": "#/$defs/Whole" },
+        "examples": {
+          "description": "For one that is held to more than its bounds, by the type of Prima's it is in.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Whole" }
+        }
       }
     },
     "Boolean": {

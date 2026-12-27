@@ -213,7 +213,7 @@ fn edges_of(family: &Family, kind: &Type) -> Vec<Edge> {
             refused("none of its words", json!("x_other")),
             refused("an object of its word", json!({ &values[0]: null })),
         ],
-        Type::Integer { min, max } => vec![
+        Type::Integer { min, max, .. } => vec![
             refused("one below its least", json!(min - 1)),
             refused("one past its most", json!(max + 1)),
             refused("a fraction", json!(*min as f64 + 0.5)),
@@ -307,6 +307,13 @@ fn sample(family: &Family, kind: &Type, size: Size) -> Value {
         (Type::Text { max, .. }, Size::Most) => repeat("a", *max),
         (Type::Enum(values), Size::Least) => json!(values.first()),
         (Type::Enum(values), Size::Most) => json!(values.last()),
+        (
+            Type::Integer {
+                example: Some(example),
+                ..
+            },
+            _,
+        ) => json!(example),
         (Type::Integer { min, .. }, Size::Least) => json!(min),
         (Type::Integer { max, .. }, Size::Most) => json!(max),
         (Type::Boolean, size) => json!(matches!(size, Size::Most)),

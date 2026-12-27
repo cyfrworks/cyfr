@@ -93,6 +93,8 @@ pub enum Type {
     Integer {
         min: i64,
         max: i64,
+        /// One there may be, for one that its type holds to more than these.
+        example: Option<i64>,
     },
     Boolean,
     List {
@@ -148,6 +150,7 @@ impl Stream {
         let whole = || Type::Integer {
             min: 0,
             max: 9_007_199_254_740_991,
+            example: None,
         };
         let cases = [
             (
@@ -366,6 +369,7 @@ impl Type {
             Some("integer") => Self::Integer {
                 min: value["minimum"].as_i64().unwrap_or(0),
                 max: value["maximum"].as_i64().unwrap_or(0),
+                example: value["examples"][0].as_i64(),
             },
             Some("boolean") => Self::Boolean,
             Some("string") if value.get("enum").is_some() => Self::Enum(texts(&value["enum"])),

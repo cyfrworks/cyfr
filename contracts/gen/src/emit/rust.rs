@@ -364,7 +364,7 @@ impl Writer<'_> {
             Type::Text { min, max, .. } => Some(format!(
                 "::prima::op::check_text({field:?}, {by_ref}, {min}, {max})?;"
             )),
-            Type::Integer { min, max } => Some(format!(
+            Type::Integer { min, max, .. } => Some(format!(
                 "::prima::op::check_integer({field:?}, i128::from({copied}), {min}, {max})?;"
             )),
             Type::Document { max_bytes } => Some(format!(

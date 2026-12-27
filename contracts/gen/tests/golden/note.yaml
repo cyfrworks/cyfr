@@ -426,9 +426,9 @@ $defs:
             additionalProperties: false
             required: [x, y, z]
             properties:
-              x: { type: integer, minimum: -1000000, maximum: 1000000 }
-              y: { type: integer, minimum: -1000000, maximum: 1000000 }
-              z: { type: integer, minimum: -1000000, maximum: 1000000 }
+              x: { type: integer, minimum: -1000000, maximum: 1000000, examples: [0] }
+              y: { type: integer, minimum: -1000000, maximum: 1000000, examples: [0] }
+              z: { type: integer, minimum: -1000000, maximum: 1000000, examples: [1000000] }
   Note:
     type: object
     additionalProperties: false

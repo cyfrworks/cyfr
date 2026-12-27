@@ -26,8 +26,13 @@ pub const MAX_NODES: usize = 32;
 pub const MAX_BOARD: i64 = 1_000_000;
 /// How far from the middle of a scene one is, in micrometres: 10 km.
 pub const MAX_LENGTH: i64 = 10_000_000_000;
-/// The whole of a direction along one axis.
-pub const MAX_DIRECTION: i64 = 1_000_000;
+/// How long a direction is, in millionths, and so the most it is along one
+/// axis.
+pub const DIRECTION: i64 = 1_000_000;
+/// How far from that a direction of whole millionths may be. Each axis is off
+/// by less than one, whichever way whoever wrote it rounds, and the whole by
+/// less than the diagonal of a cube of one.
+pub const DIRECTION_ROUNDING: i64 = 2;
 /// The last of the nodes a file of a model has.
 pub const MAX_NODE_INDEX: u32 = 4_095;
 
@@ -124,7 +129,8 @@ pub struct Vector {
     pub z: i64,
 }
 
-/// Which way something looks, each axis in millionths.
+/// Which way something looks: one unit long, each axis in whole millionths
+/// of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct Direction {
@@ -269,7 +275,20 @@ impl Bounded for Vector {
 impl Bounded for Direction {
     fn check(&self) -> Result<(), OutOfBounds> {
         let axes = [("x", self.x), ("y", self.y), ("z", self.z)];
-        check_axes(&axes, MAX_DIRECTION)
+        check_axes(&axes, DIRECTION)?;
+        // No axis is past a million here, so the squares are far from the
+        // most a number holds.
+        let long = axes.iter().map(|(_, along)| along * along).sum::<i64>();
+        let (least, most) = (
+            DIRECTION - DIRECTION_ROUNDING,
+            DIRECTION + DIRECTION_ROUNDING,
+        );
+        check_integer(
+            "normal",
+            long.into(),
+            (least * least).into(),
+            (most * most).into(),
+        )
     }
 }
 
@@ -390,7 +409,6 @@ mod tests {
             ("/pick/world/x", MAX_LENGTH, "x"),
             ("/pick/world/z", MAX_LENGTH, "z"),
             ("/pick/point/y", MAX_LENGTH, "y"),
-            ("/pick/normal/x", MAX_DIRECTION, "x"),
         ] {
             for sign in [1, -1] {
                 assert!(read(&with(at, json!(sign * most))).is_ok(), "{at}");
@@ -409,6 +427,49 @@ mod tests {
         past("revision", read(&with("/revision", later)));
         assert!(read(&with("/nodes", json!(vec!["a"; 32]))).is_ok());
         past("nodes", read(&with("/nodes", json!(vec!["a"; 33]))));
+    }
+
+    #[test]
+    fn a_normal_is_one_unit_long() {
+        let normal =
+            |[x, y, z]: [i64; 3]| read(&with("/pick/normal", json!({ "x": x, "y": y, "z": z })));
+        for one in [
+            [1_000_000, 0, 0],
+            [0, -1_000_000, 0],
+            // Between two axes and between three, rounded and cut.
+            [707_107, 707_107, 0],
+            [707_106, 707_106, 0],
+            [577_350, -577_350, 577_350],
+            [577_351, 577_351, 577_351],
+            // At what rounding may leave of it, and no further.
+            [999_998, 0, 0],
+            [1_000_000, 2_000, 0],
+        ] {
+            assert!(normal(one).is_ok(), "{one:?}");
+        }
+        for none in [
+            [0, 0, 0],
+            [1, 0, 0],
+            [999_997, 0, 0],
+            [500_000, 500_000, 500_000],
+            [1_000_000, 1_000_000, 0],
+            [1_000_000, 2_001, 0],
+            [-1_000_000, 1_000_000, -1_000_000],
+        ] {
+            past("normal", normal(none));
+        }
+        for sign in [1, -1] {
+            past("z", normal([0, 0, sign * 1_000_001]));
+        }
+        // Any direction, rounded to whole millionths either way.
+        for step in 0..1_000 {
+            let (turn, lift) = (f64::from(step) * 0.618, f64::from(step) * 0.003 - 1.5);
+            let whole = [turn.cos() * lift.cos(), turn.sin() * lift.cos(), lift.sin()];
+            for by in [f64::round, f64::trunc, f64::floor, f64::ceil] {
+                let axes = whole.map(|along| by(along * 1e6) as i64);
+                assert!(normal(axes).is_ok(), "{axes:?}");
+            }
+        }
     }
 
     #[test]

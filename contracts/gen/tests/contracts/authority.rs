@@ -704,7 +704,7 @@ fn most(family: &Family, kind: &Type, wide: u64) -> u64 {
         }
         Type::Text { max, .. } => 2 + max * wide,
         Type::Enum(words) => 2 + words.iter().map(String::len).max().unwrap_or(0) as u64,
-        Type::Integer { min, max } => min.to_string().len().max(max.to_string().len()) as u64,
+        Type::Integer { min, max, .. } => min.to_string().len().max(max.to_string().len()) as u64,
         Type::Boolean => 5,
         Type::List { items, max, .. } => 2 + max * (1 + most(family, items, wide)),
         Type::Document { max_bytes } => *max_bytes,

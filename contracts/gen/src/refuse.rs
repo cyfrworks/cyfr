@@ -859,7 +859,13 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
                 ),
             ])
         }
-        Type::Integer { min, max } => unless([(min > max, "minimum is past maximum")]),
+        Type::Integer { min, max, example } => unless([
+            (min > max, "minimum is past maximum"),
+            (
+                example.is_some_and(|example| !(*min..=*max).contains(&example)),
+                "an example is outside its bounds",
+            ),
+        ]),
         Type::List { items, min, max } => {
             let mut problems = unless([(min > max, "minItems is past maxItems")]);
             problems.extend(of_type(items));
