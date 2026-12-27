@@ -20,6 +20,10 @@ name: V2 suites
 #               the one never has what the other keeps for it
 #   prism-rings   what each ring of Prism is kept from, in three browsers
 #   locus       the carried Locus image: its runtime's suite, and beside a home
+#   teller      signed reagent, custody and disclosure across a restart
+#   shared-thread  seats, approvals, publication and memory
+#   chat        four paired chat transports and their channel ceilings
+#   card        card verdicts and a declared restore
 #   slice       the slice's proof: a person, a home and its Locus, whole
 #   hosting     the hosting daemon with real homes under it, and its image
 #   homes       two homes under one hosting daemon, kept apart, in three browsers
@@ -379,6 +383,74 @@ jobs:
       # Of the programs and the Locus the slice built.
       - name: Test a home of the release proofs with a Locus beside it
         run: tests/release-boot/locus-v2.sh
+
+  teller:
+    name: Credential custody in a running home
+    if: contains(format(' {0} ', inputs.suites), ' teller ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - *rust
+
+      - &backend-go
+        name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+
+      - &backend-node
+        name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Test credential custody in a running home
+        run: tests/teller-proof/run.sh
+
+  shared-thread:
+    name: Sharing a thread
+    if: contains(format(' {0} ', inputs.suites), ' shared-thread ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - *rust
+      - *backend-go
+      - *backend-node
+
+      - name: Test sharing a thread
+        run: tests/shared-thread-proof/run.sh
+
+  chat:
+    name: Four chat platforms
+    if: contains(format(' {0} ', inputs.suites), ' chat ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - *rust
+      - *backend-go
+      - *backend-node
+
+      - name: Test four chat platforms
+        run: tests/chat-proof/run.sh
+
+  card:
+    name: System cards and restore
+    if: contains(format(' {0} ', inputs.suites), ' card ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - *rust
+      - *backend-go
+      - *backend-node
+
+      - name: Test system cards and restore
+        run: tests/card-proof/run.sh
 
   hosting:
     name: The hosting daemon, with real homes
