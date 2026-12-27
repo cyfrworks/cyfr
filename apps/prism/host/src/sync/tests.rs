@@ -158,8 +158,8 @@ fn sync_wire_exchanges() {
                 }
             }
             if let Some(frame) = step["home"].as_str() {
-                // The homes of the vectors say no catalog yet: these say
-                // this one's.
+                // The catalog of the vectors is none there is, and stands for
+                // the one both ends were built of.
                 let mut said: Json = serde_json::from_str(frame).unwrap();
                 if said["t"] == "ready" {
                     said["catalog"] = CATALOG_DIGEST.into();
@@ -346,6 +346,20 @@ fn the_catalog_is_looked_at_before_the_session() {
     let out = sync.text(&other.to_string(), 400);
     assert!(!out.contains(&Out::SessionChanged));
     assert_eq!(sync.state(), State::Mismatch);
+}
+
+#[test]
+fn a_home_that_names_no_release_is_not_gone_on_with() {
+    let mut sync = sync();
+    sync.start(0);
+    sync.opened(0);
+    let mut said: Json = serde_json::from_str(&ready()).unwrap();
+    said.as_object_mut().unwrap().remove("release").unwrap();
+    assert!(sync.text(&said.to_string(), 0).is_empty());
+    assert_eq!((sync.state(), sync.is_agreed()), (State::Lost, false));
+    // The next that is whole is read as the first.
+    sync.text(&ready(), 1);
+    assert!(sync.is_agreed());
 }
 
 #[test]

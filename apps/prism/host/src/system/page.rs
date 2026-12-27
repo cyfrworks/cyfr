@@ -24,15 +24,19 @@ use crate::wire::{Fields, Unfit, case, is_nothing, text};
 /// The most entries of any list the host gives.
 pub const MAX_LISTED: usize = 200;
 
-const MAX_NAME_CHARS: usize = 80;
-const MAX_ADDRESS_CHARS: usize = 2_048;
-const MAX_ENTRIES: usize = 16;
-const MAX_KEY_CHARS: usize = 64;
-const MAX_VALUE_CHARS: usize = 16_384;
+pub const MAX_NAME_CHARS: usize = 80;
+pub const MAX_ADDRESS_CHARS: usize = 2_048;
+pub const MAX_ENTRIES: usize = 16;
+/// A host by its name has no more, and a pattern of more covers none.
+pub const MAX_HOST_CHARS: usize = 253;
+pub const MAX_PATH_CHARS: usize = 2_048;
+pub const MAX_METHOD_CHARS: usize = 8;
+pub const MAX_KEY_CHARS: usize = 64;
+pub const MAX_VALUE_CHARS: usize = 16_384;
 const MAX_CLIENT_ID_CHARS: usize = 255;
 const MAX_CLIENT_URL_CHARS: usize = 512;
-const PIN_DIGITS: usize = 6;
-const PASSPHRASE_WORDS: usize = 6;
+pub const PIN_DIGITS: usize = 6;
+pub const PASSPHRASE_WORDS: usize = 6;
 /// The most characters a passphrase or a recovery code has as it is typed.
 const MAX_TYPED_CHARS: usize = 512;
 
@@ -440,17 +444,17 @@ fn secret_form(
         provider: fields.may("provider", |it| one_of(it, providers))?.cloned(),
         destination: Destination {
             hosts: fields.need("hosts", |it| {
-                let hosts = list(it, 255, |host| HostPattern::parse(host).ok())?;
+                let hosts = list(it, MAX_HOST_CHARS, |host| HostPattern::parse(host).ok())?;
                 (!hosts.is_empty()).then_some(hosts)
             })?,
             scheme: Scheme::Https,
             port: 443,
             methods: fields.need("methods", |it| {
-                let methods = list(it, 8, method)?;
+                let methods = list(it, MAX_METHOD_CHARS, method)?;
                 (!methods.is_empty()).then_some(methods)
             })?,
             paths: fields.need("paths", |it| {
-                list(it, MAX_ADDRESS_CHARS, |path| PathPrefix::parse(path).ok())
+                list(it, MAX_PATH_CHARS, |path| PathPrefix::parse(path).ok())
             })?,
         },
         disclosable: fields.need("disclosable", Value::as_bool)?,

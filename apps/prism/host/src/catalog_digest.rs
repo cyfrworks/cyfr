@@ -21,7 +21,7 @@ const VERSION: u64 = 1;
 /// What of an operation is said to people alone.
 const OPERATION_PROSE: [&str; 3] = ["summary", "words", "cases"];
 /// What of a stream is.
-const STREAM_PROSE: [&str; 1] = ["summary"];
+const STREAM_PROSE: [&str; 2] = ["summary", "cases"];
 /// The one keyword of a schema that is.
 const SCHEMA_PROSE: &str = "examples";
 

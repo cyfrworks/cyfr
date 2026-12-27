@@ -602,12 +602,16 @@ impl Sync {
 
     fn ready(&mut self, ready: Ready, now: Steady) -> Vec<Out> {
         if !self.catalog.agrees(ready.catalog) {
-            return self.disagree(ready.release.as_ref());
+            return self.disagree(ready.release.as_deref());
         }
         // A home names no session to whoever has none here.
         let Some(session) = ready.session else {
             return self.revoked("no_session".to_owned());
         };
+        // One that names no release is not whole, and is passed over.
+        if ready.release.is_none() {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         if self.session.is_some_and(|before| before != session.id) {
             out.push(Out::SessionChanged);
@@ -659,9 +663,10 @@ impl Sync {
     }
 
     /// The home is on another catalog, or does not say which it is on.
-    fn disagree(&mut self, release: Option<&Version>) -> Vec<Out> {
+    fn disagree(&mut self, release: Option<&str>) -> Vec<Out> {
         // A build of no release says nothing of its age.
-        let both = release.filter(|home| is_one(home) && is_one(&self.release));
+        let home = release.and_then(|release| Version::parse(release).ok());
+        let both = home.filter(|home| is_one(home) && is_one(&self.release));
         let older = match both.map(|home| home.cmp_precedence(&self.release)) {
             Some(std::cmp::Ordering::Less) => Older::Home,
             Some(std::cmp::Ordering::Greater) => Older::Host,
