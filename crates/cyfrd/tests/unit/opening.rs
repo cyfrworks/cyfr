@@ -20,6 +20,7 @@ const HEARD: &[(&str, &[&str])] = &[
         "sanctum.athanor.made",
         &["aqua.fill", "compendium.fill", "opus.usage"],
     ),
+    ("sanctum.athanor.follow", &["aqua.fill", "compendium.fill"]),
     (
         "sanctum.athanor.purging",
         &[
