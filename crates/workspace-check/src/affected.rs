@@ -45,7 +45,7 @@ const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 /// the hosting daemon, what the release proofs stand on, a home's two programs
 /// as they are deployed and the slice through them all: whether it reads the
 /// wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 11] = [
+const SUITES: [(&str, bool, &[&str]); 15] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -95,6 +95,81 @@ const SUITES: [(&str, bool, &[&str]); 11] = [
             "seed/entries/",
             "tests/release-boot/test_seams.py",
             "wit/",
+        ],
+    ),
+    (
+        "teller",
+        false,
+        &[
+            "tests/teller-proof/",
+            "tests/wasm/probe/",
+            "crates/teller/",
+            "crates/prima/src/teller.rs",
+            "crates/prima/src/mask.rs",
+            "crates/compendium/src/registry/",
+            "crates/opus/src/host/",
+            "contracts/catalog/vault.yaml",
+        ],
+    ),
+    (
+        "shared-thread",
+        false,
+        &[
+            "tests/shared-thread-proof/",
+            "crates/aqua-memory/",
+            "crates/aqua/src/aloud.rs",
+            "crates/aqua/src/messages.rs",
+            "crates/aqua/src/threads.rs",
+            "crates/aqua/src/turns.rs",
+            "crates/aqua/src/engine.rs",
+            "crates/aqua/src/consumers/",
+            "crates/sanctum/src/shared_threads.rs",
+            "contracts/catalog/shared_thread.yaml",
+            "scripts/v2/slice-proof/model.mjs",
+            "scripts/v2/slice-proof/asked.mjs",
+        ],
+    ),
+    (
+        "chat",
+        false,
+        &[
+            "tests/chat-proof/",
+            "crates/bridges/",
+            "crates/emissary/src/chat/",
+            "crates/sanctum/src/channels.rs",
+            "crates/prima/src/chat.rs",
+            "crates/sanctum/src/door.rs",
+            "contracts/catalog/channel.yaml",
+            "contracts/authority.json",
+            "scripts/v2/slice-proof/model.mjs",
+            "scripts/v2/slice-proof/asked.mjs",
+            "scripts/v2/slice-proof/websocket.mjs",
+        ],
+    ),
+    (
+        "card",
+        false,
+        &[
+            "tests/card-proof/",
+            "tests/chat-proof/bridges.mjs",
+            "tests/teller-proof/registry.mjs",
+            "tests/teller-proof/probe.json",
+            "tests/teller-proof/question_probe.json",
+            "tests/wasm/probe/",
+            "tests/wasm/question_probe/",
+            "tests/browser/account.mjs",
+            "tests/browser/lib.mjs",
+            "tests/browser/device.mjs",
+            "crates/sanctum/src/cards",
+            "crates/sanctum/src/deck",
+            "crates/sanctum/src/restore.rs",
+            "crates/emissary/src/router.rs",
+            "crates/emissary/src/chat/",
+            "crates/bridges/telegram/",
+            "contracts/catalog/",
+            "contracts/authority.json",
+            "scripts/v2/slice-proof/asked.mjs",
+            "scripts/v2/slice-proof/websocket.mjs",
         ],
     ),
     // Of all it is a proof of, what puts the parts together. Each part has
@@ -177,6 +252,21 @@ pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
 
 fn suites(path: &str) -> impl Iterator<Item = &'static str> {
     let is_in = move |places: &[&str]| places.iter().any(|place| path.starts_with(place));
+    // These four proofs start the same release cell and its outside world.
+    let cell = is_in(&[
+        "tests/teller-proof/cell.sh",
+        "tests/teller-proof/home.mjs",
+        "tests/lib/home.mjs",
+        "tests/lib/accounts.mjs",
+        "tests/release-boot/fixture.mjs",
+        "tests/release-boot/release",
+        "crates/cyfr-fixture/",
+        "crates/cyfrd/",
+        "crates/emissary/src/sync.rs",
+        "crates/sanctum/src/gate.rs",
+        "crates/sanctum/src/authority.rs",
+        "scripts/locus-bins.sh",
+    ]);
     // What is of no one part of Prism is of them all: its build, its types
     // and the tests of the three together.
     let shared = path.starts_with(PRISM) && !SUITES.iter().any(|(.., places)| is_in(places));
@@ -186,7 +276,8 @@ fn suites(path: &str) -> impl Iterator<Item = &'static str> {
             if path.starts_with(ROSTER) || path.starts_with(ALLOWED) && *name == "prism-rings" {
                 return false;
             }
-            (shared && name.starts_with("prism-"))
+            (cell && matches!(*name, "teller" | "shared-thread" | "chat" | "card"))
+                || (shared && name.starts_with("prism-"))
                 || (*reads_wires && is_in(&WIRES))
                 || is_in(places)
         })
@@ -295,10 +386,44 @@ mod tests {
     }
 
     #[test]
+    fn release_proofs_follow_their_shared_drivers_and_only_their_own_cases() {
+        for (path, expected) in [
+            ("tests/teller-proof/proof.mjs", "teller"),
+            ("tests/shared-thread-proof/run.sh", "shared-thread"),
+            ("tests/chat-proof/proof.mjs", "chat"),
+            ("tests/card-proof/frame.mjs", "card"),
+            (
+                "tests/teller-proof/cell.sh",
+                "card chat shared-thread teller",
+            ),
+            (
+                "tests/teller-proof/home.mjs",
+                "card chat shared-thread teller",
+            ),
+            ("tests/chat-proof/bridges.mjs", "card chat"),
+            ("tests/browser/account.mjs", "card harness"),
+            ("tests/browser/lib.mjs", "card harness"),
+            ("contracts/authority.json", "card chat"),
+            ("tests/teller-proof/registry.mjs", "card teller"),
+            ("crates/bridges/slack/src/lib.rs", "chat"),
+            (
+                "scripts/v2/slice-proof/model.mjs",
+                "chat shared-thread slice",
+            ),
+            ("tests/card-proof-extra/run.sh", ""),
+            ("tests/chat-proof.sh", ""),
+            ("tests/shared-thread/README.md", ""),
+            ("tests/teller-proofing/proof.mjs", ""),
+        ] {
+            assert_eq!(of(&[path])[2], expected, "{path}");
+        }
+    }
+
+    #[test]
     fn a_suite_runs_for_its_own_part_and_for_what_it_reads() {
         for (path, suites) in [
             ("crates/aqua-core/src/turn.rs", ""),
-            ("contracts/catalog/thread.yaml", ""),
+            ("contracts/catalog/thread.yaml", "card"),
             ("apps/codex/cmd/up.go", "codex"),
             ("apps/codex/internal/ops/field.go", "codex"),
             ("apps/locus/keeper/main.go", "keeper runner"),
@@ -326,7 +451,10 @@ mod tests {
             ("scripts/v2/slice-proof/proof.mjs", "slice"),
             ("scripts/v2/harness.sh", "harness"),
             ("tests/browser/harness-v2.sh", "harness"),
-            ("tests/lib/home.mjs", "harness"),
+            (
+                "tests/lib/home.mjs",
+                "card chat harness shared-thread teller",
+            ),
             ("tests/registry-stand-in/standin.py", "harness"),
             ("tests/release-boot/fixture-test.mjs", "harness"),
             ("tests/release-boot/test_seams.py", "harness stack"),
@@ -334,10 +462,19 @@ mod tests {
             ("seed/entries/local/t/canvas/0.15.6/index.html", "stack"),
             ("seed/aqua/aqua.md", ""),
             ("tests/release-boot-test.sh", ""),
-            ("crates/teller/src/process.rs", "stack"),
-            ("crates/prima/src/teller.rs", WIRED_AND_STACK),
-            ("crates/cyfrd/src/listen.rs", "slice stack"),
-            ("crates/cyfrd/Cargo.toml", "slice stack"),
+            ("crates/teller/src/process.rs", "stack teller"),
+            (
+                "crates/prima/src/teller.rs",
+                "codex harness keeper prism-kernel runner stack teller",
+            ),
+            (
+                "crates/cyfrd/src/listen.rs",
+                "card chat shared-thread slice stack teller",
+            ),
+            (
+                "crates/cyfrd/Cargo.toml",
+                "card chat shared-thread slice stack teller",
+            ),
             ("crates/cyfrd/src/gen/roster/thread.rs", ""),
             ("Dockerfile.cyfrd.dockerignore", "stack"),
             ("deploy/v2/prepare.sh", "stack"),
