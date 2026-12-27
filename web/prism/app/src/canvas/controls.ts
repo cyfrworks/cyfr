@@ -57,6 +57,8 @@ export interface Mounted {
   status: HTMLElement;
   /** An input method is composing in it: it is not drawn anew under the caret. */
   composing(): boolean;
+  /** Says anew who drew it, who sees it and who used it last, in the strip alone: what the node itself says stays as it is, under whatever caret is in it. */
+  attributed(): void;
   /** Says where someone else holds a slider, before they let go. */
   remote?(says: string): void;
 }
@@ -402,9 +404,15 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
     }
   }
   const body = el("div", { class: "cv-content" }, ...content);
+  let said = strip(view, drawing);
+  const attributed = () => {
+    const now = strip(view, drawing);
+    said.replaceWith(now);
+    said = now;
+  };
   const inside = el("div", { class: "cv-inside" });
   // What became of a press is said beside the control, where no rectangle is too small for it.
-  const element = el("div", { class: `cv-node cv-${kind}${tone && tone !== "plain" ? ` cv-${tone}` : ""}`, "data-node": view.node, role: "group", "aria-label": `${called(view)}, ${kindName(view)}` }, strip(view, drawing), body, inside, status);
+  const element = el("div", { class: `cv-node cv-${kind}${tone && tone !== "plain" ? ` cv-${tone}` : ""}`, "data-node": view.node, role: "group", "aria-label": `${called(view)}, ${kindName(view)}` }, said, body, inside, status);
   if (kind === "note") {
     const fill = drawing.palette.of(propsOf(view, "note")?.fill, "yellow");
     body.style.background = fill;
@@ -413,5 +421,5 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   let composing = false;
   element.addEventListener("compositionstart", () => (composing = true));
   element.addEventListener("compositionend", () => (composing = false));
-  return { element, body, inside, status, composing: () => composing, ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
+  return { element, body, inside, status, attributed, composing: () => composing, ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
 }

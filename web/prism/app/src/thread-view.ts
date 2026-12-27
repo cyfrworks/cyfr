@@ -86,7 +86,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
   if (isShared(named)) body.placeholder = "Say something to everyone here";
 
   /** What goes with the next words is said above them, with the way to leave it out. */
-  function pointing(to: Pointing | undefined): void {
+  function pointing(to: Pointing | undefined, by: "hand" | "home" = "hand"): void {
+    // What left the canvas is taken out of what goes with the next words. Where nothing goes with them, because it was sent or left out, nothing is put there by it.
+    if (by === "home" && (pointed === undefined || left)) return;
     withWhat++;
     [pointed, left] = [to, false];
     const many = to?.nodes.length ?? 0;

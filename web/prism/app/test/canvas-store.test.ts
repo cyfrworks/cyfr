@@ -527,7 +527,7 @@ test("two edits of a node's rectangle that wait together are laid one on the oth
 test("a change is taken only with assets that are assets: one that is empty, or says a hash or a size that is none, ends the reading with nothing of it taken", async () => {
   const good = { asset: "plate", blob: `sha256:${"ab".repeat(32)}`, media: "png", size: 64, texture_bytes: 256, width: 8, height: 8 };
   const facts = { triangles: 2, vertices: 4, geometry_bytes: 108, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 0 } };
-  const wrong: unknown[] = [{}, { ...good, blob: "sha256:AB" }, { ...good, size: -1 }, { ...good, media: "gif" }, { ...good, asset: "Not A Name" }, { ...good, texture_bytes: 1.5 }, { ...good, more: 1 }, { ...good, media: "glb", model: {} }, { ...good, media: "glb", model: { ...facts, low: { x: 0, y: 0 } } }, { asset: "plate" }];
+  const wrong: unknown[] = [{}, { ...good, blob: "sha256:AB" }, { ...good, size: -1 }, { ...good, media: "gif" }, { ...good, asset: "Not A Name" }, { ...good, texture_bytes: 1.5 }, { ...good, more: 1 }, { ...good, width: 0 }, { ...good, height: 0 }, { ...good, width: 4097 }, { ...good, media: "glb", model: { ...facts, max_texture_edge: 4097 } }, { ...good, media: "glb", model: { ...facts, triangles: 1_000_001 } }, { ...good, media: "glb", model: {} }, { ...good, media: "glb", model: { ...facts, low: { x: 0, y: 0 } } }, { asset: "plate" }];
   for (const asset of [good, { ...good, media: "glb", model: facts }, ...wrong]) {
     const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4)]) });
     await settle();

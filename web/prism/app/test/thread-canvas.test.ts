@@ -200,3 +200,29 @@ test("nothing that is on the canvas no more goes with anybody's words: a reading
   await settle();
   assert.equal(points.hidden, true);
 });
+
+test("what leaves the canvas takes away from what goes with the next words, and puts nothing there: left out or sent, what was picked stays out when one of it is removed", async () => {
+  const note = (node: string, x: number): NodeView => ({ node, order: 1, rect: { x, y: 80, w: 100, h: 60 }, is: { note: { text: node } }, made: 2, changed: 2, by: approve.by });
+  const gone = (node: string, at: number) => ({ batch: { revision: at, by: approve.by, at: 1, nodes: [], gone: [{ node, at }], assets: [] } });
+  for (const how of ["left out", "sent", "kept"] as const) {
+    const { ground: on, kernel } = await ground([approve, note("a", 0), note("b", 200)]);
+    const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+    const board = made.classed("board")[0] as Page;
+    const points = made.classed("pointing")[0] as Page;
+    // Two notes are picked out, the second with the first.
+    const pick = (node: string, shiftKey: boolean) => (board.classed("cv-stage")[0] as Page).dispatch("pointerdown", { target: board.all.find((one) => one.getAttribute("data-node") === node)?.classed("cv-content")[0], shiftKey, pointerId: 1, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
+    pick("a", false);
+    pick("b", true);
+    assert.match(points.textContent, /2 things/);
+    if (how === "left out") points.button("Leave it out").click();
+    if (how === "sent") await says(made, "About these two.");
+    kernel.calls.length = 0;
+    // One of the two is removed by somebody else.
+    kernel.tells("canvas.changes", gone("a", 4));
+    await settle();
+    if (how === "kept") assert.match(points.textContent, /1 thing\./);
+    else assert.equal(points.hidden, true);
+    await says(made, "And then.");
+    assert.deepEqual(kernel.asked("message.send"), [how === "kept" ? { body: "And then.", thread: THREAD, pointing: { revision: 3, nodes: ["b"] } } : { body: "And then.", thread: THREAD }], how);
+  }
+});

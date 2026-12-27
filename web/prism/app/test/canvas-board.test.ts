@@ -1203,3 +1203,94 @@ test("a wheel turned over a scene that has the focus moves that scene nearer, an
   stage.dispatch("wheel", { ...wheel, target: stage });
   assert.deepEqual([passed.stopped, made.camera.y], [false, 360]);
 });
+
+type Asked = { of?: { acts?: string }; after?: string };
+const forActs = (home: { asked(op: string): Record<string, any>[] }) => home.asked("canvas.read").filter(({ of }) => of?.acts).map(({ of, after }) => [of.acts, after]);
+
+test("one read of a canvas is on its way at a time: two controls that were used are read of one after the other", async () => {
+  const pressed: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { pressed: {} } };
+  const control = (node: string, x: number) => view(node, { button: { label: node } }, { ...at(x, 40, 200, 40), face: "face-1", acted: { people: 1, last: 3 } });
+  const waits: ReturnType<typeof later<unknown>>[] = [];
+  let flying = 0;
+  let most = 0;
+  const read = ({ of }: Asked) => {
+    if (!of?.acts) return paged(4, [control("go", 40), control("stop", 300)]);
+    const wait = later<unknown>();
+    waits.push(wait);
+    most = Math.max(most, ++flying);
+    return wait.promise.finally(() => flying--);
+  };
+  const { home, node } = await canvas([], { answers: { "canvas.read": read } });
+  assert.deepEqual(forActs(home), [["go", undefined]]);
+  // Each read waits its turn in the order it was asked: the other control's first page, then the first one's next.
+  waits[0]?.resolve({ acts: { revision: 4, acts: [{ ...pressed, revision: 2 }], next: "p2" } });
+  await settle();
+  assert.deepEqual(forActs(home), [["go", undefined], ["stop", undefined]]);
+  waits[1]?.resolve({ acts: { revision: 4, acts: [pressed] } });
+  await settle();
+  assert.deepEqual(forActs(home), [["go", undefined], ["stop", undefined], ["go", "p2"]]);
+  waits[2]?.resolve({ acts: { revision: 4, acts: [pressed] } });
+  await settle();
+  assert.equal(most, 1);
+  for (const name of ["go", "stop"]) assert.match(words(node(name), "cv-acted")[0] ?? "", /^Ben pressed this · /);
+});
+
+test("a canvas nobody looks at any more reads no further page of who used a control, and draws nothing of a page that comes", async () => {
+  const pressed: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { pressed: {} } };
+  const go = view("go", { button: { label: "Go" } }, { ...at(40, 40, 200, 40), face: "face-1", acted: { people: 1, last: 3 } });
+  const stop = { ...go, node: "stop", ...at(300, 40, 200, 40) };
+  for (const ends of ["end", "reread", "another"] as const) {
+    const wait = later<unknown>();
+    const { home, made, node } = await canvas([go, stop], { answers: { "canvas.read": ({ of }: Asked) => (of?.acts ? wait.promise : paged(4, [go, stop])) } });
+    const strip = node("go").classed("cv-strip")[0] as Page;
+    assert.deepEqual([forActs(home), words(strip, "cv-acted")], [[["go", undefined]], ["Used by 1 person"]]);
+    if (ends === "end") made.end?.();
+    else if (ends === "reread") home.answers["canvas.read"] = () => new Promise(() => {});
+    if (ends === "reread") home.says("canvas.changes", { reread: true });
+    if (ends === "another") home.says("canvas.changes", batch(6, [{ ...go, made: 6, changed: 6, acted: { people: 1, last: 3 } }], [{ node: "go", at: 5 }]));
+    const before = forActs(home).length;
+    // Its page comes late, with the act and with more to read: none of it is read on, and the strip that was drawn stays as it was.
+    wait.resolve({ acts: { revision: 4, acts: [pressed], next: "p2" } });
+    await settle(8);
+    assert.deepEqual([words(strip, "cv-acted"), forActs(home).slice(before).filter(([of, after]) => of === "go" && after !== undefined)], [["Used by 1 person"], []], ends);
+    // Nothing waits behind it for a canvas that ended: the other control's read is not made.
+    if (ends === "end") assert.deepEqual(forActs(home), [["go", undefined]]);
+  }
+});
+
+test("an answer sent at a revision this screen has not read up to names no choice of the form it shows: the form may be another by then", async () => {
+  // The screen has the canvas at revision 3. Someone sent at revision 5, after revision 4 may have turned the choices round.
+  const sent: Acted = { person: "per_ben", revision: 5, at: 1_800_000_000_000, did: { sent: [{ key: "day", value: { picked: [1] } }] } };
+  const form = { ...lunch("face-1"), changed: 3, acted: { people: 1, last: 5 } };
+  const { node, root, home } = await canvas([form], { answers: { "canvas.read": ({ of }: Asked) => (of?.acts ? { acts: { revision: 5, acts: [sent] } } : paged(3, [form])) } });
+  const listed = async () => {
+    node("lunch").button("Everyone who used Lunch").click();
+    await settle();
+    return (root.classed("cv-acts")[0] as Page).tagged("li")[0]?.textContent ?? "";
+  };
+  assert.match(await listed(), /Sent: Day = Choice 2$/);
+  // Once the screen has read that far, and the form was not written since the sending, the place is the choice standing there.
+  home.says("canvas.changes", batch(5, [{ ...form, changed: 5 }]));
+  await settle();
+  assert.match(await listed(), /Sent: Day = Tuesday$/);
+  // Written after the sending, it is another form again.
+  home.says("canvas.changes", batch(6, [{ ...form, changed: 6 }]));
+  await settle();
+  assert.match(await listed(), /Sent: Day = Choice 2$/);
+});
+
+test("who used a form last is said in its strip alone when it is read: the form is not drawn anew, and what is typed into it stays under its caret", async () => {
+  const sent: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { sent: [{ key: "dish", value: { words: "Soup" } }] } };
+  const form = { ...lunch("face-1"), acted: { people: 1, last: 3 } };
+  const acts = later<unknown>();
+  const { node } = await canvas([form], { answers: { "canvas.read": ({ of }: Asked) => (of?.acts ? acts.promise : paged(4, [form])) } });
+  const [whole, body, dish] = [node("lunch"), node("lunch").classed("cv-content")[0] as Page, node("lunch").tagged("input")[0] as Page];
+  dish.value = "Sou";
+  dish.dispatch("input");
+  assert.deepEqual(words(whole, "cv-acted"), ["Used by 1 person"]);
+  acts.resolve({ acts: { revision: 4, acts: [sent] } });
+  await settle();
+  assert.match(words(node("lunch"), "cv-acted")[0] ?? "", /^Ben sent this · .+ · used by 1 person$/);
+  // The node, what it says and the field that is typed into are the very elements they were.
+  assert.deepEqual([node("lunch") === whole, node("lunch").classed("cv-content")[0] === body, node("lunch").tagged("input")[0] === dish, dish.value], [true, true, true, "Sou"]);
+});

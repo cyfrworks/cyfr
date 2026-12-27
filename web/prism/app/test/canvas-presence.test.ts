@@ -159,13 +159,22 @@ test("what is no place a screen can be in is taken of nobody: a list that is non
     { moves: { node: "a" } },
     { view: { board: { center: { x: 0, y: 0 }, zoom: 0 } } },
     { view: { scene: { scene: "yard", eye: { x: 0, y: 0, z: 0 } } } },
+    // Numbers past what the catalog gives each: a scale of nothing, a zoom past a hundredfold, a place off the board, a side of no length, a turn past a whole one.
+    { drags: [{ node: "a", pose: { scale: 0 } }] },
+    { drags: [{ node: "a", pose: { scale: 1_000_001 } }] },
+    { view: { board: { center: { x: 0, y: 0 }, zoom: 100_001 } } },
+    { cursor: { board: { x: 1_000_001, y: 0 } } },
+    { drags: [{ node: "a", rect: { w: 0 } }] },
+    { drags: [{ node: "a", rect: { h: 20_001 } }] },
+    { drags: [{ node: "a", pose: { turn: { x: 360_001, y: 0, z: 0 } } }] },
+    { cursor: { scene: { scene: "yard", point: { x: 10_000_000_001, y: 0, z: 0 } } } },
   ];
   for (const now of wrong) {
     says({ here: [{ screen: 3, person: "per_ben", now }], left: [2] });
     assert.deepEqual(held(), [[2, { picked: ["a"] }]], JSON.stringify(now));
   }
   // The control: each of these is a place, and is taken.
-  for (const now of [{ picked: ["b"] }, { cursor: { scene: { scene: "yard", point: { x: 0, y: 0, z: 0 } } } }, { drags: [{ node: "a", rect: { x: 1 } }] }, { moves: { node: "a", value: -3 } }, { view: { board: { center: { x: 0, y: 0 }, zoom: 1000 } } }]) {
+  for (const now of [{ picked: ["b"] }, { cursor: { scene: { scene: "yard", point: { x: 0, y: 0, z: 0 } } } }, { drags: [{ node: "a", rect: { x: 1 } }] }, { moves: { node: "a", value: -3 } }, { view: { board: { center: { x: 0, y: 0 }, zoom: 100_000 } } }, { drags: [{ node: "a", pose: { scale: 1 } }] }]) {
     says({ here: [{ screen: 2, person: "per_ana", now }], left: [] });
     assert.deepEqual(held(), [[2, now]], JSON.stringify(now));
   }

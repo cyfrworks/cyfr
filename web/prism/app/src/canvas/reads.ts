@@ -17,6 +17,15 @@ type Held = Record<string, unknown>;
 const isHeld = (value: unknown): value is Held => typeof value === "object" && value !== null && !Array.isArray(value);
 const whole = (value: unknown, least = 0): boolean => Number.isSafeInteger(value) && (value as number) >= least;
 const figure = (value: unknown): boolean => Number.isSafeInteger(value);
+/** A whole number within what the catalog gives its kind. */
+const within = (least: number, most: number) => (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= least && (value as number) <= most;
+const across = within(-1_000_000, 1_000_000);
+const extent = within(1, 20_000);
+const micrometres = within(-10_000_000_000, 10_000_000_000);
+const millidegrees = within(-360_000, 360_000);
+const count = within(0, 1_000_000);
+/** The edge of a picture, in pixels. */
+const edge = within(1, 4096);
 const words = (value: unknown): boolean => typeof value === "string";
 /** A name its writer chose for a node or an asset: lower-case letters, digits, `_` and `-`, up to 64. */
 const named = (value: unknown): boolean => typeof value === "string" && /^[a-z0-9_-]{1,64}$/.test(value);
@@ -50,17 +59,18 @@ function oneOf(cases: Record<string, (value: unknown) => boolean>): (value: unkn
 const listOf = (is: (value: unknown) => boolean, most = Number.POSITIVE_INFINITY) => (value: unknown): boolean => Array.isArray(value) && value.length <= most && value.every(is);
 const flag = (value: unknown): boolean => typeof value === "boolean";
 
-const isVector = shape<Vector>({ x: needed(figure), y: needed(figure), z: needed(figure) });
-const isTurn = shape<Turn>({ x: needed(figure), y: needed(figure), z: needed(figure) });
-const isPoint = shape<Point>({ x: needed(figure), y: needed(figure) });
-const isPlaced = shape<Placed>({ x: needed(figure), y: needed(figure), w: needed((side) => whole(side, 1)), h: needed((side) => whole(side, 1)) });
-const isRect = shape<Rect>({ x: may(figure), y: may(figure), w: may((side) => whole(side, 1)), h: may((side) => whole(side, 1)) });
-const isPose = shape<Pose>({ at: may(isVector), scale: may(figure), turn: may(isTurn) });
+const isVector = shape<Vector>({ x: needed(micrometres), y: needed(micrometres), z: needed(micrometres) });
+const isTurn = shape<Turn>({ x: needed(millidegrees), y: needed(millidegrees), z: needed(millidegrees) });
+const isPoint = shape<Point>({ x: needed(across), y: needed(across) });
+const isPlaced = shape<Placed>({ x: needed(across), y: needed(across), w: needed(extent), h: needed(extent) });
+const isRect = shape<Rect>({ x: may(across), y: may(across), w: may(extent), h: may(extent) });
+/** A scale is in thousandths, and never nothing. */
+const isPose = shape<Pose>({ at: may(isVector), scale: may(within(1, 1_000_000)), turn: may(isTurn) });
 const isBy = shape<By>({ person: needed(words), through: needed((through) => through === "hand" || through === "aqua") });
 const isGone = shape<Gone>({ at: needed(whole), node: needed(named) });
-const isFacts = shape<ModelFacts>({ geometry_bytes: needed(whole), high: needed(isVector), joints: needed(whole), low: needed(isVector), max_texture_edge: needed(whole), morphs: needed(whole), nodes: needed(whole), parts: needed(whole), plays: needed(whole), surfaces: needed(flag), triangles: needed(whole), vertices: needed(whole) });
-const isAsset = shape<Asset>({ asset: needed(named), blob: needed(hashed), height: may(whole), media: needed((media) => MEDIA.includes(media)), model: may(isFacts), size: needed(whole), texture_bytes: needed(whole), width: may(whole) });
-const isActed = shape<NonNullable<NodeView["acted"]>>({ last: needed(whole), people: needed(whole) });
+const isFacts = shape<ModelFacts>({ geometry_bytes: needed(whole), high: needed(isVector), joints: needed(count), low: needed(isVector), max_texture_edge: needed(within(0, 4096)), morphs: needed(count), nodes: needed(count), parts: needed(count), plays: needed(count), surfaces: needed(flag), triangles: needed(count), vertices: needed(count) });
+const isAsset = shape<Asset>({ asset: needed(named), blob: needed(hashed), height: may(edge), media: needed((media) => MEDIA.includes(media)), model: may(isFacts), size: needed(whole), texture_bytes: needed(whole), width: may(edge) });
+const isActed = shape<NonNullable<NodeView["acted"]>>({ last: needed(whole), people: needed(count) });
 /** One kind there is, with what it holds as an object: what that is, its home has checked. */
 const isKind = (value: unknown): boolean => isHeld(value) && Object.keys(value).length === 1 && Object.keys(value).every((kind) => Object.hasOwn(KINDS, kind) && isHeld(value[kind]));
 /** One node as a home tells it: of one kind there is, with the revisions that say which node it is and how new, and a rectangle that is one where it has one. */
@@ -68,7 +78,7 @@ const isView = shape<NodeView>({ acted: may(isActed), align_to: may(isHeld), by:
 const isBatch = shape<Batch>({ assets: needed(listOf(isAsset)), at: needed(whole), by: needed(isBy), gone: needed(listOf(isGone)), nodes: needed(listOf(isView)), revision: needed(whole) });
 
 const isInScene = shape<InScene>({ point: needed(isVector), scene: needed(named) });
-const isBoardView = shape<BoardView>({ center: needed(isPoint), zoom: needed((zoom) => whole(zoom, 1)) });
+const isBoardView = shape<BoardView>({ center: needed(isPoint), zoom: needed(within(1, 100_000)) });
 const isSceneView = shape<SceneView>({ eye: needed(isVector), looks_at: needed(isVector), scene: needed(named) });
 const isDrag = shape<NonNullable<Where["drags"]>[number]>({ node: needed(named), pose: may(isPose), rect: may(isRect) });
 const isMoves = shape<NonNullable<Where["moves"]>>({ node: needed(named), value: needed(figure) });
