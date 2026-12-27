@@ -54,7 +54,8 @@
 #
 # It needs Docker Engine 28 or later on a cgroup v2 host, Go, Node, Python and
 # what builds the release, which RELEASE_BOOT_IMAGE takes out of an image and
-# RELEASE_BOOT_SKIP_BUILD=1 reuses. Built, it takes about half a minute.
+# RELEASE_BOOT_SKIP_BUILD=1 reuses. Built, it takes about a quarter
+# of a minute.
 set -euo pipefail
 
 if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then

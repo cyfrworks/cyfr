@@ -164,11 +164,12 @@ hosted_stop() {
   HOSTED_LOG=""
 }
 
-# The last of what the daemon wrote, for a run that failed.
+# The last of what the daemon wrote, for a run that failed, without the
+# requests that a home answered.
 hosted_said() {
   [ -f "$HOSTED/boot.log" ] || return 0
   echo "----- the last lines of cyfr-hostd's log -----" >&2
-  tail -n 60 "$HOSTED/boot.log" | redact_log "$HOSTED" >&2 || echo "(the log could not be redacted, so it is not printed)" >&2
+  grep -v '"status":"[1-4]xx"' "$HOSTED/boot.log" | tail -n 60 | redact_log "$HOSTED" >&2 || echo "(the log could not be redacted, so it is not printed)" >&2
 }
 
 hosted_clear() {

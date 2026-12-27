@@ -42,7 +42,7 @@
 # closed before the browsers start.
 #
 # It needs what enterprise.sh beside release.sh needs, and OpenSSL. Built, it
-# takes about a minute.
+# takes about a quarter of a minute.
 set -euo pipefail
 
 export RELEASE_BOOT_STACK=v2
