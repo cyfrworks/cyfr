@@ -358,6 +358,10 @@ fn a_batch_changes_no_more_than_the_home_waits_for() {
             .collect()
     };
     assert_eq!(board.hand(without(101)).refused(), "batch_does_too_much");
+    // Whatever it adds is one more.
+    let mut adds = without(100);
+    adds.as_array_mut().unwrap().push(note("one_more"));
+    assert_eq!(board.hand(adds).refused(), "batch_does_too_much");
     board.hand(without(100)).applied();
     // Whatever was done is undone.
     assert_eq!(board.hand(json!([{ "undo": 102 }])).applied(), []);

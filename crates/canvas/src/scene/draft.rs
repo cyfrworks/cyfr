@@ -650,6 +650,7 @@ impl Draft {
         self.records_alone(Put::Remove {
             nodes: vec![Was::of(&node)],
         });
+        self.writes += 1;
         self.fresh.insert(id.clone());
         self.touched.insert(id.clone());
         self.doc.put(node);
