@@ -178,7 +178,7 @@ fn civil(days: i64) -> (i64, i64, i64) {
 }
 
 /// `at` as an ISO 8601 time in UTC, to the millisecond.
-pub(crate) fn utc(at: u64) -> String {
+pub fn utc(at: u64) -> String {
     let at = i64::try_from(at).unwrap_or(i64::MAX);
     let (year, month, day) = civil(at.div_euclid(DAY_MS));
     let of_day = at.rem_euclid(DAY_MS);

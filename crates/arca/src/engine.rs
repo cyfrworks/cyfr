@@ -199,10 +199,10 @@ pub(crate) fn read_lease(db: &Db) -> rusqlite::Result<Option<Lease>> {
         |row| {
             let holder: Option<String> = row.get(0)?;
             let holder = holder.map(|text| Activation::parse(&text)).transpose();
-            let generation = Generation::new(unsigned(row, 1)?).ok_or(());
             Ok(Lease {
                 holder: read_back(holder)?,
-                generation: read_back(generation)?,
+                // 0 of a home that nobody served.
+                generation: Generation::new(unsigned(row, 1)?),
                 fence: unsigned(row, 2)?,
                 boot_id: row.get(3)?,
                 expires_boot_ms: unsigned(row, 4)?,
@@ -222,7 +222,7 @@ pub(crate) fn write_lease(db: &Db, lease: &Lease) -> rusqlite::Result<()> {
          expires_wall_ms = excluded.expires_wall_ms, release = excluded.release",
         params![
             lease.holder.map(|holder| holder.to_string()),
-            number(lease.generation.get())?,
+            number(lease.generation.map_or(0, Generation::get))?,
             number(lease.fence)?,
             lease.boot_id,
             number(lease.expires_boot_ms)?,

@@ -27,10 +27,9 @@ use prima::{
     Refusal, RunId, Stage, Stream, TurnId,
 };
 use sanctum::authority::{CallerKind, StandingKind, tables};
-use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person};
+use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person, signs_in};
 use sanctum::{
-    Caller, Execution, ExecutionFences, RawCall, RawSubject, RunClaim, Sanctum, SignInAnswer,
-    TurnClaim,
+    Caller, Execution, ExecutionFences, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -186,14 +185,8 @@ impl Homes {
         let open_callers = vec![person(somebody), run, turn];
 
         let sanctum = LiveGate.sanctum(parts());
+        let session = signs_in(&sanctum, &alice(), ORIGIN).await.unwrap();
         let people = sanctum.people();
-        let asked = people.challenge(ORIGIN).await.unwrap();
-        let answer = SignInAnswer {
-            signed: alice().passkey_signs(&asked.request),
-            origin: ORIGIN.to_owned(),
-            ingress: Ingress::Loopback,
-        };
-        let session = people.sign_in(answer).await.unwrap();
         let me = people.session(&session.token, ORIGIN, Ingress::Loopback);
         let me: Caller = me.await.unwrap().into();
         let [run, turn] = working(me.person().unwrap());

@@ -9,12 +9,12 @@
 # PROGRAMS is a folder with the two in it, for this machine's processor:
 #   cargo build --release -p cyfrd -p teller, and target/release
 #
-# It proves that a home opens when it is asked for, drains and closes, opens
+# It proves that the operator who makes a home is given the link that sets it
+# up, and that the home opens when it is asked for, drains and closes, opens
 # again after it was killed, ends by itself when its daemon does, and is
-# reported with its own words when it refuses. Whether this cyfrd makes setup
-# links is said: where it does not, the tests of the fake home prove that
-# part. With --bench it says what twenty homes take to wake and have of
-# memory, on a volume of the container engine's disk.
+# reported with its own words when it refuses. With --bench it says what
+# twenty homes take to wake and have of memory, on a volume of the container
+# engine's disk.
 #
 # With --locus a home has a Locus of that image beside it, by the machine's own
 # engine. That container is on the machine's own network and has the engine's

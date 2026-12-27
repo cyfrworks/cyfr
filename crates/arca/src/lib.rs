@@ -14,6 +14,7 @@ compile_error!("arca's `testkit` feature is for tests: a release build must not 
 // The macros name this crate as its users do.
 extern crate self as arca;
 
+mod aside;
 mod blob;
 mod db;
 mod disk;
@@ -39,6 +40,7 @@ mod tx;
 mod wait;
 mod witness;
 
+pub use aside::{Holder, schema_fingerprint};
 pub use blob::{BlobRef, Blobs, Charge, HolderId, Quota, StagedBlob};
 pub use domain::{
     BlobColumn, Change, Domain, DomainSpec, Export, Migration, Query, SearchIndex, Shape,
@@ -50,7 +52,8 @@ pub use event::{
     RECORDS_KEPT, Reaction, RecordKind, unheard,
 };
 pub use store::{
-    FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, WallTime,
+    FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, Waits,
+    WallTime,
 };
 pub use tx::{
     AthanorRead, AthanorTx, Changed, EitherRead, HomeRead, HomeTx, Params, PurgeTx, Purged, ReadTx,

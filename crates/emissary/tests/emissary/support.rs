@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use arca::testkit::Clock;
+use std::net::IpAddr;
+
 use arca::{Head, Lane, ScopedTx};
 use compendium::ops::{
     BuildToolchains, EntrySearch, FrameHandlers, FrameOpen, FrameState, LayoutChanges, LayoutPut,
@@ -19,7 +21,7 @@ use compendium::ops::{
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use emissary::testkit::{Folder, prism};
-use emissary::{Emissary, Outside, ShellBundle, Site};
+use emissary::{Emissary, ShellBundle, Site};
 use opus::ops::{
     FeedList, FeedValues, FileList, FileWrite, ProgramCreate, ProgramList, ProgramOutput,
     RunEvents, RunHandlers, RunList, RunStart, ScheduleList, ScheduleSet, ToolserverList,
@@ -529,9 +531,16 @@ impl sanctum::ExecutionFences for AtWork {
     }
 }
 
-/// Finds every provider's host at one address, and keeps what was asked.
+/// Finds every host at one address, and one that is an address already where
+/// a request may go, and keeps what was asked.
 #[derive(Clone, Default)]
 pub struct Pinned(Arc<Mutex<Vec<String>>>);
+
+const NOT_REACHED: Refusal = Refusal::new(
+    prima::Class::Forbidden,
+    prima::Reason::new("not_reached"),
+    "Nothing is sent there.",
+);
 
 impl Pinned {
     pub fn asked(&self) -> Vec<String> {
@@ -546,7 +555,23 @@ impl Addresses for Pinned {
         port: u16,
     ) -> BoxFuture<'a, Result<std::net::SocketAddr, Refusal>> {
         self.0.lock().unwrap().push(host.to_owned());
-        Box::pin(async move { Ok(([192, 0, 2, 7], port).into()) })
+        let found = match host.parse::<IpAddr>() {
+            Ok(literal) => EgressPolicy::default().pick(host, [literal]),
+            Err(_) => Some([192, 0, 2, 7].into()),
+        };
+        let found = found.map(|address| (address, port).into());
+        Box::pin(async move { found.ok_or(NOT_REACHED) })
+    }
+}
+
+/// What a home is told that nobody reaches, and that has only its chats.
+pub fn unreached() -> Site {
+    Site {
+        hosts: Vec::new(),
+        link_secret: None,
+        directory: String::new(),
+        shell: None,
+        addresses: Arc::new(Pinned::default()),
     }
 }
 
@@ -620,7 +645,7 @@ impl House {
             reached: AtomicBool::new(false),
         });
         roster.0.set(Arc::downgrade(&parted)).unwrap();
-        let prism = prism();
+        let (prism, pinned) = (prism(), Pinned::default());
         let site = Site {
             hosts: vec![
                 (Ingress::Loopback, vec!["localhost".to_owned()]),
@@ -633,21 +658,16 @@ impl House {
             ],
             directory: ACCOUNTS.to_owned(),
             shell: Some(ShellBundle::read(prism.path()).unwrap()),
-            egress: EgressPolicy::default(),
-        };
-        let pinned = Pinned::default();
-        let outside = Outside {
             link_secret: LinkSecret::parse(LINK_SECRET),
-            addresses: Some(Arc::new(pinned.clone())),
+            addresses: Arc::new(pinned.clone()),
         };
-        let emissary = Emissary::with(
+        let emissary = Emissary::new(
             sanctum.clone(),
             compendium.clone(),
             opus.clone(),
             bridges,
             Arc::new(effects.clone()),
             site,
-            outside,
         );
         Self {
             sanctum,
@@ -740,13 +760,21 @@ impl House {
         invited["invited"]["code"].as_str().unwrap().to_owned()
     }
 
-    /// Signs `account` in as a browser does, and answers the cookie it keeps.
+    /// Signs `account` in as a browser does, by a setup token where nobody
+    /// began here yet, and answers the cookie it keeps.
     pub async fn signs_in(&self, account: &Account) -> String {
-        let asked = self.page(Ask::post("/auth/sign-in", &json!({}))).await;
+        let is_set_up = sanctum::testing::is_set_up(&self.sanctum).await.unwrap();
+        let (door, mut signed) = if is_set_up {
+            ("/auth/sign-in", json!({}))
+        } else {
+            let token = self.sanctum.mint_setup_token().await.unwrap();
+            ("/auth/setup", json!({ "token": token.expose_secret() }))
+        };
+        let asked = self.page(Ask::post(door, &json!({}))).await;
         assert_eq!(asked.status, 200, "{asked:?}");
         let asked = asked.json()["request"].as_str().unwrap().to_owned();
-        let signed = json!({ "signed": account.passkey_signs(&asked) });
-        let answer = self.page(Ask::post("/auth/sign-in", &signed)).await;
+        signed["signed"] = account.passkey_signs(&asked).into();
+        let answer = self.page(Ask::post(door, &signed)).await;
         assert_eq!((answer.status, answer.json()), (200, json!({})));
         let cookie = answer.header("set-cookie").unwrap();
         cookie.split(';').next().unwrap().to_owned()

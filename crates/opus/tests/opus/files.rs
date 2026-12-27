@@ -26,8 +26,8 @@ use opus::ops::{
     FileAccept, FileDecline, FileDelete, FileHandlers, FileList, FileMove, FileOffer, FileOffers,
     FileRead, FileWithdraw, FileWrite,
 };
-use opus::testkit::NoPacks;
-use opus::{LocusClient, Opus};
+use opus::testkit::{NoPacks, Outside};
+use opus::{EgressPolicy, LocusClient, Opus};
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Exit};
 use prima::{AthanorId, Catalog, Generation, PersonId, Refusal, SharedThreadId, TurnId};
@@ -134,6 +134,8 @@ impl Home {
             compendium.clone(),
             Arc::new(LocusClient::new(None)),
             Arc::new(NoPacks),
+            EgressPolicy::default(),
+            Arc::new(Outside::default()),
             Arc::new(rooms.clone()),
         );
         let [sender, recipient, other, outsider] =

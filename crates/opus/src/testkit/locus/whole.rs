@@ -40,7 +40,7 @@ use super::backends::FakeBackends;
 use super::builds::BuildsRole;
 use super::worker::{Reply, Runner, SERVICE, Started, Worker, report, root};
 use crate::testkit::Hosts;
-use crate::{EgressPolicy, LocusEndpoint, Opus};
+use crate::{LocusEndpoint, Opus};
 
 /// What a run of a reagent does.
 type Play = Arc<dyn Fn(Guest) -> BoxFuture<'static, ()> + Send + Sync>;
@@ -148,7 +148,6 @@ impl FakeLocus {
             host_api: "http://127.0.0.1:1".to_owned(),
             root: root(),
             builds: Some(self.0.builds.endpoint()),
-            egress: EgressPolicy::default(),
             backends: Some(self.0.backends.endpoint()),
         }
     }

@@ -17,24 +17,33 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use prima::teller::{
-    Answer, Control, FRAME_HEAD_BYTES, Frame, FrameKind, IntakeKey, Job, Opening, VERSION,
-};
+use prima::teller::Opening;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
+#[path = "cyfrd/admin.rs"]
+mod admin;
 #[path = "cyfrd/ends.rs"]
 mod ends;
 #[path = "cyfrd/hosted.rs"]
 mod hosted;
+#[path = "cyfrd/rests.rs"]
+mod rests;
+#[path = "cyfrd/steps.rs"]
+mod steps;
+#[path = "cyfrd/teller.rs"]
+mod teller;
 
-const HOME: &str = "abcdefghijklmnop";
-/// How long a test waits for anything.
-const WITHIN: Duration = Duration::from_secs(20);
+use teller::{Does, HOME, Teller, WITHIN};
+
+/// One that answers every greeting.
+fn teller(at: &Path) -> Teller {
+    Teller::new(at, Does::Greet)
+}
 
 /// What `work` comes to, which may wait for a program that does not do what
 /// it is to: past `WITHIN` the test has failed, and waits no more.
@@ -93,100 +102,6 @@ impl Drop for Place {
     fn drop(&mut self) {
         // A test that failed is already on its way out.
         let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A teller that greets whoever greets it, and does nothing else. It is gone
-/// when the test is, with its thread and its socket.
-struct Teller {
-    /// Each opening it was told of, in order.
-    openings: Arc<Mutex<Vec<Opening>>>,
-    /// Heard once for each greeting it keeps waiting.
-    kept: mpsc::Receiver<()>,
-    listener: Arc<UnixListener>,
-    greets: Option<thread::JoinHandle<()>>,
-}
-
-/// One that answers every greeting.
-fn teller(at: &Path) -> Teller {
-    Teller::new(at, false)
-}
-
-impl Teller {
-    /// One that answers whoever only asks, and with `keeps` lets whoever says
-    /// which opening it is wait.
-    fn new(at: &Path, keeps: bool) -> Self {
-        let listener = Arc::new(UnixListener::bind(at).unwrap());
-        let (openings, (waits, kept)) = (Arc::default(), mpsc::channel());
-        let greets = {
-            let (listener, openings) = (listener.clone(), Arc::clone(&openings));
-            thread::spawn(move || greets(&listener, &openings, keeps.then_some(waits)))
-        };
-        Self {
-            openings,
-            kept,
-            listener,
-            greets: Some(greets),
-        }
-    }
-}
-
-impl Drop for Teller {
-    fn drop(&mut self) {
-        // Whoever waits for the next to come is told that nobody does.
-        rustix::net::shutdown(&*self.listener, rustix::net::Shutdown::Both).unwrap();
-        let greeted = self.greets.take().unwrap().join();
-        // What it was asked and is not to be fails the test, unless something
-        // has already.
-        if !thread::panicking() {
-            greeted.unwrap();
-        }
-    }
-}
-
-fn greets(
-    listener: &UnixListener,
-    openings: &Mutex<Vec<Opening>>,
-    keeps: Option<mpsc::Sender<()>>,
-) {
-    let mut kept = Vec::new();
-    while let Ok((mut stream, _)) = listener.accept() {
-        // A home that ends meanwhile is one that says no more.
-        stream.set_read_timeout(Some(WITHIN)).unwrap();
-        let mut head = [0; FRAME_HEAD_BYTES];
-        if stream.read_exact(&mut head).is_err() {
-            continue;
-        }
-        let (kind, length): (FrameKind, usize) = FrameKind::read(head).unwrap();
-        let mut payload = vec![0; length];
-        if stream.read_exact(&mut payload).is_err() {
-            continue;
-        }
-        let Frame::Control(control) = Frame::read(kind, payload).unwrap() else {
-            panic!("a job is no data")
-        };
-        let Control::Job(Job::Hello { home, opening, .. }) = *control else {
-            panic!("nothing but a greeting is asked")
-        };
-        assert_eq!(home.to_string(), HOME);
-        if let (Some(waits), Some(_)) = (&keeps, opening) {
-            kept.push(stream);
-            let _ = waits.send(());
-            continue;
-        }
-        let answer = {
-            let mut openings = openings.lock().unwrap();
-            openings.extend(opening);
-            Answer::Hello {
-                v: VERSION.to_owned(),
-                floor: openings.last().map(|opening| opening.generation),
-                intake: IntakeKey {
-                    kid: "k1".to_owned(),
-                    public_key: "p".repeat(87),
-                },
-            }
-        };
-        let _ = stream.write_all(&Frame::from(answer).write().unwrap());
     }
 }
 
@@ -293,8 +208,20 @@ impl Started {
         self
     }
 
-    /// The next line, or none once it says nothing more.
+    /// The next line, or none once it says nothing more. That it rests, or is
+    /// at work again, is not among them.
     fn line(&self) -> Option<Value> {
+        loop {
+            let line = self.any_line();
+            let rests = |line: &Value| line["t"] == "idle" || line["t"] == "busy";
+            if !line.as_ref().is_some_and(rests) {
+                return line;
+            }
+        }
+    }
+
+    /// The next, whichever it is.
+    fn any_line(&self) -> Option<Value> {
         match self.lines.recv_timeout(WITHIN) {
             Ok(line) => Some(line),
             Err(mpsc::RecvTimeoutError::Disconnected) => None,
@@ -332,6 +259,14 @@ impl Drop for Started {
     }
 }
 
+/// The secret a test's link service opens its channel with.
+const LINK_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// The tunnel's listener at `socket`, as a description has it.
+fn tunnelled(socket: &Path) -> Value {
+    json!({ "socket": socket, "hosts": ["home.link.example"], "secret": LINK_SECRET })
+}
+
 /// The status line of the answer to `GET <path>` for `host`.
 fn asks<S>(mut stream: S, host: &str, path: &str) -> String
 where
@@ -356,9 +291,9 @@ fn runs(arguments: &[&str]) -> (i32, String) {
 #[test]
 fn a_teller_of_a_tests_leaves_no_thread_and_no_listener_behind() {
     let place = Place::new();
-    for keeps in [false, true] {
+    for does in [Does::Greet, Does::Keep] {
         let at = place.at("run/teller.sock");
-        let teller = Teller::new(&at, keeps);
+        let teller = Teller::new(&at, does);
         // Its thread has the other one of each.
         let (openings, listener) = (
             Arc::downgrade(&teller.openings),
@@ -380,7 +315,10 @@ fn what_it_cannot_be_started_with_is_said_and_not_tried_again() {
         &[][..],
         &["serve"],
         &["serve", "--description"],
-        &["admin", "schema"],
+        &["admin"],
+        &["admin", "schema", "--description", "/x"],
+        &["admin", "holders"],
+        &["admin", "erase", "--description", "/x"],
         &["serve", "--description", "/x", "--teller", "/y"],
     ] {
         let (code, said) = runs(arguments);

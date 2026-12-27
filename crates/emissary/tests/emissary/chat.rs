@@ -486,7 +486,7 @@ async fn a_chat_goes_on_from_where_it_stood_when_the_home_opens_again() {
         chats.house.opus.clone(),
         vec![Box::new(chats.platforms.clone())],
         Arc::new(crate::support::Spawned::default()),
-        emissary::Site::default(),
+        crate::support::unreached(),
     ));
     let _carries = carries(&emissary);
     assert_eq!(chats.hears().await.1, "Are you there?");
@@ -655,5 +655,6 @@ async fn a_bot_is_not_spoken_to_at_an_address_no_request_may_reach() {
             .iter()
             .filter(|(job, _)| matches!(job, Job::Send { .. }));
         assert_eq!(sends.count(), 0, "{at}");
+        assert!(!chats.house.pinned.asked().is_empty(), "{at}");
     }
 }

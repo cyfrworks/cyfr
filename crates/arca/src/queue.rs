@@ -5,8 +5,9 @@
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
-use crate::store::Lane;
+use crate::store::{Lane, Waits};
 
 /// How much may wait to be audited before what would add to it is refused.
 const AUDIT_WAITING: usize = 1_024;
@@ -20,10 +21,13 @@ pub(crate) enum Refused {
     Closed,
 }
 
+/// What waits in one lane, each job since when.
+type Waiting<J> = VecDeque<(Instant, J)>;
+
 struct Lanes<J> {
-    control: VecDeque<J>,
-    normal: VecDeque<J>,
-    audit: VecDeque<J>,
+    control: Waiting<J>,
+    normal: Waiting<J>,
+    audit: Waiting<J>,
     closed: bool,
 }
 
@@ -58,12 +62,13 @@ impl<J> Queue<J> {
         if lanes.closed {
             return Err(Refused::Closed);
         }
-        match lane {
-            Lane::Control => lanes.control.push_back(job),
-            Lane::Normal => lanes.normal.push_back(job),
+        let waiting = match lane {
+            Lane::Control => &mut lanes.control,
+            Lane::Normal => &mut lanes.normal,
             Lane::Audit if lanes.audit.len() >= AUDIT_WAITING => return Err(Refused::Full),
-            Lane::Audit => lanes.audit.push_back(job),
-        }
+            Lane::Audit => &mut lanes.audit,
+        };
+        waiting.push_back((Instant::now(), job));
         drop(lanes);
         self.changed.notify_one();
         Ok(())
@@ -78,10 +83,25 @@ impl<J> Queue<J> {
             let next = next.or_else(|| lanes.normal.pop_front());
             let next = next.or_else(|| lanes.audit.pop_front());
             if next.is_some() || lanes.closed {
-                return next;
+                return next.map(|(_, job)| job);
             }
             let woken = self.changed.wait(lanes);
             lanes = woken.unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// How much waits in `lane`, and how long the first of it has.
+    pub(crate) fn waits(&self, lane: Lane) -> Waits {
+        let lanes = self.lanes();
+        let waiting = match lane {
+            Lane::Control => &lanes.control,
+            Lane::Normal => &lanes.normal,
+            Lane::Audit => &lanes.audit,
+        };
+        let first = waiting.front().map(|(since, _)| since.elapsed());
+        Waits {
+            jobs: waiting.len(),
+            longest: first.unwrap_or_default(),
         }
     }
 
@@ -109,10 +129,13 @@ mod tests {
         ] {
             queue.push(lane, job).unwrap();
         }
+        let waits = [Lane::Control, Lane::Normal, Lane::Audit].map(|lane| queue.waits(lane).jobs);
+        assert_eq!(waits, [1, 2, 1]);
         queue.close();
         assert_eq!(queue.push(Lane::Control, "late"), Err(Refused::Closed));
         let done: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
         assert_eq!(done, ["control", "first", "second", "audit"]);
+        assert_eq!(queue.waits(Lane::Normal), Waits::default());
     }
 
     #[test]

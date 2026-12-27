@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,8 +35,11 @@ func real(t *testing.T, root string, more ...string) *daemon {
 	return must(t, root, append([]string{"--cyfrd", filepath.Join(programs, "cyfrd"), "--cyfr-teller", filepath.Join(programs, "cyfr-teller")}, more...)...)
 }
 
-// makes a home of the real cyfrd, which may have no `admin setup-link`: then
-// the home is there, and its operator is told that it has no link.
+// setupLink is the one line that says the link by which a home of the real
+// cyfrd is set up: at its own address, with a token of 32 bytes.
+var setupLink = regexp.MustCompile(`(?m)^CYFR_SETUP_LINK=https://([^/]+)/setup#[0-9a-f]{64}$`)
+
+// makes a home of the real cyfrd, whose operator is given its setup link.
 func makes(t *testing.T, root, host string) (id string) {
 	t.Helper()
 	out, said, exit := types(t, root, "home", "create", "--address", "https://"+host)
@@ -43,13 +47,9 @@ func makes(t *testing.T, root, host string) (id string) {
 	if !found || len(id) != 16 {
 		t.Fatalf("it printed %q, and %q", out, said)
 	}
-	switch {
-	case exit == operator.Done && strings.Contains(out, "\nCYFR_SETUP_LINK=https://"+host+"/"):
-		t.Log("this cyfrd makes setup links")
-	case exit == operator.NotDone && strings.Contains(said, "usage: cyfrd serve") && strings.Contains(said, "home setup-link "+id):
-		t.Log("this cyfrd has no `admin setup-link`, and its operator is told")
-	default:
-		t.Errorf("it ended with %d: %s", exit, said)
+	links := setupLink.FindAllStringSubmatch(out, -1)
+	if exit != operator.Done || len(links) != 1 || links[0][1] != host {
+		t.Errorf("it ended with %d, and made %d links: %s", exit, len(links), said)
 	}
 	return id
 }
