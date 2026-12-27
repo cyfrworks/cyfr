@@ -4,6 +4,7 @@
 //! One bot, and what comes to it: whose each message is, and what it asks.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,9 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::time::{Instant, sleep};
 
-use super::sends::Attached;
 use super::voice::Voice;
-use super::{Backoff, card, lock, may_pass, read};
+use super::{Backoff, HEALTHY, card, lock, may_pass, read};
 use crate::tables::{self, Told};
 
 /// How often a chat nobody paired is answered, and how many such chats are
@@ -32,6 +32,9 @@ const NOT_PAIRED: &str = "This chat is not paired with a CYFR. To pair it, start
 const NOTHING_TO_STOP: &str = "Your Aqua is not doing anything here.";
 const NOT_KNOWN: &str = "It is not known whether that reached your Aqua. Look at its answer \
     before you send it again.";
+/// Said of a button that was shown in another chat, or in this one before it
+/// was paired anew.
+const NOT_SHOWN_HERE: &str = "That button is not of this chat. Open CYFR to answer it.";
 /// Said to a command for what is done in CYFR alone.
 const IN_CYFR: &str = "Open CYFR for that.";
 /// Those commands. What begins with one is said to nobody's Aqua.
@@ -49,6 +52,8 @@ pub(super) struct Bot {
     channels: Mutex<Vec<StandingId>>,
     /// The one it is being read by, and what ends that.
     read_by: Mutex<Option<(StandingId, Canceller)>>,
+    /// How many messages were taken by a bridge that reads.
+    taken: AtomicU64,
     /// The chats nobody paired that were answered of late.
     strangers: Mutex<BTreeMap<String, Instant>>,
 }
@@ -60,6 +65,7 @@ impl Bot {
             bot,
             channels: Mutex::new(channels),
             read_by: Mutex::default(),
+            taken: AtomicU64::new(0),
             strangers: Mutex::default(),
         }
     }
@@ -67,6 +73,11 @@ impl Bot {
     /// The channel it is read by now.
     fn channel(&self) -> Option<StandingId> {
         lock(&self.channels).first().copied()
+    }
+
+    /// Whether `channel` is one of its.
+    pub(super) fn is_read_for(&self, channel: StandingId) -> bool {
+        lock(&self.channels).contains(&channel)
     }
 
     /// Has it be read by one of `channels` from now on. What is read by
@@ -96,26 +107,25 @@ impl Bot {
     /// once there is no channel to ask by.
     async fn asks(self: &Arc<Self>) {
         let store = self.voice.home.sanctum.store();
-        let (mut backoff, mut before) = (Backoff::new(), None);
-        let mut failed = None;
+        let (mut backoff, mut failed) = (Backoff::new(), None);
         loop {
-            let taken = tables::taken(store, self.bot).await;
-            if let Ok(offset) = &taken
-                && before.as_ref() != Some(offset)
-            {
-                // It got further than the last time.
-                (before, backoff) = (Some(offset.clone()), Backoff::new());
-            }
             if let Some(why) = failed.take() {
                 sleep(backoff.after(why)).await;
             }
             let Some(channel) = self.channel() else {
                 return;
             };
-            let ended = match taken {
+            let (began, before) = (Instant::now(), self.taken.load(Ordering::Relaxed));
+            let ended = match tables::taken(store, self.bot).await {
                 Err(_) => Err(BridgeError::Unavailable),
                 Ok(offset) => self.asks_by(channel, offset).await,
             };
+            // It was of some use. That a session was begun is none: one that
+            // ends at once is begun again no sooner for it.
+            let took = self.taken.load(Ordering::Relaxed) != before;
+            if took || began.elapsed() >= HEALTHY {
+                backoff = Backoff::new();
+            }
             let why = ended.err().unwrap_or(BridgeError::Ended);
             // The channel it was read by may have ended with others there.
             let passes_on = why == BridgeError::Ended && self.channel() != Some(channel);
@@ -136,8 +146,7 @@ impl Bot {
         if !lock(&self.channels).contains(&channel) {
             return Err(BridgeError::Ended);
         }
-        let sender = Arc::new(Attached(self.voice.home.clone()));
-        let cx = BridgeCx::new(channel, offset, sender);
+        let cx = BridgeCx::new(channel, offset, self.voice.sender());
         let sink = Arc::new(Received(self.clone()));
         tokio::select! {
             () = ended.cancelled() => Err(BridgeError::Ended),
@@ -351,22 +360,29 @@ impl Bot {
             verdict: &'static str,
         }
 
-        let Press {
-            card,
-            revision,
-            verdict,
-        } = press;
         let Paired {
             channel,
             chat,
             caller,
         } = paired;
+        let voice = self.voice(channel);
+        let Press {
+            channel: shown_in,
+            card,
+            revision,
+            verdict,
+        } = press;
+        // Its person may have more chats than one, and what each may answer
+        // is its own.
+        if shown_in != channel {
+            voice.replies(chat, NOT_SHOWN_HERE);
+            return Ok(());
+        }
         let settle = Settle {
             card,
             revision,
             verdict: verdict.word(),
         };
-        let voice = self.voice(channel);
         let idem = Some(once(channel, message));
         match self.calls(&caller, "system.settle", idem, &settle).await {
             Ok(_) => {
@@ -411,6 +427,7 @@ impl Sink for Received {
     ) -> BoxFuture<'_, Result<(), BridgeError>> {
         Box::pin(async move {
             self.0.takes(message, None).await?;
+            self.0.taken.fetch_add(1, Ordering::Relaxed);
             // Only once it was taken: what is taken twice is said once, and
             // what is passed by is never said.
             match offset {

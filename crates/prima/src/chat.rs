@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::dest::Method;
-use crate::id::{CardId, StandingId};
+use crate::id::{COMPACT_CHARS, CardId, StandingId};
 use crate::task::BoxFuture;
 use crate::teller::{Placement, Template};
 
@@ -109,10 +109,12 @@ impl ChatVerdict {
     }
 }
 
-/// Which card a button answers, as it was shown, and what with. It is sent
-/// to a platform with the button and comes back when that is pressed.
+/// Which card a button answers, as it was shown and in which channel, and
+/// what with. It is sent to a platform with the button and comes back when
+/// that is pressed. Where it comes back in another channel, it is no answer.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Press {
+    pub channel: StandingId,
     pub card: CardId,
     pub revision: u64,
     pub verdict: ChatVerdict,
@@ -126,10 +128,12 @@ impl Press {
     /// The press `data` spells, or none for anything else: a button of
     /// somebody else's making is no answer to a card.
     pub fn parse(data: &str) -> Option<Self> {
-        let mut parts = data.split('.');
-        let (card, revision, verdict) = (parts.next()?, parts.next()?, parts.next()?);
+        let (channel, rest) = data.split_at_checked(COMPACT_CHARS)?;
+        let (card, rest) = rest.split_at_checked(COMPACT_CHARS)?;
+        let (verdict, revision) = rest.split_at_checked(1)?;
         let press = Self {
-            card: CardId::parse(card).ok()?,
+            channel: StandingId::parse_compact(channel).ok()?,
+            card: CardId::parse_compact(card).ok()?,
             revision: revision.parse().ok()?,
             verdict: ChatVerdict::ALL
                 .into_iter()
@@ -140,8 +144,8 @@ impl Press {
     }
 }
 
-/// What it answers with, and not which card: that names it to whoever may
-/// answer it.
+/// What it answers with, and not which card or where: that names it to
+/// whoever may answer it.
 impl fmt::Debug for Press {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "a press of {:?}", self.verdict)
@@ -152,11 +156,13 @@ impl fmt::Debug for Press {
 impl fmt::Display for Press {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
+            channel,
             card,
             revision,
             verdict,
         } = self;
-        write!(f, "{card}.{revision}.{}", verdict.letter())
+        let (channel, card) = (channel.compact(), card.compact());
+        write!(f, "{channel}{card}{}{revision}", verdict.letter())
     }
 }
 
@@ -407,6 +413,11 @@ pub trait Sender: Send + Sync {
         request: BridgeRequest,
     ) -> BoxFuture<'_, Result<BridgeResponse, BridgeError>>;
 
+    /// Sends one request whose answer changes nothing, and has nobody wait
+    /// for it: a bridge that reads a socket answers its platform there in
+    /// time. One of too many at once is not sent.
+    fn tells(&self, channel: StandingId, request: BridgeRequest);
+
     /// Opens a socket. It is closed when the channel it was opened by ends.
     fn open(
         &self,
@@ -461,6 +472,12 @@ impl BridgeCx {
         request: BridgeRequest,
     ) -> BoxFuture<'_, Result<BridgeResponse, BridgeError>> {
         self.sender.send(self.channel, request)
+    }
+
+    /// The same for a request whose answer changes nothing: it goes out by
+    /// itself.
+    pub fn tells(&self, request: BridgeRequest) {
+        self.sender.tells(self.channel, request);
     }
 
     /// Opens a socket by this channel's right to its bot.
@@ -569,9 +586,13 @@ mod tests {
     use super::*;
 
     const CARD: &str = "card_01a09fee-045b-770b-b745-a62792bb8798";
+    const CHANNEL: &str = "std_01a09fee-045b-770b-b745-a62792bb8799";
+    /// The two as a press has them.
+    const OF_A_PRESS: &str = "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmA";
 
     fn press(verdict: ChatVerdict, revision: u64) -> Press {
         Press {
+            channel: StandingId::parse(CHANNEL).unwrap(),
             card: CardId::parse(CARD).unwrap(),
             revision,
             verdict,
@@ -655,20 +676,26 @@ mod tests {
                 assert_eq!(Press::parse(&data), Some(sent));
             }
         }
+        let whole = format!("{OF_A_PRESS}d3");
+        assert_eq!(press(ChatVerdict::Deny, 3).to_string(), whole);
         for data in [
             "",
             "deny",
             CARD,
-            &format!("{CARD}.1"),
-            &format!("{CARD}.1.a"),
-            &format!("{CARD}.1.deny"),
-            &format!("{CARD}.1.d.d"),
+            OF_A_PRESS,
+            &format!("{OF_A_PRESS}d"),
+            &format!("{OF_A_PRESS}a3"),
+            &format!("{OF_A_PRESS}deny3"),
+            &format!("{OF_A_PRESS}3"),
             // Another spelling of the same is none.
-            &format!("{CARD}.01.d"),
-            &format!("{CARD}.+1.d"),
-            &format!("{CARD}.-1.d"),
-            &format!(" {CARD}.1.d"),
-            "usr_01a09fee-045b-770b-b745-a62792bb8798.1.d",
+            &format!("{OF_A_PRESS}d03"),
+            &format!("{OF_A_PRESS}d+3"),
+            &format!("{OF_A_PRESS}d-3"),
+            &format!("{OF_A_PRESS}d3 "),
+            &format!(" {whole}"),
+            // No id `mint` writes, and what is cut where no character ends.
+            &format!("{}d3", "A".repeat(44)),
+            &"☂".repeat(16),
         ] {
             assert_eq!(Press::parse(data), None, "{data}");
         }

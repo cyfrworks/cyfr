@@ -35,19 +35,19 @@
                   "type": 2,
                   "style": 4,
                   "label": "Deny",
-                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d"
+                  "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAd3"
                 },
                 {
                   "type": 2,
                   "style": 2,
                   "label": "Cancel",
-                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c"
+                  "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAc3"
                 },
                 {
                   "type": 2,
                   "style": 3,
                   "label": "Allow once",
-                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+                  "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3"
                 }
               ]
             }
@@ -90,21 +90,21 @@
                   "type": 2,
                   "style": 4,
                   "label": "Deny",
-                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d",
+                  "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAd3",
                   "id": 2
                 },
                 {
                   "type": 2,
                   "style": 2,
                   "label": "Cancel",
-                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c",
+                  "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAc3",
                   "id": 3
                 },
                 {
                   "type": 2,
                   "style": 3,
                   "label": "Allow once",
-                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o",
+                  "custom_id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3",
                   "id": 4
                 },
                 {

@@ -43,8 +43,13 @@ impl Telegram {
         method: &'static str,
         body: &Value,
     ) -> Result<Value, BridgeError> {
+        let request = self.request(method, body)?;
+        wire::result(&cx.send(request).await?)
+    }
+
+    fn request(&self, method: &'static str, body: &Value) -> Result<BridgeRequest, BridgeError> {
         let template = Template::parse(&format!("/bot{{}}/{method}"));
-        let request = BridgeRequest {
+        Ok(BridgeRequest {
             method: Method::Post,
             url: self.base.as_str().to_owned(),
             headers: vec![("content-type".to_owned(), "application/json".to_owned())],
@@ -53,8 +58,7 @@ impl Telegram {
             placement: Placement::Path {
                 template: template.map_err(|_| BridgeError::Malformed)?,
             },
-        };
-        wire::result(&cx.send(request).await?)
+        })
     }
 }
 
@@ -99,7 +103,7 @@ impl ChatBridge for Telegram {
                         // of it is said in the chat: whether Telegram is
                         // told in time changes nothing.
                         let answers = object([("callback_query_id", press.as_str().into())]);
-                        let _ = self.call(cx, "answerCallbackQuery", &answers).await;
+                        cx.tells(self.request("answerCallbackQuery", &answers)?);
                     }
                     // One nobody is handed is passed by all the same.
                     offset = Some(next);

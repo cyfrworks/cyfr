@@ -4,16 +4,13 @@
 use std::collections::BTreeSet;
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
-use prima::CardId;
 use prima::chat::{Button, ChatVerdict, Inbound, Press, Said};
 use prima::testkit::chat::{Transcript, done, names};
+use prima::{CardId, StandingId};
 
 use super::*;
 
 const TRANSCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/transcripts");
-
-/// The secret every delivery of the transcripts is signed with.
-const SECRET: &[u8] = b"not-a-real-app-secret";
 
 const ROBIN: &str = "12025550143";
 const KIM: &str = "12025550144";
@@ -30,6 +27,7 @@ fn transcript(name: &str) -> Transcript {
 
 fn press(verdict: ChatVerdict) -> Press {
     Press {
+        channel: StandingId::parse("std_01a09fee-045b-770b-b745-a62792bb8799").unwrap(),
         card: CardId::parse("card_01a09fee-045b-770b-b745-a62792bb8798").unwrap(),
         revision: 3,
         verdict,
@@ -162,10 +160,10 @@ fn a_delivery_is_signed_where_it_is_said_to_be() {
     let Transport::Webhook(Signed { header, prefix }) = bridge().transport() else {
         panic!("Meta posts what is written")
     };
-    let signs = |headers: &serde_json::Value, body: &[u8]| {
+    let signs = |secret: &str, headers: &serde_json::Value, body: &[u8]| {
         let signature = headers[header].as_str().unwrap();
         let signature = signature.strip_prefix(prefix).unwrap();
-        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(SECRET).unwrap();
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
         mac.update(body);
         let mac = mac.finalize().into_bytes();
         signature == mac.iter().map(|b| format!("{b:02x}")).collect::<String>()
@@ -173,9 +171,11 @@ fn a_delivery_is_signed_where_it_is_said_to_be() {
     let all = names(TRANSCRIPTS);
     let mut signed = 0;
     for name in &all {
-        for (headers, raw) in transcript(name).pushes() {
+        let transcript = transcript(name);
+        for (headers, raw) in transcript.pushes() {
             let is_changed = name == "signed-push-with-one-byte-changed";
-            assert_eq!(signs(&headers, &raw.body), !is_changed, "{name}");
+            let secret = transcript.signed_with().expect("it says what signed it");
+            assert_eq!(signs(secret, &headers, &raw.body), !is_changed, "{name}");
             signed += 1;
         }
     }

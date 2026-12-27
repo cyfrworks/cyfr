@@ -37,21 +37,21 @@
                 {
                   "type": "reply",
                   "reply": {
-                    "id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d",
+                    "id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAd3",
                     "title": "Deny"
                   }
                 },
                 {
                   "type": "reply",
                   "reply": {
-                    "id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c",
+                    "id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAc3",
                     "title": "Cancel"
                   }
                 },
                 {
                   "type": "reply",
                   "reply": {
-                    "id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o",
+                    "id": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3",
                     "title": "Allow once"
                   }
                 }

@@ -21,7 +21,7 @@ use prima::teller::{Answer, Envelope, Job, Placement, TellerRefusal, Template};
 use prima::{Refusal, StandingId};
 use sanctum::testing::{FakeCustody, stop};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::support::{House, WITHIN};
@@ -66,9 +66,13 @@ struct Side {
     base: Option<&'static str>,
     /// Whether each asking for more is such a request too.
     asks: bool,
+    /// Kept over the next message instead of an answer to it, and dropped
+    /// once whoever sent that has let go of it.
+    keeps: Mutex<Option<oneshot::Sender<()>>>,
 }
 
-fn posts(base: &str, method: &str, body: Vec<u8>) -> BridgeRequest {
+/// A request to the bot at `base`.
+pub fn posts(base: &str, method: &str, body: Vec<u8>) -> BridgeRequest {
     BridgeRequest {
         method: Method::Post,
         url: base.to_owned(),
@@ -142,6 +146,10 @@ impl ChatBridge for Platforms {
                 return Err(why);
             }
             self.0.said.send(out).unwrap();
+            let kept = self.0.keeps.lock().unwrap().take();
+            if let Some(_kept) = kept {
+                return std::future::pending().await;
+            }
             let sent = self.0.sent.fetch_add(1, Ordering::Relaxed) + 1;
             let message = format!("sent-{sent}");
             Ok(Delivered { message })
@@ -172,14 +180,28 @@ pub struct Chats {
     place: u64,
 }
 
-fn carries(emissary: &Arc<Emissary>) -> JoinHandle<()> {
+pub fn carries(emissary: &Arc<Emissary>) -> JoinHandle<()> {
     let emissary = emissary.clone();
     tokio::spawn(async move { emissary.run_chat().await })
 }
 
-fn sealed() -> Result<Answer, Refusal> {
+pub fn sealed() -> Result<Answer, Refusal> {
     let envelope = Envelope("sealed-by-the-teller".to_owned());
     Ok(Answer::Sealed { envelope })
+}
+
+/// What puts a credential for `host` in its person's vault.
+pub fn credential(entry: &str, kind: &str, host: &str) -> Value {
+    json!({
+        "entry": entry, "revision": 1, "name": kind, "kind": kind,
+        "destination": {
+            "hosts": [host], "scheme": "https", "port": 443, "methods": ["POST"], "paths": [],
+        },
+        "disclosable": false,
+        "sealed": {
+            "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
+        },
+    })
 }
 
 /// The secret what WhatsApp posts is signed with, in Alice's vault.
@@ -201,7 +223,7 @@ impl Chats {
     /// One whose bridge sends through the home to `base`, where the teller
     /// answers as `script` has it: what it says, and with `asks` each time it
     /// asks for more.
-    async fn with(
+    pub async fn with(
         base: Option<&'static str>,
         asks: bool,
         script: impl FnOnce(FakeCustody) -> FakeCustody,
@@ -227,6 +249,7 @@ impl Chats {
             took: takes,
             base,
             asks,
+            keeps: Mutex::default(),
         }));
         let custody = script(FakeCustody::default().answers(sealed()));
         let bridges: Vec<Box<dyn ChatBridge>> = vec![Box::new(platforms.clone())];
@@ -253,18 +276,8 @@ impl Chats {
 
     /// Puts a credential for `host` in Alice's vault.
     async fn stores(&self, entry: &str, kind: &str, host: &str) {
-        let args = json!({
-            "entry": entry, "revision": 1, "name": kind, "kind": kind,
-            "destination": {
-                "hosts": [host], "scheme": "https", "port": 443,
-                "methods": ["POST"], "paths": [],
-            },
-            "disclosable": false,
-            "sealed": {
-                "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
-            },
-        });
-        self.signed("vault.put", &args).await;
+        self.signed("vault.put", &credential(entry, kind, host))
+            .await;
     }
 
     /// Makes a call its person has to sign for, signed.
@@ -291,7 +304,7 @@ impl Chats {
     }
 
     /// The same while "77" is paired, which is shown the card there was.
-    async fn pairs_beside(&mut self) -> String {
+    pub async fn pairs_beside(&mut self) -> String {
         let (_, code) = self.pairs().await;
         let (chat, card) = self.hears().await;
         assert!(chat == "77" && card.starts_with("Pair a chat\n"), "{card}");
@@ -339,6 +352,19 @@ impl Chats {
     /// The platform takes the next messages for these reasons not.
     pub fn refuses(&self, why: impl IntoIterator<Item = BridgeError>) {
         self.platforms.0.refuses.lock().unwrap().extend(why);
+    }
+
+    /// They take whatever comes again.
+    pub fn takes_all(&self) {
+        self.platforms.0.refuses.lock().unwrap().clear();
+    }
+
+    /// The platform never answers the next message. What this answers ends
+    /// once the home has let go of it.
+    pub fn never_answers(&self) -> oneshot::Receiver<()> {
+        let (kept, let_go) = oneshot::channel();
+        *self.platforms.0.keeps.lock().unwrap() = Some(kept);
+        let_go
     }
 
     /// What is sent next.

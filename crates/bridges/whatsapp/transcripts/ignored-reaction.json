@@ -7,6 +7,7 @@
   "unverified": [
     "That the two come in one push; the page shows one for each."
   ],
+  "signed_with": "not-a-real-app-secret",
   "exchange": [
     {
       "by": "platform",

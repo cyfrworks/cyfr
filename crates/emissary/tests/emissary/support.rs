@@ -895,8 +895,19 @@ impl House {
         self.page(ask.header("cookie", cookie)).await
     }
 
-    /// Makes a call that whoever `cookie` is of has to sign for, signed.
+    /// Makes a call Alice has to sign for, signed.
     pub async fn signed(&self, cookie: &str, op: &str, args: &Value) -> Value {
+        self.signed_by(&alice(), cookie, op, args).await
+    }
+
+    /// The same of `account`, whose cookie `cookie` is.
+    pub async fn signed_by(
+        &self,
+        account: &Account,
+        cookie: &str,
+        op: &str,
+        args: &Value,
+    ) -> Value {
         let mut kernel = Kernel::ready(self, cookie).await;
         let asked = kernel.calls(1, op, args.clone()).await;
         let card = asked["refusal"]["card"].as_str();
@@ -910,7 +921,7 @@ impl House {
             }
         };
         kernel.says(&json!({ "t": "unsub", "id": 2 })).await;
-        let signed = alice().passkey_signs(shown["signing"].as_str().unwrap());
+        let signed = account.passkey_signs(shown["signing"].as_str().unwrap());
         let settle = json!({
             "card": card, "revision": shown["revision"], "verdict": "sign", "signed": signed,
         });

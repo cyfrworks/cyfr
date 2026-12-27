@@ -195,6 +195,60 @@ async fn nobody_but_its_person_answers_a_card() {
     assert!(chats.waits(card).await);
 }
 
+/// Its person has more chats than one, and what each may answer is its own.
+/// A button that was shown in one answers nothing in another, nor in the same
+/// place once it is paired anew.
+#[tokio::test]
+async fn a_button_works_in_the_chat_it_was_shown_in_alone() {
+    const NOT_SHOWN_HERE: &str = "That button is not of this chat. Open CYFR to answer it.";
+    let mut chats = Chats::new().await;
+    let first = chats.paired().await;
+    let code = chats.pairs_beside().await;
+    assert_eq!(chats.writes("78", &code).await, Ok(()));
+    assert_eq!(chats.hears().await.0, "78");
+    chats.may_allow(first, true).await;
+    let card = chats.house.asks_leave(&chats.cookie, "wttr.in").await;
+    let (one, other) = (chats.is_sent().await, chats.is_sent().await);
+    let (hers, beside) = if one.chat == "77" {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    assert_eq!((&*hers.chat, &*beside.chat), ("77", "78"));
+    let [_, allows] = &hers.buttons[..] else {
+        panic!("the first allows once")
+    };
+    let presses = [
+        ("78", allows.press),
+        ("78", hers.buttons[0].press),
+        ("77", beside.buttons[0].press),
+    ];
+    for (chat, press) in presses {
+        assert_eq!(chats.presses(chat, press).await, Ok(()));
+        let refused = (chat.to_owned(), NOT_SHOWN_HERE.to_owned());
+        assert_eq!(chats.hears().await, refused);
+    }
+    // The first is paired anew, and is shown what waits as another chat.
+    let (_, code) = chats.pairs().await;
+    for _ in 0..2 {
+        assert!(chats.hears().await.1.starts_with("Pair a chat\n"));
+    }
+    assert_eq!(chats.writes("77", &code).await, Ok(()));
+    let shown = loop {
+        let out = chats.is_sent().await;
+        if !out.buttons.is_empty() {
+            break out;
+        }
+    };
+    assert_eq!((&*shown.chat, shown.buttons[0].press.card), ("77", card));
+    assert_eq!(chats.presses("77", allows.press).await, Ok(()));
+    assert_eq!(chats.hears().await, said(NOT_SHOWN_HERE));
+    // It was answered by none of those, and is by its own.
+    let press = shown.buttons[0].press;
+    assert_eq!(chats.presses("77", press).await, Ok(()));
+    assert_eq!(chats.hears().await, said("Denied."));
+}
+
 /// What is done in CYFR alone is said to be, and begins no turn.
 #[tokio::test]
 async fn a_command_for_what_is_done_in_cyfr_is_said_to_nobodys_aqua() {

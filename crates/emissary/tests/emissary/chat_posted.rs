@@ -7,10 +7,10 @@
 use prima::chat::Platform;
 use prima::teller::{Job, MacScheme};
 use prima::{Ingress, StandingId};
-use sanctum::testing::stop;
+use sanctum::testing::{bob, stop};
 use serde_json::json;
 
-use crate::chat::{BOT, Chats, NOT_PAIRED, SIGNED, paired_on};
+use crate::chat::{BOT, Chats, NOT_PAIRED, SIGNED, credential, paired_on, sealed};
 use crate::support::{Ask, House, Reply};
 
 fn refused(class: &str, reason: &str) -> (String, String) {
@@ -302,6 +302,88 @@ async fn what_did_not_reach_its_person_after_all_is_said_again() {
     chats.hears_nothing().await;
     // What nobody here sent is nobody's.
     assert_eq!(chats.posts(channel, "sent-99").await.status, 200);
+    chats.hears_nothing().await;
+}
+
+/// A platform may say the same thing twice, and late. Once a message is on
+/// its way anew, what it says of the one before is about nothing.
+#[tokio::test]
+async fn a_notice_that_comes_twice_or_late_says_nothing_twice() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    let thread = chats.house.thread.clone();
+    let all = ["One.", "Two.", "Three."];
+    for said in all {
+        thread.aqua_says(said);
+        assert_eq!(chats.hears().await.1, said);
+    }
+    assert_eq!(chats.posts(channel, "sent-2").await.status, 200);
+    assert_eq!(chats.posts(channel, "77 m3 I am back").await.status, 200);
+    for said in all {
+        assert_eq!(chats.hears().await.1, said);
+    }
+    for (again, message) in [("twice", "sent-2"), ("late", "sent-4"), ("twice", "sent-2")] {
+        assert_eq!(chats.posts(channel, message).await.status, 200, "{again}");
+        chats.hears_nothing().await;
+    }
+    // Nor does it hold up what comes next, which is known by an id of its
+    // own.
+    thread.aqua_says("Four.");
+    assert_eq!(chats.hears().await.1, "Four.");
+    assert_eq!(chats.posts(channel, "sent-7").await.status, 200);
+    chats.hears_nothing().await;
+    assert_eq!(chats.posts(channel, "77 m4 Yes?").await.status, 200);
+    for said in ["Three.", "Four."] {
+        assert_eq!(chats.hears().await.1, said);
+    }
+    chats.hears_nothing().await;
+}
+
+/// A home has chats of more people than one, and each of them signs what is
+/// posted to their own with a secret they have. What Bob signs says nothing
+/// of what Alice's chat was sent, though he names it rightly: before his is
+/// paired, and after.
+#[tokio::test]
+async fn a_notice_of_one_person_says_nothing_of_anothers_chat() {
+    const BOBS: &str = "ent_01a09fee-045b-770b-b745-a62792bb8811";
+    const BOBS_SIGNER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8812";
+    let mut chats = Chats::posted(|custody| custody.answers(sealed()).answers(sealed())).await;
+    let hers = chats.paired_by_post().await;
+    assert_eq!(chats.posts(hers, "77 m2 Hi").await.status, 200);
+    let thread = chats.house.thread.clone();
+    thread.aqua_says("One.");
+    assert_eq!(chats.hears().await.1, "One.");
+
+    let whose = bob();
+    let cookie = chats.house.joins(&chats.cookie, &whose).await;
+    let signed = async |op: &str, args: &serde_json::Value| {
+        chats.house.signed_by(&whose, &cookie, op, args).await
+    };
+    for (entry, kind) in [(BOBS, "chat"), (BOBS_SIGNER, "signing")] {
+        let args = credential(entry, kind, "graph.facebook.com");
+        signed("vault.put", &args).await;
+    }
+    let args = json!({ "platform": "whatsapp", "bot": BOBS, "signed_with": BOBS_SIGNER });
+    let unpaired = signed("channel.pair", &args).await["unpaired"].take();
+    let his = StandingId::parse(unpaired["channel"].as_str().unwrap()).unwrap();
+    let code = unpaired["code"].as_str().unwrap().to_owned();
+
+    // An address that waits for its code takes nothing else.
+    assert!(is_later(&chats.posts(his, "sent-2").await));
+    thread.aqua_says("Two.");
+    assert_eq!(chats.hears().await, ("77".to_owned(), "Two.".to_owned()));
+    let paired = chats.posts(his, &format!("88 b1 {code}")).await;
+    assert_eq!(paired.status, 200);
+    assert_eq!(chats.hears().await.0, "88");
+    for message in ["sent-1", "sent-2", "sent-3"] {
+        assert_eq!(chats.posts(his, message).await.status, 200);
+    }
+    chats.hears_nothing().await;
+    // Hers is neither told anything again nor kept waiting for her to write.
+    thread.aqua_says("Three.");
+    assert_eq!(chats.hears().await, ("77".to_owned(), "Three.".to_owned()));
+    assert_eq!(chats.posts(hers, "77 m3 Yes").await.status, 200);
     chats.hears_nothing().await;
 }
 

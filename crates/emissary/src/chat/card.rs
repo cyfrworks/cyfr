@@ -6,8 +6,8 @@
 //! Sanctum words it, says which verdicts may be given from this very chat
 //! and where its person gives any other. Nothing of that is decided here.
 
-use prima::CardId;
 use prima::chat::{Button, ChatVerdict, Outbound, Press};
+use prima::{CardId, StandingId};
 use serde::Deserialize;
 
 /// One item of `system.cards`, as Sanctum words it for this chat.
@@ -68,9 +68,9 @@ impl Card {
         self.state == "open" && !self.verdicts.is_empty()
     }
 
-    /// It as `chat` is shown it, with a button for each verdict that may be
-    /// given from there.
-    pub(super) fn shown(&self, chat: String) -> Outbound {
+    /// It as `chat` of `channel` is shown it, with a button for each verdict
+    /// that may be given from there.
+    pub(super) fn shown(&self, channel: StandingId, chat: String) -> Outbound {
         let mut lines = vec![plain(&self.title)];
         lines.extend(self.sentence.as_deref().map(plain));
         for fact in &self.facts {
@@ -86,6 +86,7 @@ impl Card {
             .map(|verdict| Button {
                 label: label(verdict),
                 press: Press {
+                    channel,
                     card: self.card,
                     revision: self.revision,
                     verdict,
@@ -131,15 +132,26 @@ mod tests {
         serde_json::from_value(card).unwrap()
     }
 
-    fn buttons(out: &Outbound) -> Vec<(&str, String)> {
+    fn channel() -> StandingId {
+        StandingId::mint(1, [1; 10])
+    }
+
+    fn buttons(out: &Outbound) -> Vec<(&str, ChatVerdict)> {
         let each = out.buttons.iter();
-        each.map(|it| (it.label, it.press.to_string())).collect()
+        each.map(|it| {
+            // Which card it is, as it was shown, and where.
+            let (at, revision) = (it.press.channel, it.press.revision);
+            assert_eq!((at, revision), (channel(), 3));
+            assert_eq!(it.press.card.to_string(), CARD);
+            (it.label, it.press.verdict)
+        })
+        .collect()
     }
 
     #[test]
     fn a_card_is_shown_with_what_may_be_answered_there() {
         let link = "https://home.example/#card";
-        let shown = card(&["deny"], Some(link)).shown("77".to_owned());
+        let shown = card(&["deny"], Some(link)).shown(channel(), "77".to_owned());
         let long = format!("{}…", "y".repeat(500));
         assert_eq!(
             shown.body,
@@ -150,9 +162,9 @@ mod tests {
             )
         );
         assert_eq!((&*shown.chat, shown.link.as_deref()), ("77", Some(link)));
-        assert_eq!(buttons(&shown), [("Deny", format!("{CARD}.3.d"))]);
+        assert_eq!(buttons(&shown), [("Deny", ChatVerdict::Deny)]);
 
-        let shown = card(&["deny", "allow_once"], Some(link)).shown("77".to_owned());
+        let shown = card(&["deny", "allow_once"], Some(link)).shown(channel(), "77".to_owned());
         assert!(
             shown
                 .body
@@ -161,12 +173,12 @@ mod tests {
         assert_eq!(
             buttons(&shown),
             [
-                ("Deny", format!("{CARD}.3.d")),
-                ("Allow once", format!("{CARD}.3.o"))
+                ("Deny", ChatVerdict::Deny),
+                ("Allow once", ChatVerdict::AllowOnce)
             ]
         );
-        let shown = card(&["cancel"], None).shown("77".to_owned());
-        assert_eq!(buttons(&shown), [("Cancel", format!("{CARD}.3.c"))]);
+        let shown = card(&["cancel"], None).shown(channel(), "77".to_owned());
+        assert_eq!(buttons(&shown), [("Cancel", ChatVerdict::Cancel)]);
         assert_eq!(shown.link, None);
     }
 
@@ -184,7 +196,7 @@ mod tests {
         assert_eq!(given, ChatVerdict::ALL.map(ChatVerdict::word).into());
         for verdict in table["verdicts"].as_array().unwrap() {
             let verdict = verdict.as_str().unwrap();
-            let shown = card(&[verdict], None).shown(String::new());
+            let shown = card(&[verdict], None).shown(channel(), String::new());
             assert_eq!(shown.buttons.len(), usize::from(given.contains(verdict)));
             assert!(shown.buttons.iter().all(|it| it.label.len() <= 20));
         }

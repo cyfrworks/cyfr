@@ -13,9 +13,9 @@
 mod wire;
 
 use prima::chat::{
-    Base, BridgeCx, BridgeError, BridgeRequest, BridgeResponse, Came, ChatBridge, Credential,
-    Delivered, InboundSink, InvalidBase, Outbound, Platform, Pushed, RawPush, Socket,
-    SocketRequest, Transport, pieces,
+    Base, BridgeCx, BridgeError, BridgeRequest, Came, ChatBridge, Credential, Delivered,
+    InboundSink, InvalidBase, Outbound, Platform, Pushed, RawPush, Socket, SocketRequest,
+    Transport, pieces,
 };
 use prima::dest::Method;
 use prima::json::{self, Value, object};
@@ -55,15 +55,10 @@ impl Discord {
         })
     }
 
-    async fn post(
-        &self,
-        cx: &BridgeCx,
-        path: &str,
-        body: &Value,
-    ) -> Result<BridgeResponse, BridgeError> {
+    fn request(&self, path: &str, body: &Value) -> Result<BridgeRequest, BridgeError> {
         let template = Template::parse("Bot {}").map_err(|_| BridgeError::Malformed)?;
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        let request = BridgeRequest {
+        Ok(BridgeRequest {
             method: Method::Post,
             url: self.api.at(&format!("api/v10/{path}")),
             headers: vec![
@@ -76,8 +71,7 @@ impl Discord {
                 name: "authorization".to_owned(),
                 template,
             },
-        };
-        cx.send(request).await
+        })
     }
 
     /// Opens a socket for the session at `place`, or for a new one.
@@ -165,9 +159,10 @@ impl Discord {
                     if let Some(answers) = answers {
                         // Whoever pressed it waits three seconds for this,
                         // and what comes of it is said in the chat: whether
-                        // Discord is told in time changes nothing.
+                        // Discord is told in time changes nothing. The
+                        // socket is read on meanwhile, or no beat is sent.
                         let seen = object([("type", 6_u64.into())]);
-                        let _ = self.post(cx, &answers, &seen).await;
+                        cx.tells(self.request(answers.path(), &seen)?);
                     }
                 }
                 Heard::Other => {}
@@ -242,7 +237,8 @@ impl ChatBridge for Discord {
             for (nth, text) in texts.iter().enumerate() {
                 let is_last = nth + 1 == texts.len();
                 let buttons = if is_last { &out.buttons[..] } else { &[] };
-                let sent = self.post(cx, &path, &wire::message(text, buttons)).await;
+                let message = self.request(&path, &wire::message(text, buttons))?;
+                let sent = cx.send(message).await;
                 delivered = match sent.and_then(|sent| wire::sent(&sent)) {
                     Ok(message) => Ok(Delivered { message }),
                     Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),

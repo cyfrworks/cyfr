@@ -14,6 +14,8 @@
 mod chat;
 #[path = "emissary/chat_cards.rs"]
 mod chat_cards;
+#[path = "emissary/chat_outage.rs"]
+mod chat_outage;
 #[path = "emissary/chat_posted.rs"]
 mod chat_posted;
 #[path = "emissary/chat_socket.rs"]

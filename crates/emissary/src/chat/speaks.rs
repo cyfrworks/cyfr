@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use prima::chat::{BridgeError, Outbound};
 use prima::task::{Canceller, Token};
-use prima::{Class, Seq, StreamName, ThreadRef};
+use prima::{CardId, Class, Seq, StreamName, ThreadRef};
 use sanctum::{Caller, Event, Paired, RawSubject, Subscription};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -56,11 +56,18 @@ fn told(item: &RawValue) -> Option<String> {
 /// platform's own ids.
 const MAX_SENT: usize = 32;
 
+/// What a message said.
+#[derive(Clone, Copy)]
+enum What {
+    /// An item of a thread.
+    Item(Told),
+    Card(CardId),
+}
+
 /// A message the platform took.
 struct Sent {
     message: String,
-    /// The item of a thread it said. None for a card.
-    said: Option<Told>,
+    said: What,
     /// How often the chat's person had written by then.
     wrote: u64,
 }
@@ -75,6 +82,8 @@ pub(super) struct Chat {
     /// Ends one round of reading, and begins the next from what is kept.
     round: Mutex<Canceller>,
     sent: Mutex<VecDeque<Sent>>,
+    /// The cards that wait and that it was shown.
+    shown: Mutex<BTreeSet<CardId>>,
 }
 
 impl Chat {
@@ -85,6 +94,7 @@ impl Chat {
             ends,
             round: Mutex::new(Token::new().0),
             sent: Mutex::default(),
+            shown: Mutex::default(),
         }
     }
 
@@ -104,7 +114,8 @@ impl Chat {
     /// The platform says that it did not deliver `message` after all, since
     /// the chat's person wrote too long ago. It is said again once they
     /// write: how far the chat was told goes back to before it. False where
-    /// this chat was sent no such message.
+    /// this chat was sent no such message, or that of it is said anew
+    /// already: a platform may say so twice, and late.
     pub(super) async fn unsent(&self, message: &str) -> Result<bool, arca::StoreError> {
         let channel = self.paired.channel;
         let (said, wrote) = {
@@ -114,15 +125,25 @@ impl Chat {
             };
             (sent.said, sent.wrote)
         };
-        if let Some(Told { thread, seq }) = said {
-            let store = self.voice.home.sanctum.store();
-            let before = Seq(seq.0.saturating_sub(1));
-            let on = Told {
-                thread,
-                seq: before,
-            };
-            tables::untells(store, channel, on).await?;
+        match said {
+            What::Item(Told { thread, seq }) => {
+                let store = self.voice.home.sanctum.store();
+                let before = Seq(seq.0.saturating_sub(1));
+                let on = Told {
+                    thread,
+                    seq: before,
+                };
+                tables::untells(store, channel, on).await?;
+            }
+            What::Card(card) => drop(lock(&self.shown).remove(&card)),
         }
+        // All from there on is said anew, each under another id: what is
+        // heard later of these says nothing of that.
+        let is_anew = |it: &Sent| match (it.said, said) {
+            (What::Item(one), What::Item(from)) => one.thread == from.thread && one.seq >= from.seq,
+            _ => it.message == message,
+        };
+        lock(&self.sent).retain(|it| !is_anew(it));
         self.voice.windows.shuts(channel, wrote);
         lock(&self.round).cancel();
         Ok(true)
@@ -200,7 +221,7 @@ impl Round {
                 match voice.says(&out).await {
                     Went::Out { message, wrote } => self.chat.remembers(Sent {
                         message,
-                        said: Some(at),
+                        said: What::Item(at),
                         wrote,
                     }),
                     Went::Nowhere => {}
@@ -225,36 +246,40 @@ impl Round {
         struct Subject {}
         let _one = self.voice.home.opened();
         let mut reading = self.reads("system.cards", &Subject {}, self.voice.over.clone());
-        let mut shown = BTreeSet::new();
+        let chat = &self.chat;
         while let Some(Event { data, .. }) = reading.next().await {
             let Some(card) = read::<Card>(&data) else {
                 continue;
             };
             if !card.is_for_a_chat() {
-                shown.remove(&card.card);
+                lock(&chat.shown).remove(&card.card);
                 continue;
             }
             // Each is said once, however often it changes while it waits.
-            if !shown.insert(card.card) {
+            if !lock(&chat.shown).insert(card.card) {
                 continue;
             }
-            match self.shows(&card.shown(self.chat.paired.chat.clone())).await {
-                Went::Out { message, wrote } => self.chat.remembers(Sent {
+            let shown = card.shown(self.voice.channel, chat.paired.chat.clone());
+            match self.shows(&shown).await {
+                Went::Out { message, wrote } => chat.remembers(Sent {
                     message,
-                    said: None,
+                    said: What::Card(card.card),
                     wrote,
                 }),
                 Went::Nowhere => {}
                 // What waited then may be answered by the time its person
                 // writes: those that wait still are read anew.
                 Went::Later => {
+                    lock(&chat.shown).remove(&card.card);
                     if !self.voice.may_write().await {
                         break;
                     }
-                    shown.clear();
                     reading.begins_anew();
                 }
-                Went::Over => break,
+                Went::Over => {
+                    lock(&chat.shown).remove(&card.card);
+                    break;
+                }
             }
         }
         if !self.voice.over.is_cancelled() {

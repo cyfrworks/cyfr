@@ -17,8 +17,10 @@ use prima::teller::{RequestHead, SendLimits, Template};
 use prima::{Class, Refusal, StandingId};
 use sanctum::cards::Allowed;
 use sanctum::{Attach, Upgrade};
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
+use super::Rights;
 use super::socket::{self, Open};
 use crate::Home;
 
@@ -33,8 +35,17 @@ const LIMITS: SendLimits = SendLimits {
 /// How long a platform may take to open a socket.
 const OPENED_WITHIN: Duration = Duration::from_secs(10);
 
-/// Sends for the bridges of a home.
-pub(super) struct Attached(pub(super) Arc<Home>);
+/// How long a platform may take over what nobody waits for.
+const TOLD_WITHIN: Duration = Duration::from_secs(10);
+
+/// Sends for the bridge of a bot.
+#[derive(Clone)]
+pub(super) struct Attached {
+    pub(super) home: Arc<Home>,
+    pub(super) rights: Arc<Rights>,
+    /// One for each thing that goes on beside.
+    pub(super) asides: Arc<Semaphore>,
+}
 
 /// Why the teller did not do what a bridge asked.
 fn why(refused: &Refusal) -> BridgeError {
@@ -58,7 +69,7 @@ impl Attached {
     /// The leave of `channel` to have a token of its go out. Asked for each
     /// time: once the chat has ended none does.
     async fn allowed(&self, channel: StandingId, with: Credential) -> Result<Allowed, BridgeError> {
-        let cards = self.0.sanctum.cards();
+        let cards = self.home.sanctum.cards();
         let allowed = match with {
             Credential::Bot => cards.channel(channel).await,
             Credential::Opener => cards.opener(channel).await,
@@ -88,7 +99,7 @@ impl Attached {
         let allowed = self.allowed(channel, credential).await?;
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
         let (host, port) = at(&target)?;
-        let address = self.0.site.addresses.pin(host, port).await;
+        let address = self.home.site.addresses.pin(host, port).await;
         let address = address.map_err(|_| BridgeError::Unavailable)?;
         let attach = Attach {
             // A chat's leave is for its channel, and names no one request.
@@ -104,7 +115,7 @@ impl Attached {
             limits: LIMITS,
             body,
         };
-        let custody = self.0.sanctum.custody();
+        let custody = self.home.sanctum.custody();
         let answered = custody.send(allowed, attach).await;
         let mut answered = answered.map_err(|refused| why(&refused))?;
         let mut body = Vec::new();
@@ -131,7 +142,7 @@ impl Attached {
         let url = format!("https://{rest}");
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
         let (host, port) = at(&target)?;
-        let address = self.0.site.addresses.pin(host, port).await;
+        let address = self.home.site.addresses.pin(host, port).await;
         let address = address.map_err(|_| BridgeError::Unavailable)?;
         let key = socket::key()?;
         let upgrade = Upgrade {
@@ -144,7 +155,7 @@ impl Attached {
             message,
             timeout_ms: OPENED_WITHIN.as_millis() as u64,
         };
-        let custody = self.0.sanctum.custody();
+        let custody = self.home.sanctum.custody();
         let relayed = custody.socket(allowed, upgrade).await;
         Open::relayed(relayed.map_err(|refused| why(&refused))?, &key)
     }
@@ -161,10 +172,10 @@ impl Attached {
         // The right to the bot is what lets any of this go out.
         drop(self.allowed(channel, Credential::Opener).await?);
         let (host, port, target) = socket::address(url, near).ok_or(BridgeError::Malformed)?;
-        let address = self.0.site.addresses.pin(&host, port).await;
+        let address = self.home.site.addresses.pin(&host, port).await;
         let address = address.map_err(|_| BridgeError::Unavailable)?;
         let opened = async {
-            let stream = self.0.site.dials.dial(&host, address).await;
+            let stream = self.home.site.dials.dial(&host, address).await;
             let stream = stream.map_err(|_| BridgeError::Unavailable)?;
             Open::over(stream, (&host, port), target).await
         };
@@ -180,6 +191,22 @@ impl Sender for Attached {
         request: BridgeRequest,
     ) -> BoxFuture<'_, Result<BridgeResponse, BridgeError>> {
         Box::pin(self.sent(channel, request))
+    }
+
+    fn tells(&self, channel: StandingId, request: BridgeRequest) {
+        let Ok(aside) = self.asides.clone().try_acquire_owned() else {
+            return;
+        };
+        let (this, one) = (self.clone(), self.home.opened());
+        let right = self.rights.of(channel);
+        let work = async move {
+            tokio::select! {
+                () = right.cancelled() => {}
+                _ = timeout(TOLD_WITHIN, this.sent(channel, request)) => {}
+            }
+            drop((aside, one));
+        };
+        self.home.tasks.effect("chat.aside", Box::pin(work));
     }
 
     fn open(

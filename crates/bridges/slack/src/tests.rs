@@ -3,9 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use prima::CardId;
 use prima::chat::{Button, ChatVerdict, Inbound, Press, Said};
 use prima::testkit::chat::{Transcript, names};
+use prima::{CardId, StandingId};
 
 use super::*;
 
@@ -27,6 +27,7 @@ fn is_message(url: &str) -> bool {
 
 fn press(verdict: ChatVerdict) -> Press {
     Press {
+        channel: StandingId::parse("std_01a09fee-045b-770b-b745-a62792bb8799").unwrap(),
         card: CardId::parse("card_01a09fee-045b-770b-b745-a62792bb8798").unwrap(),
         revision: 3,
         verdict,

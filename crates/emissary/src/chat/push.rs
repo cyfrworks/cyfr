@@ -13,6 +13,7 @@ use prima::secret::Secret;
 use prima::{Class, Refusal, StandingId};
 use sanctum::{Client, MacScheme, PresentedMac};
 
+use super::bot::Bot;
 use super::{Gateway, lock, may_pass};
 use crate::serve::surface;
 use crate::site::only;
@@ -182,16 +183,28 @@ impl Gateway {
                     let taken = bot.takes(message, Some(&posted)).await;
                     taken.map_err(|_| LATER)?;
                 }
-                Pushed::Undelivered(message) => self.unsent(&message).await?,
+                Pushed::Undelivered(message) => {
+                    let channels = sanctum.channels();
+                    let takes = channels.takes_more_than_a_code(&posted).await;
+                    takes.map_err(|why| refused(&why))?;
+                    self.unsent(&bot, &message).await?;
+                }
             }
         }
         Ok(())
     }
 
-    /// Has whichever chat was sent `message` be told it again, once its
-    /// platform lets the bot write there.
-    async fn unsent(&self, message: &str) -> Result<(), Refusal> {
-        let chats: Vec<_> = lock(&self.chats).values().map(|it| it.it.clone()).collect();
+    /// Has whichever chat of `bot` was sent `message` be told it again, once
+    /// its platform lets the bot write there. Another bot's messages may have
+    /// the same ids, and are none of this one's to speak of.
+    async fn unsent(&self, bot: &Bot, message: &str) -> Result<(), Refusal> {
+        let chats: Vec<_> = {
+            let chats = lock(&self.chats);
+            let its = chats
+                .iter()
+                .filter(|(channel, _)| bot.is_read_for(**channel));
+            its.map(|(_, it)| it.it.clone()).collect()
+        };
         for chat in chats {
             if chat.unsent(message).await.map_err(|_| LATER)? {
                 break;

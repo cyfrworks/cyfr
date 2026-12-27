@@ -63,6 +63,10 @@ impl Sender for Api {
         Box::pin(async { answer.unwrap_or(Err(BridgeError::Ended)) })
     }
 
+    fn tells(&self, channel: StandingId, request: BridgeRequest) {
+        drop(self.send(channel, request));
+    }
+
     fn open(
         &self,
         _channel: StandingId,
@@ -330,6 +334,7 @@ const ROBIN: &str = "7000000001";
 
 fn press(verdict: ChatVerdict) -> Press {
     Press {
+        channel: StandingId::parse("std_01a09fee-045b-770b-b745-a62792bb8799").unwrap(),
         card: CardId::parse("card_01a09fee-045b-770b-b745-a62792bb8798").unwrap(),
         revision: 3,
         verdict,

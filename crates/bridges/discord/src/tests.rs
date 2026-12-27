@@ -2,10 +2,11 @@
 // Copyright 2026 CYFR Works Inc.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use prima::CardId;
-use prima::chat::{Button, ChatVerdict, Inbound, Press, Said};
-use prima::testkit::chat::{Transcript, names};
+use prima::chat::{BridgeResponse, Button, ChatVerdict, Inbound, Press, Said, Sender};
+use prima::testkit::chat::{Played, Transcript, done, names};
+use prima::{CardId, StandingId};
 use serde_json::{Value as Json, json};
 
 use super::*;
@@ -50,6 +51,7 @@ fn goes_on() -> Transcript {
 
 fn press(verdict: ChatVerdict) -> Press {
     Press {
+        channel: StandingId::parse("std_01a09fee-045b-770b-b745-a62792bb8799").unwrap(),
         card: CardId::parse("card_01a09fee-045b-770b-b745-a62792bb8798").unwrap(),
         revision: 3,
         verdict,
@@ -447,4 +449,81 @@ fn it_is_a_bridge_the_gateway_can_hold() {
     assert_eq!(held.parse_push(&push), Err(BridgeError::Malformed));
     let plain = "http://gateway.discord.gg/".to_owned();
     assert!(Discord::new(API.to_owned(), plain).is_err());
+}
+
+/// The token a press is answered with lets whoever has it speak for the bot
+/// there. Nothing that is made of the event prints it.
+#[test]
+fn the_token_of_a_press_is_printed_by_nothing() {
+    let frames = transcript("button-pressed").frames();
+    let (false, event) = &frames[0] else {
+        panic!("the press comes first")
+    };
+    let token = event["d"]["token"].as_str().unwrap();
+    let (heard, _) = wire::heard(&event.to_string()).unwrap();
+    let shown = format!("{heard:?} {heard:#?}");
+    assert!(shown.contains("[redacted]"), "{shown}");
+    assert!(!shown.contains(token), "{shown}");
+    let Heard::Said {
+        answers: Some(answers),
+        ..
+    } = heard
+    else {
+        panic!("a press is answered")
+    };
+    // It goes where it is for, and only there.
+    assert!(answers.path().contains(token));
+    let request = bridge().request(answers.path(), &object([])).unwrap();
+    assert!(request.url.contains(token));
+    assert!(!format!("{request:?}").contains(token));
+}
+
+/// A platform that never answers a request, and says over its socket what
+/// a transcript has.
+struct Silent(Arc<Played>);
+
+impl Sender for Silent {
+    fn send(
+        &self,
+        _: StandingId,
+        _: BridgeRequest,
+    ) -> BoxFuture<'_, Result<BridgeResponse, BridgeError>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn tells(&self, channel: StandingId, request: BridgeRequest) {
+        self.0.tells(channel, request);
+    }
+
+    fn open(
+        &self,
+        channel: StandingId,
+        request: SocketRequest,
+    ) -> BoxFuture<'_, Result<Box<dyn Socket>, BridgeError>> {
+        self.0.open(channel, request)
+    }
+}
+
+/// The bot says that it is there however long Discord takes over an answer:
+/// a press is answered beside what is read, and the beat after it is sent.
+#[test]
+fn an_answer_that_is_slow_holds_up_no_beat() {
+    let beats = json!([
+        { "by": "bridge", "frame": { "op": 1, "d": 9 } },
+        { "by": "platform", "frame": { "op": 11 } },
+        { "by": "bridge", "frame": { "op": 1, "d": 9 } },
+    ]);
+    let played = goes_on()
+        .then(transcript("button-pressed"))
+        .then(Transcript::of_steps("beats", &beats))
+        .plays();
+    let sender = Arc::new(Silent(played.clone()));
+    let cx = BridgeCx::new(StandingId::mint(1, [1; 10]), Some(place(20)), sender);
+    // `done` fails where the bridge waits for anything.
+    assert_eq!(
+        done(bridge().run(&cx, played.clone())),
+        Err(BridgeError::Ended)
+    );
+    assert_eq!(played.took().len(), 1);
+    played.is_over();
 }

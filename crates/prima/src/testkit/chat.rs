@@ -55,6 +55,8 @@ impl Step {
 #[derive(Debug, Clone)]
 pub struct Transcript {
     name: String,
+    /// What its platform signs what it posts with, where it does.
+    signed_with: Option<String>,
     steps: VecDeque<Step>,
 }
 
@@ -80,7 +82,11 @@ impl Transcript {
     pub fn read(folder: &str, name: &str) -> Self {
         let path: PathBuf = Path::new(folder).join(format!("{name}.json"));
         let read = parse(&text_of(&path)).unwrap_or_else(|why| panic!("{name}: {why}"));
-        Self::of_exchange(name, &read["exchange"])
+        let signed_with = read.get("signed_with").and_then(Value::as_str);
+        Self {
+            signed_with: signed_with.map(str::to_owned),
+            ..Self::of_exchange(name, &read["exchange"])
+        }
     }
 
     fn of_exchange(name: &str, exchange: &Value) -> Self {
@@ -103,6 +109,7 @@ impl Transcript {
         let steps = steps.filter(|step| !(step.by_bridge && step.what == "close"));
         Self {
             name: name.to_owned(),
+            signed_with: None,
             steps: steps.collect(),
         }
     }
@@ -143,8 +150,11 @@ impl Transcript {
         let is_connect = |step: &Step| step.what == "connect";
         let at = self.steps.iter().position(is_connect);
         let after = self.steps.split_off(at.unwrap_or(self.steps.len()));
-        let name = self.name.clone();
-        (self, Self { name, steps: after })
+        let rest = Self {
+            steps: after,
+            ..self.clone()
+        };
+        (self, rest)
     }
 
     /// Every frame, with whether it is the bridge's.
@@ -164,6 +174,11 @@ impl Transcript {
     /// Those requests alone.
     pub fn of(self, sends: impl Fn(&str) -> bool) -> Self {
         self.parted(sends, true)
+    }
+
+    /// The secret every delivery of it is signed with.
+    pub fn signed_with(&self) -> Option<&str> {
+        self.signed_with.as_deref()
     }
 
     /// What the platform posted, in order: the headers and the body.
@@ -344,6 +359,10 @@ impl Sender for Played {
         let status = status.try_into().unwrap();
         let body = body.into_bytes();
         Box::pin(async move { Ok(BridgeResponse { status, body }) })
+    }
+
+    fn tells(&self, channel: StandingId, request: BridgeRequest) {
+        drop(self.send(channel, request));
     }
 
     fn open(

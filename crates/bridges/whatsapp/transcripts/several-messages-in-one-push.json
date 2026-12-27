@@ -10,6 +10,7 @@
     "How Meta spreads several updates over entry, changes and messages.",
     "Whether letters outside ASCII are sent as themselves or as \\u escapes; either way the signature is over the bytes as posted."
   ],
+  "signed_with": "not-a-real-app-secret",
   "exchange": [
     {
       "by": "platform",

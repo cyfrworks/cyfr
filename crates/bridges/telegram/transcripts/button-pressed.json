@@ -70,15 +70,15 @@
                       [
                         {
                           "text": "Deny",
-                          "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d"
+                          "callback_data": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAd3"
                         },
                         {
                           "text": "Cancel",
-                          "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c"
+                          "callback_data": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAc3"
                         },
                         {
                           "text": "Allow once",
-                          "callback_data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+                          "callback_data": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3"
                         }
                       ],
                       [
@@ -91,7 +91,7 @@
                   }
                 },
                 "chat_instance": "-3000000000000000001",
-                "data": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+                "data": "AaCf7gRbdwu3RaYnkruHmQAaCf7gRbdwu3RaYnkruHmAo3"
               }
             }
           ]

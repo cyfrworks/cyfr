@@ -5,6 +5,7 @@
   ],
   "changed": "Transcribed from the documentation, not captured from a live account. The signature is the one computed for signed-push. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
   "unverified": [],
+  "signed_with": "not-a-real-app-secret",
   "exchange": [
     {
       "by": "platform",

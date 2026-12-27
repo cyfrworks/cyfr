@@ -9,6 +9,7 @@
     "That a retry is the same byte for byte, and so has the same signature.",
     "The Graph API's general webhook page says 36 hours where the WhatsApp page says 7 days."
   ],
+  "signed_with": "not-a-real-app-secret",
   "exchange": [
     {
       "by": "platform",

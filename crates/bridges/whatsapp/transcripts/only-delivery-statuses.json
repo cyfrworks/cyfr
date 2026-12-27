@@ -8,6 +8,7 @@
   "unverified": [
     "That three statuses come in one push; the pages describe a webhook for each and allow any to be put together."
   ],
+  "signed_with": "not-a-real-app-secret",
   "exchange": [
     {
       "by": "platform",

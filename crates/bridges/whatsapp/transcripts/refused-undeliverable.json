@@ -10,6 +10,7 @@
     "The title of 131026; the page no longer lists titles.",
     "That v27.0 is a released Graph API version: every WhatsApp example uses it, while the Graph API change log opened lists v26.0 as the newest."
   ],
+  "signed_with": "not-a-real-app-secret",
   "exchange": [
     {
       "by": "bridge",

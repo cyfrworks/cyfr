@@ -4,6 +4,7 @@
 //! What Discord says, read as far as this bridge uses it, and what it is
 //! told.
 
+use std::fmt;
 use std::time::Duration;
 
 use prima::chat::{BridgeError, BridgeResponse, Button, ChatVerdict, Inbound, Press, Said};
@@ -81,8 +82,25 @@ pub(crate) fn beats(last: Option<u64>) -> String {
     json::write(&object([("op", 1_u64.into()), ("d", last)]))
 }
 
+/// Where Discord is told that a press was seen, below the API's own address.
+/// It has a token of its own in it, which lets whoever has it speak for the
+/// bot there: it is printed by nothing.
+pub(crate) struct Answers(String);
+
+impl Answers {
+    pub(crate) fn path(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Answers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
 /// One thing said over a socket.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum Heard {
     Hello {
         every: Duration,
@@ -103,8 +121,8 @@ pub(crate) enum Heard {
     Resumed,
     Said {
         message: Inbound,
-        /// Where Discord is told that a press was seen.
-        answers: Option<String>,
+        /// Where a press is answered.
+        answers: Option<Answers>,
     },
     Other,
 }
@@ -211,7 +229,7 @@ fn pressed(of: &Value) -> Option<Heard> {
     };
     Some(Heard::Said {
         message,
-        answers: Some(format!("interactions/{id}/{token}/callback")),
+        answers: Some(Answers(format!("interactions/{id}/{token}/callback"))),
     })
 }
 

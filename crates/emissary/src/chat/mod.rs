@@ -28,13 +28,13 @@ use prima::{Class, EntryId, StandingId};
 use sanctum::{CHANNELS, Channel, Paired};
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 use tokio::time::sleep;
 
 use crate::{Home, tables};
 use bot::Bot;
 use speaks::Chat;
-use voice::Voice;
+use voice::{MAX_ASIDES, Voice};
 
 /// How often the gateway looks which chats there are, when nothing told it
 /// that they changed.
@@ -46,11 +46,16 @@ const LOOK_AGAIN: Duration = Duration::from_secs(30);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(2 * 60);
 const REFUSED_RETRY: Duration = Duration::from_secs(5 * 60);
+/// How long a connection to a platform lasts at the least that was any good.
+/// What ends sooner and took no message is one more failure, whatever its
+/// platform said of it: the next wait is longer still.
+const HEALTHY: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) struct Gateway {
     home: Arc<Home>,
     bridges: Vec<Arc<dyn ChatBridge>>,
     windows: Arc<Windows>,
+    rights: Arc<Rights>,
     bots: Mutex<HashMap<BotId, Kept<Bot>>>,
     chats: Mutex<BTreeMap<StandingId, Kept<Chat>>>,
 }
@@ -83,6 +88,7 @@ impl Gateway {
             home,
             bridges: bridges.into_iter().map(Arc::from).collect(),
             windows: Arc::default(),
+            rights: Arc::default(),
             bots: Mutex::default(),
             chats: Mutex::default(),
         }
@@ -124,6 +130,9 @@ impl Gateway {
             live.iter()
                 .any(|it| it.channel == *id && it.paired.is_some())
         };
+        // First of all, so that nothing more is said by one that ended.
+        self.rights
+            .keeps(|id| live.iter().any(|it| it.channel == *id));
         lock(&self.bots).retain(|bot, it| it.stays(by_bot.contains_key(bot)));
         lock(&self.chats).retain(|channel, it| it.stays(paired(channel)));
         self.windows.keeps(paired);
@@ -164,6 +173,8 @@ impl Gateway {
             home: self.home.clone(),
             bridge,
             windows: self.windows.clone(),
+            rights: self.rights.clone(),
+            asides: Arc::new(Semaphore::new(MAX_ASIDES)),
             channel,
             over,
         }
@@ -222,6 +233,32 @@ impl Drop for Carries<'_> {
         for it in std::mem::take(&mut *lock(&self.0.chats)).values() {
             it.over.cancel();
         }
+        self.0.rights.keeps(|_| false);
+    }
+}
+
+/// The right of each channel to be spoken for, for as long as it is carried.
+/// Whatever goes out by one ends with it, a message on its way above all.
+#[derive(Default)]
+struct Rights(Mutex<HashMap<StandingId, (Canceller, Token)>>);
+
+impl Rights {
+    /// Cancelled once `channel` is carried no more. One that is given back is
+    /// carried by another right.
+    fn of(&self, channel: StandingId) -> Token {
+        let mut all = lock(&self.0);
+        all.entry(channel).or_insert_with(Token::new).1.clone()
+    }
+
+    /// Ends those of every channel but the ones that are `there`.
+    fn keeps(&self, there: impl Fn(&StandingId) -> bool) {
+        lock(&self.0).retain(|channel, (right, _)| {
+            let stays = there(channel);
+            if !stays {
+                right.cancel();
+            }
+            stays
+        });
     }
 }
 
