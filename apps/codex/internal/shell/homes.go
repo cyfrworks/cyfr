@@ -80,8 +80,12 @@ func ownFolder(name string) (string, error) {
 // invitation it came with (Selection.Unlist). Name is what this computer
 // calls that CYFR, the person's own name for it or the one it was given as
 // it was added (HomeList.name), "" for a folder's, which its folder names.
+// Home is the id of a folder's CYFR where its address does not tell it from
+// another that was set up there before it (desktop.Local.Home), "" anywhere
+// else: the entry is that CYFR's alone.
 type ClientRecord struct {
 	Project     string          `json:"project,omitempty"`
+	Home        string          `json:"home,omitempty"`
 	Link        string          `json:"link,omitempty"`
 	InstallKey  string          `json:"install_key,omitempty"`
 	ClientID    string          `json:"client_id,omitempty"`
@@ -437,8 +441,11 @@ func (f Homes) Select(home string, from Row) (*Selection, error) {
 // SelectLocal begins selecting the CYFR at home set up in project, a local
 // project's absolute directory, from a row or an address (Row); it writes
 // nothing. An address the list holds as a CYFR elsewhere, or as another
-// folder's, is refused.
-func (f Homes) SelectLocal(home, project string, from Row) (*Selection, error) {
+// folder's, is refused. id is that CYFR's own (ClientRecord.Home): where the
+// folder's entry is of another, one that is there no more, the selection
+// begins as one the list does not hold, with no client of that other's, and
+// its entry takes the other's place once it is written.
+func (f Homes) SelectLocal(home, project, id string, from Row) (*Selection, error) {
 	rec, bound, err := f.selecting(home, from)
 	if err != nil {
 		return nil, err
@@ -448,6 +455,9 @@ func (f Homes) SelectLocal(home, project string, from Row) (*Selection, error) {
 		return nil, fmt.Errorf("this computer lists %s as a CYFR elsewhere, not as the one in %s", home, project)
 	case rec.Generation != 0 && rec.Project != project:
 		return nil, fmt.Errorf("this computer lists %s as the CYFR in %s, not as the one in %s", home, rec.Project, project)
+	}
+	if rec.Home != id {
+		rec = ClientRecord{Generation: rec.Generation, Home: id}
 	}
 	rec.Project = project
 	return &Selection{file: f, home: home, rec: rec, bound: bound}, nil
@@ -481,6 +491,13 @@ func (s *Selection) Load() (ClientRecord, error) {
 	return s.rec, nil
 }
 
+// entry is the selected CYFR's own entry in l, if l holds one: an entry of
+// another CYFR that was at its address before is none of its.
+func (s *Selection) entry(l *HomeList) (rec ClientRecord, held bool) {
+	rec, held = l.Homes[s.home]
+	return rec, held && rec.Home == s.rec.Home
+}
+
 // Update applies change to the selected CYFR's record, and to its entry
 // while nothing about its address changed since the selection read it or
 // last wrote it (bound): to the entry the list holds, or, where it holds
@@ -498,7 +515,7 @@ func (s *Selection) Update(change func(*ClientRecord) bool) error {
 		if l.at(s.home) != s.bound {
 			return false
 		}
-		cur, held := l.Homes[s.home]
+		cur, held := s.entry(l)
 		switch {
 		case held:
 			before := cur
@@ -562,7 +579,7 @@ func (s *Selection) Commit() error {
 			refused = fmt.Errorf("this computer's list changed at %s meanwhile", s.home)
 			return false
 		}
-		if _, held := l.Homes[s.home]; !held {
+		if _, held := s.entry(l); !held {
 			cur := l.add(s.home, s.rec)
 			added = &cur
 		}

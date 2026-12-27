@@ -52,6 +52,7 @@ thread=(contracts/catalog/thread.yaml contracts/generated/conformance/thread.jso
 
 begin 'a part of its own is tested by its own row, and what a merge or a home is run with by the scripts tests'
 [ "$(planned scripts/v2/measure/hosting/hostd/main.go)" = "$every vocabulary hostd scripts-test" ] || fail "hostd: $(cat "$S/out")"
+[ "$(planned tests/lib/home.mjs)" = "$every harness" ] || fail "the harness: $(cat "$S/out")"
 [ "$(planned deploy/v2/files)" = "$every scripts-test" ] || fail "the stack: $(cat "$S/out")"
 
 begin 'the table holds no row that runs Elixir'

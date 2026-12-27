@@ -33,9 +33,7 @@ var accessLinkCmd = &cobra.Command{
 
   on      turns the link on (CYFR_LINK=on in .env, as the first run writes it): the link service starts beside cyfr, and once it serves, the link is printed, with its QR code at a terminal
   off     turns it off (CYFR_LINK leaves .env) and stops the link service: the CYFR app no longer reaches this server
-  show    prints the link, with its QR code at a terminal, or while no one is set up on CYFR its setup link, the link with /setup#<token>, which sets up its first person from the CYFR app
-  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its private address and its link change, so every installation of the CYFR app must be given the new link, and everyone signed in at the old address signs in again, as the change lists first; a running CYFR starts again with it
-
+` + linkShowHow + linkRotateHow + `
 on, off and rotate show the change first and make it once confirmed, or with --yes; with no terminal to confirm on and no --yes they show it and change nothing. on and off change .env and restart what was running as 'cyfr access browser' does, and 'cyfr access --resume' finishes a change an interruption left. The link service keeps the relay region it first chose in a volume of its own, so the link stays the same across its restarts. show exits 1 when the link is off or not ready yet.`,
 	Example: `  cyfr access link show
   cyfr access link off
@@ -221,8 +219,9 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	if err != nil {
 		return fmt.Errorf("generate %s: %w", link.KeyVar, err)
 	}
-	// The change as shown: the new private address by name where this
-	// key is the one written, a new one where the change is not made; then
+	// The change as shown (rotateShown): the new private address by name
+	// where this key is the one written, a new one where the change is not
+	// made; then, where that address is the key's (rotateMovesAddress),
 	// what changes with an address, as the engine lists it, unless no one
 	// can be signed in at the old one (accessChange.consequences: CYFR
 	// never booted here, or, read under the lock, its log says no one is
@@ -240,7 +239,10 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		if made {
 			shown = next
 		}
-		fmt.Fprintf(out, "This gives CYFR a new tunnel key. Its private address changes from %s to %s, and its link changes, so every installation of the CYFR app must be given the new link; each stays on the device list.\n", words.Private, shown)
+		fmt.Fprintln(out, rotateShown(words.Private, shown))
+		if !rotateMovesAddress {
+			return head, next, nil
+		}
 		c := accessChange{fresh: neverBooted(), read: setUpUnknown}
 		if made && !c.fresh {
 			c.read = readSetUp(ctx, e, head)
@@ -295,7 +297,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		if written != nil {
 			return fmt.Errorf("The new tunnel key could not be written to .env (%v). Nothing was changed.", written)
 		}
-		fmt.Fprintf(out, "Done. CYFR's private address is %s now, and its link is new. CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.\n", next)
+		fmt.Fprintf(out, "Done. %s. CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.\n", rotateMade(next))
 		return nil
 	}
 	// The start closes the hold whatever it answers.
@@ -309,7 +311,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	case started != nil && !errors.As(started, &local):
 		return fmt.Errorf("CYFR has its new tunnel key in .env, but it did not start again (%v); `cyfr up` starts it with the new key.", started)
 	}
-	fmt.Fprintf(out, "Done. CYFR's private address is %s now, and its link is new: give every installation of the CYFR app the new link.\n", next)
+	fmt.Fprintf(out, "Done. %s: give %s the new link.\n", rotateMade(next), linkTakers)
 	if head.Link() {
 		l, err := readyLink(ctx, e, head, linkWait, out)
 		sayLink(out, l, err, setupTokenFor(ctx, e, head))

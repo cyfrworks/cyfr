@@ -169,7 +169,7 @@ fn a_session_is_over_and_nothing_runs_from_wherever_the_home_ended() {
         });
         let how_far = how_far.unwrap_or_else(|_| panic!("{how}: it waits for {}", waits.get()));
         match ended.at {
-            Some((point, _)) => came.lock().unwrap().push((how_far, point)),
+            Some(at) => came.lock().unwrap().push((how_far, at.point)),
             None => assert_eq!(how_far, Came::Deleted, "{how}"),
         }
         places

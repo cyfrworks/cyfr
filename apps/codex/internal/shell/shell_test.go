@@ -1915,7 +1915,7 @@ func TestSelection_ARefusedFirstHelloLeavesTheWorkingRecord(t *testing.T) {
 	home.setupUsed = true
 	home.mu.Unlock()
 	file := Homes(filepath.Join(t.TempDir(), "homes.json"))
-	box, err := file.SelectLocal("http://localhost:4000", "/home/ada/cyfr", Typed)
+	box, err := file.SelectLocal("http://localhost:4000", "/home/ada/cyfr", "", Typed)
 	if err == nil {
 		err = box.Commit()
 	}

@@ -14,6 +14,7 @@ name: V2 suites
 #   runner      the carried runner
 #   codex       the carried command line, as V2 builds it
 #   hostd       the stand-in for the hosting daemon, with the race detector
+#   harness     what the release proofs stand on, against stand-ins
 #   stack       a home's image, and its two programs as two users, and that
 #               the one never has what the other keeps for it
 #   prism-rings   what each ring of Prism is kept from, in three browsers
@@ -230,6 +231,23 @@ jobs:
 
       - name: Test it with the race detector
         run: scripts/v2/hostd.sh
+
+  harness:
+    name: What the release proofs stand on
+    if: contains(inputs.suites, 'harness')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Test it against stand-ins
+        run: scripts/v2/harness.sh
 
   stack:
     name: A home's image, and its two users

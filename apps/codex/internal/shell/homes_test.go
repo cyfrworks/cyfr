@@ -5,6 +5,7 @@ package shell
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -94,7 +95,7 @@ func TestTheListKeepsEachCYFRsStandingApart(t *testing.T) {
 
 	// A folder's CYFR: the address is that folder's, never a CYFR
 	// elsewhere's, and never another folder's.
-	here, err := f.SelectLocal(box, "/home/ada/cyfr", Typed)
+	here, err := f.SelectLocal(box, "/home/ada/cyfr", "", Typed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,11 +108,74 @@ func TestTheListKeepsEachCYFRsStandingApart(t *testing.T) {
 	if _, err := f.Select(box, Typed); err == nil || !strings.Contains(err.Error(), "/home/ada/cyfr") {
 		t.Fatalf("a folder's entry was taken as a CYFR elsewhere: %v", err)
 	}
-	if _, err := f.SelectLocal(box, "/home/ada/other", Typed); err == nil {
+	if _, err := f.SelectLocal(box, "/home/ada/other", "", Typed); err == nil {
 		t.Fatal("another folder took a folder's address")
 	}
-	if _, err := f.SelectLocal(a, "/home/ada/cyfr", Typed); err == nil {
+	if _, err := f.SelectLocal(a, "/home/ada/cyfr", "", Typed); err == nil {
 		t.Fatal("a folder took a CYFR elsewhere's address")
+	}
+}
+
+// A folder's entry is of one CYFR, by its id. Another that is set up there at
+// the same address is selected as one the list does not hold, whatever the
+// person pressed: with no client and no name of the one before, whose place it
+// takes once it is written, and not before. The same one keeps all it had.
+func TestAnotherCYFRInTheSameFolderIsNoneOfTheOneBefore(t *testing.T) {
+	const at, folder = "http://localhost:4000", "/home/ada/cyfr"
+	admits := func(client string) func(*ClientRecord) bool {
+		return func(c *ClientRecord) bool {
+			c.ClientID, c.Certificate = client, json.RawMessage(`{"client":"`+client+`"}`)
+			return true
+		}
+	}
+	for name, writes := range map[string]func(*Selection) error{
+		"admitted": func(s *Selection) error { return s.Update(admits("pcl_b")) },
+		"opened":   (*Selection).Commit,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := Homes(filepath.Join(t.TempDir(), "homes.json"))
+			selects := func(id string, from Row) *Selection {
+				t.Helper()
+				s, err := f.SelectLocal(at, folder, id, from)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			err := errors.Join(selects("one", Typed).Update(admits("pcl_a")), f.Name(at, "Mine"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			had := listOf(t, f).Homes[at]
+			if rec, _ := selects("one", Typed).Load(); !sameRecord(rec, had) || rec.ClientID != "pcl_a" || rec.Name != "Mine" {
+				t.Fatalf("the same CYFR is selected as %+v", rec)
+			}
+			row, _, err := f.Row(at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, late := selects("two", row), selects("one", row)
+			if rec, _ := next.Load(); rec.ClientID != "" || rec.Certificate != nil || rec.Name != "" || rec.Admitted || rec.Home != "two" {
+				t.Errorf("another CYFR is selected as %+v", rec)
+			}
+			// What a shell drops of a standing it never had writes nothing.
+			if err := next.Update(func(c *ClientRecord) bool { c.Certificate = nil; return true }); err != nil {
+				t.Error(err)
+			}
+			if rec := listOf(t, f).Homes[at]; !sameRecord(rec, had) {
+				t.Errorf("before it is written the list holds %+v", rec)
+			}
+			if err := writes(next); err != nil {
+				t.Fatal(err)
+			}
+			rec := listOf(t, f).Homes[at]
+			if rec.Home != "two" || rec.Project != folder || rec.ClientID == "pcl_a" || rec.Generation <= had.Generation {
+				t.Errorf("the list holds %+v", rec)
+			}
+			if err := late.Commit(); err == nil {
+				t.Error("the CYFR before took its place back")
+			}
+		})
 	}
 }
 
@@ -237,7 +301,7 @@ func TestASelectionBegunFromARowAddsNoCYFR(t *testing.T) {
 	if _, err := f.Select(a, row); !IsUnkept(err) {
 		t.Fatalf("a row forgotten before its selection began was selected: %v", err)
 	}
-	if _, err := f.SelectLocal(a, "/home/ada/cyfr", row); !IsUnkept(err) {
+	if _, err := f.SelectLocal(a, "/home/ada/cyfr", "", row); !IsUnkept(err) {
 		t.Fatalf("a row forgotten before its folder's selection began was selected: %v", err)
 	}
 	unheld("a selection of a row forgotten")
@@ -377,7 +441,7 @@ func TestEachCYFRHasANameOfItsOwn(t *testing.T) {
 	if name(z) != "Work" || name(a) != "CYFR 2" || name(m) != "CYFR" {
 		t.Fatalf("after a rename, named %q, %q and %q", name(z), name(a), name(m))
 	}
-	here, err := f.SelectLocal(box, "/home/ada/cyfr", Typed)
+	here, err := f.SelectLocal(box, "/home/ada/cyfr", "", Typed)
 	if err == nil {
 		err = here.Commit()
 	}
