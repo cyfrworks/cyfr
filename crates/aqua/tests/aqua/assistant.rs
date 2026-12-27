@@ -797,6 +797,20 @@ async fn a_new_athanor_is_given_what_the_release_ships_of_aqua() {
     assert_eq!(packs(&home).await.len(), 1);
 }
 
+#[tokio::test]
+async fn an_athanor_whose_seeder_brings_nothing_is_passed_and_stays_as_it_ships() {
+    let open = |parts| sanctum::testing::AllowGate::default().sanctum(parts);
+    let seeder: Arc<dyn AthanorSeeder> = Arc::new(aqua::testkit::NoSeed);
+    let parts = sanctum::testing::Parts::default();
+    let home = super::turns::home_seeded(Scripted::default(), parts, open, Some(seeder));
+    testing::resident(&home.sanctum, me()).await;
+    let made = sanctum::AthanorMade { person: me() };
+    owes(&home, sanctum::ATHANOR_MADE, me().to_string(), json!(made)).await;
+    hears(&home, "aqua.fill").await;
+    assert_eq!(crew(&home).await[0].revision, 0);
+    assert!(packs(&home).await.is_empty());
+}
+
 /// A workspace thread of `me`'s.
 async fn workspace(home: &Home) -> prima::ThreadId {
     let made = json!({ "title": "Mornings" });

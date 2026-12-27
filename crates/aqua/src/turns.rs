@@ -300,8 +300,10 @@ pub(crate) struct Turns<'r, 't, 'x> {
 
 impl Turns<'_, '_, '_> {
     /// Begins a turn that answers what `thread` holds unanswered, unless one
-    /// goes on there: that one's end begins the next. A turn that ended at a
-    /// card its person has settled since goes on first.
+    /// is carried on there: that one's end begins the next. One that goes on
+    /// and that nobody carries waits at a card, or was left so by a home
+    /// that closed: what its person says next ends it, and is answered. A
+    /// turn that ended at a card its person has settled since goes on first.
     pub(crate) fn begin(&self, thread: ThreadId) -> Result<Option<Begun>, Refusal> {
         if let Some(turn) = self.live(thread)? {
             if self.hand.has(Doing::Carrying(turn.id)) {

@@ -20,6 +20,7 @@ use aqua::ops::{
 use aqua::ports::Capture;
 use aqua_core::MessageKind;
 use arca::{AthanorRead, Lane};
+use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{RunHandlers, RunStart};
 use opus::testkit::Scripted;
@@ -117,7 +118,8 @@ impl Handlers for Owners {
     }
 }
 
-/// The steps Aqua's rows hold open, and no run's attempt.
+/// The turns Aqua's rows say are carried on, and the attempts Opus's hold
+/// open.
 #[derive(Default)]
 pub(crate) struct Steps {
     /// How often a transaction asked.
@@ -156,7 +158,8 @@ impl ExecutionFences for Steps {
         }
         match execution {
             Execution::Turn { turn, fence } => aqua::ports::Fences.holds(rows, turn, fence),
-            Execution::Run { .. } => Ok(false),
+            // What a program is opened by is an attempt of Opus's own.
+            Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
         }
     }
 }
@@ -164,16 +167,28 @@ impl ExecutionFences for Steps {
 /// The turns a home was handed to carry on, each to be started as often as a
 /// test likes.
 #[derive(Default)]
-struct Handed(Mutex<Vec<Work>>);
+struct Handed(Mutex<Vec<Work>>, AtomicBool);
 
 impl Tasks for Handed {
-    fn effect(&self, name: &'static str, _work: BoxFuture<'static, ()>) {
-        unreachable!("{name}: Aqua waits for all it does")
+    fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
+        // Only a home whose programs run somewhere starts any.
+        assert!(
+            self.1.load(Ordering::Relaxed),
+            "{name}: Aqua waits for all it does"
+        );
+        tokio::spawn(work);
     }
 
     fn run(&self, name: &'static str, work: Work) {
-        assert_eq!(name, "aqua.turn");
-        self.0.lock().unwrap().push(work);
+        if name == "aqua.turn" {
+            self.0.lock().unwrap().push(work);
+        } else {
+            assert!(
+                self.1.load(Ordering::Relaxed),
+                "{name} is nothing of Aqua's"
+            );
+            tokio::spawn(work(Token::default()));
+        }
     }
 }
 
@@ -224,6 +239,47 @@ pub(crate) fn home_seeded(
     open: impl FnOnce(Parts) -> Sanctum,
     seeder: Option<Arc<dyn AthanorSeeder>>,
 ) -> Home {
+    let scripted = runs.clone();
+    let opus = move |sanctum, compendium| scripted.opus(sanctum, compendium);
+    home_built(runs, parts, open, seeder, opus)
+}
+
+/// A home whose people's programs run at `backends`, and whose Opus speaks
+/// to it as to a Locus.
+pub(crate) fn home_with_programs(at: opus::BackendsEndpoint) -> Home {
+    use opus::testkit::locus::worker::{SERVICE, root};
+    let endpoint = opus::LocusEndpoint {
+        worker: "http://127.0.0.1:1".to_owned(),
+        service: SERVICE.to_owned(),
+        host_api: "http://127.0.0.1:1".to_owned(),
+        root: root(),
+        builds: None,
+        egress: opus::EgressPolicy::default(),
+        backends: Some(at),
+    };
+    let opus = move |sanctum, compendium| {
+        let locus = Arc::new(opus::LocusClient::new(Some(endpoint)));
+        let packs = Arc::new(aqua::ports::Packs);
+        Opus::new(sanctum, compendium, locus, packs, Arc::new(NoQuota))
+    };
+    let parts = Parts {
+        tools: Arc::new(opus::ports::ToolTable),
+        ..Parts::default()
+    };
+    let open = |parts| AllowGate::default().sanctum(parts);
+    let home = home_built(Scripted::default(), parts, open, None, opus);
+    // What a program's service starts beside the turn goes on by itself.
+    home.tasks.1.store(true, Ordering::Relaxed);
+    home
+}
+
+fn home_built(
+    runs: Scripted,
+    parts: Parts,
+    open: impl FnOnce(Parts) -> Sanctum,
+    seeder: Option<Arc<dyn AthanorSeeder>>,
+    opus: impl FnOnce(Arc<Sanctum>, Arc<Compendium>) -> Opus,
+) -> Home {
     let (owners, tasks) = (Arc::new(Owners::default()), Arc::new(Handed::default()));
     let steps = Arc::new(Steps::default());
     let parts = Parts {
@@ -236,7 +292,7 @@ pub(crate) fn home_seeded(
     let domains = [compendium::DOMAIN, opus::DOMAIN, aqua::DOMAIN];
     let sanctum = Arc::new(open(parts.with_domains(&domains)));
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
-    let opus = Arc::new(runs.opus(sanctum.clone(), compendium.clone()));
+    let opus = Arc::new(opus(sanctum.clone(), compendium.clone()));
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
     assert!(owned.is_ok());
     let aqua = Aqua::new(sanctum.clone(), compendium, opus.clone(), Arc::new(NoQuota));
