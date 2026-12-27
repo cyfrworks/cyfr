@@ -2,17 +2,19 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `aqua.wake`: what a schedule or a webhook bound to a thread says when
-//! it fires, and what a page that draws the thread says, is said in that
-//! thread, and the turn that answers it begins, in the commit that passes the
-//! record.
+//! it fires, what a page that draws the thread says, and what its person did
+//! with a control of its canvas, is said in that thread, and the turn that
+//! answers it begins, in the commit that passes the record.
 
 use arca::{AthanorTx, Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
+use canvas::{ACTED, Acted};
 use compendium::{FRAME_SENT, FrameSent, Kept};
 use opus::{SCHEDULE_FIRED, ScheduleFired, WEBHOOK_RECEIVED, WebhookReceived};
 use prima::json::{self, Value};
 use prima::{Class, Refusal, ScopeSet, ThreadRef};
 use sanctum::Entered;
 
+use super::pressed;
 use crate::engine::Engine;
 use crate::messages::{self, By};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
@@ -24,7 +26,7 @@ impl Consumer for Wake {
     type Domain = AquaTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "aqua.wake",
-        subscribes: &[SCHEDULE_FIRED, WEBHOOK_RECEIVED, FRAME_SENT],
+        subscribes: &[SCHEDULE_FIRED, WEBHOOK_RECEIVED, FRAME_SENT, ACTED],
         cursors: CURSORS,
         parked: GIVEN_UP,
     };
@@ -37,6 +39,9 @@ impl Consumer for Wake {
         let rows = tx.athanor(&grant);
         if record.is(FRAME_SENT) {
             return says(engine, (tx, &rows), record);
+        }
+        if record.is(ACTED) {
+            return used(engine, (tx, &rows), record);
         }
         let (standing, thread, surface, note) = if record.is(SCHEDULE_FIRED) {
             let ScheduleFired {
@@ -80,6 +85,35 @@ impl Consumer for Wake {
         engine.starts_after(tx, next.into_iter().collect());
         Ok(Reaction::Done)
     }
+}
+
+/// Says in their thread what its person did with a control of its canvas, once
+/// and in the words they had in front of them, whatever became of the control
+/// since. Nobody else presses anything there, and what is pressed where others
+/// read wakes nobody.
+fn used<'x>(
+    engine: &Engine,
+    (tx, rows): (&WriteTx<'x>, &AthanorTx<'_, 'x>),
+    record: &Delivered<'x>,
+) -> Result<Reaction, Refusal> {
+    let Acted { thread, revision } = record.read()?;
+    let told = engine.canvas.take_told(rows, thread, revision)?;
+    // It may have been thrown away since.
+    let Some(told) = told.filter(|_| Threads::get(rows, thread).is_ok()) else {
+        return Ok(Reaction::Done);
+    };
+    let key = format!("home:canvas:{thread}:{}", revision.0);
+    let by = By::Home {
+        person: told.person,
+        standing: None,
+        surface: "canvas",
+        key: &key,
+        read: &told.source_scopes,
+    };
+    messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;
+    let next = engine.turns(tx, rows).begin(thread)?;
+    engine.starts_after(tx, next.into_iter().collect());
+    Ok(Reaction::Done)
 }
 
 /// The most of what a page says that is told word for word, in bytes.

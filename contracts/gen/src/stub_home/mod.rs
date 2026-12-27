@@ -30,7 +30,7 @@ use std::time::Duration;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-pub use http::MAX_UNANSWERED;
+pub use http::{MAX_BODY_BYTES, MAX_UNANSWERED};
 pub use refusal::{CLASSES, Rejection, STAGES};
 
 use crate::load;

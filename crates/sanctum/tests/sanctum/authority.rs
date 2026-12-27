@@ -511,7 +511,7 @@ fn a_line_is_asked_on_its_card() {
         // by the door it comes through, and what is signed for and a
         // restore's checklist by Sanctum itself.
         let raises: &[&str] = match card {
-            Card::Line => &["aqua", "compendium", "opus"],
+            Card::Line => &["aqua", "canvas", "compendium", "opus"],
             Card::LineOnce => &["compendium", "opus"],
             Card::LineSecret | Card::Ask => &["opus"],
             Card::FrameRequest => &["emissary"],

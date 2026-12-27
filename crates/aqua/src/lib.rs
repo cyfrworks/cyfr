@@ -35,6 +35,7 @@ mod turns;
 
 use std::sync::Arc;
 
+use ::canvas::Canvas;
 use arca::{Lane, Quota, Value};
 use compendium::Compendium;
 use opus::Opus;
@@ -65,7 +66,6 @@ const RECOVERED_AT_ONCE: u64 = 100;
 
 pub struct Aqua {
     engine: Engine,
-    quota: Arc<dyn Quota>,
     seeder: Option<Arc<dyn AthanorSeeder>>,
 }
 
@@ -74,16 +74,18 @@ impl Aqua {
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
         opus: Arc<Opus>,
+        canvas: Arc<Canvas>,
         quota: Arc<dyn Quota>,
     ) -> Self {
         Self {
             engine: Engine {
+                blobs: sanctum.store().blobs(quota),
                 sanctum,
                 compendium,
                 opus,
+                canvas,
                 hand: Hand::default(),
             },
-            quota,
             seeder: None,
         }
     }
@@ -104,7 +106,7 @@ impl Aqua {
         let Some(shipped) = shipped else {
             return self;
         };
-        let blobs = self.engine.store().blobs(self.quota.clone());
+        let blobs = self.engine.blobs.clone();
         self.seeded_by(Arc::new(seed::Seeder::new(blobs, shipped)))
     }
 

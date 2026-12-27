@@ -446,6 +446,54 @@
             "command": "a",
             "environment": [
               {
+                "is": {
+                  "text": {
+                    "$repeat": [
+                      "a",
+                      400
+                    ]
+                  }
+                },
+                "name": "a"
+              }
+            ],
+            "folder": {
+              "scratch": {}
+            },
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "accepted",
+          "why": "environment with an item is text with all it may have"
+        },
+        {
+          "args": {
+            "command": "a",
+            "environment": [
+              {
+                "is": {
+                  "credential": {
+                    "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                    "field": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "name": "a"
+              }
+            ],
+            "folder": {
+              "scratch": {}
+            },
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "accepted",
+          "why": "environment with an item is credential with all it may have"
+        },
+        {
+          "args": {
+            "command": "a",
+            "environment": [
+              {
                 "is": "text",
                 "name": "a"
               }
@@ -1111,6 +1159,32 @@
           },
           "expect": "refused",
           "why": "folder two of its cases"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "accepted",
+          "why": "folder scratch with all it may have"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "kept": {
+                "megabytes": 1048576
+              }
+            },
+            "program": "a",
+            "way": "terminal"
+          },
+          "expect": "accepted",
+          "why": "folder kept with all it may have"
         },
         {
           "args": {
@@ -1875,6 +1949,76 @@
           },
           "expect": "refused",
           "why": "act two of its cases"
+        },
+        {
+          "args": {
+            "act": {
+              "open": {
+                "arguments": {
+                  "$repeat": [
+                    [
+                      {
+                        "$repeat": [
+                          "a",
+                          4096
+                        ]
+                      }
+                    ],
+                    64
+                  ]
+                },
+                "columns": 1000,
+                "rows": 1000
+              }
+            },
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "act open with all it may have"
+        },
+        {
+          "args": {
+            "act": {
+              "write": {
+                "base64": {
+                  "$repeat": [
+                    "a",
+                    87384
+                  ]
+                },
+                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "act write with all it may have"
+        },
+        {
+          "args": {
+            "act": {
+              "resize": {
+                "columns": 1000,
+                "rows": 1000,
+                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "act resize with all it may have"
+        },
+        {
+          "args": {
+            "act": {
+              "close": {
+                "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "act close with all it may have"
         },
         {
           "args": {
@@ -3384,6 +3528,54 @@
             "command": "a",
             "environment": [
               {
+                "is": {
+                  "text": {
+                    "$repeat": [
+                      "a",
+                      400
+                    ]
+                  }
+                },
+                "name": "a"
+              }
+            ],
+            "folder": {
+              "scratch": {}
+            },
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "environment with an item is text with all it may have"
+        },
+        {
+          "args": {
+            "command": "a",
+            "environment": [
+              {
+                "is": {
+                  "credential": {
+                    "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                    "field": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "name": "a"
+              }
+            ],
+            "folder": {
+              "scratch": {}
+            },
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "environment with an item is credential with all it may have"
+        },
+        {
+          "args": {
+            "command": "a",
+            "environment": [
+              {
                 "is": "text",
                 "name": "a"
               }
@@ -4049,6 +4241,32 @@
           },
           "expect": "refused",
           "why": "folder two of its cases"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "scratch": {}
+            },
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "folder scratch with all it may have"
+        },
+        {
+          "args": {
+            "command": "a",
+            "folder": {
+              "kept": {
+                "megabytes": 1048576
+              }
+            },
+            "program": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "folder kept with all it may have"
         },
         {
           "args": {

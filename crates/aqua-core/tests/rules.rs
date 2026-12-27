@@ -5,17 +5,20 @@
 //! comes to, and as what holds of every turn whatever happens to it.
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, CardEdit, CardOf, CardsSpec, Decision, Delta, EndReason,
-    FrameTarget, Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind,
-    PUT_CARDS, PendingCall, Phase, Place, SAY_ALOUD, ScheduleNote, Settlement, StateKey,
-    StepRecord, StopReason, TimerId, ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget,
-    TurnEvent, TurnState, WRITE_FRAME_STATE, WaitFor, Widening, step,
+    Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, CardEdit, CardOf, CardsSpec,
+    Decision, Delta, EndReason, FrameTarget, Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message,
+    NewMessage, OwnThreadKind, PUT_CARDS, PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD,
+    ScheduleNote, Settlement, StateKey, StepRecord, StopReason, TimerId, ToolCall, ToolList,
+    ToolOutcome, Transcript, TurnBudget, TurnEvent, TurnState, WRITE_FRAME_STATE, WaitFor,
+    Widening, step,
 };
-use prima::json::{Document, Value};
+use prima::canvas::{PartName, Pick, Pointing};
+use prima::digest::Digest;
+use prima::json::{self, Document, Value};
 use prima::testkit::{read_back, stored};
 use prima::{
     AthanorId, CardId, Class, MessageId, Reason, Refusal, Revision, ScopeId, ScopeSet,
-    SharedThreadId,
+    SharedThreadId, ThreadId,
 };
 use proptest::prelude::*;
 
@@ -28,7 +31,12 @@ fn person(body: &str) -> Message {
     Message::Person {
         id: MessageId::mint(1, [1; 10]),
         body: body.to_owned(),
+        points: None,
     }
+}
+
+fn thread() -> ThreadId {
+    ThreadId::mint(1, [3; 10])
 }
 
 fn beside() -> SharedThreadId {
@@ -84,7 +92,13 @@ fn raised(name: &str, n: u8) -> TurnEvent {
     TurnEvent::CardRaised {
         call: id(name),
         card: card(n),
+        read: behind(n),
     }
+}
+
+/// What the card `n` was raised from, which nothing else reads.
+fn behind(n: u8) -> ScopeSet {
+    scope(10 + n)
 }
 
 fn settled(name: &str, outcome: Settlement) -> TurnEvent {
@@ -117,9 +131,17 @@ fn fired() -> TurnEvent {
 }
 
 fn idle() -> TurnState {
-    let offered = ["run.start", SAY_ALOUD, PUT_CARDS, WRITE_FRAME_STATE];
+    let offered = [
+        "run.start",
+        CANVAS_READ,
+        CANVAS_APPLY,
+        SAY_ALOUD,
+        PUT_CARDS,
+        WRITE_FRAME_STATE,
+    ];
     TurnState {
         phase: Phase::Idle,
+        thread: thread(),
         thread_kind: OwnThreadKind::Daily,
         beside: Some(beside()),
         watched: true,
@@ -610,6 +632,110 @@ fn a_turn_asked_beside_no_thread_says_nothing_aloud() {
     assert_eq!(*place, Place::Own);
 }
 
+/// A canvas's thread is the turn's to name. A brain says `beside`, or leaves
+/// it out and means the turn's own, also where that was asked beside another.
+#[test]
+fn a_canvas_is_asked_of_the_thread_the_turn_names_and_never_of_one_a_brain_does() {
+    let (own, there) = (thread().to_string(), beside().to_string());
+    let alone = TurnState {
+        beside: None,
+        ..asked()
+    };
+    let drawn = |args: &str, thread: &str| {
+        let filled = format!(r#"{{"thread":"{thread}",{args}}}"#);
+        Ok(json::write(&json::read(filled.as_bytes()).unwrap()))
+    };
+    type Row = (TurnState, &'static str, Result<String, &'static str>);
+    let rows: Vec<Row> = vec![
+        (asked(), r#"{"base":3}"#, drawn(r#""base":3"#, &own)),
+        (
+            asked(),
+            r#"{"base":3,"beside":false}"#,
+            drawn(r#""base":3"#, &own),
+        ),
+        (
+            asked(),
+            r#"{"base":3,"beside":true}"#,
+            drawn(r#""base":3"#, &there),
+        ),
+        (alone.clone(), r#"{"base":3}"#, drawn(r#""base":3"#, &own)),
+        // One asked beside none has no thread there.
+        (
+            alone,
+            r#"{"base":3,"beside":true}"#,
+            Err("no_thread_beside"),
+        ),
+        // The one it is in, the one beside and any other are all its turn's
+        // to name.
+        (
+            asked(),
+            r#"{"thread":"thr_00000000-0001-7303-8303-030303030303"}"#,
+            Err("arguments_malformed"),
+        ),
+        (
+            asked(),
+            r#"{"thread":null,"beside":true}"#,
+            Err("arguments_malformed"),
+        ),
+        (asked(), r#"{"beside":"true"}"#, Err("arguments_malformed")),
+        (asked(), r#"{"beside":null}"#, Err("arguments_malformed")),
+    ];
+    for operation in [CANVAS_READ, CANVAS_APPLY] {
+        for (from, args, comes_to) in &rows {
+            let wrote = asks("c1", operation, args);
+            let (state, decided) = step(from, TurnEvent::BrainToolCall(wrote.clone()));
+            // What was said is what the brain wrote.
+            let said = state.transcript.0.iter().find_map(|message| match message {
+                Message::Aqua { calls, .. } => calls.first(),
+                _ => None,
+            });
+            assert_eq!(said, Some(&wrote), "{args}");
+            match comes_to {
+                Ok(filled) => {
+                    let made = asks("c1", operation, filled);
+                    assert_eq!(decided, [Decision::CallTool(made.clone())], "{args}");
+                    assert_eq!(state.pending[0].call, wrote);
+                    assert_eq!(state.decides(&id("c1")), Some(Decision::CallTool(made)));
+                }
+                Err(reason) => {
+                    assert_eq!((decided.len(), state.pending.len()), (0, 0), "{args}");
+                    let Some(Message::Tool {
+                        outcome: ToolOutcome::Refused(why),
+                        ..
+                    }) = state.transcript.0.last()
+                    else {
+                        panic!("{args}")
+                    };
+                    assert_eq!(why.reason.as_str(), *reason, "{args}");
+                }
+            }
+        }
+    }
+    // Any other operation says its thread itself.
+    let named = asks("c1", "run.start", r#"{"thread":"x"}"#);
+    let (_, decided) = step(&asked(), TurnEvent::BrainToolCall(named.clone()));
+    assert_eq!(decided, [Decision::CallTool(named)]);
+}
+
+/// What its person allowed is made again as it was asked for, in the same
+/// thread, and is a call like the first.
+#[test]
+fn a_drawing_beside_is_made_again_the_same_after_a_yes() {
+    let draws = asks("c1", CANVAS_APPLY, r#"{"base":3,"beside":true,"ops":[]}"#);
+    let (state, first) = step(&asked(), TurnEvent::BrainToolCall(draws));
+    let (state, _) = after(state, [asked_all(), raised("c1", 1)]);
+    assert_eq!(state.phase, Phase::AwaitCard);
+    let (_, again) = step(&state, settled("c1", Settlement::Allowed));
+    assert_eq!(again, first);
+    // And by a home that opens again, where nobody could say no.
+    let (state, _) = after(state, [settled("c1", Settlement::Allowed)]);
+    for (repeatable, repeats) in [(true, true), (false, false)] {
+        let steps = vec![record(first[0].clone(), None, repeatable)];
+        let (_, decided) = step(&state, TurnEvent::Recovered(steps));
+        assert_eq!(decided.contains(&first[0]), repeats);
+    }
+}
+
 #[test]
 fn what_is_said_aloud_goes_where_the_turn_was_asked_beside_and_nowhere_else() {
     let (_, decided) = step(&asked(), TurnEvent::BrainToolCall(says("c1")));
@@ -638,6 +764,43 @@ fn what_is_said_aloud_goes_where_the_turn_was_asked_beside_and_nowhere_else() {
     let expected = (FrameTarget(Place::Beside(beside())), Revision(2));
     assert_eq!((*target, *at_revision), expected);
     assert_eq!(*key, StateKey("board".to_owned()));
+}
+
+/// A turn has read what a card was raised from before it waits at it, or
+/// ends there: it holds that whatever its person says, and if they never do.
+#[test]
+fn a_turn_holds_what_a_card_was_raised_from_before_it_waits_at_it() {
+    let holds = |state: &TurnState| behind(1).iter().all(|it| state.read_scopes.contains(it));
+    let unwatched = TurnState {
+        watched: false,
+        ..calling(call("c1"))
+    };
+    for (from, waits) in [
+        (calling(call("c1")), Decision::Wait(WaitFor::Card(card(1)))),
+        (unwatched, Decision::EndTurn(EndReason::Waiting)),
+        (
+            after(calling(says("c1")), [held("c1")]).0,
+            Decision::Wait(WaitFor::Card(card(1))),
+        ),
+    ] {
+        assert!(!holds(&from));
+        let (state, decided) = step(&from, raised("c1", 1));
+        assert_eq!(decided, [waits]);
+        assert!(holds(&state));
+        for answer in [
+            settled("c1", Settlement::Allowed),
+            settled("c1", Settlement::Denied),
+            STOP,
+        ] {
+            assert!(holds(&step(&state, answer).0));
+        }
+        // The card of a call that is not out is none of the turn's. It heard
+        // of it all the same, and holds what that says.
+        let (other, decided) = step(&from, raised("c9", 1));
+        let mut hears = from;
+        hears.read_scopes.absorb(&behind(1));
+        assert_eq!((other, decided), (hears, vec![]));
+    }
 }
 
 #[test]
@@ -924,9 +1087,74 @@ fn a_turn_says_what_it_did_and_how_it_ended() {
     assert_eq!(step(&asked(), STOP).0.summary(), "Was stopped.");
 }
 
+/// What a person points at who picked the part `name` of a model.
+fn points(name: &str) -> Pointed {
+    let pick = Pick {
+        part_name: Some(PartName::parse(name).unwrap()),
+        ..Pick::default()
+    };
+    let at = Pointing {
+        revision: Revision(57),
+        nodes: Vec::new(),
+        spot: None,
+        row: None,
+        pick: Some(Box::new(pick)),
+    };
+    Pointed { at, on: Board::Own }
+}
+
+/// What a call came to that looked at the picture at `path`.
+fn looked(path: &str, revision: u64) -> ToolOutcome {
+    ToolOutcome::Looked {
+        answer: Document::parse(r#"{"picture":{}}"#).unwrap(),
+        picture: Picture {
+            path: path.to_owned(),
+            revision: Revision(revision),
+            hash: Digest::of(path.as_bytes()),
+            media_type: "image/png".to_owned(),
+        },
+    }
+}
+
+#[test]
+fn the_newest_picture_is_the_one_that_was_looked_at_last() {
+    let result = |name: &str, outcome| Message::Tool {
+        call: id(name),
+        outcome,
+    };
+    let said = Transcript(vec![
+        person("Hi"),
+        result("c1", looked("data/a.png", 1)),
+        result("c2", looked("data/b.png", 2)),
+        result("c3", ToolOutcome::of(Value::from("a page"))),
+    ]);
+    let (at, call, picture) = said.newest_picture().unwrap();
+    assert_eq!((at, call), (2, &id("c2")));
+    assert_eq!(picture.path, "data/b.png");
+    assert_eq!(Transcript(vec![person("Hi")]).newest_picture(), None);
+}
+
 #[test]
 fn a_state_is_stored_and_read_back() {
-    for state in [idle(), asked(), calling(call("c1")), at_card(), at_held()] {
+    let at_picture = TurnEvent::ToolResult {
+        call: id("c1"),
+        result: looked("data/a.png", 1),
+        read: scope(2),
+    };
+    let pointing = Message::Person {
+        id: MessageId::mint(1, [1; 10]),
+        body: "This one".to_owned(),
+        points: Some(points("plate")),
+    };
+    for state in [
+        idle(),
+        asked(),
+        calling(call("c1")),
+        at_card(),
+        at_held(),
+        after(calling(call("c1")), [at_picture]).0,
+        at([TurnEvent::UserMessage(pointing)]),
+    ] {
         let text = stored(&state);
         assert_eq!(read_back::<TurnState>(&text), state);
     }
@@ -955,6 +1183,15 @@ fn nothing_a_brain_wrote_is_printed() {
         }],
         transcript: Transcript(vec![
             Message::Note { body: text() },
+            Message::Person {
+                id: MessageId::mint(1, [1; 10]),
+                body: text(),
+                points: Some(points(WRITTEN)),
+            },
+            Message::Tool {
+                call: named(),
+                outcome: looked(WRITTEN, 1),
+            },
             Message::Aqua {
                 body: text(),
                 calls: vec![call.clone()],
@@ -973,6 +1210,11 @@ fn nothing_a_brain_wrote_is_printed() {
         TurnEvent::ToolResult {
             call: named(),
             result: ToolOutcome::Done(answer.clone()),
+            read: scope(1),
+        },
+        TurnEvent::ToolResult {
+            call: named(),
+            result: looked(WRITTEN, 1),
             read: scope(1),
         },
         settled(WRITTEN, Settlement::Allowed),
@@ -1050,6 +1292,9 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
                 r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#
             )),
             Just((WRITE_FRAME_STATE, WRITTEN)),
+            Just((CANVAS_READ, "{}")),
+            Just((CANVAS_APPLY, r#"{"base":0,"beside":true}"#)),
+            Just((CANVAS_APPLY, r#"{"base":0,"thread":"x"}"#)),
         ],
     )
         .prop_map(|(name, (operation, args))| {
@@ -1073,18 +1318,20 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             record(made, outcome, repeatable)
         },
     );
-    prop_oneof![
+    // Calls, their cards and what becomes of those come most often: a turn
+    // gets to few places without them.
+    let calls = prop_oneof![
+        3 => asked,
+        1 => Just(asked_all()),
+        3 => (name.clone(), 1..3u8).prop_map(|(name, n)| raised(name, n)),
+        1 => (name.clone(), outcome).prop_map(|(name, outcome)| settled(name, outcome)),
+        1 => (name.clone(), 1..4u8).prop_map(|(name, read)| came(name, scope(read))),
+        1 => name.clone().prop_map(held),
+    ];
+    let others = prop_oneof![
         Just(TurnEvent::UserMessage(person("Hi"))),
         Just(fired()),
         Just(TurnEvent::BrainDelta(Delta("Hel".to_owned()))),
-        asked,
-        Just(said("Hello.")),
-        Just(asked_all()),
-        Just(TurnEvent::BrainDone(BrainEnd::Failed(WHY))),
-        (name.clone(), 1..4u8).prop_map(|(name, read)| came(name, scope(read))),
-        (name.clone(), 1..3u8).prop_map(|(name, n)| raised(name, n)),
-        (name.clone(), outcome).prop_map(|(name, outcome)| settled(name, outcome)),
-        name.clone().prop_map(held),
         name.clone().prop_map(|name| TurnEvent::FrameStateWritten {
             call: id(name),
             revision: Revision(3),
@@ -1096,11 +1343,27 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             read: scope(3),
         }),
         (1..4u8).prop_map(|read| TurnEvent::BrainDrew(scope(read))),
+        proptest::collection::vec(step_of, 0..3).prop_map(TurnEvent::Recovered),
+    ];
+    let ends = prop_oneof![
+        Just(said("Hello.")),
+        Just(TurnEvent::BrainDone(BrainEnd::Failed(WHY))),
         Just(STOP),
         Just(TurnEvent::Timeout(TimerId::Turn)),
         Just(TurnEvent::Timeout(TimerId::Brain)),
-        proptest::collection::vec(step_of, 0..3).prop_map(TurnEvent::Recovered),
-    ]
+    ];
+    prop_oneof![20 => calls, 10 => others, 1 => ends]
+}
+
+/// What happens to a turn. Most begin with a question.
+fn any_events() -> impl Strategy<Value = Vec<TurnEvent>> {
+    let events = proptest::collection::vec(any_event(), 0..40);
+    (0..4u8, events).prop_map(|(asked, mut events)| {
+        if asked > 0 {
+            events.insert(0, TurnEvent::UserMessage(person("Hi")));
+        }
+        events
+    })
 }
 
 fn any_beginning() -> impl Strategy<Value = TurnState> {
@@ -1117,6 +1380,18 @@ fn any_beginning() -> impl Strategy<Value = TurnState> {
     )
 }
 
+/// The thread `decision` asks a canvas of.
+fn of_a_canvas(decision: &Decision) -> Option<String> {
+    let Decision::CallTool(call) = decision else {
+        return None;
+    };
+    if ![CANVAS_READ, CANVAS_APPLY].contains(&call.operation.as_str()) {
+        return None;
+    }
+    let args = call.document().unwrap();
+    Some(args.value().get("thread")?.as_text()?.to_owned())
+}
+
 /// Whether `decision` writes where others read for the call `call`.
 fn is_write_of(decision: &Decision, call: &CallId) -> bool {
     let aloud = matches!(did(decision), Did::Say | Did::Place | Did::Write);
@@ -1128,11 +1403,12 @@ proptest! {
 
     /// Whatever happens to a turn, in whatever order: it decides something
     /// and does not fail, its end is its end, what it drew on is never
-    /// less, and a held write is tried again by its person's yes alone.
+    /// less, it holds what a card was raised from before it waits there, and
+    /// a held write is tried again by its person's yes alone.
     #[test]
     fn every_turn_keeps_its_rules(
         begins in any_beginning(),
-        events in proptest::collection::vec(any_event(), 0..40),
+        events in any_events(),
     ) {
         let mut state = begins;
         for event in events {
@@ -1150,6 +1426,17 @@ proptest! {
                 );
                 let again = decided.iter().any(|it| is_write_of(it, &held.call));
                 prop_assert!(allowed || !again, "a held write was tried again by {event:?}");
+            }
+            // No turn hears of a card before it holds what that was raised
+            // from, whether or not it waits there.
+            let has_ended = matches!(state.phase, Phase::Ended(_));
+            if let TurnEvent::CardRaised { read, .. } = &event && !has_ended {
+                prop_assert!(read.iter().all(|it| next.read_scopes.contains(it)));
+            }
+            // It asks a canvas of its own thread, or of the one beside.
+            for made in decided.iter().filter_map(of_a_canvas) {
+                let there = next.beside.map(|it| it.to_string());
+                prop_assert!(made == thread().to_string() || Some(made) == there);
             }
             // Where it is fits what it has out.
             let at_card = next.held.is_some() || next.pending.iter().any(|it| it.card.is_some());

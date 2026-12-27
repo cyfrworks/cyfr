@@ -25,6 +25,7 @@ pub(crate) const DOMAINS: &[DomainSpec] = &[
     sanctum::DOMAIN,
     compendium::DOMAIN,
     opus::DOMAIN,
+    canvas::DOMAIN,
     aqua::DOMAIN,
     aqua_memory::DOMAIN,
     emissary::DOMAIN,

@@ -38,6 +38,10 @@ impl Tasks for Spawned {
         tokio::spawn(work);
     }
 
+    fn computes(&self, _name: &'static str, work: prima::task::Computing) {
+        work();
+    }
+
     fn run(&self, _name: &'static str, _work: prima::task::Work) {
         unreachable!("the roster starts nothing that stays")
     }

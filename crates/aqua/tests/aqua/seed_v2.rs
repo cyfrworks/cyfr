@@ -348,16 +348,16 @@ async fn an_aqua_nobody_changed_is_offered_every_operation_it_is_told_of() {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
         Crew::who(&rows, None)
     });
-    let offered = who.await.unwrap().tools;
+    let may_use = who.await.unwrap().tools;
     // Once each, and as many as one may be given at the most.
-    assert_eq!(BTreeSet::from_iter(offered.iter().cloned()), told);
-    assert_eq!(offered.len(), told.len());
+    assert_eq!(BTreeSet::from_iter(may_use.iter().cloned()), told);
+    assert_eq!(may_use.len(), told.len());
     let most = std::fs::read_to_string(root().join("contracts/catalog/crew.yaml")).unwrap();
     let (_, most) = most
         .split_once("  Tools:\n    type: array\n    maxItems: ")
         .unwrap();
     let most: usize = most.lines().next().unwrap().parse().unwrap();
-    assert!(told.len() <= most, "{} of {most}", told.len());
+    assert!(may_use.len() <= most, "{} of {most}", may_use.len());
 }
 
 /// The control: what the release before names is found, a name at a time.

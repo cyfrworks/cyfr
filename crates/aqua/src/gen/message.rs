@@ -122,6 +122,12 @@ pub mod message {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub pointing: Option<::prima::canvas::Pointing>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub thread: Option<::prima::ThreadRef>,
     }
     ::prima::object_only!(MessageSendArgs);
@@ -139,6 +145,9 @@ pub mod message {
                 }
             }
             ::prima::op::check_text("body", &self.body, 1, 32768)?;
+            if let Some(value) = &self.pointing {
+                ::prima::op::Bounded::check(value)?;
+            }
             if let Some(value) = &self.thread {
                 ::prima::op::check_written("thread", value, 40, 40)?;
             }
@@ -179,6 +188,7 @@ pub mod message {
                 ("aside", "To your Aqua alone"),
                 ("attachments", "Attached"),
                 ("body", "Message"),
+                ("pointing", "Pointing at"),
                 ("thread", "Thread"),
             ],
             summary: "Say something in a thread. In your own, your Aqua answers.",

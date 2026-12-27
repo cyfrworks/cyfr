@@ -1,0 +1,797 @@
+{
+  "cases": [
+    {
+      "name": "what is left out of a change stays as it was",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"name":"First","node":"a","rect":{"x":10,"y":20}}},{"add":{"is":{"note":{"text":"Two"}},"node":"b"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"name":"First","node":"a","order":0,"rect":{"h":200,"w":200,"x":10,"y":20}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"Two"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"name":"The first","node":"a","rect":{"w":300}}},{"set":{"hidden":true,"node":"b"}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":2,"is":{"note":{"text":"One"}},"made":1,"name":"The first","node":"a","order":0,"rect":{"h":200,"w":300,"x":10,"y":20}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":2,"hidden":true,"is":{"note":{"text":"Two"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"a","to":{"note":{"fill":"yellow"}}}},{"set":{"hidden":false,"node":"b"}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"note":{"fill":"yellow","text":"One"}},"made":1,"name":"The first","node":"a","order":0,"rect":{"h":200,"w":300,"x":10,"y":20}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"note":{"text":"Two"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "a hand writes over what is newer, and is told what that was",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Two"}}}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"changed":2,"is":{"note":{"text":"Two"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"a","revision":2,"what":"text"}],"revision":3}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Three"}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"note":{"text":"Three"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "an Aqua writes over nothing newer than it read",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"node":"a"}},{"add":{"is":{"note":{"text":"One"}},"node":"b"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Two"}}}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"Two"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"a","revision":2,"what":"text"}],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Three"}}}},{"set":{"node":"b","to":{"note":{"text":"Three"}}}}]
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Three"}}}},{"set":{"node":"b","to":{"note":{"text":"Three"}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"Three"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"Three"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "an Aqua writes beside what is newer",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"name":"Mine","node":"a"}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"One"}},"made":1,"name":"Mine","node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Two"}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"Two"}},"made":1,"name":"Mine","node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "what comes and goes within a batch was never there",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"group":{}},"node":"g"}},{"add":{"is":{"note":{"text":"x"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"group":{}},"made":1,"node":"g","order":0,"rect":{"h":96,"w":160,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"b"}},{"remove":"g"},{"add":{"is":{"note":{"text":"x"}},"node":"c"}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[{"at":2,"node":"g"}],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"x"}},"made":2,"node":"c","order":8589934592,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"add":{"is":{"note":{"text":"Anew"}},"node":"b"}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"Anew"}},"made":3,"node":"b","order":12884901888,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "what is gone is written by nobody",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"remove":"a"}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[{"at":2,"node":"a"}],"nodes":[],"revision":2}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"a","revision":2,"what":"gone"}],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"y"}}}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"a","revision":2,"what":"gone"}],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"y"}}}},{"set":{"node":"b","to":{"note":{"text":"y"}}}}]
+        }
+      ]
+    },
+    {
+      "name": "another of the same id is another",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"remove":"a"}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[{"at":2,"node":"a"}],"nodes":[],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"add":{"is":{"note":{"text":"Another"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"note":{"text":"Another"}},"made":3,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"a","revision":3,"what":"there"}],"revision":3}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Two"}}}}]
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"a","revision":3,"what":"there"}],"revision":3}},
+          "ops": [{"add":{"is":{"note":{"text":"A third"}},"node":"a"}}]
+        }
+      ]
+    },
+    {
+      "name": "what a person locked is changed by no Aqua, and by nobody until it is unlocked",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"x"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"locked":true,"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"x"}},"locked":true,"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"a","revision":2,"what":"locked"}],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"y"}}}}]
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"a","revision":2,"what":"locked"}],"revision":2}},
+          "ops": [{"set":{"locked":false,"node":"a"}}]
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"a","revision":2,"what":"locked"}],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"y"}}}}]
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"locked":false,"node":"a"}},{"set":{"node":"a","to":{"note":{"text":"y"}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"note":{"text":"y"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "a keyed list is written an entry at a time",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"table":{"columns":[{"key":"what","label":"What"},{"holds":"figure","key":"much","label":"How much"}],"rows":[{"cells":["Bolt","4"],"key":"r1"},{"cells":["Nut","8"],"key":"r2"}]}},"node":"t"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"table":{"columns":[{"key":"what","label":"What"},{"holds":"figure","key":"much","label":"How much"}],"rows":[{"cells":["Bolt","4"],"key":"r1"},{"cells":["Nut","8"],"key":"r2"}]}},"made":1,"node":"t","order":0,"rect":{"h":320,"w":480,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"t","to":{"table":{"rows":[{"cells":["Nut","9"],"key":"r2"}]}}}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"table":{"columns":[{"key":"what","label":"What"},{"holds":"figure","key":"much","label":"How much"}],"rows":[{"cells":["Bolt","4"],"key":"r1"},{"cells":["Nut","9"],"key":"r2"}]}},"made":1,"node":"t","order":0,"rect":{"h":320,"w":480,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"t","to":{"table":{"rows":[{"cells":["Bolt","5"],"key":"r1"},{"cells":["Washer","8"],"key":"r3"}]}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"table":{"columns":[{"key":"what","label":"What"},{"holds":"figure","key":"much","label":"How much"}],"rows":[{"cells":["Bolt","5"],"key":"r1"},{"cells":["Nut","9"],"key":"r2"},{"cells":["Washer","8"],"key":"r3"}]}},"made":1,"node":"t","order":0,"rect":{"h":320,"w":480,"x":0,"y":0}}],"revision":3}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"t","revision":2,"what":"rows.r2"}],"revision":3}},
+          "ops": [{"set":{"node":"t","to":{"table":{"rows":[{"cells":["Nut","10"],"key":"r2"}]}}}}]
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":4}},
+          "ops": [{"set":{"node":"t","without":["rows.r1"]}}],
+          "then": {"batch":{"assets":[],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":4,"is":{"table":{"columns":[{"key":"what","label":"What"},{"holds":"figure","key":"much","label":"How much"}],"rows":[{"cells":["Nut","9"],"key":"r2"},{"cells":["Washer","8"],"key":"r3"}]}},"made":1,"node":"t","order":0,"rect":{"h":320,"w":480,"x":0,"y":0}}],"revision":4}}
+        },
+        {
+          "base": 4,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":5}},
+          "ops": [{"set":{"node":"t","to":{"table":{"rows":[{"cells":["Bolt","6"],"key":"r1"}]}}}}],
+          "then": {"batch":{"assets":[],"at":5000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":5,"is":{"table":{"columns":[{"key":"what","label":"What"},{"holds":"figure","key":"much","label":"How much"}],"rows":[{"cells":["Nut","9"],"key":"r2"},{"cells":["Washer","8"],"key":"r3"},{"cells":["Bolt","6"],"key":"r1"}]}},"made":1,"node":"t","order":0,"rect":{"h":320,"w":480,"x":0,"y":0}}],"revision":5}}
+        }
+      ]
+    },
+    {
+      "name": "an undo goes back in pieces, and leaves what somebody wrote since",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"node":"a"}},{"add":{"is":{"note":{"text":"One"}},"node":"b"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Two"}}}},{"set":{"node":"b","to":{"note":{"text":"Two"}}}},{"add":{"is":{"note":{"text":"New"}},"node":"c"}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"Two"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"Two"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"New"}},"made":2,"node":"c","order":8589934592,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Mine"}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"changed":3,"is":{"note":{"text":"Mine"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"a","revision":3,"what":"text"}],"revision":4}},
+          "ops": [{"undo":2}],
+          "then": {"batch":{"assets":[],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[{"at":4,"node":"c"}],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"changed":3,"is":{"note":{"text":"Mine"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":4,"is":{"note":{"text":"One"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":4}}
+        },
+        {
+          "base": 4,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":5}},
+          "ops": [{"undo":4}],
+          "then": {"batch":{"assets":[],"at":5000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":5,"is":{"note":{"text":"Two"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":5,"is":{"note":{"text":"New"}},"made":2,"node":"c","order":8589934592,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":5}}
+        }
+      ]
+    },
+    {
+      "name": "each property that one operation wrote goes back by itself",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"Old"}},"name":"Old","node":"n"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"Old"}},"made":1,"name":"Old","node":"n","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"name":"New","node":"n","to":{"note":{"text":"New"}}}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"New"}},"made":1,"name":"New","node":"n","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"n","to":{"note":{"text":"Newer"}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"changed":3,"is":{"note":{"text":"Newer"}},"made":1,"name":"New","node":"n","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"n","revision":3,"what":"text"}],"revision":4}},
+          "ops": [{"undo":2}],
+          "then": {"batch":{"assets":[],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":4,"is":{"note":{"text":"Newer"}},"made":1,"name":"Old","node":"n","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":4}}
+        }
+      ]
+    },
+    {
+      "name": "what only goes together goes back together or stays",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"params":[{"key":"gap","label":"Gap","least":0,"most":10,"value":5}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"node":"m"}},{"add":{"is":{"slider":{"label":"Own","least":0,"most":10,"value":4}},"node":"s"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"inside":"yard","is":{"model":{"params":[{"key":"gap","label":"Gap","least":0,"most":10,"value":5}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"m","order":0,"source":"sha256:12e4f96ab5300fef4b83af0e88035e50a7ee19d2c24173f31271586e673e40d2"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"face":"sha256:ab66ad8903951f8c67dc2a6eb7289f0d14bcade1ede20e12077c608d56269982","is":{"slider":{"label":"Own","least":0,"most":10,"value":4}},"made":1,"node":"s","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"scene":{}},"made":1,"node":"yard","order":0,"rect":{"h":400,"w":640,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"name":"Moves","node":"s","to":{"slider":{"moves":{"node":"m","param":"gap"}}},"without":["least","most","value"]}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"face":"sha256:38ea87ecdc9de8533b9dcc550fbaa28eb754939c62a43006a876cc1becd78319","is":{"slider":{"label":"Own","moves":{"node":"m","param":"gap"}}},"made":1,"name":"Moves","node":"s","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"s","to":{"slider":{"moves":{"node":"m","param":"gap"}}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"changed":3,"face":"sha256:38ea87ecdc9de8533b9dcc550fbaa28eb754939c62a43006a876cc1becd78319","is":{"slider":{"label":"Own","moves":{"node":"m","param":"gap"}}},"made":1,"name":"Moves","node":"s","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}}],"revision":3}}
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"s","revision":2,"what":"value"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"s","revision":2,"what":"most"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"s","revision":2,"what":"least"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"s","revision":3,"what":"moves"}],"revision":4}},
+          "ops": [{"undo":2}],
+          "then": {"batch":{"assets":[],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":4,"face":"sha256:38ea87ecdc9de8533b9dcc550fbaa28eb754939c62a43006a876cc1becd78319","is":{"slider":{"label":"Own","moves":{"node":"m","param":"gap"}}},"made":1,"node":"s","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}}],"revision":4}}
+        }
+      ]
+    },
+    {
+      "name": "what is not placed goes last beside what others added",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"add":{"is":{"note":{"text":"Two"}},"node":"b"}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"changed":2,"is":{"note":{"text":"Two"}},"made":2,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"add":{"is":{"note":{"text":"Three"}},"node":"c"}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"Three"}},"made":3,"node":"c","order":8589934592,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "an undone removal brings back the same node, with what held on to it",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"node":"a"}},{"add":{"is":{"note":{"text":"Two"}},"node":"b"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"Two"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"made":1,"node":"k","order":8589934592,"rect":{"h":1,"w":1,"x":100,"y":100}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"remove":"a"}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[{"at":2,"node":"a"},{"at":2,"node":"k"}],"nodes":[],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"undo":2}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"made":1,"node":"k","order":8589934592,"rect":{"h":1,"w":1,"x":100,"y":100}}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "everyone undoes their own",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"One"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Two"}}}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":2,"is":{"note":{"text":"Two"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"refused":{"class":"forbidden","reason":"undo_not_yours"}},
+          "ops": [{"undo":1}]
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"refused":{"class":"forbidden","reason":"undo_not_yours"}},
+          "ops": [{"undo":1}]
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"undo":2}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"One"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":3}}
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":4}},
+          "ops": [{"undo":3}],
+          "then": {"batch":{"assets":[],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":4,"is":{"note":{"text":"Two"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":0,"y":0}}],"revision":4}}
+        },
+        {
+          "base": 4,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"stale","reason":"revision_unknown"}},
+          "ops": [{"undo":9}]
+        }
+      ]
+    },
+    {
+      "name": "a control has another face once it shows or asks anything else",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"button":{"label":"Order four"}},"node":"go"}},{"add":{"is":{"slider":{"label":"Width","least":0,"most":10}},"node":"w"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":1,"face":"sha256:00a77776ce9ac6a6f71c5c06797aa94e5fef715c687f5763629e885b23448d11","is":{"button":{"label":"Order four"}},"made":1,"node":"go","order":0,"rect":{"h":40,"w":160,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":1,"face":"sha256:414af95a5393a58cb5a522b3a6a289d46eaf2b5a0855fa0bf805ecea3e3ed27e","is":{"slider":{"label":"Width","least":0,"most":10}},"made":1,"node":"w","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"go","rect":{"x":400}}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":2,"face":"sha256:00a77776ce9ac6a6f71c5c06797aa94e5fef715c687f5763629e885b23448d11","is":{"button":{"label":"Order four"}},"made":1,"node":"go","order":0,"rect":{"h":40,"w":160,"x":400,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"go","to":{"button":{"label":"Order forty"}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"face":"sha256:686f5ba4192ed636c92cebe8d3ebc78e0e0f6966aca128f6e5831ecce2f0f74c","is":{"button":{"label":"Order forty"}},"made":1,"node":"go","order":0,"rect":{"h":40,"w":160,"x":400,"y":0}}],"revision":3}}
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":4}},
+          "ops": [{"set":{"node":"w","to":{"slider":{"value":4}}}}],
+          "then": {"batch":{"assets":[],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":4,"face":"sha256:414af95a5393a58cb5a522b3a6a289d46eaf2b5a0855fa0bf805ecea3e3ed27e","is":{"slider":{"label":"Width","least":0,"most":10,"value":4}},"made":1,"node":"w","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}}],"revision":4}}
+        },
+        {
+          "base": 4,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":5}},
+          "ops": [{"set":{"node":"w","to":{"slider":{"most":20}}}}],
+          "then": {"batch":{"assets":[],"at":5000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":5,"face":"sha256:6d7279aa53ee56677c72b2a36dc34b3f0b5924a52a8971deec0baf64d3b7b641","is":{"slider":{"label":"Width","least":0,"most":20,"value":4}},"made":1,"node":"w","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}}],"revision":5}}
+        }
+      ]
+    },
+    {
+      "name": "a control shows the range of the parameter it moves",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":200}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"node":"plate"}},{"add":{"is":{"slider":{"label":"Width","moves":{"node":"plate","param":"wide"}}},"node":"w"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"inside":"yard","is":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":200}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"face":"sha256:ced7880564bc5165a477057e9dce6e9746cfbd99c2584d1498b7cfe000a72f40","is":{"slider":{"label":"Width","moves":{"node":"plate","param":"wide"}}},"made":1,"node":"w","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"scene":{}},"made":1,"node":"yard","order":0,"rect":{"h":400,"w":640,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"plate","to":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":300}]}}}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"inside":"yard","is":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":300}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:fff0d9c17b7367f6f8eaaca88d7a1f64e41b250d187e3c2fe2d46456080526ca"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"face":"sha256:ced7880564bc5165a477057e9dce6e9746cfbd99c2584d1498b7cfe000a72f40","is":{"slider":{"label":"Width","moves":{"node":"plate","param":"wide"}}},"made":1,"node":"w","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"plate","to":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":800,"step":5,"unit":"mm","value":300}]}}}}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"inside":"yard","is":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":800,"step":5,"unit":"mm","value":300}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:fff0d9c17b7367f6f8eaaca88d7a1f64e41b250d187e3c2fe2d46456080526ca"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"face":"sha256:0ab48642e4d6e94d21233df40cd0dcabff7858d8c6f439598544be20ac85b32e","is":{"slider":{"label":"Width","moves":{"node":"plate","param":"wide"}}},"made":1,"node":"w","order":4294967296,"rect":{"h":64,"w":320,"x":0,"y":0}}],"revision":3}}
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":4}},
+          "ops": [{"set":{"node":"plate","without":["params.wide"]}}],
+          "then": {"batch":{"assets":[],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[{"at":4,"node":"w"}],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":4,"inside":"yard","is":{"model":{"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:70c1d3db473d2269f9534d295500bebc136af621ee8c7c7e1e4ee28fa5b72b1c"}],"revision":4}}
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"node":"plate","revision":4,"what":"params.wide"}],"revision":5}},
+          "ops": [{"set":{"node":"plate","without":["params.wide"]}}],
+          "then": {"batch":{"assets":[],"at":5000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":5,"inside":"yard","is":{"model":{"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:70c1d3db473d2269f9534d295500bebc136af621ee8c7c7e1e4ee28fa5b72b1c"}],"revision":5}}
+        }
+      ]
+    },
+    {
+      "files": {
+        "data/1.glb": {
+          "parts": [[0,"lid"]]
+        },
+        "data/2.glb": {
+          "parts": [[0,"lid"]]
+        }
+      },
+      "name": "a result shows what it was made from, and one of another source is late",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":200}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"node":"plate"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":1,"inside":"yard","is":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":200}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":1,"is":{"scene":{}},"made":1,"node":"yard","order":0,"rect":{"h":400,"w":640,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"set":{"node":"plate","to":{"model":{"asset":"one","made_from":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0"}}}}],
+          "then": {"batch":{"assets":[{"asset":"one","blob":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","media":"glb","model":{"geometry_bytes":1000,"high":{"x":1000000,"y":1000000,"z":1000000},"joints":0,"low":{"x":0,"y":0,"z":0},"max_texture_edge":0,"morphs":0,"nodes":1,"parts":1,"plays":1,"surfaces":true,"triangles":12,"vertices":24},"size":1000,"texture_bytes":0}],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":2,"inside":"yard","is":{"model":{"asset":"one","made_from":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0","params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":200}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0","stale":false}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"set":{"node":"plate","to":{"model":{"params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":300}]}}}}],
+          "then": {"batch":{"assets":[{"asset":"one","blob":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","media":"glb","model":{"geometry_bytes":1000,"high":{"x":1000000,"y":1000000,"z":1000000},"joints":0,"low":{"x":0,"y":0,"z":0},"max_texture_edge":0,"morphs":0,"nodes":1,"parts":1,"plays":1,"surfaces":true,"triangles":12,"vertices":24},"size":1000,"texture_bytes":0}],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"inside":"yard","is":{"model":{"asset":"one","made_from":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0","params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":300}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:fff0d9c17b7367f6f8eaaca88d7a1f64e41b250d187e3c2fe2d46456080526ca","stale":true}],"revision":3}}
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"plate","revision":3,"what":"made_from"}],"revision":3}},
+          "ops": [{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"set":{"node":"plate","to":{"model":{"asset":"two","made_from":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0"}}}}]
+        },
+        {
+          "base": 3,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":4}},
+          "ops": [{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"set":{"node":"plate","to":{"model":{"asset":"two","made_from":"sha256:fff0d9c17b7367f6f8eaaca88d7a1f64e41b250d187e3c2fe2d46456080526ca"}}}}],
+          "then": {"batch":{"assets":[{"asset":"two","blob":"sha256:92f405960707714d939216ab0fbf2350e5bbe970ffaddac3da4287c713e2a624","media":"glb","model":{"geometry_bytes":1000,"high":{"x":1000000,"y":1000000,"z":1000000},"joints":0,"low":{"x":0,"y":0,"z":0},"max_texture_edge":0,"morphs":0,"nodes":1,"parts":1,"plays":1,"surfaces":true,"triangles":12,"vertices":24},"size":1000,"texture_bytes":0}],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":4,"inside":"yard","is":{"model":{"asset":"two","made_from":"sha256:fff0d9c17b7367f6f8eaaca88d7a1f64e41b250d187e3c2fe2d46456080526ca","params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":300}],"recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"plate","order":0,"source":"sha256:fff0d9c17b7367f6f8eaaca88d7a1f64e41b250d187e3c2fe2d46456080526ca","stale":false}],"revision":4}}
+        }
+      ]
+    },
+    {
+      "files": {
+        "data/1.glb": {
+          "parts": [[0,"lid"],[1,"base"]]
+        },
+        "data/2.glb": {
+          "parts": [[0,"lid"]]
+        }
+      },
+      "name": "what is shown of a part goes with the part",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"box"}}],
+          "then": {"batch":{"assets":[{"asset":"one","blob":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","media":"glb","model":{"geometry_bytes":1000,"high":{"x":1000000,"y":1000000,"z":1000000},"joints":0,"low":{"x":0,"y":0,"z":0},"max_texture_edge":0,"morphs":0,"nodes":2,"parts":2,"plays":1,"surfaces":true,"triangles":12,"vertices":24},"size":1000,"texture_bytes":0}],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"inside":"yard","is":{"model":{"asset":"one"}},"made":1,"node":"box","order":0},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"scene":{}},"made":1,"node":"yard","order":0,"rect":{"h":400,"w":640,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"box","to":{"model":{"parts":[{"hidden":true,"node_index":0,"part_name":"lid"},{"hidden":true,"node_index":1,"part_name":"base"}]}}}}],
+          "then": {"batch":{"assets":[{"asset":"one","blob":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","media":"glb","model":{"geometry_bytes":1000,"high":{"x":1000000,"y":1000000,"z":1000000},"joints":0,"low":{"x":0,"y":0,"z":0},"max_texture_edge":0,"morphs":0,"nodes":2,"parts":2,"plays":1,"surfaces":true,"triangles":12,"vertices":24},"size":1000,"texture_bytes":0}],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"changed":2,"inside":"yard","is":{"model":{"asset":"one","parts":[{"hidden":true,"node_index":0,"part_name":"lid"},{"hidden":true,"node_index":1,"part_name":"base"}]}},"made":1,"node":"box","order":0}],"revision":2}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"box","revision":2,"what":"parts.0"}],"revision":2}},
+          "ops": [{"set":{"node":"box","to":{"model":{"asset":"two"}}}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"box","revision":2,"what":"parts.0"},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"box","revision":2,"what":"parts.1"}],"revision":3}},
+          "ops": [{"set":{"node":"box","to":{"model":{"asset":"two"}}}}],
+          "then": {"batch":{"assets":[{"asset":"two","blob":"sha256:92f405960707714d939216ab0fbf2350e5bbe970ffaddac3da4287c713e2a624","media":"glb","model":{"geometry_bytes":1000,"high":{"x":1000000,"y":1000000,"z":1000000},"joints":0,"low":{"x":0,"y":0,"z":0},"max_texture_edge":0,"morphs":0,"nodes":1,"parts":1,"plays":1,"surfaces":true,"triangles":12,"vertices":24},"size":1000,"texture_bytes":0}],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"inside":"yard","is":{"model":{"asset":"two","parts":[{"hidden":true,"node_index":0,"part_name":"lid"}]}},"made":1,"node":"box","order":0}],"revision":3}}
+        }
+      ]
+    },
+    {
+      "name": "a container goes with all that is in it, unless an Aqua has not read that",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"group":{"layout":{"flow":"stack"}}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"inside":"g","is":{"note":{"text":"x"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":16,"y":16}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"b","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"group":{"layout":{"flow":"stack"}}},"made":1,"node":"g","order":0,"rect":{"h":232,"w":232,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"made":1,"node":"k","order":8589934592,"rect":{"h":16,"w":16,"x":100,"y":100}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"a","to":{"note":{"text":"Newer"}}}}],
+          "then": {"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"changed":2,"inside":"g","is":{"note":{"text":"Newer"}},"made":1,"node":"a","order":0,"rect":{"h":200,"w":200,"x":16,"y":16}}],"revision":2}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"a","revision":2,"what":"text"}],"revision":2}},
+          "ops": [{"remove":"g"}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"node":"a","revision":2,"what":"text"}],"revision":3}},
+          "ops": [{"remove":"g"}],
+          "then": {"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[{"at":3,"node":"a"},{"at":3,"node":"g"},{"at":3,"node":"k"}],"nodes":[],"revision":3}}
+        }
+      ]
+    },
+    {
+      "files": {
+        "data/1.png": {
+          "picture": [8,8]
+        }
+      },
+      "name": "what no canvas holds is refused whole",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"is":{"note":{"text":"x"}},"node":"a"}}],
+          "then": {"batch":{"assets":[],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":4294967296,"rect":{"h":200,"w":200,"x":0,"y":0}},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"scene":{}},"made":1,"node":"yard","order":0,"rect":{"h":400,"w":640,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"yard","revision":1,"what":"kind"}],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"at":{"inside":"yard"},"is":{"note":{"text":"x"}},"node":"c"}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"nobody","revision":0,"what":"gone"}],"revision":1}},
+          "ops": [{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"set":{"node":"nobody","to":{"note":{"text":"x"}}}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"node_incomplete"}},
+          "ops": [{"add":{"is":{"button":{}},"node":"b"}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"text_unshown"}},
+          "ops": [{"add":{"is":{"note":{"text":"Pay ‮4 EUR"}},"node":"b"}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"color_unknown"}},
+          "ops": [{"add":{"is":{"note":{"fill":"#ABCDEF","text":"x"}},"node":"b"}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"name_unreadable"}},
+          "ops": [{"add":{"is":{"note":{"text":"x"}},"node":"Bad name"}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"a","revision":1,"what":"kind"}],"revision":1}},
+          "ops": [{"set":{"node":"a","to":{"button":{"label":"Go"}}}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"asset_of_another_kind"}},
+          "ops": [{"bring":{"asset":"p","file":"data/1.png","seen":1}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"p"}},"node":"m"}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"changed":{"more":0,"newer":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"node":"m","revision":0,"what":"asset"}],"revision":1}},
+          "ops": [{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"p"}},"node":"m"}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"holds_itself"}},
+          "ops": [{"set":{"align_to":{"node":"a","side":"below"},"node":"a"}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"undo_not_alone"}},
+          "ops": [{"undo":1},{"add":{"is":{"note":{"text":"x"}},"node":"b"}}]
+        },
+        {
+          "base": 7,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"stale","reason":"revision_unknown"}},
+          "ops": [{"add":{"is":{"note":{"text":"x"}},"node":"b"}}]
+        }
+      ]
+    }
+  ],
+  "comment": "What a batch of operations on a canvas comes to (canvas.md §4.5, §4.7). Each case begins with a canvas that has nothing, and does its steps in order: the operations `ops` of whoever `by` names, who had read the revision `base`. `came` is what they are answered, or the class and the reason they are refused with; `then` is the item every reader of `canvas.changes` is told, for a step that changed anything. `files` are those a batch may bring in: a model with its parts by place and name, or a picture with its edges. `came` and `then` are written by crates/canvas/src/scene/tests/vectors.rs (CANVAS_VECTORS=write), which holds the rules to them; Prism's application holds its own reader to `then`."
+}

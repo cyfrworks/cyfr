@@ -17,6 +17,7 @@ workspace = true
 aqua.workspace = true
 aqua-memory.workspace = true
 arca.workspace = true
+canvas.workspace = true
 compendium.workspace = true
 ed25519-dalek.workspace = true
 emissary.workspace = true

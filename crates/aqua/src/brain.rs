@@ -6,13 +6,13 @@
 //! do.
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, Delta, Message, ToolCall, ToolList, ToolOutcome, TurnBudget,
-    TurnEvent,
+    BrainEnd, BrainRequest, CallId, Delta, Message, Picture, Seen, Sight, ToolCall, ToolList,
+    ToolOutcome, TurnBudget, TurnEvent,
 };
 use opus::ops::RunStartArgs;
-use opus::{BrainBlock, BrainFailure, BrainSaid, BrainStop, BrainTool};
+use opus::{BrainBlock, BrainFailure, BrainSaid, BrainStop, BrainTool, RunEnd};
 use prima::json::{self, Document, Value};
-use prima::model::{CHAT, ChatArgs, Tool};
+use prima::model::{CHAT, ChatArgs, DESCRIBE, DescribeArgs, Tool, read_description};
 use prima::{Catalog, Class, EntryRef, OpName, Plane, Reason, Refusal};
 
 use crate::crew::Crewed;
@@ -49,18 +49,19 @@ pub(crate) fn told(catalog: &Catalog, offered: &ToolList, beside: bool) -> Vec<T
     let own = aqua_core::tools(beside);
     let tools = offered.0.iter().filter_map(|name| {
         let own = own.iter().find(|tool| tool.name == *name).cloned();
-        own.or_else(|| declared(of_turns(catalog, name)?))
+        own.or_else(|| declared(of_turns(catalog, name)?, beside))
     });
     tools.collect()
 }
 
-/// An operation as its catalog file has it: what it does, and what it takes.
-/// None of one that says nothing of that, which no turn calls.
-fn declared(decl: &prima::OpDecl) -> Option<Tool> {
+/// An operation as its catalog file has it: what it does, and what it takes
+/// as a brain writes that, whose turn was asked `beside` a shared thread or
+/// was not. None of one that says nothing of that, which no turn calls.
+fn declared(decl: &prima::OpDecl, beside: bool) -> Option<Tool> {
     Some(Tool {
         name: decl.name.to_string(),
         description: decl.summary.to_owned(),
-        parameters: decl.args_schema?.to_owned(),
+        parameters: aqua_core::form(decl.name.as_str(), decl.args_schema?, beside)?,
     })
 }
 
@@ -77,30 +78,70 @@ const UNWRITABLE: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
-/// The run that answers `request` by `model`, told `who` it is. What was
-/// said longest ago is left out as far as it must be for the rest to fit.
+/// The run that answers `request` by `model`, told `who` it is and shown
+/// what is `seen` of the newest picture. What was said longest ago is left
+/// out as far as it must be for the rest to fit. Where it does not fit with
+/// all of that left out, the picture is, and what was said is told as far as
+/// it fits without it.
 pub(crate) fn run(
     request: &BrainRequest,
     model: &Model,
     who: &Crewed,
     tools: &[Tool],
+    seen: Seen<'_>,
 ) -> Result<RunStartArgs, Refusal> {
-    let mut request = request.clone();
-    let input = loop {
-        let asked = ChatArgs {
-            request: aqua_core::asked(&request, &model.model, &who.text, tools),
-        };
-        let input = serde_json::to_string(&asked).map_err(|_| UNWRITABLE)?;
-        if input.len() <= MAX_INPUT_BYTES {
-            break input;
+    let fits = |seen: Seen<'_>| -> Result<Option<String>, Refusal> {
+        let mut left = Some(request.clone());
+        while let Some(request) = left {
+            let asked = ChatArgs {
+                request: aqua_core::asked(&request, &model.model, &who.text, tools, seen),
+            };
+            let input = serde_json::to_string(&asked).map_err(|_| UNWRITABLE)?;
+            if input.len() <= MAX_INPUT_BYTES {
+                return Ok(Some(input));
+            }
+            left = request.transcript.shorter().map(|transcript| BrainRequest {
+                transcript,
+                tools: request.tools,
+            });
         }
-        request.transcript = request.transcript.shorter().ok_or(TOO_LONG)?;
+        Ok(None)
     };
+    let input = match fits(seen)? {
+        None if seen.is_ok() => fits(Err(Sight::NoRoom))?,
+        input => input,
+    };
+    starts(model, CHAT, &input.ok_or(TOO_LONG)?)
+}
+
+/// A run of `function` of the reagent `model` is asked through.
+fn starts(model: &Model, function: &str, input: &str) -> Result<RunStartArgs, Refusal> {
     Ok(RunStartArgs {
         entry: EntryRef::parse(&model.reagent).map_err(|_| UNWRITABLE)?,
-        function: CHAT.to_owned(),
-        input: Document::parse(&input).map_err(|_| UNWRITABLE)?,
+        function: function.to_owned(),
+        input: Document::parse(input).map_err(|_| UNWRITABLE)?,
     })
+}
+
+/// The run that says what the reagent of `model` takes. It is asked of no
+/// model: what a reagent says of one is its limits, and may use its key.
+pub(crate) fn describes(model: &Model) -> Result<RunStartArgs, Refusal> {
+    let of_none = DescribeArgs { model: None };
+    let input = serde_json::to_string(&of_none).map_err(|_| UNWRITABLE)?;
+    starts(model, DESCRIBE, &input)
+}
+
+/// The key the step of the key `idem` has that run made under.
+pub(crate) fn describing(idem: &str) -> String {
+    format!("{idem}:describe")
+}
+
+/// The kinds of file a model takes, as its reagent said by `end`. None where
+/// it said nothing of that.
+pub(crate) fn takes(end: RunEnd) -> Option<Vec<String>> {
+    let answer = json::write(&end.returned().ok()?);
+    let said = read_description(&answer).ok()?.ok()?;
+    Some(said.media_types)
 }
 
 /// Each tool as a program is offered it.
@@ -123,37 +164,97 @@ pub(crate) fn for_program(tools: &[Tool]) -> Result<Vec<BrainTool>, Refusal> {
 const MAX_TOLD_BYTES: usize = 262_144;
 
 /// What a program is told next, and all that was said before it.
-pub(crate) struct Telling {
-    pub(crate) next: Next,
-    /// What was said before that, each as a program reads it, the oldest
-    /// first.
-    before: Vec<String>,
+pub(crate) struct Telling<'a> {
+    pub(crate) next: Next<'a>,
+    /// What was said before that, the oldest first.
+    before: &'a [Message],
     /// Which of those is the first a program that goes on with its session
     /// was not told.
     unheard: usize,
+    /// The picture that was looked at last, and the place of what the call
+    /// that did came to.
+    newest: Option<(usize, Look<'a>)>,
 }
 
-pub(crate) enum Next {
-    /// The question the turn answers.
-    Question(String),
+pub(crate) enum Next<'a> {
+    /// The question the turn answers, and what its person points at with it.
+    Question(Vec<String>),
     /// What the calls it made in this turn came to since it last spoke.
-    Results(Vec<Came>),
+    Results(Vec<Came<'a>>),
 }
 
 /// What a call came to, as a program is told it.
-pub(crate) struct Came {
-    pub(crate) call: String,
+pub(crate) struct Came<'a> {
+    pub(crate) call: &'a str,
     /// The tool it called, under the name the program knows it by.
     tool: String,
-    pub(crate) content: String,
-    pub(crate) failed: bool,
+    outcome: &'a ToolOutcome,
+    /// Whether it looked at the newest picture there is.
+    is_newest: bool,
+}
+
+impl Came<'_> {
+    /// What the program is told of it, and whether it failed, where it sees
+    /// the newest picture as `sight` says.
+    pub(crate) fn told(&self, sight: Sight) -> (String, bool) {
+        let sight = if self.is_newest { sight } else { Sight::Older };
+        self.outcome.told(sight)
+    }
+}
+
+/// A picture, and the call that looked at it.
+#[derive(Clone)]
+pub(crate) struct Look<'a> {
+    pub(crate) picture: &'a Picture,
+    call: &'a CallId,
+    tool: String,
+}
+
+impl Look<'_> {
+    /// What a program is shown of it: the home's words, and the picture.
+    pub(crate) fn blocks(&self, bytes: Vec<u8>) -> [BrainBlock; 2] {
+        let words = self.picture.shown(self.call, &self.tool);
+        let media_type = self.picture.media_type.clone();
+        [
+            BrainBlock::Text(words),
+            BrainBlock::File { media_type, bytes },
+        ]
+    }
+}
+
+/// What the post is kept as by which a program is shown a picture beside
+/// what the step of the key `idem` answers it.
+pub(crate) fn showing(idem: &str) -> String {
+    format!("{idem}:picture")
+}
+
+/// The tool the call `id` is of among `said`, as a program knows it.
+fn tool(said: &[Message], id: &CallId) -> String {
+    let mut calls = said.iter().rev().flat_map(|message| match message {
+        Message::Aqua { calls, .. } => calls.as_slice(),
+        Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
+    });
+    let made = calls.find(|it| it.id == *id);
+    made.map_or_else(String::new, |it| aqua_core::to_model(&it.operation))
 }
 
 /// What of `request` a program is to be told. `unheard` says which of what
 /// the turn began with is the first its session was not told, counted from
 /// the oldest: none once this turn has told it all of that.
-pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling {
+pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling<'_> {
     let said = &request.transcript.0;
+    let newest = request.transcript.newest_picture();
+    let newest = newest.map(|(at, call, picture)| {
+        let tool = tool(&said[..at], call);
+        (
+            at,
+            Look {
+                picture,
+                call,
+                tool,
+            },
+        )
+    });
     // Only this turn's own calls are told as calls: what was said in the
     // turns before it is words.
     let called = said
@@ -166,59 +267,84 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
             .rposition(|message| matches!(message, Message::Person { .. } | Message::Note { .. }));
         let (before, question) = match asks {
             Some(at) => (&said[..at], words(&said[at])),
-            None => (&said[..], String::new()),
+            None => (&said[..], vec![String::new()]),
         };
         return Telling {
             next: Next::Question(question),
             unheard: unheard(before),
-            before: before.iter().map(read).collect(),
+            before,
+            newest,
         };
     };
-    let calls = match &said[at] {
-        Message::Aqua { calls, .. } => calls.as_slice(),
-        Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
-    };
-    let results = said[at + 1..].iter().filter_map(|message| match message {
-        Message::Tool { call, outcome } => {
-            let made = calls.iter().find(|it| it.id == *call);
-            let tool = made.map_or_else(String::new, |it| aqua_core::to_model(&it.operation));
-            let (content, failed) = result(outcome);
-            Some(Came {
-                call: call.0.clone(),
-                tool,
-                content,
-                failed,
-            })
-        }
+    let results = (at + 1..).zip(&said[at + 1..]);
+    let results = results.filter_map(|(at, message)| match message {
+        Message::Tool { call, outcome } => Some(Came {
+            call: &call.0,
+            tool: tool(&said[..at], call),
+            outcome,
+            is_newest: newest.as_ref().is_some_and(|(newest, _)| *newest == at),
+        }),
         Message::Person { .. } | Message::Note { .. } | Message::Aqua { .. } => None,
     });
     Telling {
         next: Next::Results(results.collect()),
         unheard: unheard(&said[..=at]),
-        before: said[..=at].iter().map(read).collect(),
+        before: &said[..=at],
+        newest,
     }
 }
 
-impl Telling {
-    /// What goes before what it is told next, for a program that did not
-    /// hear it: all of it for one whose session is new, and for one that
-    /// goes on with its session all from the first it was not told. What
+/// How much of what was said before a program is told with what is next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Past {
+    /// All of it: its session is new.
+    Whole,
+    /// All from the first it was not told: it goes on with its session. What
     /// its own turns said after that is among it, in its place.
-    pub(crate) fn context(&self, fresh: bool) -> Vec<BrainBlock> {
-        let unheard = if fresh {
-            &self.before[..]
-        } else {
-            &self.before[self.unheard..]
-        };
-        let mut bytes = 0;
+    Unheard,
+    /// Nothing: it heard it all.
+    Heard,
+}
+
+impl<'a> Telling<'a> {
+    /// The first of what was said before that `past` tells it.
+    fn since(&self, past: Past) -> usize {
+        match past {
+            Past::Whole => 0,
+            Past::Unheard => self.unheard,
+            Past::Heard => self.before.len(),
+        }
+    }
+
+    /// The picture it is to be shown with this: the newest, where what the
+    /// call that looked at it came to is told now. One it was told of before
+    /// it was shown then.
+    pub(crate) fn looks(&self, past: Past) -> Option<&Look<'a>> {
+        let (at, look) = self.newest.as_ref()?;
+        (*at >= self.since(past)).then_some(look)
+    }
+
+    /// What goes before what it is told next, of what `past` tells it, for a
+    /// program that did not hear it. `beside` is how many bytes it is shown
+    /// besides, which count as if they were told, and `sight` how it sees the
+    /// newest picture.
+    pub(crate) fn context(&self, past: Past, beside: usize, sight: Sight) -> Vec<BrainBlock> {
+        let since = self.since(past);
+        let unheard = (since..).zip(&self.before[since..]);
+        let unheard = unheard.map(|(at, message)| {
+            let newest = self.newest.as_ref().filter(|(newest, _)| *newest == at);
+            read(message, newest.map_or(Sight::Older, |_| sight))
+        });
+        let unheard: Vec<_> = unheard.collect();
+        let mut bytes = beside;
         let mut told: Vec<_> = unheard
-            .iter()
+            .into_iter()
             .rev()
             .take_while(|it| {
                 bytes += it.len();
                 bytes <= MAX_TOLD_BYTES
             })
-            .map(|it| BrainBlock::Text(it.clone()))
+            .map(BrainBlock::Text)
             .collect();
         told.reverse();
         told
@@ -228,43 +354,48 @@ impl Telling {
 /// What a program's calls came to, in words: for one that is not the
 /// process that made them, which takes no answer to a call it does not wait
 /// for.
-pub(crate) fn in_words(results: &[Came]) -> String {
+pub(crate) fn in_words(results: &[Came<'_>], sight: Sight) -> String {
     let most = MAX_TOLD_BYTES / results.len().max(1);
     let mut said = String::from("What the calls you made came to:");
     for came in results {
-        let how = if came.failed {
-            "was not done"
-        } else {
-            "came to"
-        };
-        let mut end = came.content.len().min(most);
-        while !came.content.is_char_boundary(end) {
-            end -= 1;
-        }
+        let (content, failed) = came.told(sight);
+        let how = if failed { "was not done" } else { "came to" };
+        let end = content.floor_char_boundary(most);
         said.push_str(&format!(
             "\n\n{} ({}) {how}:\n{}",
             came.tool,
             came.call,
-            &came.content[..end]
+            &content[..end]
         ));
     }
     said
 }
 
-/// What a message says, without who said it.
-fn words(message: &Message) -> String {
+/// What a message that is asked says, without who said it, and what its
+/// person points at with it.
+fn words(message: &Message) -> Vec<String> {
     match message {
-        Message::Person { body, .. } | Message::Note { body } | Message::Aqua { body, .. } => {
-            body.clone()
+        Message::Person { body, points, .. } => {
+            let points = points.iter().map(aqua_core::Pointed::told);
+            std::iter::once(body.clone()).chain(points).collect()
         }
-        Message::Tool { outcome, .. } => result(outcome).0,
+        Message::Note { body } | Message::Aqua { body, .. } => vec![body.clone()],
+        Message::Tool { outcome, .. } => vec![outcome.told(Sight::Older).0],
     }
 }
 
 /// A message as a program reads it that was not there when it was said.
-fn read(message: &Message) -> String {
+/// `sight` is of the picture a call looked at.
+fn read(message: &Message, sight: Sight) -> String {
     match message {
-        Message::Person { body, .. } => format!("Your person said:\n{body}"),
+        Message::Person { body, points, .. } => {
+            let mut said = format!("Your person said:\n{body}");
+            if let Some(points) = points {
+                said.push_str("\n\n");
+                said.push_str(&points.told());
+            }
+            said
+        }
         Message::Note { body } => format!("The home said:\n{body}"),
         Message::Aqua { body, calls } => {
             let mut said = format!("You said:\n{body}");
@@ -278,24 +409,10 @@ fn read(message: &Message) -> String {
             said
         }
         Message::Tool { call, outcome } => {
-            let (content, failed) = result(outcome);
+            let (content, failed) = outcome.told(sight);
             let how = if failed { "was not done" } else { "came to" };
             format!("Your call {} {how}:\n{content}", call.0)
         }
-    }
-}
-
-/// What a call came to, as a program is told it: the words, and whether it
-/// failed.
-fn result(outcome: &ToolOutcome) -> (String, bool) {
-    match outcome {
-        ToolOutcome::Done(answer) => (json::write(answer.value()), false),
-        ToolOutcome::Refused(why) => (why.message.clone().into_owned(), true),
-        ToolOutcome::Uncertain => (
-            "It is not known whether this happened. Say so, and do not repeat it by yourself."
-                .to_owned(),
-            true,
-        ),
     }
 }
 
@@ -360,17 +477,25 @@ pub(crate) fn failed(kind: BrainFailure) -> Refusal {
 /// that is no answer of this turn's: a program names the posts it answered
 /// as it rests, and only an answer to one this turn posted and waits for is
 /// taken for one.
+///
+/// Nor has a program answered while it is still to answer the picture it was
+/// shown beside what its call came to. One that takes nothing in the middle
+/// of a turn of its own ends that first, and what it said by then is how its
+/// answer begins.
 pub(crate) struct Hearing {
     said: String,
     /// The posts of this turn's that its program is to answer.
     posts: Vec<String>,
+    /// The one of those it is shown a picture by.
+    shown: Option<String>,
 }
 
 impl Hearing {
-    pub(crate) fn of(posts: Vec<String>) -> Self {
+    pub(crate) fn of(posts: Vec<String>, shown: Option<String>) -> Self {
         Self {
             said: String::new(),
             posts,
+            shown,
         }
     }
 
@@ -408,6 +533,17 @@ impl Hearing {
                     && (stop == BrainStop::EndTurn || !answered.is_empty()) =>
             {
                 self.said.clear();
+                None
+            }
+            BrainSaid::Rests {
+                answered,
+                stop: BrainStop::EndTurn,
+                ..
+            } if self
+                .shown
+                .as_ref()
+                .is_some_and(|post| !answered.contains(post)) =>
+            {
                 None
             }
             BrainSaid::NotTaken { post, .. } if !own(&post) => None,
@@ -463,6 +599,7 @@ mod tests {
         Message::Person {
             id: MessageId::mint(1, [1; 10]),
             body: body.to_owned(),
+            points: None,
         }
     }
 
@@ -544,7 +681,15 @@ mod tests {
         let ((who, model), catalog) = (aqua(), catalog());
         let offered = offered(&catalog, &who.tools, false);
         let tools = told(&catalog, &offered, false);
-        let run = run(&request(&["Hi".to_owned()], offered), &model, &who, &tools).unwrap();
+        let nothing = Err(Sight::Older);
+        let run = run(
+            &request(&["Hi".to_owned()], offered),
+            &model,
+            &who,
+            &tools,
+            nothing,
+        )
+        .unwrap();
         assert!(run.check().is_ok());
         let asked = run.input.value().get("request").unwrap();
         let tool = &asked.get("tools").unwrap().as_list().unwrap()[0];
@@ -557,18 +702,127 @@ mod tests {
     fn what_was_said_longest_ago_is_left_out_of_a_question_too_long() {
         let ((who, model), long) = (aqua(), |of: &str| of.repeat(100_000));
         let asked = request(&[long("a"), long("b"), long("c")], ToolList::default());
-        let run_of = run(&asked, &model, &who, &[]).unwrap();
+        let run_of = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
         assert!(run_of.check().is_ok());
         let asked = run_of.input.value().get("request").unwrap();
         let told = asked.get("messages").unwrap().as_list().unwrap();
         assert_eq!(told.len(), 2);
         let asked = request(&["a".repeat(300_000)], ToolList::default());
-        assert_eq!(run(&asked, &model, &who, &[]).unwrap_err(), TOO_LONG);
+        let refused = run(&asked, &model, &who, &[], Err(Sight::Older));
+        assert_eq!(refused.unwrap_err(), TOO_LONG);
     }
 
-    fn texts(blocks: &[BrainBlock]) -> Vec<&str> {
-        let texts = blocks.iter().map(|block| match block {
-            BrainBlock::Text(text) => text.as_str(),
+    /// `asked`, whose turn then looked at a picture.
+    fn looks(mut asked: BrainRequest) -> BrainRequest {
+        let call = CallId("c1".to_owned());
+        asked.transcript.0.push(Message::Aqua {
+            body: String::new(),
+            calls: vec![ToolCall {
+                id: call.clone(),
+                operation: "file.look".to_owned(),
+                args: r#"{"path":"data/a.png"}"#.to_owned(),
+                provider: None,
+            }],
+        });
+        asked.transcript.0.push(Message::Tool {
+            call,
+            outcome: ToolOutcome::Looked {
+                answer: Document::parse(r#"{"picture":{}}"#).unwrap(),
+                picture: Picture {
+                    path: "data/a.png".to_owned(),
+                    revision: prima::Revision(1),
+                    hash: prima::digest::Digest::of(b"a"),
+                    media_type: "image/png".to_owned(),
+                },
+            },
+        });
+        asked
+    }
+
+    /// A picture counts like everything else. What was said longest ago goes
+    /// first. Only where the rest has no room beside it is the picture left
+    /// out, which its result says, and then what was said is told again as
+    /// far as it fits.
+    #[test]
+    fn a_picture_stays_while_anything_older_can_go_and_is_left_out_after_that() {
+        let ((who, model), largest) = (aqua(), vec![0; 131_072]);
+        let says = |of: &str, long: usize| of.repeat(long);
+        let told = |said: &[String]| {
+            let asked = looks(request(said, ToolList::default()));
+            let run = run(&asked, &model, &who, &[], Ok(&largest)).unwrap();
+            assert!(run.check().is_ok());
+            let text = json::write(run.input.value());
+            assert!(text.len() <= MAX_INPUT_BYTES, "{}", text.len());
+            let is_told = said.iter().map(|it| text.contains(it.as_str()));
+            let is_told: Vec<_> = is_told.collect();
+            let is_shown = text.contains(r#""image":{"#);
+            assert_eq!(text.contains("there is no room for it"), !is_shown);
+            assert_eq!(text.contains("shown the picture itself"), is_shown);
+            (is_told, is_shown)
+        };
+        // It leaves some 85 KiB for the rest.
+        let fits = [says("a", 40_000), says("b", 40_000)];
+        assert_eq!(told(&fits), (vec![true, true], true));
+        let older_goes = [says("a", 60_000), says("b", 60_000)];
+        assert_eq!(told(&older_goes), (vec![false, true], true));
+        let it_goes = [says("a", 100_000), says("b", 100_000)];
+        assert_eq!(told(&it_goes), (vec![true, true], false));
+        // What does not fit without it either is refused as it ever was.
+        let asked = looks(request(&["a".repeat(300_000)], ToolList::default()));
+        let refused = run(&asked, &model, &who, &[], Ok(&largest));
+        assert_eq!(refused.unwrap_err(), TOO_LONG);
+    }
+
+    /// One whose session is new is shown the newest picture whenever it was
+    /// looked at. One that goes on was shown it as it was told of it, and one
+    /// that is told of it now is shown it now.
+    #[test]
+    fn a_program_is_shown_a_picture_as_it_is_told_of_it_and_not_again() {
+        let mut asked = looks(request(&["Hi".to_owned()], ToolList::default()));
+        let shows = |asked: &BrainRequest, past| telling(asked, None).looks(past).is_some();
+        for past in [Past::Whole, Past::Unheard, Past::Heard] {
+            assert!(shows(&asked, past));
+        }
+        let call = |id: &str| ToolCall {
+            id: CallId(id.to_owned()),
+            operation: "note.list".to_owned(),
+            args: "{}".to_owned(),
+            provider: None,
+        };
+        asked.transcript.0.push(Message::Aqua {
+            body: String::new(),
+            calls: vec![call("c2")],
+        });
+        asked.transcript.0.push(Message::Tool {
+            call: CallId("c2".to_owned()),
+            outcome: ToolOutcome::of(Value::from("nothing")),
+        });
+        assert!(shows(&asked, Past::Whole));
+        assert!(!shows(&asked, Past::Unheard) && !shows(&asked, Past::Heard));
+        let told = telling(&asked, None);
+        let look = told.looks(Past::Whole).unwrap();
+        let [
+            BrainBlock::Text(words),
+            BrainBlock::File { media_type, bytes },
+        ] = look.blocks(b"a".to_vec())
+        else {
+            panic!("words, and the picture")
+        };
+        assert!(words.contains("your call c1 (file-look)"), "{words}");
+        assert_eq!((media_type.as_str(), &bytes[..]), ("image/png", &b"a"[..]));
+        // What it is told before says how it sees it.
+        let before = told.context(Past::Whole, 0, Sight::Beside);
+        let Some(BrainBlock::Text(came)) = before.get(2) else {
+            panic!("what the call came to")
+        };
+        assert!(came.contains("shown the picture itself"), "{came}");
+    }
+
+    /// What goes before what a program is told next, as it reads that.
+    fn before(told: &Telling<'_>, past: Past) -> Vec<String> {
+        let blocks = told.context(past, 0, Sight::Older).into_iter();
+        let texts = blocks.map(|block| match block {
+            BrainBlock::Text(text) => text,
             BrainBlock::File { .. } => panic!("it is told words"),
         });
         texts.collect()
@@ -584,8 +838,8 @@ mod tests {
         };
         let asked = request(&["Hi".to_owned()], ToolList::default());
         let told = telling(&asked, Some(0));
-        assert!(matches!(&told.next, Next::Question(body) if body == "Hi"));
-        assert!(told.context(true).is_empty());
+        assert!(matches!(&told.next, Next::Question(words) if words[..] == ["Hi"]));
+        assert!(before(&told, Past::Whole).is_empty());
         let mut said = asked.transcript.0.clone();
         said.push(Message::Aqua {
             body: String::new(),
@@ -605,15 +859,15 @@ mod tests {
             panic!("results")
         };
         assert_eq!(results.len(), 1);
-        assert!(results[0].failed);
+        assert!(results[0].told(Sight::Older).1);
         // The process that made the call heard all of it. Another is told
         // it in words, and one whose session is new what went before.
-        assert!(told.context(false).is_empty());
-        let before = told.context(true);
-        assert_eq!(before.len(), 2);
-        assert_eq!(texts(&before)[0], "Your person said:\nHi");
-        assert!(texts(&before)[1].contains("You called note-add (c1)"));
-        assert!(in_words(results).contains("note-add (c1) was not done:"));
+        assert!(before(&told, Past::Unheard).is_empty());
+        let whole = before(&told, Past::Whole);
+        assert_eq!(whole.len(), 2);
+        assert_eq!(whole[0], "Your person said:\nHi");
+        assert!(whole[1].contains("You called note-add (c1)"));
+        assert!(in_words(results, Sight::Older).contains("note-add (c1) was not done:"));
     }
 
     #[test]
@@ -636,20 +890,19 @@ mod tests {
         };
         // It was told the first, and said the second itself.
         let told = telling(&asked, Some(2));
-        assert!(matches!(&told.next, Next::Question(body) if body == "What is she called?"));
-        let since = told.context(false);
-        let since = texts(&since);
+        let Next::Question(words) = &told.next else {
+            panic!("a question")
+        };
+        assert_eq!(words[..], ["What is she called?"]);
+        let since = before(&told, Past::Unheard);
         let unheard = [
             "The home said:\nGood morning",
             "Your person said:\nMy sister is called Ada.",
         ];
         assert_eq!(since, unheard);
-        let all = told.context(true);
-        assert_eq!(
-            texts(&all)[..2],
-            ["Your person said:\nOne.", "You said:\nOne."]
-        );
-        assert_eq!(texts(&all)[2..], unheard);
+        let all = before(&told, Past::Whole);
+        assert_eq!(all[..2], ["Your person said:\nOne.", "You said:\nOne."]);
+        assert_eq!(all[2..], unheard);
     }
 
     #[test]
@@ -660,9 +913,13 @@ mod tests {
             transcript: Transcript(said),
             tools: ToolList::default(),
         };
-        let before = telling(&asked, Some(0)).context(true);
-        assert_eq!(before.len(), 2);
-        assert!(texts(&before)[0].ends_with('b'));
+        let told = telling(&asked, Some(0));
+        let whole = before(&told, Past::Whole);
+        assert_eq!(whole.len(), 2);
+        assert!(whole[0].ends_with('b'));
+        // What it is shown beside that counts as if it were told.
+        let shown = told.context(Past::Whole, 100_000, Sight::Older);
+        assert_eq!(shown.len(), 1);
     }
 
     /// What was said and held back is told to the program that goes on
@@ -683,11 +940,11 @@ mod tests {
             transcript: Transcript(said),
             tools: ToolList::default(),
         };
-        let since = telling(&asked, Some(1)).context(false);
+        let since = before(&telling(&asked, Some(1)), Past::Unheard);
         let unheard = ["Your person said:\nAnd tidy up", "You said:\nWatered."];
-        assert_eq!(texts(&since), unheard);
+        assert_eq!(since, unheard);
         // One whose turn has told it all of that is told none of it again.
-        assert!(telling(&asked, None).context(false).is_empty());
+        assert!(before(&telling(&asked, None), Past::Unheard).is_empty());
     }
 
     /// A program that goes on with its session answers first what an
@@ -708,7 +965,7 @@ mod tests {
             from: None,
         };
         let posted = || vec![format!("{turn}:1")];
-        let mut hearing = Hearing::of(posted());
+        let mut hearing = Hearing::of(posted(), None);
         assert!(hearing.hears(says("About the first.")).is_none());
         let theirs = vec![format!("{other}:1")];
         let rested = rests(theirs.clone(), BrainStop::EndTurn);
@@ -734,7 +991,7 @@ mod tests {
         assert_eq!(ended, [TurnEvent::BrainDone(said)]);
 
         // One that rests and names no post has answered none of this turn's.
-        let mut hearing = Hearing::of(posted());
+        let mut hearing = Hearing::of(posted(), None);
         assert!(hearing.hears(says("Hello.")).is_none());
         let rested = rests(Vec::new(), BrainStop::EndTurn);
         assert!(hearing.hears(rested).is_none());

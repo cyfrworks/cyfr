@@ -90,9 +90,9 @@ use frame_requests::FrameCalls;
 pub use frame_requests::Requested;
 pub use frames::{FRAMES, FrameBinding, FrameContext, Frames, NewFrame};
 pub use gate::{
-    Admitted, Answered, CallKey, Caller, Ends, Execution, Gate, Grant, IDEMPOTENCY_RETENTION_MS,
-    Outcome, PersonCaller, RawCall, RawSubject, Repeat, RunClaim, Session, StandingCaller,
-    Subscription, TurnClaim, unrepeatable,
+    Admitted, Answered, CallKey, Caller, CameBy, Ends, Execution, Gate, Grant,
+    IDEMPOTENCY_RETENTION_MS, Outcome, PersonCaller, RawCall, RawSubject, Repeat, RunClaim,
+    Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
 pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};

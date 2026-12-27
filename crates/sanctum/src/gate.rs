@@ -174,6 +174,21 @@ impl Session {
     }
 }
 
+/// The session, or the one connection of a device, that something came by. It
+/// is the same for everything that came by it and for nothing else, and gives
+/// no right to any of it: an owner tells by it whose of several screens one
+/// is, and how much one of them asks at once.
+#[derive(Clone)]
+pub struct CameBy(Arc<Going>);
+
+impl PartialEq for CameBy {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for CameBy {}
+
 /// A chat, as `Channels` found it.
 #[derive(Clone)]
 pub struct StandingCaller {
@@ -746,6 +761,10 @@ impl Basis {
     fn going(&self) -> Option<&Arc<Going>> {
         let device = self.device.as_ref().map(|it| &it.going);
         self.session.as_ref().map(|it| &it.going).or(device)
+    }
+
+    fn came_by(&self) -> Option<CameBy> {
+        self.going().cloned().map(CameBy)
     }
 }
 
@@ -1524,6 +1543,12 @@ impl<O: Operation> Admitted<O> {
         self.admission.basis.device.as_ref()
     }
 
+    /// What the call came by. None for one that nobody is there for: a
+    /// chat's, a run's or a turn's.
+    pub fn came_by(&self) -> Option<CameBy> {
+        self.admission.basis.came_by()
+    }
+
     /// The caller's own key for this call, if it has one. Its owner writes
     /// it beside what the call did, in the same transaction, and finds the
     /// answer by it when the call is repeated (`Repeat`).
@@ -1783,6 +1808,12 @@ impl<S: Stream> Grant<S> {
     /// Whose rights these are.
     pub fn person(&self) -> PersonId {
         self.basis.found.person
+    }
+
+    /// What the subscription was opened by, as `Admitted::came_by` says of a
+    /// call.
+    pub fn came_by(&self) -> Option<CameBy> {
+        self.basis.came_by()
     }
 
     /// The standing the subscription was opened by (`Caller::standing`).

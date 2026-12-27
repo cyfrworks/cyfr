@@ -25,6 +25,7 @@ bridge-discord.workspace = true
 bridge-slack.workspace = true
 bridge-telegram.workspace = true
 bridge-whatsapp.workspace = true
+canvas.workspace = true
 compendium.workspace = true
 emissary.workspace = true
 hyper.workspace = true

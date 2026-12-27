@@ -20,13 +20,14 @@ use aqua::ops::{
 use aqua::ports::Capture;
 use aqua_core::MessageKind;
 use arca::{AthanorRead, Lane};
+use canvas::Canvas;
 use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{RunHandlers, RunStart};
 use opus::testkit::Scripted;
 use opus::{Opus, RunEnd, RunState};
 use prima::json::{self, Value};
-use prima::task::{BoxFuture, Exit, Tasks, Token, Work};
+use prima::task::{BoxFuture, Computing, Exit, Tasks, Token, Work};
 use prima::{
     AthanorId, Class, GateRejection, Generation, OpName, PersonId, Reason, Refusal, RunId, ScopeId,
     ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
@@ -36,8 +37,8 @@ use sanctum::testing::{
     person, signed_in,
 };
 use sanctum::{
-    Answered, Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, RawCall,
-    RawSubject, Sanctum, Source, Subscribe, Subscription, TurnClaim,
+    Answered, Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, Place,
+    RawCall, RawSubject, Sanctum, Source, Subscribe, Subscription, TurnClaim,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -64,10 +65,20 @@ struct Owners {
     answering: Mutex<VecDeque<Meanwhile>>,
     /// Whether a file a turn writes is decided by the home's own rows.
     judges: AtomicBool,
-    /// The names of those calls, as they came.
-    asked: Mutex<Vec<String>>,
+    /// Whether a picture a turn looks at is one of its person's files.
+    looks: AtomicBool,
+    /// Those calls, as they came.
+    asked: Mutex<Vec<Asked>>,
     /// The Aqua that answers for its own cards, where a test wants it to.
     aqua: OnceLock<std::sync::Weak<Aqua>>,
+}
+
+/// A call that started no run, as it came.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Asked {
+    pub(crate) name: String,
+    pub(crate) args: serde_json::Value,
+    pub(crate) idem: Option<String>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -79,7 +90,11 @@ const LOST: Refusal = Refusal::new(
 impl Handlers for Owners {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
         if call.name.as_str() != "run.start" {
-            self.asked.lock().unwrap().push(call.name.to_string());
+            self.asked.lock().unwrap().push(Asked {
+                name: call.name.to_string(),
+                args: serde_json::from_str(call.raw.args.get()).unwrap(),
+                idem: call.raw.idem.clone(),
+            });
             let first = self.answering.lock().unwrap().pop_front();
             let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
             if let ("card.list", Some(aqua)) = (call.name.as_str(), aqua) {
@@ -94,6 +109,16 @@ impl Handlers for Owners {
                         first().await;
                     }
                     outcome
+                });
+            }
+            if call.name.as_str() == "file.look" && self.looks.load(Ordering::Relaxed) {
+                let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move {
+                    let looked = looks(&sanctum, opus, call).await;
+                    if let Some(first) = first {
+                        first().await;
+                    }
+                    looked
                 });
             }
             let said = self.says.lock().unwrap().pop_front();
@@ -155,6 +180,17 @@ async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
     let gate = sanctum.gate();
     let listed = gate.answer::<CardList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
     listed.await
+}
+
+/// The picture a turn looks at, as whoever keeps its person's files answers.
+async fn looks(sanctum: &Sanctum, opus: Arc<Opus>, call: Dispatch) -> Outcome {
+    use opus::ops::{FileHandlers, FileLook};
+    let looks = |call| -> BoxFuture<'static, _> {
+        Box::pin(async move { FileHandlers::look(&*opus, call).await })
+    };
+    let gate = sanctum.gate();
+    let looked = gate.answer::<FileLook>(&call.caller, call.raw, looks, sanctum::unrepeatable);
+    looked.await
 }
 
 /// A file a turn writes, as far as its person is asked about it: the home
@@ -251,6 +287,28 @@ impl ExecutionFences for Steps {
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
         }
     }
+
+    fn read_scopes(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.read_scopes(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
+        }
+    }
+
+    fn place(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Place>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.place(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
+        }
+    }
 }
 
 /// The turns a home was handed to carry on, each to be started as often as a
@@ -266,6 +324,10 @@ impl Tasks for Handed {
             "{name}: Aqua waits for all it does"
         );
         tokio::spawn(work);
+    }
+
+    fn computes(&self, _name: &'static str, work: Computing) {
+        work();
     }
 
     fn run(&self, name: &'static str, work: Work) {
@@ -286,6 +348,7 @@ pub(crate) struct Home {
     pub(crate) aqua: Arc<Aqua>,
     pub(crate) opus: Arc<Opus>,
     pub(crate) compendium: Arc<Compendium>,
+    pub(crate) canvas: Arc<Canvas>,
     pub(crate) runs: Scripted,
     owners: Arc<Owners>,
     pub(crate) steps: Arc<Steps>,
@@ -388,16 +451,23 @@ fn home_built(
         tasks: tasks.clone(),
         ..parts
     };
-    let domains = [compendium::DOMAIN, opus::DOMAIN, aqua::DOMAIN];
+    let domains = [
+        compendium::DOMAIN,
+        opus::DOMAIN,
+        canvas::DOMAIN,
+        aqua::DOMAIN,
+    ];
     let sanctum = Arc::new(open(parts.with_domains(&domains)));
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
     let opus = Arc::new(opus(sanctum.clone(), compendium.clone()));
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
     assert!(owned.is_ok());
+    let canvas = aqua::testkit::canvas(&sanctum);
     let aqua = Aqua::new(
         sanctum.clone(),
         compendium.clone(),
         opus.clone(),
+        canvas.clone(),
         Arc::new(NoQuota),
     );
     let aqua = match seeder {
@@ -409,6 +479,7 @@ fn home_built(
         aqua: Arc::new(aqua),
         opus,
         compendium,
+        canvas,
         runs,
         owners,
         steps,
@@ -515,6 +586,11 @@ impl Home {
         self.owners.judges.store(true, Ordering::Relaxed);
     }
 
+    /// From here on a picture a turn looks at is one of its person's files.
+    pub(crate) fn looks(&self) {
+        self.owners.looks.store(true, Ordering::Relaxed);
+    }
+
     /// Has what a turn lists of its cards be what is there.
     pub(crate) fn answers_itself(&self) {
         assert!(self.owners.aqua.set(Arc::downgrade(&self.aqua)).is_ok());
@@ -522,7 +598,38 @@ impl Home {
 
     /// The names of the calls that started no run, as they came.
     pub(crate) fn tools_asked(&self) -> Vec<String> {
+        self.calls_made().into_iter().map(|it| it.name).collect()
+    }
+
+    /// The calls that started no run, as they came.
+    pub(crate) fn calls_made(&self) -> Vec<Asked> {
         self.owners.asked.lock().unwrap().clone()
+    }
+
+    /// Everything `turn` of `me`'s has drawn on, while it goes on at `fence`.
+    pub(crate) async fn drawn(&self, turn: TurnId, fence: u64) -> ScopeSet {
+        use arca::Tx as _;
+        let read = self.sanctum.store().read(move |tx| {
+            let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+            aqua::ports::Fences.read_scopes(&rows, turn, Generation::new(fence).unwrap())
+        });
+        read.await.unwrap().expect("it goes on")
+    }
+
+    /// Everything `turn` of `me`'s had drawn on as it ended.
+    pub(crate) async fn drew(&self, turn: TurnId) -> ScopeSet {
+        let captured = self.sanctum.store().write(Lane::Normal, move |tx| {
+            Capture::turn(tx, &arca::testkit::athanor(tx, athanor_of(me())), turn)
+        });
+        captured.await.unwrap().expect("it has ended").source_scopes
+    }
+
+    /// The runs of `function` that were started, by their input.
+    pub(crate) fn asked_for(&self, function: &str) -> Vec<serde_json::Value> {
+        let started = self.runs.started().into_iter();
+        let started = started.filter(|it| it.function == function);
+        let inputs = started.map(|it| serde_json::from_str(&json::write(&it.input)).unwrap());
+        inputs.collect()
     }
 
     /// Lets the home do whatever it does by itself.

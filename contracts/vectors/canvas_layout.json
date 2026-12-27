@@ -1,0 +1,323 @@
+{
+  "cases": [
+    {
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"note"}},{"add":{"is":{"card":{"title":"Card"}},"node":"card"}},{"add":{"is":{"table":{"columns":[{"key":"c"}]}},"node":"table"}},{"add":{"is":{"form":{"fields":[{"asks":"words","key":"f","label":"Name"}],"send":"Send"}},"node":"form"}},{"add":{"is":{"chart":{"drawn_as":"line","series":[{"key":"s","values":[1,2]}]}},"node":"chart"}},{"add":{"is":{"inspector":{"of":"note"}},"node":"inspector"}},{"add":{"is":{"slider":{"label":"S","least":0,"most":1}},"node":"slider"}},{"add":{"is":{"toggle":{"label":"T"}},"node":"toggle"}},{"add":{"is":{"button":{"label":"B"}},"node":"button"}},{"add":{"is":{"markdown":{"text":"x"}},"node":"markdown"}},{"add":{"is":{"group":{}},"node":"group"}},{"add":{"is":{"shape":{"form":"ellipse"}},"node":"shape"}},{"add":{"is":{"stroke":{"points":[0,0,30,40]}},"node":"stroke"}},{"add":{"is":{"annotation":{"about":{"node":"note"},"text":"x"}},"node":"annotation"}},{"add":{"is":{"scene":{}},"node":"scene"}}]
+      ],
+      "name": "as large as each kind is made",
+      "rects": {
+        "annotation": [0,0,240,52],
+        "button": [0,0,160,40],
+        "card": [0,0,320,60],
+        "chart": [0,0,480,320],
+        "form": [0,0,360,132],
+        "group": [0,0,160,96],
+        "inspector": [0,0,320,292],
+        "markdown": [0,0,480,52],
+        "note": [0,0,200,200],
+        "scene": [0,0,640,400],
+        "shape": [0,0,160,96],
+        "slider": [0,0,320,64],
+        "stroke": [0,0,31,41],
+        "table": [0,0,480,320],
+        "toggle": [0,0,240,40]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"markdown":{"text":"The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. "}},"node":"latin"}},{"add":{"is":{"markdown":{"text":"敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。敏捷的棕色狐狸跳过了懒狗。"}},"node":"han"}},{"add":{"is":{"markdown":{"text":"الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. الثعلب البني السريع يقفز فوق الكلب الكسول. "}},"node":"arabic"}},{"add":{"is":{"card":{"text":"One line\nand another\n\n三行","title":"混合 mixed مختلط"}},"node":"mixed"}},{"add":{"is":{"markdown":{"text":"The quick brown fox jumps over the lazy dog."}},"node":"narrow","rect":{"w":80}}}]
+      ],
+      "name": "text in three scripts takes as many lines as it has room for",
+      "rects": {
+        "arabic": [0,0,480,232],
+        "han": [0,0,480,152],
+        "latin": [0,0,480,232],
+        "mixed": [0,0,320,148],
+        "narrow": [0,0,80,192]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"table":{"columns":[{"key":"a"},{"key":"b"},{"key":"c"}],"rows":[{"cells":["x","y","z"],"key":"r0"},{"cells":["x","y","z"],"key":"r1"},{"cells":["x","y","z"],"key":"r2"},{"cells":["x","y","z"],"key":"r3"},{"cells":["x","y","z"],"key":"r4"}]}},"node":"t"}},{"add":{"is":{"form":{"fields":[{"asks":"words","key":"to","label":"Where to?"},{"asks":"one","choices":["Train","Bus","Foot"],"key":"how","label":"How?"},{"asks":"yes_or_no","key":"ok","label":"Sure?"}],"send":"Send","title":"Trip"}},"node":"f"}}]
+      ],
+      "name": "a table and a form are as tall as what they hold",
+      "rects": {
+        "f": [0,0,360,344],
+        "t": [0,0,480,320]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"group":{"layout":{"flow":"stack","gap":10}}},"node":"out"}},{"add":{"at":{"inside":"out"},"is":{"markdown":{"text":"Title"}},"node":"title"}},{"add":{"at":{"after":"title","inside":"out"},"is":{"group":{"layout":{"columns":3,"flow":"grid","gap":4,"pad":2}}},"node":"in"}},{"add":{"at":{"inside":"in"},"is":{"note":{"text":"x"}},"node":"n0","rect":{"h":50,"w":100}}},{"add":{"at":{"inside":"in"},"is":{"note":{"text":"x"}},"node":"n1","rect":{"h":55,"w":110}}},{"add":{"at":{"inside":"in"},"is":{"note":{"text":"x"}},"node":"n2","rect":{"h":60,"w":120}}},{"add":{"at":{"inside":"in"},"is":{"note":{"text":"x"}},"node":"n3","rect":{"h":65,"w":130}}},{"add":{"at":{"inside":"in"},"is":{"note":{"text":"x"}},"node":"n4","rect":{"h":70,"w":140}}}]
+      ],
+      "name": "a group is as wide as the grid that is in it",
+      "rects": {
+        "in": [16,78,432,133],
+        "n0": [146,76,100,50],
+        "n1": [2,76,110,55],
+        "n2": [290,2,120,60],
+        "n3": [146,2,130,65],
+        "n4": [2,2,140,70],
+        "out": [0,0,512,227],
+        "title": [16,16,480,52]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"group":{"layout":{"flow":"stack","line_up":"stretch"}}},"node":"col","rect":{"w":500}}},{"add":{"at":{"inside":"col"},"is":{"note":{"text":"x"}},"node":"a","rect":{"h":40}}},{"add":{"at":{"after":"a","inside":"col"},"is":{"note":{"text":"x"}},"node":"b","rect":{"h":40,"w":900}}},{"add":{"is":{"group":{"layout":{"flow":"row","line_up":"stretch"}}},"node":"bar","rect":{"h":300}}},{"add":{"at":{"inside":"bar"},"is":{"note":{"text":"x"}},"node":"c","rect":{"w":60}}},{"add":{"at":{"after":"c","inside":"bar"},"is":{"note":{"text":"x"}},"node":"d","rect":{"w":60}}}]
+      ],
+      "name": "children are stretched across a column, and to the tallest of a row, unless they say how large they are",
+      "rects": {
+        "a": [16,16,468,40],
+        "b": [16,64,900,40],
+        "bar": [0,0,160,300],
+        "c": [16,16,60,200],
+        "col": [0,0,500,120],
+        "d": [84,16,60,200]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"group":{"layout":{"flow":"stack","gap":10}}},"node":"col","rect":{"h":120,"w":150}}},{"add":{"at":{"inside":"col"},"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"at":{"after":"a","inside":"col"},"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"at":{"after":"b","inside":"col"},"is":{"note":{"text":"x"}},"node":"c"}}]
+      ],
+      "name": "a column with no room left goes on past the edge",
+      "rects": {
+        "a": [16,16,200,200],
+        "b": [16,226,200,200],
+        "c": [16,436,200,200],
+        "col": [0,0,150,120]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"group":{"layout":{"flow":"stack","gap":0,"line_up":"start","pad":0}}},"node":"start","rect":{"h":300,"w":300,"y":0}}},{"add":{"at":{"inside":"start"},"is":{"note":{"text":"x"}},"node":"start_a","rect":{"h":50,"w":100}}},{"add":{"at":{"after":"start_a","inside":"start"},"is":{"note":{"text":"x"}},"node":"start_b","rect":{"h":101,"w":50}}}],
+        [{"add":{"is":{"group":{"layout":{"flow":"stack","gap":0,"line_up":"center","pad":0}}},"node":"center","rect":{"h":300,"w":300,"y":400}}},{"add":{"at":{"inside":"center"},"is":{"note":{"text":"x"}},"node":"center_a","rect":{"h":50,"w":100}}},{"add":{"at":{"after":"center_a","inside":"center"},"is":{"note":{"text":"x"}},"node":"center_b","rect":{"h":101,"w":50}}}],
+        [{"add":{"is":{"group":{"layout":{"flow":"row","gap":0,"line_up":"end","pad":0}}},"node":"end","rect":{"h":300,"w":300,"y":800}}},{"add":{"at":{"inside":"end"},"is":{"note":{"text":"x"}},"node":"end_a","rect":{"h":50,"w":100}}},{"add":{"at":{"after":"end_a","inside":"end"},"is":{"note":{"text":"x"}},"node":"end_b","rect":{"h":101,"w":50}}}]
+      ],
+      "name": "things are lined up at the start, in the middle and at the end",
+      "rects": {
+        "center": [0,400,300,300],
+        "center_a": [100,0,100,50],
+        "center_b": [125,50,50,101],
+        "end": [0,800,300,300],
+        "end_a": [0,51,100,50],
+        "end_b": [100,0,50,101],
+        "start": [0,0,300,300],
+        "start_a": [0,0,100,50],
+        "start_b": [0,50,50,101]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"group":{"layout":{"flow":"free"}}},"node":"g","rect":{"x":100,"y":100}}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"a","rect":{"h":50,"w":50,"x":30,"y":40}}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"b","rect":{"h":60,"w":60,"x":-20,"y":200}}},{"add":{"is":{"card":{"layout":{"flow":"stack"},"title":"Under a title"}},"node":"c","rect":{"x":600}}},{"add":{"at":{"inside":"c"},"is":{"note":{"text":"x"}},"node":"d","rect":{"h":50,"w":50}}}]
+      ],
+      "name": "what is free is where it was written, from the corner of its container",
+      "rects": {
+        "a": [30,40,50,50],
+        "b": [-20,200,60,60],
+        "c": [600,0,320,118],
+        "d": [16,52,50,50],
+        "g": [100,100,112,292]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"m","rect":{"h":100,"w":200,"x":1000,"y":1000}}},{"add":{"align_to":{"node":"m","side":"above"},"is":{"note":{"text":"x"}},"node":"above","rect":{"h":31,"w":60}}},{"add":{"align_to":{"node":"m","side":"below"},"is":{"note":{"text":"x"}},"node":"below","rect":{"h":31,"w":60}}},{"add":{"align_to":{"node":"m","side":"left_of"},"is":{"note":{"text":"x"}},"node":"left_of","rect":{"h":31,"w":60}}},{"add":{"align_to":{"node":"m","side":"right_of"},"is":{"note":{"text":"x"}},"node":"right_of","rect":{"h":31,"w":60}}},{"add":{"align_to":{"node":"m","side":"over"},"is":{"note":{"text":"x"}},"node":"over","rect":{"h":31,"w":60}}},{"add":{"align_to":{"gap":50,"line_up":"end","node":"m","side":"above"},"is":{"note":{"text":"x"}},"node":"above_far","rect":{"h":31,"w":60}}},{"add":{"align_to":{"gap":50,"line_up":"end","node":"m","side":"below"},"is":{"note":{"text":"x"}},"node":"below_far","rect":{"h":31,"w":60}}},{"add":{"align_to":{"gap":50,"line_up":"end","node":"m","side":"left_of"},"is":{"note":{"text":"x"}},"node":"left_of_far","rect":{"h":31,"w":60}}},{"add":{"align_to":{"gap":50,"line_up":"end","node":"m","side":"right_of"},"is":{"note":{"text":"x"}},"node":"right_of_far","rect":{"h":31,"w":60}}},{"add":{"align_to":{"line_up":"center","node":"right_of","side":"below"},"is":{"note":{"text":"x"}},"node":"next","rect":{"h":31,"w":60}}}]
+      ],
+      "name": "a node beside another is where that puts it",
+      "rects": {
+        "above": [1000,961,60,31],
+        "above_far": [1140,919,60,31],
+        "below": [1000,1108,60,31],
+        "below_far": [1140,1150,60,31],
+        "left_of": [932,1000,60,31],
+        "left_of_far": [890,1069,60,31],
+        "m": [1000,1000,200,100],
+        "next": [1208,1039,60,31],
+        "over": [1000,1000,60,31],
+        "right_of": [1208,1000,60,31],
+        "right_of_far": [1250,1069,60,31]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"align_to":{"node":"a","side":"right_of"},"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"align_to":{"node":"b","side":"right_of"},"is":{"note":{"text":"x"}},"node":"c"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"c"}}},"node":"k"}}],
+        [{"set":{"node":"a","rect":{"w":320,"x":-300}}}]
+      ],
+      "name": "what is beside another follows it",
+      "rects": {
+        "a": [-300,0,320,200],
+        "b": [28,0,200,200],
+        "c": [236,0,200,200],
+        "k": [-140,100,476,1]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a","rect":{"h":100,"w":100,"x":0,"y":0}}},{"add":{"is":{"note":{"text":"x"}},"node":"b","rect":{"h":100,"w":100,"x":500,"y":-300}}},{"add":{"is":{"group":{"layout":{"flow":"stack"}}},"node":"g","rect":{"x":0,"y":800}}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"deep"}},{"add":{"is":{"scene":{}},"node":"yard","rect":{"x":900,"y":0}}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"auto"}},{"add":{"is":{"connector":{"from":{"node":"a","side":"right"},"to":{"node":"b","side":"left"}}},"node":"sided"}},{"add":{"is":{"connector":{"from":{"node":"b","side":"bottom"},"to":{"node":"deep","side":"top"}}},"node":"within"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"cube"}}},"node":"to_scene"}},{"add":{"is":{"connector":{"from":{"node":"auto"},"to":{"node":"deep"}}},"node":"zz"}}]
+      ],
+      "name": "a connector is where its ends are",
+      "rects": {
+        "a": [0,0,100,100],
+        "auto": [50,-250,500,300],
+        "b": [500,-300,100,100],
+        "cube": null,
+        "deep": [16,16,200,200],
+        "g": [0,800,232,232],
+        "sided": [100,-250,400,300],
+        "to_scene": [50,50,1170,150],
+        "within": [116,-200,434,1016],
+        "yard": [900,0,640,400],
+        "zz": [116,-100,184,1016]
+      }
+    },
+    {
+      "draws": [
+        [{"bring":{"asset":"wide","file":"data/wide.png","seen":1}},{"bring":{"asset":"tall","file":"data/tall.png","seen":1}},{"bring":{"asset":"small","file":"data/small.png","seen":1}},{"add":{"is":{"image":{"asset":"wide","says":"Wide"}},"node":"w"}},{"add":{"is":{"image":{"asset":"tall","says":"Tall"}},"node":"t"}},{"add":{"is":{"image":{"asset":"small","says":"Small"}},"node":"s"}},{"add":{"is":{"image":{"asset":"wide","says":"Written"}},"node":"o","rect":{"w":300}}},{"add":{"is":{"group":{"layout":{"flow":"row"}}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"image":{"asset":"tall","says":"In"}},"node":"in"}}]
+      ],
+      "files": {
+        "data/small.png": {"picture":[16,9]},
+        "data/tall.png": {"picture":[333,1000]},
+        "data/wide.png": {"picture":[4000,1000]}
+      },
+      "name": "an image is of its picture's shape",
+      "rects": {
+        "g": [0,0,365,1032],
+        "in": [16,16,333,1000],
+        "o": [0,0,300,75],
+        "s": [0,0,16,9],
+        "t": [0,0,333,1000],
+        "w": [0,0,640,160]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"group":{"layout":{"flow":"stack"}}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"at":{"after":"a","inside":"g"},"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"at":{"after":"b","inside":"g"},"is":{"note":{"text":"x"}},"node":"c"}}],
+        [{"set":{"hidden":true,"node":"b"}}]
+      ],
+      "name": "what is hidden keeps its place",
+      "rects": {
+        "a": [16,16,200,200],
+        "b": [16,224,200,200],
+        "c": [16,432,200,200],
+        "g": [0,0,232,648]
+      }
+    },
+    {
+      "draws": [
+        [{"add":{"is":{"scene":{}},"node":"yard","rect":{"h":600,"w":800}}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"at":{"inside":"yard"},"is":{"group":{}},"node":"tray"}},{"add":{"at":{"inside":"tray"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"in_tray"}},{"add":{"at":{"inside":"yard"},"is":{"light":{"form":"sun"}},"node":"sun"}}]
+      ],
+      "name": "nothing that is in a scene has a rectangle",
+      "rects": {
+        "cube": null,
+        "in_tray": null,
+        "sun": null,
+        "tray": null,
+        "yard": [0,0,800,600]
+      }
+    }
+  ],
+  "comment": "Where everything on a canvas is (canvas.md §4.3). Each case is drawn by the batches `draws` on a canvas that has nothing, and `rects` is then each node's rectangle, [x, y, w, h] in board units and in the space of what it is inside, or null for one in a scene. The home works them out and Prism draws them as they are. `not_done` are operations `ops` that put something where nothing can be, on a canvas drawn the same way, each with what they came to: the reason they are refused for, where that is theirs alone, or each thing of the canvas they do not go with. `rects` and `came` are written by crates/canvas/src/scene/tests/vectors.rs (CANVAS_VECTORS=write).",
+  "not_done": [
+    {
+      "came": {
+        "changed": [["a","align_to"],["b","align_to"]]
+      },
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"group":{}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"in_g"}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}]
+      ],
+      "name": "two nodes are not each beside the other",
+      "ops": [
+        {"set":{"align_to":{"node":"b","side":"below"},"node":"a"}},
+        {"set":{"align_to":{"node":"a","side":"below"},"node":"b"}}
+      ]
+    },
+    {
+      "came": {
+        "refused": "chain_comes_back"
+      },
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"group":{}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"in_g"}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}]
+      ],
+      "name": "two that the batch adds itself are not either",
+      "ops": [
+        {"add":{"is":{"note":{"text":"x"}},"node":"one"}},
+        {"add":{"align_to":{"node":"one","side":"below"},"is":{"note":{"text":"x"}},"node":"two"}},
+        {"set":{"align_to":{"node":"two","side":"below"},"node":"one"}}
+      ]
+    },
+    {
+      "came": {
+        "refused": "holds_itself"
+      },
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"group":{}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"in_g"}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}]
+      ],
+      "name": "a node is not beside itself",
+      "ops": [
+        {"set":{"align_to":{"node":"a","side":"below"},"node":"a"}}
+      ]
+    },
+    {
+      "came": {
+        "changed": [["a","place"],["in_g","place"]]
+      },
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"group":{}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"in_g"}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}]
+      ],
+      "name": "a node is beside one in the same container",
+      "ops": [
+        {"set":{"align_to":{"node":"in_g","side":"below"},"node":"a"}}
+      ]
+    },
+    {
+      "came": {
+        "refused": "inside_itself"
+      },
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"group":{}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"in_g"}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}]
+      ],
+      "name": "nothing is inside itself",
+      "ops": [
+        {"place":{"at":{"inside":"g"},"node":"g"}}
+      ]
+    },
+    {
+      "came": {
+        "changed": [["cube","rect"]]
+      },
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"group":{}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"in_g"}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}]
+      ],
+      "name": "a thing in a scene takes no rectangle",
+      "ops": [
+        {"set":{"node":"cube","rect":{"x":1}}}
+      ]
+    },
+    {
+      "came": {
+        "changed": [["k","rect"]]
+      },
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"group":{}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"in_g"}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}]
+      ],
+      "name": "a connector goes where its ends are",
+      "ops": [
+        {"set":{"node":"k","rect":{"x":1}}}
+      ]
+    },
+    {
+      "came": {
+        "changed": [["k","to"]]
+      },
+      "draws": [
+        [{"add":{"is":{"note":{"text":"x"}},"node":"a"}},{"add":{"is":{"note":{"text":"x"}},"node":"b"}},{"add":{"is":{"group":{}},"node":"g"}},{"add":{"at":{"inside":"g"},"is":{"note":{"text":"x"}},"node":"in_g"}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"cube"}},{"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"b"}}},"node":"k"}}]
+      ],
+      "name": "two connectors do not end on each other",
+      "ops": [
+        {"add":{"is":{"connector":{"from":{"node":"a"},"to":{"node":"k"}}},"node":"one"}},
+        {"set":{"node":"k","to":{"connector":{"to":{"node":"one"}}}}}
+      ]
+    }
+  ]
+}

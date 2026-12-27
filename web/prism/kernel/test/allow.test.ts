@@ -58,7 +58,7 @@ test("a lower ring may name exactly what the catalog does not keep to the kernel
       "vault.put",
     ],
   );
-  assert.equal(names.length, 128);
+  assert.equal(names.length, 135);
   for (const { name, stream, kernelOnly, http } of names) {
     assert.equal(stream ? may("streams", name) : may("operations", name), !kernelOnly, name);
     // Of those a lower ring may name, the ones that no socket carries.

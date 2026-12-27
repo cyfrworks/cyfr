@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use arca::{
     AthanorTx, Delivery, Lane, ReadTx, Record, Row, ScopedRead, Store, StoreError, WriteTx,
 };
+use prima::canvas::Pointing;
 use prima::task::BoxFuture;
 use prima::{
     CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadCardId, ThreadId,
@@ -17,6 +18,8 @@ use prima::{
 };
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
+
+use canvas::Canvas;
 
 use crate::Aqua;
 pub use crate::consumers::NoSeed;
@@ -28,6 +31,16 @@ use crate::ops::{
 };
 use crate::tables::{CREW_AT, CREW_ONE, CrewRow, TURN, TurnRow};
 use crate::{Crew, SeedFile};
+
+/// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
+pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
+    Arc::new(Canvas::new(
+        sanctum.clone(),
+        Arc::new(canvas::testkit::FakeFiles::default()),
+        Arc::new(crate::ports::Threads),
+        Arc::new(sanctum::testing::NoQuota),
+    ))
+}
 
 /// Hands the consumer `name` of `aqua` the next record it is owed, as the
 /// home does when it is open, and answers what came of it.
@@ -47,6 +60,32 @@ pub fn ended(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<String>, Ref
     let id = turn.to_string();
     let row: Option<TurnRow> = rows.one(TURN, [("turn", arca::Value::Text(&id))])?;
     Ok(row.and_then(|turn| crate::turns::ended(&turn.state.phase).map(str::to_owned)))
+}
+
+/// The picture each step of `turn` looked at, of those that did, as its row
+/// has it, and the turn's state as its own does.
+pub fn pictures(
+    rows: &impl ScopedRead,
+    turn: TurnId,
+) -> Result<(Vec<aqua_core::Picture>, String), Refusal> {
+    let id = turn.to_string();
+    let of = [("turn", arca::Value::Text(&id))];
+    let steps: Vec<PictureRow> = rows.many(crate::tables::STEPS, of)?;
+    let state: Option<TurnRow> = rows.one(TURN, of)?;
+    let state = state.map(|turn| crate::tables::json(&turn.state));
+    let looked = steps.into_iter().filter_map(|it| it.0).collect();
+    Ok((looked, state.transpose()?.unwrap_or_default()))
+}
+
+struct PictureRow(Option<aqua_core::Picture>);
+
+impl Record for PictureRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let picture = crate::tables::unless_null(row, "picture", || {
+            serde_json::from_str(row.text("picture")?).map_err(|_| StoreError::Internal)
+        });
+        picture.map(Self)
+    }
 }
 
 /// What each message of `thread` was written from, the oldest first.
@@ -252,7 +291,13 @@ impl ScriptedThreads {
         self
     }
 
-    fn posted(kept: &mut Kept, place: Place, author: Author, body: String) -> (MessageId, Seq) {
+    fn posted(
+        kept: &mut Kept,
+        place: Place,
+        author: Author,
+        body: String,
+        pointing: Option<Pointing>,
+    ) -> (MessageId, Seq) {
         let id = MessageId::mint(1, numbered(kept.posted));
         kept.posted += 1;
         let events = kept.threads.entry(place).or_default();
@@ -262,6 +307,7 @@ impl ScriptedThreads {
             author,
             body,
             id,
+            pointing,
         }));
         (id, Seq(events.len() as u64))
     }
@@ -272,6 +318,7 @@ impl ScriptedThreads {
         tx: &WriteTx<'_>,
         call: &Admitted<MessageSend>,
     ) -> Result<MessageSendAnswer, Refusal> {
+        crate::messages::may_point(call)?;
         let (person, args) = (call.person(), call.args());
         let thread = match (args.thread, args.aside.unwrap_or(false)) {
             // To their own Aqua, beside a thread they sit in.
@@ -288,14 +335,15 @@ impl ScriptedThreads {
         let place = (scope, thread);
         let mut kept = self.kept();
         let author = Author::Person(person);
-        let (message, seq) = Self::posted(&mut kept, place, author, args.body.clone());
+        let (body, pointing) = (args.body.clone(), args.pointing.clone());
+        let (message, seq) = Self::posted(&mut kept, place, author, body, pointing);
         // Nobody's Aqua answers in a shared thread.
         let reply = match thread {
             ThreadRef::Own(_) => kept.replies.pop_front(),
             ThreadRef::Shared(_) => None,
         };
         if let Some(reply) = reply {
-            Self::posted(&mut kept, place, Author::Aqua(person), reply);
+            Self::posted(&mut kept, place, Author::Aqua(person), reply, None);
         }
         let answer = MessageSendAnswer::Sent {
             message,

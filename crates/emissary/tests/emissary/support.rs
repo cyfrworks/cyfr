@@ -36,7 +36,7 @@ use prima::link::{LinkSecret, PeerKey};
 use prima::op::{
     Bounded, CallerClass, Door, Effect, OutOfBounds, Reduces, Replay, ScopeClass, StreamKind,
 };
-use prima::task::{BoxFuture, Canceller, Tasks, Token, Work};
+use prima::task::{BoxFuture, Canceller, Computing, Tasks, Token, Work};
 use prima::{
     AcceptedIngress, Actor, CardId, Catalog, Class, EntryRef, Generation, Ingress, OpDecl, OpName,
     Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream, StreamDecl,
@@ -101,6 +101,10 @@ impl Tasks for Spawned {
             work.await;
             going.fetch_sub(1, Ordering::Relaxed);
         });
+    }
+
+    fn computes(&self, _name: &'static str, work: Computing) {
+        work();
     }
 
     fn run(&self, _name: &'static str, work: Work) {

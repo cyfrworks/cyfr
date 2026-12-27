@@ -1,0 +1,181 @@
+{
+  "comment": "What a reader has of a canvas (canvas.md §4.9). `whole` is one with a node of every kind, drawn by the batches `draws`, and `reads` is what `canvas.read` answers of it. `readings` are what one reading hears, in order: the nodes of a page, or an item of `canvas.changes`; and `has` is each node the reader has after it, with the `changed` of what it has. Of each node it keeps the highest revision it heard anything at, whichever way that came. `presence` are the items of one subscription to `canvas.presence`, and `there` is each screen that is there after it, with where it is. `refused` are items that are none of either stream: a reader takes nothing of one. `reads`, `has` and `there` are written by crates/canvas/src/scene/tests/vectors.rs (CANVAS_VECTORS=write).",
+  "presence": [
+    {
+      "hears": [
+        {"item":{"here":[{"now":{"cursor":{"board":{"x":1,"y":0}}},"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","screen":3},{"now":{},"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","screen":4}],"left":[],"you":7},"there":{"3":{"cursor":{"board":{"x":1,"y":0}}},"4":{}}},
+        {"item":{"done":true,"here":[{"now":{"picked":["a"]},"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","screen":5}],"left":[]},"there":{"3":{"cursor":{"board":{"x":1,"y":0}}},"4":{},"5":{"picked":["a"]}}},
+        {"item":{"here":[{"now":{"cursor":{"board":{"x":9,"y":0}}},"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","screen":3}],"left":[4]},"there":{"3":{"cursor":{"board":{"x":9,"y":0}}},"5":{"picked":["a"]}}}
+      ],
+      "name": "whoever is there is told up to done, and what changes after"
+    },
+    {
+      "hears": [
+        {"item":{"done":true,"here":[{"now":{"cursor":{"board":{"x":1,"y":0}}},"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","screen":3}],"left":[],"you":7},"there":{"3":{"cursor":{"board":{"x":1,"y":0}}}}},
+        {"item":{"done":true,"here":[{"now":{},"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","screen":8}],"left":[],"you":9},"there":{"8":{}}}
+      ],
+      "name": "another number of one's own is another reading"
+    },
+    {
+      "hears": [
+        {"item":{"done":true,"here":[{"now":{"cursor":{"board":{"x":1,"y":0}}},"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","screen":3}],"left":[],"you":7},"there":{"3":{"cursor":{"board":{"x":1,"y":0}}}}},
+        {"item":{"here":[],"left":[3]},"there":{}},
+        {"item":{"here":[{"now":{"view":{"board":{"center":{"x":0,"y":0},"zoom":1000}}},"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","screen":3}],"left":[]},"there":{"3":{"view":{"board":{"center":{"x":0,"y":0},"zoom":1000}}}}}
+      ],
+      "name": "a screen that was silent and speaks again is there again"
+    }
+  ],
+  "readings": [
+    {
+      "hears": [
+        {"has":{"a":1},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0}]},
+        {"change":{"batch":{"assets":[],"at":4000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":4,"is":{"note":{"text":"y"}},"made":1,"node":"b","order":0}],"revision":4}},"has":{"a":1,"b":4}},
+        {"has":{"a":1,"b":4,"c":1},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"b","order":0},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"c","order":0}]}
+      ],
+      "name": "a page that comes after an item has nothing newer than that"
+    },
+    {
+      "hears": [
+        {"has":{"a":1},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0}]},
+        {"change":{"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[{"at":3,"node":"b"}],"nodes":[],"revision":3}},"has":{"a":1}},
+        {"has":{"a":1,"c":1},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"x"}},"made":1,"node":"b","order":0},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"c","order":0}]}
+      ],
+      "name": "a page that was on its way when a node was removed does not bring it back"
+    },
+    {
+      "hears": [
+        {"has":{"a":1},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0}]},
+        {"change":{"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[{"at":2,"node":"a"}],"nodes":[],"revision":2}},"has":{}},
+        {"has":{"a":3},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"note":{"text":"another"}},"made":3,"node":"a","order":0}]},
+        {"change":{"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"is":{"note":{"text":"another"}},"made":3,"node":"a","order":0}],"revision":3}},"has":{"a":3}}
+      ],
+      "name": "another of the same id is there, whichever way it comes first"
+    },
+    {
+      "hears": [
+        {"has":{"a":1},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0}]},
+        {"change":{"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"z"}},"made":1,"node":"a","order":0}],"revision":2}},"has":{"a":3}},
+        {"change":{"batch":{"assets":[],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"z"}},"made":1,"node":"a","order":0}],"revision":3}},"has":{"a":3}},
+        {"change":{"batch":{"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"aqua"},"changed":3,"is":{"note":{"text":"z"}},"made":1,"node":"a","order":0}],"revision":2}},"has":{"a":3}}
+      ],
+      "name": "an item is of its node as it stands when it is read"
+    },
+    {
+      "hears": [
+        {"has":{"a":1,"b":1},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"b","order":0}]},
+        {"change":{"reread":true},"has":{}},
+        {"has":{"b":1,"c":5},"page":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"note":{"text":"x"}},"made":1,"node":"b","order":0},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":5,"is":{"note":{"text":"x"}},"made":5,"node":"c","order":0}]},
+        {"change":{"batch":{"assets":[],"at":6000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":6,"is":{"note":{"text":"x"}},"made":6,"node":"a","order":0}],"revision":6}},"has":{"a":6,"b":1,"c":5}}
+      ],
+      "name": "what is told to be read again is read from the start"
+    }
+  ],
+  "refused": [
+    {
+      "change": {
+        "batch": {"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"more":1,"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0}],"revision":2}
+      },
+      "name": "a member there is none of"
+    },
+    {
+      "change": {
+        "batch": {"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0}],"revision":2}
+      },
+      "name": "a batch that does not say what is gone"
+    },
+    {
+      "change": {
+        "batch": {"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"button":{"label":"y"},"note":{"text":"x"}},"made":1,"node":"a","order":0}],"revision":2}
+      },
+      "name": "a node of two kinds"
+    },
+    {
+      "change": {
+        "batch": {"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"script":{"text":"x"}},"made":1,"node":"a","order":0}],"revision":2}
+      },
+      "name": "a node of a kind there is none of"
+    },
+    {
+      "change": {
+        "batch": {"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0}],"revision":2.5}
+      },
+      "name": "a revision that is no whole number"
+    },
+    {
+      "change": {
+        "batch": {"assets":[],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8799","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"is":{"note":{"text":"x"}},"made":1,"node":"a","order":0}],"revision":2},
+        "reread": true
+      },
+      "name": "a batch that is to be read again too"
+    },
+    {
+      "name": "a screen by a name",
+      "present": {
+        "here": [{"now":{},"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","screen":"7"}],
+        "left": []
+      }
+    },
+    {
+      "name": "a word beside where somebody is",
+      "present": {
+        "here": [{"now":{"says":"hello"},"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","screen":7}],
+        "left": []
+      }
+    },
+    {
+      "name": "nobody said who left",
+      "present": {
+        "here": []
+      }
+    }
+  ],
+  "whole": {
+    "draws": [
+      [
+        {"bring":{"asset":"bracket","file":"data/1.glb","seen":1}},
+        {"bring":{"asset":"photo","file":"data/p.png","seen":1}},
+        {"add":{"is":{"scene":{"ground":"grid","sky":"#dde6ee","unit":"mm"}},"node":"scene"}},
+        {"add":{"at":{"inside":"scene"},"is":{"solid":{"again":{"step":{"x":20000,"y":20000,"z":0},"x":2,"y":2,"z":1},"form":"cylinder","material":{"color":"#8899aa","metal":900,"rough":300},"pose":{"at":{"x":0,"y":0,"z":10000}},"size":{"x":8000,"y":8000,"z":20000}}},"node":"solid"}},
+        {"add":{"at":{"inside":"scene"},"is":{"voxels":{"blocks":[{"key":"stone","material":{"color":"gray"}}],"edge":1000,"fills":[{"block":"stone","from":{"x":0,"y":0,"z":0},"to":{"x":3,"y":3,"z":0}},{"from":{"x":1,"y":1,"z":0},"to":{"x":1,"y":1,"z":0}}]}},"node":"voxels"}},
+        {"add":{"at":{"inside":"scene"},"is":{"model":{"asset":"bracket","made_from":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0","params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":200}],"parts":[{"material":{"opacity":400},"node_index":0,"part_name":"lid"}],"plays":"walk","recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"node":"model"}},
+        {"add":{"at":{"inside":"scene"},"is":{"light":{"color":"#ffffff","cone":30000,"form":"spot","pose":{"at":{"x":0,"y":0,"z":90000}},"strength":800}},"node":"light"}},
+        {"add":{"at":{"inside":"scene"},"is":{"camera":{"eye":{"x":90000,"y":90000,"z":60000},"field":45000,"looks_at":{"x":0,"y":0,"z":0}}},"node":"camera"}},
+        {"add":{"at":{"inside":"scene"},"is":{"measure":{"from":{"node":"solid","point":{"x":0,"y":0,"z":0}},"to":{"node":"model","node_index":3,"part_name":"plate","point":{"x":30000,"y":40000,"z":10000}}}},"node":"measure"}},
+        {"add":{"is":{"stroke":{"line":"red","pen":"marker","points":[0,0,40,30,80,0],"width":4}},"node":"stroke","rect":{"x":900,"y":40}}},
+        {"add":{"is":{"card":{"layout":{"flow":"stack"},"text":"Holds the shelf.","title":"Bracket","tone":"accent"}},"name":"The bracket","node":"card"}},
+        {"add":{"is":{"table":{"columns":[{"key":"part","label":"Part"},{"holds":"figure","key":"count","label":"Count"}],"falling":true,"rows":[{"about":{"node":"model","node_index":3,"part_name":"plate"},"cells":["Bolt","4"],"key":"r1"}],"sort_by":"count"}},"node":"table"}},
+        {"add":{"is":{"form":{"fields":[{"asks":"figure","key":"how_many","label":"How many?","needed":true},{"asks":"one","choices":["Raw","Black"],"key":"finish","label":"Finish"}],"send":"Send","title":"Order"}},"node":"form"}},
+        {"add":{"is":{"chart":{"along":["Mon","Tue"],"decimals":1,"drawn_as":"bar","series":[{"key":"s","label":"kg","values":[125,-5]}],"title":"Load","unit":"kg"}},"node":"chart"}},
+        {"add":{"is":{"inspector":{"of":"model","shows":["params"]}},"node":"inspector"}},
+        {"add":{"is":{"slider":{"label":"Width","moves":{"node":"model","param":"wide"},"tells":true}},"node":"slider"}},
+        {"add":{"is":{"toggle":{"is_on":true,"label":"Lights"}},"node":"toggle"}},
+        {"add":{"at":{"inside":"card"},"is":{"button":{"label":"Print it","tone":"good"}},"node":"button"}},
+        {"add":{"is":{"markdown":{"text":"# Plan\n\n- cut\n- bend"}},"node":"markdown"}},
+        {"add":{"is":{"group":{"fill":"gray","layout":{"flow":"row","gap":12},"title":"Steps"}},"node":"group"}},
+        {"add":{"at":{"inside":"group"},"is":{"shape":{"dashed":true,"fill":"#ffcc00","form":"diamond","line":"ink","text":"Fits?","width":2}},"node":"shape"}},
+        {"add":{"at":{"after":"shape","inside":"group"},"is":{"note":{"fill":"yellow","text":"Ask Bob"}},"node":"note"}},
+        {"add":{"is":{"connector":{"form":"elbow","from":{"node":"shape","side":"right"},"heads":"end","label":"no","to":{"node":"note"}}},"node":"connector"}},
+        {"add":{"align_to":{"node":"stroke","side":"below"},"is":{"image":{"asset":"photo","fit":"cover","says":"The shelf"}},"node":"image"}},
+        {"add":{"is":{"annotation":{"about":{"node":"model","node_index":0,"part_name":"lid"},"text":"Too thin","tone":"warn"}},"node":"annotation"}}
+      ],
+      [
+        {"set":{"node":"scene","to":{"scene":{"opens_at":"camera"}}}}
+      ]
+    ],
+    "files": {
+      "data/1.glb": {
+        "parts": [[0,"lid"],[3,"plate"]]
+      },
+      "data/p.png": {
+        "picture": [640,480]
+      }
+    },
+    "reads": {
+      "canvas": {
+        "assets": [{"asset":"bracket","blob":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","media":"glb","model":{"geometry_bytes":1000,"high":{"x":1000000,"y":1000000,"z":1000000},"joints":0,"low":{"x":0,"y":0,"z":0},"max_texture_edge":0,"morphs":0,"nodes":2,"parts":2,"plays":1,"surfaces":true,"triangles":12,"vertices":24},"size":1000,"texture_bytes":0},{"asset":"photo","blob":"sha256:ab5e546a8e07ba3c48a2ba1b07e5275c0739d3a118ca7e6149bffe597d53231e","height":480,"media":"png","size":1000,"texture_bytes":1638400,"width":640}],
+        "nodes": [{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"annotation":{"about":{"node":"model","node_index":0,"part_name":"lid"},"text":"Too thin","tone":"warn"}},"made":1,"node":"annotation","order":55834574848,"rect":{"h":52,"w":240,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"face":"sha256:da4aaeedba6e12e69bf0eab0c3d061b13feac4c8564ade3d85c9babeaa66c34a","inside":"card","is":{"button":{"label":"Print it","tone":"good"}},"made":1,"node":"button","order":0,"rect":{"h":40,"w":160,"x":16,"y":80}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"inside":"scene","is":{"camera":{"eye":{"x":90000,"y":90000,"z":60000},"field":45000,"looks_at":{"x":0,"y":0,"z":0}}},"made":1,"node":"camera","order":-17179869184},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"card":{"layout":{"flow":"stack"},"text":"Holds the shelf.","title":"Bracket","tone":"accent"}},"made":1,"name":"The bracket","node":"card","order":8589934592,"rect":{"h":136,"w":320,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"chart":{"along":["Mon","Tue"],"decimals":1,"drawn_as":"bar","series":[{"key":"s","label":"kg","values":[125,-5]}],"title":"Load","unit":"kg"}},"made":1,"node":"chart","order":21474836480,"rect":{"h":320,"w":480,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"connector":{"form":"elbow","from":{"node":"shape","side":"right"},"heads":"end","label":"no","to":{"node":"note"}}},"made":1,"node":"connector","order":47244640256,"rect":{"h":52,"w":112,"x":176,"y":100}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"face":"sha256:dd310a2dc85ae7aaed71956f000056a57663e9d1759642ded94117da9e4bb431","is":{"form":{"fields":[{"asks":"figure","key":"how_many","label":"How many?","needed":true},{"asks":"one","choices":["Raw","Black"],"key":"finish","label":"Finish"}],"send":"Send","title":"Order"}},"made":1,"node":"form","order":17179869184,"rect":{"h":252,"w":360,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"group":{"fill":"gray","layout":{"flow":"row","gap":12},"title":"Steps"}},"made":1,"node":"group","order":42949672960,"rect":{"h":268,"w":404,"x":0,"y":0}},{"align_to":{"node":"stroke","side":"below"},"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"image":{"asset":"photo","fit":"cover","says":"The shelf"}},"made":1,"node":"image","order":51539607552,"rect":{"h":480,"w":640,"x":900,"y":82}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"inspector":{"of":"model","shows":["params"]}},"made":1,"node":"inspector","order":25769803776,"rect":{"h":96,"w":320,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"inside":"scene","is":{"light":{"color":"#ffffff","cone":30000,"form":"spot","pose":{"at":{"x":0,"y":0,"z":90000}},"strength":800}},"made":1,"node":"light","order":-12884901888},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"markdown":{"text":"# Plan\n\n- cut\n- bend"}},"made":1,"node":"markdown","order":38654705664,"rect":{"h":112,"w":480,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":2,"inside":"scene","is":{"measure":{"from":{"node":"solid","point":{"x":0,"y":0,"z":0}},"to":{"node":"model","node_index":3,"part_name":"plate","point":{"x":30000,"y":40000,"z":10000}}}},"length":50000,"made":1,"node":"measure","order":-21474836480},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"inside":"scene","is":{"model":{"asset":"bracket","made_from":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0","params":[{"decimals":1,"key":"wide","label":"Width","least":100,"most":400,"step":5,"unit":"mm","value":200}],"parts":[{"material":{"opacity":400},"node_index":0,"part_name":"lid"}],"plays":"walk","recipe":{"made_with":"r:local.sculta","source":"plate(20)"}}},"made":1,"node":"model","order":-8589934592,"source":"sha256:23241fc8d179ad0c361865751d557dde61998babf0d07718e92c4245f83ab9d0","stale":false},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"inside":"group","is":{"note":{"fill":"yellow","text":"Ask Bob"}},"made":1,"node":"note","order":4294967296,"rect":{"h":200,"w":200,"x":188,"y":52}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":2,"is":{"scene":{"ground":"grid","opens_at":"camera","sky":"#dde6ee","unit":"mm"}},"made":1,"node":"scene","order":0,"rect":{"h":400,"w":640,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"inside":"group","is":{"shape":{"dashed":true,"fill":"#ffcc00","form":"diamond","line":"ink","text":"Fits?","width":2}},"made":1,"node":"shape","order":0,"rect":{"h":96,"w":160,"x":16,"y":52}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"face":"sha256:828950006aacfba6a237bd30f1b06507386d3fbae31015b4a9eae3a47d143f64","is":{"slider":{"label":"Width","moves":{"node":"model","param":"wide"},"tells":true}},"made":1,"node":"slider","order":30064771072,"rect":{"h":64,"w":320,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"geometry":"sha256:b29043f291a1c42d7fb19f8e7820b8a48ea069b5801e11ddaf612ba9f79c7fdc","inside":"scene","is":{"solid":{"again":{"step":{"x":20000,"y":20000,"z":0},"x":2,"y":2,"z":1},"form":"cylinder","material":{"color":"#8899aa","metal":900,"rough":300},"pose":{"at":{"x":0,"y":0,"z":10000}},"size":{"x":8000,"y":8000,"z":20000}}},"made":1,"node":"solid","order":0},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"stroke":{"line":"red","pen":"marker","points":[0,0,40,30,80,0],"width":4}},"made":1,"node":"stroke","order":4294967296,"rect":{"h":34,"w":84,"x":900,"y":40}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"is":{"table":{"columns":[{"key":"part","label":"Part"},{"holds":"figure","key":"count","label":"Count"}],"falling":true,"rows":[{"about":{"node":"model","node_index":3,"part_name":"plate"},"cells":["Bolt","4"],"key":"r1"}],"sort_by":"count"}},"made":1,"node":"table","order":12884901888,"rect":{"h":320,"w":480,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"face":"sha256:c81c7069339b1804cf478c5ec4123e9d4aafd17c785ae37d11cc6231bed1504f","is":{"toggle":{"is_on":true,"label":"Lights"}},"made":1,"node":"toggle","order":34359738368,"rect":{"h":40,"w":240,"x":0,"y":0}},{"by":{"person":"usr_00000000-0001-7101-8101-010101010101","through":"hand"},"changed":1,"geometry":"sha256:570fdd31a570618f7521e7d4ac8cc6946f4f036b26df4468ccaa2e52e879b234","inside":"scene","is":{"voxels":{"blocks":[{"key":"stone","material":{"color":"gray"}}],"edge":1000,"fills":[{"block":"stone","from":{"x":0,"y":0,"z":0},"to":{"x":3,"y":3,"z":0}},{"from":{"x":1,"y":1,"z":0},"to":{"x":1,"y":1,"z":0}}]}},"made":1,"node":"voxels","order":-4294967296}],
+        "revision": 2
+      }
+    }
+  }
+}

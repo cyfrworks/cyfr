@@ -4,12 +4,16 @@
 use std::fmt;
 
 use prima::json::{self, Document, Members, Value};
-use prima::{CardId, Class, MessageId, Reason, Refusal, Revision, ScopeSet, SharedThreadId};
+use prima::{
+    CardId, Class, MessageId, Reason, Refusal, Revision, ScopeSet, SharedThreadId, ThreadId,
+    ThreadRef,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::Widening;
 use crate::cards::CardEdit;
-use crate::parse::{Parsed, parse};
+use crate::parse::{Parsed, THREAD, parse};
+use crate::words::{Picture, Pointed};
 
 /// A thread turns run in. A shared thread is none of these: no turn runs in
 /// one.
@@ -118,6 +122,12 @@ pub struct PendingCall {
 #[serde(rename_all = "snake_case")]
 pub enum ToolOutcome {
     Done(Document),
+    /// It looked at a picture. What was answered says what it is, and the
+    /// picture itself is kept by where it is.
+    Looked {
+        answer: Document,
+        picture: Picture,
+    },
     Refused(Refusal),
     /// It may have happened. The brain is told so, and it is not repeated.
     Uncertain,
@@ -174,6 +184,19 @@ impl Transcript {
         Some(Self(self.0[next..].to_vec()))
     }
 
+    /// The picture that was looked at last, the call that did, and the place
+    /// of what that came to.
+    pub fn newest_picture(&self) -> Option<(usize, &CallId, &Picture)> {
+        let mut newest = self.0.iter().enumerate().rev();
+        newest.find_map(|(at, message)| match message {
+            Message::Tool {
+                call,
+                outcome: ToolOutcome::Looked { picture, .. },
+            } => Some((at, call, picture)),
+            _ => None,
+        })
+    }
+
     /// The calls of the last answer that asked for any, each with whether
     /// what it came to is here.
     fn last_calls(&self) -> impl Iterator<Item = (&ToolCall, bool)> {
@@ -201,6 +224,9 @@ pub enum Message {
     Person {
         id: MessageId,
         body: String,
+        /// What they point at with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        points: Option<Pointed>,
     },
     /// What the home says: a schedule's note, or what a card was settled as.
     Note {
@@ -220,7 +246,7 @@ pub enum Message {
 impl fmt::Debug for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Person { id, body } => write!(f, "{id} of {} bytes", body.len()),
+            Self::Person { id, body, .. } => write!(f, "{id} of {} bytes", body.len()),
             Self::Note { body } => write!(f, "a note of {} bytes", body.len()),
             Self::Aqua { body, calls } => {
                 write!(
@@ -259,6 +285,8 @@ pub struct HeldWrite {
 #[serde(deny_unknown_fields)]
 pub struct TurnState {
     pub phase: Phase,
+    /// The thread it is of, its person's own.
+    pub thread: ThreadId,
     pub thread_kind: OwnThreadKind,
     /// The shared thread its question was asked beside. It writes into that
     /// one and no other.
@@ -380,10 +408,12 @@ pub enum TurnEvent {
         result: ToolOutcome,
         read: ScopeSet,
     },
-    /// The answer of the call that raised the card.
+    /// The answer of the call that raised the card, and what that was worked
+    /// out from: whoever is told of the card has read it.
     CardRaised {
         call: CallId,
         card: CardId,
+        read: ScopeSet,
     },
     /// Of a card this turn waits at, or of the one it ended at: that one
     /// carries it on from where it was.
@@ -629,7 +659,7 @@ impl TurnState {
             TurnEvent::BrainDone(end) if asked => self.answered(end),
             TurnEvent::BrainDone(end) if self.answering => self.asked_all(end),
             TurnEvent::ToolResult { call, result, read } => self.result(&call, result, &read),
-            TurnEvent::CardRaised { call, card } => self.raised(&call, card),
+            TurnEvent::CardRaised { call, card, read } => self.raised(&call, card, &read),
             TurnEvent::CardSettled { call, outcome } => self.settled(&call, outcome),
             TurnEvent::WriteHeld { call, widening } => self.holds(&call, widening),
             TurnEvent::FrameStateWritten { call, revision } => {
@@ -730,6 +760,18 @@ impl TurnState {
         };
         Ok(match parsed {
             Parsed::Operation => Decision::CallTool(call.clone()),
+            Parsed::Canvas { beside, mut args } => {
+                let thread = match place(beside)? {
+                    Place::Own => ThreadRef::Own(self.thread),
+                    Place::Beside(thread) => ThreadRef::Shared(thread),
+                };
+                let thread = Value::Text(thread.to_string());
+                args.insert(THREAD.to_owned(), thread);
+                Decision::CallTool(ToolCall {
+                    args: json::write(&Value::Object(args)),
+                    ..call.clone()
+                })
+            }
             Parsed::Say { line } => Decision::SayAloud {
                 call: id(),
                 thread: self.beside.ok_or(NOT_BESIDE)?,
@@ -848,8 +890,12 @@ impl TurnState {
     }
 
     /// The call waits at `card`, if its person is there to be asked. If
-    /// nobody is, the turn ends and the card waits for them.
-    fn raised(&mut self, call: &CallId, card: CardId) -> Vec<Decision> {
+    /// nobody is, the turn ends and the card waits for them. Whatever becomes
+    /// of it, the turn has read what the card was raised from before anything
+    /// else: it holds that whether they say yes, say no or never answer, and
+    /// where nothing waits for a card any more.
+    fn raised(&mut self, call: &CallId, card: CardId, read: &ScopeSet) -> Vec<Decision> {
+        self.read_scopes.absorb(read);
         let Some(waiting) = self.pending.iter_mut().find(|it| it.call.id == *call) else {
             return Vec::new();
         };

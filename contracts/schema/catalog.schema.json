@@ -654,7 +654,7 @@
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,
-                "items": { "enum": ["sanctum", "compendium", "opus", "aqua", "emissary"] }
+                "items": { "enum": ["sanctum", "compendium", "opus", "canvas", "aqua", "emissary"] }
               }
             }
           }

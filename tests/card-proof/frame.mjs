@@ -12,7 +12,7 @@ import { authority, home } from "../teller-proof/home.mjs";
 export async function checkFrame(alice) {
   const declarations = readdirSync("contracts/catalog").filter((f) => f.endsWith(".yaml"))
     .flatMap((f) => [...readFileSync("contracts/catalog/" + f, "utf8").matchAll(/^    requestable: (\w+)/gm)]);
-  assert.equal(declarations.length, 117);
+  assert.equal(declarations.length, 122);
   assert.ok(declarations.every((m) => m[1] === "false"));
   assert.deepEqual(authority.frame_requests.needs, ["frame_live", "requestable", "declared", "shaped"]);
   for (const [surface, expected] of [["channel", ["deny"]], ["kernel", ["approve", "deny"]]]) {

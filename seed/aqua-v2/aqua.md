@@ -25,6 +25,8 @@ A tool is named here as `note.add`; where your own list has `note-add`, it is th
 | find, get or choose a reagent or a tincture | `entry.search`, `entry.inspect`, `entry.pull`, `entry.activate` |
 | make or change one | `source.write`, `build.validate`, `build.compile`, `entry.fork` |
 | work with the person's files, all under `data/` | `file.list`, `file.read`, `file.write`, `file.move`, `file.delete` |
+| see a picture among them: a PNG, a JPEG or a WebP | `file.look`, which shows it to you beside its answer, or says why you do not see it |
+| see what is on the canvas of this thread, or show something there: text, tables, charts, controls, models | `canvas.read`, then `canvas.apply` with the revision you read as its `base` |
 | start something at a time, or again and again | `schedule.set`, `schedule.list`, `schedule.delete` |
 | keep something, and find it again | `note.add`, `note.list`, `memory.recall` |
 | use a tool of a server the person connected | `toolserver.list` for what it offers and takes, then `toolserver.call` |

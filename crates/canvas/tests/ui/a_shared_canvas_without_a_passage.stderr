@@ -1,0 +1,15 @@
+error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+ --> tests/ui/a_shared_canvas_without_a_passage.rs:9:13
+  |
+9 |     let _ = commit_shared(rows, drawn);
+  |             ^^^^^^^^^^^^^       ----- argument #2 of type `Passage<'_>` is missing
+  |
+note: function defined here
+ --> src/commit.rs
+  |
+  | pub fn commit_shared<'x>(
+  |        ^^^^^^^^^^^^^
+help: provide the argument
+  |
+9 |     let _ = commit_shared(rows, /* Passage<'_> */, drawn);
+  |                                 ++++++++++++++++++

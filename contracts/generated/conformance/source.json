@@ -217,6 +217,40 @@
         {
           "args": {
             "at": 0,
+            "content": {
+              "text": {
+                "$repeat": [
+                  "a",
+                  917504
+                ]
+              }
+            },
+            "entry": "t:local.board",
+            "path": "a"
+          },
+          "expect": "accepted",
+          "why": "content text with all it may have"
+        },
+        {
+          "args": {
+            "at": 0,
+            "content": {
+              "base64": {
+                "$repeat": [
+                  "a",
+                  917504
+                ]
+              }
+            },
+            "entry": "t:local.board",
+            "path": "a"
+          },
+          "expect": "accepted",
+          "why": "content base64 with all it may have"
+        },
+        {
+          "args": {
+            "at": 0,
             "content": "text",
             "entry": "t:local.board",
             "path": "a"

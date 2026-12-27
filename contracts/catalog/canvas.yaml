@@ -1,0 +1,1401 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: canvas
+owner: canvas
+
+operations:
+  # A page at a time, by the nodes' ids. What is read says the revision it was
+  # read at, and `canvas.changes` goes on from the first page's.
+  canvas.read:
+    summary: What is on a thread's canvas.
+    effect: read
+    planes: [external, turn]
+    turn_approval: none
+    caller: person
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: thread, kind: thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        # Of a turn: its own, or the one it was asked beside, and no other.
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # Without it, every node.
+        of: { $ref: "#/$defs/Look" }
+        # What comes after this place, which an answer before named.
+        after: { $ref: "#/$defs/PlaceIn" }
+    answers:
+      canvas:
+        type: object
+        additionalProperties: false
+        required: [revision, nodes, assets]
+        properties:
+          # 0 for a canvas nobody has drawn on.
+          revision: { $ref: "#/$defs/Revision" }
+          nodes:
+            type: array
+            maxItems: 200
+            items: { $ref: "#/$defs/NodeView" }
+          # Those the nodes of this page show.
+          assets:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Asset" }
+          next: { $ref: "#/$defs/PlaceIn" }
+      outline:
+        type: object
+        additionalProperties: false
+        required: [revision, nodes]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          nodes:
+            type: array
+            maxItems: 200
+            items: { $ref: "#/$defs/Outlined" }
+          next: { $ref: "#/$defs/PlaceIn" }
+      pointed:
+        type: object
+        additionalProperties: false
+        required: [revision, first, still]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          # The first node: as it was, changed but with the same geometry,
+          # made anew, or not there.
+          first: { type: string, enum: [same, changed, remade, gone] }
+          # What of it holds now. What does not is left out.
+          still: { $ref: "#/$defs/Still" }
+          # The first node as it is, unless it is gone, and what it shows.
+          node: { $ref: "#/$defs/NodeView" }
+          asset: { $ref: "#/$defs/Asset" }
+      # What each person last did with one node, by the people's ids.
+      acts:
+        type: object
+        additionalProperties: false
+        required: [revision, acts]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          acts:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Acted" }
+          next: { $ref: "#/$defs/PlaceIn" }
+      # What one model is made of, by the places of its nodes: nothing, of
+      # bytes that no asset of the canvas has or that are no model's.
+      parts:
+        type: object
+        additionalProperties: false
+        required: [blob, parts, plays]
+        properties:
+          blob: { $ref: "#/$defs/Blob" }
+          parts:
+            type: array
+            maxItems: 128
+            items: { $ref: "#/$defs/Part" }
+          # Its movements, all of them before any of its parts: a page that
+          # has no part may have a next.
+          plays:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/PartName" }
+          next: { $ref: "#/$defs/PlaceIn" }
+    words:
+      title: Canvas
+      labels: { thread: Thread, of: Of it, after: After }
+
+  # All of it is done, or none is.
+  canvas.apply:
+    summary: Draw on a thread's canvas.
+    effect: write
+    planes: [external, turn]
+    turn_approval: scoped
+    caller: person
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    resource: { arg: thread, kind: thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, base, ops]
+      properties:
+        # Of a turn: its own, or the one it was asked beside, and no other.
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # The revision it was read at, or 0 for a canvas with nothing on it.
+        base: { $ref: "#/$defs/Revision" }
+        ops:
+          type: array
+          minItems: 1
+          maxItems: 256
+          items: { $ref: "#/$defs/Op" }
+    answers:
+      applied:
+        type: object
+        additionalProperties: false
+        required: [revision, replaced, more]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          # What was written after `base`, and this wrote over; and, whenever
+          # it was written, what was said of a part that a model's next file
+          # does not have. Of an undo, what it left as it is.
+          replaced:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Newer" }
+          # How many of them are not told.
+          more: { $ref: "#/$defs/Count" }
+      # Nothing was done: this is newer than `base`, not there any more, or not
+      # what the batch takes it for. Whatever depends on what is on the canvas
+      # is told here, and only what the batch alone says wrong is refused.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision, newer, more]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          newer:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Newer" }
+          more: { $ref: "#/$defs/Count" }
+      # For a turn: nothing was done, and its person is asked first, since
+      # someone who sits there could not have read what it was drawn from. It
+      # asks for the same once more after they said yes.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
+    words:
+      title: Draw this
+      labels: { thread: Thread, base: As seen, ops: What to do }
+
+  # Named by what its bytes hash to, so its pieces are of one asset however
+  # long after each other they are read, and whoever has it whole can tell.
+  canvas.asset:
+    summary: A model or a picture on a canvas, a piece at a time.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    door: http
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: blob, kind: asset }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, blob]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # One that this canvas has.
+        blob: { $ref: "#/$defs/Blob" }
+        # A multiple of 131072, as a piece before named. Without it, 0.
+        from: { $ref: "#/$defs/Bytes" }
+    answers:
+      # 131072 bytes, or what is left.
+      piece:
+        type: object
+        additionalProperties: false
+        required: [media, size, base64]
+        properties:
+          media: { $ref: "#/$defs/Media" }
+          # Of the whole asset.
+          size: { $ref: "#/$defs/Bytes" }
+          base64: { type: string, maxLength: 174764 }
+          next: { $ref: "#/$defs/Bytes" }
+    words:
+      title: On the canvas
+      labels: { thread: Thread, blob: Asset, from: From }
+
+  # It is said, and does nothing else. In a thread of the person's own their
+  # Aqua is told; in a shared one it stands on the canvas for whoever reads.
+  canvas.act:
+    summary: Press, move or send something that is on a canvas.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    resource: { arg: node, kind: node }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, node, seen, did]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        node: { $ref: "#/$defs/NodeId" }
+        # The control's `face` as it was on the screen.
+        seen: { $ref: "#/$defs/Blob" }
+        did: { $ref: "#/$defs/Did" }
+    answers:
+      acted:
+        type: object
+        additionalProperties: false
+        required: [revision, told]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          # Whether the person's Aqua hears of it.
+          told: { type: boolean }
+      # Nothing was done: what it says or asks for is another by now.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+    words:
+      title: Use this
+      labels: { thread: Thread, node: On, seen: As seen, did: What you did }
+
+  # Where this screen is, whole each time. Nothing of it is kept: it stores
+  # nothing and changes nothing, so it is a read.
+  canvas.tell:
+    summary: Show the others on a canvas where you are.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, screen, now]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # The one `canvas.presence` said is yours, while it is open.
+        screen: { $ref: "#/$defs/Screen" }
+        now: { $ref: "#/$defs/Where" }
+    answers:
+      told: { type: object, additionalProperties: false, properties: {} }
+    words:
+      title: Where you are
+      labels: { thread: Thread, screen: Screen, now: Where }
+
+streams:
+  # One item for each revision, whose number is its place in the stream.
+  canvas.changes:
+    summary: What changes on a canvas, in order.
+    subject:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+    item: { $ref: "#/$defs/Change" }
+    lane: interactive
+    kind: journal
+    replay_window: { items: 500 }
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+
+  # Opening it makes a screen, and its end takes it away. The first item says
+  # which screen it made, and everyone who is there.
+  canvas.presence:
+    summary: Who is on a canvas, and where.
+    subject:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+    item: { $ref: "#/$defs/Present" }
+    lane: bulk
+    kind: delta
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+
+$defs:
+  # --- names and numbers ---
+  ThreadRef:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadRef
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  ThreadCardId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadCardId
+    examples: [tcd_01a09fee-045b-770b-b745-a62792bb8798]
+  # Of its writer's choosing: `a-z0-9_-`.
+  NodeId: { type: string, minLength: 1, maxLength: 64 }
+  AssetId: { type: string, minLength: 1, maxLength: 64 }
+  Key: { type: string, minLength: 1, maxLength: 64 }
+  # `sha256:` and 64 lowercase hexadecimal digits.
+  Blob: { type: string, minLength: 71, maxLength: 71 }
+  Path: { type: string, minLength: 5, maxLength: 1024 }
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Count: { type: integer, minimum: 0, maximum: 1000000 }
+  Screen: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  PlaceIn: { type: string, minLength: 1, maxLength: 64 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Line: { type: string, minLength: 1, maxLength: 120 }
+  Words: { type: string, maxLength: 4096 }
+  # `#rrggbb`, or a colour of the theme by its name.
+  Color: { type: string, minLength: 3, maxLength: 16 }
+  Tone: { type: string, enum: [plain, accent, good, warn, bad] }
+  Permille: { type: integer, minimum: 0, maximum: 1000 }
+  Whole: { type: integer, minimum: -9007199254740991, maximum: 9007199254740991 }
+  # A figure is `value` with this many of its digits behind the point.
+  Decimals: { type: integer, minimum: 0, maximum: 6 }
+  Unit: { type: string, enum: [none, um, mm, cm, m, inch, deg, percent, count] }
+  # Board units: one is a pixel at zoom 1.
+  Across: { type: integer, minimum: -1000000, maximum: 1000000 }
+  Extent: { type: integer, minimum: 1, maximum: 20000 }
+  # Micrometres, and thousandths of a degree.
+  Micrometres: { type: integer, minimum: -10000000000, maximum: 10000000000 }
+  Millidegrees: { type: integer, minimum: -360000, maximum: 360000 }
+  Millionths: { type: integer, minimum: -1000000, maximum: 1000000 }
+  Point:
+    type: object
+    additionalProperties: false
+    required: [x, y]
+    properties: { x: { $ref: "#/$defs/Across" }, y: { $ref: "#/$defs/Across" } }
+  Vector:
+    type: object
+    additionalProperties: false
+    required: [x, y, z]
+    properties:
+      x: { $ref: "#/$defs/Micrometres" }
+      y: { $ref: "#/$defs/Micrometres" }
+      z: { $ref: "#/$defs/Micrometres" }
+  Turn:
+    type: object
+    additionalProperties: false
+    required: [x, y, z]
+    properties:
+      x: { $ref: "#/$defs/Millidegrees" }
+      y: { $ref: "#/$defs/Millidegrees" }
+      z: { $ref: "#/$defs/Millidegrees" }
+  Direction:
+    type: object
+    additionalProperties: false
+    required: [x, y, z]
+    properties:
+      x: { $ref: "#/$defs/Millionths" }
+      y: { $ref: "#/$defs/Millionths" }
+      z: { $ref: "#/$defs/Millionths" }
+
+  # --- what is done to a canvas ---
+  Op:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [add]
+        properties: { add: { $ref: "#/$defs/Add" } }
+      - type: object
+        additionalProperties: false
+        required: [set]
+        properties: { set: { $ref: "#/$defs/Set" } }
+      - type: object
+        additionalProperties: false
+        required: [place]
+        properties: { place: { $ref: "#/$defs/Place" } }
+      # With all that is inside it, and all that holds on to any of it.
+      - type: object
+        additionalProperties: false
+        required: [remove]
+        properties: { remove: { $ref: "#/$defs/NodeId" } }
+      - type: object
+        additionalProperties: false
+        required: [bring]
+        properties: { bring: { $ref: "#/$defs/Bring" } }
+      # Alone in its batch: what the batch that made this revision did.
+      - type: object
+        additionalProperties: false
+        required: [undo]
+        properties: { undo: { $ref: "#/$defs/Revision" } }
+  Add:
+    type: object
+    additionalProperties: false
+    required: [node, is]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      # Without one, last on the board.
+      at: { $ref: "#/$defs/Spot" }
+      name: { $ref: "#/$defs/Line" }
+      rect: { $ref: "#/$defs/Rect" }
+      align_to: { $ref: "#/$defs/Align" }
+      is: { $ref: "#/$defs/Kind" }
+  # What is left out stays as it is.
+  Set:
+    type: object
+    additionalProperties: false
+    required: [node]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      name: { $ref: "#/$defs/Line" }
+      rect: { $ref: "#/$defs/Rect" }
+      align_to: { $ref: "#/$defs/Align" }
+      locked: { type: boolean }
+      hidden: { type: boolean }
+      # Of the kind it is.
+      to: { $ref: "#/$defs/Kind" }
+      # What it is to be without, as `text`, or `rows.r7` of a keyed list.
+      without:
+        type: array
+        minItems: 1
+        maxItems: 32
+        items: { type: string, minLength: 1, maxLength: 97 }
+  Place:
+    type: object
+    additionalProperties: false
+    required: [node, at]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      at: { $ref: "#/$defs/Spot" }
+  # On the board itself without `inside`, and first there without `after`.
+  Spot:
+    type: object
+    additionalProperties: false
+    properties:
+      inside: { $ref: "#/$defs/NodeId" }
+      after: { $ref: "#/$defs/NodeId" }
+  # A file of the caller's own, as it was at `seen`.
+  Bring:
+    type: object
+    additionalProperties: false
+    required: [asset, file, seen]
+    properties:
+      asset: { $ref: "#/$defs/AssetId" }
+      file: { $ref: "#/$defs/Path" }
+      seen: { $ref: "#/$defs/Revision" }
+  Newer:
+    type: object
+    additionalProperties: false
+    required: [node, what, revision, by]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      # The property, or that it is gone, already there, of another kind, moved
+      # or locked. A property is told that is newer than what its writer read,
+      # and one that the batch wrote and that does not go with what is there.
+      what: { type: string, minLength: 1, maxLength: 97 }
+      revision: { $ref: "#/$defs/Revision" }
+      by: { $ref: "#/$defs/By" }
+  By:
+    type: object
+    additionalProperties: false
+    required: [person, through]
+    properties:
+      person: { $ref: "#/$defs/PersonId" }
+      through: { type: string, enum: [hand, aqua] }
+
+  # --- where a node is ---
+  # In the space of what the node is inside. What is left out is as it was, or
+  # as its kind is made.
+  Rect:
+    type: object
+    additionalProperties: false
+    properties:
+      x: { $ref: "#/$defs/Across" }
+      y: { $ref: "#/$defs/Across" }
+      w: { $ref: "#/$defs/Extent" }
+      h: { $ref: "#/$defs/Extent" }
+  Align:
+    type: object
+    additionalProperties: false
+    required: [node, side]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      side: { type: string, enum: [above, below, left_of, right_of, over] }
+      line_up: { type: string, enum: [start, center, end] }
+      gap: { type: integer, minimum: 0, maximum: 2000 }
+  Layout:
+    type: object
+    additionalProperties: false
+    required: [flow]
+    properties:
+      flow: { type: string, enum: [free, stack, row, grid] }
+      columns: { type: integer, minimum: 1, maximum: 24 }
+      gap: { type: integer, minimum: 0, maximum: 2000 }
+      pad: { type: integer, minimum: 0, maximum: 2000 }
+      line_up: { type: string, enum: [start, center, end, stretch] }
+  # A node, and where on it: a part of its model, a point in its own space, or
+  # both.
+  Hold:
+    type: object
+    additionalProperties: false
+    required: [node]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      side: { type: string, enum: [auto, top, right, bottom, left] }
+      node_index: { $ref: "#/$defs/NodeIndex" }
+      part_name: { $ref: "#/$defs/PartName" }
+      point: { $ref: "#/$defs/Vector" }
+  Pose:
+    type: object
+    additionalProperties: false
+    properties:
+      at: { $ref: "#/$defs/Vector" }
+      turn: { $ref: "#/$defs/Turn" }
+      # Thousandths: 1000 is as it is.
+      scale: { type: integer, minimum: 1, maximum: 1000000 }
+
+  # --- the kinds there are ---
+  Kind:
+    oneOf:
+      - { type: object, additionalProperties: false, required: [card], properties: { card: { $ref: "#/$defs/Card" } } }
+      - { type: object, additionalProperties: false, required: [table], properties: { table: { $ref: "#/$defs/Table" } } }
+      - { type: object, additionalProperties: false, required: [form], properties: { form: { $ref: "#/$defs/Form" } } }
+      - { type: object, additionalProperties: false, required: [chart], properties: { chart: { $ref: "#/$defs/Chart" } } }
+      - { type: object, additionalProperties: false, required: [inspector], properties: { inspector: { $ref: "#/$defs/Inspector" } } }
+      - { type: object, additionalProperties: false, required: [slider], properties: { slider: { $ref: "#/$defs/Slider" } } }
+      - { type: object, additionalProperties: false, required: [toggle], properties: { toggle: { $ref: "#/$defs/Toggle" } } }
+      - { type: object, additionalProperties: false, required: [button], properties: { button: { $ref: "#/$defs/Button" } } }
+      - { type: object, additionalProperties: false, required: [markdown], properties: { markdown: { $ref: "#/$defs/Markdown" } } }
+      - { type: object, additionalProperties: false, required: [group], properties: { group: { $ref: "#/$defs/Group" } } }
+      - { type: object, additionalProperties: false, required: [shape], properties: { shape: { $ref: "#/$defs/Shape" } } }
+      - { type: object, additionalProperties: false, required: [note], properties: { note: { $ref: "#/$defs/Note" } } }
+      - { type: object, additionalProperties: false, required: [connector], properties: { connector: { $ref: "#/$defs/Connector" } } }
+      - { type: object, additionalProperties: false, required: [stroke], properties: { stroke: { $ref: "#/$defs/Stroke" } } }
+      - { type: object, additionalProperties: false, required: [image], properties: { image: { $ref: "#/$defs/Picture" } } }
+      - { type: object, additionalProperties: false, required: [annotation], properties: { annotation: { $ref: "#/$defs/Annotation" } } }
+      - { type: object, additionalProperties: false, required: [scene], properties: { scene: { $ref: "#/$defs/Scene" } } }
+      - { type: object, additionalProperties: false, required: [solid], properties: { solid: { $ref: "#/$defs/Solid" } } }
+      - { type: object, additionalProperties: false, required: [voxels], properties: { voxels: { $ref: "#/$defs/Voxels" } } }
+      - { type: object, additionalProperties: false, required: [model], properties: { model: { $ref: "#/$defs/Model" } } }
+      - { type: object, additionalProperties: false, required: [light], properties: { light: { $ref: "#/$defs/Light" } } }
+      - { type: object, additionalProperties: false, required: [camera], properties: { camera: { $ref: "#/$defs/Camera" } } }
+      - { type: object, additionalProperties: false, required: [measure], properties: { measure: { $ref: "#/$defs/Measure" } } }
+
+  # Every property may be left out here, as a change does. What a new node
+  # needs is the owner's to hold it to.
+  Card:
+    type: object
+    additionalProperties: false
+    properties:
+      title: { $ref: "#/$defs/Line" }
+      text: { $ref: "#/$defs/Words" }
+      tone: { $ref: "#/$defs/Tone" }
+      # A card of the thread, drawn here as it stands.
+      shows: { $ref: "#/$defs/ThreadCardId" }
+      layout: { $ref: "#/$defs/Layout" }
+  Table:
+    type: object
+    additionalProperties: false
+    properties:
+      columns:
+        type: array
+        maxItems: 24
+        items:
+          type: object
+          additionalProperties: false
+          required: [key]
+          properties:
+            key: { $ref: "#/$defs/Key" }
+            label: { $ref: "#/$defs/Line" }
+            holds: { type: string, enum: [words, figure, date] }
+      rows:
+        type: array
+        maxItems: 200
+        items:
+          type: object
+          additionalProperties: false
+          required: [key]
+          properties:
+            key: { $ref: "#/$defs/Key" }
+            cells:
+              type: array
+              maxItems: 24
+              items: { type: string, maxLength: 256 }
+            # What on the canvas the row is about.
+            about: { $ref: "#/$defs/Hold" }
+      sort_by: { $ref: "#/$defs/Key" }
+      falling: { type: boolean }
+  Form:
+    type: object
+    additionalProperties: false
+    properties:
+      title: { $ref: "#/$defs/Line" }
+      fields:
+        type: array
+        maxItems: 16
+        items:
+          type: object
+          additionalProperties: false
+          required: [key]
+          properties:
+            key: { $ref: "#/$defs/Key" }
+            label: { $ref: "#/$defs/Line" }
+            asks: { type: string, enum: [words, figure, date, one, many, yes_or_no] }
+            choices:
+              type: array
+              maxItems: 32
+              items: { $ref: "#/$defs/Line" }
+            needed: { type: boolean }
+      send: { $ref: "#/$defs/Line" }
+  Chart:
+    type: object
+    additionalProperties: false
+    properties:
+      title: { $ref: "#/$defs/Line" }
+      drawn_as: { type: string, enum: [line, bar, area, scatter, pie] }
+      along:
+        type: array
+        maxItems: 200
+        items: { type: string, maxLength: 64 }
+      series:
+        type: array
+        maxItems: 8
+        items:
+          type: object
+          additionalProperties: false
+          required: [key]
+          properties:
+            key: { $ref: "#/$defs/Key" }
+            label: { $ref: "#/$defs/Line" }
+            values:
+              type: array
+              maxItems: 200
+              items: { $ref: "#/$defs/Whole" }
+      decimals: { $ref: "#/$defs/Decimals" }
+      unit: { type: string, maxLength: 16 }
+  Inspector:
+    type: object
+    additionalProperties: false
+    properties:
+      of: { $ref: "#/$defs/NodeId" }
+      shows:
+        type: array
+        maxItems: 32
+        items: { type: string, minLength: 1, maxLength: 97 }
+  Slider:
+    type: object
+    additionalProperties: false
+    properties:
+      label: { $ref: "#/$defs/Line" }
+      # It moves this, and has no value of its own.
+      moves: { $ref: "#/$defs/ParamOf" }
+      value: { $ref: "#/$defs/Whole" }
+      least: { $ref: "#/$defs/Whole" }
+      most: { $ref: "#/$defs/Whole" }
+      step: { $ref: "#/$defs/Whole" }
+      decimals: { $ref: "#/$defs/Decimals" }
+      unit: { $ref: "#/$defs/Unit" }
+      tells: { type: boolean }
+  Toggle:
+    type: object
+    additionalProperties: false
+    properties:
+      label: { $ref: "#/$defs/Line" }
+      moves: { $ref: "#/$defs/ParamOf" }
+      is_on: { type: boolean }
+      tells: { type: boolean }
+  Button:
+    type: object
+    additionalProperties: false
+    properties:
+      label: { $ref: "#/$defs/Line" }
+      tone: { $ref: "#/$defs/Tone" }
+  Markdown:
+    type: object
+    additionalProperties: false
+    properties:
+      text: { type: string, maxLength: 16384 }
+  Group:
+    type: object
+    additionalProperties: false
+    properties:
+      title: { $ref: "#/$defs/Line" }
+      fill: { $ref: "#/$defs/Color" }
+      layout: { $ref: "#/$defs/Layout" }
+      # Of one in a scene.
+      pose: { $ref: "#/$defs/Pose" }
+  Shape:
+    type: object
+    additionalProperties: false
+    properties:
+      form: { type: string, enum: [rectangle, rounded, ellipse, diamond, triangle, hexagon, cylinder, slanted] }
+      text: { type: string, maxLength: 1024 }
+      fill: { $ref: "#/$defs/Color" }
+      line: { $ref: "#/$defs/Color" }
+      width: { type: integer, minimum: 0, maximum: 64 }
+      dashed: { type: boolean }
+  Note:
+    type: object
+    additionalProperties: false
+    properties:
+      text: { $ref: "#/$defs/Words" }
+      fill: { $ref: "#/$defs/Color" }
+  Connector:
+    type: object
+    additionalProperties: false
+    properties:
+      from: { $ref: "#/$defs/Hold" }
+      to: { $ref: "#/$defs/Hold" }
+      form: { type: string, enum: [straight, elbow, curve] }
+      heads: { type: string, enum: [none, end, both] }
+      label: { $ref: "#/$defs/Line" }
+      line: { $ref: "#/$defs/Color" }
+      width: { type: integer, minimum: 1, maximum: 64 }
+      dashed: { type: boolean }
+  Stroke:
+    type: object
+    additionalProperties: false
+    properties:
+      # x and y of each point after the other, from the corner of its rect.
+      points:
+        type: array
+        maxItems: 2000
+        items: { type: integer, minimum: 0, maximum: 20000 }
+      pen: { type: string, enum: [pen, marker] }
+      line: { $ref: "#/$defs/Color" }
+      width: { type: integer, minimum: 1, maximum: 64 }
+  Picture:
+    type: object
+    additionalProperties: false
+    properties:
+      asset: { $ref: "#/$defs/AssetId" }
+      says: { type: string, maxLength: 512 }
+      fit: { type: string, enum: [contain, cover] }
+  Annotation:
+    type: object
+    additionalProperties: false
+    properties:
+      about: { $ref: "#/$defs/Hold" }
+      text: { type: string, maxLength: 1024 }
+      tone: { $ref: "#/$defs/Tone" }
+      resolved: { type: boolean }
+  Scene:
+    type: object
+    additionalProperties: false
+    properties:
+      ground: { type: string, enum: [none, grid, floor] }
+      sky: { $ref: "#/$defs/Color" }
+      # What lengths are told in.
+      unit: { type: string, enum: [mm, cm, m, inch] }
+      # The camera it opens at.
+      opens_at: { $ref: "#/$defs/NodeId" }
+  Material:
+    type: object
+    additionalProperties: false
+    properties:
+      color: { $ref: "#/$defs/Color" }
+      metal: { $ref: "#/$defs/Permille" }
+      rough: { $ref: "#/$defs/Permille" }
+      opacity: { $ref: "#/$defs/Permille" }
+      glow: { $ref: "#/$defs/Color" }
+      texture: { $ref: "#/$defs/AssetId" }
+      # Its texture is drawn in hard squares.
+      blocky: { type: boolean }
+  Solid:
+    type: object
+    additionalProperties: false
+    properties:
+      form: { type: string, enum: [cuboid, sphere, cylinder, cone, capsule, torus, plane, wedge] }
+      size: { $ref: "#/$defs/Vector" }
+      pose: { $ref: "#/$defs/Pose" }
+      material: { $ref: "#/$defs/Material" }
+      # The same again, so many along each axis and so far apart.
+      again:
+        type: object
+        additionalProperties: false
+        required: [x, y, z, step]
+        properties:
+          x: { type: integer, minimum: 1, maximum: 10000 }
+          y: { type: integer, minimum: 1, maximum: 10000 }
+          z: { type: integer, minimum: 1, maximum: 10000 }
+          step: { $ref: "#/$defs/Vector" }
+  Cell:
+    type: object
+    additionalProperties: false
+    required: [x, y, z]
+    properties:
+      x: { type: integer, minimum: 0, maximum: 255 }
+      y: { type: integer, minimum: 0, maximum: 255 }
+      z: { type: integer, minimum: 0, maximum: 255 }
+  Voxels:
+    type: object
+    additionalProperties: false
+    properties:
+      pose: { $ref: "#/$defs/Pose" }
+      # How long the edge of a block is.
+      edge: { type: integer, minimum: 1, maximum: 10000000000 }
+      blocks:
+        type: array
+        maxItems: 64
+        items:
+          type: object
+          additionalProperties: false
+          required: [key]
+          properties:
+            key: { $ref: "#/$defs/Key" }
+            material: { $ref: "#/$defs/Material" }
+      # One after the other, both corners within. Without a block, it is
+      # emptied.
+      fills:
+        type: array
+        maxItems: 300
+        items:
+          type: object
+          additionalProperties: false
+          required: [from, to]
+          properties:
+            from: { $ref: "#/$defs/Cell" }
+            to: { $ref: "#/$defs/Cell" }
+            block: { $ref: "#/$defs/Key" }
+  PartName: { type: string, minLength: 1, maxLength: 128 }
+  NodeIndex: { type: integer, minimum: 0, maximum: 4095 }
+  # A node of a glTF file that draws a mesh: its place in the file's `nodes`,
+  # which no other has, and its name there, which another may have too.
+  Part:
+    type: object
+    additionalProperties: false
+    required: [node_index]
+    properties:
+      node_index: { $ref: "#/$defs/NodeIndex" }
+      part_name: { $ref: "#/$defs/PartName" }
+  Model:
+    type: object
+    additionalProperties: false
+    properties:
+      pose: { $ref: "#/$defs/Pose" }
+      asset: { $ref: "#/$defs/AssetId" }
+      # The `source` the asset was made from.
+      made_from: { $ref: "#/$defs/Blob" }
+      recipe:
+        type: object
+        additionalProperties: false
+        required: [made_with, source]
+        properties:
+          made_with: { $ref: "#/$defs/Line" }
+          source: { type: string, maxLength: 16384 }
+      params:
+        type: array
+        maxItems: 64
+        items:
+          type: object
+          additionalProperties: false
+          required: [key]
+          properties:
+            key: { $ref: "#/$defs/Key" }
+            label: { $ref: "#/$defs/Line" }
+            value: { $ref: "#/$defs/Whole" }
+            decimals: { $ref: "#/$defs/Decimals" }
+            unit: { $ref: "#/$defs/Unit" }
+            least: { $ref: "#/$defs/Whole" }
+            most: { $ref: "#/$defs/Whole" }
+            step: { $ref: "#/$defs/Whole" }
+      # How a part of this asset is shown.
+      parts:
+        type: array
+        maxItems: 64
+        items:
+          type: object
+          additionalProperties: false
+          required: [node_index]
+          properties:
+            node_index: { $ref: "#/$defs/NodeIndex" }
+            part_name: { $ref: "#/$defs/PartName" }
+            material: { $ref: "#/$defs/Material" }
+            hidden: { type: boolean }
+      # Of an asset that has any: the movement it plays, over and over.
+      plays: { $ref: "#/$defs/PartName" }
+      # Of an avatar.
+      face: { type: string, enum: [neutral, happy, angry, sad, relaxed, surprised] }
+      watches_you: { type: boolean }
+  ParamOf:
+    type: object
+    additionalProperties: false
+    required: [node, param]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      param: { $ref: "#/$defs/Key" }
+  Light:
+    type: object
+    additionalProperties: false
+    properties:
+      form: { type: string, enum: [sun, sky, point, spot] }
+      color: { $ref: "#/$defs/Color" }
+      strength: { type: integer, minimum: 0, maximum: 100000 }
+      pose: { $ref: "#/$defs/Pose" }
+      cone: { type: integer, minimum: 1000, maximum: 90000 }
+  Camera:
+    type: object
+    additionalProperties: false
+    properties:
+      eye: { $ref: "#/$defs/Vector" }
+      looks_at: { $ref: "#/$defs/Vector" }
+      field: { type: integer, minimum: 5000, maximum: 120000 }
+  Measure:
+    type: object
+    additionalProperties: false
+    properties:
+      from: { $ref: "#/$defs/Hold" }
+      to: { $ref: "#/$defs/Hold" }
+      along: { type: string, enum: [straight, x, y, z] }
+
+  # --- what is read ---
+  Look:
+    oneOf:
+      # Every node by its id, name, kind and place, and none of what it holds.
+      - type: object
+        additionalProperties: false
+        required: [outline]
+        properties: { outline: { type: object, additionalProperties: false, properties: {} } }
+      # These, and all that is inside them.
+      - type: object
+        additionalProperties: false
+        required: [nodes]
+        properties:
+          nodes:
+            type: array
+            minItems: 1
+            maxItems: 64
+            items: { $ref: "#/$defs/NodeId" }
+      - type: object
+        additionalProperties: false
+        required: [pointed]
+        properties: { pointed: { $ref: "#/$defs/Pointing" } }
+      - type: object
+        additionalProperties: false
+        required: [acts]
+        properties: { acts: { $ref: "#/$defs/NodeId" } }
+      - type: object
+        additionalProperties: false
+        required: [parts]
+        properties: { parts: { $ref: "#/$defs/Blob" } }
+  NodeView:
+    type: object
+    additionalProperties: false
+    required: [node, order, is, made, changed, by]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      inside: { $ref: "#/$defs/NodeId" }
+      # Among those beside it.
+      order: { $ref: "#/$defs/Whole" }
+      name: { $ref: "#/$defs/Line" }
+      # Where it is in what it is inside, once the layout there is worked out.
+      # Nothing in a scene has one.
+      rect: { $ref: "#/$defs/Placed" }
+      align_to: { $ref: "#/$defs/Align" }
+      locked: { type: boolean }
+      hidden: { type: boolean }
+      is: { $ref: "#/$defs/Kind" }
+      # When this node was added. One of the same id with another is another.
+      made: { $ref: "#/$defs/Revision" }
+      # When anything told here last changed, and by whom.
+      changed: { $ref: "#/$defs/Revision" }
+      by: { $ref: "#/$defs/By" }
+      # Of a control: what a person is shown of it before they use it.
+      face: { $ref: "#/$defs/Blob" }
+      # Of a model with a recipe: what a result is made from, and whether the
+      # one it shows was made from something else.
+      source: { $ref: "#/$defs/Blob" }
+      stale: { type: boolean }
+      # Of a solid or of voxels: which shape it is, whatever it looks like.
+      geometry: { $ref: "#/$defs/Blob" }
+      # Of a measure, in micrometres.
+      length: { $ref: "#/$defs/Bytes" }
+      # Of a control somebody used: how many people did, and the last time.
+      acted:
+        type: object
+        additionalProperties: false
+        required: [people, last]
+        properties:
+          people: { $ref: "#/$defs/Count" }
+          last: { $ref: "#/$defs/Revision" }
+  Outlined:
+    type: object
+    additionalProperties: false
+    required: [node, kind, changed]
+    properties:
+      node: { $ref: "#/$defs/NodeId" }
+      kind:
+        type: string
+        enum: [card, table, form, chart, inspector, slider, toggle, button, markdown, group, shape, note, connector, stroke, image, annotation, scene, solid, voxels, model, light, camera, measure]
+      inside: { $ref: "#/$defs/NodeId" }
+      name: { $ref: "#/$defs/Line" }
+      rect: { $ref: "#/$defs/Placed" }
+      changed: { $ref: "#/$defs/Revision" }
+  Placed:
+    type: object
+    additionalProperties: false
+    required: [x, y, w, h]
+    properties:
+      x: { $ref: "#/$defs/Across" }
+      y: { $ref: "#/$defs/Across" }
+      w: { $ref: "#/$defs/Extent" }
+      h: { $ref: "#/$defs/Extent" }
+  Media: { type: string, enum: [glb, vrm, png, jpeg, webp, ktx2] }
+  Asset:
+    type: object
+    additionalProperties: false
+    required: [asset, blob, media, size, texture_bytes]
+    properties:
+      asset: { $ref: "#/$defs/AssetId" }
+      blob: { $ref: "#/$defs/Blob" }
+      media: { $ref: "#/$defs/Media" }
+      size: { $ref: "#/$defs/Bytes" }
+      # Of its pictures once they are decoded.
+      texture_bytes: { $ref: "#/$defs/Bytes" }
+      # Of a picture.
+      width: { type: integer, minimum: 1, maximum: 4096 }
+      height: { type: integer, minimum: 1, maximum: 4096 }
+      model: { $ref: "#/$defs/ModelFacts" }
+  ModelFacts:
+    type: object
+    additionalProperties: false
+    required: [triangles, vertices, geometry_bytes, max_texture_edge, nodes, parts, plays, joints, morphs, surfaces, low, high]
+    properties:
+      triangles: { $ref: "#/$defs/Count" }
+      vertices: { $ref: "#/$defs/Count" }
+      # Each accessor of the file once, `count` times the size of its element,
+      # however many parts share it. What only shapes name counts where they
+      # are drawn instead, since a screen lays those of a primitive out for it
+      # alone: 12 bytes for each of its points in each of its shapes, for where
+      # they go as soon as one shape says that, and as much for their normals.
+      geometry_bytes: { $ref: "#/$defs/Bytes" }
+      # The longest edge of any picture in it, or 0 where it has none.
+      max_texture_edge: { type: integer, minimum: 0, maximum: 4096 }
+      # How many it has of each. Of joints and morph targets, the most any one
+      # skin or mesh has.
+      nodes: { $ref: "#/$defs/Count" }
+      parts: { $ref: "#/$defs/Count" }
+      plays: { $ref: "#/$defs/Count" }
+      joints: { $ref: "#/$defs/Count" }
+      morphs: { $ref: "#/$defs/Count" }
+      # Whether its faces are tagged, by tags that are whole.
+      surfaces: { type: boolean }
+      low: { $ref: "#/$defs/Vector" }
+      high: { $ref: "#/$defs/Vector" }
+  Change:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [batch]
+        properties: { batch: { $ref: "#/$defs/Batch" } }
+      # Always true: it is more than one item holds, and the canvas is to be
+      # read again.
+      - type: object
+        additionalProperties: false
+        required: [reread]
+        properties: { reread: { type: boolean } }
+  Batch:
+    type: object
+    additionalProperties: false
+    required: [revision, by, at, nodes, gone, assets]
+    properties:
+      revision: { $ref: "#/$defs/Revision" }
+      # Who made this revision. Who wrote a node last is the node's to say.
+      by: { $ref: "#/$defs/By" }
+      at: { $ref: "#/$defs/Time" }
+      # Those this made, changed or moved, whole as they are when it is read.
+      nodes:
+        type: array
+        maxItems: 500
+        items: { $ref: "#/$defs/NodeView" }
+      gone:
+        type: array
+        maxItems: 2000
+        items:
+          type: object
+          additionalProperties: false
+          required: [node, at]
+          properties:
+            node: { $ref: "#/$defs/NodeId" }
+            # The revision that removed it last.
+            at: { $ref: "#/$defs/Revision" }
+      assets:
+        type: array
+        maxItems: 64
+        items: { $ref: "#/$defs/Asset" }
+
+  # --- what a person does ---
+  Did:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [pressed]
+        properties: { pressed: { type: object, additionalProperties: false, properties: {} } }
+      - type: object
+        additionalProperties: false
+        required: [moved]
+        properties: { moved: { $ref: "#/$defs/Whole" } }
+      - type: object
+        additionalProperties: false
+        required: [switched]
+        properties: { switched: { type: boolean } }
+      - type: object
+        additionalProperties: false
+        required: [sent]
+        properties:
+          sent:
+            type: array
+            maxItems: 16
+            items: { $ref: "#/$defs/Filled" }
+  Filled:
+    type: object
+    additionalProperties: false
+    required: [key, value]
+    properties:
+      key: { $ref: "#/$defs/Key" }
+      value:
+        oneOf:
+          - type: object
+            additionalProperties: false
+            required: [words]
+            properties: { words: { type: string, maxLength: 2000 } }
+          - type: object
+            additionalProperties: false
+            required: [picked]
+            properties:
+              picked:
+                type: array
+                maxItems: 32
+                items: { type: integer, minimum: 0, maximum: 31 }
+          - type: object
+            additionalProperties: false
+            required: [yes]
+            properties: { yes: { type: boolean } }
+  Acted:
+    type: object
+    additionalProperties: false
+    required: [person, revision, at, did]
+    properties:
+      person: { $ref: "#/$defs/PersonId" }
+      revision: { $ref: "#/$defs/Revision" }
+      at: { $ref: "#/$defs/Time" }
+      did: { $ref: "#/$defs/Did" }
+
+  # --- pointing ---
+  # What a person has picked out, as their screen had it: the node last picked
+  # first, a place on the board, a row of the first node where that is a table,
+  # and one place on it where that is in a scene. A message carries the same.
+  Pointing:
+    type: object
+    additionalProperties: false
+    x-rust: prima::canvas::Pointing
+    required: [revision, nodes]
+    properties:
+      revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      nodes:
+        type: array
+        maxItems: 32
+        items: { type: string, minLength: 1, maxLength: 64, examples: [bracket] }
+      spot:
+        type: object
+        additionalProperties: false
+        required: [x, y]
+        properties:
+          x: { type: integer, minimum: -1000000, maximum: 1000000 }
+          y: { type: integer, minimum: -1000000, maximum: 1000000 }
+      row: { type: string, minLength: 1, maxLength: 64, examples: [r7] }
+      pick:
+        type: object
+        additionalProperties: false
+        properties:
+          asset: { type: string, minLength: 71, maxLength: 71, examples: ["sha256:9f2c1b7e0d4a6385c9e1f0a7b3d25846e7c8091a2b3c4d5e6f708192a3b4c5d6"] }
+          geometry: { type: string, minLength: 71, maxLength: 71, examples: ["sha256:41d7a90c5be2f6381c07d9e4ab52f8036e1d9c7b84a05f3e2d6c1b0a9f8e7d65"] }
+          node_index: { type: integer, minimum: 0, maximum: 4095 }
+          part_name: { type: string, minLength: 1, maxLength: 128 }
+          surface:
+            type: object
+            additionalProperties: false
+            required: [index, form]
+            properties:
+              index: { type: integer, minimum: 1, maximum: 65535 }
+              form: { type: string, enum: [plane, cylinder, cone, sphere, torus] }
+          world:
+            type: object
+            additionalProperties: false
+            required: [x, y, z]
+            properties:
+              x: { type: integer, minimum: -10000000000, maximum: 10000000000 }
+              y: { type: integer, minimum: -10000000000, maximum: 10000000000 }
+              z: { type: integer, minimum: -10000000000, maximum: 10000000000 }
+          point:
+            type: object
+            additionalProperties: false
+            required: [x, y, z]
+            properties:
+              x: { type: integer, minimum: -10000000000, maximum: 10000000000 }
+              y: { type: integer, minimum: -10000000000, maximum: 10000000000 }
+              z: { type: integer, minimum: -10000000000, maximum: 10000000000 }
+          normal:
+            type: object
+            additionalProperties: false
+            required: [x, y, z]
+            properties:
+              x: { type: integer, minimum: -1000000, maximum: 1000000, examples: [0] }
+              y: { type: integer, minimum: -1000000, maximum: 1000000, examples: [0] }
+              z: { type: integer, minimum: -1000000, maximum: 1000000, examples: [1000000] }
+  # What of a pick holds, by the same members.
+  Pick:
+    type: object
+    additionalProperties: false
+    properties:
+      # What was on the screen: of a model, its asset's bytes, and of a solid
+      # or of voxels, their `geometry`.
+      asset: { $ref: "#/$defs/Blob" }
+      geometry: { $ref: "#/$defs/Blob" }
+      # Which part of it, and what the file calls that.
+      node_index: { $ref: "#/$defs/NodeIndex" }
+      part_name: { $ref: "#/$defs/PartName" }
+      surface: { $ref: "#/$defs/Surface" }
+      # Where a ray met it, in the scene's own space. Nobody who picked
+      # without one says where.
+      world: { $ref: "#/$defs/Vector" }
+      # Both in the node's own space, before its pose, and only with `world`
+      # and of geometry that was at rest.
+      point: { $ref: "#/$defs/Vector" }
+      normal: { $ref: "#/$defs/Direction" }
+  # A tagged face of the part: its place among the part's, from 1.
+  Surface:
+    type: object
+    additionalProperties: false
+    required: [index, form]
+    properties:
+      index: { type: integer, minimum: 1, maximum: 65535 }
+      form: { type: string, enum: [plane, cylinder, cone, sphere, torus] }
+  Still:
+    type: object
+    additionalProperties: false
+    required: [nodes]
+    properties:
+      nodes:
+        type: array
+        maxItems: 32
+        items: { $ref: "#/$defs/NodeId" }
+      spot: { $ref: "#/$defs/Point" }
+      row: { $ref: "#/$defs/Key" }
+      pick: { $ref: "#/$defs/Pick" }
+
+  # --- presence ---
+  Where:
+    type: object
+    additionalProperties: false
+    properties:
+      cursor:
+        oneOf:
+          - type: object
+            additionalProperties: false
+            required: [board]
+            properties: { board: { $ref: "#/$defs/Point" } }
+          - type: object
+            additionalProperties: false
+            required: [scene]
+            properties: { scene: { $ref: "#/$defs/InScene" } }
+      picked:
+        type: array
+        maxItems: 32
+        items: { $ref: "#/$defs/NodeId" }
+      # Only while its person lets others follow.
+      view:
+        oneOf:
+          - type: object
+            additionalProperties: false
+            required: [board]
+            properties: { board: { $ref: "#/$defs/BoardView" } }
+          - type: object
+            additionalProperties: false
+            required: [scene]
+            properties: { scene: { $ref: "#/$defs/SceneView" } }
+      # What is being dragged, before it is let go.
+      drags:
+        type: array
+        maxItems: 16
+        items:
+          type: object
+          additionalProperties: false
+          required: [node]
+          properties:
+            node: { $ref: "#/$defs/NodeId" }
+            rect: { $ref: "#/$defs/Rect" }
+            pose: { $ref: "#/$defs/Pose" }
+      # A slider's value, before it is let go.
+      moves:
+        type: object
+        additionalProperties: false
+        required: [node, value]
+        properties:
+          node: { $ref: "#/$defs/NodeId" }
+          value: { $ref: "#/$defs/Whole" }
+  InScene:
+    type: object
+    additionalProperties: false
+    required: [scene, point]
+    properties:
+      scene: { $ref: "#/$defs/NodeId" }
+      point: { $ref: "#/$defs/Vector" }
+  BoardView:
+    type: object
+    additionalProperties: false
+    required: [center, zoom]
+    properties:
+      center: { $ref: "#/$defs/Point" }
+      zoom: { type: integer, minimum: 1, maximum: 100000 }
+  SceneView:
+    type: object
+    additionalProperties: false
+    required: [scene, eye, looks_at]
+    properties:
+      scene: { $ref: "#/$defs/NodeId" }
+      eye: { $ref: "#/$defs/Vector" }
+      looks_at: { $ref: "#/$defs/Vector" }
+  Present:
+    type: object
+    additionalProperties: false
+    required: [here, left]
+    properties:
+      # On the first item: which screen this stream made.
+      you: { $ref: "#/$defs/Screen" }
+      # On the last item of what was there as the stream opened.
+      done: { type: boolean }
+      # Those that moved, each as it is now.
+      here:
+        type: array
+        maxItems: 64
+        items:
+          type: object
+          additionalProperties: false
+          required: [person, screen, now]
+          properties:
+            person: { $ref: "#/$defs/PersonId" }
+            screen: { $ref: "#/$defs/Screen" }
+            now: { $ref: "#/$defs/Where" }
+      left:
+        type: array
+        maxItems: 64
+        items: { $ref: "#/$defs/Screen" }

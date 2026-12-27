@@ -437,6 +437,12 @@ pub mod thread {
         pub author: Author,
         pub body: String,
         pub id: ::prima::MessageId,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub pointing: Option<::prima::canvas::Pointing>,
     }
     ::prima::object_only!(PostedMessage);
     impl ::std::fmt::Debug for PostedMessage {
@@ -456,6 +462,9 @@ pub mod thread {
             ::prima::op::Bounded::check(&self.author)?;
             ::prima::op::check_text("body", &self.body, 0, 32768)?;
             ::prima::op::check_written("id", &self.id, 40, 40)?;
+            if let Some(value) = &self.pointing {
+                ::prima::op::Bounded::check(value)?;
+            }
             Ok(())
         }
     }

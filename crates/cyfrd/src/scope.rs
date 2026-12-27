@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use prima::task::{BoxFuture, Canceller, Exit, Tasks, Token, Work};
+use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::task::{AbortHandle, JoinHandle};
@@ -378,6 +378,16 @@ where
 impl Tasks for Scope {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
         self.begin(false, |number| Child::Effect(name, self.task(number, work)));
+    }
+
+    /// It cannot be cut off where it is: a scope that waited for it in vain
+    /// says so, and leaves it to end by itself.
+    fn computes(&self, name: &'static str, work: Computing) {
+        self.begin(false, |number| {
+            let computed = self.0.on.spawn_blocking(work);
+            let ends = async move { drop(computed.await) };
+            Child::Effect(name, self.task(number, ends))
+        });
     }
 
     fn run(&self, name: &'static str, work: Work) {

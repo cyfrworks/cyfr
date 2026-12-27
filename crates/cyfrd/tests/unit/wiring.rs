@@ -3,6 +3,9 @@
 
 //! A home of every part there is, over rows in memory.
 
+#[path = "canvases.rs"]
+mod canvases;
+
 use std::collections::BTreeSet;
 
 use prima::task::BoxFuture;
@@ -243,7 +246,7 @@ async fn a_home_answers_every_name_of_the_catalog() {
     // The examples every surface is held to are the catalog, name for
     // name.
     let (operations, streams) = conformance::names();
-    assert_eq!((operations.len(), streams.len()), (118, 11));
+    assert_eq!((operations.len(), streams.len()), (123, 13));
     let catalog = home.sanctum.gate().catalog();
     let known = catalog.operations().map(|decl| decl.name.to_string());
     assert_eq!(BTreeSet::from_iter(known), operations);
@@ -254,11 +257,20 @@ async fn a_home_answers_every_name_of_the_catalog() {
         sanctum,
         compendium,
         opus,
+        canvas,
         aqua,
         aqua_memory,
         ..
     } = &home;
-    let roster = Roster::new(receiving, sanctum, compendium, opus, aqua, aqua_memory);
+    let roster = Roster::new(
+        receiving,
+        sanctum,
+        compendium,
+        opus,
+        canvas,
+        aqua,
+        aqua_memory,
+    );
     let (answered, opened) = roster.names();
     assert_eq!(BTreeSet::from_iter(answered), operations);
     assert_eq!(BTreeSet::from_iter(opened), streams);

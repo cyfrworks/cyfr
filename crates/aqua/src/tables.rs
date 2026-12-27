@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use aqua_core::{Asks, Mark, TurnState};
 use arca::{Head, Record, Row, StoreError, Value, WallTime};
+use prima::canvas::Pointing;
 use prima::digest::Digest;
 use prima::{
     Generation, MessageId, PersonId, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
@@ -60,7 +61,7 @@ arca::statements! { AquaTables;
 
     ADD_MESSAGE = insert aqua_messages (
         thread_id, seq, message_id, person_id, standing_id, author, member, body, turn_id,
-        source_scopes, surface, beside, idem, at
+        source_scopes, surface, beside, pointing, idem, at
     );
     MESSAGE = query "SELECT m.* FROM own_aqua_messages m WHERE m.message_id = :message";
     SENT = query "SELECT m.* FROM own_aqua_messages m
@@ -138,6 +139,8 @@ arca::statements! { AquaTables;
         where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
     NOTE_RUN = update aqua_steps set "run_id = :run_id"
         where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
+    NOTE_PICTURE = update aqua_steps set "picture = :picture"
+        where "turn_id = :turn AND seq = :seq";
     NOTE_CARD = update aqua_steps set "card_id = :card_id"
         where "turn_id = :turn AND seq = :seq";
     STEP_OF_CARD = query "SELECT s.* FROM own_aqua_steps s WHERE s.card_id = :card";
@@ -363,6 +366,8 @@ pub(crate) struct MessageRow {
     pub(crate) source_scopes: ScopeSet,
     pub(crate) surface: String,
     pub(crate) beside: Option<SharedThreadId>,
+    /// What its person points at with it.
+    pub(crate) pointing: Option<Pointing>,
     pub(crate) at: WallTime,
 }
 
@@ -386,6 +391,7 @@ impl Record for MessageRow {
             source_scopes: read_json(row, "source_scopes")?,
             surface: row.text("surface")?.to_owned(),
             beside: unless_null(row, "beside", || parsed(row, "beside"))?,
+            pointing: unless_null(row, "pointing", || read_json(row, "pointing"))?,
             at: WallTime(number(row, "at")?),
         })
     }
@@ -543,6 +549,8 @@ pub(crate) struct StepRow {
     pub(crate) call: Option<String>,
     pub(crate) idem: String,
     pub(crate) run: Option<RunId>,
+    /// When it was written.
+    pub(crate) at: WallTime,
 }
 
 impl Record for StepRow {
@@ -553,6 +561,7 @@ impl Record for StepRow {
             call: text(row, "call_id")?,
             idem: row.text("idem")?.to_owned(),
             run: unless_null(row, "run_id", || parsed(row, "run_id"))?,
+            at: WallTime(number(row, "at")?),
         })
     }
 }

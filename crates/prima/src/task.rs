@@ -19,11 +19,19 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// gives it.
 pub type Work = Box<dyn Fn(Token) -> BoxFuture<'static, Exit> + Send + Sync>;
 
-/// How a domain starts work it does not wait for. `cyfrd`'s `Scope`
-/// implements it, and no crate below names that.
+/// Work that keeps whatever thread it is on from anything else until it is
+/// done.
+pub type Computing = Box<dyn FnOnce() + Send>;
+
+/// How a domain starts work that is not its caller's to carry. `cyfrd`'s
+/// `Scope` implements it, and no crate below names that.
 pub trait Tasks: Send + Sync {
     /// Finishes even if nobody waits for it.
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>);
+    /// Finishes even if nobody waits for it, and holds up nothing that does:
+    /// for what takes a processor for more than a moment. How many of its own
+    /// go on at once is for whoever starts them to say.
+    fn computes(&self, name: &'static str, work: Computing);
     /// Lives until its token is cancelled, under the policy its scope gives
     /// it.
     fn run(&self, name: &'static str, work: Work);
