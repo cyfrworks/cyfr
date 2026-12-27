@@ -19,6 +19,8 @@ import { browser, click } from "./browser.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const RUNS = 10;
+/** How often an edit is made: a kernel whose socket is dropped again and again waits longer each time, and that would be what is measured. */
+const EDITS = 3;
 const median = (times) => times.toSorted((a, b) => a - b)[Math.floor(times.length / 2)];
 const ms = (time) => `${time.toFixed(0)} ms`;
 
@@ -36,7 +38,7 @@ for (let run = 0; run < RUNS; run++) cold.push(await timed(() => promisify(execF
 
 // An edit to the application, to its reloaded screen: the source is written,
 // built, and the stub home drops its sockets as the development loop does.
-const source = at("../app/src/main.ts");
+const source = at("../app/src/thread-view.ts");
 const original = await readFile(source, "utf8");
 const home = await stubHome({ dist: at("../dist"), tincture: at("../../../seed/entries/local/t/weather-lookup/0.5.0") });
 const page = await browser();
@@ -50,7 +52,7 @@ try {
   await page.waitFor(/account\/sign/, "the account's sign page", () => document.getElementById("sign") !== null);
   await page.call(/account\/sign/, () => document.getElementById("sign").click());
   await page.waitFor(/\/_app\//, "the application", heading, "Today");
-  for (let run = 0; run < RUNS; run++) {
+  for (let run = 0; run < EDITS; run++) {
     const edited = `Today ${run}`;
     edits.push(
       await timed(async () => {
@@ -73,4 +75,4 @@ console.log(`kernel bundle, gzipped:        ${bytes} bytes (${(bytes / 1000).toF
 console.log(`sdk bundle, gzipped:           ${manifest.sdk.gzip_bytes} bytes`);
 console.log(`rebuild, in process:           ${ms(median(warm))} (median of ${RUNS}; ${ms(Math.min(...warm))} to ${ms(Math.max(...warm))})`);
 console.log(`rebuild, a new process:        ${ms(median(cold))} (median of ${RUNS}; ${ms(Math.min(...cold))} to ${ms(Math.max(...cold))})`);
-console.log(`edit to reloaded screen:       ${ms(median(edits))} (median of ${RUNS}; ${ms(Math.min(...edits))} to ${ms(Math.max(...edits))})`);
+console.log(`edit to reloaded screen:       ${ms(median(edits))} (median of ${EDITS}; ${ms(Math.min(...edits))} to ${ms(Math.max(...edits))})`);

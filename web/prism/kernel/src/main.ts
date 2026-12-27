@@ -7,7 +7,9 @@
 import families from "gathered:gen/allow";
 
 import { gather } from "./allow.ts";
+import { Guard } from "./cards.ts";
 import { pagesOf } from "./confirm.ts";
+import { el } from "./dom.ts";
 import style from "./kernel.css";
 import { boot } from "./shell.ts";
 
@@ -19,6 +21,10 @@ document.adoptedStyleSheets = [sheet];
 
 // Where this home's accounts live: the page says it before any script runs.
 const directory = document.documentElement.getAttribute("data-account-directory") ?? "";
+
+const guard = new Guard(() => performance.now());
+// A card or a question that moved, or that its person could not see, is not answered at once.
+for (const moved of ["resize", "visibilitychange", "pageshow"]) addEventListener(moved, () => guard.arm());
 
 void boot({
   dial(heard) {
@@ -38,7 +44,7 @@ void boot({
     return fragment;
   },
   // The browser sends this page's own `Origin` with it, which is what the home's doors are held by. No script reads the cookie they set.
-  post: (path, type, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body }).catch(() => undefined),
+  post: (path, type, body, headers) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": type, ...headers }, body }).catch(() => undefined),
   query() {
     const query = new URLSearchParams(location.search);
     history.replaceState(null, "", "/");
@@ -48,10 +54,11 @@ void boot({
   arrived() {
     if (location.pathname !== "/") history.replaceState(null, "", "/");
   },
-  now: () => performance.now(),
-}).then((layer) => {
-  // A card that moved, or that its person could not see, is not answered at once.
-  addEventListener("resize", () => layer.rearm());
-  document.addEventListener("visibilitychange", () => layer.rearm());
-  addEventListener("pageshow", () => layer.rearm());
+  guard,
+  copy: (text) => navigator.clipboard.writeText(text),
+  save(name, bytes) {
+    const href = URL.createObjectURL(bytes);
+    el("a", { href, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(href), 60_000);
+  },
 });

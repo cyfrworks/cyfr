@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// As much of a document as the application touches, for its tests in plain
+// Node. An element here refuses what the application never sets, so a test
+// that drew it says so: no handler, no address, no HTML.
+
+type Listener = (event: any) => void;
+
+export class Page {
+  readonly tagName: string;
+  readonly attributes = new Map<string, string>();
+  readonly style: Record<string, string> = {};
+  readonly #listeners = new Map<string, Listener[]>();
+  children: (Page | string)[] = [];
+  parentElement: Page | undefined;
+  value = "";
+  disabled = false;
+  checked = false;
+  files: File[] = [];
+  src = "";
+  scrollTop = 0;
+  scrollHeight = 0;
+  clientHeight = 0;
+  rect = { x: 0, y: 0, width: 0, height: 0 };
+
+  constructor(tagName: string) {
+    this.tagName = tagName;
+  }
+
+  get innerHTML(): string {
+    throw new Error("no HTML is read here");
+  }
+  set innerHTML(_: string) {
+    throw new Error("no HTML is written here");
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+    if (name === "value") this.value = value;
+  }
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+  toggleAttribute(name: string, on: boolean): void {
+    if (on) this.setAttribute(name, "");
+    else this.removeAttribute(name);
+  }
+
+  readonly classList = {
+    add: (name: string) => this.classList.toggle(name, true),
+    remove: (name: string) => this.classList.toggle(name, false),
+    toggle: (name: string, on: boolean) => {
+      const names = new Set((this.getAttribute("class") ?? "").split(" ").filter(Boolean));
+      if (on) names.add(name);
+      else names.delete(name);
+      this.setAttribute("class", [...names].join(" "));
+    },
+    contains: (name: string) => (this.getAttribute("class") ?? "").split(" ").includes(name),
+  };
+
+  get hidden(): boolean {
+    return this.attributes.has("hidden");
+  }
+  set hidden(on: boolean) {
+    this.toggleAttribute("hidden", on);
+  }
+
+  append(...children: (Page | string)[]): void {
+    for (const child of children) {
+      if (typeof child !== "string") {
+        child.remove();
+        child.parentElement = this;
+      }
+      this.children.push(child);
+    }
+  }
+  appendChild(child: Page): Page {
+    this.append(child);
+    return child;
+  }
+  replaceChildren(...children: (Page | string)[]): void {
+    for (const child of this.children) if (typeof child !== "string") child.parentElement = undefined;
+    this.children = [];
+    this.append(...children);
+  }
+  replaceWith(other: Page): void {
+    const { parentElement } = this;
+    if (!parentElement) return;
+    parentElement.children = parentElement.children.map((child) => (child === this ? other : child));
+    other.parentElement = parentElement;
+    this.parentElement = undefined;
+  }
+  remove(): void {
+    if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
+    this.parentElement = undefined;
+  }
+
+  get textContent(): string {
+    return this.children.map((child) => (typeof child === "string" ? child : child.textContent)).join("");
+  }
+  set textContent(text: string) {
+    this.replaceChildren(...(text === "" ? [] : [text]));
+  }
+
+  /** Every element under this one, in the document's order. */
+  get all(): Page[] {
+    return this.children.flatMap((child) => (typeof child === "string" ? [] : [child, ...child.all]));
+  }
+  tagged(...tags: string[]): Page[] {
+    return this.all.filter(({ tagName }) => tags.includes(tagName));
+  }
+  classed(name: string): Page[] {
+    return this.all.filter((element) => element.classList.contains(name));
+  }
+  /** The first button whose words or name are `label`. */
+  button(label: string): Page {
+    const found = this.tagged("button").find((made) => made.textContent === label || made.getAttribute("aria-label") === label);
+    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.getAttribute("aria-label")).join(" | ")}`);
+    return found;
+  }
+
+  addEventListener(type: string, run: Listener): void {
+    this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), run]);
+  }
+  dispatch(type: string, more: object = {}): void {
+    for (const run of this.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
+  }
+  click(): void {
+    if (!this.disabled) this.dispatch("click");
+  }
+  focus(): void {}
+  scrollIntoView(): void {}
+  setPointerCapture(): void {}
+  getBoundingClientRect(): object {
+    return this.rect;
+  }
+}
+
+/** Makes `document` one of these, and resolves to its body. */
+export function page(): Page {
+  const body = new Page("body");
+  Object.assign(globalThis, { document: { body, createElement: (tag: string) => new Page(tag) } });
+  return body;
+}
+
+export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
