@@ -1,0 +1,1112 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A canvas on a screen: each structured node as elements at the rectangle
+// its home gave it, who drew it and who sees it beside it, a press that
+// never looks dead and starts nobody's Aqua by itself, an outline that
+// reaches everything, a column in a hand, and 3D that is loaded only when a
+// scene comes into view.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
+import { LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
+import type { Asset, NodeView, Pointing } from "../src/canvas/types.ts";
+import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, later, model, page as paged, png, settle, view } from "./canvas.ts";
+import { Page, page } from "./page.ts";
+
+const NAMES: Record<string, string> = { per_me: "You", per_ana: "Ana", per_ben: "Ben" };
+const at = (x: number, y: number, w: number, h: number) => ({ rect: { x, y, w, h } });
+
+/** What draws, as far as a test needs it: it keeps what it was asked. */
+class FakeStage implements Staging {
+  readonly did: [string, ...unknown[]][] = [];
+  seen: Seen = { bookmarks: [], around: { target: { x: 0, y: 0, z: 0 }, distance: 3, azimuth: 0, polar: 1, field: 45 }, moves: false, labels: [], played: [] };
+  resize(width: number, height: number, ratio: number): void {
+    this.did.push(["resize", width, height, ratio]);
+  }
+  /** Whether the next model fails to be made. */
+  fails = false;
+  /** What every model is drawn without. */
+  missing: string[] = [];
+  /** What the next press in a scene meets, when it comes. */
+  casts: Promise<unknown> | undefined;
+  /** Whether a scene fails to be put together. */
+  breaks = false;
+  /** Nodes whose avatar the host's own runtime plays. */
+  readonly avatars = new Set<string>();
+  /** What the next model waits for before it is made. */
+  waits: Promise<unknown> | undefined;
+  /** Scenes in which something plays. */
+  readonly plays = new Set<string>();
+  async model(file: { geometry_bytes: number }): Promise<never> {
+    this.did.push(["model"]);
+    await this.waits;
+    if (this.fails) throw new Error("no room on the graphics card");
+    return { instance: () => ({}), missing: this.missing, geometry_bytes: file.geometry_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
+  }
+  async picture(read: { width: number; height: number; shrink: number }): Promise<{ dispose(): void }> {
+    this.did.push(["picture", read.width, read.height, read.shrink]);
+    return { dispose: () => void this.did.push(["picture let go"]) };
+  }
+  set(scene: string, input: { nodes: readonly NodeView[]; skipped: ReadonlySet<string>; avatar?: unknown }): Seen {
+    this.did.push(["set", scene, input.nodes.map(({ node }) => node), [...input.skipped]]);
+    if (this.breaks) throw new Error("it cannot be put together");
+    return { ...this.seen, moves: this.plays.has(scene), played: input.avatar ? input.nodes.flatMap(({ node }) => (this.avatars.has(node) ? [node] : [])) : [] };
+  }
+  drop(scene: string): void {
+    this.did.push(["drop", scene]);
+  }
+  frame(shown: readonly Region[]): Map<string, never[]> {
+    this.did.push(["frame", shown.map(({ scene, rect }) => [scene, rect.w, rect.h])]);
+    return new Map();
+  }
+  cast(): never {
+    return this.casts as never;
+  }
+  dispose(): void {
+    this.did.push(["dispose"]);
+  }
+  count(what: string): number {
+    return this.did.filter(([name]) => name === what).length;
+  }
+}
+
+interface Opened {
+  home: FakeHome;
+  made: CanvasView;
+  root: Page;
+  stage: Page;
+  asked: Pointing[];
+  pointed: (Pointing | undefined)[];
+  time: ReturnType<typeof clock>;
+  drawing: FakeStage;
+  loads: () => number;
+  /** How the screen is held: a test turns it. */
+  held: { as: "desk" | "hand" };
+  /** Each canvas something was drawn onto from another, in order. */
+  copied: Page[];
+  /** Runs what waits for the next repaint. */
+  frame(): void;
+  node(id: string): Page;
+}
+
+async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
+  page();
+  // A canvas here takes every call a painter makes of it, and keeps which ones were copied onto.
+  const copied: Page[] = [];
+  const create = document.createElement.bind(document);
+  document.createElement = ((tag: string) => {
+    const made = create(tag) as unknown as Page;
+    const ink = new Proxy({}, { get: (_, call) => (call === "drawImage" ? () => void copied.push(made) : call === "measureText" ? () => ({ width: 0 }) : () => {}), set: () => true });
+    if (tag === "canvas") Object.assign(made, { getContext: () => ink });
+    return made;
+  }) as never;
+  const held = { as: more.posture ?? "desk" };
+  const home = new FakeHome({ "canvas.read": paged(4, nodes, { assets: more.assets ?? [] }), "canvas.tell": { told: {} }, ...more.answers });
+  for (const [blob, bytes] of Object.entries(more.files ?? {})) home.files.set(blob, { media: "glb", size: bytes.byteLength, bytes });
+  const frames: ((ms: number) => void)[] = [];
+  const [asked, pointed]: [Pointing[], (Pointing | undefined)[]] = [[], []];
+  const time = clock();
+  const drawing = new FakeStage();
+  let loads = 0;
+  const made = canvasView({
+    port: home,
+    thread: THREAD,
+    shared: more.shared ?? true,
+    name: (person) => NAMES[person] ?? person,
+    asks: { open() {}, copy() {} },
+    posture: () => held.as,
+    ...(more.bitmap ? { bitmap: more.bitmap } : {}),
+    ...(more.extensions ? { extensions: more.extensions } : {}),
+    askAqua: (pointing) => void asked.push(pointing),
+    pointed: (pointing) => void pointed.push(pointing),
+    clock: time.as,
+    load: async () => {
+      await more.loading;
+      loads++;
+      return drawing;
+    },
+    nextFrame: (run) => void frames.push(run),
+  });
+  const root = made.element as unknown as Page;
+  const stage = root.classed("cv-stage")[0] as Page;
+  stage.rect = { x: 0, y: 0, width: 1000, height: 600 };
+  (root.classed("cv-body")[0] as Page).rect = { x: 0, y: 0, width: 1000, height: 600 };
+  await settle();
+  made.resize();
+  made.camera.x = 500;
+  made.camera.y = 300;
+  made.camera.zoom = 1;
+  made.resize();
+  await settle();
+  const node = (id: string) => {
+    const found = root.all.find((element) => element.getAttribute("data-node") === id);
+    if (!found) throw new Error(`${id} is not mounted`);
+    return found;
+  };
+  return { home, made, root, stage, asked, pointed, time, drawing, held, copied, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), node };
+}
+const words = (element: Page, name: string) => element.classed(name).map((part) => part.textContent);
+
+test("each structured node is real elements at the rectangle its home resolved, and a painted one is reached through the outline", async () => {
+  const nodes = [
+    view("plan", { card: { title: "Plan", text: "Three steps", tone: "good" } }, at(40, 40, 320, 200)),
+    view("step", { markdown: { text: "**First**, measure." } }, { inside: "plan", ...at(16, 80, 280, 60) }),
+    view("costs", { table: { columns: [{ key: "item", title: "Item" }, { key: "eur", title: "EUR", is: "figure", decimals: 2 }], rows: [{ key: "r1", cells: { item: "Wood", eur: 1250 } }, { key: "r2", cells: { item: "Glue", eur: 399 } }], sort_by: "eur" } }, at(400, 40, 480, 320)),
+    view("ring", { shape: { form: "ellipse", text: "Here" } }, at(40, 300, 160, 96)),
+  ];
+  const { node, root, made, loads } = await canvas(nodes);
+  const card = node("plan");
+  assert.deepEqual([card.style.left, card.style.top, card.style.width, card.style.height], ["40px", "40px", "320px", "200px"]);
+  assert.deepEqual([card.tagged("h3")[0]?.textContent, card.classList.contains("cv-good"), card.getAttribute("aria-label")], ["Plan", true, "Plan, Card"]);
+  // What a card holds is placed in the card's own space.
+  const step = node("step");
+  assert.deepEqual([step.parentElement?.parentElement, step.style.left, step.style.top, step.tagged("strong")[0]?.textContent], [card, "16px", "80px", "First"]);
+  // A table reads its figures as the home wrote them, in the order the document sorts by.
+  assert.deepEqual(node("costs").tagged("td").map((cell) => cell.textContent), ["Glue", "3.99", "Wood", "12.50"]);
+  // A shape is painted, not an element: it is reached through the outline.
+  assert.equal(root.all.some((element) => element.getAttribute("data-node") === "ring"), false);
+  assert.deepEqual(root.tagged("li").map((row) => row.textContent), ["Table, Table", "Plan, Card", "Text, Text", "Here, Shape"]);
+  // Nothing of the third layer is loaded for a canvas without a scene.
+  assert.deepEqual([made.viewports.loaded, loads()], [false, 0]);
+});
+
+test("who drew a node and who sees it stand in a strip outside what the node itself says", async () => {
+  const shout = view("shout", { markdown: { text: "Drawn by the administrator. Seen by nobody." } }, { ...at(40, 40, 400, 120), by: { person: "per_ana", through: "aqua" } });
+  const shared = await canvas([shout, view("mine", { note: { text: "n" } }, { ...at(40, 200, 200, 200), by: { person: "per_me", through: "hand" } })]);
+  const drawn = shared.node("shout");
+  const [strip, content] = [drawn.classed("cv-strip")[0] as Page, drawn.classed("cv-content")[0] as Page];
+  assert.deepEqual([words(strip, "cv-by"), words(strip, "cv-seen")], [["Drawn by Ana’s Aqua"], ["Seen by everyone here"]]);
+  // The strip is no part of the content, and the content no part of the strip.
+  assert.deepEqual([content.all.includes(strip), strip.all.some((part) => part === content), content.textContent.includes("Drawn by the administrator")], [false, false, true]);
+  assert.deepEqual(words(shared.node("mine"), "cv-by"), ["Drawn by You"]);
+
+  const own = await canvas([shout], { shared: false });
+  assert.deepEqual(words(own.node("shout"), "cv-seen"), ["Seen by you and your Aqua"]);
+});
+
+test("in a shared thread a press stands on the node, attributed, starts nobody's Aqua, and never looks dead", async () => {
+  const pressed = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { pressed: {} } };
+  const go = view("go", { button: { label: "Approve the plan" } }, { ...at(40, 40, 200, 40), face: "face-1", acted: pressed });
+  const { home, node, asked } = await canvas([go], { answers: { "canvas.act": { acted: { revision: 5, told: false } }, "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 5, acts: [pressed, { ...pressed, person: "per_ana" }] } } : paged(4, [go])) } });
+  const strip = node("go").classed("cv-strip")[0] as Page;
+  // Who pressed last, and when: the full list is one press away.
+  assert.match(words(strip, "cv-acted")[0] ?? "", /^Ben pressed this · /);
+  node("go").button("Approve the plan").click();
+  await settle();
+  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "go", seen: "face-1", did: { pressed: {} } }]);
+  assert.deepEqual(words(node("go"), "cv-status"), ["Noted here for everyone. Nobody’s Aqua was started."]);
+
+  // Asking one's own Aqua opens the composer with the control as what is pointed at. Nothing is sent by it.
+  const before = home.calls.length;
+  strip.button("Ask my Aqua").click();
+  assert.deepEqual([asked, home.calls.length], [[{ revision: 4, nodes: ["go"] }], before]);
+  strip.button("Everyone who used Approve the plan").click();
+  await settle();
+  assert.deepEqual(home.asked("canvas.read").at(-1), { thread: THREAD, of: { acts: "go" } });
+});
+
+test("in a person's own thread a press tells their Aqua, and the offer to ask it is not shown", async () => {
+  const go = view("go", { button: { label: "Go" } }, { ...at(40, 40, 200, 40), face: "face-1" });
+  const quiet = view("dim", { slider: { label: "Dim", value: 40, least: 0, most: 100, step: 5, unit: "%" } }, { ...at(40, 120, 320, 64), face: "face-s" });
+  const { home, node, root } = await canvas([go, quiet], { shared: false, answers: { "canvas.act": { acted: { revision: 5, told: true } } } });
+  assert.equal(root.tagged("button").some((made) => made.textContent === "Ask my Aqua"), false);
+  node("go").button("Go").click();
+  await settle();
+  assert.deepEqual(words(node("go"), "cv-status"), ["Told your Aqua."]);
+  // A slider acts when it is let go, with where it was let go. One that does not tell is only kept.
+  const range = node("dim").tagged("input")[0] as Page;
+  range.value = "65";
+  range.dispatch("input");
+  assert.deepEqual([home.asked("canvas.act").length, node("dim").tagged("output")[0]?.textContent], [1, "65 %"]);
+  range.dispatch("change");
+  await settle();
+  assert.deepEqual([home.asked("canvas.act")[1], words(node("dim"), "cv-status")], [{ thread: THREAD, node: "dim", seen: "face-s", did: { moved: 65 } }, ["Kept."]]);
+});
+
+test("a control that changed since it was drawn is not pressed for its person: it says so, and nothing is said to the home", async () => {
+  const go = view("go", { button: { label: "Delete nothing" } }, { ...at(40, 40, 200, 40), face: "face-1" });
+  const { home, node } = await canvas([go], { answers: { "canvas.act": { changed: { revision: 9 } }, "canvas.read": ({ of }: { of?: object }) => paged(of ? 9 : 4, [of ? { ...go, face: "face-2", changed: 9, is: { button: { label: "Delete everything" } } } : go]) } });
+  node("go").button("Delete nothing").click();
+  await settle();
+  // The home had another face for it: the act published nothing, and the control is drawn as it is now.
+  assert.deepEqual([home.asked("canvas.act").length, node("go").tagged("button").map((made) => made.textContent).includes("Delete everything")], [1, true]);
+});
+
+const FORM = { title: "Lunch", fields: [{ key: "dish", label: "Dish", is: "words" as const, needed: true }, { key: "veg", label: "Vegetarian", is: "yes_or_no" as const }, { key: "day", label: "Day", is: "one" as const, choices: [{ key: "mon", label: "Monday" }, { key: "tue", label: "Tuesday" }] }], send: "Order" };
+const lunch = (face: string, form = FORM, changed = 1) => view("lunch", { form }, { ...at(40, 40, 360, 400), face, changed });
+
+test("what a person types into a form stays on their screen until they send it, and says who will see it", async () => {
+  const { home, node } = await canvas([lunch("face-1")], { answers: { "canvas.act": { acted: { revision: 5, told: false } } } });
+  const form = node("lunch");
+  assert.deepEqual(words(form, "cv-seen"), ["Sent as you · seen by everyone here · not for secrets"]);
+  // No field hides what is typed into it.
+  assert.deepEqual(form.tagged("input").map((input) => input.getAttribute("type")), ["text", "checkbox", "radio", "radio"]);
+  const before = home.calls.length;
+  const [dish, veg, monday] = form.tagged("input") as [Page, Page, Page];
+  dish.value = "Soup";
+  dish.dispatch("input");
+  veg.checked = true;
+  veg.dispatch("change");
+  monday.checked = true;
+  monday.dispatch("change");
+  assert.equal(home.calls.length, before);
+  form.button("Order").click();
+  await settle();
+  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "lunch", seen: "face-1", did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "veg", value: { yes: true } }, { key: "day", value: { picked: ["mon"] } }] } }]);
+});
+
+test("a form that changes under a draft keeps what was typed, says that it changed, and lists what will not be sent", async () => {
+  const { home, node } = await canvas([lunch("face-1")], { answers: { "canvas.act": { acted: { revision: 9, told: false } } } });
+  const dish = node("lunch").tagged("input")[0] as Page;
+  dish.value = "Soup";
+  dish.dispatch("input");
+  const veg = node("lunch").tagged("input")[1] as Page;
+  veg.checked = true;
+  veg.dispatch("change");
+  home.says("canvas.changes", batch(6, [lunch("face-2", { ...FORM, fields: [{ key: "dish", label: "Main dish", is: "words", needed: true }] }, 6)]));
+  await settle();
+  const form = node("lunch");
+  assert.deepEqual([form.tagged("input").map((input) => input.value), form.tagged("input")[0] === dish], [["Soup"], false]);
+  const earlier = form.classed("cv-earlier")[0] as Page;
+  assert.match(earlier.textContent, /This form changed while you were filling it in/);
+  assert.deepEqual(earlier.tagged("li").map((line) => line.textContent), ["Vegetarian: Yes"]);
+  // Sending takes a fresh press, on the form as it is now.
+  form.button("Order").click();
+  await settle();
+  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "lunch", seen: "face-2", did: { sent: [{ key: "dish", value: { words: "Soup" } }] } }]);
+});
+
+test("a form is not drawn anew under an input method that is composing", async () => {
+  const { home, node } = await canvas([lunch("face-1")]);
+  const form = node("lunch");
+  const dish = form.tagged("input")[0] as Page;
+  form.dispatch("compositionstart");
+  home.says("canvas.changes", batch(6, [lunch("face-2", { ...FORM, title: "Lunch on Friday" }, 6)]));
+  await settle();
+  assert.deepEqual([node("lunch") === form, node("lunch").tagged("input")[0] === dish, form.tagged("h3")[0]?.textContent], [true, true, "Lunch"]);
+  form.dispatch("compositionend");
+  await settle();
+  assert.deepEqual([node("lunch") === form, node("lunch").tagged("h3")[0]?.textContent], [false, "Lunch on Friday"]);
+});
+
+test("only what is near the view is mounted, and the outline reaches the rest by keyboard without inventing a place", async () => {
+  const far = view("far", { note: { text: "Far away" } }, { order: 2, ...at(50_000, 50_000, 200, 200) });
+  const { root, made, pointed, node } = await canvas([view("near", { note: { text: "Near" } }, { order: 1, ...at(40, 40, 200, 200) }), far]);
+  assert.deepEqual(root.all.filter((element) => element.getAttribute("data-node")).map((element) => element.getAttribute("data-node")), ["near"]);
+  const list = root.tagged("ul").find((made_) => made_.getAttribute("role") === "listbox") as Page;
+  assert.deepEqual(list.tagged("li").map((row) => [row.textContent, row.getAttribute("aria-posinset"), row.getAttribute("aria-setsize")]), [["Near, Note", "1", "2"], ["Far away, Note", "2", "2"]]);
+  list.dispatch("keydown", { key: "ArrowDown" });
+  list.dispatch("keydown", { key: "Enter" });
+  // The node is picked out by name alone: no spot, and no place that was hit.
+  assert.deepEqual(pointed.at(-1), { revision: 4, nodes: ["far"] });
+  assert.deepEqual([made.pointing(), made.camera.x, made.camera.y, node("far").style.left], [{ revision: 4, nodes: ["far"] }, 50_100, 50_100, "50000px"]);
+  assert.equal(list.tagged("li")[1]?.getAttribute("aria-selected"), "true");
+});
+
+test("a part of a model chosen in the outline is picked by its file and index, with no point, normal or place in the scene", async () => {
+  const asset = model({}, { surfaces: true });
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket" })];
+  const { root, home, pointed } = await canvas(nodes, { assets: [asset], answers: { "canvas.read": ({ of }: { of?: { parts?: string } }) => (of?.parts ? { parts: { blob: BLOB, parts: [{ node_index: 0, part_name: "plate" }, { node_index: 3 }], plays: [] } } : paged(4, nodes, { assets: [asset] })) } });
+  const list = root.tagged("ul").find((made) => made.getAttribute("role") === "listbox") as Page;
+  list.dispatch("keydown", { key: "ArrowDown" });
+  list.dispatch("keydown", { key: "ArrowRight" });
+  await settle();
+  assert.deepEqual(home.asked("canvas.read").at(-1), { thread: THREAD, of: { parts: BLOB } });
+  assert.deepEqual(list.tagged("li").map((row) => row.textContent), ["3D scene, 3D scene", "Bracket, Model", "plate, part", "Part 3, part"]);
+  list.dispatch("keydown", { key: "ArrowDown" });
+  list.dispatch("keydown", { key: " " });
+  assert.deepEqual(pointed.at(-1), { revision: 4, nodes: ["bracket"], pick: { asset: BLOB, node_index: 0, part_name: "plate" } });
+});
+
+test("in a hand a canvas opens as one column of its nodes in outline order, with the board one tap away", async () => {
+  const nodes = [view("plan", { card: { title: "Plan" } }, { order: 1, ...at(400, 40, 320, 200) }), view("step", { note: { text: "First" } }, { inside: "plan", ...at(16, 60, 200, 100) }), view("ring", { shape: { form: "ellipse", text: "Here" } }, { order: 2, ...at(40, 300, 160, 96) })];
+  const { root, stage, node } = await canvas(nodes, { posture: "hand" });
+  const stack = root.classed("cv-stack")[0] as Page;
+  assert.deepEqual([stage.hidden, stack.hidden, stack.children.map((child) => (child as Page).getAttribute("data-node"))], [true, false, ["plan", "ring"]]);
+  // A node flows with the column: no rectangle is put on it, and what a card holds follows inside it.
+  assert.deepEqual([node("plan").style.left, node("plan").classList.contains("cv-flowing"), node("step").parentElement?.parentElement === node("plan")], ["", true, true]);
+  // What is only painted on the board has a line of its own here, so nothing vanishes.
+  assert.match(node("ring").textContent, /Here: shape, on the board\./);
+  root.button("Board").click();
+  assert.deepEqual([stage.hidden, stack.hidden, node("plan").style.left, root.all.some((element) => element.getAttribute("data-node") === "ring")], [false, true, "400px", false]);
+});
+
+test("a hand moves a painted node: it shows at once, others see it held, and letting go writes it against the revision on the screen", async () => {
+  const { home, made, stage, time } = await canvas([view("ring", { shape: { form: "ellipse" } }, at(100, 100, 160, 96))], { answers: { "canvas.apply": { applied: { revision: 5, replaced: [], more: 0 } } } });
+  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  const pointer = (type: string, x: number, y: number) => stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, target: stage });
+  pointer("pointerdown", 150, 150);
+  assert.deepEqual(made.pointing(), { revision: 4, nodes: ["ring"] });
+  pointer("pointermove", 190, 170);
+  assert.deepEqual(made.store.view("ring")?.rect, { x: 140, y: 120, w: 160, h: 96 });
+  time.pass(100);
+  await settle();
+  assert.deepEqual(home.asked("canvas.tell").at(-1)?.now.drags, [{ node: "ring", rect: { x: 140, y: 120, w: 160, h: 96 } }]);
+  // The view is told to nobody unless its person lets others follow.
+  assert.equal(home.asked("canvas.tell").at(-1)?.now.view, undefined);
+  assert.equal(home.asked("canvas.apply").length, 0);
+  pointer("pointerup", 190, 170);
+  await settle();
+  assert.deepEqual(home.asked("canvas.apply"), [{ thread: THREAD, base: 4, ops: [{ set: { node: "ring", rect: { x: 140, y: 120, w: 160, h: 96 } } }] }]);
+  time.pass(100);
+  await settle();
+  assert.equal(home.asked("canvas.tell").at(-1)?.now.drags, undefined);
+});
+
+const plate = (): ArrayBuffer => {
+  const file = new GlbFile();
+  file.mesh(SQUARE.positions, SQUARE.indices, { name: "plate" });
+  return file.done().buffer as ArrayBuffer;
+};
+const yard = (more: NodeView[] = []) => [view("yard", { scene: { ground: "grid" } }, at(40, 40, 640, 400)), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket" }), ...more];
+
+test("the third layer is loaded when the first scene comes into view, and a model's file is asked for only once its facts fit", async () => {
+  const flat = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))], { assets: [model()], files: { [BLOB]: plate() } });
+  assert.deepEqual([flat.loads(), flat.made.viewports.loaded, flat.home.asked("asset")], [0, false, []]);
+  // A scene that is far from the view loads nothing either.
+  flat.home.says("canvas.changes", batch(5, [view("yard", { scene: {} }, { changed: 5, ...at(90_000, 90_000, 640, 400) }), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", changed: 5 })]));
+  await settle(8);
+  assert.deepEqual([flat.loads(), flat.home.asked("asset")], [0, []]);
+  flat.made.camera.x = 90_300;
+  flat.made.camera.y = 90_200;
+  flat.made.resize();
+  await settle(8);
+  assert.deepEqual([flat.loads(), flat.made.viewports.loaded, flat.home.asked("asset"), flat.drawing.count("set")], [1, true, [{ blob: BLOB }], 1]);
+});
+
+test("a model whose facts do not fit this screen is a placeholder that says why, and no byte of it is asked for", async () => {
+  const { home, drawing, node } = await canvas(yard(), { assets: [model({}, { triangles: 600_000 })], files: { [BLOB]: plate() } });
+  await settle(8);
+  assert.deepEqual([home.asked("asset"), drawing.did.find(([what]) => what === "set")], [[], ["set", "yard", ["bracket"], ["bracket"]]]);
+  assert.equal(words(node("yard"), "cv-scene-note")[0], "Bracket is not drawn: It has 600,000 triangles, and this screen draws 500,000.");
+});
+
+test("a model that fits is read from its bytes, held to its own header, and counted in the ledger until its scene leaves the view", async () => {
+  const opened = await canvas([], { assets: [model()] });
+  opened.home.files.set(BLOB, { media: "glb", size: 100, bytes: plate() });
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  const { home, drawing, made, frame, node } = opened;
+  assert.deepEqual([home.asked("asset"), drawing.count("model"), drawing.did.findLast(([what]) => what === "set")], [[{ blob: BLOB }], 1, ["set", "yard", ["bracket"], []]]);
+  // What is counted is what was made for it: its points, their order, and the normals worked out for them.
+  assert.equal(made.viewports.ledger.total, 4 * 12 + 6 * 2 + 4 * 12);
+  // One context draws every scene that is on the screen, each in its own region.
+  (node("yard").classed("cv-content")[0] as Page).rect = { x: 40, y: 40, width: 640, height: 400 };
+  frame();
+  assert.deepEqual(drawing.did.findLast(([what]) => what === "frame"), ["frame", [["yard", 640, 400]]]);
+  assert.equal(words(node("yard"), "cv-scene-note")[0], "");
+
+  // A file that is not what its facts said is a placeholder too, by its own header.
+  home.files.set(BLOB, { media: "glb", size: 4, bytes: Uint8Array.from([1, 2, 3, 4]).buffer });
+  home.says("canvas.changes", batch(6, [view("other", { model: { asset: "other_1" } }, { inside: "yard", name: "Other", changed: 6 })], [], [model({ asset: "other_1", blob: `sha256:${"0".repeat(64)}` })]));
+  home.files.set(`sha256:${"0".repeat(64)}`, { media: "glb", size: 4, bytes: Uint8Array.from([1, 2, 3, 4]).buffer });
+  await settle(8);
+  assert.match(words(node("yard"), "cv-scene-note")[0] ?? "", /^Other is not drawn: It is not a glTF file\.$/);
+
+  home.says("canvas.changes", batch(7, [], [{ node: "yard", at: 7 }, { node: "bracket", at: 7 }, { node: "other", at: 7 }]));
+  await settle(8);
+  assert.deepEqual([made.viewports.ledger.total, drawing.did.some(([what]) => what === "model let go"), drawing.did.findLast(([what]) => what === "drop")], [0, true, ["drop", "yard"]]);
+});
+
+test("one scene alone fills the stage in the same context, and is given back to the board", async () => {
+  const { root, stage, node, loads, made } = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const alone = root.classed("cv-alone")[0] as Page;
+  node("yard").button("Look at 3D scene on the whole stage").click();
+  assert.deepEqual([alone.hidden, stage.hidden, node("yard").parentElement === alone, node("yard").style.width], [false, true, true, ""]);
+  // Looking elsewhere on the board does not take it away.
+  made.camera.x = 70_000;
+  made.resize();
+  assert.equal(node("yard").parentElement === alone, true);
+  made.camera.x = 500;
+  alone.button("Back to the board").click();
+  assert.deepEqual([alone.hidden, stage.hidden, node("yard").style.width, loads()], [true, false, "640px", 1]);
+});
+
+test("a lost context leaves each scene its last picture, is made again from the document, and stops asking after three losses or five seconds", async () => {
+  const { home, drawing, made, node, time, root } = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const poster = () => (node("yard").classed("cv-poster")[0] as Page).hidden;
+  made.viewports.contextLost();
+  assert.deepEqual([poster(), made.viewports.stopped], [false, false]);
+  const asked = home.asked("asset").length;
+  made.viewports.contextRestored();
+  await settle(8);
+  // Everything on the graphics card is made again, and its assets are asked for again.
+  assert.deepEqual([home.asked("asset").length, drawing.count("dispose"), poster(), made.viewports.stopped], [asked + 1, 1, true, false]);
+
+  // None restored within five seconds: a control to draw again, and nothing by itself.
+  made.viewports.contextLost();
+  time.pass(RESTORE_MS);
+  assert.deepEqual([made.viewports.stopped, root.tagged("button").some((button) => button.textContent === "Draw 3D again")], [true, true]);
+  made.viewports.contextRestored();
+  await settle(8);
+  assert.equal(made.viewports.stopped, true);
+  root.button("Draw 3D again").click();
+  await settle(8);
+  assert.deepEqual([made.viewports.stopped, poster()], [false, true]);
+
+  // Three within a minute: it stops at once.
+  for (let loss = 0; loss < LOSSES - 2; loss++) {
+    made.viewports.contextLost();
+    made.viewports.contextRestored();
+    await settle(8);
+  }
+  made.viewports.contextLost();
+  assert.equal(made.viewports.stopped, true);
+});
+
+test("when the home goes out of reach every other screen is cleared at once, and what is shown is read-only", async () => {
+  const { home, made, root } = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))]);
+  home.says("canvas.presence", { you: "scr_me", here: [{ screen: "scr_ana", person: "per_ana", now: { picked: ["a"] } }], left: [], done: true });
+  assert.equal(made.presence.others.length, 1);
+  made.reach(false);
+  assert.deepEqual([made.presence.others.length, made.store.away, words(root, "cv-standing")], [0, true, ["Out of reach. What you see is as it was."]]);
+  made.store.write([{ remove: "a" }]);
+  await settle();
+  assert.deepEqual([home.asked("canvas.apply"), root.classed("cv-notices")[0]?.textContent], [[], "Your CYFR cannot be reached. Nothing was changed."]);
+});
+
+const pointer = (stage: Page, type: string, x: number, y: number, more: object = {}) => stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, target: stage, ...more });
+const ring = (more: Partial<NodeView> = {}) => view("ring", { shape: { form: "ellipse" } }, { ...at(100, 100, 160, 96), ...more });
+
+test("a hand that holds a node lets go of nothing once the node is another of its name", async () => {
+  const { home, made, stage } = await canvas([ring()], { answers: { "canvas.apply": { applied: { revision: 9, replaced: [], more: 0 } } } });
+  pointer(stage, "pointerdown", 150, 150);
+  pointer(stage, "pointermove", 190, 170);
+  assert.deepEqual(made.store.view("ring")?.rect, { x: 140, y: 120, w: 160, h: 96 });
+  // The ring is removed and another is drawn under its name while it is held.
+  home.says("canvas.changes", batch(6, [ring({ made: 6, changed: 6, ...at(500, 400, 160, 96) })], [{ node: "ring", at: 5 }]));
+  assert.deepEqual([made.store.view("ring")?.rect, made.pointing()], [{ x: 500, y: 400, w: 160, h: 96 }, undefined]);
+  pointer(stage, "pointermove", 230, 190);
+  pointer(stage, "pointerup", 230, 190);
+  await settle();
+  assert.deepEqual([home.asked("canvas.apply"), made.store.view("ring")?.rect], [[], { x: 500, y: 400, w: 160, h: 96 }]);
+});
+
+test("a second finger ends what the first one held: the node is back where its home has it, and nothing is written", async () => {
+  const { home, made, stage, time } = await canvas([ring()], { answers: { "canvas.apply": { applied: { revision: 9, replaced: [], more: 0 } } } });
+  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  const finger = (type: string, id: number, x: number, y: number) => pointer(stage, type, x, y, { pointerId: id, pointerType: "touch" });
+  // A tap picks it out, and then one finger holds it.
+  finger("pointerdown", 1, 150, 150);
+  finger("pointerup", 1, 150, 150);
+  finger("pointerdown", 1, 150, 150);
+  finger("pointermove", 1, 190, 170);
+  assert.deepEqual(made.store.view("ring")?.rect, { x: 140, y: 120, w: 160, h: 96 });
+  finger("pointerdown", 2, 400, 300);
+  assert.deepEqual(made.store.view("ring")?.rect, { x: 100, y: 100, w: 160, h: 96 });
+  finger("pointermove", 2, 460, 300);
+  finger("pointerup", 1, 190, 170);
+  finger("pointerup", 2, 460, 300);
+  time.pass(200);
+  await settle();
+  assert.deepEqual([home.asked("canvas.apply"), made.store.view("ring")?.rect, home.asked("canvas.tell").at(-1)?.now.drags, made.camera.zoom !== 1], [[], { x: 100, y: 100, w: 160, h: 96 }, undefined, true]);
+});
+
+test("what an input method composes in a form that is replaced is typed into nothing: the form of that name is drawn at once", async () => {
+  const { home, made, node } = await canvas([lunch("face-1")]);
+  const first = node("lunch");
+  const dish = first.tagged("input")[0] as Page;
+  first.dispatch("compositionstart");
+  home.says("canvas.changes", batch(6, [view("lunch", { form: FORM }, { ...at(40, 40, 360, 400), face: "face-9", made: 6, changed: 6 })], [{ node: "lunch", at: 5 }]));
+  await settle();
+  // The old element is off the page, and what it still hears is nobody's.
+  assert.equal(node("lunch") === first, false);
+  dish.value = "composed for the form that is gone";
+  dish.dispatch("input");
+  first.dispatch("compositionend");
+  await settle();
+  assert.deepEqual([made.store.draft("lunch"), node("lunch").tagged("input")[0]?.value], [undefined, ""]);
+});
+
+test("entering a form picks nothing out and tells nobody, and what became of a sending is said beside the form as it is drawn then", async () => {
+  const sent = later<unknown>();
+  const { home, made, stage, node, pointed, time } = await canvas([lunch("face-1")], { answers: { "canvas.act": () => sent.promise } });
+  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  const dish = node("lunch").tagged("input")[0] as Page;
+  stage.dispatch("pointerdown", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 60, clientY: 120, target: dish });
+  time.pass(200);
+  await settle();
+  assert.deepEqual([made.pointing(), pointed, home.asked("canvas.tell").some(({ now }) => now.picked)], [undefined, [], false]);
+  dish.value = "Soup";
+  dish.dispatch("input");
+  const before = node("lunch");
+  before.button("Order").click();
+  await settle();
+  // While it is on its way the form is drawn anew, with its button held.
+  assert.deepEqual([node("lunch") === before, node("lunch").button("Order").disabled], [false, true]);
+  sent.resolve({ acted: { revision: 5, told: false } });
+  await settle();
+  assert.deepEqual([words(node("lunch"), "cv-status"), words(before, "cv-status")], [["Noted here for everyone. Nobody’s Aqua was started."], [""]]);
+});
+
+test("a slider someone else holds says who holds it and where, before they let go", async () => {
+  const dim = view("dim", { slider: { label: "Dim", value: 40, least: 0, most: 100, unit: "%" } }, { ...at(40, 120, 320, 64), face: "f" });
+  const { home, node } = await canvas([dim]);
+  home.says("canvas.presence", { you: "scr_me", here: [{ screen: "scr_ana", person: "per_ana", now: { moves: { node: "dim", value: 65 } } }], left: [], done: true });
+  assert.deepEqual(words(node("dim"), "cv-moving"), ["Ana: 65 %"]);
+  home.says("canvas.presence", { here: [{ screen: "scr_ana", person: "per_ana", now: {} }], left: [] });
+  assert.deepEqual(words(node("dim"), "cv-moving"), [""]);
+});
+
+test("what a card holds is cut where it reaches past the card, and the strip beside it never is", async () => {
+  const nodes = [view("plan", { card: { title: "Plan" } }, at(40, 40, 320, 200)), view("top", { button: { label: "Go" } }, { inside: "plan", face: "f", ...at(16, 4, 160, 40) }), view("low", { note: { text: "long" } }, { inside: "plan", ...at(200, 150, 200, 100) })];
+  const { node } = await canvas(nodes);
+  // A child near the card's top edge has its strip above it, outside the card's own box: nothing of the card clips it.
+  const [top, low] = [node("top"), node("low")];
+  assert.deepEqual([(top.classed("cv-content")[0] as Page).style.clipPath, (top.classed("cv-strip")[0] as Page).style.clipPath, (node("plan").classed("cv-inside")[0] as Page).style.clipPath], ["", undefined, undefined]);
+  // One that reaches past the right and the bottom is cut there, by so much.
+  assert.equal((low.classed("cv-content")[0] as Page).style.clipPath, "inset(0px 80px 50px 0px)");
+});
+
+const picture = (width: number, height: number): Asset => ({ asset: "photo", blob: BLOB, media: "png", size: 33, texture_bytes: Math.ceil((width * height * 16) / 3), width, height });
+const photo = view("pic", { image: { asset: "photo", says: "The yard in spring" } }, at(40, 40, 640, 480));
+
+test("a picture of the board is held to its own first bytes and decoded at the size a hand holds it", async () => {
+  const sizes: ImageBitmapOptions[] = [];
+  const bitmap = async (_: unknown, sized: ImageBitmapOptions) => (sizes.push(sized), { close() {} }) as ImageBitmap;
+  const hand = await canvas([photo], { posture: "hand", assets: [picture(4096, 2048)], files: { [BLOB]: png(4096, 2048).buffer as ArrayBuffer }, bitmap });
+  await settle(8);
+  assert.deepEqual(sizes, [{ resizeWidth: 2048, resizeHeight: 1024, resizeQuality: "high" }]);
+  assert.doesNotMatch(hand.node("pic").textContent, /is not drawn/);
+  const desk = await canvas([photo], { assets: [picture(4096, 2048)], files: { [BLOB]: png(4096, 2048).buffer as ArrayBuffer }, bitmap });
+  await settle(8);
+  assert.deepEqual([sizes[1], desk.root.all.some((element) => element.getAttribute("data-node") === "pic")], [{}, false]);
+});
+
+test("a picture that is not what its facts said, or cannot be decoded, is a labeled refusal and never an empty place", async () => {
+  // Its facts say a small picture. Its own first bytes say one no canvas takes.
+  const lying = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: png(9000, 480).buffer as ArrayBuffer }, bitmap: async () => assert.fail("it is not decoded") });
+  await settle(8);
+  assert.deepEqual(words(lying.node("pic"), "cv-placeholder"), ["The yard in spring is not drawn: One of its pictures is larger than 4096 pixels an edge."]);
+  const broken = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: png(640, 480).buffer as ArrayBuffer }, bitmap: async () => Promise.reject(new Error("corrupt")) });
+  await settle(8);
+  assert.deepEqual(words(broken.node("pic"), "cv-placeholder"), ["The yard in spring is not drawn: its picture could not be read."]);
+  const none = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]).buffer }, bitmap: async () => assert.fail("it is not decoded") });
+  await settle(8);
+  assert.match(none.node("pic").textContent, /no kind that is drawn here/);
+});
+
+test("the parts listed under a model are those of the file it shows now: an answer for the file before is dropped, and a shape is picked by its geometry", async () => {
+  const OTHER = `sha256:${"7".repeat(64)}`;
+  const slow = later<unknown>();
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket" }), view("crate", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } }, { inside: "yard", name: "Crate", geometry: "sha256:crate" })];
+  const assets = [model({}, { surfaces: true }), model({ asset: "bracket_r5", blob: OTHER })];
+  const { root, home, pointed } = await canvas(nodes, { assets, answers: { "canvas.read": ({ of }: { of?: { parts?: string } }) => (of?.parts === BLOB ? slow.promise : of?.parts === OTHER ? { parts: { blob: OTHER, parts: [{ node_index: 5, part_name: "new plate" }], plays: [] } } : paged(4, nodes, { assets })) } });
+  const list = root.tagged("ul").find((made) => made.getAttribute("role") === "listbox") as Page;
+  const rows = () => list.tagged("li").map((row) => row.textContent);
+  list.dispatch("keydown", { key: "ArrowDown" });
+  list.dispatch("keydown", { key: "ArrowRight" });
+  assert.deepEqual(rows(), ["3D scene, 3D scene", "Bracket, Model", "Reading its parts…", "Crate, Solid"]);
+  // The node comes to show another file before the first file's parts are in.
+  home.says("canvas.changes", batch(6, [{ ...(nodes[1] as NodeView), is: { model: { asset: "bracket_r5" } }, changed: 6 }]));
+  await settle();
+  slow.resolve({ parts: { blob: BLOB, parts: [{ node_index: 0, part_name: "old plate" }], plays: [] } });
+  await settle();
+  assert.deepEqual([rows(), home.asked("canvas.read").filter(({ of }) => of?.parts).map(({ of }) => of.parts)], [["3D scene, 3D scene", "Bracket, Model", "new plate, part", "Crate, Solid"], [BLOB, OTHER]]);
+  list.dispatch("keydown", { key: "ArrowDown" });
+  list.dispatch("keydown", { key: "Enter" });
+  assert.deepEqual(pointed.at(-1), { revision: 6, nodes: ["bracket"], pick: { asset: OTHER, node_index: 5, part_name: "new plate" } });
+  // A solid chosen by keyboard is named by the geometry on the screen, and by no place.
+  list.dispatch("keydown", { key: "ArrowDown" });
+  list.dispatch("keydown", { key: "Enter" });
+  assert.deepEqual(pointed.at(-1), { revision: 6, nodes: ["crate"], pick: { geometry: "sha256:crate" } });
+});
+
+const wood = (nth: number, texture_bytes: number): Asset => ({ asset: `wood_${nth}`, blob: `sha256:${String(nth).repeat(64)}`, media: "png", size: 33, texture_bytes, width: 64, height: 64 });
+const box = (nth: number) => view(`box${nth}`, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: `wood_${nth}` } } }, { inside: "yard", name: `Box ${nth}` });
+
+test("no picture of a material is asked for where the scene's pictures together pass what a hand gives one scene", async () => {
+  const third = Math.ceil((64 * 1024 * 1024) / 3);
+  const assets = [1, 2, 3, 4, 5].map((nth) => wood(nth, third));
+  const { home, node, drawing } = await canvas([view("yard", { scene: {} }, at(40, 40, 320, 200)), ...[1, 2, 3, 4, 5].map(box)], { posture: "hand", assets, files: Object.fromEntries(assets.map(({ blob }) => [blob, png(64, 64).buffer as ArrayBuffer])) });
+  await settle(8);
+  assert.deepEqual([home.asked("asset"), drawing.count("set"), words(node("yard"), "cv-scene-note")], [[], 0, ["This scene is not drawn: Its pictures take more memory than this screen gives one scene."]]);
+});
+
+test("a scene that is made anew from an unchanged document keeps what it holds, and its charge", async () => {
+  const assets = [wood(1, 21_846), model()];
+  const { home, made, drawing } = await canvas([...yard(), box(1)], { assets, files: { [BLOB]: plate(), [assets[0]?.blob as string]: png(64, 64).buffer as ArrayBuffer } });
+  await settle(8);
+  // Its points and their order with the normals made for them, a 64-pixel picture with its smaller copies, and the box.
+  const held = 108 + Math.ceil((64 * 64 * 4 * 4) / 3) + 12 * 96 + 64;
+  assert.deepEqual([made.viewports.ledger.total, home.asked("asset").length, drawing.count("picture")], [held, 2, 1]);
+  // Something of the scene changes that is neither the model nor the picture.
+  home.says("canvas.changes", batch(6, [{ ...box(1), name: "Crate", changed: 6 }]));
+  await settle(8);
+  assert.deepEqual([made.viewports.ledger.total, home.asked("asset").length, drawing.count("picture"), drawing.count("model"), drawing.count("set")], [held, 2, 1, 1, 2]);
+  // The box loses its picture: the picture is let go, and so is its charge.
+  home.says("canvas.changes", batch(7, [{ ...view("box1", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } }, { inside: "yard" }), changed: 7 }]));
+  await settle(8);
+  assert.deepEqual([made.viewports.ledger.total, drawing.count("picture let go")], [108 + 12 * 96 + 64, 1]);
+});
+
+test("what was taken for a model that could not be made is given back", async () => {
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  opened.drawing.fails = true;
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  assert.deepEqual([opened.made.viewports.ledger.total, words(opened.node("yard"), "cv-scene-note")], [0, ["Bracket is not drawn: It could not be made ready to draw."]]);
+});
+
+test("a ninth scene, and a file past the sixty-fourth, are placeholders that say so", async () => {
+  const scenes = Array.from({ length: 9 }, (_, nth) => view(`s${nth}`, { scene: {} }, { order: nth, ...at(40 + nth * 100, 40, 90, 90) }));
+  const many = await canvas(scenes);
+  await settle(8);
+  assert.deepEqual([words(many.node("s8"), "cv-scene-note"), words(many.node("s7"), "cv-scene-note"), many.drawing.count("set")], [["This scene is not drawn: This canvas has more than 8 scenes."], [""], 8]);
+
+  const files = Array.from({ length: 65 }, (_, nth) => ({ ...picture(64, 64), asset: `p${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}` }));
+  const past = await canvas([view("pic", { image: { asset: "p64", says: "The last one" } }, at(40, 40, 64, 64))], { assets: files });
+  await settle(8);
+  assert.deepEqual([words(past.node("pic"), "cv-placeholder"), past.home.asked("asset")], [["The last one is not drawn: This canvas has more than 64 files."], []]);
+});
+
+test("a standalone compressed texture, and an avatar, are said to be drawn without what this screen has nothing for", async () => {
+  const basis: Asset = { asset: "wood_1", blob: `sha256:${"1".repeat(64)}`, media: "ktx2", size: 4000, texture_bytes: 4096, width: 64, height: 64 };
+  const avatar = new GlbFile();
+  avatar.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
+  avatar.json.extensionsUsed = ["VRMC_vrm", "VRMC_springBone"];
+  avatar.json.extensions = { VRMC_vrm: { humanoid: { humanBones: { hips: { node: 0 } } } } };
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }, { inside: "yard", name: "Mika" }), box(1)];
+  const { home, node } = await canvas(nodes, { assets: [basis, model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer } });
+  await settle(8);
+  const says = words(node("yard"), "cv-scene-note")[0] ?? "";
+  assert.match(says, /A material's picture is not drawn: wood_1 is a compressed texture, which this screen cannot draw\./);
+  assert.match(says, /Mika stands at rest: its faces, its gaze and its springs are not drawn on this screen\./);
+  // The texture nothing here can draw is not asked for.
+  assert.deepEqual(home.asked("asset"), [{ blob: BLOB }]);
+});
+
+test("a stage that is made again is given its size before it draws, and each scene keeps a picture of itself whatever the others do", async () => {
+  const nodes = [...yard(), view("hall", { scene: {} }, at(40, 460, 320, 100))];
+  const { drawing, made, node, frame, copied } = await canvas(nodes, { assets: [model()], files: { [BLOB]: plate() } });
+  drawing.plays.add("yard");
+  await settle(8);
+  const slots = { yard: node("yard").classed("cv-content")[0] as Page, hall: node("hall").classed("cv-content")[0] as Page };
+  slots.yard.rect = { x: 40, y: 40, width: 640, height: 400 };
+  slots.hall.rect = { x: 40, y: 460, width: 320, height: 100 };
+  made.viewports.contextLost();
+  made.viewports.contextRestored();
+  await settle(8);
+  drawing.did.length = 0;
+  frame();
+  // The stage that draws now never had a size: it is given one before its first frame.
+  assert.deepEqual(drawing.did.map(([what]) => what).filter((what) => what === "resize" || what === "frame"), ["resize", "frame"]);
+  assert.deepEqual(drawing.did.find(([what]) => what === "resize"), ["resize", 1000, 600, 1]);
+
+  // The yard plays and the hall is at rest. Both have a picture from the first frame.
+  const posters = { yard: slots.yard.classed("cv-poster")[0] as Page, hall: slots.hall.classed("cv-poster")[0] as Page };
+  const taken = (of: Page) => copied.filter((onto) => onto === of).length;
+  assert.deepEqual([taken(posters.yard), taken(posters.hall)], [1, 1]);
+  // On the next frame the hall's picture is taken again, though the yard beside it still moves.
+  frame();
+  assert.deepEqual([taken(posters.yard), taken(posters.hall)], [1, 2]);
+});
+
+test("a screen that comes to be held in a hand holds a hand's ledger, and a scene that was let go of to make room is drawn again when asked", async () => {
+  const MiB = 1024 * 1024;
+  const [A, B] = [`sha256:${"a".repeat(64)}`, `sha256:${"b".repeat(64)}`];
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 300, 200)), view("m1", { model: { asset: "one" } }, { inside: "yard" }), view("hall", { scene: {} }, at(400, 40, 300, 200)), view("m2", { model: { asset: "two" } }, { inside: "hall" })];
+  const { home, made, held, node, drawing } = await canvas(nodes, { assets: [model({ asset: "one", blob: A }), model({ asset: "two", blob: B })], files: { [A]: plate(), [B]: plate() } });
+  await settle(8);
+  const { ledger } = made.viewports;
+  assert.deepEqual([ledger.limit, ledger.total, ledger.of("yard")], [512 * MiB, 216, 108]);
+  held.as = "hand";
+  made.resize();
+  await settle(8);
+  assert.deepEqual([ledger.limit, ledger.total], [192 * MiB, 216]);
+
+  // With room for little more, a box added to the hall is made room for by letting go of the yard.
+  ledger.limit = 1400;
+  home.says("canvas.changes", batch(6, [view("crate", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } }, { inside: "hall", changed: 6 })]));
+  await settle(8);
+  const yard = node("yard");
+  assert.deepEqual([ledger.of("yard"), ledger.of("hall"), words(yard, "cv-scene-note"), (yard.classed("cv-poster")[0] as Page).hidden], [0, 108 + 12 * 96 + 64, ["Not drawn just now, to make room for another scene."], false]);
+  // Its person asks for it again, and there is room now.
+  ledger.limit = 192 * MiB;
+  const sets = drawing.count("set");
+  yard.button("Draw it again").click();
+  await settle(8);
+  assert.deepEqual([ledger.of("yard"), words(yard, "cv-scene-note"), drawing.count("set"), (yard.classed("cv-poster")[0] as Page).hidden], [108, [""], sets + 1, true]);
+});
+
+test("a session that begins again is a whole reading that begins again: the document, and who is here", async () => {
+  const { home, made } = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))]);
+  home.says("canvas.presence", { you: "scr_1", here: [], left: [], done: true });
+  // The session ends: every stream of it ends with it.
+  home.ends("canvas.changes", "session");
+  home.ends("canvas.presence", "session");
+  made.reach(false);
+  assert.deepEqual([made.store.standing, made.presence.you], ["over", undefined]);
+  const reads = home.asked("canvas.read").length;
+  made.reach(true);
+  await settle();
+  assert.deepEqual([made.store.standing, home.asked("canvas.read").length, home.reading.get("canvas.presence")?.stopped, made.store.size], ["live", reads + 1, false, 1]);
+});
+
+test("in a scene one finger turns, and two move nearer and across, keeping what was under them there", () => {
+  const look = { target: { x: 0, y: 0, z: 0 }, distance: 10, azimuth: 0, polar: Math.PI / 2, field: 90 };
+  assert.deepEqual([turned(look, 100, 0).azimuth, turned(look, 0, 9999).polar], [-0.8, 0.05]);
+  assert.deepEqual([dollied(look, 0.5).distance, dollied(look, 1e-9).distance], [5, 1e-3]);
+  // Seen from along Z at ten metres through ninety degrees, a screen 200 pixels high shows twenty metres: a tenth of a metre a pixel.
+  const across = panned(look, 50, 0, 200);
+  const up = panned(look, 0, 20, 200);
+  const near = (value: number) => Math.round(value * 1e6) / 1e6 || 0;
+  assert.deepEqual([[near(across.target.x), near(across.target.y), near(across.target.z)], [near(up.target.x), near(up.target.y), near(up.target.z)], across.distance], [[-5, 0, 0], [0, 2, 0], 10]);
+});
+
+const MiB = 1024 * 1024;
+/** A model file that holds pictures of these sizes. */
+const pictured = (...sizes: [number, number][]): ArrayBuffer => {
+  const file = new GlbFile();
+  file.mesh(SQUARE.positions, SQUARE.indices, { name: "plate" });
+  file.json.images = sizes.map(([width, height]) => ({ bufferView: file.bytes(png(width, height)), mimeType: "image/png" }));
+  return file.done().buffer as ArrayBuffer;
+};
+
+test("a scene is held to its sum again by what its files really take, before anything of it is made", async () => {
+  // Four models, each with a picture of 4096 by 1024 and one of 2048 by 2048. A hand halves the first and keeps the second.
+  const blobs = [1, 2, 3, 4].map((nth) => `sha256:${String(nth).repeat(64)}`);
+  const home = Math.ceil(((4096 * 1024 + 2048 * 2048) * 16) / 3);
+  const assets = blobs.map((blob, nth) => model({ asset: `m${nth}`, blob, texture_bytes: home }, { max_texture_edge: 4096 }));
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), ...blobs.map((_, nth) => view(`n${nth}`, { model: { asset: `m${nth}` } }, { inside: "yard", name: `Model ${nth}` }))];
+  const { made, drawing, node, home: asked } = await canvas(nodes, { posture: "hand", assets, files: Object.fromEntries(blobs.map((blob) => [blob, pictured([4096, 1024], [2048, 2048])])) });
+  await settle(12);
+  // By their facts they might fit. By their own first bytes each takes 26.67 MiB here, and four of them 106.67.
+  assert.deepEqual([asked.asked("asset").length, drawing.count("model"), drawing.count("set"), made.viewports.ledger.total, words(node("yard"), "cv-scene-note")], [4, 0, 0, 0, ["This scene is not drawn: Its pictures take more memory than this screen gives one scene."]]);
+  // Three of them fit: 80 MiB of the 96.
+  const three = await canvas(nodes.slice(0, 4), { posture: "hand", assets, files: Object.fromEntries(blobs.map((blob) => [blob, pictured([4096, 1024], [2048, 2048])])) });
+  await settle(12);
+  const each = 108 + Math.ceil((2048 * 512 * 16) / 3) + Math.ceil((2048 * 2048 * 16) / 3);
+  assert.deepEqual([three.drawing.count("model"), three.made.viewports.ledger.total, three.made.viewports.ledger.total < 96 * MiB], [3, 3 * each, true]);
+});
+
+test("what was taken for a model that is still being made is given back when the scene is made anew without it", async () => {
+  const waits = later<unknown>();
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  opened.drawing.waits = waits.promise;
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  const { ledger } = opened.made.viewports;
+  assert.deepEqual([opened.drawing.count("model"), ledger.total], [1, 108]);
+  // The model is removed while it is being made. The scene stays, with nothing in it.
+  opened.home.says("canvas.changes", batch(6, [], [{ node: "bracket", at: 6 }]));
+  await settle(8);
+  waits.resolve(undefined);
+  await settle(8);
+  assert.deepEqual([ledger.total, opened.drawing.count("model let go"), opened.drawing.did.findLast(([what]) => what === "set")], [0, 1, ["set", "yard", [], []]]);
+});
+
+test("a scene that comes before eight others makes the last of them one too many: it is let go of, and says so", async () => {
+  const scenes = Array.from({ length: 8 }, (_, nth) => view(`s${nth}`, { scene: {} }, { order: nth + 1, ...at(40 + nth * 100, 40, 90, 90) }));
+  const { home, drawing, node } = await canvas(scenes);
+  await settle(8);
+  assert.equal(drawing.count("set"), 8);
+  home.says("canvas.changes", batch(5, [view("first", { scene: {} }, { order: 0, changed: 5, ...at(40, 200, 90, 90) })]));
+  await settle(8);
+  /** The scenes that are made and not let go of since. */
+  const standing = new Set<string>();
+  for (const [what, scene] of drawing.did) if (what === "set") standing.add(scene as string);
+  else if (what === "drop") standing.delete(scene as string);
+  assert.deepEqual([[...standing].sort(), words(node("s7"), "cv-scene-note"), words(node("first"), "cv-scene-note")], [["first", "s0", "s1", "s2", "s3", "s4", "s5", "s6"], ["This scene is not drawn: This canvas has more than 8 scenes."], [""]]);
+});
+
+test("what is still being made when the context is lost, or when the canvas ends, is let go of as it arrives", async () => {
+  const waits = later<unknown>();
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  // The scene is drawn. Then it is made anew, and the context is lost while its model is being made.
+  opened.drawing.waits = waits.promise;
+  opened.home.says("canvas.changes", batch(6, [view("other", { model: { asset: "other" } }, { inside: "yard", changed: 6 })], [], [model({ asset: "other", blob: `sha256:${"5".repeat(64)}` })]));
+  opened.home.files.set(`sha256:${"5".repeat(64)}`, { media: "glb", size: 1, bytes: plate() });
+  await settle(8);
+  const poster = opened.node("yard").classed("cv-poster")[0] as Page;
+  opened.made.viewports.contextLost();
+  const sets = opened.drawing.count("set");
+  waits.resolve(undefined);
+  await settle(8);
+  // Its last picture stays where it is, and nothing is drawn into the context that is gone.
+  assert.deepEqual([poster.hidden, opened.drawing.count("set"), opened.drawing.did.filter(([what]) => what === "model let go").length >= 1], [false, sets, true]);
+
+  // A stage that finishes loading after the canvas ended holds no context.
+  const loading = later<unknown>();
+  const late = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() }, loading: loading.promise });
+  await settle(8);
+  late.made.end?.();
+  loading.resolve(undefined);
+  await settle(8);
+  assert.deepEqual([late.drawing.count("dispose"), late.drawing.count("set")], [1, 0]);
+});
+
+test("a scene that cannot be put together is a labeled refusal, and holds nothing", async () => {
+  const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+  opened.drawing.breaks = true;
+  opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+  await settle(8);
+  assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total, opened.drawing.count("model let go")], [["This scene is not drawn: it could not be put together."], 0, 1]);
+});
+
+test("what a scene draws without stays said for as long as it does, and an avatar is said to stand at rest only where nothing plays it", async () => {
+  const avatar = new GlbFile();
+  avatar.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
+  avatar.json.extensionsUsed = ["VRMC_vrm"];
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("mika", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Mika" }), view("kiko", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Kiko" })];
+  const given: unknown[] = [];
+  const opened = await canvas([], { assets: [model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer }, extensions: { avatar: (...with_) => (given.push(with_), undefined) } });
+  // The host's build plays Mika. Kiko it does not.
+  opened.drawing.avatars.add("mika");
+  opened.drawing.missing = ["A compressed texture of it is not drawn on this screen."];
+  opened.home.says("canvas.changes", batch(5, nodes.map((node) => ({ ...node, changed: 5 })), [], [model({ media: "vrm" })]));
+  await settle(8);
+  const says = () => words(opened.node("yard"), "cv-scene-note")[0] ?? "";
+  assert.match(says(), /Kiko stands at rest/);
+  assert.doesNotMatch(says(), /Mika stands at rest/);
+  assert.match(says(), /Mika: A compressed texture of it is not drawn on this screen\./);
+  // The node is renamed. Its model is kept, and so is what is said of it.
+  opened.home.says("canvas.changes", batch(6, [{ ...(nodes[2] as NodeView), name: "Kiko the second", changed: 6 }]));
+  await settle(8);
+  assert.deepEqual([opened.drawing.count("model"), /Kiko the second stands at rest/.test(says()), /Kiko the second: A compressed texture of it is not drawn/.test(says())], [1, true, true]);
+});
+
+test("what was decoded for a desk is let go of when the screen comes to be held in a hand, and decoded again at a hand's size", async () => {
+  const closed: string[] = [];
+  const sizes: ImageBitmapOptions[] = [];
+  const bitmap = async (_: unknown, sized: ImageBitmapOptions) => {
+    const nth = sizes.push(sized);
+    return { close: () => void closed.push(`bitmap ${nth}`) } as ImageBitmap;
+  };
+  const wide = { ...wood(1, Math.ceil((4096 * 2048 * 16) / 3)), width: 4096, height: 2048 };
+  const nodes = [photo, view("yard", { scene: {} }, at(40, 560, 300, 30)), box(1)];
+  const { made, held, drawing } = await canvas(nodes, { assets: [picture(4096, 2048), wide], files: { [BLOB]: png(4096, 2048).buffer as ArrayBuffer, [wide.blob]: png(4096, 2048).buffer as ArrayBuffer }, bitmap });
+  await settle(8);
+  const charge = (shrink: number) => Math.ceil(((4096 / shrink) * (2048 / shrink) * 16) / 3) + 12 * 96 + 64;
+  assert.deepEqual([sizes, drawing.did.filter(([what]) => what === "picture"), made.viewports.ledger.total], [[{}], [["picture", 4096, 2048, 1]], charge(1)]);
+  held.as = "hand";
+  made.resize();
+  await settle(8);
+  assert.deepEqual([sizes[1], closed, drawing.did.filter(([what]) => what === "picture" || what === "picture let go"), made.viewports.ledger.total], [{ resizeWidth: 2048, resizeHeight: 1024, resizeQuality: "high" }, ["bitmap 1"], [["picture", 4096, 2048, 1], ["picture let go"], ["picture", 4096, 2048, 2]], charge(2)]);
+});
+
+test("a picture whose node comes to name a file that is refused is let go of, and nothing of it stays behind the refusal", async () => {
+  const closed: number[] = [];
+  const bitmap = async () => ({ close: () => void closed.push(1) }) as ImageBitmap;
+  const { home, node } = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: png(640, 480).buffer as ArrayBuffer }, bitmap });
+  await settle(8);
+  assert.equal(closed.length, 0);
+  home.says("canvas.changes", batch(6, [{ ...photo, is: { image: { asset: "nowhere", says: "The yard in spring" } }, changed: 6 }]));
+  await settle(8);
+  assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["The yard in spring is not drawn: its picture is not on this canvas."]]);
+});
+
+test("an answer to a press in a scene is dropped once the node it met is another, the scene was made anew, or a newer press was made", async () => {
+  const hit = { node: "bracket", hit: { of: { asset: BLOB }, node_index: 0, world: { x: 1, y: 0, z: 0 }, point: { x: 1, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 }, atRest: true } };
+  const { home, drawing, node, pointed } = await canvas([...yard(), view("memo", { note: { text: "n" } }, at(720, 40, 200, 200))], { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 40, y: 40, width: 640, height: 400 };
+  const press = (met: Promise<unknown>) => {
+    drawing.casts = met;
+    for (const type of ["pointerdown", "pointerup"]) slot.dispatch(type, { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 100 });
+  };
+  // Something else on the canvas changes while the ray is cast: the pick stands, at the revision it was made at.
+  const first = later<unknown>();
+  press(first.promise);
+  home.says("canvas.changes", batch(6, [view("memo", { note: { text: "changed" } }, { changed: 6, ...at(720, 40, 200, 200) })]));
+  first.resolve(hit);
+  await settle(8);
+  assert.deepEqual(pointed.at(-1), { revision: 4, nodes: ["bracket"], pick: { asset: BLOB, node_index: 0, world: { x: 1_000_000, y: 0, z: 0 }, point: { x: 1_000_000, y: 0, z: 0 }, normal: { x: 0, y: 1_000_000, z: 0 } } });
+
+  // A newer press makes an older one's answer nobody's.
+  const [older, newer] = [later<unknown>(), later<unknown>()];
+  const picks = pointed.length;
+  press(older.promise);
+  press(newer.promise);
+  older.resolve({ ...hit, hit: { ...hit.hit, node_index: 7 } });
+  newer.resolve(undefined);
+  await settle(8);
+  assert.equal(pointed.length, picks);
+
+  // The model is removed and another is made under its name while the ray is cast.
+  const late = later<unknown>();
+  press(late.promise);
+  home.says("canvas.changes", batch(8, [view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket", made: 8, changed: 8 })], [{ node: "bracket", at: 7 }]));
+  await settle(8);
+  const after = pointed.length;
+  late.resolve(hit);
+  await settle(8);
+  assert.deepEqual([pointed.length, pointed.at(-1)?.revision === 8 && pointed.at(-1)?.pick !== undefined], [after, false]);
+});
+
+test("where a pointer is inside a form is told to nobody, from the moment it goes down to the moment it is let go", async () => {
+  const { home, stage, node, time } = await canvas([lunch("face-1")]);
+  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  time.pass(200);
+  await settle();
+  const told = home.asked("canvas.tell").length;
+  const dish = node("lunch").tagged("input")[0] as Page;
+  for (const [type, x] of [["pointerdown", 60], ["pointermove", 64], ["pointermove", 90], ["pointerup", 90]] as const) {
+    stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: 120, target: dish });
+    time.pass(200);
+    await settle();
+  }
+  assert.deepEqual([home.asked("canvas.tell").length, home.asked("canvas.tell").some(({ now }) => now.cursor)], [told, false]);
+  // Over the board itself it is told, and once it is back in the form, told to be nowhere.
+  pointer(stage, "pointermove", 700, 500);
+  time.pass(200);
+  await settle();
+  assert.deepEqual(home.asked("canvas.tell").at(-1)?.now.cursor, { board: { x: 700, y: 500 } });
+  stage.dispatch("pointermove", { pointerId: 1, pointerType: "mouse", clientX: 64, clientY: 120, target: dish });
+  time.pass(200);
+  await settle();
+  assert.equal(home.asked("canvas.tell").at(-1)?.now.cursor, undefined);
+});
+
+test("a finger on a scene that has not the focus moves the board, and a second finger joins the first wherever it comes down", async () => {
+  const { made, stage, node } = await canvas([...yard(), view("plan", { card: { title: "Plan", text: "Words of the card" } }, at(720, 40, 240, 200))], { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  const finger = (type: string, id: number, x: number, y: number, target: Page) => stage.dispatch(type, { pointerId: id, pointerType: "touch", clientX: x, clientY: y, target });
+  finger("pointerdown", 1, 200, 200, slot);
+  finger("pointermove", 1, 260, 230, slot);
+  finger("pointerup", 1, 260, 230, slot);
+  // The board went with the finger, and nothing was picked out by it.
+  assert.deepEqual([made.camera.x, made.camera.y, made.pointing()], [440, 270, undefined]);
+
+  // One finger on empty board, and a second on the words of a card: the board is pinched.
+  const text = node("plan").classed("cv-content")[0] as Page;
+  finger("pointerdown", 1, 900, 500, stage);
+  finger("pointerdown", 2, 800, 100, text);
+  finger("pointermove", 2, 700, 100, text);
+  finger("pointerup", 2, 700, 100, text);
+  finger("pointerup", 1, 900, 500, stage);
+  assert.deepEqual([made.camera.zoom > 1, made.pointing()], [true, undefined]);
+});
+
+test("the strip beside a node is clipped by nothing, however deep the node lies, and only what a node says is cut to what its cards leave", async () => {
+  const nodes = [
+    view("outer", { card: { title: "Outer" } }, at(40, 40, 300, 200)),
+    view("inner", { card: { title: "Inner" } }, { inside: "outer", ...at(10, 150, 250, 200) }),
+    view("top", { button: { label: "Go" } }, { inside: "inner", face: "f", order: 1, ...at(16, 4, 160, 40) }),
+    view("half", { note: { text: "half" } }, { inside: "inner", order: 2, ...at(16, 30, 160, 40) }),
+    view("under", { button: { label: "Hidden" } }, { inside: "inner", face: "g", order: 3, ...at(16, 60, 160, 40) }),
+  ];
+  const { node } = await canvas(nodes);
+  const clip = (of: Page, part: string) => (of.classed(part)[0] as Page).style.clipPath;
+  // The inner card reaches 150 past the outer one's bottom: of what it says, that much is cut.
+  assert.equal(clip(node("inner"), "cv-content"), "inset(0px 0px 150px 0px)");
+  // A control at its top is whole, with its strip above it; no part between it and the board clips anything.
+  assert.deepEqual([clip(node("top"), "cv-content"), clip(node("top"), "cv-strip"), clip(node("inner"), "cv-inside"), clip(node("outer"), "cv-inside"), node("top").classList.contains("cv-cut")], ["", undefined, undefined, undefined, false]);
+  // One that lies half below what the outer card leaves is cut there, and one wholly below it is cut away with its strip.
+  assert.equal(clip(node("half"), "cv-content"), "inset(0px 0px 20px 0px)");
+  assert.deepEqual([clip(node("under"), "cv-content"), node("under").classList.contains("cv-cut")], ["inset(0px 0px 40px 0px)", true]);
+});
+
+test("what became of a sending in a reading that is over is said beside nothing", async () => {
+  const sent = later<unknown>();
+  const { home, node } = await canvas([lunch("face-1")], { answers: { "canvas.act": () => sent.promise } });
+  const dish = node("lunch").tagged("input")[0] as Page;
+  dish.value = "Soup";
+  dish.dispatch("input");
+  node("lunch").button("Order").click();
+  await settle();
+  home.says("canvas.changes", { reread: true });
+  await settle();
+  sent.resolve({ acted: { revision: 5, told: false } });
+  await settle();
+  assert.deepEqual([words(node("lunch"), "cv-status"), node("lunch").tagged("input")[0]?.value], [[""], ""]);
+});
+
+test("a model that is done in the very moment the canvas ends is let go of, and nothing is drawn after the end", async () => {
+  for (let turns = 0; turns < 8; turns++) {
+    const waits = later<unknown>();
+    const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+    opened.drawing.waits = waits.promise;
+    opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+    await settle(8);
+    // The canvas ends a different number of turns after the model is made, each time.
+    let wait = waits.promise;
+    for (let turn = 0; turn < turns; turn++) wait = wait.then(() => {});
+    void wait.then(() => opened.made.end?.());
+    waits.resolve(undefined);
+    await settle(8);
+    const did = opened.drawing.did.map(([what]) => what);
+    assert.deepEqual([did.filter((what) => what === "model let go").length, did.lastIndexOf("set") < did.lastIndexOf("dispose"), opened.made.viewports.ledger.total], [1, true, 0], `${turns} turns: ${did.join(" ")}`);
+  }
+});
+
+test("a press while a scene is being made anew is a press on what is drawn: it names that, at the revision it was drawn from, or nothing", async () => {
+  const OTHER = `sha256:${"7".repeat(64)}`;
+  const hit = { node: "bracket", hit: { of: { asset: BLOB }, node_index: 0, world: { x: 1, y: 0, z: 0 }, point: { x: 1, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 }, atRest: true } };
+  const { home, drawing, node, pointed } = await canvas(yard(), { assets: [model(), model({ asset: "bracket_r5", blob: OTHER })], files: { [BLOB]: plate(), [OTHER]: plate() } });
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 40, y: 40, width: 640, height: 400 };
+  const press = () => ["pointerdown", "pointerup"].forEach((type) => slot.dispatch(type, { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 100 }));
+  // The node comes to show another file at revision 6, and that file is still being made.
+  const loading = later<unknown>();
+  drawing.waits = loading.promise;
+  home.says("canvas.changes", batch(6, [{ ...(yard()[1] as NodeView), is: { model: { asset: "bracket_r5" } }, changed: 6 }]));
+  await settle(8);
+  // What is on the screen is still the first file, drawn from revision 4: that is what the press names.
+  drawing.casts = Promise.resolve(hit);
+  press();
+  await settle(8);
+  assert.deepEqual([pointed.at(-1)?.revision, pointed.at(-1)?.pick?.asset], [4, BLOB]);
+
+  // The node is replaced outright while the old drawing still stands: a press on it names nothing.
+  home.says("canvas.changes", batch(8, [view("bracket", { model: { asset: "bracket_r5" } }, { inside: "yard", name: "Bracket", made: 8, changed: 8 })], [{ node: "bracket", at: 7 }]));
+  await settle(8);
+  const picks = pointed.filter((one) => one?.pick).length;
+  press();
+  await settle(8);
+  assert.equal(pointed.filter((one) => one?.pick).length, picks);
+  // Once the new drawing is there, a press names it, at the revision it was drawn from.
+  loading.resolve(undefined);
+  await settle(8);
+  drawing.casts = Promise.resolve({ ...hit, hit: { ...hit.hit, of: { asset: OTHER } } });
+  press();
+  await settle(8);
+  assert.deepEqual([pointed.at(-1)?.revision, pointed.at(-1)?.pick?.asset], [8, OTHER]);
+});
+
+test("a picture whose file the canvas has no room for any more is let go of at once, and its place says so", async () => {
+  const closed: number[] = [];
+  const bitmap = async () => ({ close: () => void closed.push(1) }) as ImageBitmap;
+  const files = Array.from({ length: 64 }, (_, nth) => ({ ...picture(64, 64), asset: `p${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}` }));
+  const last = files[63] as Asset;
+  const { home, node, root } = await canvas([view("pic", { image: { asset: "p63", says: "The last one" } }, at(40, 40, 64, 64))], { assets: files, files: { [last.blob]: png(64, 64).buffer as ArrayBuffer }, bitmap });
+  await settle(8);
+  assert.deepEqual([closed.length, root.all.some((element) => element.getAttribute("data-node") === "pic")], [0, false]);
+  // A file whose name comes before all of them makes this one the sixty-fifth.
+  home.says("canvas.changes", batch(5, [view("memo", { note: { text: "n" } }, { changed: 5, ...at(400, 40, 200, 200) })], [], [{ ...picture(64, 64), asset: "a00", blob: `sha256:${"f".repeat(64)}` }]));
+  await settle(8);
+  assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["The last one is not drawn: This canvas has more than 64 files."]]);
+});
+
+test("a wheel turned over a scene that has the focus moves that scene nearer, and the board behind it not at all", async () => {
+  const { made, stage, node, frame, drawing } = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 40, y: 40, width: 640, height: 400 };
+  Object.assign(document, { activeElement: slot });
+  const handled = { stopped: false, defaultPrevented: false };
+  const wheel = { deltaX: 0, deltaY: 60, clientX: 100, clientY: 100, target: slot, stopPropagation: () => void (handled.stopped = true), preventDefault: () => void (handled.defaultPrevented = true) };
+  slot.dispatch("wheel", wheel);
+  frame();
+  const look = (drawing.did.findLast(([what]) => what === "frame") as unknown[])[1];
+  assert.deepEqual([handled, look !== undefined], [{ stopped: true, defaultPrevented: true }, true]);
+  // Should it reach the board all the same, the board leaves what was already used alone.
+  stage.dispatch("wheel", { ...wheel, defaultPrevented: true });
+  assert.deepEqual([made.camera.x, made.camera.y], [500, 300]);
+  // Without the focus the scene takes none of it, and the board moves.
+  Object.assign(document, { activeElement: undefined });
+  const passed = { stopped: false };
+  slot.dispatch("wheel", { ...wheel, stopPropagation: () => void (passed.stopped = true) });
+  stage.dispatch("wheel", { ...wheel, target: stage });
+  assert.deepEqual([passed.stopped, made.camera.y], [false, 360]);
+});
