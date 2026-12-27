@@ -19,13 +19,16 @@
 #
 #   python3 -I tests/registry-stand-in/standin.py --address A --port P \
 #     --state FILE --ready-file R [--origin URL] [--directory URL] \
-#     [--pages DIR] [--tls CERT KEY]
+#     [--pages DIR] [--tls CERT KEY] [--also-tls A:P CERT KEY]
 #
 # It listens on A:P (P 0 takes a free port) and writes the port it took,
 # and a line feed, to R once it serves. It stops on SIGTERM and SIGINT.
 # With --tls its listener speaks TLS with the certificate CERT (a PEM
 # file, its chain after it) and the key KEY, where no front stands; each
-# connection's handshake is made in the thread that answers it. Its origin
+# connection's handshake is made in the thread that answers it. With
+# --also-tls it listens at a second address too, on TLS, and answers there
+# as it does at its first: for a CYFR that reads its directory over https
+# itself, beside browsers that reach it through a front. Its origin
 # is --origin URL, the https origin a front or its own TLS reaches it at,
 # such as https://dir.test, else its own listener, http://A:P, or
 # https://A:P with --tls.
@@ -52,7 +55,8 @@
 #                                      accepted
 #   GET  /account/{name}               with --pages DIR, the account pages
 #                                      of that built bundle
-#                                      (apps/cyfr/priv/static/account):
+#                                      (apps/cyfr/priv/static/account, or
+#                                      web/account/dist, the same files):
 #                                      new, sign, add, recover and devices
 #                                      from their .html files, and sw.js,
 #                                      account.js and account.css, each with
@@ -597,6 +601,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raise AttributeError(name)
 
 
+def over_tls(server, cert, key):
+    """`server`, with each connection spoken to over TLS by `cert` and `key`."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    return server
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="The cyfr.run stand-in for the proofs.")
     parser.add_argument("--address", required=True)
@@ -607,6 +620,7 @@ def main(argv):
     parser.add_argument("--directory")
     parser.add_argument("--pages")
     parser.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"))
+    parser.add_argument("--also-tls", nargs=3, metavar=("ADDRESS:PORT", "CERT", "KEY"))
     args = parser.parse_args(argv)
 
     pages = read_pages(args.pages) if args.pages is not None else None
@@ -614,16 +628,20 @@ def main(argv):
     server = http.server.ThreadingHTTPServer((args.address, args.port), Handler)
     server.daemon_threads = True
     if args.tls:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(*args.tls)
-        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+        over_tls(server, *args.tls)
     port = server.server_address[1]
     origin = args.origin or "%s://%s:%d" % ("https" if args.tls else "http", args.address, port)
     registry = urllib.parse.urlsplit(origin).netloc if args.origin else args.address
     directory = args.directory or origin
     state = State(args.state, directory)
     server.stand_in = StandIn(state, registry, directory, origin, pages)
+    if args.also_tls:
+        address, _, tls_port = args.also_tls[0].rpartition(":")
+        second = http.server.ThreadingHTTPServer((address, int(tls_port)), Handler)
+        second.daemon_threads = True
+        second.stand_in = server.stand_in
+        over_tls(second, *args.also_tls[1:])
+        threading.Thread(target=second.serve_forever, daemon=True).start()
 
     def stop(_signum, _frame):
         raise SystemExit(0)

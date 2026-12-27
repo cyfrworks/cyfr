@@ -421,6 +421,7 @@ playwright_run() {
     -v "$ROOT/tests:/tests:ro" -v "$ROOT/apps/cyfr/assets:/assets:ro" -v "$OUT:/out" \
     -v "$modules/node_modules:/node_modules:ro" \
     ${trust[@]+"${trust[@]}"} \
+    ${RELEASE_BOOT_STACK:+-e RELEASE_BOOT_STACK="$RELEASE_BOOT_STACK"} \
     "$PLAYWRIGHT_IMAGE" \
     sh -c 'set -e
            mkdir -p /tmp/tests
@@ -431,3 +432,9 @@ playwright_run() {
            exec node "$@"' \
     "$name" "$script" "$@"
 }
+
+# The V2 side: what is above, for homes of `cyfrd` (release-v2.sh).
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  # shellcheck source=harness-v2.sh
+  source "$BROWSER_HOME/harness-v2.sh"
+fi

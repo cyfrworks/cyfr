@@ -27,6 +27,9 @@
 # default listeners (picked free when unset), RELEASE_BOOT_READY_TIMEOUT the seconds
 # a boot has to answer readiness (180), and RELEASE_BOOT_SKIP_BUILD=1
 # reuses the release a previous run built from the same tree.
+# RELEASE_BOOT_STACK=v2 has every function below that builds, starts or asks a
+# release do so of `cyfrd` and `cyfr-teller` (release-v2.sh); unset, or v1, the
+# release is the `cyfr` one, and nothing of the other is read.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/scripts/lib/run-names.sh"
@@ -788,3 +791,10 @@ for step in sys.argv[1:]:
 plain = isinstance(value, (str, int, float)) and not isinstance(value, bool)
 print(value if plain else json.dumps(value))' "${@:2}"
 }
+
+case "${RELEASE_BOOT_STACK:-v1}" in
+  v1) ;;
+  # shellcheck source=release-v2.sh
+  v2) source "$ROOT/tests/release-boot/release-v2.sh" ;;
+  *) fail "RELEASE_BOOT_STACK is v1 or v2, not '$RELEASE_BOOT_STACK'" ;;
+esac
