@@ -1350,6 +1350,7 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 	default:
 	}
 	if startErr != nil {
+		sayUnusedSetup(out, words, startErr)
 		return startErr
 	}
 	if hosting {

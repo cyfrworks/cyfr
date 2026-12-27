@@ -297,3 +297,100 @@ func TestTheSetupLinkCommand(t *testing.T) {
 		t.Errorf("cyfr setup-link made backups/ (%v)", err)
 	}
 }
+
+// A CYFR on a tailnet whose machine cannot serve it yet starts on this machine
+// alone. What the first start and cyfr setup-link then say opens here: the
+// link at the address CYFR has on this computer, and never the tailnet's, with
+// the start's own sentence and exit status. Whoever is at another computer is
+// told how to make one, rather than given one that opens nothing there.
+func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
+	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+	refusal := access.Refuse("tailnet_node_mismatch", mismatch()).Message()
+	here := "http://localhost:4000/setup#" + madeToken + " on this computer to "
+	runs := map[string]func(s *updateScenario, out *bytes.Buffer) error{
+		"cyfr up": func(s *updateScenario, out *bytes.Buffer) error {
+			s.engine.homeFresh = true
+			return runUp(t.Context(), out, false)
+		},
+		"cyfr setup-link": func(_ *updateScenario, out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) },
+	}
+	for command, run := range runs {
+		for _, remote := range []bool{false, true} {
+			t.Run(command+", remote "+strconv.FormatBool(remote), func(t *testing.T) {
+				s := setupLinkScenario(t, "running")
+				s.edit(".env", tailnet)
+				s.engine.startReceipt = startedLocalReceipt("start")
+				saved := machine.remote
+				t.Cleanup(func() { machine.remote = saved })
+				machine.remote = func() bool { return remote }
+				var out bytes.Buffer
+				err := run(s, &out)
+				if err == nil || err.Error() != refusal || ExitStatus(err) != exitStartedLocally {
+					t.Fatalf("%s answered %v (exit %d), want the start's own refusal and exit 3", command, err, ExitStatus(err))
+				}
+				if strings.Contains(out.String(), "ts.net/setup#") {
+					t.Errorf("%s gives a link where nothing answers:\n%s", command, out.String())
+				}
+				told := strings.Contains(out.String(), "\nOpen "+here)
+				if command == "cyfr up" && remote {
+					if told || !strings.HasSuffix(out.String(), "`cyfr setup-link` makes its setup link.\n") {
+						t.Errorf("%s over SSH printed\n%s", command, out.String())
+					}
+				} else if !told {
+					t.Errorf("%s printed\n%s\nwant a link that opens here", command, out.String())
+				}
+			})
+		}
+	}
+	t.Run("no link either", func(t *testing.T) {
+		s := setupLinkScenario(t, "running")
+		s.edit(".env", tailnet)
+		s.answer("setup-link.out", "")
+		s.engine.startReceipt = startedLocalReceipt("start")
+		err := runSetupLink(t.Context(), true, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "No link was made") || !strings.Contains(err.Error(), refusal) || ExitStatus(err) != exitStartedLocally {
+			t.Errorf("cyfr setup-link answered %v (exit %d)", err, ExitStatus(err))
+		}
+	})
+}
+
+// A first start that fails has made its link, and the next makes none: the
+// failure says how to make another, and the link itself nowhere.
+func TestAFailedFirstUpSaysHowTheLinkIsMadeAgain(t *testing.T) {
+	s := setupLinkScenario(t, "exited")
+	s.engine.homeFresh = true
+	s.answer("up.exit", "1")
+	var out bytes.Buffer
+	err := runUp(t.Context(), &out, false)
+	if err == nil || !strings.HasSuffix(out.String(), "\nNo one is set up on this CYFR yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.\n") {
+		t.Fatalf("cyfr up answered %v and printed\n%s", err, out.String())
+	}
+	if strings.Contains(out.String()+err.Error(), madeToken) {
+		t.Error("a CYFR that does not run is given a link")
+	}
+}
+
+// The first setup link is one line of what cyfr up prints, whole and with
+// nothing of a terminal's in it where there is none, so that a program that
+// runs cyfr up reads it there. It is on no other stream.
+func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.answer("logs.out", notSetUpLine)
+	s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
+	stdout, stderr, status := runAsCyfr(t, "plain", s.project, "up", "--no-pull")
+	if status != 0 {
+		t.Fatalf("cyfr up exited %d:\n%s\n%s", status, stdout, stderr)
+	}
+	var links []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, "/setup#") {
+			links = append(links, line)
+		}
+	}
+	if want := "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person."; !slices.Equal(links, []string{want}) {
+		t.Errorf("cyfr up prints the link as %q, want %q", links, want)
+	}
+	if strings.Contains(stderr, madeToken) {
+		t.Errorf("the link is on standard error:\n%s", stderr)
+	}
+}

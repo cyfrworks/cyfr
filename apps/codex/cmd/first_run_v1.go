@@ -252,6 +252,10 @@ func readSetUp(ctx context.Context, e stackEngine, head access.Head) setUp {
 	return setUpIn(res)
 }
 
+// sayUnusedSetup says on out what becomes of the setup link of a start that
+// ended with an error: nothing, since .env keeps its token.
+func sayUnusedSetup(io.Writer, access.Words, error) {}
+
 // upThenSetup is the next step, on out, of a CYFR at address that never
 // booted: cyfr up, then its setup link; "" with no setup token in values.
 func upThenSetup(out io.Writer, address string, values map[string]string) string {

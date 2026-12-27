@@ -44,6 +44,8 @@ var setupLinkCmd = &cobra.Command{
 // stack's lock and after recovery, CYFR stopped where it runs, the link made
 // (mintSetupToken), CYFR started again, whatever became of the link, and the
 // link printed last. A CYFR that runs is stopped only once a person said yes.
+// One that started again on this machine alone has its link at the address it
+// has here, and that start's sentence and exit status are the command's.
 func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	if err := refuseUndeclaredRestore(); err != nil {
 		return err
@@ -99,10 +101,16 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		}
 	}
 	token, minted := mintSetupToken(ctx, e)
+	// The address the link opens at: the one CYFR gives out, or the one it has
+	// on this computer where it started on this computer alone.
+	address, where := words.Shared(), ""
+	var started error
 	if running {
 		fmt.Fprintln(out, "Starting CYFR...")
-		started := answerFailure(e.Start(context.WithoutCancel(ctx), "setup-link"))
-		if local := (startedLocally{}); started != nil && !errors.As(started, &local) {
+		started = answerFailure(e.Start(context.WithoutCancel(ctx), "setup-link"))
+		if local := (startedLocally{}); errors.As(started, &local) {
+			address, where = words.Private, " on this computer"
+		} else if started != nil {
 			started = withBootFatal(ctx, e, head, started)
 			if minted == nil {
 				fmt.Fprintf(out, "The link is made, for once CYFR runs: %s\n", words.Shared()+"/setup#"+token)
@@ -111,15 +119,15 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		}
 	}
 	if minted != nil {
-		return fmt.Errorf("No link was made: %w", minted)
+		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}
 	setupMinted = token
-	link, _ := setupLink(words.Shared(), nil)
-	fmt.Fprintln(out, "Open "+hyperlink(out, link)+" to administer this CYFR.")
+	link, _ := setupLink(address, nil)
+	fmt.Fprintln(out, "Open "+hyperlink(out, link)+where+" to administer this CYFR.")
 	if !running {
 		fmt.Fprintln(out, "It opens once CYFR runs: cyfr up.")
 	}
-	return nil
+	return started
 }
 
 // stopCyfrd stops CYFR's own container, and leaves the rest of the stack as
