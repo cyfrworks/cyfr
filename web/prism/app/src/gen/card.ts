@@ -52,6 +52,7 @@ export interface Card {
   card_kind: string;
   choices?: Array<string>;
   closed_at?: Time;
+  cut?: boolean;
   inside?: ThreadCardId;
   key: string;
   made_at: Time;

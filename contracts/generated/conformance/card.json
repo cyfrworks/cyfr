@@ -1854,6 +1854,7 @@
                         ]
                       },
                       "closed_at": 9007199254740991,
+                      "cut": true,
                       "inside": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
                       "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "made_at": 9007199254740991,

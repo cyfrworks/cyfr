@@ -60,6 +60,9 @@ To change a card, name its `card` and the `revision` you know of it as the
 card.list {}
 ```
 
+One it lists as `cut` is longer than you are shown: do not set its `text`
+from what you read there.
+
 ```
 put_cards {"cards": [{"card": "tcd_01a09fee-045b-770b-b745-a62792bb8798", "base": 1, "mark": "done"}]}
 ```

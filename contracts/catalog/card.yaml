@@ -259,6 +259,9 @@ $defs:
       answer: { $ref: "#/$defs/Answered" }
       made_at: { $ref: "#/$defs/Time" }
       closed_at: { $ref: "#/$defs/Time" }
+      # Its text, its answer's words or both end early here: whole, it is more
+      # than one answer holds.
+      cut: { type: boolean }
   Answered:
     type: object
     additionalProperties: false

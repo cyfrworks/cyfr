@@ -511,6 +511,7 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
         card: card.id,
         card_kind: card.kind,
         choices: question.picks().then_some(card.choices),
+        cut: None,
         closed_at: card.closed_at.map(|at| at.0),
         inside: card.inside,
         key: reach.key(stands),
@@ -531,6 +532,46 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
         title: card.title,
         waits: reach.waits(stands),
     }
+}
+
+/// As much of the beginning of `text` as is written in `most` bytes, and how
+/// many bytes that is.
+fn begins(text: &str, most: usize) -> Result<(&str, usize), Refusal> {
+    let mut bytes = 0;
+    for (at, c) in text.char_indices() {
+        // Without the quotes around it.
+        let next = bytes + written(&c)?.len() - 2;
+        if next > most {
+            return Ok((&text[..at], bytes));
+        }
+        bytes = next;
+    }
+    Ok((text, bytes))
+}
+
+/// `card` as an answer of its own holds it: whole, or with its text and its
+/// answer's words cut to what is left beside all else it says. Neither takes
+/// more than half of that while the other needs it. All else a card says is
+/// never too much by itself.
+fn fitted(mut card: Card) -> Result<Card, Refusal> {
+    if written(&card)?.len() <= LISTED_BYTES {
+        return Ok(card);
+    }
+    let text = std::mem::take(&mut card.text);
+    let answer = card.answer.as_mut();
+    let words = answer.map(|it| std::mem::take(&mut it.words));
+    let words = words.unwrap_or_default();
+    card.cut = Some(true);
+    let room = LISTED_BYTES.saturating_sub(written(&card)?.len());
+    let (_, of_words) = begins(&words, room / 2)?;
+    let (text, of_text) = begins(&text, room - of_words)?;
+    text.clone_into(&mut card.text);
+    if let Some(answer) = &mut card.answer {
+        begins(&words, room - of_text)?
+            .0
+            .clone_into(&mut answer.words);
+    }
+    Ok(card)
 }
 
 /// The cards of `thread` that `args` ask for, with all they were written
@@ -560,6 +601,12 @@ fn list_cards(
         let card = reach.whole(rows, stands.id)?.ok_or(NO_CARD)?;
         let written_from = card.source_scopes.clone();
         let card = listed(&reach, stands, card);
+        // The first is told whatever it holds, so that the next is reached.
+        let card = if cards.is_empty() {
+            fitted(card)?
+        } else {
+            card
+        };
         // With the comma after it.
         bytes += written(&card)?.len() + 1;
         if !cards.is_empty() && (bytes > LISTED_BYTES || cards.len() == LISTED) {

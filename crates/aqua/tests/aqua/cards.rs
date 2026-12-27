@@ -773,21 +773,7 @@ async fn a_page_of_cards_fits_what_a_turn_is_told() {
     puts(&home, thread, json!(cards)).await.unwrap();
     let (mut titles, mut args) = (Vec::new(), json!({ "thread": thread }));
     loop {
-        let call = admitted::<CardList>(&home, me(), "l", &args).await;
-        let answer = CardHandlers::list(&*home.aqua, call).await.unwrap();
-        let written = serde_json::to_string(&answer).unwrap();
-        assert!(
-            written.len() <= aqua_core::MAX_RESULT_BYTES,
-            "{}",
-            written.len()
-        );
-        let told = aqua_core::ToolOutcome::of(prima::json::read(written.as_bytes()).unwrap());
-        let aqua_core::ToolOutcome::Done(told) = told else {
-            panic!("{told:?}")
-        };
-        let told: Value = serde_json::from_str(&write(told.value())).unwrap();
-        let CardListAnswer::Cards { cards, next } = answer;
-        assert_eq!(told["cards"]["next"], json!(next));
+        let (cards, next) = told_page(&home, &args).await;
         assert!(cards.len() > 1 || next.is_none(), "{}", cards.len());
         titles.extend(cards.into_iter().map(|it| it.title));
         match next {
@@ -796,6 +782,117 @@ async fn a_page_of_cards_fits_what_a_turn_is_told() {
         }
     }
     assert_eq!(titles, (0..20).map(|n| n.to_string()).collect::<Vec<_>>());
+}
+
+/// What a turn is told of an answer of `card.list`, which is all of it.
+async fn told_page(home: &Home, args: &Value) -> (Vec<Card>, Option<ThreadCardId>) {
+    let call = admitted::<CardList>(home, me(), "l", args).await;
+    let answer = CardHandlers::list(&*home.aqua, call).await.unwrap();
+    let written = serde_json::to_string(&answer).unwrap();
+    let told = aqua_core::ToolOutcome::of(prima::json::read(written.as_bytes()).unwrap());
+    let aqua_core::ToolOutcome::Done(told) = told else {
+        panic!("{told:?}")
+    };
+    let told = write(told.value());
+    assert!(told.len() <= aqua_core::MAX_RESULT_BYTES, "{}", told.len());
+    // One that was cut as text would be no such answer.
+    let CardListAnswer::Cards { cards, next } = serde_json::from_str(&told).unwrap();
+    (cards, next)
+}
+
+/// One card may be more than a turn is told at once. Its words end early then,
+/// which it says, and what comes after it is reached all the same.
+#[tokio::test]
+async fn a_card_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
+    let home = home(Scripted::default());
+    let thread = home.say("k1", "Hi").await;
+    let wave = "\u{1f30a}".repeat(4_096);
+    // Written as six bytes each, beside the most of all else a card holds.
+    let bell = "\u{7}".repeat(4_096);
+    let choices: Vec<_> = (0..8)
+        .map(|n| format!("{n}{}", "\u{1f30a}".repeat(99)))
+        .collect();
+    let params = json!("\"".repeat(2_047));
+    for (text, words, card) in [
+        (&wave, Some(&wave), json!({ "asks": "words" })),
+        (
+            &bell,
+            Some(&bell),
+            json!({ "asks": "many", "choices": choices, "params": params }),
+        ),
+        (&bell, None, json!({ "params": params })),
+    ] {
+        let mut long = card;
+        long["card_kind"] = json!("question");
+        long["title"] = json!("\u{1f30a}".repeat(120));
+        long["text"] = json!(text);
+        let short = json!({ "card_kind": "note", "title": "Whole", "text": "All of it." });
+        let put = puts(&home, thread, json!([long, short])).await.unwrap();
+        let (long, last) = (put[0].0, put[1].0);
+        if let Some(words) = words {
+            let of = list(&home, thread, json!({ "card": long })).await.remove(0);
+            let picked: Vec<_> = (0..of.choices.map_or(0, |it| it.len())).collect();
+            let answer = json!([{ "answer": {
+                "card": long, "question": asked(&home, thread, long).await,
+                "picked": picked, "words": words,
+            } }]);
+            revisions(acts(&home, me(), thread, answer).await);
+        }
+
+        let mut args = json!({ "thread": thread });
+        let (cards, next) = told_page(&home, &args).await;
+        let [first] = &cards[..] else {
+            panic!("{} cards", cards.len())
+        };
+        let expected = (long, Some(true), Some(long));
+        assert_eq!((first.card, first.cut, next), expected);
+        // Each is a beginning of what is there, and as much as fits is told.
+        let told = first.answer.as_ref().map_or("", |it| it.words.as_str());
+        assert!(text.starts_with(&first.text) && !first.text.is_empty());
+        assert!(words.is_none_or(|it| it.starts_with(told) && !told.is_empty()));
+        let whole = serde_json::to_string(first).unwrap().len();
+        assert!(whole > aqua_core::MAX_RESULT_BYTES - 1_100, "{whole}");
+
+        args["after"] = json!(next);
+        let (cards, next) = told_page(&home, &args).await;
+        let [second] = &cards[..] else {
+            panic!("{} cards", cards.len())
+        };
+        assert_eq!((second.card, second.cut, next), (last, None, None));
+        assert_eq!(second.text, "All of it.");
+        let gone = json!([{ "dismiss": { "card": long } }, { "dismiss": { "card": last } }]);
+        revisions(acts(&home, me(), thread, gone).await);
+    }
+}
+
+/// What an entry leaves out of a card stays, and an empty `inside` takes it
+/// out of the one it was in.
+#[tokio::test]
+async fn a_card_is_taken_out_of_its_group_by_an_empty_inside_and_by_nothing_else() {
+    let home = home(Scripted::default());
+    let thread = home.say("k1", "Hi").await;
+    let cards = json!([
+        { "as": "move", "card_kind": "group", "title": "Move" },
+        { "card_kind": "task", "title": "Pack", "inside": "move" },
+    ]);
+    let put = puts(&home, thread, cards).await.unwrap();
+    let (group, task) = (put[0].0, put[1].0);
+    let inside = async || {
+        let of = list(&home, thread, json!({ "card": task })).await;
+        of[0].inside
+    };
+    assert_eq!(inside().await, Some(group));
+    let edits = json!([{ "card": task, "base": 1, "title": "Pack the books" }]);
+    puts(&home, thread, edits).await.unwrap();
+    assert_eq!(inside().await, Some(group));
+    let edits = json!([{ "card": task, "base": 2, "inside": "" }]);
+    puts(&home, thread, edits).await.unwrap();
+    assert_eq!(inside().await, None);
+    // What becomes of the group is nothing to it any more.
+    let gone = json!([{ "dismiss": { "card": group } }]);
+    revisions(acts(&home, me(), thread, gone).await);
+    let open = list(&home, thread, json!({})).await;
+    assert_eq!(open.iter().map(|it| it.card).collect::<Vec<_>>(), [task]);
 }
 
 type Changes = Source<Event<Projected<Document>>>;

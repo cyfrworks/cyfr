@@ -473,6 +473,12 @@ pub mod card {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub cut: Option<bool>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub inside: Option<::prima::ThreadCardId>,
         pub key: String,
         pub made_at: u64,
