@@ -952,6 +952,9 @@ impl Arrival {
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;
+                // The home is set up, or an invitation is used up: whoever
+                // reached it as a stranger may reach it no more.
+                core.link.changed(tx);
                 (row.id, true)
             }
         };

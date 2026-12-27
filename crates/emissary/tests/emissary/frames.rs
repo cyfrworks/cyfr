@@ -11,9 +11,11 @@ use prima::{Class, Reason, Refusal};
 use sanctum::testing::{FakeCustody, carol};
 use serde_json::{Value, json};
 
-use crate::support::{House, Kernel, WEATHER, WITHIN};
+use crate::support::{House, Kernel, THREAD, WEATHER, WITHIN};
 
 const HTTP: &str = "r:local.http:2.0.4";
+/// How long nothing has to come for it to be taken that nothing does.
+const QUIET: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// A house whose next `runs` runs go on until the test ends them.
 fn running(runs: usize) -> House {
@@ -334,4 +336,52 @@ async fn what_a_frame_asks_its_person_for_is_refused_where_it_may_not_be_asked()
     let cards = json!({ "t": "sub", "id": 1, "stream": "system.cards", "args": {} });
     kernel.says(&cards).await;
     kernel.hears_nothing().await;
+}
+
+#[tokio::test]
+async fn a_frame_tells_only_so_much_and_so_often_and_keeps_nobody_waiting() {
+    let house = running(0);
+    let cookie = house.alice().await;
+    let mut one = Kernel::ready(&house, &cookie).await;
+    let mut two = Kernel::ready(&house, &cookie).await;
+    let first = opens(&mut one).await;
+    let second = opens(&mut two).await;
+    // Whether what the first frame told reached the other, at every kernel
+    // of its session.
+    async fn reaches(kernels: [&mut Kernel; 2], frames: [&str; 2], value: &Value) -> bool {
+        let [one, two] = kernels;
+        one.says(&tells(frames[0], value)).await;
+        match tokio::time::timeout(QUIET, one.hears()).await {
+            Ok(said) => {
+                assert_eq!(said["frame_id"], *frames[1]);
+                assert_eq!(told(two).await.1["value"], *value);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+    let frames = [&*first, &*second];
+
+    // As much as a tell holds is passed on, and a byte more is not.
+    let most = "x".repeat(3_072 - 2);
+    assert!(reaches([&mut one, &mut two], frames, &json!(most)).await);
+    let more = json!(format!("{most}x"));
+    assert!(!reaches([&mut one, &mut two], frames, &more).await);
+    // So often in one second of the home's clock, and no more.
+    for _ in 1..20 {
+        assert!(reaches([&mut one, &mut two], frames, &json!(1)).await);
+    }
+    assert!(!reaches([&mut one, &mut two], frames, &json!(1)).await);
+    // However much more it tells, whoever else asks is answered.
+    for _ in 0..500 {
+        one.says(&tells(&first, &json!(most))).await;
+    }
+    let stopped = two.calls(7, "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await["ok"], json!({ "idle": {} }));
+    let stopped = one.calls(8, "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await["ok"], json!({ "idle": {} }));
+    two.hears_nothing().await;
+    // In the next second it tells again.
+    house.clock.advance_ms(1_000);
+    assert!(reaches([&mut one, &mut two], frames, &json!(2)).await);
 }

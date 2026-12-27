@@ -98,6 +98,12 @@ pub(super) async fn keeps_out(home: &Home, admin: &Caller, account: &Account) {
     answer(call!(home, admin, DoorDeny, DoorHandlers::deny, named));
 }
 
+/// Has `account` administer the home no more, as `admin`.
+pub(super) async fn demotes(home: &Home, admin: &Caller, account: &Account) {
+    let named = raw(json!({ "account": account.identifier }));
+    answer(call!(home, admin, DoorDemote, DoorHandlers::demote, named));
+}
+
 /// Bob comes in by an invitation of `admin`'s.
 async fn bob_joins(home: &Home, admin: &Caller) -> Caller {
     let (_, code) = invites(home, admin).await;

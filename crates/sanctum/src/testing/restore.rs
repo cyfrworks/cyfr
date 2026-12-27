@@ -461,9 +461,10 @@ fn things(
             at: 2,
         })?;
     }
+    // A token nobody has opened: what a restore must not leave open.
     rows.put_setup(&SetupRow {
         token: digest("a setup token"),
-        spent_at: Some(1),
+        spent_at: None,
         at: 1,
     })?;
     // One a device said hello through, one a browser alone came through,

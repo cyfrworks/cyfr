@@ -10,9 +10,10 @@
 //! nothing else. What an app asks its person for is raised as one card of
 //! Sanctum's, and the app hears what they decided and never what was done.
 //! What a frame tells the others open beside it is passed on and kept
-//! nowhere. Whoever has no session has opened no frame, and carries none.
+//! nowhere, and only so much of it so often. Whoever has no session has opened no frame, and carries none.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use opus::ops::{RunStart, RunStartAnswer};
 use opus::{RUN_ENDED, RUN_EVENTS, RunState};
@@ -25,6 +26,7 @@ use prima::{
 use sanctum::{FRAMES, FrameBinding, FrameContext, RawCall, Requested, Session};
 use serde::Serialize;
 use serde_json::value::RawValue;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::Home;
 use crate::asking::Holder;
@@ -83,7 +85,19 @@ pub(crate) fn heard(socket: &Arc<Socket>, session: Option<&Session>, framed: &Fr
                 held.out.say(Lane::Interactive, decided);
             }
         }),
-        FromFrame::Tell(told) => Box::pin(async move { tell(&held, &session, frame, &told).await }),
+        FromFrame::Tell(told) => {
+            // What is too much, too often or one too many at once is told
+            // to nobody: a tell waits for no answer, and is promised none.
+            let now = socket.home.sanctum.store().now().0;
+            let Some(one) = socket.telling.takes(frame, &told, now) else {
+                return;
+            };
+            let work = async move {
+                tell(&held, &session, frame, &told).await;
+                drop(one);
+            };
+            return tasks.effect("sync.frame", Box::pin(work));
+        }
     };
     // Closing a frame is never kept waiting behind what frames ask.
     let Some(id) = asked else {
@@ -102,6 +116,59 @@ pub(crate) fn heard(socket: &Arc<Socket>, session: Option<&Session>, framed: &Fr
 fn says(socket: &Socket, frame: FrameId, id: u64, came: &Result<Value, GateRejection>) {
     let said = sync::frame_result(frame, id, came);
     socket.out.say(Lane::Interactive, said);
+}
+
+/// The most a frame tells at once, in bytes as it is written.
+pub(crate) const MAX_TELL_BYTES: usize = 3_072;
+/// How often a frame tells in one second of the home's clock.
+pub(crate) const MAX_TELLS_A_SECOND: u32 = 20;
+/// The most tells of one socket that are passed on at once.
+const MAX_TELLS_AT_ONCE: usize = 4;
+/// The most frames of one socket that tell in one second.
+const MAX_TELLING: usize = 64;
+
+/// How much the frames of one socket tell: each only so much at once and so
+/// often, and all of them so many at a time, so that what one frame says to
+/// the ones beside it keeps nobody else waiting.
+pub(crate) struct Telling {
+    at_once: Arc<Semaphore>,
+    /// The second that is counted, and how often each frame told in it.
+    told: Mutex<(u64, BTreeMap<FrameId, u32>)>,
+}
+
+impl Default for Telling {
+    fn default() -> Self {
+        Self {
+            at_once: Arc::new(Semaphore::new(MAX_TELLS_AT_ONCE)),
+            told: Mutex::default(),
+        }
+    }
+}
+
+impl Telling {
+    /// A place for `told` of `frame` at `now`, which is kept until it was
+    /// passed on, or none for one that is not.
+    fn takes(&self, frame: FrameId, told: &Tell, now: u64) -> Option<OwnedSemaphorePermit> {
+        if told.value.get().len() > MAX_TELL_BYTES {
+            return None;
+        }
+        let second = now / 1_000;
+        let mut held = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.0 != second {
+            *held = (second, BTreeMap::new());
+        }
+        let frames = held.1.len();
+        let made = match held.1.get_mut(&frame) {
+            Some(made) => made,
+            None if frames < MAX_TELLING => held.1.entry(frame).or_default(),
+            None => return None,
+        };
+        if *made >= MAX_TELLS_A_SECOND {
+            return None;
+        }
+        *made += 1;
+        self.at_once.clone().try_acquire_owned().ok()
+    }
 }
 
 /// Asks the person of a frame to have one operation done as them, and

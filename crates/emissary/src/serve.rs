@@ -356,6 +356,7 @@ async fn route<C: AsyncConn>(
             let at = device::At {
                 origin: reached.address(),
                 ingress,
+                client: arrived.client,
                 peer: arrived.peer(),
                 tracked: arrived.tracked(home)?,
                 joining: through.is_some_and(|through| through.joining),
@@ -369,7 +370,7 @@ async fn route<C: AsyncConn>(
             let agreed = Some((agreed, prima::link::PROTOCOL));
             upgraded::<C, _, _>(home, request, agreed, link::carry)
         }
-        (AdmissionEntry::WebhookSignature, _) => hook(home, &rest, request).await,
+        (AdmissionEntry::WebhookSignature, _) => hook(home, arrived, &rest, request).await,
         (AdmissionEntry::ChatSignature, _) => {
             // What is posted is read within its bound, and nothing of it is
             // looked at.
@@ -427,12 +428,15 @@ async fn health(home: &Home, path: &str) -> Answer {
 
 /// A webhook's delivery: its body as it came, byte for byte, and every
 /// header in the order they came. Whoever owns the webhook says whether it
-/// is taken.
+/// is taken. Whoever posts more of them than one may is refused before any
+/// is read, whichever webhook they name.
 async fn hook(
     home: &Home,
+    arrived: Arrived,
     rest: &[&str],
     request: Request<Incoming>,
 ) -> Result<Answer, GateRejection> {
+    home.sanctum.delivered_from(arrived.client).await?;
     let slug = rest.first().copied().unwrap_or_default().to_owned();
     let read = |(name, value): (&HeaderName, &HeaderValue)| {
         Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))

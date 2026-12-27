@@ -263,6 +263,8 @@ pub(crate) fn administers(
         if !administers {
             rows.drop_invitations_of(person.id)?;
             core.rights.end_person(tx, person.id);
+            // Whoever was joining by an invitation of theirs joins no more.
+            core.link.changed(tx);
         }
     }
     Ok((named, person.id))
@@ -313,7 +315,10 @@ pub(crate) fn uninvite(core: &Core, tx: &WriteTx<'_>, id: &str) -> Result<(), Re
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let waits = |row: &DoorRow| matches!(&row.door, Door::Invitation { expires_at, .. } if now < *expires_at);
     let invited = rows.door(id)?.filter(waits).ok_or(NO_INVITATION)?;
-    Ok(rows.drop_door(&invited.id)?)
+    rows.drop_door(&invited.id)?;
+    // Whoever was joining by it joins no more.
+    core.link.changed(tx);
+    Ok(())
 }
 
 /// Begins erasing what the person of `named` left behind: they were

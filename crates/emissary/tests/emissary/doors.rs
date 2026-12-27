@@ -368,6 +368,29 @@ async fn a_delivery_goes_to_whoever_owns_the_webhook_as_it_came() {
 }
 
 #[tokio::test]
+async fn so_many_deliveries_are_posted_from_one_place_in_a_minute() {
+    let house = House::new();
+    let delivery = || Ask::verb("POST", "/hooks/nobodys").body("{}");
+    for _ in 0..120 {
+        let sent = house.asks(Ingress::Loopback, delivery()).await;
+        assert_eq!(sent.why(), refused("unauthenticated", "delivery_refused"));
+    }
+    // One more is refused before it is read, whichever webhook it names.
+    for slug in ["nobodys", "another"] {
+        let large = vec![b'x'; 1024 * 1024 + 1];
+        let often = Ask::verb("POST", &format!("/hooks/{slug}")).body(large);
+        let often = house.asks(Ingress::Loopback, often).await;
+        assert_eq!(often.status, 429);
+        assert_eq!(often.why(), refused("rate_limited", "rate_limited"));
+    }
+    // Whoever is elsewhere is not counted with them.
+    let elsewhere = delivery().header("x-forwarded-for", "203.0.113.9");
+    let elsewhere = elsewhere.host("home.example");
+    let elsewhere = house.asks(Ingress::HomeSocket, elsewhere).await;
+    assert_eq!(elsewhere.status, 401, "{elsewhere:?}");
+}
+
+#[tokio::test]
 async fn a_home_says_whether_it_answers_and_its_counts_on_its_own_machine_alone() {
     let house = House::new();
     for path in ["/api/health", "/api/health/ready"] {

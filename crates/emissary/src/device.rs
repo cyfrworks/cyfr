@@ -10,7 +10,10 @@
 //! that has a certificate connects under it, or asks for another, and
 //! proves its key. Sanctum judges every one of these. After that the device
 //! calls operations as its person, each through the Gate, for as long as
-//! Sanctum lets it in and its certificate lasts.
+//! Sanctum lets it in and its certificate lasts. One that was let in by its
+//! hello connects under the certificate that issued it over the same
+//! channel, and one that is let in asks for another certificate there: it is
+//! answered what it calls while it has yet to prove its key again.
 
 use std::io;
 use std::io::Cursor;
@@ -22,11 +25,13 @@ use hyper::body::Bytes;
 use prima::json::{self, Value};
 use prima::link::PeerKey;
 use prima::{CardId, Class, GateRejection, Ingress, Reason, Refusal};
-use sanctum::device::Id;
 use sanctum::device::proof::LIFETIME_MS as PROOF_MS;
+use sanctum::device::proof::Proof;
 use sanctum::device::unlock::REFRESH_INTERVAL_MS;
 use sanctum::device::wire::{Close, FromDevice, FromHome, Intent, Standing};
-use sanctum::{Asking, DEVICES, Greeted, LetIn, PersonCaller, Proving, RawCall, Tracked, Waits};
+use sanctum::{
+    Asking, Client, DEVICES, Greeted, LetIn, PersonCaller, Proving, RawCall, Tracked, Waits,
+};
 use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -69,6 +74,8 @@ pub(crate) struct At {
     /// The home's address there.
     pub(crate) origin: String,
     pub(crate) ingress: Ingress,
+    /// Where the device is, for its tries to be counted by.
+    pub(crate) client: Client,
     /// The installation it came through the link by.
     pub(crate) peer: Option<PeerKey>,
     /// What ends the channel once that installation may hold it no more.
@@ -86,6 +93,9 @@ type Ends = Option<Close>;
 struct In {
     caller: PersonCaller,
     standing: Standing,
+    /// It was let in by its hello over this channel, and has yet to connect
+    /// under the certificate that issued it.
+    greeted: bool,
 }
 
 /// What was heard of the device, or why no more is.
@@ -96,6 +106,9 @@ struct Channel<W> {
     at: At,
     to: W,
     inbox: mpsc::Receiver<Heard>,
+    /// The device's connection, from when Sanctum let it in: whatever comes
+    /// of the channel after, its end closes this.
+    within: Option<In>,
 }
 
 /// Carries a device's channel until either end closes it. `early` is what
@@ -123,16 +136,18 @@ where
         at,
         to,
         inbox,
+        within: None,
     };
     let works = async {
-        let (let_in, ends) = channel.works().await;
+        let ends = channel.works().await;
+        // The sessions it unlocked end with its last channel, whether or
+        // not the device still hears that this one closes.
+        if let Some(within) = channel.within.take() {
+            let _ = channel.home.sanctum.devices().closed(&within.caller).await;
+        }
         if let Some(why) = ends {
             let closed = socket::close_with(&mut channel.to, why.code());
             let _ = timeout(WRITE_WITHIN, closed).await;
-        }
-        if let Some(let_in) = let_in {
-            // The sessions it unlocked end with its last channel.
-            let _ = channel.home.sanctum.devices().closed(&let_in.caller).await;
         }
     };
     let (mut reads, mut works) = (pin!(reads), pin!(works));
@@ -163,10 +178,32 @@ fn error_of(rejection: &GateRejection) -> json::Members {
 
 impl<W: AsyncWrite + Unpin> Channel<W> {
     fn devices(&self) -> sanctum::Devices {
-        let devices = self.home.sanctum.devices();
+        let devices = self.home.sanctum.devices().at(self.at.client);
         match self.at.peer {
             Some(peer) => devices.through(peer),
             None => devices,
+        }
+    }
+
+    /// Takes the connection Sanctum began for the device as the channel's
+    /// own, in the place of the one it had. That one is closed, and what
+    /// the device unlocked goes on under this one.
+    async fn holds(&mut self, let_in: &LetIn, greeted: bool) {
+        let held = In {
+            caller: let_in.caller.clone(),
+            standing: let_in.standing.clone(),
+            greeted,
+        };
+        match self.within.replace(held) {
+            Some(before) => {
+                let _ = self.home.sanctum.devices().closed(&before.caller).await;
+            }
+            // The installation it came through is its person's from here on.
+            None => {
+                if let Some(tracked) = &self.at.tracked {
+                    tracked.let_in();
+                }
+            }
         }
     }
 
@@ -228,28 +265,17 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         Some(closes(why))
     }
 
-    /// The whole of a channel: who was let in over it, if anyone was, and
-    /// why it ends.
-    async fn works(&mut self) -> (Option<In>, Ends) {
-        let let_in = match self.lets_in().await {
-            Ok(let_in) => let_in,
-            Err(ends) => return (None, ends),
-        };
-        // The installation it came through is its person's from here on.
-        if let Some(tracked) = &self.at.tracked {
-            tracked.let_in();
+    /// The whole of a channel, and why it ends.
+    async fn works(&mut self) -> Ends {
+        match self.lets_in().await {
+            Ok(()) => self.serves().await,
+            Err(ends) => ends,
         }
-        let mut within = In {
-            caller: let_in.caller,
-            standing: let_in.standing,
-        };
-        let ends = self.serves(&mut within).await;
-        (Some(within), ends)
     }
 
     /// The first exchange of a channel: a hello and its answer, or a
     /// connection or a renewal and its proof.
-    async fn lets_in(&mut self) -> Result<LetIn, Ends> {
+    async fn lets_in(&mut self) -> Result<(), Ends> {
         let within = Instant::now() + UNPROVEN_WITHIN;
         loop {
             let (origin, ingress) = (self.at.origin.clone(), self.at.ingress);
@@ -272,17 +298,11 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 } => {
                     let devices = self.devices();
                     let asked = devices.connect(&origin, ingress, &client_id, *certificate);
-                    let proving = asked.await.map_err(|why| closes(&why))?;
-                    let let_in = self.proves(proving).await?;
-                    self.stands(&let_in).await?;
-                    return Ok(let_in);
+                    return self.proves(asked.await).await;
                 }
                 FromDevice::Renew { client_id, .. } => {
                     let asked = self.devices().renew(&origin, ingress, &client_id).await;
-                    let proving = asked.map_err(|why| closes(&why))?;
-                    let let_in = self.proves(proving).await?;
-                    self.stands(&let_in).await?;
-                    return Ok(let_in);
+                    return self.proves(asked).await;
                 }
                 // It is answered, and the channel waits on for a proof.
                 FromDevice::Intent(intent) => {
@@ -301,7 +321,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
 
     /// Asks a device that said hello to sign in, and lets it in with its
     /// person or once they have answered for it.
-    async fn signs_in(&mut self, asking: Asking) -> Result<LetIn, Ends> {
+    async fn signs_in(&mut self, asking: Asking) -> Result<(), Ends> {
         let request = FromHome::SignInRequest(Box::new(asking.request().clone()));
         self.says(&request).await.map_err(|_| None)?;
         let within = Instant::now() + SIGNS_WITHIN;
@@ -313,16 +333,16 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             Ok(Greeted::Waits(waits)) => self.waits(&waits).await?,
             Err(why) => return Err(self.refuses(&why).await),
         };
-        let admitted = match let_in.certificate.clone() {
+        self.holds(&let_in, true).await;
+        let admitted = match let_in.certificate {
             Some(certificate) => FromHome::Admitted {
                 client_id: let_in.standing.client_id.clone(),
                 certificate,
-                standing: let_in.standing.clone(),
+                standing: let_in.standing,
             },
-            None => FromHome::Standing(let_in.standing.clone()),
+            None => FromHome::Standing(let_in.standing),
         };
-        self.says(&admitted).await.map_err(|_| None)?;
-        Ok(let_in)
+        self.says(&admitted).await.map_err(|_| None)
     }
 
     /// Waits until the person of a device that waits has answered for it.
@@ -365,43 +385,63 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         }
     }
 
-    /// Asks a device to prove its key, and lets in one that does.
-    async fn proves(&mut self, proving: Proving) -> Result<LetIn, Ends> {
+    /// Gives a device the challenge Sanctum asks it to answer, which it has
+    /// only so long for.
+    async fn challenges(
+        &mut self,
+        asked: Result<Proving, Refusal>,
+    ) -> Result<(Proving, Instant), Ends> {
+        let proving = asked.map_err(|why| closes(&why))?;
         let challenge = FromHome::Challenge(Box::new(proving.challenge().clone()));
         self.says(&challenge).await.map_err(|_| None)?;
-        let within = Instant::now() + UNPROVEN_WITHIN;
+        Ok((proving, Instant::now() + UNPROVEN_WITHIN))
+    }
+
+    /// Asks a device that is not let in yet to prove its key, and lets in
+    /// one that does. Nothing else is its to say meanwhile.
+    async fn proves(&mut self, asked: Result<Proving, Refusal>) -> Result<(), Ends> {
+        let (proving, within) = self.challenges(asked).await?;
         let FromDevice::Proof(proof) = self.hears_within(within).await? else {
             return Err(Some(Close::Unproven));
         };
-        let proven = self.devices().proven(proving, &proof).await;
-        proven.map_err(|why| Some(closes(&why)))
+        self.proven(proving, &proof).await
     }
 
-    /// Tells a device that proved its key how it stands, after the
-    /// certificate it was issued if it asked for one.
-    async fn stands(&mut self, let_in: &LetIn) -> Result<(), Ends> {
-        if let Some(certificate) = let_in.certificate.clone() {
+    /// Lets in a device that answered its challenge, and tells it how it
+    /// stands, after the certificate it was issued if it asked for one. The
+    /// channel goes on under this connection: what it unlocked stays.
+    async fn proven(&mut self, proving: Proving, proof: &Proof) -> Result<(), Ends> {
+        let proven = self.devices().proven(proving, proof).await;
+        let let_in = proven.map_err(|why| Some(closes(&why)))?;
+        self.holds(&let_in, false).await;
+        if let Some(certificate) = let_in.certificate {
             let issued = FromHome::Certificate(certificate);
             self.says(&issued).await.map_err(|_| None)?;
         }
-        let standing = FromHome::Standing(let_in.standing.clone());
+        let standing = FromHome::Standing(let_in.standing);
         self.says(&standing).await.map_err(|_| None)
     }
 
     /// Answers what a device that is let in asks, until it is let in no
-    /// more, its certificate has run out, or either end closes.
-    async fn serves(&mut self, within: &mut In) -> Ends {
+    /// more, its certificate has run out, or either end closes. A device
+    /// that asked to prove its key again is answered meanwhile, and has
+    /// only so long for its proof.
+    async fn serves(&mut self) -> Ends {
         let (answers, mut answered) = mpsc::channel::<FromHome>(MAX_INTENTS);
         let calls = Arc::new(Semaphore::new(MAX_INTENTS));
         let closing = self.home.closing();
         let store = self.home.sanctum.store().clone();
         let mut refresh = Instant::now() + REFRESH_EVERY;
         let mut last_heard = Instant::now();
+        let mut proving: Option<(Proving, Instant)> = None;
         loop {
-            let Some(device) = within.caller.device().cloned() else {
+            let within = self.within.as_ref()?;
+            let (caller, greeted) = (within.caller.clone(), within.greeted);
+            let Some(device) = caller.device().cloned() else {
                 return Some(Close::Unproven);
             };
             let expires = crate::kernel::reached(&store, Some(device.expires_at()));
+            let unproven = proving.as_ref().map(|(_, within)| *within);
             let next = tokio::select! {
                 heard = self.inbox.recv() => Next::Heard(heard),
                 Some(answer) = answered.recv() => Next::Answer(answer),
@@ -410,28 +450,50 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 () = closing.cancelled() => Next::Ends(Close::Closing),
                 () = ended(self.at.tracked.as_mut()) => Next::Ends(Close::StandingEnded),
                 () = sleep_until(refresh) => Next::Refresh,
+                () = reached_at(unproven) => Next::Ends(Close::Unproven),
             };
             match next {
                 Next::Heard(Some(Ok(Incoming::Text(text)))) => {
                     last_heard = Instant::now();
-                    match read(&text) {
+                    let (origin, ingress) = (self.at.origin.clone(), self.at.ingress);
+                    let asked = match read(&text) {
                         Some(FromDevice::Intent(intent)) => {
-                            self.calls(&within.caller, *intent, &calls, &answers).await;
+                            self.calls(&caller, *intent, &calls, &answers).await;
+                            continue;
                         }
                         // What it can do is its own to say, and asks nothing.
-                        Some(FromDevice::Capabilities(_)) => {}
-                        Some(FromDevice::Renew { client_id, .. }) => {
-                            if let Err(ends) = self.renews(within, &client_id).await {
-                                return ends;
+                        Some(FromDevice::Capabilities(_)) => continue,
+                        Some(FromDevice::Proof(proof)) => {
+                            let Some((asked, _)) = proving.take() else {
+                                return Some(Close::Malformed);
+                            };
+                            match self.proven(asked, &proof).await {
+                                Ok(()) => continue,
+                                Err(ends) => return ends,
                             }
+                        }
+                        Some(FromDevice::Renew { client_id, .. }) => {
+                            self.devices().renew(&origin, ingress, &client_id).await
+                        }
+                        Some(FromDevice::Connect {
+                            client_id,
+                            certificate,
+                        }) if greeted => {
+                            let devices = self.devices();
+                            let asked = devices.connect(&origin, ingress, &client_id, *certificate);
+                            asked.await
                         }
                         Some(
                             FromDevice::Hello(_)
                             | FromDevice::SignInAnswer(_)
-                            | FromDevice::Connect { .. }
-                            | FromDevice::Proof(_),
+                            | FromDevice::Connect { .. },
                         )
                         | None => return Some(Close::Malformed),
+                    };
+                    // The last challenge it was given is the one it answers.
+                    match self.challenges(asked).await {
+                        Ok(asked) => proving = Some(asked),
+                        Err(ends) => return ends,
                     }
                 }
                 Next::Heard(Some(Ok(Incoming::Ping(ping)))) => {
@@ -448,7 +510,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                         return None;
                     }
                 }
-                Next::Ends(Close::StandingEnded) => return self.revokes(within).await,
+                Next::Ends(Close::StandingEnded) => return self.revokes().await,
                 Next::Ends(why) => return Some(why),
                 Next::Refresh => {
                     // A device nothing was heard of for two of these is gone.
@@ -457,9 +519,9 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                     }
                     refresh = Instant::now() + REFRESH_EVERY;
                     let devices = self.home.sanctum.devices();
-                    let refreshed = devices.refresh(&within.caller).await;
+                    let refreshed = devices.refresh(&caller).await;
                     if refreshed.is_err_and(|why| why.class == Class::Unauthenticated) {
-                        return self.revokes(within).await;
+                        return self.revokes().await;
                     }
                     let asked = socket::ping(&mut self.to);
                     if !matches!(timeout(WRITE_WITHIN, asked).await, Ok(Ok(()))) {
@@ -471,12 +533,14 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
     }
 
     /// Tells a device that it is let in no more, and closes its channel.
-    async fn revokes(&mut self, within: &In) -> Ends {
-        let revoked = FromHome::Revoke {
-            client_id: within.standing.client_id.clone(),
-            grant_id: None,
-        };
-        let _ = self.says(&revoked).await;
+    async fn revokes(&mut self) -> Ends {
+        if let Some(within) = &self.within {
+            let revoked = FromHome::Revoke {
+                client_id: within.standing.client_id.clone(),
+                grant_id: None,
+            };
+            let _ = self.says(&revoked).await;
+        }
         Some(Close::StandingEnded)
     }
 
@@ -529,21 +593,6 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         };
         self.home.tasks.effect("device.intent", Box::pin(work));
     }
-
-    /// Issues a device that is let in another certificate, once it has
-    /// proven its key again, and goes on under that one.
-    async fn renews(&mut self, within: &mut In, client: &Id) -> Result<(), Ends> {
-        let (origin, ingress) = (self.at.origin.clone(), self.at.ingress);
-        let asked = self.devices().renew(&origin, ingress, client).await;
-        let proving = asked.map_err(|why| closes(&why))?;
-        let let_in = self.proves(proving).await?;
-        self.stands(&let_in).await?;
-        // The channel it had goes on as this one: what it unlocked stays.
-        let before = std::mem::replace(&mut within.caller, let_in.caller);
-        within.standing = let_in.standing;
-        let _ = self.home.sanctum.devices().closed(&before).await;
-        Ok(())
-    }
 }
 
 /// The message of a device's that `text` is, or none.
@@ -557,6 +606,14 @@ enum Next {
     Answer(FromHome),
     Ends(Close),
     Refresh,
+}
+
+/// Ready at `at`, and never for none.
+async fn reached_at(at: Option<Instant>) {
+    match at {
+        Some(at) => sleep_until(at).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Ready once the installation a channel came through may hold it no more,

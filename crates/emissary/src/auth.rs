@@ -159,7 +159,7 @@ pub(crate) async fn unlock(
 ) -> Result<Answer, GateRejection> {
     let form = body_of(request, FORM, MAX_DOOR_BYTES).await?;
     let ticket = ticket_of(&form).ok_or(NOT_A_FORM)?;
-    let devices = home.sanctum.devices();
+    let devices = home.sanctum.devices().at(arrived.client);
     let session = devices.redeem(&ticket, &origin, arrived.ingress).await?;
     opened(&session, &origin)
 }

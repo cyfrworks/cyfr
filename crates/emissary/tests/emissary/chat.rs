@@ -485,7 +485,7 @@ async fn a_chat_goes_on_from_where_it_stood_when_the_home_opens_again() {
         chats.house.compendium.clone(),
         chats.house.opus.clone(),
         vec![Box::new(chats.platforms.clone())],
-        Arc::new(crate::support::Spawned),
+        Arc::new(crate::support::Spawned::default()),
         emissary::Site::default(),
     ));
     let _carries = carries(&emissary);

@@ -104,6 +104,8 @@ pub(crate) struct Socket {
     /// is answered.
     leaves: Arc<Semaphore>,
     pub(crate) invokes: Arc<Semaphore>,
+    /// What its frames tell the ones beside them, and how often.
+    pub(crate) telling: router::Telling,
     /// How many pings there has been no word since.
     unanswered: AtomicU32,
 }
@@ -182,6 +184,7 @@ pub(crate) async fn carry<S>(
         calls: Arc::new(Semaphore::new(MAX_CALLS)),
         leaves: Arc::new(Semaphore::new(1)),
         invokes: Arc::new(Semaphore::new(MAX_INVOKES)),
+        telling: router::Telling::default(),
         unanswered: AtomicU32::new(0),
     });
     // Whichever ends first, the last thing said is written, and nothing after
@@ -214,6 +217,9 @@ pub(crate) async fn carry<S>(
         () = closes => says.await,
         () = dropped => says.await,
     }
+    // Nothing more is written: whoever waits for something of theirs to be
+    // waits no longer.
+    socket.out.close(None, Closing::Done);
     over.cancel();
 }
 

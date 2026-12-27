@@ -79,6 +79,11 @@ pub(crate) fn only<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Result<Opti
 /// there says. Each says the last address, and any before it was the
 /// sender's own to write.
 pub(crate) fn client(ingress: Ingress, peer: Peer, headers: &HeaderMap) -> Client {
+    // What the link service passes on is counted by the installation it is
+    // for: its own address is the same for all of them.
+    if let (Ingress::Tunnel, Some(through)) = (ingress, self::peer(headers)) {
+        return Client::Peer(through);
+    }
     let said = match ingress {
         Ingress::Proxy | Ingress::HomeSocket => headers.get_all(&FORWARDED_FOR).iter().next_back(),
         Ingress::Loopback | Ingress::Tunnel => None,
@@ -345,6 +350,15 @@ mod tests {
         // Nobody stands between these and the home, whatever they say.
         for ingress in [Ingress::Loopback, Ingress::Tunnel] {
             assert_eq!(of(ingress, near, &["203.0.113.9"]), at("192.0.2.1"));
+        }
+        // What the link service passes on is its installation's, and by no
+        // other listener is a request anyone's for naming one.
+        let key = "5a".repeat(32);
+        let through = |ingress| client(ingress, near, &headers(&[(PEER_HEADER, &key)]));
+        let installation = Client::Peer(PeerKey::parse(&key).unwrap());
+        assert_eq!(through(Ingress::Tunnel), installation);
+        for ingress in [Ingress::Loopback, Ingress::Proxy, Ingress::HomeSocket] {
+            assert_eq!(through(ingress), at("192.0.2.1"));
         }
     }
 

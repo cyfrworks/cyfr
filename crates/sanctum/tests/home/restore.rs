@@ -28,7 +28,7 @@ pub(super) type Row = BTreeMap<String, String>;
 /// Every row of every table of a home, by the table's name.
 pub(super) type Kept = BTreeMap<String, Vec<Row>>;
 
-fn declared() -> RestoreId {
+pub(super) fn declared() -> RestoreId {
     RestoreId::mint(3, [7; 10])
 }
 
@@ -40,7 +40,7 @@ async fn filled() -> (Folder, Filled) {
     (closed(home).await, filled)
 }
 
-async fn closed(home: Home) -> Folder {
+pub(super) async fn closed(home: Home) -> Folder {
     let Home { sanctum, file, .. } = home;
     let (folder, lease) = file.expect("the home is in a file");
     drop(sanctum);
@@ -49,7 +49,7 @@ async fn closed(home: Home) -> Folder {
 }
 
 /// Has the file say it was put back from a snapshot.
-fn declare(folder: &Path, id: RestoreId) {
+pub(super) fn declare(folder: &Path, id: RestoreId) {
     let sql = format!("UPDATE server_meta SET restore_marker = '{id}' WHERE id = 1");
     by_hand(folder, &sql);
 }
@@ -62,7 +62,7 @@ fn first_stage(folder: &Path, clock: &Clock) -> (Foundation, LeaseKeeper, FileSt
 }
 
 /// Opens the home in `folder`, restores it by `id` and closes it.
-async fn restores(folder: &Path, id: RestoreId) -> Result<Restored, RestoreError> {
+pub(super) async fn restores(folder: &Path, id: RestoreId) -> Result<Restored, RestoreError> {
     let (base, lease, _) = first_stage(folder, &arca::testkit::clock());
     let restored = base.restore(id).await;
     drop(base);
@@ -153,6 +153,11 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             set(&mut row, "state", &state);
         }
         "sanctum_link_peers" => set(&mut row, "state", "suspended"),
+        // A token nobody opened is spent, at the time of the restore.
+        "sanctum_setup" if row["spent_at"] == "NULL" => {
+            let now = arca::testkit::clock().now().0;
+            set(&mut row, "spent_at", &now.to_string());
+        }
         "sanctum_seats"
         | "sanctum_door"
         | "sanctum_setup"

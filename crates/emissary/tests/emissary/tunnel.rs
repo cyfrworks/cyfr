@@ -9,7 +9,7 @@ use prima::link::{FromEndpoint, FromService, Path, PeerKey};
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
 use sanctum::device::wire::Close;
-use sanctum::testing::alice;
+use sanctum::testing::{alice, carol};
 use serde_json::json;
 
 use ::emissary::routes::{Admission, ROUTES};
@@ -309,4 +309,108 @@ async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
     assert_eq!(answers(&mut control).await, FromEndpoint::Drop(peer(2)));
     stays.hears_nothing().await;
     control.hears_nothing().await;
+}
+
+#[tokio::test]
+async fn each_installation_is_counted_by_itself_and_none_with_whoever_is_at_home() {
+    let house = House::new();
+    // A stranger's installation asks to set the home up as often as anyone
+    // may in a minute.
+    let asks = |by: PeerKey| {
+        let ask = Ask::post("/auth/setup", &json!({})).header("origin", AT_LINK);
+        house.linked(by, ask)
+    };
+    for _ in 0..30 {
+        assert_eq!(asks(peer(1)).await.status, 200);
+    }
+    let often = asks(peer(1)).await;
+    assert_eq!(often.status, 429);
+    assert_eq!(often.why(), refused("rate_limited", "rate_limited"));
+    // Nobody else is kept waiting by it: another installation, and whoever
+    // is at the home's own listener.
+    assert_eq!(asks(peer(2)).await.status, 200);
+    let at_home = house.page(Ask::post("/auth/setup", &json!({}))).await;
+    assert_eq!(at_home.status, 200);
+    let token = house.sanctum.mint_setup_token().await.unwrap();
+    let asked = at_home.json()["request"].as_str().unwrap().to_owned();
+    let opened = json!({ "signed": alice().passkey_signs(&asked), "token": token.expose_secret() });
+    let opened = house.page(Ask::post("/auth/setup", &opened)).await;
+    assert_eq!(opened.status, 200, "{opened:?}");
+}
+
+#[tokio::test]
+async fn an_invitation_that_is_used_up_ends_what_a_stranger_held_by_it() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let code = house.invites(&cookie).await;
+    let mut control = Kernel::opens(&house, Ingress::Tunnel, control())
+        .await
+        .unwrap();
+    control
+        .says(&json!({ "type": "link", "text": "cyfr://link/1" }))
+        .await;
+    // A stranger's device has its channel open, and has said nothing yet.
+    let channel = Kernel::asks_at("/device/websocket").through(peer(2));
+    let mut joining = Kernel::opens(&house, Ingress::Tunnel, channel)
+        .await
+        .unwrap();
+    joining.hears_nothing().await;
+    control.hears_nothing().await;
+
+    // Someone else comes in by the invitation, in a browser at home: the
+    // home is open to nobody new, the channel closes at once, and the link
+    // service is told to drop the installation.
+    house.joins_by(&code, &carol()).await;
+    assert_eq!(
+        closes(&mut joining).await,
+        Some(Close::StandingEnded.code())
+    );
+    assert_eq!(answers(&mut control).await, FromEndpoint::Drop(peer(2)));
+}
+
+#[tokio::test]
+async fn a_peer_is_let_go_whatever_else_its_channels_carry_meanwhile() {
+    for _ in 0..2 {
+        let house = House::new();
+        let cookie = house.alice().await;
+        let code = house.invites(&cookie).await;
+        let mut control = Kernel::opens(&house, Ingress::Tunnel, control())
+            .await
+            .unwrap();
+        control
+            .says(&json!({ "type": "link", "text": "cyfr://link/1" }))
+            .await;
+        let channel = Kernel::asks_at("/device/websocket").through(peer(2));
+        let mut joining = Kernel::opens(&house, Ingress::Tunnel, channel)
+            .await
+            .unwrap();
+        joining.hears_nothing().await;
+
+        // While the invitation is used up, the device's channel and the
+        // link service's keep saying things of their own.
+        let key = peer(2).to_string();
+        let report = json!({ "type": "peers", "keys": [key], "paths": ["direct"] });
+        let chatter = async {
+            let mut dropped = false;
+            for _ in 0..200 {
+                joining.writes(0x89, b"there?").await;
+                control.says(&report).await;
+                tokio::task::yield_now().await;
+            }
+            // What the home said meanwhile is read to the end of each.
+            let closed = loop {
+                match joining.next().await {
+                    Heard::Said(_) => {}
+                    Heard::Closed(code) => break code,
+                }
+            };
+            while !dropped {
+                dropped = answers(&mut control).await == FromEndpoint::Drop(peer(2));
+            }
+            closed
+        };
+        let comes = carol();
+        let (_, closed) = tokio::join!(house.joins_by(&code, &comes), chatter);
+        assert_eq!(closed, Some(Close::StandingEnded.code()));
+    }
 }

@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use arca::{Lane, WallTime};
 use prima::digest::Digest;
+use prima::link::PeerKey;
 use prima::op::{Effect, Reduces};
 use prima::{Class, FrameId, OpDecl, Peer, PersonId, Plane, Reason, Refusal, Stage, StandingId};
 
@@ -37,6 +38,10 @@ pub enum Client {
     #[default]
     Here,
     Address(IpAddr),
+    /// An installation that reaches the home through the link, by its
+    /// tunnel key: each is counted by itself, whatever address the link
+    /// service passes its requests on from.
+    Peer(PeerKey),
 }
 
 impl From<Peer> for Client {
@@ -62,6 +67,7 @@ impl Client {
                     format!("{a:x}:{b:x}:{c:x}:{d:x}::")
                 }
             },
+            Self::Peer(key) => format!("link:{key}"),
         }
     }
 }
@@ -84,6 +90,13 @@ pub(crate) enum Kind {
     Token,
     /// Sending a bot a pairing code that is none.
     Pairing,
+    /// A device's try at being let in over its channel: the answer to its
+    /// hello, a connection or a renewal.
+    Device,
+    /// Posting the ticket a device unlocks a browser with.
+    Ticket,
+    /// Posting a delivery to a webhook.
+    Delivery,
     /// Calling an operation of this effect.
     Call(Effect),
 }
@@ -98,6 +111,9 @@ impl Kind {
             Self::Setup => "setup",
             Self::Token => "token",
             Self::Pairing => "pairing",
+            Self::Device => "device",
+            Self::Ticket => "ticket",
+            Self::Delivery => "delivery",
             Self::Call(Effect::Read) => "call_read",
             Self::Call(Effect::Write) => "call_write",
             Self::Call(Effect::Execute) => "call_execute",
@@ -109,9 +125,14 @@ impl Kind {
     /// The most of it in one window.
     const fn most(self) -> u64 {
         match self {
-            Self::Challenge | Self::SignIn => 30,
-            Self::Account | Self::Invitation | Self::Setup | Self::Token | Self::Pairing => 20,
-            Self::Call(_) => 120,
+            Self::Challenge | Self::SignIn | Self::Device => 30,
+            Self::Account
+            | Self::Invitation
+            | Self::Setup
+            | Self::Token
+            | Self::Pairing
+            | Self::Ticket => 20,
+            Self::Call(_) | Self::Delivery => 120,
         }
     }
 }
@@ -268,8 +289,16 @@ impl Counting for Live {
 impl Core {
     /// Counts all of `tried`, or refuses them and counts none, for whoever
     /// has no transaction of their own yet. A home whose storage is depleted
-    /// counts too.
+    /// counts too. Whoever is past what they may is refused by a look alone:
+    /// only a try that counts takes its turn among the home's writes.
     pub(crate) async fn count(self: &Arc<Self>, tried: Vec<Tried>) -> Result<(), Refusal> {
+        let (core, looked) = (self.clone(), tried.clone());
+        let may = self.store.read(move |tx| {
+            let rows = core.rows(tx);
+            let mut each = looked.iter();
+            each.try_for_each(|tried| core.judge.may(&rows, tried, tx.now()))
+        });
+        may.await?;
         let core = self.clone();
         let counted = self.store.write(Lane::Control, move |tx| {
             let rows = core.rows_mut(tx);
@@ -296,6 +325,11 @@ mod tests {
         assert!(same("2001:db8:1:2::1", "2001:db8:1:2:ffff::9"));
         assert!(!same("2001:db8:1:2::1", "2001:db8:1:3::1"));
         assert_ne!(at("127.0.0.1").network(), Client::Here.network());
+        // An installation is counted by its key, and no two as one.
+        let peer =
+            |byte: u8| Client::Peer(PeerKey::parse(&format!("{byte:02x}").repeat(32)).unwrap());
+        assert_eq!(peer(1).network(), format!("link:{}", "01".repeat(32)));
+        assert_ne!(peer(1).network(), peer(2).network());
         let port = "192.0.2.1:4711".parse().unwrap();
         assert_eq!(Client::from(Peer::Address(port)), at("192.0.2.1"));
         assert_eq!(Client::from(Peer::Process { uid: 7 }), Client::Here);

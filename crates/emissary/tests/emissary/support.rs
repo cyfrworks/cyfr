@@ -6,7 +6,7 @@
 //! else's Aqua in it. And whatever is outside, over connections in memory.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
@@ -85,12 +85,19 @@ pub fn bob_and_device() -> Account {
     bob().with_its_device("bob-recovery")
 }
 
-/// Starts work on the test's own runtime.
-pub struct Spawned;
+/// Starts work on the test's own runtime, and counts what of it is not
+/// done yet.
+#[derive(Clone, Default)]
+pub struct Spawned(Arc<AtomicUsize>);
 
 impl Tasks for Spawned {
     fn effect(&self, _name: &'static str, work: BoxFuture<'static, ()>) {
-        tokio::spawn(work);
+        let going = self.0.clone();
+        going.fetch_add(1, Ordering::Relaxed);
+        tokio::spawn(async move {
+            work.await;
+            going.fetch_sub(1, Ordering::Relaxed);
+        });
     }
 
     fn run(&self, _name: &'static str, work: Work) {
@@ -554,6 +561,8 @@ pub struct House {
     pub clock: Clock,
     pub emissary: Arc<Emissary>,
     pub pinned: Pinned,
+    /// What Emissary started to finish by itself.
+    effects: Spawned,
     _parted: Arc<Parted>,
     _prism: Folder,
 }
@@ -567,6 +576,7 @@ impl House {
     /// does, and that carries chats by `bridges`.
     pub fn with(runs: Scripted, custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
+        let effects = Spawned::default();
         let known = [&alice(), &bob_and_device(), &carol()];
         let directory = Arc::new(Directory::holding(&known));
         let catalog = sanctum::ops::declare(Catalog::default());
@@ -582,7 +592,7 @@ impl House {
             directory: directory.clone(),
             custody: custody.custody(),
             fences: Arc::new(AtWork),
-            tasks: Arc::new(Spawned),
+            tasks: Arc::new(Spawned::default()),
             ..Parts::default()
         };
         let domains = [compendium::DOMAIN, opus::DOMAIN, emissary::DOMAIN];
@@ -634,7 +644,7 @@ impl House {
             compendium.clone(),
             opus.clone(),
             bridges,
-            Arc::new(Spawned),
+            Arc::new(effects.clone()),
             site,
             outside,
         );
@@ -649,9 +659,15 @@ impl House {
             clock,
             emissary: Arc::new(emissary),
             pinned,
+            effects,
             _parted: parted,
             _prism: prism,
         }
+    }
+
+    /// How much of what Emissary started to finish by itself goes on.
+    pub fn working(&self) -> usize {
+        self.effects.0.load(Ordering::Relaxed)
     }
 
     /// A new connection to the home, by `ingress`.
@@ -758,6 +774,11 @@ impl House {
     /// is of, with its athanor filled.
     pub async fn joins(&self, cookie: &str, account: &Account) -> String {
         let code = self.invites(cookie).await;
+        self.joins_by(&code, account).await
+    }
+
+    /// The same by the invitation whose code is `code`.
+    pub async fn joins_by(&self, code: &str, account: &Account) -> String {
         let asked = self.page(Ask::post("/auth/invite", &json!({}))).await;
         assert_eq!(asked.status, 200, "{asked:?}");
         let asked = asked.json()["request"].as_str().unwrap().to_owned();

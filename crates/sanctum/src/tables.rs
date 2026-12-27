@@ -247,6 +247,7 @@ arca::statements! { SanctumTables;
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
     REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL, signing_kid = NULL" where "state <> 'removed'";
     SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "state = 'standing'";
+    SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
     END_EVERY_FRAME = update sanctum_frames set "state = 'ended'" where "state = 'open'";
     FRAMES_OF_SESSION = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE session_id = :session_id AND state = 'open' ORDER BY frame_id";
@@ -2471,7 +2472,9 @@ impl RowsMut<'_, '_> {
 
     /// Takes away everything a declared restore takes from the rows as they
     /// stand, but for the cards that wait or allowed what is not done: each of
-    /// those changes on its own. Who the home lets in, its rules, and who sits where stay.
+    /// those changes on its own, and for the setup token, which is spent
+    /// (`spend_setup`). Who the home lets in, its rules, and who sits where
+    /// stay.
     pub(crate) fn take_away(&self) -> Kept<()> {
         for change in [
             RAISE_PEOPLE,
@@ -2492,6 +2495,13 @@ impl RowsMut<'_, '_> {
             self.run(change, Binds(Vec::new()))?;
         }
         Ok(())
+    }
+
+    /// Spends the home's setup token at `now`, if nobody has: one a
+    /// snapshot held unspent opens nothing. Its row stays, so that the home
+    /// is still one that was given a token.
+    pub(crate) fn spend_setup(&self, now: u64) -> Kept<()> {
+        self.run(SPEND_SETUP, Binds(vec![("spent_at", number(now))]))
     }
 
     /// Takes the restore `id` for done, as the last thing its transaction

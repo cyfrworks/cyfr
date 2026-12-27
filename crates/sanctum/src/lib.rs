@@ -306,6 +306,14 @@ impl Sanctum {
         Devices::new(self.core.clone())
     }
 
+    /// Counts one delivery to a webhook from `client`, or refuses it past
+    /// what one posts in a minute: before anything of it is read or kept,
+    /// whichever webhook it names and whether there is one.
+    pub async fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
+        let tried = rates::Tried::from(client, rates::Kind::Delivery);
+        self.core.count(vec![tried]).await
+    }
+
     pub fn flow(&self) -> Flow {
         Flow::new(self.core.clone())
     }

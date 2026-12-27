@@ -415,11 +415,15 @@ impl Link {
             report: None,
             drops,
         });
+        let changed = self.core.link.changed.subscribe();
+        // What changed before it opened is nothing it reported a peer by.
+        let read = Some(*changed.borrow());
         Channel {
             link: Self::new(self.core.clone()),
             id,
             dropped,
-            changed: self.core.link.changed.subscribe(),
+            changed,
+            read,
         }
     }
 
@@ -461,15 +465,14 @@ impl Link {
         let id = state.number();
         let held = Held { id, over, joining };
         state.sockets.entry(peer).or_default().push(held);
-        let mut changed = self.core.link.changed.subscribe();
-        // What changed before now is read at once.
-        changed.mark_changed();
         Ok(Tracked {
             link: Self::new(self.core.clone()),
             peer,
             id,
             ended,
-            changed,
+            changed: self.core.link.changed.subscribe(),
+            // How the peer stands now is read at once.
+            read: None,
         })
     }
 
@@ -520,6 +523,10 @@ pub struct Channel {
     id: u64,
     dropped: mpsc::UnboundedReceiver<PeerKey>,
     changed: watch::Receiver<u64>,
+    /// The last change its peers were read again after. One that waits is
+    /// read by whoever asks next, though the one that heard of it stopped
+    /// before it had.
+    read: Option<u64>,
 }
 
 impl Channel {
@@ -556,24 +563,29 @@ impl Channel {
     /// that this channel last reported is read again first.
     pub async fn dropped(&mut self) -> PeerKey {
         loop {
+            let change = *self.changed.borrow_and_update();
+            if self.read != Some(change) {
+                let peers = {
+                    let state = self.link.state();
+                    let own = state.channels.iter().find(|open| open.id == self.id);
+                    let reported = own.and_then(|open| open.report.as_ref());
+                    let reported = reported.into_iter().flat_map(BTreeMap::keys);
+                    let held = state.sockets.keys();
+                    let mut peers: Vec<_> = held.chain(reported).copied().collect();
+                    peers.sort_unstable();
+                    peers.dedup();
+                    peers
+                };
+                self.link.read_again(peers).await;
+                // Whoever stops waiting before this has it read again.
+                self.read = Some(change);
+            }
             match first(self.dropped.recv(), self.changed.changed()).await {
                 First::This(Some(peer)) => return peer,
                 // Neither is gone for as long as this is kept.
                 First::This(None) | First::That(Err(_)) => return std::future::pending().await,
                 First::That(Ok(())) => {}
             }
-            let peers = {
-                let state = self.link.state();
-                let own = state.channels.iter().find(|open| open.id == self.id);
-                let reported = own.and_then(|open| open.report.as_ref());
-                let reported = reported.into_iter().flat_map(BTreeMap::keys);
-                let held = state.sockets.keys();
-                let mut peers: Vec<_> = held.chain(reported).copied().collect();
-                peers.sort_unstable();
-                peers.dedup();
-                peers
-            };
-            self.link.read_again(peers).await;
         }
     }
 }
@@ -592,6 +604,9 @@ pub struct Tracked {
     id: u64,
     ended: Token,
     changed: watch::Receiver<u64>,
+    /// The last change the peer was read again after, as a channel keeps
+    /// it. None before the first.
+    read: Option<u64>,
 }
 
 impl Tracked {
@@ -599,12 +614,17 @@ impl Tracked {
     /// it is joining and this was not opened as a joining peer's.
     pub async fn ended(&mut self) {
         loop {
+            let change = *self.changed.borrow_and_update();
+            if self.read != Some(change) {
+                self.link.read_again(vec![self.peer]).await;
+                // Whoever stops waiting before this has it read again.
+                self.read = Some(change);
+            }
             match first(self.ended.cancelled(), self.changed.changed()).await {
                 First::This(()) => return,
                 First::That(Err(_)) => return std::future::pending().await,
                 First::That(Ok(())) => {}
             }
-            self.link.read_again(vec![self.peer]).await;
         }
     }
 
