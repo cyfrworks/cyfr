@@ -58,10 +58,16 @@ base() {
 
 image() {
   local tag="$1" context uid
-  # The engine's bind-mounted Serve file and the proof's mutation binaries
-  # keep the host user's private modes. Run as that same non-root uid.
+  # On V1, the engine's bind-mounted Serve file and the proof's mutation
+  # binaries keep the host user's private modes, so the stand-in runs as that
+  # non-root uid. On V2, deploy/v2/docker-compose.yml runs tailscale as
+  # 0:10001 with all capabilities dropped (matching real tailscale/tailscale's
+  # uid 0) while the engine makes the Serve directory world-readable.
   uid="$(id -u)"
   [ "$uid" != 0 ] || fail "build the stand-in as a non-root host user, whose private bind mounts it reads"
+  if [ "${RELEASE_BOOT_STACK:-}" = v2 ]; then
+    uid=0
+  fi
   context="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin-XXXXXX")"
   trap 'rm -rf "$context"' RETURN
   binary "$context/standin"

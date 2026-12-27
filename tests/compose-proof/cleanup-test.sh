@@ -233,5 +233,31 @@ else
   check "a kept scratch directory carries the mark the sweep leaves it for" no
 fi
 
+rm -rf "$scratch/work" "$scratch/calls" "$scratch/err"
+mkdir -p "$scratch/work"
+: >"$scratch/calls"
+CALLS="$scratch/calls" WORK="$scratch/work" CLEANUP="$here/cleanup.sh" COMPOSE_PROOF_CLEANUP_PAUSE=0 \
+  bash -c '
+    set -euo pipefail
+    RUN=cyfr-compose-proof-v2 IMAGE=cyfrd:scratch CHOWN_IMAGE=debian:trixie-slim UPSTREAM=""
+    STANDIN_IMAGE=""
+    compose() { return 0; }
+    docker() {
+      case "$1" in
+        run) echo "docker run $*" >>"$CALLS" ;;
+        *) return 0 ;;
+      esac
+    }
+    . "$CLEANUP"
+    trap cleanup EXIT
+    exit 0
+  ' >/dev/null 2>"$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && grep -q -- "--entrypoint chown debian:trixie-slim" "$scratch/calls" && ! grep -q "cyfrd:scratch" "$scratch/calls"; then
+  check "CHOWN_IMAGE overrides IMAGE when reclaiming a scratch directory" ok
+else
+  check "CHOWN_IMAGE overrides IMAGE when reclaiming a scratch directory" no
+fi
+
 echo "$cases cases, $failures failed"
 [ "$failures" -eq 0 ]

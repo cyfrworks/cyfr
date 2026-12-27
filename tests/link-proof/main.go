@@ -16,17 +16,25 @@
 //	link-proof dial PATH
 //	    opens the Unix socket PATH: exit 0 once it opens, 3 when it is
 //	    refused for permission, 1 for any other failure
+//	link-proof probe --socket PATH --host HOST --path URLPATH [--peer KEY...]
+//	    sends GET URLPATH with Host: HOST and one X-Cyfr-Link-Peer per --peer
+//	    over the Unix socket PATH, printing the HTTP status code
 //
 // Its tailcat and tailscale.com are the versions apps/codex/go.mod pins,
 // which run.sh holds before it builds.
 package main
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -43,6 +51,8 @@ func main() {
 		err = ask(os.Args[2:])
 	case "dial":
 		err = dial(os.Args[2:])
+	case "probe":
+		err = probe(os.Args[2:])
 	default:
 		usage()
 	}
@@ -53,8 +63,59 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: link-proof relay|hold|ask|dial ...")
+	fmt.Fprintln(os.Stderr, "usage: link-proof relay|hold|ask|dial|probe ...")
 	os.Exit(2)
+}
+
+type multiFlag []string
+
+func (m *multiFlag) String() string { return fmt.Sprint([]string(*m)) }
+func (m *multiFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
+}
+
+// probe sends GET path with Host host and one X-Cyfr-Link-Peer header per
+// --peer over the Unix socket at --socket, printing the HTTP status code.
+func probe(args []string) error {
+	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
+	sock := fs.String("socket", "", "the Unix socket path")
+	host := fs.String("host", "", "the Host header")
+	urlPath := fs.String("path", "/", "the request path")
+	var peers multiFlag
+	fs.Var(&peers, "peer", "an X-Cyfr-Link-Peer header value (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *sock == "" || *host == "" {
+		return errors.New("usage: link-proof probe --socket PATH --host HOST --path URLPATH [--peer KEY...]")
+	}
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", *sock)
+			},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequest(http.MethodGet, "http://"+*host+*urlPath, nil)
+	if err != nil {
+		return err
+	}
+	req.Host = *host
+	for _, p := range peers {
+		req.Header.Add(peerHeader, p)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	fmt.Printf("%d\n", resp.StatusCode)
+	return nil
 }
 
 // dial opens the Unix socket at its one argument and closes it again.

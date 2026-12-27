@@ -331,6 +331,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr/stack_shape_test.exs", ~w(boot profiles)},
       {"tests/compose-proof/predicates.sh", ~w(derive profiles words)},
       {"tests/compose-proof/run.sh", ~w(refusals boot)},
+      {"tests/compose-proof/v2.sh", ~w(refusals boot)},
       {"tests/release-boot/access-test.sh", ~w(boot)},
       {"tests/release-boot/boot.sh", ~w(boot)}
     ],
@@ -690,6 +691,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/locus_roles_test.exs", ~w(release roles)},
       {"tests/builder-image/stack.py", ~w(release roles)},
       {"tests/compose-proof/run.sh", ~w(release)},
+      {"tests/imagesuite_test.py", ~w(release)},
       {"tests/locus-backends-image/harness.py", ~w(release roles)},
       {"tests/locus-backends-image/roles.py", ~w(roles)},
       {"tests/locus-backends-image/roles_update.py", ~w(roles)},
@@ -910,16 +912,43 @@ defmodule Cyfr.CrossLanguageDriftTest do
   # The files under a test path that name a vector file outside a comment
   # line and read none of it, each with what it does with the name. Exact:
   # an entry the scan no longer finds fails as well.
-  @named_not_read %{
-    {"keeper_protocol.json", "tests/builder-image/memory.py"} =>
-      "its docstring names the protocol its keeper client speaks",
-    {"locus_builds.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>
-      "a planted harness text that reads it, for the drift check's own case",
-    {"locus_roles.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>
-      "the drift check holds every image harness to reading it",
-    {"wire_json.json", "tests/wasm/hostile/big_integer.wat"} =>
-      "its comment names the bound its guest answers past"
-  }
+  @named_not_read Map.merge(
+                    %{
+                      {"keeper_protocol.json", "tests/builder-image/memory.py"} =>
+                        "its docstring names the protocol its keeper client speaks",
+                      {"locus_builds.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>
+                        "a planted harness text that reads it, for the drift check's own case",
+                      {"locus_roles.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>
+                        "the drift check holds every image harness to reading it",
+                      {"wire_json.json", "tests/wasm/hostile/big_integer.wat"} =>
+                        "its comment names the bound its guest answers past"
+                    },
+                    Map.new(
+                      ~w(
+                        access.json
+                        authority_wire.json
+                        brain_wire.json
+                        browser_frames.json
+                        host_api.json
+                        keeper_protocol.json
+                        link.json
+                        locus_backends.json
+                        locus_builds.json
+                        locus_pool.json
+                        locus_roles.json
+                        locus_settings.json
+                        restore_barrier.json
+                        runner_control.json
+                        runner_relay.json
+                        worker_api.json
+                        worker_auth.json
+                      ),
+                      fn vector ->
+                        {{vector, "crates/workspace-check/src/affected.rs"},
+                         "the V2 CI suite router names this fixture path to trigger its suite and reads no vector data"}
+                      end
+                    )
+                  )
 
   # Every tracked or new file under a test path (a test/ or tests/
   # directory, a Go `_test.go`, a `.test.mjs` or a Rust `.rs` file), but
