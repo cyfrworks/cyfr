@@ -131,28 +131,39 @@ async function cmdShutdownCreate(cfg) {
 }
 
 async function cmdShutdownHold(cfg) {
-  const session = await openSession({ ...cfg, within: 600_000 });
+  const session = await openSession({ ...cfg, within: 90_000 });
   const sync = await session.sync();
   const cards = sync.sub("system.cards");
   await new Promise((r) => setTimeout(r, 150));
   writeFileSync(cfg.ready_file, "ready\n");
 
+  let streamOk = false;
   const streamDone = sync.over.then((end) => {
+    streamOk = true;
     writeFileSync(cfg.stream_end, `0 ${(Date.now() / 1000).toFixed(3)} ${JSON.stringify(end)}\n`);
   });
 
+  let callOk = false;
   const callDone = session
     .call("toolserver.call", { server: cfg.server, tool: "hold", arguments: {} })
     .then(
-      (ok) => writeFileSync(cfg.task_end, `0 ${(Date.now() / 1000).toFixed(3)} ${JSON.stringify(ok)}\n`),
+      (ok) => {
+        callOk = true;
+        writeFileSync(cfg.task_end, `0 ${(Date.now() / 1000).toFixed(3)} ${JSON.stringify(ok)}\n`);
+      },
       (err) => {
         const msg = err instanceof Refused ? `${err.status} ${err.rejection?.reason}` : err.message;
-        writeFileSync(cfg.task_end, `1 ${(Date.now() / 1000).toFixed(3)} ${msg}\n`);
+        const timedOut = !((err instanceof Refused)) && /timed out|aborted/i.test(msg);
+        callOk = !timedOut;
+        writeFileSync(cfg.task_end, `${timedOut ? 2 : 1} ${(Date.now() / 1000).toFixed(3)} ${msg}\n`);
       },
     );
 
   void cards;
-  await Promise.allSettled([streamDone, callDone]);
+  await Promise.all([streamDone, callDone]);
+  if (!streamOk || !callOk) {
+    throw new Error(`shutdown-hold did not close cleanly (streamOk=${streamOk}, callOk=${callOk})`);
+  }
 }
 
 async function cmdRuntimeFiles(cfg) {

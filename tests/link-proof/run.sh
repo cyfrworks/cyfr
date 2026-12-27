@@ -89,6 +89,13 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 STACK="${RELEASE_BOOT_STACK:-v1}"
+case "$STACK" in
+  v1 | v2) ;;
+  *)
+    echo "::error::RELEASE_BOOT_STACK must be unset, 'v1', or 'v2' (got '$STACK')" >&2
+    exit 2
+    ;;
+esac
 if [ "$STACK" = v2 ]; then
   IMAGE="${LINK_PROOF_IMAGE:-cyfrd:ci}"
   LOCUS_IMAGE="${LINK_PROOF_LOCUS_IMAGE:-debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0}"
@@ -247,8 +254,12 @@ v2_held_link() {
   field CYFR_LINK_TEXT "$(compose exec -T cyfrd /usr/local/bin/cyfrd admin link-text --description /srv/cyfr/home/home.json </dev/null 2>/dev/null || true)"
 }
 
+v2_one_off_name() {
+  printf '%s-%s-%s\n' "$RUN" "$1" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+}
+
 v2_region_exec() {
-  docker run --rm --network none -v "${RUN}_link-state:/var/lib/cyfr-link:ro" "$LOCUS_IMAGE" "$@"
+  docker run --rm --name "$(v2_one_off_name region)" --network none -v "${RUN}_link-state:/var/lib/cyfr-link:ro" "$LOCUS_IMAGE" "$@"
 }
 
 v2_person() {
@@ -286,7 +297,7 @@ through_socket() {
   shift
   if [ "$STACK" = v2 ]; then
     for peer in "$@"; do peer_args+=(--peer "$peer"); done
-    docker run --rm --network none --user 10001:10001 \
+    docker run --rm --name "$(v2_one_off_name probe)" --network none --user 10001:10001 \
       -v "${RUN}_link-socket:/run/cyfr-link" -v "$WORK/bin/link-proof:/link-proof:ro" \
       --entrypoint /link-proof "$IMAGE" probe --socket "$SOCKET" --host "$HOSTPORT" --path "$path" \
       ${peer_args[@]+"${peer_args[@]}"}
@@ -338,7 +349,7 @@ step "the command line and the proof's program, built from this tree"
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/relay"
 chmod 755 "$WORK/relay"
 if [ "$STACK" = v2 ]; then
-  docker image inspect "$LOCUS_IMAGE" >/dev/null 2>&1 || docker pull --quiet "$LOCUS_IMAGE" >/dev/null
+  docker image inspect "$LOCUS_IMAGE" >/dev/null 2>&1 || "$ROOT/scripts/ci/retry.sh" -- docker pull --quiet "$LOCUS_IMAGE" >/dev/null
   (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -tags cyfr_v2 -o "$CYFR" .) || fail "the V2 command line did not build"
 else
   (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -o "$CYFR" .) || fail "the command line did not build"
@@ -423,8 +434,8 @@ PY
   await "the stand-in to serve" 60 standin_serves
   cyfr_cli up --no-pull </dev/null >"$WORK/up.log" 2>&1 ||
     fail "cyfr up failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' -e '/setup#' "$WORK/up.log" | tail -n 30)"
-  setup_line="$(grep -m1 -oE 'https?://[^[:space:]]+/setup#[0-9a-f]{64}|cyfr://link/1/[0-9]+/tc[^[:space:]]+/setup#[0-9a-f]{64}' "$WORK/up.log" || true)"
-  [ -n "$setup_line" ] || fail "cyfr up printed no setup link: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
+  setup_line="$(grep -m1 -oE "http://localhost:${PORT}/setup#[0-9a-f]{64}" "$WORK/up.log" || true)"
+  [ -n "$setup_line" ] || fail "cyfr up printed no V2 setup link for http://localhost:${PORT}/setup#<64-hex>: $(grep -v -e 'cyfr://' -e '[█▀▄]' -e '/setup#' "$WORK/up.log" | tail -n 20)"
   SETUP_TOKEN="${setup_line##*/setup#}"
   [[ "$SETUP_TOKEN" =~ ^[0-9a-f]{64}$ ]] || fail "the setup link carried no 64-hex token"
   link_held() { [ -n "$(v2_held_link)" ]; }
@@ -447,7 +458,7 @@ PY
   ok "the stand-in served https://tailcat.dev/derpmap.json $asked time(s), each a GET with Tailcat-Mode: server"
   link="$(v2_held_link)"
   [[ $link == "cyfr://link/1/$PORT/tc"* ]] || fail "the link cyfrd holds is not a link to port $PORT"
-  tunnel_host="$(docker run --rm --network none -v "$WORK/data/home:/home:ro" "$LOCUS_IMAGE" sh -c 'cat /home/home.json' |
+  tunnel_host="$(docker run --rm --name "$(v2_one_off_name home-json)" --network none -v "$WORK/data/home:/home:ro" "$LOCUS_IMAGE" sh -c 'cat /home/home.json' |
     python3 -I -c 'import json, sys; print(json.load(sys.stdin)["listeners"]["tunnel"]["hosts"][0])')"
   [ -n "$tunnel_host" ] || fail "home.json names no tunnel listener host"
   HOSTPORT="$tunnel_host:$PORT"

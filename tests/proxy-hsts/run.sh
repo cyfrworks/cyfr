@@ -52,6 +52,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 STACK="${RELEASE_BOOT_STACK:-v1}"
+case "$STACK" in
+  v1 | v2) ;;
+  *)
+    echo "::error::RELEASE_BOOT_STACK must be unset, 'v1', or 'v2' (got '$STACK')" >&2
+    exit 2
+    ;;
+esac
 TLS_HOST=cyfr.test
 # Not the proxy listener's default, so the proxy must read CYFR_PROXY_PORT
 # to reach it (V1).
@@ -131,7 +138,7 @@ else
 fi
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  docker pull --quiet "$IMAGE" >/dev/null || missing "the image $IMAGE (absent here, and the pull failed)"
+  "$ROOT/scripts/ci/retry.sh" -- docker pull --quiet "$IMAGE" >/dev/null || missing "the image $IMAGE (absent here, and the pull failed)"
 fi
 
 RUN="${PROOF_RUN_PREFIX:-}cyfr-proxy-hsts-$$"
@@ -146,7 +153,9 @@ cleanup() {
   if [ "${#CONTAINERS[@]}" -gt 0 ]; then
     docker rm -f -v "${CONTAINERS[@]}" >/dev/null 2>&1 || true
   fi
-  docker volume rm -f "$EDGE_VOL" >/dev/null 2>&1 || true
+  if [ "$STACK" = v2 ]; then
+    docker volume rm -f "$EDGE_VOL" >/dev/null 2>&1 || true
+  fi
   docker network rm "$NET" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }

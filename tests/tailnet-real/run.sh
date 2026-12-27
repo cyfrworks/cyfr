@@ -216,6 +216,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 STACK="${RELEASE_BOOT_STACK:-v1}"
+case "$STACK" in
+  v1 | v2) ;;
+  *)
+    echo "::error::RELEASE_BOOT_STACK must be unset, 'v1', or 'v2' (got '$STACK')" >&2
+    exit 2
+    ;;
+esac
 COMPOSE_FILE="$ROOT/docker-compose.yml"
 [ "$STACK" != v2 ] || COMPOSE_FILE="$ROOT/deploy/v2/docker-compose.yml"
 RUN="cyfr-tailnet-real-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
@@ -493,6 +500,11 @@ done
 ok "with its container and state removed, the key joined the machine again as $name2 ($id2), another node, and Serve serves it"
 
 step "every check held: $IMAGE is verified"
-printf '%s\n' "$IMAGE" >"$ROOT/tests/tailnet-real/verified-image"
-echo "wrote tests/tailnet-real/verified-image: $IMAGE"
+if [ "$STACK" = v2 ]; then
+  printf '%s\n' "$IMAGE" >"$ROOT/tests/tailnet-real/verified-image-v2"
+  echo "wrote tests/tailnet-real/verified-image-v2: $IMAGE"
+else
+  printf '%s\n' "$IMAGE" >"$ROOT/tests/tailnet-real/verified-image"
+  echo "wrote tests/tailnet-real/verified-image: $IMAGE"
+fi
 [ -n "$shared_login" ] || echo "the sharing check was skipped: TAILNET_REAL_SHARED_LOGIN is unset"

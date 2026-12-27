@@ -908,12 +908,20 @@ class V2Compose(unittest.TestCase):
             table = json.load(handle)
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("RELEASE_BOOT_STACK", None)
+            os.environ.pop("CYFR_NET", None)
             self.assertFalse(imagesuite.is_v2())
             v1 = imagesuite.release_of(table)
             self.assertEqual(v1["host_api_port"], 4000)
             self.assertTrue(imagesuite.compose_source().endswith(os.sep + "docker-compose.yml"))
             self.assertNotIn("deploy", imagesuite.compose_source())
+        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v1"}, clear=False):
+            self.assertFalse(imagesuite.is_v2())
+        for bad in ("V2", "v3", "bogus"):
+            with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": bad}, clear=False):
+                with self.assertRaises(SystemExit):
+                    imagesuite.is_v2()
         with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2"}, clear=False):
+            os.environ.pop("CYFR_NET", None)
             self.assertTrue(imagesuite.is_v2())
             v2 = imagesuite.release_of(table)
             self.assertEqual(v2["endpoint_address"], "172.16.241.130")
@@ -931,6 +939,26 @@ class V2Compose(unittest.TestCase):
             self.assertNotIn("../../apps/locus/keeper/seccomp/", text)
             self.assertIn("seccomp=./container.seccomp.json", text)
             self.assertIn("seccomp=./keeper.seccomp.json", text)
+        with mock.patch.dict(os.environ, {"RELEASE_BOOT_STACK": "v2", "CYFR_NET": "172.16.242"}, clear=False):
+            custom = imagesuite.release_of(table)
+            self.assertEqual(custom["endpoint_address"], "172.16.242.130")
+            self.assertEqual(custom["host_api_address"], "172.16.242.2")
+            self.assertEqual(custom["host_api_port"], 4300)
+            self.assertEqual(custom["subnet"], "172.16.242.0/25")
+
+    def test_runtime_and_roles_overlays_clear_unused_guard_host_api(self):
+        with open(os.path.join(os.path.dirname(TESTS), "deploy", "v2", "docker-compose.yml"), encoding="utf-8") as handle:
+            shipped = handle.read()
+        self.assertIn("LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300", shipped)
+        self.assertIn("CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300", shipped)
+        for rel in (
+            os.path.join("locus-runtime-image", "compose.runtime.yml"),
+            os.path.join("locus-backends-image", "compose.roles.yml"),
+        ):
+            with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn("LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}", text)
+            self.assertIn("- CYFR_GUARD_HOST_API=", text)
 
 
 if __name__ == "__main__":

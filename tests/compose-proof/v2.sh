@@ -44,7 +44,10 @@ while [ $# -gt 0 ]; do
     *) usage ;;
   esac
 done
-case "|$CASES|" in *"|$CASE|"*) ;; *) usage ;; esac
+case "$CASE" in
+  bind | modes | interrupt | restore-identity | shutdown | restore | restore-person | enterprise | runtime | update | update-refused | update-fail | update-interrupt) ;;
+  *) usage ;;
+esac
 if [ "$CASE" = runtime ] || [ "$CASE" = update ] || [ "$CASE" = update-refused ] || [ "$CASE" = update-fail ] || [ "$CASE" = update-interrupt ]; then
   [ -n "$LOCUS_IMAGE" ] || { echo "error: --case $CASE requires --locus-image" >&2; exit 2; }
 fi
@@ -246,10 +249,22 @@ cli_pid() {
   cat "$WORK/$1.pid"
 }
 
+# Redacts setup link tokens, cyfr:// links and QR block characters from logs
+# before printing them in failure messages.
+redact_log() {
+  sed -E 's|/setup#[0-9a-f]{64}|/setup#<redacted>|g; s|cyfr://[^[:space:]]+|cyfr://<redacted>|g' "$1" |
+    grep -v '[█▀▄]'
+}
+
+# Prefixed container name for one-off `docker run --rm` containers.
+one_off_name() {
+  printf '%s-%s-%s\n' "$RUN" "$1" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+}
+
 cli_ok() {
   local name="$1" status=0
   cli_run "$@" || status=$?
-  [ "$status" -eq 0 ] || fail "cyfr ${*:2} exited $status: $(tail -n 30 "$WORK/$name.log")"
+  [ "$status" -eq 0 ] || fail "cyfr ${*:2} exited $status: $(redact_log "$WORK/$name.log" | tail -n 30)"
 }
 
 # shellcheck disable=SC2016
@@ -358,7 +373,8 @@ await_open() {
 }
 
 read_home_json() {
-  docker run --rm --network none --user 10001:10001 -v "$WORK/data/home:/srv/cyfr/home:ro" "$CHOWN_IMAGE" \
+  docker run --rm --name "$(one_off_name home-json)" --network none --user 10001:10001 \
+    -v "$WORK/data/home:/srv/cyfr/home:ro" "$CHOWN_IMAGE" \
     cat /srv/cyfr/home/home.json
 }
 
@@ -412,7 +428,7 @@ for line in sys.stdin.read().replace("\r", "").splitlines():
 # namespace (cyfrd is FROM scratch, so a helper joins its network namespace).
 listening() {
   local cid="$1" port="$2"
-  docker run --rm --network "container:$cid" "$CHOWN_IMAGE" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+  docker run --rm --name "$(one_off_name tcp)" --network "container:$cid" "$CHOWN_IMAGE" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
     python3 -I -c '
 import socket, sys
 want = int(sys.argv[1])
@@ -441,7 +457,7 @@ print(" ".join(seen))
 # network namespace.
 listening_unix() {
   local cid="$1" sock="$2"
-  docker run --rm --network "container:$cid" "$CHOWN_IMAGE" cat /proc/net/unix 2>/dev/null |
+  docker run --rm --name "$(one_off_name unix)" --network "container:$cid" "$CHOWN_IMAGE" cat /proc/net/unix 2>/dev/null |
     awk -v s="$sock" '$6 == "01" && $8 == s { found = 1 } END { exit !found }'
 }
 
@@ -512,7 +528,8 @@ setup_person() {
   }))' "$ACCOUNTS_FILE" "$DIR_PORT" "$PERSON_NAME" "$port" "$SETUP_TOKEN")")" || fail "person setup failed"
   PERSON_ATHANOR="$(jget "$res" athanor)"
   PERSON_COOKIE="$(jget "$res" cookie)"
-  [ -n "$PERSON_ATHANOR" ] && [ "$PERSON_ATHANOR" != null ] || fail "setup returned no athanor: $res"
+  [ -n "$PERSON_ATHANOR" ] && [ "$PERSON_ATHANOR" != null ] || fail "setup returned no athanor (cookie redacted)"
+  [ -n "$PERSON_COOKIE" ] && [ "$PERSON_COOKIE" != null ] || fail "setup returned no session cookie"
   ok "set up $PERSON_NAME ($PERSON_ATHANOR)"
 }
 
@@ -923,6 +940,19 @@ project_new() {
 
   if update_case; then
     PROOF_NET="172.16.241"
+    python3 -I - "$PROOF_NET" <<'PY' || fail "update cases require free subnet ${PROOF_NET}.0/24 (pinned by scripts/v2/release/scaffold.sh)"
+import subprocess, sys
+prefix = sys.argv[1] + "."
+ids = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).split()
+for net_id in ids:
+    info = subprocess.check_output(
+        ["docker", "network", "inspect", net_id, "--format", "{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}"],
+        text=True, stderr=subprocess.DEVNULL,
+    ).strip()
+    if prefix in info:
+        sys.stderr.write(f"subnet {prefix}0/24 is already held by Docker network: {info}\n")
+        sys.exit(1)
+PY
     update_releases
     step "extracting old V2 release scaffold and writing .env"
     tar -xzf "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" -C "$WORK" || fail "old V2 scaffold did not extract"
@@ -930,6 +960,9 @@ project_new() {
   else
     PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for V2 compose proof"
     step "laying down V2 stack files and writing .env via cyfr up (net ${PROOF_NET}.0/24)"
+    if ! docker image inspect "$DEBIAN_HELPER" >/dev/null 2>&1; then
+      "$ROOT/scripts/ci/retry.sh" -- docker pull --quiet "$DEBIAN_HELPER" >/dev/null || fail "could not pull $DEBIAN_HELPER"
+    fi
     cp "$ROOT/apps/locus/keeper/seccomp/keeper.json" "$WORK/keeper.seccomp.json"
     cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$WORK/container.seccomp.json"
     cp "$ROOT/deploy/v2/.env.example" "$WORK/.env.example"
@@ -1095,23 +1128,22 @@ bind_checks() {
   ok "loopback /api/health/ready and /api/health -> 200"
   if docker network inspect "${RUN}_edge" >/dev/null 2>&1; then
     answer="$(fetched "$(from_network edge "http://${PROOF_NET}.130:$port/api/health")")"
-    case "$(jget "$answer" error)" in refused | timeout | failed) ;; *) fail "edge reached cyfrd:$port: $answer" ;; esac
+    case "$(jget "$answer" error)" in refused | timeout) ;; *) fail "edge reached cyfrd:$port: $answer" ;; esac
   fi
   answer="$(fetched "$(from_network teller "http://${PROOF_NET}.130:$port/api/health")")"
-  case "$(jget "$answer" error)" in refused | timeout | failed) ;; *) fail "teller reached cyfrd:$port: $answer" ;; esac
+  case "$(jget "$answer" error)" in refused | timeout) ;; *) fail "teller reached cyfrd:$port: $answer" ;; esac
   answer="$(fetched "$(from_network locus "http://${PROOF_NET}.130:$port/api/health")")"
-  case "$(jget "$answer" error)" in refused | timeout | failed) ;; *) fail "locus reached cyfrd:$port: $answer" ;; esac
+  case "$(jget "$answer" error)" in refused | timeout) ;; *) fail "locus reached cyfrd:$port: $answer" ;; esac
   gateway="$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | awk '{print $1}')"
   answer="$(fetched "$(from_network bridge "http://${PROOF_NET}.130:$port/api/health")")"
-  case "$(jget "$answer" error)" in refused | timeout | failed) ;; *) fail "bridge reached cyfrd:$port: $answer" ;; esac
+  case "$(jget "$answer" error)" in refused | timeout) ;; *) fail "bridge reached cyfrd:$port: $answer" ;; esac
   answer="$(fetched "$(from_network bridge "http://$gateway:$port/api/health")")"
-  case "$(jget "$answer" error)" in refused | timeout | failed) ;; *) fail "bridge reached gateway:$port: $answer" ;; esac
+  case "$(jget "$answer" error)" in refused | timeout) ;; *) fail "bridge reached gateway:$port: $answer" ;; esac
   hostip="$(host_address)"
-  if [ -n "$hostip" ]; then
-    local st=0
-    curl -sS -o /dev/null -w '%{http_code}' -m 5 "http://$hostip:$port/api/health" >/dev/null 2>&1 || st=$?
-    [ "$st" -eq 7 ] || fail "host address $hostip:$port did not refuse (curl $st)"
-  fi
+  [ -n "$hostip" ] || fail "this host has no non-loopback IPv4 address outside Docker's bridges to ask"
+  local st=0
+  curl -sS -o /dev/null -w '%{http_code}' -m 5 "http://$hostip:$port/api/health" >/dev/null 2>&1 || st=$?
+  [ "$st" -eq 7 ] || fail "host address $hostip:$port did not refuse (curl $st)"
   answer="$(fetched "$(from_network locus "http://${PROOF_NET}.2:4300/")")"
   [[ "$(jget "$answer" status)" =~ ^[0-9]{3}$ ]] || fail "locus network did not reach host API ${PROOF_NET}.2:4300: $answer"
   ok "isolation holds and locus reaches host API ${PROOF_NET}.2:4300"
@@ -1120,15 +1152,18 @@ bind_checks() {
   case "$kind" in
     domain)
       front="$(compose port caddy 80)"
-      curl -fsS -m 10 -H "host: $(env_value CYFR_HOST)" "http://$front/api/health/ready" >/dev/null ||
+      curl -fsS -m 10 -H "host: $(env_value CYFR_HOST)" "http://$front/api/health/ready" >"$WORK/caddy-ready.json" ||
         fail "readiness through Caddy failed"
-      local bad_code
-      bad_code="$(curl -sS -o /dev/null -w '%{http_code}' -m 10 -H 'host: wrong.example' "http://$front/api/health")"
-      [ "$bad_code" = 421 ] || [ "$bad_code" = 200 ] || true
-      # Note: Caddy's single site block only answers CYFR_HOST; asking cyfrd directly on proxy port with foreign Host answers 421.
+      [ -s "$WORK/caddy-ready.json" ] || fail "readiness through Caddy returned an empty body"
+      local bad_code bad_body
+      rm -f "$WORK/caddy-wrong.head" "$WORK/caddy-wrong.body"
+      bad_code="$(curl -sS -D "$WORK/caddy-wrong.head" -o "$WORK/caddy-wrong.body" -w '%{http_code}' -m 10 -H 'host: wrong.example' "http://$front/api/health")"
+      bad_body="$(cat "$WORK/caddy-wrong.body")"
+      [ -z "$bad_body" ] && [ -z "$(hsts_in "$(cat "$WORK/caddy-wrong.head")")" ] ||
+        fail "Caddy proxied or answered foreign Host wrong.example (status $bad_code, body '$bad_body')"
       bad_code="$(curl -sS -o /dev/null -w '%{http_code}' -m 10 -H 'host: wrong.example' "http://$(published)/api/health")"
       [ "$bad_code" = 421 ] || fail "foreign Host answered $bad_code, not 421"
-      ok "Caddy serves $(env_value CYFR_HOST) and foreign Host answers 421"
+      ok "Caddy serves $(env_value CYFR_HOST) alone and foreign Host answers 421 at cyfrd"
       ;;
     tailnet)
       standin_ca
@@ -1247,6 +1282,16 @@ modes_domain_checks() {
   unsigned="$plain"
   signed="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --header "cookie: cyfr_session=$BROWSER_COOKIE" --body '{}' "http://caddy:80/api/v2/call/athanor.get")")"
   why="$(v2_cookie_holds "$unsigned" "$signed" "$PERSON_ATHANOR")" || fail "domain cookie check: $why"
+  # Positive control: confirm PERSON_COOKIE is still live on the loopback listener
+  # before asserting that Caddy/domain rejects it.
+  local lo_code lo_body
+  lo_body="$(curl -sS -m 10 -X POST -H "host: localhost:$port" -H "origin: http://localhost:$port" \
+    -H 'content-type: application/json' -H "cookie: cyfr_session=$PERSON_COOKIE" \
+    -w '\n%{http_code}' --data '{}' "http://$(published)/api/v2/call/athanor.get")"
+  lo_code="$(printf '%s\n' "$lo_body" | tail -n 1)"
+  lo_body="$(printf '%s\n' "$lo_body" | sed '$d')"
+  [ "$lo_code" = 200 ] && [ "$(jget "$lo_body" athanor athanor)" = "$PERSON_ATHANOR" ] ||
+    fail "positive control failed: loopback cookie did not open localhost ($lo_code)"
   # Loopback session cookie must not open http://proof-home.example
   local leak
   leak="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --header "cookie: cyfr_session=$PERSON_COOKIE; __Host-cyfr_session=$PERSON_COOKIE" --body '{}' "http://caddy:80/api/v2/call/athanor.get")")"
@@ -1266,8 +1311,10 @@ modes_tailnet_checks() {
   name="$(env_value CYFR_HOST)"
 
   # HSTS on 200, 404, 401; 421 + no HSTS for loopback hosts
-  for path in /api/health /proof-no-such-route; do
+  for spec in "/api/health:200" "/proof-no-such-route:404"; do
+    local path="${spec%:*}" want_code="${spec#*:}"
     answer="$(fetched "$(tailnet_fetch "https://$name$path")")"
+    [ "$(jget "$answer" status)" = "$want_code" ] || fail "through Serve $path answered $(jget "$answer" status), not $want_code"
     values="$(hsts_of "$answer")"
     [ "$values" = "$HSTS" ] || fail "through Serve $path HSTS is '${values:-none}', not '$HSTS'"
   done
@@ -1288,17 +1335,13 @@ modes_tailnet_checks() {
   code="$(curl -sS -o /dev/null -D "$WORK/lo.head" -w '%{http_code}' -m 10 "http://$(published)/api/health")"
   [ "$code" = 200 ] && [ -z "$(hsts_in "$(cat "$WORK/lo.head")")" ] || fail "loopback carried HSTS or failed ($code)"
 
-  # Sign in through Serve via a short-lived port forward? Even simpler: standin
-  # listens on tailscale:443 on proof-tailnet; run sign-in + origin/ws from
-  # inside a network-attached fetch OR verify cookie via tailnet_fetch after
-  # signing in via a localhost-forwarded check? Wait: standin fetch supports
-  # POST JSON + headers, so we can check origin/ws over Serve directly!
-  local key o
+  # Origin, session cookie, and /sync WebSocket checks over Serve TLS.
+  # Emissary enforces Origin before upgrading /sync (403 on foreign origin) and
+  # checks the session cookie inside the WebSocket handshake after upgrade.
+  local key
   key="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' | python3 -I -c 'import base64, sys; print(base64.b64encode(bytes.fromhex(sys.stdin.read().strip())).decode())')"
-  # Without cookie, /sync with foreign origin -> 403, with own origin -> 401 (unauthenticated)
   answer="$(fetched "$(tailnet_fetch --header "origin: https://evil.example" --header 'connection: Upgrade' --header 'upgrade: websocket' --header 'sec-websocket-version: 13' --header "sec-websocket-key: $key" "https://$name/sync")")"
   [ "$(jget "$answer" status)" = 403 ] || fail "/sync through Serve with evil origin answered $(jget "$answer" status), not 403"
-  # Sign in via /auth/sign-in through tailnet_fetch using passkeySigns from Node!
   local challenge_resp req_frag signed_frag signin_resp ts_cookie
   challenge_resp="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --body '{}' "https://$name/auth/sign-in")")"
   [ "$(jget "$challenge_resp" status)" = 200 ] || fail "tailnet /auth/sign-in challenge failed: $challenge_resp"
@@ -1320,11 +1363,13 @@ for line in json.loads(sys.argv[1]).get("headers", {}).get("Set-Cookie", []):
 ' "$signin_resp")"
   [ -n "$ts_cookie" ] || fail "tailnet /auth/sign-in returned no __Host-cyfr_session cookie"
 
-  local signed_ath evil_ath ws_ok
+  local signed_ath evil_ath ws_evil ws_ok
   signed_ath="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --header "cookie: __Host-cyfr_session=$ts_cookie" --body '{}' "https://$name/api/v2/call/athanor.get")")"
   why="$(v2_cookie_holds "$plain" "$signed_ath" "$PERSON_ATHANOR")" || fail "tailnet cookie check: $why"
   evil_ath="$(fetched "$(tailnet_fetch --method POST --header "origin: https://evil.example" --header 'content-type: application/json' --header "cookie: __Host-cyfr_session=$ts_cookie" --body '{}' "https://$name/api/v2/call/athanor.get")")"
   [ "$(jget "$evil_ath" status)" = 403 ] || fail "tailnet foreign origin answered $(jget "$evil_ath" status), not 403"
+  ws_evil="$(fetched "$(tailnet_fetch --header "origin: https://evil.example" --header "cookie: __Host-cyfr_session=$ts_cookie" --header 'connection: Upgrade' --header 'upgrade: websocket' --header 'sec-websocket-version: 13' --header "sec-websocket-key: $key" "https://$name/sync")")"
+  [ "$(jget "$ws_evil" status)" = 403 ] || fail "tailnet /sync with foreign origin + cookie answered $(jget "$ws_evil" status), not 403"
   ws_ok="$(fetched "$(tailnet_fetch --header "origin: https://$name" --header "cookie: __Host-cyfr_session=$ts_cookie" --header 'connection: Upgrade' --header 'upgrade: websocket' --header 'sec-websocket-version: 13' --header "sec-websocket-key: $key" "https://$name/sync")")"
   [ "$(jget "$ws_ok" status)" = 101 ] || fail "tailnet /sync with own origin + cookie answered $(jget "$ws_ok" status), not 101"
   ok "tailnet: HSTS, 421 on loopback Host, forged-header refusal, session cookie, Origin and /sync 101 hold"
@@ -1609,9 +1654,9 @@ interrupt_case() {
   sentence tailnet_https_off "$WORK/https-off.log" name=cyfr.proof.ts.net >/dev/null || fail "missing tailnet_https_off"
   expect_head_v2 none localhost
   local enrolled first_id
-  enrolled="$(jget "$(docker run --rm -v "${RUN}_tailscale_state:/var/lib/tailscale" "$STANDIN_IMAGE" standin state)" id)"
+  enrolled="$(jget "$(docker run --rm --name "$(one_off_name ts-state)" -v "${RUN}_tailscale_state:/var/lib/tailscale" "$STANDIN_IMAGE" standin state)" id)"
   [ -n "$enrolled" ] && [ "$enrolled" != null ] || fail "stand-in state has no node"
-  docker run --rm -v "${RUN}_tailscale_state:/var/lib/tailscale" "$STANDIN_IMAGE" standin tailnet --https on
+  docker run --rm --name "$(one_off_name ts-https)" -v "${RUN}_tailscale_state:/var/lib/tailscale" "$STANDIN_IMAGE" standin tailnet --https on
   as_printed tailnet_https_off "$WORK/https-off.log" 1
   expect_head_v2 tailnet cyfr.proof.ts.net
   [ "$(env_value CYFR_TAILNET_NODE_ID)" = "$enrolled" ] || fail "re-enrolled instead of reusing $enrolled"
@@ -1763,14 +1808,34 @@ print(f"{sum(float(n) * units[u] for n, u in parts):g}")')"
   stopped="$(date +%s.%N)"
   stop_s="$(seconds "$started" "$stopped")"
   read -r exit_code oom <<<"$(docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "$cyfr_id")"
-  wait "$hold_pid" 2>/dev/null || true
+  local hold_deadline=$((SECONDS + 20)) hold_status=0
+  while kill -0 "$hold_pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$hold_deadline" ]; then
+      kill -KILL "$hold_pid" 2>/dev/null || true
+      wait "$hold_pid" 2>/dev/null || true
+      fail "shutdown-hold client did not exit within 20 s after cyfrd stopped: $(cat "$WORK/hold.log" 2>/dev/null || true)"
+    fi
+    sleep 0.2
+  done
+  wait "$hold_pid" || hold_status=$?
 
   echo "stop: ${stop_s} s against grace ${grace} s; exit ${exit_code}, OOMKilled ${oom}"
   [ "$oom" = false ] || fail "cyfrd was OOM-killed during stop"
   [ "$exit_code" = 0 ] || fail "cyfrd exited $exit_code, expected 0"
+  [ "$hold_status" -eq 0 ] || fail "shutdown-hold exited $hold_status: $(cat "$WORK/hold.log" 2>/dev/null || true)"
   python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= float(sys.argv[2]) else 1)' "$stop_s" "$grace" ||
     fail "stop took ${stop_s} s, past grace ${grace} s"
   [ -s "$WORK/stream.end" ] && [ -s "$WORK/task.end" ] || fail "stream or call did not close on stop"
+  python3 -I - "$started" "$stopped" "$WORK/stream.end" "$WORK/task.end" <<'PY' || fail "stream or call ended outside the stop window"
+import sys
+started, stopped = float(sys.argv[1]), float(sys.argv[2])
+for label, path in [("stream", sys.argv[3]), ("call", sys.argv[4])]:
+    parts = open(path).read().strip().split(None, 2)
+    at = float(parts[1])
+    if at < started - 0.5 or at > stopped + 5.0:
+        sys.stderr.write(f"{label} ended at {at}, outside stop window [{started}, {stopped}]\n")
+        sys.exit(1)
+PY
   ok "cyfrd stopped cleanly in ${stop_s} s (exit 0) and drained stream and call"
 }
 
@@ -1799,10 +1864,8 @@ restore_case() {
   logs="$(docker logs "$container" 2>&1 | tail -n 20)"
   compose rm --stop --force cyfrd >"$WORK/rm.log" 2>&1 || fail "compose rm cyfrd failed"
   [ "$exit_code" = "$barred_exit" ] || fail "barred cyfrd exited $exit_code, expected $barred_exit: $logs"
-  case "$logs" in
-    *"$name"* | *"cyfr restore"*) ;;
-    *) fail "barred cyfrd refusal did not name $name: $logs" ;;
-  esac
+  [[ "$logs" == *"$name"* ]] && [[ "$logs" == *"cyfr restore"* ]] ||
+    fail "barred cyfrd refusal did not name both $name and 'cyfr restore': $logs"
   ok "barred cyfrd exited $barred_exit: $(printf '%s\n' "$logs" | sed -n '1p')"
 
   step "restore: one-off cyfrd admin restore-declare with $name empty declares the restore"
@@ -1873,7 +1936,7 @@ b = json.loads(sys.argv[1])["bodies"]
 assert sys.argv[2] in b and sys.argv[3] not in b, b
 PY
 
-  owners="$(docker run --rm --network none --user 0 -v "$WORK/data:/d:ro" "$CHOWN_IMAGE" sh -c 'echo "$(stat -c %u:%g /d/home) $(stat -c %u:%g /d/teller)"')"
+  owners="$(docker run --rm --name "$(one_off_name owners)" --network none --user 0 -v "$WORK/data:/d:ro" "$CHOWN_IMAGE" sh -c 'echo "$(stat -c %u:%g /d/home) $(stat -c %u:%g /d/teller)"')"
   [ "$owners" = "10001:10001 10002:10001" ] || fail "unexpected data owners after restore: $owners"
   data_closed_v2 "after restore"
   for f in .env docker-compose.yml; do
@@ -1903,31 +1966,31 @@ kept_folder_round_trip() {
   [ -n "$volume" ] && [ "$volume" != null ] || fail "compose names no homes volume"
   file=/k/0a1b/programs/mcp_proof/.config/sign-in
   sign_in="$(mark)"
-  docker run --rm --network none --user 0 -v "$volume:/k" "$CHOWN_IMAGE" \
+  docker run --rm --name "$(one_off_name kept-write)" --network none --user 0 -v "$volume:/k" "$CHOWN_IMAGE" \
     sh -c "set -e; mkdir -p ${file%/*}; printf %s '$sign_in' > $file; chown -R 40001:40001 /k/0a1b; chmod -R 700 /k/0a1b; chmod 600 $file" ||
     fail "could not write kept folder"
   kept_file() {
-    docker run --rm --network none --user 0 -v "$volume:/k:ro" "$CHOWN_IMAGE" \
+    docker run --rm --name "$(one_off_name kept-file)" --network none --user 0 -v "$volume:/k:ro" "$CHOWN_IMAGE" \
       sh -c "stat -c '%u %g %a %s' $file && cat $file"
   }
   kept_long() {
-    docker run --rm --network none --user 0 -v "$volume:/k" "$CHOWN_IMAGE" \
+    docker run --rm --name "$(one_off_name kept-long)" --network none --user 0 -v "$volume:/k" "$CHOWN_IMAGE" \
       sh -c 'set -e; mkdir -p /k/0a1b/work; cd /k/0a1b/work; d=$(printf "d%.0s" $(seq 200)); i=0
         while [ $i -lt 20 ]; do mkdir -p $d; cd $d; i=$((i+1)); done
         : > "$(printf "l%.0s" $(seq '"$1"'))"; chown -R 40001:40001 /k/0a1b'
   }
   kept_longest() {
-    docker run --rm --network none --user 0 -e LC_ALL=C -v "$volume:/k:ro" "$CHOWN_IMAGE" \
+    docker run --rm --name "$(one_off_name kept-len)" --network none --user 0 -e LC_ALL=C -v "$volume:/k:ro" "$CHOWN_IMAGE" \
       sh -c 'cd /k && find . -printf "%p\n" | awk "{ if (length(\$0) > n) n = length(\$0) } END { print n }"'
   }
   kept_shapes() {
-    docker run --rm --network none --user 0 -v "$volume:/k" "$CHOWN_IMAGE" \
+    docker run --rm --name "$(one_off_name kept-shapes)" --network none --user 0 -v "$volume:/k" "$CHOWN_IMAGE" \
       sh -c 'set -e; s=/k/0a1b/work/shapes; mkdir -p $s/gomod/mod $s/closed $s/ro $s/a $s/b
         printf module > $s/gomod/mod/go.mod; printf closed > $s/closed/file; ln -s go.mod $s/ro/link; printf one > $s/a/one; ln $s/a/one $s/b/two
         chown -R 40001:40001 /k/0a1b; chmod 0444 $s/gomod/mod/go.mod; chmod 0555 $s/gomod/mod $s/gomod $s/ro; chmod 0000 $s/closed; chmod 0700 $s/a $s/b'
   }
   kept_shapes_read() {
-    docker run --rm --network none --user 0 -v "$volume:/k:ro" "$CHOWN_IMAGE" \
+    docker run --rm --name "$(one_off_name kept-read)" --network none --user 0 -v "$volume:/k:ro" "$CHOWN_IMAGE" \
       sh -c 'set -e; cd /k/0a1b/work/shapes; find . -printf "%p %U %G %m %y %l %n\n" | sort
         find . -type f -exec md5sum {} + | sort; [ a/one -ef b/two ] && echo "a/one and b/two are one file"'
   }
@@ -2027,14 +2090,21 @@ person_data() {
 }
 
 data_served() {
-  local image running_image want bodies port
+  local svc image running_image want bodies port teller_id cfg_json
   port="$(env_value CYFR_PORT)"
   await_open
-  image="$(compose config --format json | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["services"]["cyfrd"]["image"])')"
-  [ "$image" = "ghcr.io/cyfrworks/cyfr:$1@$2" ] || fail "docker-compose.yml names $image for cyfrd, not ghcr.io/cyfrworks/cyfr:$1@$2"
+  cfg_json="$(compose config --format json)"
   want="$(docker image inspect --format '{{.Id}}' "ghcr.io/cyfrworks/cyfr:$1")"
+  for svc in cyfrd teller; do
+    image="$(printf '%s' "$cfg_json" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["services"][sys.argv[1]]["image"])' "$svc")"
+    [ "$image" = "ghcr.io/cyfrworks/cyfr:$1@$2" ] || fail "docker-compose.yml names $image for $svc, not ghcr.io/cyfrworks/cyfr:$1@$2"
+  done
   running_image="$(docker inspect --format '{{.Image}}' "$cyfr_id")"
   [ "$running_image" = "$want" ] || fail "cyfrd runs $running_image, not $1's $want"
+  teller_id="$(compose ps -q teller)"
+  [ -n "$teller_id" ] || fail "no teller container running on release $1"
+  running_image="$(docker inspect --format '{{.Image}}' "$teller_id")"
+  [ "$running_image" = "$want" ] || fail "teller runs $running_image, not $1's $want"
   bodies="$(helper note-list "$(python3 -I -c 'import json, sys; print(json.dumps({
     "accounts_file": sys.argv[1], "name": sys.argv[2],
     "origin": f"http://localhost:{sys.argv[3]}", "port": int(sys.argv[3])
@@ -2043,13 +2113,19 @@ data_served() {
 import json, sys
 assert sys.argv[2] in json.loads(sys.argv[1])["bodies"]
 PY
-  ok "release $1 runs its own image and serves note $MARK"
+  ok "release $1 runs cyfrd and teller on its own image and serves note $MARK"
 }
 
 calls_reset() { : >"$FAULTS/calls"; }
 
 update_old_home() {
+  local ref
   step "starting old release $OLD_VERSION with person data"
+  for ref in "$(pinned_ref caddy)" "$(pinned_ref tailscale/tailscale)"; do
+    if ! docker image inspect "$ref" >/dev/null 2>&1; then
+      "$ROOT/scripts/ci/retry.sh" -- docker pull --quiet "$ref" >/dev/null || fail "could not pre-pull $ref"
+    fi
+  done
   shim_install
   printf '%s\n' "ghcr.io/cyfrworks/cyfr@$NEW_DIGEST" "ghcr.io/cyfrworks/cyfr-locus@$LOCUS_DIGEST" >"$FAULTS/release-pulls"
   cli_ok up-old up
@@ -2151,7 +2227,8 @@ update_fail_case() {
   cli_run fail update --continue-as "$NEW_VERSION" --yes || status=$?
   [ "$status" -ne 0 ] || fail "update with failing boot exited 0"
   for said in "Release $NEW_VERSION did not start" "the stack is left stopped." \
-    "A service refused to boot, and its log says why:" "cyfrd: "; do
+    "A service refused to boot, and its log says why:" \
+    "cyfrd: the description at /srv/cyfr/home/missing.json cannot be read"; do
     grep -qF -- "$said" "$WORK/fail.log" || fail "missing '$said': $(tail -n 20 "$WORK/fail.log")"
   done
   pulled_before_stop
@@ -2266,6 +2343,7 @@ case "$CASE" in
     await_open
     runtime_case
     ;;
+  *) fail "unhandled case '$CASE'" ;;
 esac
 
 echo

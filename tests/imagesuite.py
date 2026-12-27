@@ -71,8 +71,14 @@ V2_RELEASE = {
 
 
 def is_v2():
-    """Whether the suite is driving the V2 compose stack (RELEASE_BOOT_STACK=v2)."""
-    return os.environ.get("RELEASE_BOOT_STACK") == "v2"
+    """Whether the suite is driving the V2 compose stack (RELEASE_BOOT_STACK=v2).
+    Fails closed on any value other than unset, 'v1', or 'v2'."""
+    value = os.environ.get("RELEASE_BOOT_STACK", "")
+    if value in ("", "v1"):
+        return False
+    if value == "v2":
+        return True
+    sys.exit(f"FAIL: RELEASE_BOOT_STACK must be unset, 'v1', or 'v2' (got {value!r})")
 
 
 def v2_net():
@@ -521,6 +527,9 @@ class Stack:
     def logs(self):
         raise NotImplementedError
 
+    def before_remove_dir(self):
+        """Optional subclass hook run after `docker compose down` succeeds and before removing `project_dir`."""
+
     def down(self):
         """Removes the project, its volumes and its directory, whether or not the stack came up.
 
@@ -542,7 +551,17 @@ class Stack:
         for attempt in range(1, DOWN_ATTEMPTS + 1):
             result = self.compose("down", "--volumes", "--remove-orphans", *stop, check=False)
             if result.returncode == 0:
-                shutil.rmtree(self.project_dir, ignore_errors=True)
+                self.before_remove_dir()
+                try:
+                    shutil.rmtree(self.project_dir)
+                except FileNotFoundError:
+                    pass
+                except OSError as err:
+                    message = f"FAIL: could not remove project directory {self.project_dir}: {err}"
+                    print(message, file=sys.stderr, flush=True)
+                    if not _exiting and sys.exc_info()[0] is None:
+                        sys.exit(message)
+                    return
                 if self in _stacks:
                     _stacks.remove(self)
                 return

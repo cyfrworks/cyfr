@@ -323,9 +323,14 @@
 # image built beside it.
 set -euo pipefail
 
-if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
-  exec "$(cd "$(dirname "$0")" && pwd)/v2.sh" "$@"
-fi
+case "${RELEASE_BOOT_STACK:-v1}" in
+  v1) ;;
+  v2) exec "$(cd "$(dirname "$0")" && pwd)/v2.sh" "$@" ;;
+  *)
+    echo "::error::RELEASE_BOOT_STACK must be unset, 'v1', or 'v2' (got '${RELEASE_BOOT_STACK}')" >&2
+    exit 2
+    ;;
+esac
 
 CASES="bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
 usage() {

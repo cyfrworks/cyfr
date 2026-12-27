@@ -32,5 +32,11 @@ services:
     image: ${LOCUS_RUNTIME_IMAGE:?set LOCUS_RUNTIME_IMAGE}
     container_name: !reset null
     pull_policy: never
+    environment:
+      # The test control plane listens on the host bridge gateway (off the locus
+      # island subnet), which the private runtime role reaches directly and
+      # which parseHostAPI refuses as CYFR_GUARD_HOST_API; clear the shipped
+      # island host-API rule since no cyfrd runs on the island here.
+      - CYFR_GUARD_HOST_API=
     ports:
       - "127.0.0.1::4200"

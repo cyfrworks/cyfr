@@ -372,6 +372,9 @@ jobs:
     steps:
       - *checkout
 
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -405,6 +408,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -459,6 +465,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - *checkout
+
+      - name: Set up the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -556,7 +565,6 @@ jobs:
         run: tests/compose-proof/run.sh --case runtime --locus-image cyfr-locus:ci
 
       - name: Test Compose candidate update
-        if: github.event_name != 'pull_request'
         env:
           RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
@@ -564,7 +572,6 @@ jobs:
         run: tests/compose-proof/run.sh --case update --locus-image cyfr-locus:ci
 
       - name: Test Compose candidate update refused on schema mismatch
-        if: github.event_name != 'pull_request'
         env:
           RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
@@ -572,7 +579,6 @@ jobs:
         run: tests/compose-proof/run.sh --case update-refused --locus-image cyfr-locus:ci
 
       - name: Test Compose candidate update failure recovery
-        if: github.event_name != 'pull_request'
         env:
           RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'
@@ -580,7 +586,6 @@ jobs:
         run: tests/compose-proof/run.sh --case update-fail --locus-image cyfr-locus:ci
 
       - name: Test Compose candidate update interrupt recovery
-        if: github.event_name != 'pull_request'
         env:
           RELEASE_BOOT_STACK: v2
           COMPOSE_PROOF_SKIP_BUILD: '1'

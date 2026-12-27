@@ -61,6 +61,7 @@ Prerequisites: harness.py's, and the app image. Usage: tests/locus-backends-imag
 """
 
 import base64
+import http.server
 import io
 import json
 import os
@@ -71,6 +72,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -558,10 +560,56 @@ services:
 """
 
 
-def pick_port():
+def pick_port(bind_addr):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("0.0.0.0", 0))
+        sock.bind((bind_addr, 0))
         return sock.getsockname()[1]
+
+
+def redact_secret(value, secret):
+    text = value if isinstance(value, str) else json.dumps(value, indent=2, default=str)
+    return text.replace(secret, "<CANARY_REDACTED>") if secret else text
+
+
+def start_loopback_relay(target_host, target_port):
+    """Forwards 127.0.0.1 HTTP requests to the bridge-bound directory stand-in."""
+    upstream = f"http://{target_host}:{target_port}"
+
+    class Relay(http.server.BaseHTTPRequestHandler):
+        def _forward(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length else None
+            headers = {}
+            if "Content-Type" in self.headers:
+                headers["Content-Type"] = self.headers["Content-Type"]
+            req = urllib.request.Request(f"{upstream}{self.path}", data=body, headers=headers, method=self.command)
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    data = resp.read()
+                    status = resp.status
+                    ctype = resp.headers.get("Content-Type")
+            except urllib.error.HTTPError as err:
+                data = err.read()
+                status = err.code
+                ctype = err.headers.get("Content-Type")
+            self.send_response(status)
+            if ctype:
+                self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = _forward
+        do_POST = _forward
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
 
 
 class CyfrdStack(Stack):
@@ -570,10 +618,11 @@ class CyfrdStack(Stack):
     def __init__(self, image, cyfrd_image):
         super().__init__("locus-backends-cyfrd", image)
         self.cyfrd_image = cyfrd_image
-        self.gateway = f"{imagesuite.v2_net()}.129"
-        self.dir_port = pick_port()
+        self.gateway = imagesuite.bridge_gateway()
+        self.dir_port = pick_port(self.gateway)
         self.directory = f"http://dir.test:{self.dir_port}"
-        self.stand_in = f"http://127.0.0.1:{self.dir_port}"
+        self.dir_proxy = None
+        self.stand_in = None
         self.dir_proc = None
         self.cyfrd = None
         self.cyfrd_base = None
@@ -649,12 +698,14 @@ class CyfrdStack(Stack):
         self.dir_log = os.path.join(self.project_dir, "dir.log")
         self._dir_log_fh = open(self.dir_log, "w", encoding="utf-8")
         self.dir_proc = subprocess.Popen(
-            [sys.executable, "-I", STANDIN, "--address", "0.0.0.0", "--port", str(self.dir_port),
+            [sys.executable, "-I", STANDIN, "--address", self.gateway, "--port", str(self.dir_port),
              "--origin", self.directory, "--state", state, "--ready-file", ready],
             stdout=self._dir_log_fh, stderr=subprocess.STDOUT,
         )
         eventually(lambda: os.path.isfile(ready) and os.path.getsize(ready) > 0,
                    "the local directory stand-in to listen", timeout_s=30)
+        self.dir_proxy = start_loopback_relay(self.gateway, self.dir_port)
+        self.stand_in = f"http://127.0.0.1:{self.dir_proxy.server_address[1]}"
 
     def up_all(self):
         self.start_directory()
@@ -686,8 +737,8 @@ class CyfrdStack(Stack):
     def teller_logs(self):
         return imagesuite.read_output(self.compose("logs", "--no-color", "teller", check=False), "teller's log")
 
-    def inspect_home_db(self, canary):
-        """Scans every table of home.db for the canary and reads the e2e-probe program owner and generation."""
+    def inspect_home_db(self, needles):
+        """Scans every table of home.db for each needle in `needles` and reads the e2e-probe program owner and generation."""
         done = subprocess.run(
             ["docker", "run", "--rm", *imagesuite.run_name(f"{self.project}-db"),
              "--network", "none", "--user", "10001:10001", "--cap-drop", "ALL",
@@ -704,23 +755,38 @@ class CyfrdStack(Stack):
             try:
                 tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
                 counts = {}
-                leaked = []
+                hits = {needle: [] for needle in needles}
                 for table in tables:
                     rows = conn.execute(f'SELECT * FROM "{table}"').fetchall()
                     counts[table] = len(rows)
+                    seen_in_table = set()
                     for row in rows:
                         for cell in row:
                             if cell is None:
                                 continue
                             text = cell.decode("utf-8", errors="ignore") if isinstance(cell, (bytes, bytearray)) else str(cell)
-                            if canary in text:
-                                leaked.append(table)
-                                break
+                            for needle in needles:
+                                if needle not in seen_in_table and needle in text:
+                                    hits[needle].append(table)
+                                    seen_in_table.add(needle)
                 prog = conn.execute("SELECT athanor_id, server_id, epoch FROM opus_programs WHERE name = 'e2e-probe'").fetchone()
                 att = conn.execute("SELECT opening FROM opus_attached ORDER BY rowid DESC LIMIT 1").fetchone()
-                return {"counts": counts, "leaked": leaked, "program": list(prog) if prog else None, "opening": att[0] if att else None}
+                return {"counts": counts, "hits": hits, "program": list(prog) if prog else None, "opening": att[0] if att else None}
             finally:
                 conn.close()
+
+    def before_remove_dir(self):
+        """Reclaim and remove root/cyfrd/teller-owned data/ after compose down stops every container."""
+        if os.path.isdir(self.data_dir):
+            reclaim = run(
+                "docker", "run", "--rm", *imagesuite.run_name(f"{self.project}-clean"),
+                "--network", "none", "--user", "0:0", "--volume", f"{self.project_dir}:/work",
+                "--entrypoint", "sh", self.image, "-c",
+                f"chown -R {os.getuid()}:{os.getgid()} /work/data && rm -rf /work/data",
+                check=False,
+            )
+            expect(reclaim.returncode == 0, "reclaimed V2 data directory after compose down",
+                   reclaim.stdout + reclaim.stderr)
 
     def down(self):
         if os.environ.get("CI"):
@@ -729,6 +795,10 @@ class CyfrdStack(Stack):
                     print(fn())
                 except SystemExit as err:
                     print(err, file=sys.stderr, flush=True)
+        if self.dir_proxy is not None:
+            self.dir_proxy.shutdown()
+            self.dir_proxy.server_close()
+            self.dir_proxy = None
         if self.dir_proc is not None:
             self.dir_proc.terminate()
             try:
@@ -739,20 +809,16 @@ class CyfrdStack(Stack):
             self.dir_proc = None
             if hasattr(self, "_dir_log_fh"):
                 self._dir_log_fh.close()
-        if os.path.isdir(self.data_dir):
-            run("docker", "run", "--rm", *imagesuite.run_name(f"{self.project}-clean"),
-                "--network", "none", "--user", "0:0", "--volume", f"{self.data_dir}:/data",
-                "--entrypoint", "sh", self.image, "-c", "rm -rf /data/home /data/teller /data/run",
-                check=False)
         super().down()
 
 
-def run_v2_helper(payload):
+def run_v2_helper(payload, secret=None):
     done = subprocess.run(
         ["node", V2_HELPER],
         input=json.dumps(payload), text=True, capture_output=True, check=False, timeout=120,
     )
-    expect(done.returncode == 0, f"V2 helper ({payload['action']}) succeeded", done.stdout + done.stderr)
+    expect(done.returncode == 0, f"V2 helper ({payload['action']}) succeeded",
+           redact_secret(done.stdout + done.stderr, secret))
     return json.loads(done.stdout)
 
 
@@ -778,11 +844,11 @@ def cyfrd_controller(image):
             "canary": canary,
             "command": PROBE,
             "literal": LITERAL,
-        })
+        }, secret=canary)
         expect(canary not in text_of(setup["echoed"]) and "[REDACTED]" in text_of(setup["echoed"]),
-               "the person sees the canary masked in toolserver.call echo_env", setup["echoed"])
+               "the person sees the canary masked in toolserver.call echo_env", redact_secret(setup["echoed"], canary))
         expect(LITERAL in text_of(setup["literal"]),
-               "a literal environment variable passes through unmasked", setup["literal"])
+               "a literal environment variable passes through unmasked", redact_secret(setup["literal"], canary))
         expect(all(name in setup["tools"] for name in ("echo_env", "fail", "run", "whoami")),
                "toolserver.list discovers the probe program's tools", setup["tools"])
 
@@ -800,26 +866,28 @@ def cyfrd_controller(image):
             "at": stack.cyfrd_base,
             "accounts_file": accounts_file,
             "cookie": setup["cookie"],
-        })
+        }, secret=canary)
         expect("[REDACTED]" in text_of(calls["failed"]) and canary not in text_of(calls["failed"]),
-               "a tool's error through cyfrd carries the masked value and no canary", calls["failed"])
+               "a tool's error through cyfrd carries the masked value and no canary", redact_secret(calls["failed"], canary))
         expect("[REDACTED]" in text_of(calls["ran"]) and canary not in text_of(calls["ran"]),
-               "a command's output through cyfrd carries the masked value and no canary", calls["ran"])
-        expect(canary not in text_of(calls["who"]), "whoami carries no canary", calls["who"])
-        expect(canary not in text_of(calls["programs"]), "program.list carries no canary", calls["programs"])
+               "a command's output through cyfrd carries the masked value and no canary", redact_secret(calls["ran"], canary))
+        expect(canary not in text_of(calls["who"]), "whoami carries no canary", redact_secret(calls["who"], canary))
+        expect(canary not in text_of(calls["programs"]), "program.list carries no canary", redact_secret(calls["programs"], canary))
 
         time.sleep(1)
-        db = stack.inspect_home_db(canary)
+        db = stack.inspect_home_db([canary, "e2e-probe"])
         expect(db["counts"].get("opus_programs", 0) > 0 and db["counts"].get("opus_sessions", 0) > 0
                and db["counts"].get("sanctum_decisions", 0) > 0,
                "the round trip wrote program, session and decision rows in home.db", db["counts"])
-        expect(db["leaked"] == [], "the canary is in no table of home.db", db["leaked"])
+        expect("opus_programs" in db["hits"]["e2e-probe"],
+               "positive control: home.db scan detects known program name 'e2e-probe'", db["hits"]["e2e-probe"])
+        expect(db["hits"][canary] == [], "the canary is in no table of home.db", db["hits"][canary])
         expect(canary not in stack.logs(), "the canary is not in Locus's log")
         expect(canary not in stack.cyfrd_logs(), "the canary is not in cyfrd's log")
         expect(canary not in stack.teller_logs(), "the canary is not in teller's log")
 
         expect(db["program"] is not None and db["opening"] is not None,
-               "home.db names the e2e-probe owner and opening generation", db)
+               "home.db names the e2e-probe owner and opening generation", db["counts"])
         athanor_id, server_id, epoch = db["program"]
         owner = {"athanor": athanor_id, "server": server_id, "e": epoch}
         _status, _health, boot = post(stack.base + ROUTES["health"], {"content-type": "application/json"},
@@ -834,7 +902,8 @@ def cyfrd_controller(image):
         expect(status == 200 and answer["resumed"] is False,
                "an open signed under cyfrd's owner is served while cyfrd holds it", answer)
 
-        # The controller dies with its owner held; wait out V2's real 30 s lease.
+        # The controller dies with its owner held; wait out V2's real 30 s lease
+        # (cyfrd renews every LEASE_MS / 3 = 10 s, so at least ~20 s remain at kill).
         killed_at = time.monotonic()
         run("docker", "kill", stack.cyfrd)
         status, answer = served()
@@ -850,9 +919,11 @@ def cyfrd_controller(image):
                    timeout_s=V2_LEASE_MS / 1000 + 15)
         released_after = time.monotonic() - killed_at
         eventually(lambda: not stack.pool_processes(), "no process of the released owner left", timeout_s=15)
-        expect(released_after <= V2_LEASE_MS / 1000 + 5,
-               f"the owner is released once its 30s lease runs out ({released_after:.1f}s after the kill, "
-               f"lease {V2_LEASE_MS / 1000:.0f}s, bound {V2_LEASE_MS / 1000 + 5:.0f}s)")
+        min_lease_s = V2_LEASE_MS / 1000 / 2
+        max_lease_s = V2_LEASE_MS / 1000 + 5
+        expect(min_lease_s <= released_after <= max_lease_s,
+               f"the owner stays held through its lease and releases once the 30s lease runs out "
+               f"({released_after:.1f}s after kill, expected [{min_lease_s:.0f}s, {max_lease_s:.0f}s])")
         status, answer = served()
         expect(isinstance(answer, dict) and answer.get("error") in ("lapsed", "unknown_owner")
                and status == STATUSES[answer["error"]] and answer == {"version": VERSION, "error": answer["error"]},
