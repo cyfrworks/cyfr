@@ -840,14 +840,20 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Writes down the session of the program that thinks for `of`'s turn,
-    /// and the posts of it the program has and may not have answered.
+    /// and the posts of it the program has and may not have answered. One
+    /// that is `fresh`, or another than the turn had, was told nothing of
+    /// what was said in the thread: whatever the one before it heard.
     pub(crate) fn note_session(
         &self,
         of: &Open,
         session: &str,
         posts: Vec<String>,
+        fresh: bool,
     ) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
+        if fresh || turn.brain_session.as_deref() != Some(session) {
+            (turn.heard, turn.unheard) = (Seq(0), 0);
+        }
         turn.brain_session = Some(session.to_owned());
         turn.posts = posts;
         self.save(&turn)
@@ -855,13 +861,21 @@ impl Turns<'_, '_, '_> {
 
     /// Writes down that the step `of` is about to be posted to the program
     /// that thinks for its turn. From here on nobody knows that the program
-    /// does not have it, and it is never posted again. With it the program
-    /// is told all its turn began with that it had not heard.
+    /// does not have it, and it is never posted again.
     pub(crate) fn note_post(&self, of: &Open) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
         if !turn.posts.contains(&of.idem) {
             turn.posts.push(of.idem.clone());
         }
+        self.save(&turn)
+    }
+
+    /// Writes down that the program that thinks for `of`'s turn has what
+    /// the turn posted to it, and with it all the turn began with: it took
+    /// the post, or says that it holds it. A post it did not take told it
+    /// nothing.
+    pub(crate) fn note_heard(&self, of: &Open) -> Result<(), Refusal> {
+        let mut turn = self.turn(of.turn)?;
         turn.heard = turn.asked;
         self.save(&turn)
     }
@@ -1209,6 +1223,7 @@ impl Turns<'_, '_, '_> {
             ("brain_session", maybe(turn.brain_session.as_deref())),
             ("brain_posts", Value::Text(&posts)),
             ("brain_heard", integer(turn.heard.0)),
+            ("brain_unheard", integer(turn.unheard)),
             (
                 "settled_call",
                 maybe(settled.map(|(call, _)| call.as_str())),

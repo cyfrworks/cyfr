@@ -89,7 +89,7 @@ arca::statements! { AquaTables;
         set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
-            settled_call = :settled_call,
+            brain_unheard = :brain_unheard, settled_call = :settled_call,
             settled_allowed = :settled_allowed, stopped_at = :stopped_at, at = :at"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";

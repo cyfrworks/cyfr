@@ -565,8 +565,17 @@ async fn what_her_stop_held_back_is_told_to_a_program_that_spoke_after_it() {
     let posts = program.heard("post");
     assert_eq!(posts.len(), 4);
     assert_eq!(texts(&posts[3]["content"]), ["Go on"]);
-    let before = ["Your person said:\nAnd tidy up", "You said:\nWatered."];
-    assert_eq!(texts(&posts[3]["context"]), before);
+    // What she asked just before her stop is told again where its taking
+    // was not written down by then: the program is told once too often
+    // before it is told once too little.
+    let before = texts(&posts[3]["context"]);
+    let unheard = ["Your person said:\nAnd tidy up", "You said:\nWatered."];
+    assert!(before.ends_with(&unheard.map(str::to_owned)), "{before:?}");
+    let again = &before[..before.len() - 2];
+    assert!(
+        again.is_empty() || again == ["Your person said:\nHi"],
+        "{before:?}"
+    );
 }
 
 /// A program rests and names a post this turn never made, though it is
@@ -594,4 +603,85 @@ async fn an_answer_to_a_post_its_turn_never_made_is_no_answer() {
     let read = home.read(me(), thread).await;
     let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
     assert_eq!(said[1..], ["aqua: Of this one.", "Answered"]);
+}
+
+/// A driver whose program does not take the first it is posted.
+fn takes_nothing_at_first() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let posts = Mutex::new(0);
+    move |told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        let mut posts = posts.lock().unwrap();
+        *posts += 1;
+        let no = "Claude Code takes nothing just now.";
+        (*posts == 1).then(|| vec![FakeBrain::refuses(&told["id"], "skipped", no)])
+    }
+}
+
+/// What a program did not take told it nothing. It is told that with what
+/// its person asks next.
+#[tokio::test]
+async fn what_a_program_did_not_take_is_told_to_it_with_what_is_asked_next() {
+    let (home, program, _service) = thinking(takes_nothing_at_first()).await;
+    let thread = home.say("k1", "And tidy up").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 2);
+    assert_eq!(texts(&posts[1]["content"]), ["Go on"]);
+    let before = ["Your person said:\nAnd tidy up"];
+    assert_eq!(texts(&posts[1]["context"]), before);
+}
+
+/// A driver whose program is slow to answer the second it is posted, and
+/// has lost its session the first time it is started on it again.
+fn is_slow_and_forgets_once() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    let (posts, forgot) = (Mutex::new(0), Mutex::new(false));
+    move |told| match told["t"].as_str() {
+        Some("start") if !told["session"].is_null() => {
+            let mut forgot = forgot.lock().unwrap();
+            let first = !std::mem::replace(&mut *forgot, true);
+            first.then(|| vec![json!({ "t": "gone" })])
+        }
+        Some("post") => {
+            let mut posts = posts.lock().unwrap();
+            *posts += 1;
+            (*posts == 2).then(|| vec![json!({ "t": "accepted", "id": told["id"] })])
+        }
+        _ => None,
+    }
+}
+
+/// Its program answered her once. The home is closed on her next question,
+/// and the program's session is gone by the time the home opens: nobody
+/// knows whether it was asked, and the turn says so. The session that is
+/// begun in its place heard none of what the one before it did, and is
+/// told all of it with what she asks next.
+#[tokio::test]
+async fn a_session_begun_in_place_of_one_that_is_gone_is_told_all_that_was_said() {
+    let (home, program, _service) = thinking(is_slow_and_forgets_once()).await;
+    let thread = home.say("k1", "Ada lives in Paris").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    home.say("k2", "Hold on").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 2).await;
+    drop(carried);
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Failed");
+
+    home.say("k3", "Where does Ada live?").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 3);
+    assert_eq!(texts(&posts[2]["content"]), ["Where does Ada live?"]);
+    let before = texts(&posts[2]["context"]);
+    assert_eq!(before.len(), 3, "{before:?}");
+    assert_eq!(before[0], "Your person said:\nAda lives in Paris");
 }

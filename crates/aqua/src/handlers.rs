@@ -716,4 +716,102 @@ mod tests {
             assert!(engine.left(&turn, &token).await.is_none());
         });
     }
+
+    /// A session that is new, or another than its turn had, was told nothing
+    /// of what was said, whatever the one before it heard. That is written
+    /// down with the session: a turn that is stopped, or a home that closes,
+    /// before anything was posted to it leaves the turn that goes on, and
+    /// the next, to tell it all of it.
+    #[test]
+    fn a_session_that_is_new_is_owed_all_that_was_said_until_it_is_posted_it() {
+        let parts = Parts {
+            tasks: Arc::new(Nobody),
+            fences: Arc::new(Fenced),
+            ..Parts::default()
+        };
+        let (sanctum, aqua) = aqua_of(parts);
+        let me = people().seated[0];
+        let (engine, store) = (aqua.engine.clone(), sanctum.store().clone());
+        let says = async |body: &str| {
+            let args = MessageSendArgs {
+                aside: None,
+                attachments: None,
+                body: body.to_owned(),
+                thread: None,
+            };
+            let call = admitted::<MessageSend>(&sanctum, &person(me), &args).await;
+            let MessageSendAnswer::Sent { thread, .. } = aqua.send(call).await.unwrap();
+            let ThreadRef::Own(thread) = thread else {
+                panic!("it is their own")
+            };
+            thread
+        };
+        // What `$does` leaves the session of the thread's last turn owed: the
+        // first of what the turn began with that it was not told, or none
+        // once it was told all of it.
+        macro_rules! owed {
+            ($thread:expr, $does:expr) => {{
+                let (of, thread) = (engine.clone(), $thread);
+                let owed = store.write(Lane::Normal, move |tx| {
+                    let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
+                    let turns = of.turns(tx, &rows);
+                    let id = thread.to_string();
+                    let last: Option<TurnRow> =
+                        rows.one(LAST_TURN, [("thread", Value::Text(&id))])?;
+                    let turn = last.unwrap().id;
+                    let open = turns::open(&rows, turn)?.unwrap();
+                    let does: fn(&turns::Turns<'_, '_, '_>, &turns::Open) -> Result<(), Refusal> =
+                        $does;
+                    does(&turns, &open)?;
+                    Ok::<_, Refusal>(turns::open(&rows, turn)?.map(|open| open.unheard))
+                });
+                owed.await.unwrap()
+            }};
+        }
+        block_on(async {
+            // Her first question is posted to a new session, which answers.
+            let thread = says("One.").await;
+            let answered = owed!(thread, |turns, open| {
+                turns.note_session(open, "s1", Vec::new(), true)?;
+                turns.note_post(open)?;
+                turns.note_heard(open)?;
+                let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
+                turns.land(open, vec![said]).map(drop)
+            });
+            assert_eq!(answered, None);
+            // The turn that answers her next goes on with that session, which
+            // heard all that was said before.
+            says("Two.").await;
+            assert_eq!(owed!(thread, |_, _| Ok(())), Some(Some(2)));
+            // The session is gone, and one is begun in its place under the
+            // same name. Nothing is posted to it before the home closes.
+            let begun = owed!(thread, |turns, open| {
+                turns.note_session(open, "s1", Vec::new(), true)
+            });
+            assert_eq!(begun, Some(Some(0)));
+            // Nor before she stops the turn: the next owes it all the same.
+            let of = engine.clone();
+            let stopped = store.write(Lane::Control, move |tx| {
+                let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
+                Ok::<_, Refusal>(of.turns(tx, &rows).stop(thread)?.is_some())
+            });
+            assert!(stopped.await.unwrap());
+            says("Three.").await;
+            assert_eq!(owed!(thread, |_, _| Ok(())), Some(Some(0)));
+            // A post it did not take told it nothing, and one it took all.
+            assert_eq!(
+                owed!(thread, |turns, open| turns.note_post(open)),
+                Some(Some(0))
+            );
+            assert_eq!(
+                owed!(thread, |turns, open| turns.note_heard(open)),
+                Some(None)
+            );
+            // Another session than the turn had is owed all of it again.
+            let other = owed!(thread, |turns, open| {
+                turns.note_session(open, "s2", Vec::new(), false)
+            });
+            assert_eq!(other, Some(Some(0)));
+        });
+    }
 }

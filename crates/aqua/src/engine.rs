@@ -544,8 +544,11 @@ impl Engine {
                 Err(why) => return failed(why),
             };
             let began = brain.began().clone();
+            // One that is new, or another than the turn had, heard nothing.
+            let fresh = began.fresh || open.session.as_deref() != Some(&began.session);
             *mind = Some(Mind {
                 brain,
+                fresh,
                 began: Some(began),
                 noted: false,
                 posts: Vec::new(),
@@ -566,9 +569,9 @@ impl Engine {
                 posts.push(open.idem.clone());
             }
             let (of, session) = (open.clone(), began.session.clone());
-            let named = posts.clone();
+            let (named, fresh) = (posts.clone(), mind.fresh);
             let noted = self.write(turn, move |_, _, turns| {
-                turns.note_session(&of, &session, named)
+                turns.note_session(&of, &session, named, fresh)
             });
             if noted.await?.is_none() {
                 return Ok(None);
@@ -582,9 +585,15 @@ impl Engine {
             let telling = brain::telling(request, open.unheard);
             let own =
                 |results: &[brain::Came]| results.iter().all(|it| mind.made.contains(&it.call));
+            // Whether it has by now what this step posts, and with that all
+            // its turn began with.
+            let mut has_it = false;
             let told = match &telling.next {
                 // It was told this before whoever told it was gone.
-                _ if began.as_ref().is_some_and(|it| has(&it.held)) => Ok(Vec::new()),
+                _ if began.as_ref().is_some_and(|it| has(&it.held)) => {
+                    has_it = true;
+                    Ok(Vec::new())
+                }
                 _ if began.as_ref().is_some_and(|it| has(&it.uncertain)) => {
                     return failed(brain::NOT_KNOWN_TOLD);
                 }
@@ -613,17 +622,17 @@ impl Engine {
                         Next::Question(body) => body.clone(),
                         Next::Results(results) => brain::in_words(results),
                     };
-                    let fresh = began.as_ref().is_some_and(|it| it.fresh);
                     let post = BrainPost {
                         id: open.idem.clone(),
                         content: vec![BrainBlock::Text(content)],
                         // One that goes on within this carrying heard all
                         // of it.
                         context: match began {
-                            Some(_) => telling.context(fresh),
+                            Some(_) => telling.context(mind.fresh),
                             None => Vec::new(),
                         },
                     };
+                    has_it = true;
                     mind.brain.post(post).await.map(|posted| vec![posted])
                 }
             };
@@ -638,12 +647,21 @@ impl Engine {
             mind.at = Some(Thinking {
                 seq: open.seq,
                 hearing: Hearing::of(mind.waited_for(turn.turn)),
+                has_it,
                 came: None,
             });
         }
         let Some(at) = mind.at.as_mut() else {
             return Ok(None);
         };
+        if at.has_it {
+            let of = open.clone();
+            let noted = self.write(turn, move |_, _, turns| turns.note_heard(&of));
+            if noted.await?.is_none() {
+                return Ok(None);
+            }
+            at.has_it = false;
+        }
         if let Some(came) = &at.came {
             return Ok(Some(came.clone()));
         }
@@ -962,6 +980,9 @@ enum Left {
 /// The program that thinks for a turn, for as long as one carries it on.
 struct Mind {
     brain: Brain,
+    /// Whether its session is new, or another than its turn had: it heard
+    /// nothing of what was said in the thread then.
+    fresh: bool,
     /// How it began, until it was told the first thing.
     began: Option<BrainBegan>,
     /// Whether its session is written down with its turn.
@@ -990,6 +1011,9 @@ impl Mind {
 struct Thinking {
     seq: u64,
     hearing: Hearing,
+    /// Whether the program has what this step posted, and that is still to
+    /// be written down: it took the post, or says that it holds it.
+    has_it: bool,
     /// What it came to, until that has landed.
     came: Option<Vec<TurnEvent>>,
 }
