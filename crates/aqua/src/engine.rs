@@ -135,15 +135,16 @@ impl Engine {
             let carried = async move {
                 let mut carries = Some(carries);
                 loop {
-                    let left = engine.carry(&turn, &token).await;
-                    if left != Err(Exit::Done) && left.is_err() {
-                        return left.err().unwrap_or(Exit::Done);
-                    }
+                    let left = match engine.carry(&turn, &token).await {
+                        // It is started again, and is theirs until then.
+                        Err(exit) if exit != Exit::Done => return exit,
+                        left => left,
+                    };
                     *begun.lock().unwrap_or_else(PoisonError::into_inner) = None;
                     drop(carries.take());
-                    let Ok(()) = left else {
+                    if left.is_err() {
                         return Exit::Done;
-                    };
+                    }
                     // What came for the turn while it was carried found it
                     // so, and started nobody.
                     carries = engine.left(&turn, &token).await;
