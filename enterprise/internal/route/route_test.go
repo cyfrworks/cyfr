@@ -310,8 +310,9 @@ func TestARequestAndItsAnswerGoThroughAsTheyAre(t *testing.T) {
 
 // contract is what contracts/vectors/transport_security.json has.
 type contract struct {
-	Value            string
-	Loopback, Others []string
+	Value   string
+	Hosts   []string
+	Refused []string `json:"hosts_refused"`
 }
 
 func transportSecurity(t *testing.T) (c contract) {
@@ -320,7 +321,7 @@ func transportSecurity(t *testing.T) (c contract) {
 	if err == nil {
 		err = json.Unmarshal(text, &c)
 	}
-	if err != nil || c.Value == "" || len(c.Loopback) == 0 || len(c.Others) == 0 {
+	if err != nil || c.Value == "" || len(c.Hosts) == 0 || len(c.Refused) == 0 {
 		t.Fatalf("it reads as %v: %v", c, err)
 	}
 	return c
@@ -331,7 +332,7 @@ func TestABrowserIsKeptToTLSAtAHomeAndNeverAtThisMachine(t *testing.T) {
 	for _, hosts := range []struct {
 		of   []string
 		want []string
-	}{{c.Loopback, nil}, {c.Others, []string{c.Value}}} {
+	}{{c.Refused, nil}, {c.Hosts, []string{c.Value}}} {
 		for _, host := range hosts.of {
 			for _, host := range []string{host, strings.ToUpper(host)} {
 				// Whatever the home said, and however often.

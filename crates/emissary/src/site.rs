@@ -327,12 +327,12 @@ mod tests {
     #[test]
     fn a_browser_is_kept_to_tls_where_it_came_so_and_never_at_this_machine() {
         let vectors = prima::testkit::own_vectors("transport_security");
-        vectors.assert_sections(&["loopback", "others"], &["value"]);
+        vectors.assert_sections(&["hosts", "hosts_refused"], &["value"]);
         let at = |host: &str, scheme| Reached {
             host: host.to_owned(),
             scheme,
         };
-        for (section, keeps) in [("loopback", false), ("others", true)] {
+        for (section, keeps) in [("hosts_refused", false), ("hosts", true)] {
             for host in vectors.texts(section) {
                 assert_eq!(at(host, Some("https")).keeps_to_tls(), keeps, "{host}");
                 for scheme in [Some("http"), None] {

@@ -739,10 +739,7 @@ fn limits(value: Value) -> Result<Limits, Stop> {
 /// What `fields` say of how an account's keys are held to its directory.
 fn freshness(fields: &mut Fields) -> Result<Freshness, Stop> {
     let within = |bounds: RangeInclusive<u64>| {
-        move |value: Value| {
-            let ms = u64::try_from(value.as_integer()?).ok();
-            ms.filter(|ms| bounds.contains(ms))
-        }
+        move |value: Value| value.as_integer().filter(|ms| bounds.contains(ms))
     };
     let why = "is not a number of milliseconds from 2000 to 300000";
     let poll = fields.may("account_poll_ms", why, within(Freshness::POLL_MS))?;
