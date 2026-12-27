@@ -19,6 +19,8 @@ pub enum Fault {
     NumberReused,
     EpochOver,
     TooLarge,
+    /// As many requests are open as may be, or they hold as much.
+    Busy,
     CardOpen,
     FormOpen,
     QuestionOpen,
@@ -39,6 +41,7 @@ impl Fault {
             Self::NumberReused => "number_reused",
             Self::EpochOver => "epoch_over",
             Self::TooLarge => "too_large",
+            Self::Busy => "busy",
             Self::CardOpen => "card_open",
             Self::FormOpen => "form_open",
             Self::QuestionOpen => "question_open",
@@ -57,6 +60,7 @@ impl Fault {
             | Self::Unsendable
             | Self::NumberReused
             | Self::TooLarge => Class::InvalidArgument,
+            Self::Busy => Class::RateLimited,
             Self::EpochOver => Class::Stale,
             Self::CardOpen | Self::FormOpen | Self::QuestionOpen => Class::Conflict,
             Self::AssetCorrupt => Class::Corrupt,
@@ -74,6 +78,7 @@ impl Fault {
             Self::NumberReused => "That number was used before.",
             Self::EpochOver => "The session this was asked in is over.",
             Self::TooLarge => "That is more than a request holds.",
+            Self::Busy => "Too much is being asked at once. Try again in a moment.",
             Self::CardOpen => "Answer what CYFR is asking first.",
             Self::FormOpen => "Finish the page that is open first.",
             Self::QuestionOpen => "Answer the question that is open first.",

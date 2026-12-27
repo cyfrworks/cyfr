@@ -31,6 +31,8 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 ed25519-dalek = { version = "3.0.0", default-features = false }
 getrandom = { version = "0.4.4", default-features = false }
+# Of the version Tauri has it in: what a window there says of being covered.
+gtk = { version = "0.19.0", default-features = false }
 hpke = { version = "0.15.3", default-features = false, features = ["aes", "alloc", "nistp"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 prima = { path = "../../crates/prima" }

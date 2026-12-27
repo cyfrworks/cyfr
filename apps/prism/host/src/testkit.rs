@@ -25,27 +25,43 @@ use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, HolderState, Presence,
     PresenceError, PresenceKind, PublicKey, Signature, Unattended,
 };
-use crate::lock::{DeviceState, LockWatch, WatchError};
-use crate::outside::{Clock, Draw, Millis};
-use crate::signin::Attempt;
+use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
+use crate::outside::{Clock, Draw, Millis, Now, Wall};
+use crate::signin::{Account, Attempt, SignIn};
 use crate::transport::{Errand, Net, Post, Transport};
+use crate::wire::Text;
 
-/// A clock that stands still until it is moved.
-pub struct FakeClock(AtomicU64);
+/// Clocks that stand still until they are moved.
+pub struct FakeClock {
+    steady: AtomicU64,
+    wall: AtomicU64,
+}
 
 impl FakeClock {
     pub const fn at(now: Millis) -> Self {
-        Self(AtomicU64::new(now))
+        Self {
+            steady: AtomicU64::new(now),
+            wall: AtomicU64::new(now),
+        }
     }
 
     pub fn pass(&self, ms: Millis) {
-        self.0.fetch_add(ms, Ordering::Relaxed);
+        self.steady.fetch_add(ms, Ordering::Relaxed);
+        self.wall.fetch_add(ms, Ordering::Relaxed);
+    }
+
+    /// Somebody sets the machine's date. No time passes.
+    pub fn set_wall(&self, wall: Wall) {
+        self.wall.store(wall, Ordering::Relaxed);
     }
 }
 
 impl Clock for FakeClock {
-    fn now(&self) -> Millis {
-        self.0.load(Ordering::Relaxed)
+    fn now(&self) -> Now {
+        Now {
+            steady: self.steady.load(Ordering::Relaxed),
+            wall: self.wall.load(Ordering::Relaxed),
+        }
     }
 }
 
@@ -85,6 +101,8 @@ const OPERATIONS: &[Operation] = &[
     operation("canvas.asset", false, true, Replay::Safe),
     operation("canvas.read", false, false, Replay::Safe),
     operation("message.send", false, false, Replay::Keyed),
+    operation("shared_thread.list", false, false, Replay::Safe),
+    operation("shared_thread.remove", false, false, Replay::Safe),
     operation("run.start", false, false, Replay::Never),
     operation("system.settle", true, false, Replay::Keyed),
     operation("vault.intake", true, false, Replay::Safe),
@@ -150,7 +168,7 @@ impl Transport for FakeTransport {
     }
 
     fn send(&self, home: &Home, text: &str) {
-        self.put(home, Net::Send(text.to_owned()));
+        self.put(home, Net::Send(Text(text.to_owned())));
     }
 
     fn close(&self, home: &Home) {
@@ -228,10 +246,10 @@ struct Seeds {
     open: bool,
 }
 
-/// A holder in memory, which signs as every one must: only while the device
-/// is unlocked, and a confirmation only for a presence it spends.
+/// A holder in memory, which signs only while the device is unlocked. It
+/// takes a presence as it is handed one: holding it to anything is not a
+/// platform's to do.
 pub struct FakeHolder {
-    clock: Arc<dyn Clock>,
     watch: Arc<dyn LockWatch>,
     kind: HolderKind,
     secret: Option<&'static str>,
@@ -244,8 +262,8 @@ fn public(seed: &[u8; 32]) -> PublicKey {
 
 impl FakeHolder {
     /// One that holds the device's own key, open.
-    pub fn new(seed: [u8; 32], clock: Arc<dyn Clock>, watch: Arc<dyn LockWatch>) -> Self {
-        let holder = Self::empty(clock, watch);
+    pub fn new(seed: [u8; 32], watch: Arc<dyn LockWatch>) -> Self {
+        let holder = Self::empty(watch);
         *held(&holder.seeds) = Seeds {
             own: Some(seed),
             pending: None,
@@ -255,9 +273,8 @@ impl FakeHolder {
     }
 
     /// One that holds no key yet.
-    pub fn empty(clock: Arc<dyn Clock>, watch: Arc<dyn LockWatch>) -> Self {
+    pub fn empty(watch: Arc<dyn LockWatch>) -> Self {
         Self {
-            clock,
             watch,
             kind: HolderKind::Chip,
             secret: None,
@@ -269,10 +286,10 @@ impl FakeHolder {
         }
     }
 
-    /// One of `seed`, on an unlocked device, whose clock stands at none.
+    /// One of `seed`, on an unlocked device.
     pub fn of_seed(seed: [u8; 32]) -> Self {
         let watch = Arc::new(FakeLockWatch::unlocked());
-        Self::new(seed, Arc::new(FakeClock::at(0)), watch)
+        Self::new(seed, watch)
     }
 
     /// The same, kept by software under `secret`.
@@ -334,9 +351,13 @@ impl Holder for FakeHolder {
         Ok(())
     }
 
-    fn destroy(&self) -> Result<(), HolderError> {
-        let mut seeds = held(&self.seeds);
-        let gone = seeds.pending.take().or_else(|| seeds.own.take());
+    fn destroy_pending(&self) -> Result<(), HolderError> {
+        let gone = held(&self.seeds).pending.take();
+        gone.map(|_| ()).ok_or(HolderError::Absent)
+    }
+
+    fn destroy_device(&self) -> Result<(), HolderError> {
+        let gone = held(&self.seeds).own.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
     }
 
@@ -358,15 +379,38 @@ impl Holder for FakeHolder {
 
     fn sign_confirmation(
         &self,
-        attended: Attended,
+        _: Attended,
         record: &ConfirmRecord,
     ) -> Result<Signature, HolderError> {
-        if self.watch.state() != DeviceState::Unlocked {
-            return Err(HolderError::Locked);
-        }
-        attended.spend(record, self.clock.now())?;
         self.signs(&record.message())
     }
+}
+
+/// How an app stands whose device has `holder`'s key for an account that
+/// lists it, and whose person is signed in or is not.
+pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
+    let log = FakeLog::new(1);
+    let (seq, head) = log.head();
+    let account = Account {
+        identifier: log.account(),
+        seq,
+        head,
+        signed_in,
+    };
+    let known = Some(holder.key());
+    SignIn::new(
+        holder.clone(),
+        "https://account.example",
+        Some(account),
+        known,
+    )
+}
+
+/// `holder`'s key behind `watch`, for a person who is signed in.
+pub fn signed_in(holder: &Arc<FakeHolder>, watch: &Arc<FakeLockWatch>) -> Keys {
+    let mut keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
+    keys.follow(&following(holder, true));
+    keys
 }
 
 /// A person who is there, or whatever a test says of them next.
@@ -400,7 +444,7 @@ impl Presence for FakePresence {
         Box::pin(async move {
             match held(&self.next).pop_front() {
                 Some(error) => Err(error),
-                None => Ok(Attended::granted(face, self.clock.now())),
+                None => Ok(Attended::granted(face, self.clock.now().steady)),
             }
         })
     }

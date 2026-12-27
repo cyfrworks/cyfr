@@ -30,6 +30,7 @@ pub mod outside;
 pub mod proof;
 pub mod realm;
 pub mod refusals;
+pub mod release;
 pub mod signin;
 pub mod sync;
 pub mod system;
@@ -39,4 +40,4 @@ pub mod testkit;
 pub mod transport;
 mod wire;
 
-pub use wire::{Raw, Unfit, Wiped};
+pub use wire::{Raw, Text, Unfit, Wiped};

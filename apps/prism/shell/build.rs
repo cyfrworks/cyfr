@@ -3,10 +3,11 @@
 
 //! Declares every command of the program, which is what makes each of them
 //! denied until a capability grants it. A program that registers a command
-//! this does not declare is not built.
+//! this does not declare is not built, and nor is one of no release.
 #![forbid(unsafe_code)]
 
 use prism_host::commands::{Command, handlers_of};
+use prism_host::release::declared;
 
 /// The commands `Command::ALL` names, in the form the framework asks for.
 const DECLARED: &[&str] = &{
@@ -28,6 +29,12 @@ fn main() {
         registered, DECLARED,
         "each command is declared, and no other is registered"
     );
+
+    const DECLARES: &str = "../../../mix.exs";
+    println!("cargo:rerun-if-changed={DECLARES}");
+    let tree = std::fs::read_to_string(DECLARES).expect("the tree declares its release");
+    let release = declared(&tree).expect("the tree declares a release");
+    println!("cargo:rustc-env=CYFR_RELEASE={release}");
 
     let manifest = tauri_build::AppManifest::new().commands(DECLARED);
     let attributes = tauri_build::Attributes::new().app_manifest(manifest);

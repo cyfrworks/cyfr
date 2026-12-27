@@ -7,6 +7,8 @@
 //! here: it carries no token, because none exists yet. Everything it says
 //! afterwards answers one presentation, by its token.
 
+use std::fmt;
+
 use prima::GateRejection;
 use prima::json::{self, Value};
 use serde::Serialize;
@@ -26,7 +28,7 @@ pub struct HomeFace {
 }
 
 /// One presentation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Showing {
     /// 32 random bytes, good for one response.
     pub token: String,
@@ -55,8 +57,15 @@ pub enum Asks {
     Download,
 }
 
+/// Which presentation it is and never the token that answers it.
+impl fmt::Debug for Showing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "presentation {}", self.seq)
+    }
+}
+
 /// The host to the document.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ToSystem {
     Card {
@@ -95,6 +104,23 @@ pub enum ToSystem {
     },
 }
 
+/// What is told and never the token it is told under.
+impl fmt::Debug for ToSystem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Card { showing, card } => write!(f, "{showing:?} of {}", card.id),
+            Self::Page { showing, .. } => write!(f, "{showing:?} of a page"),
+            Self::Ask { showing, ask, .. } => write!(f, "{showing:?} of {ask:?}"),
+            Self::Arm { .. } => f.write_str("arm"),
+            Self::Wait { .. } => f.write_str("wait"),
+            Self::Say { field, refusal, .. } => {
+                write!(f, "say {} of {field:?}", refusal.refusal().reason.as_str())
+            }
+            Self::Close { why, .. } => write!(f, "close: {why:?}"),
+        }
+    }
+}
+
 fn whole<S: serde::Serializer>(card: &Card, serializer: S) -> Result<S::Ok, S::Error> {
     card.whole().serialize(serializer)
 }
@@ -106,7 +132,7 @@ impl ToSystem {
 }
 
 /// A response of the document's: one for each of its commands.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum FromSystem {
     Verdict {
         token: String,
@@ -124,6 +150,13 @@ pub enum FromSystem {
     Closed {
         token: String,
     },
+}
+
+/// Which response it is, and neither its token nor what was typed.
+impl fmt::Debug for FromSystem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.command().name())
+    }
 }
 
 impl FromSystem {
@@ -169,5 +202,71 @@ impl FromSystem {
             },
             _ => Self::Closed { token },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "t0k3n-of-a-live-presentation";
+    const PIN: &str = "493817";
+
+    /// Whatever prints any of it, in a log or in a panic, prints neither a
+    /// live token nor what a person typed.
+    #[test]
+    fn nothing_prints_a_token_or_what_was_typed() {
+        let submit = format!(
+            r#"{{"t":"submit","token":"{TOKEN}","submit":{{"page":"unlock","secret":"{PIN}"}}}}"#
+        );
+        let read = |text: String| FromSystem::read(Zeroizing::new(text)).unwrap();
+        let said = [
+            read(submit),
+            read(format!(
+                r#"{{"t":"verdict","token":"{TOKEN}","verdict":"sign"}}"#
+            )),
+            read(format!(r#"{{"t":"answer","token":"{TOKEN}","yes":true}}"#)),
+            read(format!(r#"{{"t":"closed","token":"{TOKEN}"}}"#)),
+        ];
+        let token = || TOKEN.to_owned();
+        let showing = || Showing {
+            token: token(),
+            seq: 7,
+            home: None,
+        };
+        let page = Page::Unlock {
+            with: super::super::page::UnlockWith::Pin,
+        };
+        let told = [
+            ToSystem::Page {
+                showing: showing(),
+                page,
+            },
+            ToSystem::Ask {
+                showing: showing(),
+                ask: Asks::OpenLink,
+                facts: Vec::new(),
+            },
+            ToSystem::Arm { token: token() },
+            ToSystem::Wait { token: token() },
+            ToSystem::Say {
+                token: token(),
+                field: Some("secret"),
+                refusal: crate::refusals::Fault::Malformed.rejection(),
+            },
+            ToSystem::Close {
+                token: token(),
+                why: Why::Expired,
+            },
+        ];
+        let printed = format!("{said:?} {said:#?} {told:?} {told:#?} {:?}", showing());
+        assert!(!printed.contains(TOKEN), "{printed}");
+        assert!(!printed.contains(PIN), "{printed}");
+        // It is there all the same, for the document it is of.
+        assert!(told.iter().all(|it| it.write().contains(TOKEN)));
+        let FromSystem::Submit { submit, .. } = &said[0] else {
+            panic!("a submission");
+        };
+        assert_eq!(format!("{submit:?}"), "what was typed", "not even how long");
     }
 }

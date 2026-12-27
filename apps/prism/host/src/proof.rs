@@ -14,7 +14,7 @@ use prima::jcs;
 use prima::json::Value;
 
 use crate::keys::{PublicKey, Signature};
-use crate::outside::Millis;
+use crate::outside::Wall;
 use crate::wire::{Fields, Unfit};
 
 const PROTOCOL: &str = "cyfr-device-proof/v1";
@@ -95,7 +95,7 @@ impl Proof {
         value: &Value,
         home: &Home,
         key: &PublicKey,
-        now: Millis,
+        now: Wall,
     ) -> Result<Self, Unanswerable> {
         const WHOLE: &str = "challenge";
         let fields = Fields::of(value, WHOLE)?;

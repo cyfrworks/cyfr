@@ -18,10 +18,9 @@ use prism_host::lock::{DeviceState, LockWatch, WatchError};
 use prism_host::realm::Act;
 use prism_host::refusals::Fault;
 use prism_host::signin::Attempt;
-use prism_host::system::page::{Page, SignInPage};
 use prism_host::transport::{Errand, Post, Transport};
 
-use crate::{Parts, Rest, Shell};
+use crate::{Kept, Parts, Rest, Shell};
 
 const WHY: &str = "This build has no key store for this device.";
 
@@ -34,6 +33,13 @@ pub fn parts() -> Parts {
         watch: absent.clone(),
         presence: absent.clone(),
         transport: absent.clone(),
+        kept: Kept {
+            origin: "https://cyfr.run".to_owned(),
+            device: "This computer".to_owned(),
+            account: None,
+            known: None,
+            pending: None,
+        },
         rest: absent,
     }
 }
@@ -55,7 +61,11 @@ impl Holder for Absent {
         Err(HolderError::Unavailable)
     }
 
-    fn destroy(&self) -> Result<(), HolderError> {
+    fn destroy_pending(&self) -> Result<(), HolderError> {
+        Err(HolderError::Absent)
+    }
+
+    fn destroy_device(&self) -> Result<(), HolderError> {
         Err(HolderError::Absent)
     }
 
@@ -109,13 +119,6 @@ fn unavailable() -> GateRejection {
 }
 
 impl Rest for Absent {
-    fn begin(&self, shell: &Shell) {
-        let page = Page::SignIn(SignInPage::Failed {
-            why: WHY.to_owned(),
-        });
-        shell.with(|homes, now| homes.present(page, now).1);
-    }
-
     fn carry(&self, shell: &Shell, act: Act) {
         match act {
             Act::Submitted { number, .. } => {
@@ -137,6 +140,11 @@ impl Rest for Absent {
             | Act::Prompt(_)
             | Act::EndPrompt(_)
             | Act::GiveUp { .. }
+            | Act::Unmade { .. }
+            | Act::SignIn(_)
+            | Act::Provider(_)
+            | Act::Redeem(_)
+            | Act::NotFinished
             | Act::Mismatch { .. }
             | Act::Revoked { .. }
             | Act::Renew(_) => {}

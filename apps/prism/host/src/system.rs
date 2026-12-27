@@ -16,6 +16,10 @@
 //! the card offers together, in one step. Nothing after that step looks at
 //! any of them again.
 //!
+//! **One surface at a time.** One that is to go is there until the platform
+//! says that it is gone, and the next is asked for only then. One that cannot
+//! be made is tried again a few times, and then not until something changes.
+//!
 //! ***Sign* becomes a pending decision**, which the host holds alone. It
 //! names the card, its revision and its record. A signature consumes it, and
 //! whatever ends the card, the session, the surface or the device's being
@@ -36,7 +40,7 @@ use zeroize::Zeroizing;
 use crate::commands::Command;
 use crate::keys::{Attended, CardFace, ConfirmRecord, PresenceError, Standing};
 use crate::lock::Keys;
-use crate::outside::{Draw, Millis};
+use crate::outside::{Draw, Millis, Steady, Tries};
 use crate::refusals::{Fault, refused};
 use card::{Card, CardState, Kind, Verdict};
 use page::{Fact, Page, Submit};
@@ -75,9 +79,15 @@ pub enum Unopened {
 /// What is to be done, in the order given.
 #[derive(Debug)]
 pub enum Act {
-    /// Makes the surface, whose document is this instance.
+    /// Makes the surface, whose document is this instance. Where it cannot
+    /// be made, `Surface::failed` is told.
     Create(u64),
+    /// Takes it away. `Surface::gone` is told once it is, and nothing is
+    /// made in its place before.
     Destroy(u64),
+    /// The surface could not be made, again and again. What waits for it
+    /// waits on, and nothing is answered in its place.
+    Unmade,
     Tell(ToSystem),
     /// Whether the host is asking something now.
     Open(bool),
@@ -159,7 +169,7 @@ impl Item {
 struct Decision {
     number: u64,
     record: ConfirmRecord,
-    deadline: Millis,
+    deadline: Steady,
     #[expect(
         dead_code,
         reason = "it says that the decision stands by not being dropped"
@@ -169,7 +179,7 @@ struct Decision {
 
 enum Stage {
     Guarded {
-        until: Millis,
+        until: Steady,
     },
     Armed,
     Deciding(Box<Decision>),
@@ -218,15 +228,35 @@ impl Shown {
     }
 }
 
-struct Instance {
-    number: u64,
-    /// Whether its document has handed over its channel.
-    listens: bool,
+/// The surface itself: a window or a view of the platform's.
+enum Document {
+    None,
+    /// It was asked for. `listens` once its document has handed over its
+    /// channel.
+    Up {
+        number: u64,
+        listens: bool,
+    },
+    /// It is being taken away, and is there until the platform says that it
+    /// is not. Its document is nobody by now.
+    Going {
+        number: u64,
+    },
+    /// It could not be made, and is tried again then.
+    Later {
+        until: Steady,
+    },
+    /// It is not tried again before something says that it may work now.
+    Unmade,
 }
 
 pub struct Surface {
     draw: Arc<dyn Draw>,
-    instance: Option<Instance>,
+    document: Document,
+    /// Whether the surface there is was made before the window it is to be
+    /// owned by. It goes as soon as what it presents can be shown anew.
+    unowned: bool,
+    tries: Tries,
     waiting: VecDeque<Item>,
     shown: Option<Shown>,
     /// The last number given to an instance, a presentation, a page, a
@@ -238,7 +268,9 @@ impl Surface {
     pub fn new(draw: Arc<dyn Draw>) -> Self {
         Self {
             draw,
-            instance: None,
+            document: Document::None,
+            unowned: false,
+            tries: Tries::default(),
             waiting: VecDeque::new(),
             shown: None,
             last: 0,
@@ -248,6 +280,16 @@ impl Surface {
     fn number(&mut self) -> u64 {
         self.last += 1;
         self.last
+    }
+
+    /// The instance of the document that may call, while there is one.
+    pub fn instance(&self) -> Option<u64> {
+        match self.document {
+            Document::Up { number, .. } => Some(number),
+            Document::None | Document::Going { .. } | Document::Later { .. } | Document::Unmade => {
+                None
+            }
+        }
     }
 
     /// Whether the host is asking something.
@@ -281,7 +323,7 @@ impl Surface {
         &mut self,
         place: Place,
         page: Page,
-        now: Millis,
+        now: Steady,
     ) -> Result<(u64, Vec<Act>), Unopened> {
         if let Some(busy) = self.busy() {
             return Err(Unopened::Busy(busy));
@@ -294,7 +336,7 @@ impl Surface {
 
     /// Opens a page the host itself has, once what is presented has ended
     /// and before anything else that waits.
-    pub fn queue_page(&mut self, place: Option<Place>, page: Page, now: Millis) -> (u64, Vec<Act>) {
+    pub fn queue_page(&mut self, place: Option<Place>, page: Page, now: Steady) -> (u64, Vec<Act>) {
         let number = self.number();
         let subject = Subject::Page { number, page };
         self.waiting.push_front(Item { place, subject });
@@ -307,7 +349,7 @@ impl Surface {
         place: Place,
         asks: Asks,
         facts: Vec<Fact>,
-        now: Millis,
+        now: Steady,
     ) -> Result<(u64, Vec<Act>), Busy> {
         if let Some(busy) = self.busy() {
             return Err(busy);
@@ -324,7 +366,7 @@ impl Surface {
     }
 
     /// A page says something else now: it is presented anew.
-    pub fn replace_page(&mut self, number: u64, page: Page, now: Millis) -> Vec<Act> {
+    pub fn replace_page(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
         let is_it = |item: &Item| item.number() == Some(number);
         if let Some(item) = self.waiting.iter_mut().find(|item| is_it(item)) {
             item.subject = Subject::Page { number, page };
@@ -347,7 +389,7 @@ impl Surface {
         &mut self,
         number: u64,
         came: Result<(), GateRejection>,
-        now: Millis,
+        now: Steady,
     ) -> Vec<Act> {
         let is_it = |shown: &mut Shown| {
             shown.item.number() == Some(number) && matches!(shown.stage, Stage::Working)
@@ -363,7 +405,7 @@ impl Surface {
 
     /// An item of the cards' stream: a card that waits, or what became of
     /// one.
-    pub fn card(&mut self, place: Place, card: Card, now: Millis) -> Vec<Act> {
+    pub fn card(&mut self, place: Place, card: Card, now: Steady) -> Vec<Act> {
         if !card.is_shown() {
             return Vec::new();
         }
@@ -408,7 +450,7 @@ impl Surface {
         &mut self,
         card: CardId,
         came: Result<(), GateRejection>,
-        now: Millis,
+        now: Steady,
     ) -> Vec<Act> {
         let is_it = |shown: &mut Shown| {
             shown.item.card().map(|it| it.id) == Some(card)
@@ -434,33 +476,117 @@ impl Surface {
     /// The document of `instance` hands over its channel. It is known by the
     /// instance alone, and once: a second time, from it or from any other,
     /// the surface is torn down.
-    pub fn listen(&mut self, instance: u64, now: Millis) -> Vec<Act> {
-        match &mut self.instance {
-            Some(it) if it.number == instance && !it.listens => {
-                it.listens = true;
+    pub fn listen(&mut self, instance: u64, now: Steady) -> Vec<Act> {
+        match &mut self.document {
+            Document::Up { number, listens } if *number == instance && !*listens => {
+                *listens = true;
+                self.tries.reset();
                 self.advance(now)
             }
-            Some(it) => {
-                let mut acts = vec![Act::Destroy(it.number)];
-                acts.extend(self.torn_down(now));
+            Document::Up { number, .. } => {
+                let number = *number;
+                self.document = Document::Going { number };
+                let mut acts = self.unanswerable();
+                acts.push(Act::Destroy(number));
                 acts
             }
-            None => Vec::new(),
+            // One that is being taken away is nobody, whatever it says.
+            Document::None | Document::Going { .. } | Document::Later { .. } | Document::Unmade => {
+                Vec::new()
+            }
         }
     }
 
-    /// The surface of `instance` is gone, by the system's doing or its own.
-    pub fn gone(&mut self, instance: u64, now: Millis) -> Vec<Act> {
-        match &self.instance {
-            Some(it) if it.number == instance => self.torn_down(now),
-            Some(_) | None => Vec::new(),
+    /// The surface of `instance` is gone, by the system's doing or because
+    /// it was to be. Only now is another made.
+    pub fn gone(&mut self, instance: u64, now: Steady) -> Vec<Act> {
+        match self.document {
+            Document::Going { number } if number == instance => {
+                self.document = Document::None;
+                self.advance(now)
+            }
+            Document::Up { number, listens } if number == instance => {
+                if !listens {
+                    // It never came to be of use, as one that cannot be made.
+                    return self.failed(instance, now);
+                }
+                self.document = Document::None;
+                let mut acts = self.unanswerable();
+                acts.extend(self.advance(now));
+                acts
+            }
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => Vec::new(),
         }
     }
 
-    /// Nothing it was given a token for can be answered any more. A card
-    /// waits still, first of all; a page or a question has closed.
-    fn torn_down(&mut self, now: Millis) -> Vec<Act> {
-        self.instance = None;
+    /// The surface of `instance` could not be made. It is tried again later
+    /// and each time after longer, and a few times at the most.
+    pub fn failed(&mut self, instance: u64, now: Steady) -> Vec<Act> {
+        if self.instance() != Some(instance) {
+            return Vec::new();
+        }
+        if let Some(until) = self.tries.again(now) {
+            self.document = Document::Later { until };
+            return Vec::new();
+        }
+        self.document = Document::Unmade;
+        // Whoever asked for a page or a question is not kept waiting for a
+        // surface there is none of. A card waits: it is its home's.
+        let mut acts = vec![Act::Unmade];
+        self.waiting.retain(|item| {
+            let number = item.number();
+            acts.extend(number.map(|number| Act::Closed { number }));
+            number.is_none()
+        });
+        acts
+    }
+
+    /// The window the surface is owned by and modal to is another now. A
+    /// platform takes an owner only as a window is made, so the surface is
+    /// made anew: what it presents is shown again there, guarded. Nothing
+    /// interrupts a decision, a settlement or a submission: the surface goes
+    /// once that has ended.
+    pub fn owned_anew(&mut self, now: Steady) -> Vec<Act> {
+        let Document::Up { number, .. } = self.document else {
+            return Vec::new();
+        };
+        if self.shown.as_ref().is_some_and(|shown| !shown.is_live()) {
+            self.unowned = true;
+            return Vec::new();
+        }
+        let mut acts = Vec::new();
+        if let Some(shown) = self.shown.take() {
+            self.waiting.push_front(shown.item);
+            acts.push(Act::Open(false));
+        }
+        self.unowned = false;
+        if self.waiting.is_empty() {
+            return self.advance(now);
+        }
+        self.document = Document::Going { number };
+        acts.push(Act::Destroy(number));
+        acts
+    }
+
+    /// Something says that what failed may work now.
+    pub fn wake(&mut self, now: Steady) -> Vec<Act> {
+        match self.document {
+            Document::Later { .. } | Document::Unmade => {
+                self.tries.reset();
+                self.document = Document::None;
+                self.advance(now)
+            }
+            Document::None | Document::Up { .. } | Document::Going { .. } => Vec::new(),
+        }
+    }
+
+    /// Nothing its document was given a token for can be answered any more.
+    /// A card waits still, first of all; a page or a question has closed.
+    fn unanswerable(&mut self) -> Vec<Act> {
         let mut acts = Vec::new();
         if let Some(shown) = self.shown.take() {
             acts.extend(prompt_of(&shown.stage));
@@ -470,43 +596,43 @@ impl Surface {
                 None => self.waiting.push_front(shown.item),
             }
         }
-        acts.extend(self.advance(now));
         acts
     }
 
     /// Presents what waits, making the surface first where there is none,
     /// and takes the surface away once nothing does.
-    fn advance(&mut self, now: Millis) -> Vec<Act> {
+    fn advance(&mut self, now: Steady) -> Vec<Act> {
         if self.shown.is_some() {
             return Vec::new();
         }
-        if self.waiting.is_empty() {
-            let gone = self.instance.take();
-            return gone.map(|it| Act::Destroy(it.number)).into_iter().collect();
-        }
-        match &self.instance {
-            None => {
+        match self.document {
+            Document::Up { number, .. } if self.waiting.is_empty() || self.unowned => {
+                self.unowned = false;
+                self.document = Document::Going { number };
+                vec![Act::Destroy(number)]
+            }
+            Document::None if !self.waiting.is_empty() => {
                 let number = self.number();
-                self.instance = Some(Instance {
+                self.document = Document::Up {
                     number,
                     listens: false,
-                });
+                };
                 vec![Act::Create(number)]
             }
-            Some(Instance { listens: false, .. }) => Vec::new(),
-            Some(Instance { listens: true, .. }) => {
-                let Some(item) = self.waiting.pop_front() else {
-                    return Vec::new();
-                };
-                let mut acts = vec![Act::Open(true)];
-                acts.push(self.present(item, now));
-                acts
-            }
+            Document::Up { listens: true, .. } => match self.waiting.pop_front() {
+                Some(item) => vec![Act::Open(true), self.present(item, now)],
+                None => Vec::new(),
+            },
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => Vec::new(),
         }
     }
 
     /// A new presentation of `item`, under a token of its own.
-    fn present(&mut self, item: Item, now: Millis) -> Act {
+    fn present(&mut self, item: Item, now: Steady) -> Act {
         let token = b64::encode_url(&self.draw.bytes::<32>());
         let showing = Showing {
             token: token.clone(),
@@ -540,11 +666,17 @@ impl Surface {
     }
 
     /// The same thing presented anew, with a new token and its guard.
-    fn again(&mut self, token: &str, item: Item, now: Millis) -> Vec<Act> {
+    fn again(&mut self, token: &str, item: Item, now: Steady) -> Vec<Act> {
         let close = ToSystem::Close {
             token: token.to_owned(),
             why: Why::Replaced,
         };
+        if self.unowned {
+            self.waiting.push_front(item);
+            let mut acts = vec![Act::Tell(close), Act::Open(false)];
+            acts.extend(self.advance(now));
+            return acts;
+        }
         vec![Act::Tell(close), self.present(item, now)]
     }
 
@@ -553,7 +685,7 @@ impl Surface {
         token: &str,
         item: Item,
         refusal: GateRejection,
-        now: Millis,
+        now: Steady,
     ) -> Vec<Act> {
         let mut acts = self.again(token, item, now);
         acts.extend(self.say(None, refusal));
@@ -570,7 +702,7 @@ impl Surface {
     }
 
     /// What was presented under `token` has closed.
-    fn closed(&mut self, token: &str, why: Why, now: Millis) -> Vec<Act> {
+    fn closed(&mut self, token: &str, why: Why, now: Steady) -> Vec<Act> {
         let token = token.to_owned();
         let mut acts = vec![Act::Tell(ToSystem::Close { token, why }), Act::Open(false)];
         acts.extend(self.advance(now));
@@ -578,7 +710,7 @@ impl Surface {
     }
 
     /// Ends what is presented, whatever its person was doing.
-    fn end(&mut self, why: Why, now: Millis) -> Vec<Act> {
+    fn end(&mut self, why: Why, now: Steady) -> Vec<Act> {
         let Some(shown) = self.shown.take() else {
             return Vec::new();
         };
@@ -589,7 +721,10 @@ impl Surface {
     }
 
     /// When `tick` has something to do, if nothing happens before.
-    pub fn due(&self) -> Option<Millis> {
+    pub fn due(&self) -> Option<Steady> {
+        if let Document::Later { until } = self.document {
+            return Some(until);
+        }
         match &self.shown.as_ref()?.stage {
             Stage::Guarded { until } => Some(*until),
             Stage::Deciding(decision) => Some(decision.deadline),
@@ -597,7 +732,11 @@ impl Surface {
         }
     }
 
-    pub fn tick(&mut self, now: Millis) -> Vec<Act> {
+    pub fn tick(&mut self, now: Steady) -> Vec<Act> {
+        if matches!(self.document, Document::Later { until } if now >= until) {
+            self.document = Document::None;
+            return self.advance(now);
+        }
         let Some(shown) = &mut self.shown else {
             return Vec::new();
         };
@@ -619,7 +758,7 @@ impl Surface {
     /// The window gained or lost the focus, moved, was sized, covered or
     /// uncovered, or the app came back. A press that is under way counts for
     /// nothing, and the guard starts over.
-    pub fn disturbed(&mut self, now: Millis) {
+    pub fn disturbed(&mut self, now: Steady) {
         if let Some(shown) = self.shown.as_mut().filter(|shown| shown.is_live()) {
             shown.stage = Stage::Guarded {
                 until: now + GUARD_MS,
@@ -657,11 +796,18 @@ impl Surface {
         instance: u64,
         command: Command,
         text: Zeroizing<String>,
-        now: Millis,
+        now: Steady,
     ) -> Vec<Act> {
-        let listens = |it: &Instance| it.number == instance && it.listens;
-        if !self.instance.as_ref().is_some_and(listens) {
-            return Vec::new();
+        match self.document {
+            Document::Up {
+                number,
+                listens: true,
+            } if number == instance => {}
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => return Vec::new(),
         }
         let Ok(said) = FromSystem::read(text) else {
             return Vec::new();
@@ -734,7 +880,7 @@ impl Surface {
 
     /// A verdict under the live token of an armed presentation. Where the
     /// card offers it and the press was whole, the token is spent here.
-    fn verdict(&mut self, verdict: Verdict, now: Millis) -> Vec<Act> {
+    fn verdict(&mut self, verdict: Verdict, now: Steady) -> Vec<Act> {
         let decision = self.last + 1;
         let Some(shown) = &mut self.shown else {
             return Vec::new();
@@ -787,7 +933,7 @@ impl Surface {
         number: u64,
         presence: Result<Attended, PresenceError>,
         keys: &Keys,
-        now: Millis,
+        now: Steady,
     ) -> Vec<Act> {
         let Some(shown) = &mut self.shown else {
             return Vec::new();
@@ -806,7 +952,7 @@ impl Surface {
         let signed = presence
             .ok()
             .filter(|it| now < decision.deadline && it.is_for(card.id, card.revision))
-            .and_then(|attended| keys.confirm(attended, &decision.record).ok());
+            .and_then(|attended| keys.confirm(attended, &decision.record, now).ok());
         drop(decision);
         if signed.is_some() {
             return vec![Act::Settle(Settle {
@@ -821,7 +967,7 @@ impl Surface {
         self.shown_again(now)
     }
 
-    fn shown_again(&mut self, now: Millis) -> Vec<Act> {
+    fn shown_again(&mut self, now: Steady) -> Vec<Act> {
         match self.shown.take() {
             Some(shown) => self.again(&shown.token, shown.item, now),
             None => Vec::new(),
@@ -829,7 +975,7 @@ impl Surface {
     }
 
     /// The decision is over and nothing is signed: its card is shown again.
-    fn undecided(&mut self, now: Millis) -> Vec<Act> {
+    fn undecided(&mut self, now: Steady) -> Vec<Act> {
         let prompt = self.shown.as_ref().and_then(|it| prompt_of(&it.stage));
         if prompt.is_none() {
             return Vec::new();
@@ -840,12 +986,12 @@ impl Surface {
     }
 
     /// The device was locked or suspended.
-    pub fn locked(&mut self, now: Millis) -> Vec<Act> {
+    pub fn locked(&mut self, now: Steady) -> Vec<Act> {
         self.undecided(now)
     }
 
     /// Whoever asked for the page or the question `number` asks no more.
-    pub fn withdraw(&mut self, number: u64, now: Millis) -> Vec<Act> {
+    pub fn withdraw(&mut self, number: u64, now: Steady) -> Vec<Act> {
         let is_it = |item: &Item| item.number() == Some(number);
         if self.shown.as_ref().is_some_and(|it| is_it(&it.item)) {
             return self.end(Why::Withdrawn, now);
@@ -862,7 +1008,7 @@ impl Surface {
 
     /// The home's session is over, or the home is no longer here: everything
     /// asked in it closes.
-    pub fn over(&mut self, home: &Home, now: Millis) -> Vec<Act> {
+    pub fn over(&mut self, home: &Home, now: Steady) -> Vec<Act> {
         let mut acts = Vec::new();
         self.waiting.retain(|item| {
             let is_its = item.is_of(home);

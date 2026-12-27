@@ -117,7 +117,7 @@ fn each_message_is_taken() {
     );
     assert_eq!(
         take(json!({"t": "draft", "draft": ""})),
-        FromApp::Draft(String::new())
+        FromApp::Draft(Text(String::new()))
     );
     let mut id = 3;
     let mut act = |mut msg: Json| {
@@ -149,7 +149,7 @@ fn each_message_is_taken() {
     );
     assert_eq!(
         act(with("copy", "a\nb".into())),
-        HostAct::Copy("a\nb".into())
+        HostAct::Copy(Text("a\nb".into()))
     );
     let path = "/notes/a.md";
     let file = Saved::File { path: path.into() };
@@ -555,4 +555,59 @@ fn a_pick_has_its_bounds() {
     assert!(!is_within_a_pick(&[MAX_PICKED_BYTES + 1]));
     assert!(!is_within_a_pick(&[MAX_PICKED_BYTES; 4]));
     assert!(is_within_a_pick(&[1; MAX_PICKED]) && !is_within_a_pick(&[1; MAX_PICKED + 1]));
+}
+
+#[test]
+fn what_is_open_has_its_bounds() {
+    let limits = |vectors: &Json| (vectors["calls"].as_u64(), vectors["streams"].as_u64());
+    let vectors = prima::testkit::own_vectors("sync_wire");
+    let (calls, streams) = limits(vectors.section("limits"));
+    assert!(MAX_OPEN_CALLS as u64 + crate::sync::MAX_CALLS as u64 <= calls.unwrap());
+    assert!((MAX_OPEN_STREAMS as u64) < streams.unwrap());
+
+    type Asks = fn(u64) -> Json;
+    let kinds: [(Asks, usize); 3] = [
+        (|id| op(id, "message.send"), MAX_OPEN_CALLS),
+        (|id| sub(id, "thread.events"), MAX_OPEN_STREAMS),
+        (asset, MAX_WAITING),
+    ];
+    let mut bridge = bridge();
+    let mut id = 0;
+    for (ask, most) in kinds {
+        let first = id + 1;
+        for _ in 0..most {
+            id += 1;
+            assert!(said(&mut bridge, &ask(id)).is_ok(), "{id}");
+        }
+        for _ in 0..3 {
+            id += 1;
+            assert_eq!(
+                answered(said(&mut bridge, &ask(id))),
+                (id.into(), "busy".to_owned())
+            );
+        }
+        // One that is refused holds nothing, and one that is over makes room.
+        let over = bridge.refuse(first, Fault::Uncertain).is_some();
+        assert!(over);
+        id += 1;
+        assert!(said(&mut bridge, &ask(id)).is_ok());
+    }
+    // What they hold is bounded with them, however few they are.
+    let mut bridge = self::bridge();
+    let large = |id: u64| {
+        let args = json!({"a": "a".repeat(MAX_ARGS_BYTES - 8)});
+        json!({"t": "op", "id": id, "op": "message.send", "args": args, "idem": "k"})
+    };
+    let most = MAX_OPEN_BYTES / MAX_ARGS_BYTES;
+    for id in 1..=most as u64 {
+        assert!(said(&mut bridge, &large(id)).is_ok(), "{id}");
+    }
+    let id = most as u64 + 1;
+    assert_eq!(answered(said(&mut bridge, &large(id))).1, "busy");
+    assert_eq!(
+        answered(said(&mut bridge, &op(id + 1, "message.send"))).1,
+        "busy"
+    );
+    bridge.refuse(1, Fault::Uncertain).unwrap();
+    assert!(said(&mut bridge, &large(id + 2)).is_ok());
 }

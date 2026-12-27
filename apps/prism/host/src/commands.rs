@@ -104,15 +104,15 @@ pub fn document_of(webview: &str) -> Option<&'static str> {
     }
 }
 
-/// Who calls, as the shell finds it out from the framework and from its own
-/// record, and never from what is called with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Caller<'a> {
-    pub label: &'a str,
-    /// The generation the shell made this WebView under.
-    pub generation: u64,
-    /// The address of the document that is in it now.
-    pub url: &'a str,
+/// The one WebView a call came from, as the framework has it: this very
+/// instance, and not whichever has its label now.
+pub trait Caller {
+    fn label(&self) -> &str;
+    /// The generation this instance was made under, kept with the instance.
+    fn generation(&self) -> Option<u64>;
+    /// The address of the document that is in it now. Asking may take long:
+    /// the framework answers from its main thread.
+    fn url(&self) -> Option<String>;
 }
 
 /// Whether `url` is the document `webview` is made with.
@@ -128,17 +128,56 @@ pub fn is_embedded(webview: &str, url: &str) -> bool {
     })
 }
 
-/// Whether `caller` may call `command`, where `current` is the generation of
-/// the WebView the host made last under that label.
-pub fn admits(command: Command, caller: &Caller<'_>, current: Option<u64>) -> bool {
-    caller.label == command.webview()
-        && current == Some(caller.generation)
-        && is_embedded(caller.label, caller.url)
+/// The generation of `caller`, once it may call `command`. `current` says
+/// which generation the host has under that label, and is asked last.
+///
+/// What is answered is the caller's own, whatever has been made and
+/// destroyed since it called. The host holds each command to it once more as
+/// it carries it out, so a call that waited is never the next one's.
+pub fn admitted(
+    command: Command,
+    caller: &dyn Caller,
+    current: impl FnOnce() -> Option<u64>,
+) -> Option<u64> {
+    let generation = caller.generation()?;
+    let is_its = caller.label() == command.webview()
+        && is_embedded(caller.label(), &caller.url()?)
+        && current() == Some(generation);
+    is_its.then_some(generation)
 }
+
+/// Run in every frame before anything of a document's: an engine that leaves
+/// peer connections out of the content policy has none to make here.
+pub const DOCUMENT_START: &str = r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+  Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });
+}"#;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A WebView whose address takes `takes` to be read.
+    struct Instance<'a> {
+        label: &'a str,
+        generation: Option<u64>,
+        url: &'a str,
+        takes: &'a dyn Fn(),
+    }
+
+    impl Caller for Instance<'_> {
+        fn label(&self) -> &str {
+            self.label
+        }
+
+        fn generation(&self) -> Option<u64> {
+            self.generation
+        }
+
+        fn url(&self) -> Option<String> {
+            (self.takes)();
+            Some(self.url.to_owned())
+        }
+    }
 
     #[test]
     fn a_command_is_its_own_webviews() {
@@ -146,67 +185,90 @@ mod tests {
             let label = command.webview();
             let document = document_of(label).unwrap();
             let url = format!("tauri://localhost/{document}");
-            let caller = Caller {
-                label,
-                generation: 3,
-                url: &url,
+            let admits = |label: &str, generation: Option<u64>, url: &str, current: Option<u64>| {
+                let takes = &|| ();
+                let caller = Instance {
+                    label,
+                    generation,
+                    url,
+                    takes,
+                };
+                admitted(command, &caller, || current)
             };
-            assert!(admits(command, &caller, Some(3)), "{command:?}");
+            let (own, now) = (Some(3), Some(3));
+            assert_eq!(admits(label, own, &url, now), Some(3), "{command:?}");
             let windows = format!("http://tauri.localhost/{document}?a#b");
-            assert!(admits(
-                command,
-                &Caller {
-                    url: &windows,
-                    ..caller
-                },
-                Some(3)
-            ));
-            // Another generation, or none there is.
-            assert!(!admits(command, &caller, Some(4)));
-            assert!(!admits(command, &caller, None));
+            assert_eq!(admits(label, own, &windows, now), Some(3));
+            // Another generation, or none there is, or none it was made by.
+            for (own, now) in [
+                (Some(3), Some(4)),
+                (Some(3), None),
+                (None, Some(3)),
+                (None, None),
+            ] {
+                assert_eq!(admits(label, own, &url, now), None, "{command:?}");
+            }
             let other = if label == MAIN { SYSTEM } else { MAIN };
             let theirs = format!("tauri://localhost/{}", document_of(other).unwrap());
-            for caller in [
-                Caller {
-                    label: other,
-                    ..caller
-                },
-                Caller {
-                    label: other,
-                    url: &theirs,
-                    ..caller
-                },
-                Caller {
-                    label: "",
-                    ..caller
-                },
-                Caller {
-                    url: &theirs,
-                    ..caller
-                },
-                Caller {
-                    url: "tauri://localhost/",
-                    ..caller
-                },
-                Caller {
-                    url: "https://evil.example/app.html",
-                    ..caller
-                },
-                Caller {
-                    url: "http://tauri.localhost.evil.example/app.html",
-                    ..caller
-                },
-                Caller {
-                    url: "tauri://localhost.evil/system.html",
-                    ..caller
-                },
-                Caller {
-                    url: "about:blank",
-                    ..caller
-                },
+            for (label, url) in [
+                (other, &*url),
+                (other, &theirs),
+                ("", &url),
+                (label, &theirs),
+                (label, "tauri://localhost/"),
+                (label, "https://evil.example/app.html"),
+                (label, "http://tauri.localhost.evil.example/app.html"),
+                (label, "tauri://localhost.evil/system.html"),
+                (label, "about:blank"),
             ] {
-                assert!(!admits(command, &caller, Some(3)), "{command:?} {caller:?}");
+                assert_eq!(
+                    admits(label, own, url, now),
+                    None,
+                    "{command:?} {label} {url}"
+                );
             }
+        }
+    }
+
+    /// The call of one generation, held up at every point until the next has
+    /// been made under its label, is never the next one's.
+    #[test]
+    fn a_call_that_waits_out_its_webview_is_not_the_next_ones() {
+        use std::cell::Cell;
+        for command in Command::ALL {
+            let label = command.webview();
+            let url = format!("tauri://localhost/{}", document_of(label).unwrap());
+            let current = Cell::new(Some(1));
+            // What is destroyed and made while the address is waited for.
+            let steps: [&dyn Fn(); 3] = [&|| current.set(Some(2)), &|| current.set(None), &|| {
+                current.set(None);
+                current.set(Some(2));
+            }];
+            for takes in steps {
+                current.set(Some(1));
+                let stalled = Instance {
+                    label,
+                    generation: Some(1),
+                    url: &url,
+                    takes,
+                };
+                assert_eq!(
+                    admitted(command, &stalled, || current.get()),
+                    None,
+                    "{command:?}"
+                );
+            }
+            // And one held up after that is admitted as its own generation,
+            // which is what the host refuses it by (`realm`, `system`).
+            current.set(Some(1));
+            let caller = Instance {
+                label,
+                generation: Some(1),
+                url: &url,
+                takes: &|| (),
+            };
+            let taken = admitted(command, &caller, || current.replace(Some(2)));
+            assert_eq!(taken, Some(1));
         }
     }
 

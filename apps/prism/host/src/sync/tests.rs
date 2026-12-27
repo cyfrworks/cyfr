@@ -53,7 +53,7 @@ fn reading(stream: &str, credit: u32) -> Reading {
 /// The frames of `out` that are sent, each by its kind and its number.
 fn sent(out: &[Out]) -> Vec<(String, u64)> {
     let frame = |out: &Out| match out {
-        Out::Send(text) => {
+        Out::Send(Text(text)) => {
             let frame: Json = serde_json::from_str(text).unwrap();
             Some((
                 frame["t"].as_str()?.to_owned(),
@@ -201,7 +201,7 @@ fn sync_wire_exchanges() {
 
 fn sent_text(out: &[Out]) -> Vec<String> {
     let text = |out: &Out| match out {
-        Out::Send(text) => Some(text.clone()),
+        Out::Send(Text(text)) => Some(text.clone()),
         _ => None,
     };
     out.iter().filter_map(text).collect()
@@ -276,6 +276,11 @@ fn a_home_on_another_catalog_is_left() {
         (
             json!(CATALOG_DIGEST.replace('1', "2")),
             json!("2.1.0+build"),
+            Older::Unknown,
+        ),
+        (
+            json!(CATALOG_DIGEST.replace('1', "2")),
+            json!("0.0.0"),
             Older::Unknown,
         ),
         (
@@ -487,7 +492,7 @@ fn a_call_past_a_frame_goes_over_http() {
     };
     let beside = Sync::frame(1, &sized(0)).len();
     let out = sync.call(Owner::App(1), sized(MAX_FRAME_BYTES - beside));
-    assert!(matches!(&out[..], [Out::Send(text)] if text.len() == MAX_FRAME_BYTES));
+    assert!(matches!(&out[..], [Out::Send(Text(text))] if text.len() == MAX_FRAME_BYTES));
     let out = sync.call(Owner::App(2), sized(MAX_FRAME_BYTES - beside + 1));
     let [Out::Post { number, .. }] = out[..] else {
         panic!("{out:?}");
@@ -547,7 +552,7 @@ fn a_silent_home_is_lost_and_dialed_again() {
     live(&mut sync);
     assert_eq!(
         sync.text(r#"{"t":"ping"}"#, 4_000),
-        [Out::Send(r#"{"t":"pong"}"#.to_owned())]
+        [Out::Send(Text(r#"{"t":"pong"}"#.to_owned()))]
     );
     assert_eq!(sync.due(), Some(14_000));
     assert!(sync.tick(13_999).is_empty());

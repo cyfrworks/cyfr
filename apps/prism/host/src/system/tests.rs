@@ -10,7 +10,8 @@ use crate::lock::DeviceState;
 use crate::outside::Clock as _;
 use crate::sync::State;
 use crate::testkit::{
-    FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, confirm_signing, wait_for,
+    FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, confirm_signing, signed_in,
+    wait_for,
 };
 
 fn home(name: &str) -> Home {
@@ -75,9 +76,8 @@ impl Desk {
     fn new() -> Self {
         let clock = Arc::new(FakeClock::at(1_000));
         let watch = Arc::new(FakeLockWatch::unlocked());
-        let holder = Arc::new(FakeHolder::new([3; 32], clock.clone(), watch.clone()));
-        let mut keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
-        keys.holds(Some(holder.key()));
+        let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
+        let keys = signed_in(&holder, &watch);
         Self {
             surface: Surface::new(Arc::new(FakeDraw::default())),
             presence: FakePresence::new(clock.clone()),
@@ -97,8 +97,8 @@ impl Desk {
         desk
     }
 
-    fn now(&self) -> Millis {
-        self.clock.now()
+    fn now(&self) -> Steady {
+        self.clock.now().steady
     }
 
     /// What `acts` came to, each in a word, once its document listens.
@@ -113,7 +113,15 @@ impl Desk {
                     heard.extend(self.heard(acts));
                     continue;
                 }
-                Act::Destroy(_) => "destroyed".to_owned(),
+                // The platform says so, and whatever waited is shown then.
+                Act::Destroy(instance) => {
+                    heard.push("destroyed".to_owned());
+                    let now = self.now();
+                    let acts = self.surface.gone(instance, now);
+                    heard.extend(self.heard(acts));
+                    continue;
+                }
+                Act::Unmade => "unmade".to_owned(),
                 Act::Tell(told) => match self.told(&told) {
                     Some(word) => word,
                     None => continue,
@@ -676,24 +684,106 @@ fn a_document_registers_once_and_without_a_token() {
         &acts[..],
         [Act::Open(true), Act::Tell(ToSystem::Card { .. })]
     ));
-    // A second time tears the surface down, and its card waits for the next.
+    // A second time tears the surface down, and its card waits for the next,
+    // which is made once this one is gone and not before.
     let acts = surface.listen(instance, 0);
-    let [Act::Destroy(old), Act::Open(false), Act::Create(new)] = acts[..] else {
+    assert!(
+        matches!(acts[..], [Act::Open(false), Act::Destroy(old)] if old == instance),
+        "{acts:?}"
+    );
+    assert_eq!(surface.instance(), None);
+    for _ in 0..3 {
+        assert!(surface.listen(instance, 0).is_empty(), "it is nobody now");
+    }
+    assert!(surface.card(place("alice"), line(3), 0).is_empty());
+    assert_eq!(surface.waiting(&home("alice")), 3);
+    assert!(surface.gone(instance + 1, 0).is_empty());
+    let acts = surface.gone(instance, 0);
+    let [Act::Create(new)] = acts[..] else {
         panic!("{acts:?}");
     };
-    assert_eq!(old, instance);
     assert_ne!(new, instance);
-    assert_eq!(surface.waiting(&home("alice")), 2);
     // So does another document than the one that was made.
-    assert!(matches!(
-        surface.listen(instance, 0)[..],
-        [Act::Destroy(_), Act::Create(_)]
-    ));
+    assert!(matches!(surface.listen(instance, 0)[..], [Act::Destroy(it)] if it == new));
     assert!(
         Surface::new(Arc::new(FakeDraw::default()))
             .listen(1, 0)
             .is_empty()
     );
+}
+
+/// A page closes and another opens before the platform has taken the first
+/// one's window away.
+#[test]
+fn a_surface_is_made_only_once_the_last_is_gone() {
+    let page = || Page::Unlock {
+        with: UnlockWith::Pin,
+    };
+    let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+    let (number, acts) = surface.queue_page(None, page(), 0);
+    let [Act::Create(first)] = acts[..] else {
+        panic!("{acts:?}");
+    };
+    surface.listen(first, 0);
+    let acts = surface.withdraw(number, 0);
+    assert!(
+        matches!(acts.last(), Some(Act::Destroy(it)) if *it == first),
+        "{acts:?}"
+    );
+    // Whatever happens meanwhile, nothing is made.
+    let (_, acts) = surface.queue_page(None, page(), 1);
+    assert!(acts.is_empty(), "{acts:?}");
+    assert!(surface.card(place("alice"), line(1), 1).is_empty());
+    assert!(surface.tick(60_000).is_empty() && surface.wake(60_000).is_empty());
+    assert_eq!((surface.instance(), surface.due()), (None, None));
+    assert!(matches!(surface.gone(first, 60_000)[..], [Act::Create(it)] if it != first));
+    // It is told once, and a second time is nobody's.
+    assert!(surface.gone(first, 60_000).is_empty());
+}
+
+/// Whether the platform refuses the window or takes it away before its
+/// document ever spoke, it is asked a few times, each after a wait, and never
+/// in answer to the refusal itself.
+#[test]
+fn a_surface_that_cannot_be_made_is_given_up() {
+    type Refuses = fn(&mut Surface, u64, Steady) -> Vec<Act>;
+    let refusals: [Refuses; 2] = [Surface::failed, Surface::gone];
+    for refuse in refusals {
+        let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+        let mut acts = surface.card(place("alice"), line(1), 0);
+        let form = Page::Homes { homes: Vec::new() };
+        let (form, _) = surface.queue_page(None, form, 0);
+        let (mut now, mut made) = (0, 0);
+        loop {
+            let [Act::Create(instance)] = acts[..] else {
+                panic!("{acts:?}");
+            };
+            made += 1;
+            let came = refuse(&mut surface, instance, now);
+            let Some(due) = surface.due() else {
+                // Whoever asked is told, and the card is its home's still.
+                assert!(
+                    matches!(came[..], [Act::Unmade, Act::Closed { number }] if number == form),
+                    "{came:?}"
+                );
+                break;
+            };
+            assert!(came.is_empty(), "nothing is made in answer: {came:?}");
+            assert!(due > now && surface.tick(due - 1).is_empty());
+            now = due;
+            acts = surface.tick(now);
+        }
+        assert_eq!(made, 5);
+        assert_eq!(surface.waiting(&home("alice")), 1);
+        assert!(surface.card(place("alice"), line(2), now).is_empty());
+        assert!(surface.tick(now + 1_000_000).is_empty());
+        // Once something says that it may work now, it is asked again.
+        let acts = surface.wake(now);
+        let [Act::Create(instance)] = acts[..] else {
+            panic!("{acts:?}");
+        };
+        assert!(surface.listen(instance, now).len() == 2 && surface.is_open());
+    }
 }
 
 #[test]
@@ -931,4 +1021,63 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         ["unanswered", "closed withdrawn", "destroyed"]
     );
     assert!(desk.surface.withdraw(number, now).is_empty());
+}
+
+/// Whichever is made first, what the host asks ends up on a surface that was
+/// made after the window it is modal to.
+#[test]
+fn a_surface_that_was_there_first_is_made_again() {
+    let owned = |desk: &mut Desk| {
+        let now = desk.now();
+        let acts = desk.surface.owned_anew(now);
+        desk.heard(acts)
+    };
+    // A card, and a page of the host's own, are shown again and guarded.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    let (instance, token) = (desk.instance, desk.token.clone());
+    assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
+    assert_ne!((desk.instance, &desk.token), (instance, &token));
+    assert!(desk.verdict("deny").is_empty());
+    desk.arm();
+    assert_eq!(desk.verdict("deny"), ["settle Deny"]);
+    let mut desk = Desk::new();
+    let number = desk.page(Page::Unlock {
+        with: UnlockWith::Pin,
+    });
+    assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
+    desk.arm();
+    desk.submit(json!({"page": "unlock", "secret": "123456"}));
+    // What is being carried out is not interrupted: it goes after.
+    assert!(owned(&mut desk).is_empty());
+    desk.card("alice", line(1));
+    let instance = desk.instance;
+    let now = desk.now();
+    let acts = desk.surface.finish(number, Ok(()), now);
+    assert_eq!(desk.heard(acts), ["closed answered", "destroyed", "shown"]);
+    assert_ne!(desk.instance, instance);
+    // Nor is a decision, and what is shown again for it is shown there.
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    assert!(owned(&mut desk).is_empty());
+    desk.presence.fails(PresenceError::Cancelled);
+    assert_eq!(desk.attends(), ["destroyed", "shown"]);
+    desk.arm();
+    desk.verdict("sign");
+    assert_eq!(desk.attends(), ["settle Sign signed"]);
+    // One that has not spoken yet was made too early all the same.
+    let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+    let acts = surface.card(place("alice"), line(1), 0);
+    let [Act::Create(first)] = acts[..] else {
+        panic!("{acts:?}");
+    };
+    assert!(matches!(surface.owned_anew(0)[..], [Act::Destroy(it)] if it == first));
+    assert!(
+        surface.owned_anew(0).is_empty(),
+        "the next is made after it"
+    );
+    assert!(matches!(surface.gone(first, 0)[..], [Act::Create(_)]));
+    // With nothing to ask there is no surface to make.
+    assert!(owned(&mut Desk::new()).is_empty());
 }

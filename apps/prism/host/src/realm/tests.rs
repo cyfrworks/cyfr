@@ -10,12 +10,14 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 use crate::keys::Presence as _;
-use crate::outside::Clock as _;
+use crate::outside::{Clock as _, Millis};
+use crate::signin::{ATTEMPT_MS, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
-    CATALOG, CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence,
-    FakeTransport, confirm_signing, wait_for,
+    CATALOG, CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakeLog, FakePresence,
+    FakeTransport, confirm_signing, following, wait_for,
 };
+use crate::wire::Text;
 
 const ACT: &str = "act_01a09fee-045b-770b-b745-a62792bb8800";
 const OTHER_ACT: &str = "act_01a09fee-07cc-791f-a598-e7f90608c9e2";
@@ -28,6 +30,14 @@ fn origin(name: &str) -> Home {
 /// A session of a home: the first, or a later one.
 fn session(nth: u8) -> String {
     SessionId::mint(1, [nth; 10]).to_string()
+}
+
+/// The homes of a device, and how its app stands.
+fn homes_of(keys: Keys, sign_in: SignIn) -> Homes {
+    let draw = Arc::new(FakeDraw::default());
+    let release = Version::new(2, 1, 0);
+    let room = assets::DESK_CACHE_BYTES;
+    Homes::new(CATALOG, release, draw, keys, sign_in, "Laptop", room)
 }
 
 /// A client enrolled at two homes, the network and windows it is on, and the
@@ -54,12 +64,9 @@ impl App {
     fn new() -> Self {
         let clock = Arc::new(FakeClock::at(1_000));
         let watch = Arc::new(FakeLockWatch::unlocked());
-        let holder = Arc::new(FakeHolder::new([3; 32], clock.clone(), watch.clone()));
-        let mut keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
-        keys.holds(Some(holder.key()));
-        let draw = Arc::new(FakeDraw::default());
-        let release = Version::new(2, 1, 0);
-        let mut homes = Homes::new(CATALOG, release, draw, keys, assets::DESK_CACHE_BYTES);
+        let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
+        let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
+        let mut homes = homes_of(keys, following(&holder, true));
         for name in ["alice", "bob"] {
             homes.enroll(origin(name), name, "alice@account").unwrap();
         }
@@ -90,7 +97,7 @@ impl App {
         app
     }
 
-    fn now(&self) -> Millis {
+    fn now(&self) -> Now {
         self.clock.now()
     }
 
@@ -115,8 +122,8 @@ impl App {
                     self.done(acts);
                     continue;
                 }
-                Act::ToSystem { text, .. } => {
-                    let told: Json = serde_json::from_str(&text).unwrap();
+                Act::ToSystem { told, .. } => {
+                    let told: Json = serde_json::from_str(&told.write()).unwrap();
                     if told.get("showing").is_some() {
                         self.shown = told;
                     } else if told["t"] == "say" {
@@ -132,7 +139,26 @@ impl App {
                     format!("create {generation} {}", home.host())
                 }
                 Act::DestroyMain { generation, .. } => format!("destroy {generation}"),
-                Act::DestroySystem { .. } => continue,
+                // The platform says so.
+                Act::DestroySystem { instance } => {
+                    let now = self.now();
+                    let acts = self.homes.system_gone(instance, now);
+                    self.done(acts);
+                    continue;
+                }
+                Act::Unmade { webview } => format!("unmade {webview}"),
+                Act::SignIn(act) => match act {
+                    signin::Act::Keep(_) => "keep".to_owned(),
+                    signin::Act::Forget => "forget".to_owned(),
+                    signin::Act::Remember(it) => format!("remember {}", it.signed_in),
+                    signin::Act::Open(_) => "open".to_owned(),
+                    signin::Act::Read(_) => "read".to_owned(),
+                    signin::Act::SignedIn(_) => "signed in".to_owned(),
+                    signin::Act::Show(_) => panic!("it is shown here"),
+                },
+                Act::Provider(page) => format!("provider {}", page.host()),
+                Act::Redeem(it) => format!("redeem {}", it.home.host()),
+                Act::NotFinished => "not finished".to_owned(),
                 Act::EndPrompt(_) => "end prompt".to_owned(),
                 Act::Compose { form, .. } => format!("compose {form:?}"),
                 Act::Do { act, .. } => format!("do {act:?}"),
@@ -149,7 +175,7 @@ impl App {
         for (home, net) in self.net.taken() {
             let name = home.host().split('.').next().unwrap().to_owned();
             match net {
-                Net::Send(text) => {
+                Net::Send(Text(text)) => {
                     let frame = serde_json::from_str(&text).unwrap();
                     self.sent.get_mut(&*name).unwrap().push_back(frame);
                 }
@@ -183,7 +209,7 @@ impl App {
 
     fn connects(&mut self, name: &str, activation: &str, nth: u8) {
         let now = self.now();
-        let acts = self.homes.connect(&origin(name), now);
+        let acts = self.homes.connect(&origin(name), now).unwrap();
         self.done(acts);
         let acts = self.homes.opened(&origin(name), now);
         self.done(acts);
@@ -279,7 +305,7 @@ impl App {
     fn responds(&mut self, command: Command, mut message: Json) {
         self.pass(GUARD_MS);
         message["token"] = self.shown["showing"]["token"].clone();
-        let (instance, now) = (self.homes.instance, self.now());
+        let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
         let text = Zeroizing::new(message.to_string());
         let acts = self.homes.system_respond(instance, command, text, now);
         self.done(acts);
@@ -817,10 +843,14 @@ fn a_home_that_is_removed_takes_everything_with_it() {
         Err(Unenrolled::Already)
     );
 
+    app.did();
     let acts = app.homes.sign_out(now);
     app.done(acts);
-    assert!(app.did().last().unwrap().starts_with("destroy"));
     let gone = app.homes.generation;
+    assert_eq!(
+        app.did(),
+        [format!("destroy {gone}"), "remember false".to_owned()]
+    );
     assert!(app.homes.main_gone(gone, now).is_empty());
     assert_eq!(app.homes.shown(), None);
 }
@@ -1001,8 +1031,10 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
     app.card("alice", &confirmation("alice", 1));
     app.verdict("sign");
     let now = app.now();
-    app.homes.keys().renew_at(&origin("alice"), now + 100);
-    app.homes.keys().renew_at(&origin("bob"), now + 100);
+    app.homes
+        .keys()
+        .renew_at(&origin("alice"), now.steady + 100);
+    app.homes.keys().renew_at(&origin("bob"), now.steady + 100);
     app.watch.enter(DeviceState::Suspended);
     let acts = app.homes.device(DeviceState::Suspended, now);
     app.done(acts);
@@ -1020,7 +1052,7 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
     let acts = app.homes.device(DeviceState::Unlocked, now);
     app.done(acts);
     assert_eq!(app.told()[0]["home"]["state"], "lost");
-    app.homes.keys().renew_at(&origin("bob"), now);
+    app.homes.keys().renew_at(&origin("bob"), now.steady);
     app.pass(1);
     assert_eq!(app.did(), ["renew bob.example"]);
 }
@@ -1047,4 +1079,400 @@ fn a_page_of_the_hosts_own_is_told_to_its_caller() {
     let acts = app.homes.finish(number, Ok(FormEnd::Done), now);
     app.done(acts);
     assert!(!app.homes.surface.is_open());
+}
+
+/// A main window that is refused, or taken away before its document spoke, is
+/// asked for a few times, each after a wait, and never in answer.
+#[test]
+fn a_main_window_that_cannot_be_made_is_given_up() {
+    type Refuses = fn(&mut Homes, u64, Now) -> Vec<Act>;
+    let refusals: [Refuses; 2] = [Homes::main_failed, Homes::main_gone];
+    for refuse in refusals {
+        let mut app = App::new();
+        let now = app.now();
+        let mut acts = app.homes.show(&origin("alice"), now);
+        let mut made = 0;
+        let last = loop {
+            let [Act::CreateMain { generation, .. }] = acts[..] else {
+                panic!("{acts:?}");
+            };
+            made += 1;
+            let now = app.now();
+            let came = refuse(&mut app.homes, generation, now);
+            assert_eq!(app.homes.current(Command::BridgePost), None);
+            let Some(due) = app.homes.due(now) else {
+                break came;
+            };
+            assert!(came.is_empty(), "nothing is made in answer: {came:?}");
+            assert!(due > now.steady);
+            app.clock.pass(due - now.steady);
+            let now = app.now();
+            acts = app.homes.tick(now);
+        };
+        assert!(
+            matches!(last[..], [Act::Unmade { webview: MAIN }]),
+            "{last:?}"
+        );
+        assert_eq!(made, 5);
+        app.pass(1_000_000);
+        assert!(app.did().is_empty());
+        let now = app.now();
+        let acts = app.homes.wake(now);
+        assert!(matches!(acts[..], [Act::CreateMain { .. }]), "{acts:?}");
+        // One that was to go is not made again for its own home.
+        let gone = app.homes.generation;
+        app.listens();
+        let now = app.now();
+        app.homes.show(&origin("bob"), now);
+        let acts = app.homes.main_failed(gone, now);
+        assert!(
+            matches!(&acts[..], [Act::CreateMain { home, .. }] if *home == origin("bob")),
+            "{acts:?}"
+        );
+    }
+}
+
+/// Rule 7: whatever the account's log lists and whatever a caller holds, no
+/// home is dialed and nothing is signed before its person says who they are.
+#[test]
+fn a_person_who_is_signed_out_reaches_no_home() {
+    let watch = Arc::new(FakeLockWatch::unlocked());
+    let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
+    let mut app = App::new();
+    let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
+    app.homes = homes_of(keys, following(&holder, false));
+    app.homes.enroll(origin("alice"), "alice", "alice").unwrap();
+    let now = app.now();
+    assert_eq!(
+        app.homes.connect(&origin("alice"), now).err(),
+        Some(SignedOut)
+    );
+    assert!(app.homes.wake(now).is_empty());
+    assert_eq!(app.homes.keys().key(), None);
+
+    // The whole of a sign-in, on the page the host itself presents.
+    let acts = app.homes.begin(None, None, now);
+    app.done(acts);
+    assert_eq!(
+        app.shown["page"],
+        json!({"page": "sign_in", "step": "start"})
+    );
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert_eq!(app.did(), ["keep", "open"]);
+    assert_eq!(app.shown["page"]["step"], "waiting");
+    let mut log = FakeLog::new(1);
+    log.add(holder.key());
+    let known = holder.key().kid();
+    let attempt = app.homes.sign_in.attempt().unwrap().encoded();
+    let account = log.account();
+    let link =
+        format!("run.cyfr.app:/account/done?attempt={attempt}&account={account}&kid={known}");
+    let now = app.now();
+    let acts = app.homes.returned(&link, now);
+    app.done(acts);
+    assert_eq!(app.did(), ["keep", "read"]);
+    let directory = Directory::Answered {
+        log: log.values(),
+        handle: "alice".to_owned(),
+    };
+    let acts = app.homes.account_read(&directory, now);
+    app.done(acts);
+    assert_eq!(app.did(), ["forget", "remember false"]);
+    assert_eq!(app.shown["page"]["account"], "alice");
+    // The account lists the key, and still nothing is dialed.
+    assert_eq!(
+        app.homes.connect(&origin("alice"), now).err(),
+        Some(SignedOut)
+    );
+    app.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
+    assert_eq!(app.did(), ["remember true", "signed in"]);
+    assert!(!app.homes.surface.is_open());
+    assert_eq!(app.homes.keys().key(), Some(holder.key()));
+    let now = app.now();
+    assert_eq!(app.homes.connect(&origin("alice"), now).unwrap().len(), 1);
+}
+
+#[test]
+fn signing_out_ends_everything_and_asks_to_sign_in() {
+    let mut app = App::live();
+    app.app(&host(1, "security"));
+    let asker = Asker {
+        generation: app.homes.generation,
+        id: 1,
+    };
+    let page = Page::Security {
+        devices: Vec::new(),
+        answers: Vec::new(),
+        suspended: Vec::new(),
+        may_invite: false,
+    };
+    let now = app.now();
+    let acts = app.homes.open_form(asker, page, now);
+    app.done(acts);
+    app.did();
+    let old = app.homes.generation;
+    app.submits(&json!({"page": "security", "act": {"sign_out": {}}}));
+    assert_eq!(
+        app.did(),
+        [format!("destroy {old}"), "remember false".to_owned()]
+    );
+    assert_eq!(
+        app.shown["page"],
+        json!({"page": "sign_in", "step": "start"})
+    );
+    assert_eq!(app.homes.keys().key(), None);
+    let now = app.now();
+    assert_eq!(
+        app.homes.connect(&origin("alice"), now).err(),
+        Some(SignedOut)
+    );
+    // The window that is going is not followed by another.
+    assert!(app.homes.main_gone(old, now).is_empty());
+    // Its account removed the device: the same, and its key goes too.
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.removed(now);
+    app.done(acts);
+    assert_eq!(app.did(), ["destroy 1", "forget"]);
+    assert_eq!(
+        app.homes.keys().holder().state(),
+        crate::keys::HolderState::Absent
+    );
+}
+
+/// A sign-in that nothing comes of ends by the wall's time, and says so.
+#[test]
+fn an_attempt_expires_by_the_date() {
+    let watch = Arc::new(FakeLockWatch::unlocked());
+    let holder = Arc::new(FakeHolder::empty(watch.clone()));
+    let mut app = App::new();
+    let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
+    let sign_in = SignIn::new(holder, "https://account.example", None, None);
+    app.homes = homes_of(keys, sign_in);
+    let now = app.now();
+    let acts = app.homes.begin(None, None, now);
+    app.done(acts);
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    app.pass(GUARD_MS);
+    let now = app.now();
+    let due = app.homes.due(now).unwrap();
+    assert!(due - now.steady <= ATTEMPT_MS);
+    app.pass(due - now.steady);
+    assert_eq!(
+        app.shown["page"],
+        json!({"page": "sign_in", "step": "failed", "why": "expired"})
+    );
+    // Closed, it stays closed until it is asked for.
+    app.responds(Command::SystemClosed, json!({"t": "closed"}));
+    assert_eq!(
+        (app.homes.sign_in_page, app.homes.surface.is_open()),
+        (None, false)
+    );
+}
+
+/// Setting the machine's date hurries nothing that is the host's own.
+#[test]
+fn the_date_arms_nothing_and_keeps_nothing_waiting() {
+    let mut app = App::live();
+    app.card("alice", &confirmation("alice", 1));
+    let token = app.shown["showing"]["token"].clone();
+    let verdict = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.tick(now);
+        app.done(acts);
+        let instance = app.homes.surface.instance().unwrap();
+        let text = json!({"t": "verdict", "token": token, "verdict": "sign"}).to_string();
+        let command = Command::SystemVerdict;
+        let acts = app
+            .homes
+            .system_respond(instance, command, Zeroizing::new(text), now);
+        app.done(acts);
+        app.prompts.len()
+    };
+    app.clock.set_wall(1_000_000_000);
+    assert_eq!(verdict(&mut app), 0, "it is guarded still");
+    app.clock.set_wall(0);
+    app.clock.pass(GUARD_MS);
+    assert_eq!(verdict(&mut app), 1, "and no longer than it was to be");
+    // The decision and the presence stand by the steady clock too.
+    app.clock.set_wall(1_000_000_000_000);
+    app.pass(1);
+    app.attends();
+    let settle = app.frame("alice", "call");
+    assert_eq!(
+        (&settle["op"], settle["args"]["signed"].is_string()),
+        (&json!(SETTLE), true)
+    );
+}
+
+/// A thread the person sits in no more gives nothing out, though a stream
+/// over it has not ended yet.
+#[test]
+fn a_thread_that_left_the_list_is_given_out_nothing_of() {
+    let seat = |nth: u8| prima::SharedThreadId::mint(1, [nth; 10]).to_string();
+    let bytes = b"\x89PNG\r\n\x1a\nrest".to_vec();
+    let blob = Digest::of(&bytes).to_string();
+    let piece = json!({"piece": {"media": "png", "size": bytes.len(),
+        "base64": prima::b64::encode(&bytes)}});
+    let granted = || {
+        let mut app = App::live();
+        app.app(&json!({"t": "sub", "id": 1, "stream": "canvas.changes",
+            "args": {"thread": seat(1)}, "credit": 8}));
+        let stream = app.frame("alice", "sub")["id"].clone();
+        app.says(
+            "alice",
+            &json!({"t": "ev", "id": stream, "seq": 1, "data": {}}),
+        );
+        app.app(&json!({"t": "asset", "id": 2, "thread": seat(1), "blob": blob}));
+        let (home, post) = app.posts.pop_front().unwrap();
+        let now = app.now();
+        let answer = Raw::parse(&piece.to_string()).unwrap();
+        let acts = app.homes.posted(&home, post.errand, Some(Ok(answer)), now);
+        app.done(acts);
+        app
+    };
+    // Whether it is handed over without the home being asked.
+    let stands = |app: &mut App, id: u64| {
+        app.app(&json!({"t": "asset", "id": id, "thread": seat(1), "blob": blob}));
+        app.posts.is_empty()
+    };
+    let list = |app: &mut App, id: u64, after: Option<String>, seats: &[u8], more: bool| {
+        let args = after.map_or(json!({}), |after| json!({"after": after}));
+        app.app(&json!({"t": "op", "id": id, "op": SEATS, "args": args, "idem": "k"}));
+        let threads: Vec<Json> = seats
+            .iter()
+            .map(|nth| {
+                json!({"thread": seat(*nth), "kind": "group", "archived": false,
+                "aqua_listens": true})
+            })
+            .collect();
+        app.answers(
+            "alice",
+            SEATS,
+            &json!({"ok": {"threads": {"threads": threads, "more": more}}}),
+        );
+    };
+    let mut app = granted();
+    assert!(stands(&mut app, 3));
+    // It is on the second page: half a list says nothing of it.
+    list(&mut app, 4, None, &[2], true);
+    assert!(stands(&mut app, 5));
+    list(&mut app, 6, Some(seat(2)), &[1], false);
+    assert!(stands(&mut app, 7));
+    // A page that goes on from none that was read says nothing either.
+    list(&mut app, 8, Some(seat(2)), &[3], false);
+    assert!(stands(&mut app, 9));
+    list(&mut app, 10, None, &[2, 3], false);
+    assert!(!stands(&mut app, 11));
+
+    let mut app = granted();
+    let args = json!({"thread": seat(1), "person": "usr_01a09fee-0000-7000-8000-000000000001"});
+    app.app(&json!({"t": "op", "id": 4, "op": LEAVE, "args": args, "idem": "k"}));
+    app.answers("alice", LEAVE, &json!({"ok": {"unseated": {}}}));
+    assert!(!stands(&mut app, 5));
+}
+
+#[test]
+fn a_providers_code_goes_to_the_session_that_asked() {
+    use crate::oauth::{Authorizing, Unopenable};
+    const DRAWN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+    let link = format!("run.cyfr.app:/oauth?state=n.{DRAWN}&code=c0de");
+    let answer = Authorizing {
+        entry: EntryId::mint(1, [1; 10]),
+        url: format!("https://provider.example/a?state=n.{DRAWN}"),
+        expires_at: 1_000_000,
+    };
+    let begun = || {
+        let mut app = App::live();
+        let now = app.now();
+        let acts = app
+            .homes
+            .authorizing(&origin("alice"), &answer, now)
+            .unwrap();
+        app.done(acts);
+        assert_eq!(app.did(), ["provider provider.example"]);
+        app
+    };
+    let returns = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.returned(&link, now);
+        app.done(acts);
+        app.did()
+    };
+    let mut app = begun();
+    assert_eq!(returns(&mut app), ["redeem alice.example"]);
+    assert_eq!(returns(&mut app), ["not finished"]);
+    let mut app = begun();
+    app.reconnects("alice", ACT, 2);
+    assert_eq!(
+        returns(&mut app),
+        ["not finished"],
+        "the session that asked is over"
+    );
+    // A home without a session has nobody asking, and a cold start neither.
+    let mut app = App::new();
+    let now = app.now();
+    let refused = app.homes.authorizing(&origin("alice"), &answer, now);
+    assert_eq!(refused.err(), Some(Unopenable::Expired));
+    let acts = app.homes.begin(None, Some(&link), now);
+    app.done(acts);
+    assert_eq!(app.did(), ["not finished"]);
+}
+
+/// With no home left there is no application to add one from.
+#[test]
+fn removing_the_last_home_leaves_the_switcher() {
+    let mut app = App::live();
+    let now = app.now();
+    for name in ["bob", "alice"] {
+        assert!(!app.homes.surface.is_open());
+        let acts = app.homes.remove(&origin(name), now);
+        app.done(acts);
+    }
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+}
+
+/// Cards wait as the app starts, and another home's card is up as it
+/// switches: the surface is asked for after the window it is to stand over.
+#[test]
+fn the_surface_is_made_after_the_window_it_stands_over() {
+    let order = |acts: &[Act]| -> Vec<&'static str> {
+        let word = |act: &Act| match act {
+            Act::CreateMain { .. } => Some("main"),
+            Act::CreateSystem { .. } => Some("system"),
+            Act::DestroySystem { .. } => Some("system goes"),
+            _ => None,
+        };
+        acts.iter().filter_map(word).collect()
+    };
+    let mut app = App::new();
+    app.connects("bob", ACT, 1);
+    app.card("bob", &line(1));
+    let first = app.homes.surface.instance().unwrap();
+    let now = app.now();
+    let acts = app.homes.show(&origin("alice"), now);
+    assert_eq!(order(&acts), ["main", "system goes"]);
+    let acts = app.homes.system_gone(first, now);
+    assert_eq!(order(&acts), ["system"]);
+    app.done(acts);
+    app.listens();
+    let second = app.homes.surface.instance().unwrap();
+    assert!(second > first && app.homes.surface.is_open());
+
+    let old = app.homes.generation;
+    app.homes.show(&origin("bob"), now);
+    assert_eq!(
+        app.homes.surface.instance(),
+        Some(second),
+        "it asks still, meanwhile"
+    );
+    let acts = app.homes.main_gone(old, now);
+    assert_eq!(order(&acts), ["main", "system goes"]);
+    assert_eq!(order(&app.homes.system_gone(second, now)), ["system"]);
+    // The other order needs nothing: the window is there already.
+    let mut app = App::live();
+    app.card("bob", &line(1));
+    let instance = app.homes.surface.instance();
+    app.pass(GUARD_MS);
+    assert_eq!(app.homes.surface.instance(), instance);
 }

@@ -21,6 +21,9 @@ tauri.workspace = true
 tokio.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk.workspace = true
+
 [build-dependencies]
 prism-host.workspace = true
 tauri-build.workspace = true

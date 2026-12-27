@@ -100,8 +100,16 @@ pub(crate) fn depth(value: &Value) -> usize {
 
 /// A document that may hold what a person typed: every text of it is
 /// overwritten when it is dropped.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Wiped(Value);
+
+/// That there is one and nothing of it: a value's own `Debug` says how long
+/// each text is, and a PIN's length is something to know.
+impl std::fmt::Debug for Wiped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("what was typed")
+    }
+}
 
 impl Wiped {
     pub(crate) fn new(value: Value) -> Self {
@@ -134,6 +142,18 @@ fn wipe(value: Value) {
                 members.remove(&name).into_iter().for_each(wipe);
             }
         }
+    }
+}
+
+/// Text that is carried and never printed: a frame, an address with an
+/// attempt in it, or what a person wrote.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Text(pub String);
+
+/// How long it is and never what it says.
+impl std::fmt::Debug for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bytes of text", self.0.len())
     }
 }
 

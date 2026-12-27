@@ -8,7 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use prism_host::commands::{Command, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of};
+use prism_host::commands::{
+    Command, DOCUMENT_START, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of,
+};
 use serde_json::{Value, json};
 
 fn shell(path: &str) -> PathBuf {
@@ -276,7 +278,11 @@ fn the_workspace_is_held_to_the_homes() {
         "zeroize",
     ];
     assert_eq!(depends(&host), set(reviewed));
-    let shell = depends(&workspace("shell/Cargo.toml"));
+    let shell = workspace("shell/Cargo.toml");
+    let linux = &shell["target"][r#"cfg(target_os = "linux")"#];
+    assert_eq!(depends(linux.as_table().unwrap()), set(["gtk"]));
+    assert_eq!(shell["target"].as_table().unwrap().len(), 1);
+    let shell = depends(&shell);
     assert_eq!(
         shell,
         set(["prima", "prism-host", "semver", "tauri", "tokio", "zeroize"])
@@ -302,6 +308,64 @@ fn the_workspace_is_held_to_the_homes() {
             assert_eq!(version(dependency), version(homes), "{name}");
         }
     }
-    let (ours, home) = (workspace("deny.toml"), workspace("../../deny.toml"));
-    assert_eq!(ours, home);
+}
+
+/// The licenses are the home's, and beside them six crates of Tauri's own by
+/// name, each for the one license it has.
+#[test]
+fn six_crates_of_tauris_are_excepted_and_no_license_is() {
+    let (mut ours, home) = (workspace("deny.toml"), workspace("../../deny.toml"));
+    let licenses = ours["licenses"].as_table_mut().unwrap();
+    let exceptions = licenses.remove("exceptions").unwrap();
+    assert_eq!(ours, home, "but for its exceptions it is the home's");
+    let read: Vec<(&str, Vec<&str>)> = exceptions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| {
+            assert_eq!(it.as_table().unwrap().len(), 2);
+            let allow = it["allow"].as_array().unwrap().iter();
+            (
+                it["crate"].as_str().unwrap(),
+                allow.map(|it| it.as_str().unwrap()).collect(),
+            )
+        })
+        .collect();
+    let mpl = || vec!["MPL-2.0"];
+    let six = [
+        ("cssparser", mpl()),
+        ("cssparser-macros", mpl()),
+        ("dtoa-short", mpl()),
+        ("option-ext", mpl()),
+        ("selectors", mpl()),
+        ("target-lexicon", vec!["Apache-2.0 WITH LLVM-exception"]),
+    ];
+    assert_eq!(read, six);
+}
+
+/// What the shell does that no headless machine can watch it do.
+#[test]
+fn the_shell_carries_out_what_the_host_decides() {
+    let source = |file: &str| text(&shell("src").join(file));
+    let (library, windows, state) = (source("lib.rs"), source("windows.rs"), source("shell.rs"));
+    // A program without a window goes on until it is quit.
+    assert!(library.contains("RunEvent::ExitRequested") && library.contains("prevent_exit()"));
+    // Peer connections are gone before a document runs, in every frame.
+    assert!(windows.contains(".initialization_script_for_all_frames(DOCUMENT_START)"));
+    for name in ["RTCPeerConnection", "webkitRTCPeerConnection"] {
+        assert!(DOCUMENT_START.contains(&format!("\"{name}\"")), "{name}");
+    }
+    // Every WebView is private, and has a folder of its own where one counts.
+    assert!(windows.contains(".incognito(true)"));
+    let folders = windows
+        .matches("#[cfg(any(target_os = \"linux\", windows))]")
+        .count();
+    assert_eq!(folders, 3);
+    // The release is the tree's, and never a crate's own 0.0.0.
+    assert!(state.contains("env!(\"CYFR_RELEASE\")"));
+    for file in names("src") {
+        assert!(!source(&file).contains("CARGO_PKG_VERSION"), "{file}");
+    }
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../mix.exs");
+    assert!(prism_host::release::declared(&text(&tree)).is_some());
 }

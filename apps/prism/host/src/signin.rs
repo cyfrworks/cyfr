@@ -27,10 +27,10 @@ use prima::identity::{Entry, Identifier, Key, State};
 use prima::json::{Members, Value, object};
 
 use crate::curves::Curves;
-use crate::keys::Holder;
+use crate::keys::{Holder, PublicKey};
 use crate::links::{AttemptId, Return};
-use crate::outside::{Draw, Millis};
-use crate::wire::{Fields, Unfit};
+use crate::outside::{Draw, Millis, Wall};
+use crate::wire::{Fields, Text, Unfit};
 
 /// How long an attempt can be returned to.
 pub const ATTEMPT_MS: Millis = 600_000;
@@ -51,7 +51,7 @@ const DEVICE_PATH: &str = "/account/device";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attempt {
     pub id: AttemptId,
-    pub expires_at: Millis,
+    pub expires_at: Wall,
 }
 
 /// What is kept with a pending key, so that a return is matched even once
@@ -205,7 +205,7 @@ pub enum Act {
     /// Keeps the account, in the place of any before.
     Remember(Account),
     /// Opens the account pages in the system's browser.
-    Open(String),
+    Open(Text),
     /// Reads the account's log. `SignIn::read` is told what came.
     Read(Identifier),
     Show(Step),
@@ -222,7 +222,7 @@ enum Phase {
     Reading {
         pending: Pending,
         confirms: bool,
-        again: Option<Millis>,
+        again: Option<Wall>,
         wait: Millis,
     },
     /// The person is shown the account.
@@ -236,8 +236,8 @@ pub struct SignIn {
     /// Where the account pages are.
     origin: String,
     account: Option<Account>,
-    /// The name of the key this device already has.
-    known: Option<Digest>,
+    /// The key this device already has.
+    known: Option<PublicKey>,
     phase: Phase,
 }
 
@@ -256,13 +256,13 @@ fn grouped(code: &str) -> String {
 }
 
 impl SignIn {
-    /// `origin` is the account pages' own, and `known` the name of the key
-    /// the device holds for `account`.
+    /// `origin` is the account pages' own, and `known` the key the holder has
+    /// as the device's own.
     pub fn new(
         holder: Arc<dyn Holder>,
         origin: &str,
         account: Option<Account>,
-        known: Option<Digest>,
+        known: Option<PublicKey>,
     ) -> Self {
         Self {
             holder,
@@ -270,6 +270,15 @@ impl SignIn {
             account,
             known,
             phase: Phase::Idle,
+        }
+    }
+
+    /// The attempt the account pages are open for.
+    #[cfg(test)]
+    pub(crate) fn attempt(&self) -> Option<AttemptId> {
+        match &self.phase {
+            Phase::Waiting(pending) => Some(pending.attempt.id),
+            Phase::Idle | Phase::Reading { .. } | Phase::Confirming { .. } => None,
         }
     }
 
@@ -282,16 +291,20 @@ impl SignIn {
         self.account.as_ref().is_some_and(|it| it.signed_in)
     }
 
-    /// The name of the device's own key.
-    pub fn known(&self) -> Option<Digest> {
+    /// The device's own key.
+    pub fn known(&self) -> Option<PublicKey> {
         self.known
+    }
+
+    fn known_kid(&self) -> Option<Digest> {
+        self.known.map(|key| key.kid())
     }
 
     /// The process started, with the record `kept` of a pending key and the
     /// link it was started with. A link that returns to that very attempt is
     /// a return like any other, and is looked at before anything is decided
     /// of the key.
-    pub fn started(&mut self, kept: Option<Pending>, link: Option<&str>, now: Millis) -> Vec<Act> {
+    pub fn started(&mut self, kept: Option<Pending>, link: Option<&str>, now: Wall) -> Vec<Act> {
         let Some(pending) = kept else {
             return Vec::new();
         };
@@ -306,7 +319,7 @@ impl SignIn {
     }
 
     /// The person begins, on a device called `name`.
-    pub fn start(&mut self, name: &str, draw: &dyn Draw, now: Millis) -> Vec<Act> {
+    pub fn start(&mut self, name: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         match &mut self.phase {
             Phase::Idle if self.account.as_ref().is_some_and(|it| it.signed_in) => {
                 return Vec::new();
@@ -348,7 +361,7 @@ impl SignIn {
             ("name".to_owned(), name.into()),
             ("holder_kind".to_owned(), self.holder.kind().name().into()),
         ]);
-        if let Some(known) = &self.known {
+        if let Some(known) = self.known_kid() {
             request.insert("known".to_owned(), known.to_string().as_str().into());
         }
         let request = fragment(&Value::Object(request));
@@ -360,14 +373,14 @@ impl SignIn {
                 name: name.to_owned(),
                 code: grouped(&code),
             }),
-            Act::Open(url),
+            Act::Open(Text(url)),
         ]
     }
 
     /// A link came back. One that is not of the open attempt, in its time,
     /// for a key this device offered or holds and for this app's account,
     /// changes nothing.
-    pub fn returned(&mut self, back: &Return, now: Millis) -> Vec<Act> {
+    pub fn returned(&mut self, back: &Return, now: Wall) -> Vec<Act> {
         let Phase::Waiting(pending) = &self.phase else {
             return Vec::new();
         };
@@ -380,7 +393,7 @@ impl SignIn {
                 account,
                 kid,
             } => {
-                let is_ours = *kid == pending.kid || Some(*kid) == self.known;
+                let is_ours = *kid == pending.kid || Some(*kid) == self.known_kid();
                 let is_the_account = pending.account.is_none_or(|it| it == *account);
                 if !is_open(attempt) || !is_ours || !is_the_account {
                     return Vec::new();
@@ -416,7 +429,7 @@ impl SignIn {
     /// The attempt is over and signs nobody in. A key an account may have
     /// listed meanwhile is asked after once more. A first enrollment that
     /// named no account has none to ask, and guesses none: its key goes.
-    fn ends(&mut self, shown: Step, now: Millis) -> Vec<Act> {
+    fn ends(&mut self, shown: Step, now: Wall) -> Vec<Act> {
         let shown = Act::Show(shown);
         match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::Waiting(pending) | Phase::Reading { pending, .. }
@@ -453,12 +466,12 @@ impl SignIn {
     /// The pending key and its record go. One the holder cannot destroy is
     /// of no use to anybody: no log is read for it any more.
     fn destroys(&self) -> Vec<Act> {
-        let _ = self.holder.destroy();
+        let _ = self.holder.destroy_pending();
         vec![Act::Forget]
     }
 
     /// The person cancels.
-    pub fn cancel(&mut self, now: Millis) -> Vec<Act> {
+    pub fn cancel(&mut self, now: Wall) -> Vec<Act> {
         match self.phase {
             Phase::Idle => Vec::new(),
             Phase::Waiting(_) | Phase::Reading { .. } | Phase::Confirming { .. } => {
@@ -468,7 +481,7 @@ impl SignIn {
     }
 
     /// The log came, or it did not.
-    pub fn read(&mut self, directory: &Directory, now: Millis) -> Vec<Act> {
+    pub fn read(&mut self, directory: &Directory, now: Wall) -> Vec<Act> {
         let Phase::Reading {
             pending,
             confirms,
@@ -485,7 +498,13 @@ impl SignIn {
         };
         let held = self.account.as_ref().filter(|it| it.identifier == account);
         let seen = held.map(|it| (it.seq, it.head));
-        let found = reconcile(directory, &account, seen, &pending.kid, self.known.as_ref());
+        let found = reconcile(
+            directory,
+            &account,
+            seen,
+            &pending.kid,
+            self.known_kid().as_ref(),
+        );
         let state = match found {
             Reconciled::Unreachable => {
                 self.phase = Phase::Reading {
@@ -509,13 +528,22 @@ impl SignIn {
                 return acts;
             }
             Reconciled::Listed(state) => {
-                if self.holder.adopt().is_err() {
+                let adopted = match state.key(&pending.kid) {
+                    // A process that ended between adopting the key and
+                    // forgetting its record finds it the device's already.
+                    _ if self.known_kid() == Some(pending.kid) => self.known,
+                    Some(Key::Device { public }) if self.holder.adopt().is_ok() => {
+                        Some(PublicKey(*public))
+                    }
+                    Some(_) | None => None,
+                };
+                if adopted.is_none() {
                     self.phase = Phase::Idle;
                     let mut acts = self.destroys();
                     acts.push(Act::Show(Step::Failed(Failure::NoKey)));
                     return acts;
                 }
-                self.known = Some(pending.kid);
+                self.known = adopted;
                 state
             }
             Reconciled::ListedAsKnown(state) => {
@@ -547,7 +575,7 @@ impl SignIn {
 
     /// The person says that the account they are shown is theirs. Nothing
     /// else signs the app in.
-    pub fn confirm(&mut self, now: Millis) -> Vec<Act> {
+    pub fn confirm(&mut self, now: Wall) -> Vec<Act> {
         let Phase::Confirming { attempt } = self.phase else {
             return Vec::new();
         };
@@ -566,7 +594,7 @@ impl SignIn {
     }
 
     /// When `tick` has something to do, if nothing happens before.
-    pub fn due(&self) -> Option<Millis> {
+    pub fn due(&self) -> Option<Wall> {
         match &self.phase {
             Phase::Idle => None,
             Phase::Waiting(pending) => Some(pending.attempt.expires_at),
@@ -583,7 +611,7 @@ impl SignIn {
         }
     }
 
-    pub fn tick(&mut self, now: Millis) -> Vec<Act> {
+    pub fn tick(&mut self, now: Wall) -> Vec<Act> {
         if self.due().is_none_or(|due| now < due) {
             return Vec::new();
         }
@@ -625,11 +653,10 @@ impl SignIn {
     pub fn removed(&mut self) -> Vec<Act> {
         self.phase = Phase::Idle;
         self.account = None;
-        if self.known.take().is_some() {
-            // A pending key goes first, and the device's own after it.
-            let _ = self.holder.destroy();
-        }
-        let _ = self.holder.destroy();
+        self.known = None;
+        // Neither is of use any more, and either may be there alone.
+        let _ = self.holder.destroy_pending();
+        let _ = self.holder.destroy_device();
         vec![Act::Forget, Act::Show(Step::Start)]
     }
 }

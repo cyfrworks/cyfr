@@ -4,14 +4,40 @@
 //! What the host asks of the machine it is on: the time, and randomness.
 //! Every rule takes both from here, so a test hands it a clock and a draw
 //! of its own.
+//!
+//! There are two times. The **steady** one only ever goes forward and says
+//! how long something has taken: every guard, wait and deadline of the
+//! host's own is by it, so nobody shortens one by setting a clock. The
+//! **wall** one is a date, and is for what is written down or came from
+//! elsewhere: when an attempt, a grant or a challenge expires.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// Milliseconds since the Unix epoch.
+/// How long, in milliseconds.
 pub type Millis = u64;
 
+/// Milliseconds since some moment before the process first asked.
+pub type Steady = u64;
+
+/// Milliseconds since the Unix epoch.
+pub type Wall = u64;
+
+/// One moment, by both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Now {
+    pub steady: Steady,
+    pub wall: Wall,
+}
+
+impl Now {
+    /// The steady time at which it is `at` by the wall, as both stand now.
+    pub(crate) fn steady_at(&self, at: Wall) -> Steady {
+        self.steady.saturating_add(at.saturating_sub(self.wall))
+    }
+}
+
 pub trait Clock: Send + Sync {
-    fn now(&self) -> Millis;
+    fn now(&self) -> Now;
 }
 
 /// Random bytes nobody can foretell.
@@ -27,15 +53,27 @@ impl dyn Draw + '_ {
     }
 }
 
-/// The machine's own clock.
-pub struct SystemClock;
+/// The machine's own clocks.
+pub struct SystemClock {
+    started: Instant,
+}
+
+impl SystemClock {
+    pub fn start() -> Self {
+        Self {
+            started: Instant::now(),
+        }
+    }
+}
 
 impl Clock for SystemClock {
-    fn now(&self) -> Millis {
+    fn now(&self) -> Now {
+        let millis = |it: std::time::Duration| u64::try_from(it.as_millis()).unwrap_or(u64::MAX);
         let since = SystemTime::now().duration_since(UNIX_EPOCH);
-        since.map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
+        Now {
+            steady: millis(self.started.elapsed()),
+            wall: since.map_or(0, millis),
+        }
     }
 }
 
@@ -47,5 +85,88 @@ impl Draw for SystemDraw {
     /// so nothing goes on without it.
     fn fill(&self, bytes: &mut [u8]) {
         getrandom::fill(bytes).expect("the system draws random bytes");
+    }
+}
+
+/// When a sleeper is to be woken. It sleeps to the first thing that is due,
+/// and anything due before that wakes it, whether or not there was something
+/// to do at the time.
+#[derive(Debug, Default)]
+pub struct Alarm {
+    set: Option<Steady>,
+}
+
+impl Alarm {
+    /// It sleeps until `due`, or until it is woken where nothing is.
+    pub fn set(&mut self, due: Option<Steady>) {
+        self.set = due;
+    }
+
+    /// Whether `due` is sooner than it sleeps to, so that it is to be woken.
+    pub fn is_late_for(&self, due: Option<Steady>) -> bool {
+        match (self.set, due) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(set), Some(due)) => due < set,
+        }
+    }
+}
+
+/// How often what the machine refused is tried again before it is given up.
+#[derive(Debug, Default)]
+pub(crate) struct Tries(u32);
+
+impl Tries {
+    const MOST: u32 = 5;
+    const FIRST_MS: Millis = 250;
+
+    /// It was refused at `now`: when it is tried again, or none once it has
+    /// been tried often enough. The wait doubles.
+    pub(crate) fn again(&mut self, now: Steady) -> Option<Steady> {
+        self.0 += 1;
+        (self.0 < Self::MOST).then(|| now + (Self::FIRST_MS << (self.0 - 1)))
+    }
+
+    /// It worked, or something says that it may now.
+    pub(crate) fn reset(&mut self) {
+        self.0 = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sleeper_is_woken_for_what_is_due_sooner() {
+        let mut alarm = Alarm::default();
+        assert!(!alarm.is_late_for(None));
+        assert!(alarm.is_late_for(Some(10_000)));
+        alarm.set(Some(10_000));
+        assert!(alarm.is_late_for(Some(9_999)));
+        assert!(!alarm.is_late_for(Some(10_000)) && !alarm.is_late_for(None));
+    }
+
+    #[test]
+    fn what_is_refused_is_tried_a_few_times() {
+        let mut tries = Tries::default();
+        let waits: Vec<_> = std::iter::from_fn(|| tries.again(100)).collect();
+        assert_eq!(waits, [350, 600, 1_100, 2_100]);
+        assert_eq!(tries.again(100), None);
+        tries.reset();
+        assert_eq!(tries.again(0), Some(250));
+    }
+
+    #[test]
+    fn the_steady_clock_goes_forward() {
+        let clock = SystemClock::start();
+        let (one, two) = (clock.now(), clock.now());
+        assert!(one.steady <= two.steady && one.steady < 60_000);
+        assert!(one.wall > 1_700_000_000_000);
+        let now = Now {
+            steady: 5,
+            wall: 1_000,
+        };
+        assert_eq!((now.steady_at(1_250), now.steady_at(900)), (255, 5));
     }
 }

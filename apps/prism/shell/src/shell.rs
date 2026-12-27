@@ -4,20 +4,23 @@
 //! The host's state behind the windows, and its acts carried out one after
 //! another.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
 use prism_host::lock::Keys;
-use prism_host::outside::{Clock as _, Millis, SystemClock, SystemDraw};
+use prism_host::outside::{Alarm, Clock as _, Millis, Now, SystemClock, SystemDraw};
 use prism_host::realm::{Act, Homes};
 use prism_host::refusals::Fault;
+use prism_host::signin::SignIn;
 use semver::Version;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager as _};
+use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
 use crate::{Parts, windows};
@@ -26,20 +29,50 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The most a call waits for its WebView to be told which it is.
+const TOLD_WITHIN: Duration = Duration::from_secs(5);
+
+/// Which generation a WebView was made under, kept in that very instance:
+/// the next one under its label has another. The page reaches it by no
+/// command, since it is granted none of the framework's.
+struct Made(u64);
+
+const MADE: &str = "prism generation";
+
+impl Resource for Made {
+    fn name(&self) -> Cow<'_, str> {
+        MADE.into()
+    }
+}
+
+fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
+    let table = webview.resources_table();
+    let mut names = table.names();
+    let told = names.find_map(|(id, name)| (name == MADE).then_some(id))?;
+    table.get::<Made>(told).ok().map(|made| made.0)
+}
+
 pub struct Shell {
     app: AppHandle,
     parts: Parts,
+    clock: SystemClock,
     homes: Mutex<Homes>,
+    /// When the ticking sleeps to.
+    alarm: Mutex<Alarm>,
     /// What the host said and is not done yet. It is filled while the host's
     /// state is held, so its order is the order things happened in.
     acts: Mutex<VecDeque<Act>>,
     /// Held by whoever carries them out.
     carrying: Mutex<()>,
-    /// The generation each WebView there is was made under.
+    /// The generation under which there is a window of each label, from
+    /// before it is made until the platform says that it is gone.
     made: Mutex<BTreeMap<&'static str, u64>>,
+    /// Told whenever that changes, or an instance learns which it is.
+    told: Condvar,
     /// The channel each has handed over.
     channels: Mutex<BTreeMap<&'static str, (u64, Channel)>>,
     changed: Notify,
+    quit: AtomicBool,
 }
 
 impl Shell {
@@ -53,23 +86,36 @@ impl Shell {
             }
         });
         let keys = Keys::new(parts.holder.clone(), parts.watch.clone(), on);
-        let release = Version::parse(env!("CARGO_PKG_VERSION")).expect("a package has a version");
+        let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
+        let kept = &parts.kept;
+        let sign_in = SignIn::new(
+            parts.holder.clone(),
+            &kept.origin,
+            kept.account.clone(),
+            kept.known,
+        );
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
-            std::sync::Arc::new(SystemDraw),
+            Arc::new(SystemDraw),
             keys,
+            sign_in,
+            &kept.device,
             DESK_CACHE_BYTES,
         );
         Self {
             app,
             parts,
+            clock: SystemClock::start(),
             homes: Mutex::new(homes),
+            alarm: Mutex::default(),
             acts: Mutex::default(),
             carrying: Mutex::default(),
             made: Mutex::default(),
+            told: Condvar::new(),
             channels: Mutex::default(),
             changed: Notify::new(),
+            quit: AtomicBool::new(false),
         }
     }
 
@@ -79,38 +125,55 @@ impl Shell {
         tauri::async_runtime::spawn(async move {
             loop {
                 let shell = app.state::<Self>();
-                let wait = Duration::from_millis(shell.wait());
-                // Whatever happens first: something is due, or what is due
-                // has changed.
+                let wait = Duration::from_millis(shell.sleeps());
+                // Whatever happens first: something is due, or something
+                // came to be due sooner.
                 let _ = tokio::time::timeout(wait, shell.changed.notified()).await;
                 shell.with(Homes::tick);
             }
         });
-        self.parts.rest.begin(self);
+        let pending = self.parts.kept.pending.clone();
+        // A link starts the program as its one argument.
+        let link = std::env::args().nth(1);
+        self.with(|homes, now| homes.begin(pending, link.as_deref(), now));
     }
 
-    /// How long until the host has something to do by itself.
-    fn wait(&self) -> Millis {
+    /// How long the ticking sleeps, which is told to the alarm while nothing
+    /// else can change what is due.
+    fn sleeps(&self) -> Millis {
         const LONGEST_MS: Millis = 60_000;
-        let now = SystemClock.now();
-        let due = held(&self.homes).due(now);
+        let homes = held(&self.homes);
+        let now = self.clock.now();
+        let due = homes.due(now);
+        held(&self.alarm).set(due);
         due.map_or(LONGEST_MS, |due| {
-            due.saturating_sub(now).clamp(1, LONGEST_MS)
+            due.saturating_sub(now.steady).clamp(1, LONGEST_MS)
         })
     }
 
     /// Tells the host something, and does what it says.
-    pub fn with(&self, then: impl FnOnce(&mut Homes, Millis) -> Vec<Act>) {
-        {
+    pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
+        let late = {
             let mut homes = held(&self.homes);
-            let acts = then(&mut homes, SystemClock.now());
-            if acts.is_empty() {
-                return;
-            }
+            let now = self.clock.now();
+            let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
+            held(&self.alarm).is_late_for(homes.due(now))
+        };
+        if late {
+            self.changed.notify_one();
         }
-        self.changed.notify_one();
         self.carry_all();
+    }
+
+    /// The person quits, or there is no window to be had.
+    pub fn quit(&self, code: i32) {
+        self.quit.store(true, Ordering::Release);
+        self.app.exit(code);
+    }
+
+    pub(crate) fn is_quit(&self) -> bool {
+        self.quit.load(Ordering::Acquire)
     }
 
     /// Carries out what waits, unless another thread is at it, which then
@@ -131,8 +194,14 @@ impl Shell {
             Act::Net { home, net } => net.carry(&home, &*self.parts.transport),
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
-            Act::DestroyMain { .. } => self.unmake(MAIN),
-            Act::DestroySystem { .. } => self.unmake(SYSTEM),
+            Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
+            Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
+            // With a window of the other kind it is said when it works again.
+            // Without one the program would run and be seen by nobody.
+            Act::Unmade { .. } if self.app.webview_windows().is_empty() => {
+                eprintln!("CYFR can show no window on this system.");
+                self.quit(1);
+            }
             Act::ToMain {
                 generation,
                 payload,
@@ -144,8 +213,8 @@ impl Shell {
                 };
                 self.send(MAIN, generation, body);
             }
-            Act::ToSystem { instance, text } => {
-                self.send(SYSTEM, instance, InvokeResponseBody::Json(text));
+            Act::ToSystem { instance, told } => {
+                self.send(SYSTEM, instance, InvokeResponseBody::Json(told.write()));
             }
             Act::Prompt(face) => {
                 let app = self.app.clone();
@@ -165,42 +234,66 @@ impl Shell {
             | Act::Submitted { .. }
             | Act::Mismatch { .. }
             | Act::Revoked { .. }
+            | Act::Unmade { .. }
+            | Act::SignIn(_)
+            | Act::Provider(_)
+            | Act::Redeem(_)
+            | Act::NotFinished
             | Act::Renew(_)) => self.parts.rest.carry(self, act),
         }
     }
 
-    /// Has a WebView made under `generation`, which it is known by before
-    /// its document can call anything.
+    /// Has a window made under `generation`. The host asks for one only when
+    /// the last of that label is gone.
     fn make(&self, label: &'static str, generation: u64) {
         held(&self.made).insert(label, generation);
         let app = self.app.clone();
-        // A window that cannot be made is one that is gone: the host makes
-        // it again when there is something to show.
         let _ = self.app.run_on_main_thread(move || {
-            if windows::make(&app, label, generation).is_err() {
-                app.state::<Self>().gone(label, generation);
+            let shell = app.state::<Self>();
+            if let Err(why) = windows::make(&app, label, generation, Made(generation)) {
+                // The host decides when it is tried again, and it is never
+                // from here.
+                eprintln!("the {label} window could not be made: {why}");
+                held(&shell.made).remove(label);
+                shell.told.notify_all();
+                shell.with(|homes, now| {
+                    if label == MAIN {
+                        homes.main_failed(generation, now)
+                    } else {
+                        homes.system_failed(generation, now)
+                    }
+                });
             }
+            shell.told.notify_all();
+            windows::arrange(&app);
         });
     }
 
-    fn unmake(&self, label: &'static str) {
+    fn unmake(&self, label: &'static str, generation: u64) {
         held(&self.channels).remove(label);
         let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || {
-            if let Some(window) = app.get_webview_window(label) {
-                let _ = window.destroy();
+            let window = app.get_webview_window(label);
+            if window.is_some_and(|window| window.destroy().is_ok()) {
+                // It is there until the platform says otherwise.
+                return;
             }
+            // There is none, so nobody will: it could not be made.
+            app.state::<Self>().gone(label, generation);
         });
     }
 
-    /// The WebView made under `generation` is gone.
-    pub(crate) fn gone(&self, label: &'static str, generation: u64) {
-        {
-            let mut made = held(&self.made);
-            if made.get(label) == Some(&generation) {
-                made.remove(label);
-            }
+    /// The platform took the window of `label` away, and its label is free.
+    pub(crate) fn destroyed(&self, label: &str) {
+        let made = held(&self.made).remove_entry(label);
+        self.told.notify_all();
+        windows::arrange(&self.app);
+        if let Some((label, generation)) = made {
+            self.gone(label, generation);
         }
+    }
+
+    fn gone(&self, label: &'static str, generation: u64) {
         held(&self.channels).retain(|of, (it, _)| *of != label || *it != generation);
         self.with(|homes, now| {
             if label == MAIN {
@@ -223,9 +316,19 @@ impl Shell {
         }
     }
 
-    /// The generation the WebView of `label` was made under.
-    pub(crate) fn made(&self, label: &str) -> Option<u64> {
-        held(&self.made).get(label).copied()
+    /// The generation this very WebView was made under. A document may call
+    /// before the platform has handed its window back to be told, and then
+    /// waits for that: commands run off the thread that makes windows.
+    pub(crate) fn generation_of(&self, webview: &Webview) -> Option<u64> {
+        let being_made = |made: &mut BTreeMap<&'static str, u64>| {
+            told_of(webview).is_none() && made.contains_key(webview.label())
+        };
+        let waited = self
+            .told
+            .wait_timeout_while(held(&self.made), TOLD_WITHIN, being_made)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(waited);
+        told_of(webview)
     }
 
     pub(crate) fn current(&self, command: Command) -> Option<u64> {

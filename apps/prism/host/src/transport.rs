@@ -9,7 +9,7 @@ use prima::CardId;
 use prima::identity::grammar::Home;
 use prima::op::IdempotencyKey;
 
-use crate::wire::Raw;
+use crate::wire::{Raw, Text};
 
 /// What a post is of, so that its answer finds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub trait Transport: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Net {
     Dial,
-    Send(String),
+    Send(Text),
     Close,
     Post(Post),
     Abort(Errand),
@@ -56,7 +56,7 @@ impl Net {
     pub fn carry(&self, home: &Home, by: &dyn Transport) {
         match self {
             Self::Dial => by.dial(home),
-            Self::Send(text) => by.send(home, text),
+            Self::Send(Text(text)) => by.send(home, text),
             Self::Close => by.close(home),
             Self::Post(post) => by.post(home, post),
             Self::Abort(errand) => by.abort(home, *errand),

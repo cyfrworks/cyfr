@@ -2,7 +2,8 @@
 # Copyright 2026 CYFR Works Inc.
 
 # The native client's own graph. It is held to the home workspace's rules:
-# crates.io alone, the same licenses, and no open advisory.
+# crates.io alone, the same licenses, and no open advisory. What it has
+# beside them is `licenses.exceptions`, and nothing else.
 [graph]
 all-features = true
 
@@ -30,6 +31,19 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Six crates Tauri 2 itself is built of, on every platform or on Linux, which
+# no build of it is without. Each is admitted by its name, for the one license
+# it has: another crate under either license is refused. MPL-2.0 is of its own
+# files, which are used here as they are published; target-lexicon is of the
+# build alone. tests/shell_boundary.rs holds this list to these six.
+exceptions = [
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+]
 
 [sources]
 unknown-registry = "deny"

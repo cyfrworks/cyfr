@@ -13,7 +13,7 @@ use prima::identity::grammar::Home;
 use prima::{EntryId, Secret};
 
 use crate::links::{GrantState, Page, Return};
-use crate::outside::Millis;
+use crate::outside::Wall;
 
 /// Where a home takes the code.
 pub const CALLBACK_PATH: &str = "/auth/oauth/callback";
@@ -23,7 +23,7 @@ pub const CALLBACK_PATH: &str = "/auth/oauth/callback";
 pub struct Authorizing {
     pub entry: EntryId,
     pub url: String,
-    pub expires_at: Millis,
+    pub expires_at: Wall,
 }
 
 /// Why no browser is opened for a grant.
@@ -42,7 +42,7 @@ struct Pending {
     epoch: u64,
     entry: EntryId,
     state: GrantState,
-    expires_at: Millis,
+    expires_at: Wall,
 }
 
 /// What the host posts to `CALLBACK_PATH` of `home`, under that home's
@@ -84,7 +84,7 @@ impl Grants {
         home: &Home,
         epoch: u64,
         answer: &Authorizing,
-        now: Millis,
+        now: Wall,
     ) -> Result<Page, Unopenable> {
         let page = Page::parse(&answer.url)
             .filter(|page| page.as_str().starts_with("https://"))
@@ -110,7 +110,7 @@ impl Grants {
 
     /// The grant `back` returns, or that none waits for it. A sign-in's
     /// return is none of this.
-    pub fn returned(&mut self, back: Return, now: Millis) -> Option<Returned> {
+    pub fn returned(&mut self, back: Return, now: Wall) -> Option<Returned> {
         let Return::Grant { state, code } = back else {
             return None;
         };

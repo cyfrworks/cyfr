@@ -15,7 +15,8 @@ use std::sync::Arc;
 use prima::identity::grammar::Home;
 
 use crate::keys::{Attended, ConfirmRecord, Holder, HolderError, PublicKey, Signature, Unattended};
-use crate::outside::Millis;
+use crate::outside::Steady;
+use crate::signin::SignIn;
 
 /// What the system says of the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,9 +51,10 @@ pub struct Keys {
     holder: Arc<dyn Holder>,
     watch: Arc<dyn LockWatch>,
     watched: Result<(), WatchError>,
+    /// The key of the account that is signed in, and none while nobody is.
     key: Option<PublicKey>,
     /// When each home is next due a proof with nobody there.
-    renewals: BTreeMap<String, Millis>,
+    renewals: BTreeMap<String, Steady>,
 }
 
 impl Keys {
@@ -84,13 +86,19 @@ impl Keys {
         &*self.holder
     }
 
-    /// The device's own key, once an account lists it.
+    /// The key it signs with, while somebody is signed in.
     pub fn key(&self) -> Option<PublicKey> {
         self.key
     }
 
-    pub fn holds(&mut self, key: Option<PublicKey>) {
-        self.key = key;
+    /// Holds the key to how `sign_in` stands. A device that has a key, and
+    /// an account that lists it, sign nothing until that account's person
+    /// has confirmed it; and nothing else says that they have.
+    pub fn follow(&mut self, sign_in: &SignIn) {
+        self.key = sign_in.known().filter(|_| sign_in.is_signed_in());
+        if self.key.is_none() {
+            self.renewals.clear();
+        }
     }
 
     /// Whether the device is unlocked at this moment.
@@ -102,7 +110,7 @@ impl Keys {
         if !self.is_unlocked() {
             return Err(HolderError::Locked);
         }
-        self.key.ok_or(HolderError::Absent)
+        self.key.ok_or(HolderError::SignedOut)
     }
 
     pub fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
@@ -116,22 +124,29 @@ impl Keys {
         &self,
         attended: Attended,
         record: &ConfirmRecord,
+        now: Steady,
     ) -> Result<String, HolderError> {
         let key = self.unlocked()?;
+        attended.spend(record, now)?;
         let signature = self.holder.sign_confirmation(attended, record)?;
         Ok(record.signed(&key, &signature))
     }
 
     /// Has a proof made for `home` at `at`. A device that is locked
     /// schedules none.
-    pub fn renew_at(&mut self, home: &Home, at: Millis) {
-        if self.is_unlocked() {
+    pub fn renew_at(&mut self, home: &Home, at: Steady) {
+        if self.unlocked().is_ok() {
             self.renewals.insert(home.as_str().to_owned(), at);
         }
     }
 
+    /// When the next proof is due.
+    pub(crate) fn next(&self) -> Option<Steady> {
+        self.renewals.values().min().copied()
+    }
+
     /// The homes a proof is due for by `now`, each once.
-    pub fn due(&mut self, now: Millis) -> Vec<Home> {
+    pub fn due(&mut self, now: Steady) -> Vec<Home> {
         if !self.is_unlocked() {
             self.renewals.clear();
         }
@@ -166,7 +181,7 @@ mod tests {
     use super::*;
     use crate::keys::HolderState;
     use crate::proof::Proof;
-    use crate::testkit::{FakeClock, FakeHolder, FakeLockWatch};
+    use crate::testkit::{FakeHolder, FakeLockWatch, following, signed_in};
     use prima::testkit::vectors;
 
     fn home() -> Home {
@@ -183,11 +198,8 @@ mod tests {
     }
 
     fn keys(watch: &Arc<FakeLockWatch>) -> (Keys, Arc<FakeHolder>) {
-        let clock = Arc::new(FakeClock::at(0));
-        let holder = Arc::new(FakeHolder::new([3; 32], clock, watch.clone()));
-        let mut keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
-        keys.holds(Some(holder.key()));
-        (keys, holder)
+        let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
+        (signed_in(&holder, watch), holder)
     }
 
     #[test]
@@ -251,12 +263,24 @@ mod tests {
         assert!(!keys.changed(DeviceState::Unlocked));
     }
 
+    /// Rule 7: a key an account lists signs nobody in, and signs nothing.
     #[test]
-    fn a_device_no_account_lists_signs_nothing() {
+    fn a_listed_key_signs_nothing_until_its_person_is_signed_in() {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let (mut keys, holder) = keys(&watch);
-        keys.holds(None);
-        let signed = keys.sign_unattended(Unattended::Proof(&asked(&holder)));
-        assert_eq!(signed, Err(HolderError::Absent));
+        let proof = asked(&holder);
+        keys.renew_at(&home(), 100);
+        keys.follow(&following(&holder, false));
+        assert_eq!(keys.key(), None);
+        let signed = keys.sign_unattended(Unattended::Proof(&proof));
+        assert_eq!(signed, Err(HolderError::SignedOut));
+        assert!(
+            keys.due(1_000).is_empty(),
+            "what was to be proved is forgotten"
+        );
+        keys.renew_at(&home(), 100);
+        keys.follow(&following(&holder, true));
+        assert!(keys.due(1_000).is_empty());
+        assert!(keys.sign_unattended(Unattended::Proof(&proof)).is_ok());
     }
 }

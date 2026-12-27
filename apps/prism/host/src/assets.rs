@@ -17,14 +17,14 @@
 //! grant ends at once with the last of them. With no such stream, every
 //! handing over is asked again: one piece, for one request.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use prima::digest::Digest;
 use prima::json::{Value, object};
 use prima::{Class, ThreadRef, b64};
 
-use crate::outside::Millis;
+use crate::outside::{Millis, Steady};
 use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::wire::{Fields, Raw};
@@ -194,7 +194,7 @@ struct Read {
     /// Where the pieces still to be asked for begin.
     wanted: VecDeque<u64>,
     /// When it goes on, after a piece the home had no room for.
-    until: Millis,
+    until: Steady,
     wait: Millis,
 }
 
@@ -265,7 +265,7 @@ impl Broker {
     }
 
     /// The home agreed, on this connection: reads begin.
-    pub fn connected(&mut self, now: Millis) -> Vec<Act> {
+    pub fn connected(&mut self, now: Steady) -> Vec<Act> {
         self.live = true;
         self.pump(now)
     }
@@ -303,6 +303,19 @@ impl Broker {
         self.stop(|read| read.thread == thread)
     }
 
+    /// The person's shared threads are `seated` and no other: whatever this
+    /// has of another ends.
+    pub fn seated(&mut self, seated: &BTreeSet<ThreadRef>) -> Vec<Act> {
+        let granted = self.grants.iter().map(|(thread, _)| *thread);
+        let read = self.reads.iter().map(|read| read.thread);
+        let left: BTreeSet<ThreadRef> = granted
+            .chain(self.covers.values().copied())
+            .chain(read)
+            .filter(|it| matches!(it, ThreadRef::Shared(_)) && !seated.contains(it))
+            .collect();
+        left.into_iter().flat_map(|it| self.ended(it)).collect()
+    }
+
     /// Ends the reads `of` says, with what they had.
     fn stop(&mut self, of: impl Fn(&Read) -> bool) -> Vec<Act> {
         let (over, kept): (Vec<Read>, _) = std::mem::take(&mut self.reads)
@@ -331,7 +344,7 @@ impl Broker {
     }
 
     /// The application asks for `blob` of `thread`, under its number `asker`.
-    pub fn ask(&mut self, asker: u64, thread: ThreadRef, blob: Digest, now: Millis) -> Vec<Act> {
+    pub fn ask(&mut self, asker: u64, thread: ThreadRef, blob: Digest, now: Steady) -> Vec<Act> {
         let covered = self.is_covered(&thread);
         if covered
             && self.grants.contains(&(thread, blob))
@@ -365,7 +378,7 @@ impl Broker {
     }
 
     /// Whoever asked under `asker` asks no more.
-    pub fn cancel(&mut self, asker: u64, now: Millis) -> Vec<Act> {
+    pub fn cancel(&mut self, asker: u64, now: Steady) -> Vec<Act> {
         let asks = |read: &Read| read.askers.contains(&asker);
         let Some(at) = self.reads.iter().position(asks) else {
             return Vec::new();
@@ -382,7 +395,7 @@ impl Broker {
 
     /// Asks for pieces while there is room, the oldest read's first. Until
     /// the first piece says how long an asset is, no other is asked for.
-    fn pump(&mut self, now: Millis) -> Vec<Act> {
+    fn pump(&mut self, now: Steady) -> Vec<Act> {
         let mut acts = Vec::new();
         if !self.live {
             return acts;
@@ -404,18 +417,18 @@ impl Broker {
     }
 
     /// When after `now` a read goes on that waits, if nothing happens before.
-    pub fn due(&self, now: Millis) -> Option<Millis> {
+    pub fn due(&self, now: Steady) -> Option<Steady> {
         let waits = self.reads.iter().filter(|read| !read.wanted.is_empty());
         waits.map(|read| read.until).filter(|at| *at > now).min()
     }
 
-    pub fn tick(&mut self, now: Millis) -> Vec<Act> {
+    pub fn tick(&mut self, now: Steady) -> Vec<Act> {
         self.pump(now)
     }
 
     /// What asking for `piece` came to, or none when no answer came. The
     /// answer to one that was given up is nobody's.
-    pub fn piece(&mut self, piece: u64, came: Option<Answer>, now: Millis) -> Vec<Act> {
+    pub fn piece(&mut self, piece: u64, came: Option<Answer>, now: Steady) -> Vec<Act> {
         let Some((number, from)) = self.outstanding.remove(&piece) else {
             return Vec::new();
         };
@@ -463,7 +476,7 @@ impl Broker {
     }
 
     /// The piece is asked for again, after a wait.
-    fn later(&mut self, at: usize, from: u64, now: Millis) -> Vec<Act> {
+    fn later(&mut self, at: usize, from: u64, now: Steady) -> Vec<Act> {
         let read = &mut self.reads[at];
         read.wanted.push_front(from);
         read.until = now + read.wait;
@@ -472,7 +485,7 @@ impl Broker {
     }
 
     /// It is not what was asked for: nothing of it is handed over.
-    fn fail(&mut self, at: usize, now: Millis) -> Vec<Act> {
+    fn fail(&mut self, at: usize, now: Steady) -> Vec<Act> {
         let read = self.reads.remove(at);
         let mut acts = self.abort(read.number);
         let fault = Fault::AssetCorrupt;

@@ -30,7 +30,7 @@ use crate::links::Page;
 use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{Call, REFUSED, Reading, SESSION, State};
-use crate::wire::{Fields, Raw, Unfit, depth, text, written};
+use crate::wire::{Fields, Raw, Text, Unfit, depth, text, written};
 
 /// The most bytes of one message as JSON, and how deep it goes.
 pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
@@ -52,6 +52,15 @@ const MAX_NAME_CHARS: usize = prima::op::MAX_NAME_BYTES;
 pub const MAX_PICKED: usize = 16;
 pub const MAX_PICKED_BYTES: usize = 20_000_000;
 pub const MAX_PICKED_TOGETHER: usize = 64_000_000;
+
+/// The most calls and the most streams the application has open at once, as
+/// many as a socket holds, less the ones a host has of its own.
+pub const MAX_OPEN_CALLS: usize = 56;
+pub const MAX_OPEN_STREAMS: usize = 60;
+/// The most `asset` and `host` requests: every asset of two full canvases.
+pub const MAX_WAITING: usize = 128;
+/// The most bytes the arguments of what is open come to.
+pub const MAX_OPEN_BYTES: usize = 8 * 1024 * 1024;
 
 /// A page of the host's own that the application may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +91,7 @@ pub enum Saved {
 pub enum HostAct {
     Form(Form),
     OpenLink(Page),
-    Copy(String),
+    Copy(Text),
     Download(Saved),
     Pick { accept: Vec<String>, many: bool },
 }
@@ -114,7 +123,7 @@ pub enum FromApp {
     Cancel {
         id: u64,
     },
-    Draft(String),
+    Draft(Text),
     Host {
         id: u64,
         act: HostAct,
@@ -236,7 +245,9 @@ pub struct Bridge {
     /// Why nothing is taken now, where nothing is.
     shut: Option<Fault>,
     last: Option<u64>,
-    open: BTreeMap<u64, Request>,
+    /// What is open, and the bytes of its arguments, which are held until
+    /// it is answered.
+    open: BTreeMap<u64, (Request, usize)>,
 }
 
 impl Bridge {
@@ -277,7 +288,7 @@ impl Bridge {
 
     /// Ends every request there is.
     pub fn over(&mut self) -> Vec<Payload> {
-        let open: Vec<(u64, Request)> = self.open.iter().map(|(id, it)| (*id, *it)).collect();
+        let open: Vec<(u64, Request)> = self.open.iter().map(|(id, (it, _))| (*id, *it)).collect();
         let ended = open.into_iter().filter_map(|(id, request)| match request {
             Request::Stream => self.end(id, SESSION),
             Request::Call | Request::Waits => self.refuse(id, Fault::Uncertain),
@@ -395,7 +406,7 @@ impl Bridge {
     }
 
     fn is(&self, id: u64, request: Request) -> bool {
-        self.open.get(&id) == Some(&request)
+        self.open.get(&id).is_some_and(|(it, _)| *it == request)
     }
 
     /// Takes one message, or none of one that names nothing that is open.
@@ -408,7 +419,7 @@ impl Bridge {
             return Err(Refused::Message(Fault::EpochOver));
         }
         let read = Message::read(&msg).map_err(|_| Refused::Message(Fault::Malformed))?;
-        let (id, request) = match &read {
+        let (id, request, bytes) = match &read {
             Message::Unsub { id } if self.is(*id, Request::Stream) => {
                 self.open.remove(id);
                 return Ok(Some(FromApp::Unsub { id: *id }));
@@ -426,17 +437,37 @@ impl Bridge {
             Message::Draft { draft } if draft.len() > MAX_DRAFT_BYTES => {
                 return Err(Refused::Message(Fault::TooLarge));
             }
-            Message::Draft { draft } => return Ok(Some(FromApp::Draft(draft.clone()))),
-            Message::Op { id, .. } => (*id, Request::Call),
-            Message::Sub { id, .. } => (*id, Request::Stream),
-            Message::Asset { id, .. } | Message::Host { id, .. } => (*id, Request::Waits),
+            Message::Draft { draft } => return Ok(Some(FromApp::Draft(Text(draft.clone())))),
+            Message::Op { id, call } => (*id, Request::Call, call.args.as_str().len()),
+            Message::Sub { id, reading } => (*id, Request::Stream, reading.args.as_str().len()),
+            Message::Asset { id, .. } | Message::Host { id, .. } => (*id, Request::Waits, 0),
         };
         if self.last.is_some_and(|last| id <= last) {
             return Err(Refused::Message(Fault::NumberReused));
         }
         self.last = Some(id);
-        self.open.insert(id, request);
+        let has_room = self.has_room(request, bytes);
+        self.open.insert(id, (request, bytes));
+        if !has_room {
+            let refusal = match request {
+                Request::Stream => self.end(id, Fault::Busy.reason()),
+                Request::Call | Request::Waits => self.refuse(id, Fault::Busy),
+            };
+            return Err(refusal.map_or(Refused::Message(Fault::Busy), Refused::Request));
+        }
         self.request(read).map(Some)
+    }
+
+    /// Whether one more `request` with `bytes` of arguments may be open.
+    fn has_room(&self, request: Request, bytes: usize) -> bool {
+        let most = match request {
+            Request::Call => MAX_OPEN_CALLS,
+            Request::Stream => MAX_OPEN_STREAMS,
+            Request::Waits => MAX_WAITING,
+        };
+        let open = self.open.values().filter(|(it, _)| *it == request).count();
+        let held: usize = self.open.values().map(|(_, bytes)| bytes).sum();
+        open < most && held + bytes <= MAX_OPEN_BYTES
     }
 
     /// A request under its own number, held to the catalog.
@@ -657,7 +688,7 @@ impl HostAct {
         let arg = arg.ok_or(unfit)?;
         let read = match act {
             "open_link" => arg.as_text().and_then(Page::parse).map(Self::OpenLink),
-            "copy" => text(arg, MAX_COPY_CHARS).map(|it| Self::Copy(it.to_owned())),
+            "copy" => text(arg, MAX_COPY_CHARS).map(|it| Self::Copy(Text(it.to_owned()))),
             "download" => saved(arg).map(Self::Download),
             "pick" => {
                 let fields = Fields::of(arg, "arg")?.only("arg", &["accept", "many"], &[])?;

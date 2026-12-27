@@ -8,7 +8,7 @@
 //! They run off the main thread, which makes and destroys the windows.
 
 use prima::GateRejection;
-use prism_host::commands::{Caller, Command, admits};
+use prism_host::commands::{self, Caller, Command};
 use prism_host::refusals::Fault;
 use tauri::ipc::Channel;
 use tauri::{State, Webview};
@@ -16,21 +16,33 @@ use zeroize::Zeroizing;
 
 use crate::Shell;
 
+/// The WebView a call came from. The framework hands a command the instance
+/// that made it, and what is asked here is asked of that instance.
+struct Calling<'a> {
+    webview: &'a Webview,
+    shell: &'a Shell,
+}
+
+impl Caller for Calling<'_> {
+    fn label(&self) -> &str {
+        self.webview.label()
+    }
+
+    fn generation(&self) -> Option<u64> {
+        self.shell.generation_of(self.webview)
+    }
+
+    fn url(&self) -> Option<String> {
+        self.webview.url().ok().map(String::from)
+    }
+}
+
 /// The generation of the WebView that calls `command`, once it is the one
 /// that may.
 fn admitted(command: Command, webview: &Webview, shell: &Shell) -> Result<u64, GateRejection> {
-    let refused = || Fault::EpochOver.rejection();
-    let url = webview.url().map_err(|_| refused())?;
-    let caller = Caller {
-        label: webview.label(),
-        generation: shell.made(webview.label()).ok_or_else(refused)?,
-        url: url.as_str(),
-    };
-    if admits(command, &caller, shell.current(command)) {
-        Ok(caller.generation)
-    } else {
-        Err(refused())
-    }
+    let caller = Calling { webview, shell };
+    commands::admitted(command, &caller, || shell.current(command))
+        .ok_or_else(|| Fault::EpochOver.rejection())
 }
 
 #[tauri::command(async)]

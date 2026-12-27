@@ -30,9 +30,10 @@ use prima::{Activation, CardId, SessionId};
 use semver::Version;
 
 use crate::catalog::Catalog;
-use crate::outside::{Draw, Millis};
+use crate::outside::{Draw, Millis, Steady};
 use crate::refusals::Fault;
-use crate::wire::Raw;
+use crate::release::is_one;
+use crate::wire::{Raw, Text};
 use frame::{Answer, FromHome, MAX_FRAME_BYTES, Ready, ToHome};
 
 /// The most calls of a home that wait for their answer on `/sync`.
@@ -118,7 +119,7 @@ pub enum Older {
 pub enum Out {
     /// Opens a socket to the home, under the session.
     Dial,
-    Send(String),
+    Send(Text),
     Close,
     /// Makes a call at the HTTP door. `Sync::posted` is told what it came
     /// to, by `number`.
@@ -172,11 +173,11 @@ enum Link {
     /// Nothing is dialed until it is started.
     Off,
     Waiting {
-        until: Millis,
+        until: Steady,
     },
     Open {
-        heard: Millis,
-        agreed: Option<Millis>,
+        heard: Steady,
+        agreed: Option<Steady>,
     },
 }
 
@@ -237,7 +238,7 @@ impl Sync {
 
     /// Dials, under a session the host holds. One is kept open from here
     /// until the session is over or the two do not agree.
-    pub fn start(&mut self, now: Millis) -> Vec<Out> {
+    pub fn start(&mut self, now: Steady) -> Vec<Out> {
         if matches!(self.link, Link::Off) {
             self.dial(now)
         } else {
@@ -255,7 +256,7 @@ impl Sync {
 
     /// The system says that the network, or the app, is back. A home that is
     /// waited for is dialed now, and one that did not agree is asked again.
-    pub fn wake(&mut self, now: Millis) -> Vec<Out> {
+    pub fn wake(&mut self, now: Steady) -> Vec<Out> {
         match self.link {
             Link::Waiting { .. } => self.dial(now),
             Link::Off if self.state == State::Mismatch => self.dial(now),
@@ -263,7 +264,7 @@ impl Sync {
         }
     }
 
-    fn dial(&mut self, now: Millis) -> Vec<Out> {
+    fn dial(&mut self, now: Steady) -> Vec<Out> {
         // One that never opens is given up as one that fell silent is.
         self.link = Link::Open {
             heard: now,
@@ -273,16 +274,16 @@ impl Sync {
     }
 
     /// The socket is open.
-    pub fn opened(&mut self, now: Millis) -> Vec<Out> {
+    pub fn opened(&mut self, now: Steady) -> Vec<Out> {
         let Link::Open { heard, .. } = &mut self.link else {
             return Vec::new();
         };
         *heard = now;
-        vec![Out::Send(ToHome::hello(self.activation).write())]
+        vec![Out::Send(Text(ToHome::hello(self.activation).write()))]
     }
 
     /// The socket closed.
-    pub fn closed(&mut self, now: Millis) -> Vec<Out> {
+    pub fn closed(&mut self, now: Steady) -> Vec<Out> {
         match self.link {
             Link::Open { .. } => self.lost(now),
             Link::Off | Link::Waiting { .. } => Vec::new(),
@@ -290,7 +291,7 @@ impl Sync {
     }
 
     /// When `tick` has something to do, if nothing happens before.
-    pub fn due(&self) -> Option<Millis> {
+    pub fn due(&self) -> Option<Steady> {
         match self.link {
             Link::Off => None,
             Link::Waiting { until } => Some(until),
@@ -298,7 +299,7 @@ impl Sync {
         }
     }
 
-    pub fn tick(&mut self, now: Millis) -> Vec<Out> {
+    pub fn tick(&mut self, now: Steady) -> Vec<Out> {
         match self.link {
             Link::Waiting { until } if now >= until => self.dial(now),
             Link::Open { heard, .. } if now >= heard + SILENCE_MS => {
@@ -310,7 +311,7 @@ impl Sync {
         }
     }
 
-    fn lost(&mut self, now: Millis) -> Vec<Out> {
+    fn lost(&mut self, now: Steady) -> Vec<Out> {
         let mut out = Vec::new();
         if let Link::Open { agreed, .. } = self.link {
             // Only a connection that held is a reason to come back quickly.
@@ -446,7 +447,7 @@ impl Sync {
                 } else if room > 0 {
                     room -= 1;
                     asked.sent = true;
-                    out.push(Out::Send(Self::frame(*number, &asked.call)));
+                    out.push(Out::Send(Text(Self::frame(*number, &asked.call))));
                 }
             }
         }
@@ -482,7 +483,7 @@ impl Sync {
         }
         self.streams.insert(number, stream);
         if self.is_agreed() {
-            vec![Out::Send(frame)]
+            vec![Out::Send(Text(frame))]
         } else {
             Vec::new()
         }
@@ -499,7 +500,7 @@ impl Sync {
         };
         self.streams.remove(&id);
         if self.is_agreed() {
-            vec![Out::Send(ToHome::Unsub { id }.write())]
+            vec![Out::Send(Text(ToHome::Unsub { id }.write()))]
         } else {
             Vec::new()
         }
@@ -517,7 +518,7 @@ impl Sync {
                 let n = more.min(MAX_CREDIT - stream.reading.credit);
                 stream.reading.credit += n;
                 if agreed && n > 0 {
-                    vec![Out::Send(ToHome::Credit { id, n }.write())]
+                    vec![Out::Send(Text(ToHome::Credit { id, n }.write()))]
                 } else {
                     Vec::new()
                 }
@@ -547,7 +548,7 @@ impl Sync {
     }
 
     /// What the socket brought.
-    pub fn text(&mut self, text: &str, now: Millis) -> Vec<Out> {
+    pub fn text(&mut self, text: &str, now: Steady) -> Vec<Out> {
         let Link::Open { heard, agreed } = &mut self.link else {
             return Vec::new();
         };
@@ -556,7 +557,7 @@ impl Sync {
         match FromHome::read(text) {
             Some(FromHome::Ready(ready)) => self.ready(ready, now),
             Some(FromHome::Revoke { reason }) => self.revoked(reason),
-            Some(FromHome::Ping) => vec![Out::Send(ToHome::Pong {}.write())],
+            Some(FromHome::Ping) => vec![Out::Send(Text(ToHome::Pong {}.write()))],
             Some(FromHome::Ev { id, seq, data }) if agreed => self.item(id, seq, data),
             Some(FromHome::End { id, reason }) if agreed => {
                 let ended = self.streams.remove(&id);
@@ -599,7 +600,7 @@ impl Sync {
         vec![Out::Item { to, seq, data }]
     }
 
-    fn ready(&mut self, ready: Ready, now: Millis) -> Vec<Out> {
+    fn ready(&mut self, ready: Ready, now: Steady) -> Vec<Out> {
         if !self.catalog.agrees(ready.catalog) {
             return self.disagree(ready.release.as_ref());
         }
@@ -654,12 +655,14 @@ impl Sync {
 
     fn resume(&self, of: impl Fn(Lane) -> bool, out: &mut Vec<Out>) {
         let held = self.streams.iter().filter(|(_, stream)| of(stream.lane));
-        out.extend(held.map(|(number, stream)| Out::Send(stream.frame(*number))));
+        out.extend(held.map(|(number, stream)| Out::Send(Text(stream.frame(*number)))));
     }
 
     /// The home is on another catalog, or does not say which it is on.
     fn disagree(&mut self, release: Option<&Version>) -> Vec<Out> {
-        let older = match release.map(|home| home.cmp_precedence(&self.release)) {
+        // A build of no release says nothing of its age.
+        let both = release.filter(|home| is_one(home) && is_one(&self.release));
+        let older = match both.map(|home| home.cmp_precedence(&self.release)) {
             Some(std::cmp::Ordering::Less) => Older::Home,
             Some(std::cmp::Ordering::Greater) => Older::Host,
             Some(std::cmp::Ordering::Equal) | None => Older::Unknown,

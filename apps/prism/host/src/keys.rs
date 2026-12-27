@@ -25,7 +25,7 @@ use prima::json::Value;
 use prima::task::BoxFuture;
 use prima::{CardId, Secret};
 
-use crate::outside::Millis;
+use crate::outside::{Millis, Steady, Wall};
 use crate::proof::Proof;
 use crate::signin::Attempt;
 
@@ -83,6 +83,8 @@ pub enum HolderState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HolderError {
     Absent,
+    /// Nobody is signed in to the account the key is of.
+    SignedOut,
     /// The device is locked or suspended, its state is not known, or the
     /// key waits for its PIN or passphrase.
     Locked,
@@ -126,7 +128,7 @@ pub struct SignInRequest(Request);
 impl SignInRequest {
     /// The request `value` is, asked by `home`. One to confirm a change is
     /// none, so no path that signs with nobody there can sign one.
-    pub fn read(value: &Value, home: &Home, now: Millis) -> Option<Self> {
+    pub fn read(value: &Value, home: &Home, now: Wall) -> Option<Self> {
         let request = Request::read(value).ok()?;
         let asks = request.audience == *home && now < request.expires_at;
         match request.purpose {
@@ -256,14 +258,14 @@ pub struct Attended {
     card: CardId,
     revision: u64,
     record: Digest,
-    until: Millis,
+    until: Steady,
     stands: Arc<AtomicBool>,
 }
 
 impl Attended {
     /// The person answered the prompt that showed `face` at `now`. Only a
     /// `Presence` says so.
-    pub fn granted(face: &CardFace, now: Millis) -> Self {
+    pub fn granted(face: &CardFace, now: Steady) -> Self {
         Self {
             card: face.card,
             revision: face.revision,
@@ -278,19 +280,20 @@ impl Attended {
         self.card == card && self.revision == revision
     }
 
-    /// Uses it for `record` at `now`. Every holder signs a confirmation only
-    /// after this.
-    pub fn spend(self, record: &ConfirmRecord, now: Millis) -> Result<(), HolderError> {
-        if !self.stands.load(Ordering::Acquire) {
-            return Err(HolderError::Cancelled);
-        }
+    /// Uses it for `record` at `now`. A decision is signed for once, however
+    /// many presences came of its prompt: the first to be used ends it.
+    pub(crate) fn spend(&self, record: &ConfirmRecord, now: Steady) -> Result<(), HolderError> {
         if now >= self.until {
             return Err(HolderError::PresenceExpired);
         }
         if self.record != record.digest() {
             return Err(HolderError::OtherRecord);
         }
-        Ok(())
+        if self.stands.swap(false, Ordering::AcqRel) {
+            Ok(())
+        } else {
+            Err(HolderError::Cancelled)
+        }
     }
 }
 
@@ -306,14 +309,19 @@ pub trait Holder: Send + Sync {
     /// Puts the pending key, which the account's log lists, in the place of
     /// the device's own.
     fn adopt(&self) -> Result<(), HolderError>;
-    /// Destroys the pending key, or where there is none the device's own.
-    fn destroy(&self) -> Result<(), HolderError>;
+    /// Destroys the pending key, and never the device's own.
+    fn destroy_pending(&self) -> Result<(), HolderError>;
+    /// Destroys the device's own key. Only its account's log listing it no
+    /// more is a reason to.
+    fn destroy_device(&self) -> Result<(), HolderError>;
     /// Opens the seed with its PIN or passphrase, where it has one.
     fn unlock(&self, secret: Secret<String>) -> Result<(), HolderError>;
     /// Overwrites the seed if it is open.
     fn lock(&self);
+    /// Signs what `lock::Keys` admits, and is called by nothing else.
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
-    /// Signs `record` for the person who was there for it (`Attended::spend`).
+    /// Signs `record` for the person who was there for it. `lock::Keys` has
+    /// held the presence to its record and its time, and spent it.
     fn sign_confirmation(
         &self,
         attended: Attended,
@@ -348,8 +356,11 @@ pub trait Presence: Send + Sync {
 mod tests {
     use super::*;
     use crate::lock::DeviceState;
+    use crate::outside::Clock as _;
     use crate::testkit::FakePresence;
-    use crate::testkit::{FakeClock, FakeHolder, FakeLockWatch, confirm_signing, wait_for};
+    use crate::testkit::{
+        FakeClock, FakeHolder, FakeLockWatch, confirm_signing, signed_in, wait_for,
+    };
     use prima::testkit::{text, vectors};
 
     fn home() -> Home {
@@ -419,41 +430,53 @@ mod tests {
         }
     }
 
+    /// A platform that signs whatever it is handed: what holds a presence
+    /// to its record and its time is the host's own, and not its.
     #[test]
     fn a_presence_signs_the_one_record_it_was_given_for() {
         let clock = Arc::new(FakeClock::at(1_000));
         let watch = Arc::new(FakeLockWatch::unlocked());
-        let holder = FakeHolder::new([3; 32], clock.clone(), watch.clone());
+        let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
+        let keys = signed_in(&holder, &watch);
         let presence = FakePresence::new(clock.clone());
         let record =
             |nth| ConfirmRecord::read(&confirm_signing(&home(), "Store", nth), &home()).unwrap();
         let (one, other) = (record(1), record(2));
+        let attend = |standing: &Standing| {
+            let face = face(&one, standing);
+            wait_for(presence.confirm(&face)).unwrap()
+        };
         let standing = Standing::new();
-        let attend = |of: &ConfirmRecord| wait_for(presence.confirm(&face(of, &standing))).unwrap();
-
-        let signature = holder.sign_confirmation(attend(&one), &one).unwrap();
+        let (first, second) = (attend(&standing), attend(&standing));
+        let signed = keys.confirm(first, &one, clock.now().steady).unwrap();
         // It verifies as the home verifies it.
-        let signed = one.signed(&holder.key(), &signature);
         let answer = DeviceAnswer::read(&parse_fragment(&signed).unwrap()).unwrap();
         assert_eq!(answer.kid, holder.key().kid());
         let key = ed25519_dalek::VerifyingKey::from_bytes(&holder.key().0).unwrap();
         let signature = ed25519_dalek::Signature::from_bytes(&answer.signature);
         assert!(key.verify_strict(&one.message(), &signature).is_ok());
+        // Two presences came of one prompt, and it is one decision.
+        let now = clock.now().steady;
+        assert_eq!(keys.confirm(second, &one, now), Err(HolderError::Cancelled));
 
-        let refused = |attended, record| holder.sign_confirmation(attended, record);
-        assert_eq!(refused(attend(&one), &other), Err(HolderError::OtherRecord));
-        let late = attend(&one);
-        clock.pass(ATTENDED_MS - 1);
-        assert!(refused(late, &one).is_ok());
-        let late = attend(&one);
-        clock.pass(ATTENDED_MS);
-        assert_eq!(refused(late, &one), Err(HolderError::PresenceExpired));
-        let locked = attend(&one);
-        watch.enter(DeviceState::Locked);
-        assert_eq!(refused(locked, &one), Err(HolderError::Locked));
-        watch.enter(DeviceState::Unlocked);
-        let over = attend(&one);
+        let standing = Standing::new();
+        let refused = keys.confirm(attend(&standing), &other, now);
+        assert_eq!(refused, Err(HolderError::OtherRecord));
+        for (passed, came) in [(0, true), (ATTENDED_MS - 1, true), (ATTENDED_MS, false)] {
+            let standing = Standing::new();
+            let attended = attend(&standing);
+            let signed = keys.confirm(attended, &one, now + passed);
+            assert_eq!(signed.is_ok(), came, "{passed}");
+        }
+        let standing = Standing::new();
+        let over = attend(&standing);
         drop(standing);
-        assert_eq!(refused(over, &one), Err(HolderError::Cancelled));
+        assert_eq!(keys.confirm(over, &one, now), Err(HolderError::Cancelled));
+        let standing = Standing::new();
+        watch.enter(DeviceState::Locked);
+        assert_eq!(
+            keys.confirm(attend(&standing), &one, now),
+            Err(HolderError::Locked)
+        );
     }
 }
