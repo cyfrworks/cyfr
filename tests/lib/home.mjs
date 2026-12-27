@@ -14,7 +14,7 @@
 //   await session.call("athanor.get", {})
 //   await session.confirmed("vault.put", args)
 //
-// An account is one of the file cyfr-fixture's `accounts` writes. A call that
+// An account is one accounts.mjs made. A call that
 // was not done throws `Refused`, with the refusal as the home wrote it.
 
 import { createHash, createPrivateKey, randomBytes, randomUUID, sign } from "node:crypto";
@@ -84,11 +84,12 @@ export function virtualCredential(account) {
   };
 }
 
-/** A home at `origin`, whose listener for it is at `port` of this machine. */
+/** A home at `origin`, whose listener for it is at `port` of this machine. Each thing asked of it has `within` ms to be answered. */
 export class Home {
-  constructor({ origin, port }) {
+  constructor({ origin, port, within = WITHIN_MS }) {
     this.origin = origin;
     this.port = port;
+    this.within = within;
     const { host, protocol } = new URL(origin);
     // What the front before a home says of a request it passes on.
     const front = protocol === "https:" ? { "x-forwarded-proto": "https", "x-forwarded-for": "127.0.0.1" } : {};
@@ -99,8 +100,8 @@ export class Home {
   /** One request, and the whole of its answer. Its `origin` is the home's own page's, unless it is null for a machine's. */
   send(method, path, { body, headers = {}, origin = this.origin } = {}) {
     return new Promise((resolve, reject) => {
-      const asks = request({ host: "127.0.0.1", port: this.port, method, path, timeout: WITHIN_MS, headers: { ...this.headers, ...(origin ? { origin } : {}), ...headers } });
-      asks.on("timeout", () => asks.destroy(new Error(`${method} ${path}: no answer within ${WITHIN_MS} ms`)));
+      const asks = request({ host: "127.0.0.1", port: this.port, method, path, timeout: this.within, headers: { ...this.headers, ...(origin ? { origin } : {}), ...headers } });
+      asks.on("timeout", () => asks.destroy(new Error(`${method} ${path}: no answer within ${this.within} ms`)));
       asks.on("error", reject);
       asks.on("response", (answer) => {
         const pieces = [];
@@ -256,7 +257,9 @@ export async function sealed(intake, aad, document, ephemeral) {
 
 /**
  * The home's one WebSocket (RFC 6455), as JSON frames. Node's own client says
- * no other Host than the address it dials, and a home answers to its names.
+ * no other Host than the address it dials, and a home answers to its names. It
+ * has one deadline, from before it dials until it is closed: a home that
+ * accepts and never upgrades is given up like one that never says a thing.
  */
 class Socket {
   #socket;
@@ -264,24 +267,34 @@ class Socket {
   #late;
 
   static open(home, headers) {
-    return new Promise((resolve, reject) => {
+    let late;
+    const opened = new Promise((resolve, reject) => {
       const asks = request({
         host: "127.0.0.1", port: home.port, path: "/sync",
         headers: { ...home.headers, origin: home.origin, ...headers, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": randomBytes(16).toString("base64") },
       });
+      // Whichever there is by then: the request, or the socket it became.
+      let open = asks;
+      late = setTimeout(() => open.destroy(new Error(`/sync did not say it within ${home.within} ms`)), home.within);
       asks.on("error", reject);
       asks.on("response", (answer) => {
         answer.resume();
         reject(new Error(`/sync answered ${answer.statusCode}`));
       });
-      asks.on("upgrade", (_, socket, first) => resolve(new Socket(socket, first)));
+      asks.on("upgrade", (_, socket, first) => {
+        open = socket;
+        resolve(new Socket(socket, first, late));
+      });
       asks.end();
+    });
+    return opened.catch((why) => {
+      clearTimeout(late);
+      throw why;
     });
   }
 
-  constructor(socket, first) {
-    [this.#socket, this.#held] = [socket, first];
-    this.#late = setTimeout(() => socket.destroy(new Error(`/sync did not say it within ${WITHIN_MS} ms`)), WITHIN_MS);
+  constructor(socket, first, late) {
+    [this.#socket, this.#held, this.#late] = [socket, first, late];
   }
 
   #write(kind, payload) {

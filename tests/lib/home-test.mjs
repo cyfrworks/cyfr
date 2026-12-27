@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { createHash, createPublicKey, verify, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as listener } from "node:net";
 import { test } from "node:test";
 
 import { Home, Refused, canonical, passkeySigns, sealed, virtualCredential } from "./home.mjs";
@@ -76,5 +77,25 @@ test("a home is asked by its own name, and a refusal is told as it was written",
     ]);
   } finally {
     server.close();
+  }
+});
+
+test("a home that never upgrades, or upgrades and says nothing, is given up in time", async () => {
+  const upgraded = "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n";
+  for (const [how, answers] of [["accepts and says nothing", ""], ["upgrades and says nothing", upgraded]]) {
+    const sockets = new Set();
+    const stalls = listener((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => {}).once("data", () => answers && socket.write(answers));
+    });
+    await new Promise((resolve) => stalls.listen(0, "127.0.0.1", resolve));
+    const { port } = stalls.address();
+    const session = new Home({ origin: `http://localhost:${port}`, port, within: 200 }).session("cookie", account);
+    const began = performance.now();
+    await assert.rejects(session.first("system.cards", {}, () => undefined), /did not say it within 200 ms/, how);
+    const took = performance.now() - began;
+    assert.ok(took >= 190 && took < 5_000, `${how}: given up after ${took} ms`);
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => stalls.close(resolve));
   }
 });
