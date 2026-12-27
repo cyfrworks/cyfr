@@ -287,8 +287,9 @@ async fn someone_seated_between_her_yes_and_the_write_has_her_asked_again() {
     let own = seated.asks("Tell them hello").await;
     let (first, _) = seated.card().await.unwrap();
     seated.answers("allow_once").await;
-    // Her yes was to those who sat there then. Somebody sits there since.
-    let third = testing::neighbour(&seated.home.sanctum, 3).await;
+    // Her yes was to those who sat there then. Somebody sits there since, by
+    // a number that nobody who was let in has.
+    let third = testing::neighbour(&seated.home.sanctum, 1_000).await;
     let now = [seated.person(), seated.bob.person().unwrap(), third];
     testing::sits(&seated.home.sanctum, seated.thread, &now).await;
     seated.home.carry().await;
