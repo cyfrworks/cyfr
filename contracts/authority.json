@@ -43,7 +43,7 @@
     {"line": "tool", "card": "line", "once_only": [], "standing_answer": ["tool", "caller"], "any_caller": null}
   ],
   "cards": [
-    {"card": "line", "kind": "line", "raised_by": ["aqua", "compendium", "opus"]},
+    {"card": "line", "kind": "line", "raised_by": ["aqua", "canvas", "compendium", "opus"]},
     {"card": "line_once", "kind": "line", "raised_by": ["compendium", "opus"]},
     {"card": "line_secret", "kind": "line", "raised_by": ["opus"]},
     {"card": "ask", "kind": "ask", "raised_by": ["opus"]},

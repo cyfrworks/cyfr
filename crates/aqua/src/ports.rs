@@ -33,8 +33,27 @@ impl PackSource for Packs {
     }
 }
 
-/// The threads people have of their own, for a canvas that draws one.
+/// The threads people have of their own, for a page that draws one and for
+/// what is drawn on one.
 pub struct Threads;
+
+impl canvas::OwnThreads for Threads {
+    fn thread(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<canvas::OwnThread>, Refusal> {
+        let row = crate::threads::find(rows, thread)?;
+        Ok(row.map(|row| canvas::OwnThread {
+            kind: match row.kind {
+                ThreadKind::Daily => canvas::OwnThreadKind::Daily,
+                ThreadKind::Workspace => canvas::OwnThreadKind::Workspace,
+                ThreadKind::Crew => canvas::OwnThreadKind::Crew,
+            },
+            archived: row.archived,
+        }))
+    }
+}
 
 impl OwnThreads for Threads {
     fn thread(

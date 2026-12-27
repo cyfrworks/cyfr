@@ -65,13 +65,14 @@ impl Verdict {
 }
 
 /// Whose families' files are the fast lane's.
-const FAST_OWNERS: [&str; 2] = ["aqua", "aqua-memory"];
+const FAST_OWNERS: [&str; 3] = ["aqua", "aqua-memory", "canvas"];
 
-const FAST: [&str; 7] = [
+const FAST: [&str; 8] = [
     "crates/aqua-core/",
     "crates/aqua/",
     "crates/aqua-memory/",
     "crates/bridges/",
+    "crates/canvas/",
     "web/prism/app/",
     "web/prism/sdk/",
     "seed/",
@@ -462,6 +463,7 @@ mod tests {
             families: [
                 of("message", &["aqua"]),
                 of("memory", &["aqua-memory"]),
+                of("canvas", &["canvas"]),
                 of("vault", &["sanctum"]),
                 // It changes hands in this change.
                 of("note", &["aqua", "sanctum"]),
@@ -485,6 +487,7 @@ mod tests {
         for (owner, family, lane) in [
             ("aqua", "message", Lane::Fast),
             ("aqua-memory", "memory", Lane::Fast),
+            ("canvas", "canvas", Lane::Fast),
             ("sanctum", "vault", Lane::Fortress),
             ("aqua", "note", Lane::Fortress),
             ("aqua", "stranger", Lane::Fortress),
@@ -541,6 +544,8 @@ mod tests {
             ("crates/aqua/build.rs", Lane::Fortress),
             ("crates/bridges/telegram/build.rs", Lane::Fortress),
             ("crates/aqua-memory/src/lib.rs", Lane::Fast),
+            ("crates/canvas/src/scene/batch.rs", Lane::Fast),
+            ("crates/canvas/build.rs", Lane::Fortress),
             ("crates/bridges/telegram/src/lib.rs", Lane::Fast),
             ("web/prism/app/src/thread.ts", Lane::Fast),
             ("web/prism/sdk/src/index.ts", Lane::Fast),

@@ -15,6 +15,7 @@ use bridge_discord::Discord;
 use bridge_slack::Slack;
 use bridge_telegram::Telegram;
 use bridge_whatsapp::WhatsApp;
+use canvas::Canvas;
 use compendium::{Compendium, Shipped};
 use emissary::{Emissary, Release, ShellBundle, Site};
 use opus::ports::{BuildClient, ToolTable};
@@ -31,6 +32,7 @@ use crate::capture::CaptureBridge;
 use crate::description::{Blobs, Description};
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
+use crate::files::PersonsFiles;
 use crate::generated::CATALOG_DIGEST;
 use crate::generated::roster::catalog;
 use crate::listen::{self, Answers, LetIn, Listeners};
@@ -121,6 +123,7 @@ pub(crate) struct Home {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
     opus: Arc<Opus>,
+    canvas: Arc<Canvas>,
     aqua: Arc<Aqua>,
     aqua_memory: Arc<AquaMemory>,
     emissary: Arc<Emissary>,
@@ -209,11 +212,31 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         prepared.outward,
         quota.clone(),
     ));
-    let aqua = Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), quota);
+    let canvas = Arc::new(Canvas::new(
+        sanctum.clone(),
+        Arc::new(PersonsFiles(opus.clone())),
+        Arc::new(aqua::ports::Threads),
+        quota.clone(),
+    ));
+    let aqua = Aqua::new(
+        sanctum.clone(),
+        compendium.clone(),
+        opus.clone(),
+        canvas.clone(),
+        quota,
+    );
     let aqua = Arc::new(aqua.shipping(of_aqua));
     let capture = Arc::new(CaptureBridge);
     let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), capture));
-    let roster = Roster::new(receiving, &sanctum, &compendium, &opus, &aqua, &aqua_memory);
+    let roster = Roster::new(
+        receiving,
+        &sanctum,
+        &compendium,
+        &opus,
+        &canvas,
+        &aqua,
+        &aqua_memory,
+    );
     let calls = tasks.clone();
     // It is there before the first part asks another by name.
     scopes.roster.once("calls", |token| {
@@ -238,6 +261,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         sanctum,
         compendium,
         opus,
+        canvas,
         aqua,
         aqua_memory,
         emissary,
@@ -341,6 +365,7 @@ impl Home {
         self.sanctum.start();
         self.compendium.start();
         self.opus.start();
+        self.canvas.start();
         self.aqua.start();
         self.aqua_memory.start();
         self.began.get_or_init(|| self.scopes.domains.begun());

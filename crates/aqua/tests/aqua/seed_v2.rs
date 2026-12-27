@@ -336,10 +336,6 @@ fn named(text: &str, tools: &BTreeMap<String, Takes>) -> BTreeSet<String> {
     known.map(str::to_owned).collect()
 }
 
-/// What a person's Aqua may use that this catalog does not have. It is in no
-/// offer, and nothing that ships tells of it.
-const OF_NO_CATALOG: [&str; 2] = ["canvas.apply", "canvas.read"];
-
 /// A person's Aqua is offered each operation it is told of, and no other: it
 /// would say of the one that it cannot, and never use the other.
 #[tokio::test]
@@ -354,14 +350,8 @@ async fn an_aqua_nobody_changed_is_offered_every_operation_it_is_told_of() {
     });
     let may_use = who.await.unwrap().tools;
     // Once each, and as many as one may be given at the most.
-    let (offered, lacking): (Vec<_>, Vec<_>) = may_use
-        .iter()
-        .cloned()
-        .partition(|name| of_turns.contains_key(name));
-    assert_eq!(BTreeSet::from_iter(offered.iter().cloned()), told);
-    assert_eq!(offered.len(), told.len());
-    let lacking = BTreeSet::from_iter(lacking);
-    assert_eq!(lacking, OF_NO_CATALOG.map(str::to_owned).into());
+    assert_eq!(BTreeSet::from_iter(may_use.iter().cloned()), told);
+    assert_eq!(may_use.len(), told.len());
     let most = std::fs::read_to_string(root().join("contracts/catalog/crew.yaml")).unwrap();
     let (_, most) = most
         .split_once("  Tools:\n    type: array\n    maxItems: ")

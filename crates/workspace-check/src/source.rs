@@ -362,6 +362,7 @@ impl Reader<'_> {
         let output = match self.path {
             "crates/aqua/src/gen.rs"
             | "crates/aqua-memory/src/gen.rs"
+            | "crates/canvas/src/gen.rs"
             | "crates/compendium/src/gen.rs"
             | "crates/opus/src/gen.rs"
             | "crates/sanctum/src/gen.rs" => Some("/gen.rs"),

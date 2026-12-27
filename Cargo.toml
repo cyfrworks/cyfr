@@ -19,6 +19,7 @@ members = [
     "crates/bridges/slack",
     "crates/bridges/telegram",
     "crates/bridges/whatsapp",
+    "crates/canvas",
     "crates/compendium",
     "crates/cyfr-fixture",
     "crates/cyfrd",
@@ -56,6 +57,7 @@ bridge-discord = { path = "crates/bridges/discord" }
 bridge-slack = { path = "crates/bridges/slack" }
 bridge-telegram = { path = "crates/bridges/telegram" }
 bridge-whatsapp = { path = "crates/bridges/whatsapp" }
+canvas = { path = "crates/canvas" }
 compendium = { path = "crates/compendium" }
 ed25519-dalek = { version = "3.0.0", default-features = false }
 emissary = { path = "crates/emissary" }

@@ -506,6 +506,7 @@ fn a_turns_person_is_asked_as_each_operation_says() {
         of["scoped"],
         [
             "build.compile",
+            "canvas.apply",
             "entry.activate",
             "entry.fork",
             "entry.pull",
@@ -588,7 +589,7 @@ fn the_cards_stream_speaks_of_the_cards_the_tables_answer() {
 fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
     let tables = tables();
     let raised: [(&str, &[&str]); 7] = [
-        ("line", &["aqua", "compendium", "opus"]),
+        ("line", &["aqua", "canvas", "compendium", "opus"]),
         ("line_once", &["compendium", "opus"]),
         ("line_secret", &["opus"]),
         ("ask", &["opus"]),
@@ -743,12 +744,22 @@ fn no_card_outgrows_a_frame_of_sync() {
     // What is around an item in its frame: its kind, its stream and its place.
     let around = 256;
     assert!(narrow < wide && wide + around < frame, "{wide} of {frame}");
-    // And the same of every stream there is.
+    // And the same of every stream there is, but for those whose owner counts
+    // each item as it makes it, and says less where one would be too long
+    // (crates/canvas/src/changes.rs and presence.rs).
+    const COUNTED: [&str; 2] = ["canvas.changes", "canvas.presence"];
+    let mut counted = Vec::new();
     for family in families {
         for stream in &family.streams {
             let item = stream.sent();
             let wide = most(family, &item, 6);
+            if COUNTED.contains(&&*stream.name) {
+                counted.push(&*stream.name);
+                assert!(wide > frame, "{}: nothing is to be counted", stream.name);
+                continue;
+            }
             assert!(wide + around < frame, "{}: {wide} of {frame}", stream.name);
         }
     }
+    assert_eq!(counted, COUNTED);
 }

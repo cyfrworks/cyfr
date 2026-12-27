@@ -26,6 +26,7 @@ const HEARD: &[(&str, &[&str])] = &[
         &[
             "aqua.memory.purge",
             "aqua.purge",
+            "canvas.purge",
             "compendium.purge",
             "opus.purge",
             "sanctum.purge",
@@ -36,6 +37,7 @@ const HEARD: &[(&str, &[&str])] = &[
         &[
             "aqua.memory.purge",
             "aqua.purge",
+            "canvas.purge",
             "compendium.purge",
             "opus.purge",
             "sanctum.purge",
@@ -66,6 +68,7 @@ const HEARD: &[(&str, &[&str])] = &[
     ("opus.session.ended", &["sanctum.run"]),
     ("compendium.frame.sent", &["aqua.wake"]),
     ("opus.schedule.fired", &["aqua.wake"]),
+    ("canvas.acted", &["aqua.wake"]),
     ("opus.webhook.received", &["aqua.wake"]),
     (
         "aqua.message.posted",

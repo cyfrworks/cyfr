@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use aqua::Aqua;
 use aqua_memory::AquaMemory;
+use canvas::Canvas;
 use compendium::Compendium;
 use opus::Opus;
 use prima::op::{Keyed, Replay};
@@ -101,6 +102,7 @@ pub(crate) struct Owners {
     pub(crate) sanctum: Arc<Sanctum>,
     pub(crate) compendium: Arc<Compendium>,
     pub(crate) opus: Arc<Opus>,
+    pub(crate) canvas: Arc<Canvas>,
     pub(crate) aqua: Arc<Aqua>,
     pub(crate) aqua_memory: Arc<AquaMemory>,
 }
@@ -213,6 +215,7 @@ impl Roster {
         sanctum: &Arc<Sanctum>,
         compendium: &Arc<Compendium>,
         opus: &Arc<Opus>,
+        canvas: &Arc<Canvas>,
         aqua: &Arc<Aqua>,
         aqua_memory: &Arc<AquaMemory>,
     ) -> Self {
@@ -220,6 +223,7 @@ impl Roster {
             sanctum: sanctum.clone(),
             compendium: compendium.clone(),
             opus: opus.clone(),
+            canvas: canvas.clone(),
             aqua: aqua.clone(),
             aqua_memory: aqua_memory.clone(),
         };

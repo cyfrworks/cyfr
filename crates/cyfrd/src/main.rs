@@ -18,6 +18,7 @@ mod conformance;
 mod description;
 mod directory;
 mod fences;
+mod files;
 #[path = "gen.rs"]
 mod generated;
 #[cfg(test)]

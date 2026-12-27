@@ -1148,7 +1148,7 @@ async fn a_build_that_ended_is_said_in_the_thread_of_the_turn_that_ordered_it() 
 
 /// What each message of `thread` of `me`'s was written from, the oldest
 /// first.
-async fn written_from(home: &Home, thread: prima::ThreadId) -> Vec<ScopeSet> {
+pub(super) async fn written_from(home: &Home, thread: prima::ThreadId) -> Vec<ScopeSet> {
     use arca::Tx as _;
     let read = home.sanctum.store().read(move |tx| {
         let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor_of(me())));
@@ -1317,7 +1317,8 @@ async fn an_athanor_stays_owed_what_ships_until_a_home_opens_that_brings_it() {
     assert!(seeder.0.set(home.clone()).is_ok());
     let shelf = compendium::testkit::Shelf::default().compendium(home.sanctum.clone());
     let (sanctum, opus) = (home.sanctum.clone(), home.opus.clone());
-    let brings = aqua::Aqua::new(sanctum, Arc::new(shelf), opus, Arc::new(NoQuota));
+    let canvas = aqua::testkit::canvas(&sanctum);
+    let brings = aqua::Aqua::new(sanctum, Arc::new(shelf), opus, canvas, Arc::new(NoQuota));
     let brings = brings.seeded_by(seeder);
     let passed = delivers(&brings, "aqua.fill").await;
     assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");

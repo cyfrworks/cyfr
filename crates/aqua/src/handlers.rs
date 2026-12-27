@@ -805,12 +805,18 @@ mod tests {
             catalog: crate::ops::declare(Catalog::default()),
             ..parts
         };
-        let domains = [compendium::DOMAIN, opus::DOMAIN, crate::DOMAIN];
+        let domains = [
+            compendium::DOMAIN,
+            opus::DOMAIN,
+            ::canvas::DOMAIN,
+            crate::DOMAIN,
+        ];
         let sanctum = AllowGate::default().sanctum(parts.with_domains(&domains));
         let sanctum = Arc::new(sanctum);
         let shelf = Arc::new(Shelf::default().compendium(sanctum.clone()));
         let opus = Arc::new(Scripted::default().opus(sanctum.clone(), shelf.clone()));
-        let aqua = Aqua::new(sanctum.clone(), shelf, opus, Arc::new(NoQuota));
+        let canvas = crate::testkit::canvas(&sanctum);
+        let aqua = Aqua::new(sanctum.clone(), shelf, opus, canvas, Arc::new(NoQuota));
         (sanctum, Arc::new(aqua))
     }
 

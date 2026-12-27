@@ -14,11 +14,12 @@ publish.workspace = true
 workspace = true
 
 [features]
-testkit = ["opus/testkit", "sanctum/testkit"]
+testkit = ["canvas/testkit", "opus/testkit", "sanctum/testkit"]
 
 [dependencies]
 aqua-core.workspace = true
 arca.workspace = true
+canvas.workspace = true
 compendium.workspace = true
 getrandom.workspace = true
 opus.workspace = true

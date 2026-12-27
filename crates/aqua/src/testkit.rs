@@ -19,6 +19,8 @@ use prima::{
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 
+use canvas::Canvas;
+
 use crate::Aqua;
 pub use crate::consumers::NoSeed;
 use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
@@ -29,6 +31,16 @@ use crate::ops::{
 };
 use crate::tables::{CREW_AT, CREW_ONE, CrewRow, TURN, TurnRow};
 use crate::{Crew, SeedFile};
+
+/// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
+pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
+    Arc::new(Canvas::new(
+        sanctum.clone(),
+        Arc::new(canvas::testkit::FakeFiles::default()),
+        Arc::new(crate::ports::Threads),
+        Arc::new(sanctum::testing::NoQuota),
+    ))
+}
 
 /// Hands the consumer `name` of `aqua` the next record it is owed, as the
 /// home does when it is open, and answers what came of it.

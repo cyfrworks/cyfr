@@ -20,6 +20,7 @@ use aqua::ops::{
 use aqua::ports::Capture;
 use aqua_core::MessageKind;
 use arca::{AthanorRead, Lane};
+use canvas::Canvas;
 use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{RunHandlers, RunStart};
@@ -36,8 +37,8 @@ use sanctum::testing::{
     person, signed_in,
 };
 use sanctum::{
-    Answered, Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, RawCall,
-    RawSubject, Sanctum, Source, Subscribe, Subscription, TurnClaim,
+    Answered, Caller, Dispatch, Event, Execution, ExecutionFences, Handlers, Outcome, Place,
+    RawCall, RawSubject, Sanctum, Source, Subscribe, Subscription, TurnClaim,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -286,6 +287,28 @@ impl ExecutionFences for Steps {
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
         }
     }
+
+    fn read_scopes(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.read_scopes(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
+        }
+    }
+
+    fn place(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Place>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.place(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
+        }
+    }
 }
 
 /// The turns a home was handed to carry on, each to be started as often as a
@@ -321,6 +344,7 @@ pub(crate) struct Home {
     pub(crate) aqua: Arc<Aqua>,
     pub(crate) opus: Arc<Opus>,
     pub(crate) compendium: Arc<Compendium>,
+    pub(crate) canvas: Arc<Canvas>,
     pub(crate) runs: Scripted,
     owners: Arc<Owners>,
     pub(crate) steps: Arc<Steps>,
@@ -423,16 +447,23 @@ fn home_built(
         tasks: tasks.clone(),
         ..parts
     };
-    let domains = [compendium::DOMAIN, opus::DOMAIN, aqua::DOMAIN];
+    let domains = [
+        compendium::DOMAIN,
+        opus::DOMAIN,
+        canvas::DOMAIN,
+        aqua::DOMAIN,
+    ];
     let sanctum = Arc::new(open(parts.with_domains(&domains)));
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
     let opus = Arc::new(opus(sanctum.clone(), compendium.clone()));
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
     assert!(owned.is_ok());
+    let canvas = aqua::testkit::canvas(&sanctum);
     let aqua = Aqua::new(
         sanctum.clone(),
         compendium.clone(),
         opus.clone(),
+        canvas.clone(),
         Arc::new(NoQuota),
     );
     let aqua = match seeder {
@@ -444,6 +475,7 @@ fn home_built(
         aqua: Arc::new(aqua),
         opus,
         compendium,
+        canvas,
         runs,
         owners,
         steps,

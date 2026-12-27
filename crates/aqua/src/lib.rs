@@ -35,6 +35,7 @@ mod turns;
 
 use std::sync::Arc;
 
+use ::canvas::Canvas;
 use arca::{Lane, Quota, Value};
 use compendium::Compendium;
 use opus::Opus;
@@ -73,6 +74,7 @@ impl Aqua {
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
         opus: Arc<Opus>,
+        canvas: Arc<Canvas>,
         quota: Arc<dyn Quota>,
     ) -> Self {
         Self {
@@ -81,6 +83,7 @@ impl Aqua {
                 sanctum,
                 compendium,
                 opus,
+                canvas,
                 hand: Hand::default(),
             },
             seeder: None,

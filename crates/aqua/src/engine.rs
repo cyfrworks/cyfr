@@ -30,6 +30,7 @@ use aqua_core::{
     ToolOutcome, TurnEvent, heard,
 };
 use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WriteTx};
+use canvas::Canvas;
 use compendium::{Binding, Compendium, Frames, StateWrite, Writer};
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
@@ -100,6 +101,7 @@ pub(crate) struct Engine {
     pub(crate) sanctum: Arc<Sanctum>,
     pub(crate) compendium: Arc<Compendium>,
     pub(crate) opus: Arc<Opus>,
+    pub(crate) canvas: Arc<Canvas>,
     /// Where what is attached to a message and what a person's files have in
     /// them is kept.
     pub(crate) blobs: Blobs,

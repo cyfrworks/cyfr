@@ -22,6 +22,8 @@ mod conformance;
 mod live;
 #[path = "aqua/pictures.rs"]
 mod pictures;
+#[path = "aqua/pressed.rs"]
+mod pressed;
 #[path = "aqua/program.rs"]
 mod program;
 #[path = "aqua/seed.rs"]
