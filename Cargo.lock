@@ -487,6 +487,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cyfr-fixture"
+version = "0.0.0"
+dependencies = [
+ "aqua",
+ "aqua-memory",
+ "arca",
+ "compendium",
+ "ed25519-dalek",
+ "emissary",
+ "getrandom 0.4.4",
+ "opus",
+ "p256",
+ "prima",
+ "sanctum",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "cyfrd"
 version = "0.0.0"
 dependencies = [
