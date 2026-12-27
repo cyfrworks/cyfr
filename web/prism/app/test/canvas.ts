@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A home for the canvas's tests in plain Node: it answers each call as a
+// test says, keeps the streams that are read, and holds what was asked of
+// it. Beside it, the files a canvas shows, put together a byte at a time.
+
+import type { AssetBytes } from "../src/kernel.ts";
+import type { Clock } from "../src/canvas/presence.ts";
+import type { Asset, CanvasPort, Hears, Kind, ModelFacts, NodeView } from "../src/canvas/types.ts";
+
+type Json = Record<string, any>;
+
+export const THREAD = "sth_01a09fee-045b-770b-b745-a62792bb8798";
+export const BLOB = `sha256:${"9f2c1b7e".repeat(8)}`;
+
+export class FakeHome implements CanvasPort {
+  readonly calls: [op: string, args: Json][] = [];
+  readonly reading = new Map<string, { on: Hears<any>; cursor: string | undefined; stopped: boolean }>();
+  readonly files = new Map<string, AssetBytes>();
+  /** What each operation answers, or how it does. */
+  answers: Record<string, unknown>;
+
+  constructor(answers: Record<string, unknown> = {}) {
+    this.answers = answers;
+  }
+
+  async call(op: string, args: Json): Promise<any> {
+    this.calls.push([op, args]);
+    const answer = this.answers[op];
+    const said = await (typeof answer === "function" ? answer(args) : answer);
+    if (said === undefined || said instanceof Error) throw said ?? new Error(`no answer to ${op}`);
+    return said;
+  }
+
+  asked(op: string): Json[] {
+    return this.calls.filter(([name]) => name === op).map(([, args]) => args);
+  }
+
+  sub(stream: string, _subject: object, on: Hears<any>, cursor?: string): () => void {
+    const held = { on, cursor, stopped: false };
+    this.reading.set(stream, held);
+    return () => void (held.stopped = true);
+  }
+
+  /** Has the home say something on a stream that is still read. */
+  says(stream: "canvas.changes" | "canvas.presence", item: Json): void {
+    const held = this.reading.get(stream);
+    if (held && !held.stopped) held.on.item(item, String(item.batch?.revision ?? 0));
+  }
+
+  ends(stream: "canvas.changes" | "canvas.presence", reason: string): void {
+    const held = this.reading.get(stream);
+    if (held && !held.stopped) held.on.end(reason);
+  }
+
+  async asset(_thread: string, blob: string): Promise<AssetBytes> {
+    this.calls.push(["asset", { blob }]);
+    const file = this.files.get(blob);
+    if (!file) throw new Error("not_found");
+    return file;
+  }
+}
+
+/** A node as a home tells it. */
+export const view = (node: string, is: Kind, more: Partial<NodeView> = {}): NodeView => ({ node, order: 0, is, made: 1, changed: 1, by: { person: "per_ana", through: "aqua" }, ...more });
+
+export const page = (revision: number, nodes: NodeView[], more: Json = {}) => ({ canvas: { revision, nodes, assets: [], ...more } });
+export const batch = (revision: number, nodes: NodeView[], gone: { node: string; at: number }[] = [], assets: Asset[] = []) => ({ batch: { revision, by: { person: "per_ana", through: "hand" }, at: 1_800_000_000_000, nodes, gone, assets } });
+
+/** Something a test resolves when it chooses to. */
+export function later<Is>(): { promise: Promise<Is>; resolve(value: Is): void } {
+  let resolve!: (value: Is) => void;
+  const promise = new Promise<Is>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+export const settle = async (turns = 4) => {
+  for (let turn = 0; turn < turns; turn++) await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
+/** A clock a test moves by hand. */
+export function clock() {
+  const made = { at: 0, seen: true, waits: [] as { at: number; run: () => void }[] };
+  const as: Clock = {
+    now: () => made.at,
+    after: (ms, run) => {
+      const wait = { at: made.at + ms, run };
+      made.waits.push(wait);
+      return () => void (made.waits = made.waits.filter((one) => one !== wait));
+    },
+    shown: () => made.seen,
+  };
+  /** Lets `ms` pass, and runs what was waiting for it. */
+  const pass = (ms: number) => {
+    made.at += ms;
+    for (const wait of made.waits.filter((one) => one.at <= made.at)) {
+      made.waits = made.waits.filter((one) => one !== wait);
+      wait.run();
+    }
+  };
+  return { made, as, pass };
+}
+
+export const facts = (more: Partial<ModelFacts> = {}): ModelFacts => ({ triangles: 12, vertices: 24, geometry_bytes: 1024, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 1 }, ...more });
+export const model = (more: Partial<Asset> = {}, of: Partial<ModelFacts> = {}): Asset => ({ asset: "bracket_r4", blob: BLOB, media: "glb", size: 4096, texture_bytes: 0, model: facts(of), ...more });
+
+const TYPES: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+const COMPONENTS = new Map<Function, number>([[Float32Array, 5126], [Uint16Array, 5123], [Uint32Array, 5125], [Uint8Array, 5121]]);
+
+/** Puts a `.glb` together: its description, and its binary part an accessor at a time. */
+export class GlbFile {
+  json: Json = { asset: { version: "2.0" }, accessors: [], bufferViews: [], buffers: [{ byteLength: 0 }], nodes: [], meshes: [], scenes: [{ nodes: [0] }], scene: 0 };
+  #bin: number[] = [];
+
+  /** Adds raw bytes as a view, and answers its index. */
+  bytes(data: Uint8Array): number {
+    while (this.#bin.length % 4 !== 0) this.#bin.push(0);
+    this.json.bufferViews.push({ buffer: 0, byteOffset: this.#bin.length, byteLength: data.length });
+    this.#bin.push(...data);
+    return this.json.bufferViews.length - 1;
+  }
+
+  /** Adds a list of numbers, and answers its accessor's index. */
+  list(values: Float32Array | Uint16Array | Uint32Array | Uint8Array, type: string): number {
+    const view = this.bytes(new Uint8Array(values.buffer, values.byteOffset, values.byteLength));
+    this.json.accessors.push({ bufferView: view, componentType: COMPONENTS.get(values.constructor), count: values.length / (TYPES[type] as number), type });
+    return this.json.accessors.length - 1;
+  }
+
+  /** Adds a mesh of one primitive on a node of its own, and answers the node's index. */
+  mesh(positions: number[], indices: number[], more: { name?: string; primitive?: Json; mesh?: Json; node?: Json } = {}): number {
+    const primitive = { attributes: { POSITION: this.list(new Float32Array(positions), "VEC3") }, indices: this.list(new Uint16Array(indices), "SCALAR"), ...more.primitive };
+    this.json.meshes.push({ primitives: [primitive], ...more.mesh });
+    this.json.nodes.push({ mesh: this.json.meshes.length - 1, ...(more.name === undefined ? {} : { name: more.name }), ...more.node });
+    return this.json.nodes.length - 1;
+  }
+
+  /** The file. `written` changes its description as text, for what no object can say. */
+  done(written: (text: string) => string = (text) => text): Uint8Array {
+    this.json.buffers[0].byteLength = this.#bin.length;
+    return glb(this.json, this.#bin.length > 0 ? Uint8Array.from(this.#bin) : undefined, { text: written(JSON.stringify(this.json)) });
+  }
+}
+
+/** A glTF container around a description and, where there is one, a binary part. */
+export function glb(json: unknown, bin?: Uint8Array, more: { version?: number; length?: number; text?: string } = {}): Uint8Array {
+  const pad = (data: Uint8Array, with_: number) => Uint8Array.from([...data, ...Array((4 - (data.length % 4)) % 4).fill(with_)]);
+  const text = pad(new TextEncoder().encode(more.text ?? JSON.stringify(json)), 0x20);
+  const binary = bin ? pad(bin, 0) : undefined;
+  const length = 12 + 8 + text.length + (binary ? 8 + binary.length : 0);
+  const whole = new Uint8Array(length);
+  const data = new DataView(whole.buffer);
+  data.setUint32(0, 0x46546c67, true);
+  data.setUint32(4, more.version ?? 2, true);
+  data.setUint32(8, more.length ?? length, true);
+  data.setUint32(12, text.length, true);
+  data.setUint32(16, 0x4e4f534a, true);
+  whole.set(text, 20);
+  if (binary) {
+    data.setUint32(20 + text.length, binary.length, true);
+    data.setUint32(24 + text.length, 0x004e4942, true);
+    whole.set(binary, 28 + text.length);
+  }
+  return whole;
+}
+
+/** A square of two triangles in the plane of X and Y, one unit a side, facing +Z. */
+export const SQUARE = { positions: [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], indices: [0, 1, 2, 0, 2, 3] };
+
+/** A KTX2 file's header, with levels of the sizes its encoding asks for unless a test says otherwise. */
+export function ktx2(said: { width?: number; height?: number; levels?: number; scheme?: number; model?: number; vkFormat?: number; faces?: number; unpacked?: (blocks: number) => number; packed?: (blocks: number) => number; notes?: Record<string, string>; sgd?: number } = {}): Uint8Array {
+  const { width = 64, height = 64, levels = 1, scheme = 0, model = 166, vkFormat = 0, faces = 1 } = said;
+  const blocks = (level: number) => Math.ceil(Math.max(1, width >> level) / 4) * Math.ceil(Math.max(1, height >> level) / 4);
+  const unpacked = said.unpacked ?? ((count: number) => (scheme === 1 ? 0 : count * 16));
+  const packed = said.packed ?? ((count: number) => (scheme === 0 ? count * 16 : 8));
+  const notes = Object.entries(said.notes ?? {}).flatMap(([key, value]) => {
+    const entry = new TextEncoder().encode(`${key}\0${value}\0`);
+    const padded = new Uint8Array(4 + Math.ceil(entry.length / 4) * 4);
+    new DataView(padded.buffer).setUint32(0, entry.length, true);
+    padded.set(entry, 4);
+    return [...padded];
+  });
+  const sgd = said.sgd ?? (scheme === 1 ? 16 : 0);
+  const head = 80 + levels * 24;
+  const dfdAt = head;
+  const kvdAt = dfdAt + 44;
+  const sgdAt = Math.ceil((kvdAt + notes.length) / 8) * 8;
+  let at = sgdAt + sgd;
+  const put: [number, number, boolean?][] = [[12, vkFormat], [16, 1], [20, width], [24, height], [28, 0], [32, 0], [36, faces], [40, levels], [44, scheme], [48, dfdAt], [52, 44], [56, notes.length > 0 ? kvdAt : 0], [60, notes.length], [64, sgd > 0 ? sgdAt : 0, true], [72, sgd, true]];
+  for (let level = 0; level < levels; level++) {
+    const length = packed(blocks(level));
+    put.push([80 + level * 24, at, true], [88 + level * 24, length, true], [96 + level * 24, unpacked(blocks(level)), true]);
+    at += length;
+  }
+  const made = new Uint8Array(at);
+  made.set([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]);
+  made.set(notes, kvdAt);
+  const into = new DataView(made.buffer);
+  for (const [where, value, wide] of put) wide ? into.setBigUint64(where, BigInt(value), true) : into.setUint32(where, value, true);
+  into.setUint32(dfdAt, 44, true);
+  made[dfdAt + 12] = model;
+  return made;
+}
+
+/** A PNG's first bytes: enough to say how large it is. */
+export function png(width: number, height: number): Uint8Array {
+  const made = new Uint8Array(33);
+  made.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const data = new DataView(made.buffer);
+  data.setUint32(16, width);
+  data.setUint32(20, height);
+  return made;
+}

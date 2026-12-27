@@ -7,6 +7,13 @@
 
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 
+/** An asset's bytes, whole. */
+export interface AssetBytes {
+  media: "glb" | "vrm" | "png" | "jpeg" | "webp" | "ktx2";
+  size: number;
+  bytes: ArrayBuffer;
+}
+
 /** Why something was not done, as the home or the kernel said it. */
 export interface Refusal {
   class: string;
@@ -175,6 +182,11 @@ export class Kernel {
 
   closeFrame(frameId: string): void {
     this.#post({ t: "close_frame", frame_id: frameId });
+  }
+
+  /** Asks for an asset of a thread's canvas by its hash. The host reads it of the home, and hands over the whole once it has checked it. */
+  asset(thread: string, blob: string): Promise<AssetBytes> {
+    return this.#ask({ t: "asset", thread, blob }) as Promise<AssetBytes>;
   }
 
   /** Asks the kernel for one of its own forms. The application learns only how it ended. */

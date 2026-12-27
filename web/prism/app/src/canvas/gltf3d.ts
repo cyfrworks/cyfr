@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A model file as something to draw, made from bytes that were inspected and
+// from nothing else: no address is followed, no shader comes from a file,
+// and an extension outside the list has no effect. A file's geometry,
+// materials and pictures are made once and shared by every node that shows
+// it; each node has its own parts, skeleton and movements.
+
+import {
+  AnimationClip,
+  Bone,
+  BufferAttribute,
+  BufferGeometry,
+  ClampToEdgeWrapping,
+  Color,
+  DoubleSide,
+  FrontSide,
+  Group,
+  InterpolateDiscrete,
+  InterpolateLinear,
+  Line,
+  LineBasicMaterial,
+  LineLoop,
+  LineSegments,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  type Material,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshPhysicalMaterial,
+  MeshStandardMaterial,
+  MirroredRepeatWrapping,
+  NearestFilter,
+  NumberKeyframeTrack,
+  type Object3D,
+  Points,
+  PointsMaterial,
+  QuaternionKeyframeTrack,
+  RepeatWrapping,
+  SRGBColorSpace,
+  Skeleton,
+  SkinnedMesh,
+  Texture,
+  VectorKeyframeTrack,
+} from "three";
+
+import { type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, elements } from "./glb.ts";
+
+/** Makes a picture of a file ready to be put on a graphics card, at the size this screen holds it. Nothing where it cannot. */
+export type Decode = (picture: Picture) => Promise<TexImageSource | undefined>;
+
+/** A picture decoded by the engine, scaled as it is decoded where this screen must. */
+export const decode: Decode = async ({ media, bytes, width, height, shrink }) => {
+  if (media === "ktx2") return undefined;
+  const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: Math.ceil(width / shrink), resizeHeight: Math.ceil(height / shrink), resizeQuality: "high" } : {};
+  return createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: `image/${media}` }), sized);
+};
+
+/** What a part of a drawn model says of itself, for a ray that meets it. */
+export interface PartData {
+  node_index: number;
+  part_name?: string;
+  mesh: number;
+  primitive: number;
+  /** It is skinned or morphed: no point of the file corresponds to a place on it. */
+  shaped: boolean;
+}
+
+/** One node's own drawing of a file. */
+export interface Instance {
+  root: Group;
+  /** The file's nodes, by their index. */
+  nodes: Object3D[];
+  /** The file's movements, for this instance's nodes. */
+  clips: AnimationClip[];
+}
+
+/** A file made ready: what is shared by everything that shows it. */
+export interface Model {
+  /** Makes one node's own drawing of it. */
+  instance(): Instance;
+  /** Pictures that are not drawn on this screen, and why. */
+  missing: string[];
+  dispose(): void;
+}
+
+const WRAP: Record<number, typeof RepeatWrapping | typeof ClampToEdgeWrapping | typeof MirroredRepeatWrapping> = { 10497: RepeatWrapping, 33071: ClampToEdgeWrapping, 33648: MirroredRepeatWrapping };
+const ATTRIBUTES: Record<string, string> = { POSITION: "position", NORMAL: "normal", TANGENT: "tangent", TEXCOORD_0: "uv", TEXCOORD_1: "uv1", COLOR_0: "color", JOINTS_0: "skinIndex", WEIGHTS_0: "skinWeight" };
+const PATHS: Record<string, string> = { translation: "position", rotation: "quaternion", scale: "scale", weights: "morphTargetInfluences" };
+
+type Extended = Record<string, Record<string, unknown> | undefined>;
+const number = (value: unknown, otherwise: number): number => (typeof value === "number" ? value : otherwise);
+
+/** A strip or a fan, as the triangles it draws. */
+function triangles(mode: number, drawn: number, index: (nth: number) => number): number[] {
+  const made: number[] = [];
+  for (let nth = 2; nth < drawn; nth++) {
+    if (mode === 6) made.push(index(0), index(nth - 1), index(nth));
+    else if (nth % 2 === 0) made.push(index(nth - 2), index(nth - 1), index(nth));
+    else made.push(index(nth - 1), index(nth - 2), index(nth));
+  }
+  return made;
+}
+
+/** Makes an inspected file ready to draw. */
+export async function buildModel(file: Inspected, decodes: Decode = decode): Promise<Model> {
+  const { json } = file;
+  const missing: string[] = [];
+  const disposed: { dispose(): void }[] = [];
+
+  const sources = await Promise.all(
+    file.pictures.map(async (picture) => {
+      const made = await decodes(picture).catch(() => undefined);
+      if (!made) missing.push(picture.media === "ktx2" ? "A compressed texture of it is not drawn on this screen." : "A picture of it could not be read.");
+      return made;
+    }),
+  );
+  const textures = (json.textures ?? []).map((texture) => {
+    const basis = (texture.extensions as Extended | undefined)?.KHR_texture_basisu?.source;
+    const source = sources[typeof basis === "number" ? basis : (texture.source ?? -1)];
+    if (!source) return undefined;
+    const sampler = json.samplers?.[texture.sampler ?? -1] ?? {};
+    const made = new Texture(source as unknown as HTMLImageElement);
+    made.flipY = false;
+    made.wrapS = WRAP[sampler.wrapS ?? 10497] ?? RepeatWrapping;
+    made.wrapT = WRAP[sampler.wrapT ?? 10497] ?? RepeatWrapping;
+    made.magFilter = sampler.magFilter === 9728 ? NearestFilter : LinearFilter;
+    made.minFilter = sampler.minFilter === 9728 ? NearestFilter : sampler.minFilter === 9729 ? LinearFilter : LinearMipmapLinearFilter;
+    made.needsUpdate = true;
+    disposed.push(made);
+    return made;
+  });
+
+  /** A texture where a material names one, laid as the material says. */
+  function textured(info: GltfTextureInfo | undefined, colour = false): Texture | null {
+    const shared = info ? textures[info.index] : undefined;
+    if (!info || !shared) return null;
+    const moved = (info.extensions as Extended | undefined)?.KHR_texture_transform;
+    if (!moved && (info.texCoord ?? 0) === 0 && !colour) return shared;
+    const made = shared.clone();
+    made.channel = number(moved?.texCoord, info.texCoord ?? 0);
+    if (colour) made.colorSpace = SRGBColorSpace;
+    if (Array.isArray(moved?.offset)) made.offset.fromArray(moved.offset as number[]);
+    if (typeof moved?.rotation === "number") made.rotation = moved.rotation;
+    if (Array.isArray(moved?.scale)) made.repeat.fromArray(moved.scale as number[]);
+    made.needsUpdate = true;
+    disposed.push(made);
+    return made;
+  }
+
+  function material(said: GltfMaterial | undefined): Material {
+    const extended = (said?.extensions ?? {}) as Extended;
+    const pbr = said?.pbrMetallicRoughness ?? {};
+    const [r = 1, g = 1, b = 1, a = 1] = pbr.baseColorFactor ?? [];
+    const common = { color: new Color().setRGB(r, g, b), opacity: a, map: textured(pbr.baseColorTexture, true), side: said?.doubleSided ? DoubleSide : FrontSide, transparent: said?.alphaMode === "BLEND", alphaTest: said?.alphaMode === "MASK" ? (said.alphaCutoff ?? 0.5) : 0 };
+    if (extended.KHR_materials_unlit) return new MeshBasicMaterial(common);
+    const [er = 0, eg = 0, eb = 0] = said?.emissiveFactor ?? [];
+    const standard = {
+      ...common,
+      metalness: pbr.metallicFactor ?? 1,
+      roughness: pbr.roughnessFactor ?? 1,
+      metalnessMap: textured(pbr.metallicRoughnessTexture),
+      roughnessMap: textured(pbr.metallicRoughnessTexture),
+      normalMap: textured(said?.normalTexture),
+      aoMap: textured(said?.occlusionTexture),
+      aoMapIntensity: said?.occlusionTexture?.strength ?? 1,
+      emissive: new Color().setRGB(er, eg, eb),
+      emissiveMap: textured(said?.emissiveTexture, true),
+      emissiveIntensity: number(extended.KHR_materials_emissive_strength?.emissiveStrength, 1),
+    };
+    const { KHR_materials_ior: ior, KHR_materials_specular: specular, KHR_materials_clearcoat: clearcoat, KHR_materials_sheen: sheen, KHR_materials_transmission: transmission } = extended;
+    if (!ior && !specular && !clearcoat && !sheen && !transmission) return new MeshStandardMaterial(standard);
+    const made = new MeshPhysicalMaterial(standard);
+    if (ior) made.ior = number(ior.ior, 1.5);
+    if (specular) {
+      made.specularIntensity = number(specular.specularFactor, 1);
+      if (Array.isArray(specular.specularColorFactor)) made.specularColor.fromArray(specular.specularColorFactor as number[]);
+      made.specularIntensityMap = textured(specular.specularTexture as GltfTextureInfo | undefined);
+      made.specularColorMap = textured(specular.specularColorTexture as GltfTextureInfo | undefined, true);
+    }
+    if (clearcoat) {
+      made.clearcoat = number(clearcoat.clearcoatFactor, 0);
+      made.clearcoatRoughness = number(clearcoat.clearcoatRoughnessFactor, 0);
+      made.clearcoatMap = textured(clearcoat.clearcoatTexture as GltfTextureInfo | undefined);
+      made.clearcoatRoughnessMap = textured(clearcoat.clearcoatRoughnessTexture as GltfTextureInfo | undefined);
+      made.clearcoatNormalMap = textured(clearcoat.clearcoatNormalTexture as GltfTextureInfo | undefined);
+    }
+    if (sheen) {
+      made.sheen = 1;
+      if (Array.isArray(sheen.sheenColorFactor)) made.sheenColor.fromArray(sheen.sheenColorFactor as number[]);
+      made.sheenRoughness = number(sheen.sheenRoughnessFactor, 0);
+      made.sheenColorMap = textured(sheen.sheenColorTexture as GltfTextureInfo | undefined, true);
+      made.sheenRoughnessMap = textured(sheen.sheenRoughnessTexture as GltfTextureInfo | undefined);
+    }
+    if (transmission) {
+      made.transmission = number(transmission.transmissionFactor, 0);
+      made.transmissionMap = textured(transmission.transmissionTexture as GltfTextureInfo | undefined);
+    }
+    return made;
+  }
+  const materials = (json.materials ?? []).map(material);
+  const plain = material(undefined);
+  disposed.push(plain, ...materials);
+
+  function geometry(primitive: GltfPrimitive): BufferGeometry {
+    const made = new BufferGeometry();
+    for (const [name, index] of Object.entries(primitive.attributes)) {
+      const to = ATTRIBUTES[name];
+      if (to === undefined) continue;
+      const { array, size, normalized } = elements(file, index);
+      made.setAttribute(to, new BufferAttribute(array, size, normalized));
+    }
+    const mode = primitive.mode ?? 4;
+    const indices = primitive.indices === undefined ? undefined : elements(file, primitive.indices).array;
+    if (mode === 5 || mode === 6) made.setIndex(triangles(mode, indices?.length ?? made.getAttribute("position").count, (nth) => (indices ? (indices[nth] as number) : nth)));
+    else if (indices) made.setIndex(new BufferAttribute(indices, 1));
+    const targets = primitive.targets ?? [];
+    for (const [from, to] of [["POSITION", "position"], ["NORMAL", "normal"]] as const) {
+      if (!targets.some((target) => target[from] !== undefined)) continue;
+      made.morphAttributes[to] = targets.map((target) => {
+        const index = target[from];
+        if (index === undefined) return new BufferAttribute(new Float32Array(made.getAttribute("position").count * 3), 3);
+        const { array, size } = elements(file, index);
+        return new BufferAttribute(array, size);
+      });
+    }
+    made.morphTargetsRelative = true;
+    if (mode >= 4 && !made.getAttribute("normal")) made.computeVertexNormals();
+    disposed.push(made);
+    return made;
+  }
+  const geometries = (json.meshes ?? []).map((mesh) => mesh.primitives.map(geometry));
+  const lines = new LineBasicMaterial();
+  const dots = new PointsMaterial({ size: 2, sizeAttenuation: false });
+  disposed.push(lines, dots);
+
+  const joints = new Set((json.skins ?? []).flatMap((skin) => skin.joints));
+  /** Every node a movement moves, and all below it. */
+  const tracks = (json.animations ?? []).map((animation) =>
+    animation.channels.flatMap(({ sampler, target }) => {
+      const path = PATHS[target.path];
+      const sampled = animation.samplers[sampler];
+      if (path === undefined || target.node === undefined || !sampled) return [];
+      const times = elements(file, sampled.input).array as Float32Array;
+      const read = elements(file, sampled.output);
+      let values = Float32Array.from(read.array, read.normalized ? (value) => value / (2 ** (8 * read.array.BYTES_PER_ELEMENT) - 1) : (value) => value);
+      // A cubic spline holds a tangent before and after each value: the values alone are joined by straight lines.
+      if (sampled.interpolation === "CUBICSPLINE") {
+        const each = values.length / times.length / 3;
+        values = values.filter((_, at) => Math.floor(at / each) % 3 === 1);
+      }
+      return [{ node: target.node, path, times, values, steps: sampled.interpolation === "STEP" }];
+    }),
+  );
+
+  function instance(): Instance {
+    const nodes: Object3D[] = (json.nodes ?? []).map((said, index) => {
+      const made = joints.has(index) ? new Bone() : new Group();
+      made.name = said.name ?? "";
+      if (said.matrix) new Matrix4().fromArray(said.matrix).decompose(made.position, made.quaternion, made.scale);
+      else {
+        if (said.translation) made.position.fromArray(said.translation);
+        if (said.rotation) made.quaternion.fromArray(said.rotation);
+        if (said.scale) made.scale.fromArray(said.scale);
+      }
+      return made;
+    });
+    const root = new Group();
+    const inner = new Set((json.nodes ?? []).flatMap((said) => said.children ?? []));
+    (json.nodes ?? []).forEach((said, index) => {
+      for (const child of said.children ?? []) (nodes[index] as Object3D).add(nodes[child] as Object3D);
+      if (!inner.has(index)) root.add(nodes[index] as Object3D);
+    });
+    const skeletons = (json.skins ?? []).map((skin) => {
+      const inverses = skin.inverseBindMatrices === undefined ? undefined : elements(file, skin.inverseBindMatrices).array;
+      return new Skeleton(
+        skin.joints.map((joint) => nodes[joint] as Bone),
+        skin.joints.map((_, nth) => (inverses ? new Matrix4().fromArray(inverses, nth * 16) : new Matrix4())),
+      );
+    });
+    root.updateMatrixWorld(true);
+    (json.nodes ?? []).forEach((said, index) => {
+      const mesh = said.mesh === undefined ? undefined : json.meshes?.[said.mesh];
+      if (!mesh || said.mesh === undefined) return;
+      const skeleton = skeletons[said.skin ?? -1];
+      for (const [nth, primitive] of mesh.primitives.entries()) {
+        const shape = geometries[said.mesh]?.[nth] as BufferGeometry;
+        const drawn = materials[primitive.material ?? -1] ?? plain;
+        const mode = primitive.mode ?? 4;
+        let part: Object3D;
+        if (mode === 0) part = new Points(shape, dots);
+        else if (mode === 1) part = new LineSegments(shape, lines);
+        else if (mode === 2) part = new LineLoop(shape, lines);
+        else if (mode === 3) part = new Line(shape, lines);
+        else if (skeleton && shape.getAttribute("skinIndex")) {
+          const skinned = new SkinnedMesh(shape, drawn);
+          skinned.bind(skeleton, skinned.matrixWorld);
+          part = skinned;
+        } else part = new Mesh(shape, drawn);
+        const weights = said.weights ?? mesh.weights;
+        if (part instanceof Mesh && weights && part.morphTargetInfluences) part.morphTargetInfluences = [...weights];
+        const morphed = (primitive.targets?.length ?? 0) > 0;
+        part.userData.part = { node_index: index, mesh: said.mesh, primitive: nth, shaped: part instanceof SkinnedMesh || morphed, ...(said.name ? { part_name: said.name } : {}) } satisfies PartData;
+        (nodes[index] as Object3D).add(part);
+      }
+    });
+    const clips = (json.animations ?? []).map((animation, nth) => {
+      const made = (tracks[nth] ?? []).flatMap(({ node, path, times, values, steps }) => {
+        const mode = steps ? InterpolateDiscrete : InterpolateLinear;
+        const target = nodes[node] as Object3D;
+        if (path === "morphTargetInfluences") return target.children.filter((child) => child.userData.part).map((child) => new NumberKeyframeTrack(`${child.uuid}.${path}`, times, values, mode));
+        return [path === "quaternion" ? new QuaternionKeyframeTrack(`${target.uuid}.${path}`, times, values, mode) : new VectorKeyframeTrack(`${target.uuid}.${path}`, times, values, mode)];
+      });
+      return new AnimationClip(animation.name ?? `Movement ${nth + 1}`, -1, made);
+    });
+    return { root, nodes, clips };
+  }
+
+  return {
+    instance,
+    missing: [...new Set(missing)],
+    dispose: () => {
+      for (const one of disposed) one.dispose();
+      for (const source of sources) (source as Partial<ImageBitmap> | undefined)?.close?.();
+    },
+  };
+}

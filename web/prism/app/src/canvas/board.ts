@@ -1,0 +1,609 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A thread's canvas on a screen. Three layers lie over one plane: what is
+// painted, the structured kinds as real elements, and the 3D scenes. Every
+// node stands at the rectangle its home resolved; nothing here works out a
+// layout or writes a measured size back. Only what is near the view is
+// mounted, and an outline of everything stays on the page. In a hand the
+// canvas opens as one column of its nodes, with the board one tap away.
+
+import { type View, button, el } from "../dom.ts";
+import type { Posture } from "../kernel.ts";
+import type { Asks } from "../markdown.ts";
+import { when } from "../parts.ts";
+import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
+import { Palette } from "./colours.ts";
+import { type Drawing, ELEMENTS, type Mounted, called, mount } from "./controls.ts";
+import { Outline } from "./outline.ts";
+import { connectorPath, nearPath, paint, paintOver } from "./paint.ts";
+import { POINTED, pointing } from "./pick.ts";
+import { pixelRatio, preflightAsset, budgetOf } from "./preflight.ts";
+import { type Clock, CLOCK, Presence } from "./presence.ts";
+import { CanvasStore, type Notice, type Told } from "./store.ts";
+import type { CanvasPort, Did, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Rect, Where } from "./types.ts";
+import { kindOf, propsOf } from "./types.ts";
+import { type Staging, Viewports } from "./viewport3d.ts";
+
+export interface CanvasOptions {
+  port: CanvasPort;
+  thread: string;
+  /** Whether others are seated in this thread. */
+  shared: boolean;
+  /** What a person is called. */
+  name(person: string): string;
+  asks: Asks;
+  posture(): Posture;
+  /** Opens the composer on a message to the person's own Aqua, aside the thread, with what they point at. Nothing is sent by it. */
+  askAqua(pointing: Pointing): void;
+  /** What is picked out changed: it goes with the person's next words. */
+  pointed?(pointing: Pointing | undefined): void;
+  clock?: Clock;
+  load?: (canvas: HTMLCanvasElement) => Promise<Staging>;
+  nextFrame?: (run: (ms: number) => void) => void;
+}
+
+/** A thread's canvas, and what of it is picked out. */
+export interface CanvasView extends View {
+  readonly store: CanvasStore;
+  readonly presence: Presence;
+  readonly viewports: Viewports;
+  readonly camera: Camera;
+  /** What goes with the person's words now, if anything is picked out. */
+  pointing(): Pointing | undefined;
+  /** The home came into reach, anew or after it restarted, or went out of it. */
+  reach(live: boolean): void;
+  /** The stage's size changed, or the posture did. */
+  resize(): void;
+}
+
+/** How far past the view a node is still mounted, in pixels of the screen. */
+const NEAR = 240;
+/** How long a notice stays. */
+const NOTICE_MS = 8000;
+
+const does = (did: Did): string => ("pressed" in did ? "Pressed" : "moved" in did ? `Moved to ${did.moved}` : "switched" in did ? (did.switched ? "Switched on" : "Switched off") : `Sent: ${did.sent.map(({ key, value }) => `${key} = ${"words" in value ? value.words : "picked" in value ? value.picked.join(", ") : value.yes ? "yes" : "no"}`).join("; ")}`);
+
+export function canvasView(options: CanvasOptions): CanvasView {
+  const { port, thread, shared, name } = options;
+  const clock = options.clock ?? CLOCK;
+  const nextFrame = options.nextFrame ?? ((run: (ms: number) => void) => void requestAnimationFrame(run));
+  const palette = new Palette(globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true);
+  const camera = new Camera();
+  const gestures = new Gestures();
+
+  const status = el("p", { class: "cv-standing quiet", role: "status" });
+  const trouble = el("p", { class: "trouble", role: "alert" });
+  const notices = el("ul", { class: "cv-notices", role: "status", "aria-label": "What was not kept" });
+  const ink = el("canvas", { class: "cv-ink", "aria-hidden": "true" });
+  const plane = el("div", { class: "cv-plane" });
+  const over = el("canvas", { class: "cv-over", "aria-hidden": "true" });
+  const stage = el("div", { class: "cv-stage", tabindex: "0", role: "application", "aria-label": "The board. Drag to move things, scroll to pan, and use the outline to reach everything by keyboard." }, ink, plane, over);
+  const stack = el("div", { class: "cv-stack", hidden: "" });
+  const alone = el("div", { class: "cv-alone", hidden: "" });
+  const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
+  const body = el("div", { class: "cv-body" }, stage, stack, alone, acts);
+  const follow = el("input", { type: "checkbox" });
+  const zoomed = el("output", { class: "cv-zoom" }, "100%");
+  const flip = button("Board", () => {
+    listed = !listed;
+    sync();
+  });
+  const bar = el("header", { class: "cv-bar" }, status, button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow"), flip);
+
+  const store = new CanvasStore(port, thread, notice);
+  const presence = new Presence(port, thread, () => repaint(), clock);
+  let size: Size = { width: 0, height: 0 };
+  let selected: NodeId[] = [];
+  /** What of the first selected node was picked out, and the revision it was picked at. */
+  let picked: { revision: number; pick?: Pick; row?: string } | undefined;
+  let marquee: Rect | undefined;
+  let cursor: Point | undefined;
+  let dragging: Map<NodeId, Rect> | undefined;
+  let moving: { node: NodeId; value: number } | undefined;
+  /** In a hand: the column of nodes, or the board. */
+  let listed = true;
+  let inspected: NodeId | undefined;
+  let dirty = false;
+  let fitted = false;
+  const mounted = new Map<NodeId, { view: NodeView; why: string | undefined; made: Mounted }>();
+  /** Nodes whose elements say something that is no longer so. */
+  const old = new Set<NodeId>();
+  /** Nodes whose drawing waits for an input method to finish. */
+  const waiting = new Set<NodeId>();
+  const pictures = new Map<NodeId, { blob: string; bitmap?: ImageBitmap }>();
+
+  const viewports = new Viewports({
+    store,
+    port,
+    host: body,
+    palette,
+    posture: options.posture,
+    picked: (_scene, node, pick) => choose(node, pick),
+    clock,
+    ...(options.load ? { load: options.load } : {}),
+    nextFrame,
+  });
+
+  const drawing: Drawing = {
+    store,
+    palette,
+    name,
+    shared,
+    audience: shared ? "everyone here" : "you and your Aqua",
+    asks: options.asks,
+    askAqua: options.askAqua,
+    showActs,
+    select: (node, row) => choose(node, undefined, row),
+    moving: (node, value) => {
+      moving = value === undefined ? undefined : { node, value };
+      tell();
+    },
+    inspect: (node) => {
+      inspected = inspected === node ? undefined : node;
+      sync();
+    },
+  };
+
+  const outline = new Outline({
+    store,
+    choose: (node, pick) => {
+      choose(node, pick);
+      const rect = store.place(node);
+      if (rect && !meets(rect, camera.seen(size))) {
+        camera.x = rect.x + rect.w / 2;
+        camera.y = rect.y + rect.h / 2;
+        sync();
+      }
+    },
+    selected: () => selected,
+    parts: async (blob) => {
+      const parts: Part[] = [];
+      for (let after: string | undefined; ; ) {
+        const answer = await port.call("canvas.read", { thread, of: { parts: blob }, ...(after === undefined ? {} : { after }) });
+        if (!("parts" in answer)) break;
+        parts.push(...answer.parts.parts);
+        if (answer.parts.next === undefined || answer.parts.next === after || answer.parts.parts.length === 0) break;
+        after = answer.parts.next;
+      }
+      return parts;
+    },
+    faces: (blob, node_index) => viewports.faces(blob, node_index),
+  });
+
+  const element = el("section", { class: "cv", "aria-label": "Canvas" }, bar, trouble, notices, body, outline.element);
+
+  // ── what is picked out ───────────────────────────────────────
+
+  function choose(node: NodeId, pick?: Pick, row?: string, add = false): void {
+    selected = [node, ...(add ? selected.filter((other) => other !== node) : [])].slice(0, POINTED);
+    picked = { revision: store.revision, ...(pick ? { pick } : {}), ...(row === undefined ? {} : { row }) };
+    chosen();
+  }
+
+  function chosen(): void {
+    for (const [node, { made }] of mounted) made.element.classList.toggle("cv-picked", selected.includes(node));
+    options.pointed?.(view.pointing());
+    outline.draw();
+    tell();
+    repaint();
+  }
+
+  function clear(): void {
+    if (selected.length === 0) return;
+    selected = [];
+    picked = undefined;
+    chosen();
+  }
+
+  // ── what is told ─────────────────────────────────────────────
+
+  function tell(): void {
+    const now: Where = {};
+    if (cursor) now.cursor = { board: { x: Math.round(cursor.x), y: Math.round(cursor.y) } };
+    if (selected.length > 0) now.picked = selected.slice(0, 32);
+    if (dragging) now.drags = [...dragging].slice(0, 16).map(([node, rect]) => ({ node, rect }));
+    if (moving) now.moves = moving;
+    now.view = { board: { center: { x: Math.round(camera.x), y: Math.round(camera.y) }, zoom: Math.round(camera.zoom * 1000) } };
+    presence.tell(now);
+  }
+
+  function notice({ node, by, says }: Notice): void {
+    const of = node === undefined ? undefined : store.view(node);
+    const line = el("li", {}, `${of ? `${called(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
+    notices.append(line);
+    clock.after(NOTICE_MS, () => line.remove());
+  }
+
+  async function showActs(node: NodeId): Promise<void> {
+    const of = store.view(node);
+    const list = el("ol", {});
+    acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, button("Close", () => (acts.hidden = true)));
+    acts.hidden = false;
+    try {
+      for (let after: string | undefined; ; ) {
+        const answer = await port.call("canvas.read", { thread, of: { acts: node }, ...(after === undefined ? {} : { after }) });
+        if (!("acts" in answer)) break;
+        list.append(...answer.acts.acts.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act.did)}`)));
+        if (answer.acts.next === undefined || answer.acts.next === after || answer.acts.acts.length === 0) break;
+        after = answer.acts.next;
+      }
+      if (list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
+    } catch {
+      list.append(el("li", { class: "trouble" }, "That could not be read."));
+    }
+  }
+
+  // ── the layers ───────────────────────────────────────────────
+
+  function repaint(): void {
+    if (dirty) return;
+    dirty = true;
+    nextFrame(() => {
+      dirty = false;
+      if (stage.hidden) return;
+      // The layers are painted at the size the stage has now, whatever told of its last change.
+      const now = stage.getBoundingClientRect();
+      if (now.width !== size.width || now.height !== size.height) return view.resize();
+      const ratio = pixelRatio(globalThis.devicePixelRatio ?? 1);
+      const [wide, high] = [Math.round(size.width * ratio), Math.round(size.height * ratio)];
+      const painted = { camera, size, ratio, store, palette, selected, marquee, others: presence.others, name, picture: (node: NodeId) => pictures.get(node)?.bitmap };
+      for (const [layer, paints] of [[ink, paint], [over, paintOver]] as const) {
+        const context = (layer as Partial<HTMLCanvasElement>).getContext?.("2d");
+        if (!context) continue;
+        if (layer.width !== wide || layer.height !== high) [layer.width, layer.height] = [wide, high];
+        paints(context, painted);
+      }
+    });
+  }
+
+  /** Why a node is not drawn as itself, where it is not. */
+  function refusal(of: NodeView): string | undefined {
+    const image = propsOf(of, "image");
+    if (!image) return undefined;
+    const asset = store.asset(image.asset);
+    if (!asset) return "its picture is not on this canvas.";
+    const fits = preflightAsset(asset, budgetOf(options.posture()), 16);
+    return "refused" in fits ? fits.refused : undefined;
+  }
+
+  /** Asks for the pictures of the image nodes that are near, once each. */
+  function picture(of: NodeView): void {
+    const asset = store.asset(propsOf(of, "image")?.asset);
+    if (!asset || asset.model || asset.media === "ktx2" || pictures.get(of.node)?.blob === asset.blob || refusal(of) !== undefined) return;
+    pictures.get(of.node)?.bitmap?.close();
+    const held: { blob: string; bitmap?: ImageBitmap } = { blob: asset.blob };
+    pictures.set(of.node, held);
+    void (async () => {
+      try {
+        const { bytes } = await port.asset(thread, asset.blob);
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: `image/${asset.media}` }));
+        if (pictures.get(of.node) !== held) return bitmap.close();
+        held.bitmap = bitmap;
+        repaint();
+      } catch {
+        // Its place stays empty, with its words in the outline.
+      }
+    })();
+  }
+
+  function place(made: Mounted, rect: Rect | undefined, flowing: boolean): void {
+    const { style } = made.element;
+    made.element.classList.toggle("cv-flowing", flowing);
+    [style.left, style.top, style.width, style.height] = flowing || !rect ? ["", "", "", ""] : [`${rect.x}px`, `${rect.y}px`, `${rect.w}px`, `${rect.h}px`];
+  }
+
+  /** One node as elements: made anew where its view is another, and left alone under an input method. */
+  function shown(of: NodeView): Mounted {
+    const why = refusal(of);
+    const held = mounted.get(of.node);
+    if (held && !old.has(of.node) && held.view.made === of.made && held.view.changed === of.changed && held.why === why) return held.made;
+    if (held?.made.composing()) {
+      waiting.add(of.node);
+      return held.made;
+    }
+    old.delete(of.node);
+    const made = mount(of, drawing, why);
+    made.element.addEventListener("compositionend", () => waiting.delete(of.node) && sync());
+    made.element.classList.toggle("cv-picked", selected.includes(of.node));
+    if (held) {
+      made.inside.append(...held.made.inside.children);
+      held.made.element.replaceWith(made.element);
+      viewports.hide(of.node);
+    }
+    mounted.set(of.node, { view: of, why, made });
+    return made;
+  }
+
+  /** Mounts what is near the view and lets go of what is not, each layer in its own way. */
+  function sync(): void {
+    const hand = options.posture() === "hand";
+    const column = hand && listed;
+    flip.hidden = !hand;
+    flip.textContent = listed ? "Board" : "List";
+    if (inspected !== undefined && !store.view(inspected)) inspected = undefined;
+    alone.hidden = inspected === undefined;
+    stage.hidden = column || !alone.hidden;
+    stack.hidden = !column || !alone.hidden;
+    zoomed.textContent = `${Math.round(camera.zoom * 100)}%`;
+    plane.style.transform = `translate(${size.width / 2 - camera.x * camera.zoom}px, ${size.height / 2 - camera.y * camera.zoom}px) scale(${camera.zoom})`;
+
+    const wanted = new Set<NodeId>();
+    const near = camera.seen(size, NEAR);
+    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point) => {
+      const row: HTMLElement[] = [];
+      for (const of of store.inside(container)) {
+        if (of.hidden) continue;
+        const kind = kindOf(of);
+        const rect = of.rect && { x: origin.x + of.rect.x, y: origin.y + of.rect.y, w: of.rect.w, h: of.rect.h };
+        if (kind === "image" && (column || (rect && meets(rect, near)))) picture(of);
+        // In the column every node has a line. On the board only the kinds that are elements do, and a picture that is not drawn.
+        if (!column && !ELEMENTS.includes(kind) && refusal(of) === undefined) continue;
+        // A scene that fills the stage is drawn wherever the board is looked at.
+        const lone = of.node === inspected;
+        if (!column && !lone && (camera.zoom < LEGIBLE || !rect || (container === undefined && !meets(rect, near)))) continue;
+        const made = shown(of);
+        wanted.add(of.node);
+        if (lone) {
+          viewports.show(of.node, made.body);
+          continue;
+        }
+        place(made, of.rect, column);
+        row.push(made.element);
+        if (kind === "scene") viewports.show(of.node, made.body);
+        else if (kind === "card" || kind === "group") walk(of.node, made.inside, rect ?? origin);
+      }
+      if (row.length !== into.children.length || row.some((one, nth) => into.children[nth] !== one)) into.replaceChildren(...row);
+    };
+    walk(undefined, column ? stack : plane, { x: 0, y: 0 });
+    const filling = inspected === undefined || wanted.has(inspected) ? undefined : store.view(inspected);
+    if (filling) {
+      wanted.add(filling.node);
+      viewports.show(filling.node, shown(filling).body);
+    }
+    for (const [node, { made }] of mounted) {
+      if (wanted.has(node)) continue;
+      if (kindOf(mounted.get(node)?.view as NodeView) === "scene") viewports.hide(node);
+      made.element.remove();
+      mounted.delete(node);
+      old.delete(node);
+    }
+    for (const node of [...pictures.keys()]) {
+      if (store.view(node)) continue;
+      pictures.get(node)?.bitmap?.close();
+      pictures.delete(node);
+    }
+    // One scene alone fills the stage, in the same context.
+    const lone = inspected === undefined ? undefined : mounted.get(inspected)?.made;
+    if (lone && lone.element.parentElement !== alone) alone.replaceChildren(button("Back to the board", () => drawing.inspect(inspected as NodeId), { class: "cv-back" }), lone.element);
+    if (lone) place(lone, undefined, true);
+    viewports.moved();
+    repaint();
+  }
+
+  function told(change: Told): void {
+    if (change.all) {
+      selected = [];
+      picked = undefined;
+      fitted = false;
+    } else if (selected.some((node) => change.remade.has(node))) {
+      // Nothing local carries over to another node of the same name.
+      selected = selected.filter((node) => !change.remade.has(node));
+      if (selected.length === 0 || change.remade.has(selected[0] as NodeId)) picked = undefined;
+      options.pointed?.(view.pointing());
+    }
+    for (const node of change.nodes) old.add(node);
+    // What shows another node's properties is drawn anew with it.
+    for (const [node, { view: drawn }] of mounted) {
+      const of = propsOf(drawn, "inspector")?.of ?? (propsOf(drawn, "slider") ?? propsOf(drawn, "toggle"))?.moves?.node;
+      if (of !== undefined && change.nodes.has(of)) old.add(node);
+    }
+    status.textContent = store.standing === "reading" ? "Reading…" : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
+    trouble.textContent = store.trouble ?? "";
+    if (store.standing === "live" && !fitted && size.width > 0) fit();
+    viewports.changed(change);
+    outline.draw();
+    sync();
+  }
+
+  function everything(): Rect | undefined {
+    const all = store.inside().flatMap((of) => (of.rect && !of.hidden ? [of.rect] : []));
+    if (all.length === 0) return undefined;
+    const [x, y] = [Math.min(...all.map((rect) => rect.x)), Math.min(...all.map((rect) => rect.y))];
+    return { x, y, w: Math.max(...all.map((rect) => rect.x + rect.w)) - x, h: Math.max(...all.map((rect) => rect.y + rect.h)) - y };
+  }
+
+  function fit(): void {
+    const all = everything();
+    fitted = true;
+    if (all) camera.fit(all, size);
+    sync();
+    tell();
+  }
+
+  function zoom(factor: number, at: Point = { x: size.width / 2, y: size.height / 2 }): void {
+    camera.zoomAt(factor, at, size);
+    sync();
+    tell();
+  }
+
+  // ── a hand on the board ──────────────────────────────────────
+
+  /** The node of the first layer under a point of the board: the one painted last, first. */
+  function under(point: Point): NodeId | undefined {
+    let found: NodeId | undefined;
+    const walk = (container: NodeId | undefined) => {
+      for (const of of store.inside(container)) {
+        if (of.hidden) continue;
+        const kind = kindOf(of);
+        const rect = store.place(of.node);
+        if (kind === "connector") {
+          const path = connectorPath(store, propsOf(of, "connector") ?? {});
+          if (path && nearPath(path, point) < 8 / camera.zoom) found = of.node;
+        } else if (rect && holds(rect, point)) {
+          found = of.node;
+          if (kind === "card" || kind === "group") walk(of.node);
+        }
+      }
+    };
+    walk(undefined);
+    return found;
+  }
+
+  const at = (event: { clientX: number; clientY: number }): Point => {
+    const over = stage.getBoundingClientRect();
+    return { x: event.clientX - over.x, y: event.clientY - over.y };
+  };
+  /** A pointer on what a node itself says is that node's: typing, selecting and pressing work as anywhere. */
+  const native = (target: EventTarget | null): boolean => {
+    for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.classList?.contains("cv-content") || over.tagName?.toLowerCase() === "button") return true;
+    return false;
+  };
+  const nodeOf = (target: EventTarget | null): NodeId | undefined => {
+    for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.getAttribute?.("data-node")) return over.getAttribute("data-node") as NodeId;
+    return undefined;
+  };
+  let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, Rect> } | undefined;
+
+  stage.addEventListener("pointerdown", (event: PointerEvent) => {
+    if (native(event.target)) {
+      const node = nodeOf(event.target);
+      if (node !== undefined && !selected.includes(node)) choose(node, undefined, undefined, event.shiftKey);
+      return;
+    }
+    const where = at(event);
+    const node = nodeOf(event.target) ?? under(camera.toBoard(where, size));
+    const touch = event.pointerType === "touch";
+    const below: Under = node === undefined ? "empty" : selected.includes(node) ? "selected" : "node";
+    stage.setPointerCapture(event.pointerId);
+    gestures.down(event.pointerId, where, touch, below, event.button === 1 || event.altKey);
+    // A mouse moves the node it went down on: it is picked at once.
+    if (node !== undefined && !touch && below === "node") choose(node, undefined, undefined, event.shiftKey);
+    pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, store.view(one)?.rect as Rect]] : []))) };
+  });
+
+  stage.addEventListener("pointermove", (event: PointerEvent) => {
+    const where = at(event);
+    cursor = camera.toBoard(where, size);
+    const motion = gestures.move(event.pointerId, where);
+    if (!motion) return tell();
+    if ("pan" in motion && !("pinch" in motion)) camera.pan(motion.pan.x, motion.pan.y);
+    else if ("pinch" in motion) {
+      camera.zoomAt(motion.pinch, motion.at, size);
+      camera.pan(motion.pan.x, motion.pan.y);
+    } else if ("marquee" in motion) {
+      const [from, to] = [camera.toBoard({ x: motion.marquee.x, y: motion.marquee.y }, size), camera.toBoard({ x: motion.marquee.x + motion.marquee.w, y: motion.marquee.y + motion.marquee.h }, size)];
+      marquee = { x: from.x, y: from.y, w: to.x - from.x, h: to.y - from.y };
+    } else if (pressed) {
+      dragging = new Map();
+      for (const [node, rect] of pressed.from) {
+        const held = { ...rect, x: Math.round(rect.x + motion.drag.x / camera.zoom), y: Math.round(rect.y + motion.drag.y / camera.zoom) };
+        dragging.set(node, held);
+        store.hold(node, held);
+      }
+    }
+    sync();
+    tell();
+  });
+
+  const up = (event: PointerEvent, cancelled: boolean) => {
+    const ended = gestures.up(event.pointerId);
+    if (ended === "drag" && dragging) {
+      const ops: Op[] = [...dragging].map(([node, rect]) => ({ set: { node, rect } }));
+      if (cancelled) for (const node of dragging.keys()) store.hold(node, undefined);
+      else if (ops.length > 0) store.write(ops);
+    } else if (ended === "marquee" && marquee) {
+      const within = marquee;
+      selected = store.inside().flatMap((of) => (of.rect && !of.hidden && meets(of.rect, within) ? [of.node] : [])).slice(0, POINTED);
+      picked = selected.length > 0 ? { revision: store.revision } : undefined;
+      chosen();
+    } else if (ended === "press") {
+      if (pressed?.node === undefined) clear();
+      else choose(pressed.node, undefined, undefined, pressed.add);
+    }
+    if (ended !== "none") [dragging, marquee, pressed] = [undefined, undefined, undefined];
+    sync();
+    tell();
+  };
+  stage.addEventListener("pointerup", (event: PointerEvent) => up(event, false));
+  stage.addEventListener("pointercancel", (event: PointerEvent) => up(event, true));
+  stage.addEventListener("pointerleave", () => {
+    cursor = undefined;
+    tell();
+  });
+  stage.addEventListener(
+    "wheel",
+    (event: WheelEvent) => {
+      if (native(event.target)) return;
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) camera.zoomAt(Math.exp(-event.deltaY * 0.01), at(event), size);
+      else camera.pan(-event.deltaX, -event.deltaY);
+      sync();
+      tell();
+    },
+    { passive: false },
+  );
+  stage.addEventListener("keydown", (event: KeyboardEvent) => {
+    if (event.target !== stage) return;
+    const pans: Record<string, [number, number]> = { ArrowLeft: [64, 0], ArrowRight: [-64, 0], ArrowUp: [0, 64], ArrowDown: [0, -64] };
+    const by = pans[event.key];
+    if (by) camera.pan(...by);
+    else if (event.key === "+" || event.key === "=") camera.zoomAt(1.25, { x: size.width / 2, y: size.height / 2 }, size);
+    else if (event.key === "-") camera.zoomAt(0.8, { x: size.width / 2, y: size.height / 2 }, size);
+    else if (event.key === "0") return fit();
+    else if (event.key === "Escape") return clear();
+    else return;
+    event.preventDefault();
+    sync();
+    tell();
+  });
+  follow.addEventListener("change", () => {
+    presence.followed = follow.checked;
+    tell();
+  });
+
+  const view: CanvasView = {
+    element,
+    store,
+    presence,
+    viewports,
+    camera,
+    pointing: () => (selected.length === 0 ? undefined : pointing(picked?.revision ?? store.revision, selected, { ...(picked?.pick ? { pick: picked.pick } : {}), ...(picked?.row === undefined ? {} : { row: picked.row }) })),
+    reach(live) {
+      store.away = !live;
+      if (live) presence.open();
+      else presence.lost();
+      told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
+    },
+    resize() {
+      const over = stage.getBoundingClientRect();
+      size = { width: over.width, height: over.height };
+      if (store.standing === "live" && !fitted && size.width > 0) return fit();
+      sync();
+    },
+    end() {
+      observer?.disconnect();
+      document.removeEventListener?.("visibilitychange", seen);
+      store.end();
+      presence.end();
+      viewports.end();
+      for (const { bitmap } of pictures.values()) bitmap?.close();
+    },
+  };
+
+  const seen = () => {
+    if (document.visibilityState === "hidden") viewports.hidden();
+    else {
+      viewports.shownAgain();
+      presence.shown();
+    }
+  };
+  document.addEventListener?.("visibilitychange", seen);
+  const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => view.resize());
+  observer?.observe(body);
+
+  store.watch(told);
+  store.open();
+  presence.open();
+  return view;
+}
