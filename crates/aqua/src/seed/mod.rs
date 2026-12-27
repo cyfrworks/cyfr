@@ -58,7 +58,8 @@ impl Shipped {
     /// From the release's seed folder `root`: `aqua/aqua.md`,
     /// `aqua/rules.md`, and each file under `aqua/scrolls` at its path below
     /// it, its pack first. Anything there that is neither a file nor a
-    /// folder, a link above all, refuses the whole of it.
+    /// folder, a link above all, refuses the whole of it, and so does a file
+    /// that says nothing.
     pub fn read(root: &Path) -> Result<Self, Refusal> {
         let root = root.join("aqua");
         is_folder(&root)?;
@@ -70,10 +71,13 @@ impl Shipped {
             .and_then(|it| it.split_once("\n---\n"))
             .ok_or(UNREADABLE)?;
         let soul = soul.trim_matches('\n').to_owned();
-        if soul.trim().is_empty() {
+        if is_blank(soul.as_bytes()) {
             return Err(UNREADABLE);
         }
         let rules = text(&root.join("rules.md"))?;
+        if is_blank(rules.as_bytes()) {
+            return Err(UNREADABLE);
+        }
         Ok(Self {
             soul,
             rules: rules.trim_matches('\n').to_owned(),
@@ -121,6 +125,10 @@ fn text(path: &Path) -> Result<String, Refusal> {
     String::from_utf8(file(path, MAX_TEXT_BYTES)?).map_err(|_| UNREADABLE)
 }
 
+fn is_blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(u8::is_ascii_whitespace)
+}
+
 /// Whether `name` is one a file or a folder of a pack is called on every
 /// machine a session runs on.
 fn is_name(name: &str) -> bool {
@@ -162,6 +170,9 @@ fn scrolls(folder: &Path) -> Result<BTreeMap<String, Vec<u8>>, Refusal> {
                 return Err(UNREADABLE);
             }
             let read = file(&item.path(), MAX_FILE_BYTES)?;
+            if is_blank(&read) {
+                return Err(UNREADABLE);
+            }
             bytes += read.len() as u64;
             if files.len() == MAX_FILES || bytes > MAX_BYTES {
                 return Err(TOO_LARGE);

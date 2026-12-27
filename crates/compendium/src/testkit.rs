@@ -20,6 +20,7 @@ use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
 use crate::ports::frame_facts;
 use crate::rows::Held;
+use crate::seed::FETCHED;
 use crate::version::{Provenance, served};
 use crate::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, Output, Shipped,
@@ -90,7 +91,9 @@ fn listed(entry: &EntryRef) -> Listed {
                     let named = item.file_name().into_string().expect("a name is text");
                     let path = format!("{below}{named}");
                     if item.path().is_dir() {
-                        folders.push((item.path(), format!("{path}/")));
+                        if named != FETCHED {
+                            folders.push((item.path(), format!("{path}/")));
+                        }
                     } else {
                         files.insert(path, std::fs::read(item.path()).expect("a file is read"));
                     }

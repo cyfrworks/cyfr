@@ -45,6 +45,8 @@ pub const SHIPPED: [&str; 10] = [
 ];
 
 const MAX_DEPTH: usize = 8;
+/// Where a tincture's build keeps the packages it fetched.
+pub(crate) const FETCHED: &str = "node_modules";
 
 const MISSING: Refusal = Refusal::new(
     Class::Corrupt,
@@ -82,10 +84,7 @@ impl Shipped {
         let mut folder = root.to_owned();
         for part in ["entries", entry.namespace(), &kind, entry.name(), version] {
             folder.push(part);
-            let about = std::fs::symlink_metadata(&folder).map_err(|_| MISSING)?;
-            if !about.is_dir() {
-                return Err(MISSING);
-            }
+            is_folder(&folder)?;
         }
         let manifest = file(&folder.join(MANIFEST), MAX_MANIFEST_BYTES)?;
         let manifest = Manifest::read(entry, &manifest)?;
@@ -119,6 +118,12 @@ impl Shipped {
     }
 }
 
+/// A link to a folder is none.
+fn is_folder(path: &Path) -> Result<(), Refusal> {
+    let about = std::fs::symlink_metadata(path).map_err(|_| MISSING)?;
+    about.is_dir().then_some(()).ok_or(MISSING)
+}
+
 /// A file of at most `most` bytes. A link and a folder are no file.
 fn file(path: &Path, most: usize) -> Result<Vec<u8>, Refusal> {
     let about = std::fs::symlink_metadata(path).map_err(|_| MISSING)?;
@@ -134,13 +139,16 @@ fn file(path: &Path, most: usize) -> Result<Vec<u8>, Refusal> {
 }
 
 /// Every file below `folder` that is `wanted`, by its path. What is neither a
-/// file nor a folder, a link above all, refuses them all.
+/// file nor a folder, a link above all, refuses them all, and so does a name
+/// that is no text. The packages a build fetched beside its sources are none
+/// of what is shipped.
 fn below(
     folder: &Path,
     bounds: crate::bundle::Bounds,
     wanted: &dyn Fn(&str) -> bool,
     files: &mut Files,
 ) -> Result<(), Refusal> {
+    is_folder(folder)?;
     let mut folders = vec![(folder.to_owned(), String::new(), 0)];
     while let Some((folder, name, depth)) = folders.pop() {
         if depth > MAX_DEPTH {
@@ -148,13 +156,15 @@ fn below(
         }
         for item in std::fs::read_dir(folder).map_err(|_| MISSING)? {
             let item = item.map_err(|_| MISSING)?;
-            let Some(named) = item.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
+            let named = item.file_name();
+            let named = named.to_str().ok_or(MISSING)?;
             let path = format!("{name}{named}");
+            // Of the item itself, whatever a link leads to.
             let kind = item.file_type().map_err(|_| MISSING)?;
             if kind.is_dir() {
-                folders.push((item.path(), format!("{path}/"), depth + 1));
+                if named != FETCHED {
+                    folders.push((item.path(), format!("{path}/"), depth + 1));
+                }
             } else if !kind.is_file() {
                 return Err(MISSING);
             } else if wanted(&path) {

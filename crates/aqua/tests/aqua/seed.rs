@@ -201,6 +201,11 @@ fn a_release_that_is_not_whole_is_not_read() {
     unreadable("a soul that says nothing", &|it| {
         it.puts("aqua.md", b"---\ntitle: Aqua\n---\n \n");
     });
+    for blank in ["rules.md", &scroll, "scrolls/cyfr/skills/web/more.md"] {
+        for nothing in [&b""[..], b" \n\t\n"] {
+            unreadable(blank, &|it| it.puts(blank, nothing));
+        }
+    }
     unreadable("no text", &|it| it.puts("rules.md", &[0xff]));
 
     let large = |wrong: &str, breaks: &dyn Fn(&Release)| {

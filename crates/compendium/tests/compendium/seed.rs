@@ -442,6 +442,51 @@ fn a_link_in_a_release_is_not_read() {
     std::fs::rename(&component, root.join("elsewhere.wasm")).unwrap();
     symlink(root.join("elsewhere.wasm"), component).unwrap();
     refused(&root, "r:local.linked:1.0.0");
+    // Its `wit` folder, whole.
+    let root = release("first", "linked", "1.0.0", "");
+    let wit = root.join("entries/local/r/linked/1.0.0/wit");
+    std::fs::rename(&wit, root.join("elsewhere")).unwrap();
+    symlink(root.join("elsewhere"), wit).unwrap();
+    refused(&root, "r:local.linked:1.0.0");
+    // What a build fetched is passed by, and a link that is called so is a
+    // link.
+    let root = page("outside");
+    std::fs::create_dir(root.join("elsewhere")).unwrap();
+    symlink(root.join("elsewhere"), root.join(at).join("node_modules")).unwrap();
+    refused(&root, "t:local.linked:1.0.0");
+}
+
+/// What a tincture's build fetched beside its sources, links and all, is none
+/// of what is shipped, and stops nothing of it.
+#[cfg(unix)]
+#[test]
+fn the_packages_a_build_fetched_are_passed_by() {
+    let named = entry("t:local.built:1.0.0");
+    let root = tincture("built", "1.0.0");
+    let as_shipped = Shipped::read(&root, &named).unwrap().artifact();
+    let fetched = root.join("entries/local/t/built/1.0.0/node_modules");
+    let deep = fetched.join("a/1/2/3/4/5/6/7/8/9");
+    for folder in [&deep, &fetched.join(".bin")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::os::unix::fs::symlink("../a/run.js", fetched.join(".bin/a")).unwrap();
+    for nth in 0..300 {
+        std::fs::write(fetched.join(format!("a/{nth}.js")), "0").unwrap();
+    }
+    assert_eq!(Shipped::read(&root, &named).unwrap().artifact(), as_shipped);
+}
+
+/// A name that is no text is no name a release gives a file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_no_text_is_not_read() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = tincture("named", "1.0.0");
+    let name = std::ffi::OsStr::from_bytes(b"a\xff.js");
+    std::fs::write(root.join("entries/local/t/named/1.0.0").join(name), "0").unwrap();
+    let refused = Shipped::read(&root, &entry("t:local.named:1.0.0")).map(drop);
+    assert_eq!(refused.unwrap_err().reason.as_str(), "seed_unreadable");
 }
 
 #[tokio::test]
