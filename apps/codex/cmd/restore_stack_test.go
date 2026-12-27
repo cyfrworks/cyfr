@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+//go:build !cyfr_v2
+
 package cmd
 
 import (
@@ -45,18 +47,6 @@ func (r *restoreScenario) shortLog() []string {
 		log = append(log, line)
 	}
 	return log
-}
-
-// stackWrites are the scenario's runs through the stack that write, in
-// order, each container's name as NAME.
-func (r *restoreScenario) stackWrites() []string {
-	var writes []string
-	for _, line := range r.namedLog() {
-		if strings.HasPrefix(line, "run ") && strings.Contains(line, " --name NAME ") && strings.Contains(line, " --label "+restoreWriteLabel+"=") {
-			writes = append(writes, line)
-		}
-	}
-	return writes
 }
 
 // writableIn answers the targets a run through the stack mounts

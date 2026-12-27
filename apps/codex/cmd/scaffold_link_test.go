@@ -88,6 +88,8 @@ func (c checkedScaffold) Check() error { return c.real.Check() }
 // written, naming the folder and what to do.
 func TestUpdateRefusesAFolderLinkedOutsideBeforeTheStop(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
+	// The link takes the place of the folder, where the scenario has one.
+	s.lose("wit")
 	outside := outsideWit(t)
 	real := witRelease(t)
 	fetchScaffold = func(v string) (scaffoldRelease, error) {

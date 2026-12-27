@@ -313,11 +313,11 @@ func TestScreenShell_TheAppsLockEndsAnUnsavedRecoveryCode(t *testing.T) {
 	accounts := accounttest.NewTLS(t)
 	screenAccounts(t, accounts)
 	port := screenCYFR(t)
-	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\nCYFR_SETUP_TOKEN=the-token\nCYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
+	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\n" + screenToken + "CYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
 	if err := os.WriteFile(".env", []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	container, err := json.Marshal(map[string]any{"id": "c0ffee", "running": true, "started": "t1", "dir": dir,
+	container, err := json.Marshal(map[string]any{"id": "c0ffee", "running": true, "started": "t1", "dir": dir, "home": servedHome,
 		"ports": map[string]any{port + "/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": port}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -475,11 +475,11 @@ func TestScreenShell_TheNextLockPageNamesTheFolderUpdatedAtItsAddress(t *testing
 	accounts := accounttest.NewTLS(t)
 	screenAccounts(t, accounts)
 	port := screenCYFR(t)
-	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\nCYFR_SETUP_TOKEN=the-token\nCYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
+	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\n" + screenToken + "CYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
 	if err := os.WriteFile(".env", []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	container, err := json.Marshal(map[string]any{"id": "c0ffee", "running": true, "started": "t1", "dir": dir,
+	container, err := json.Marshal(map[string]any{"id": "c0ffee", "running": true, "started": "t1", "dir": dir, "home": servedHome,
 		"ports": map[string]any{port + "/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": port}}}})
 	if err != nil {
 		t.Fatal(err)

@@ -68,7 +68,7 @@ func TestAccessStatusReportsTheFoldersCYFRFromAnyDirectory(t *testing.T) {
 	s := newAccessProject(t)
 	folder, _ := os.Getwd()
 	head := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{}}
-	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate), Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate), Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	dirs := openedDirs(t)
 	t.Setenv(folderVar, folder)
 	t.Chdir(t.TempDir())
@@ -76,7 +76,7 @@ func TestAccessStatusReportsTheFoldersCYFRFromAnyDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("access status answered %v", err)
 	}
-	if !strings.Contains(out, "  cyfr (p-cyfr-1): running\n") {
+	if !strings.Contains(out, "  "+access.CyfrService+" (p-cyfr-1): running\n") {
 		t.Errorf("access status printed:\n%s", out)
 	}
 	if want := []string{realPath(t, folder)}; !slices.Equal(*dirs, want) {
@@ -112,6 +112,12 @@ func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 	}
 }
 
+// refusedLine is a command line and what its refusal says.
+type refusedLine struct {
+	args []string
+	want string
+}
+
 // A command line a command refuses, or a machine it cannot run on, is refused
 // before CYFR's folder is looked for: a wrong word, an option of another
 // kind, two flags that exclude each other, a bare cyfr access with no terminal to
@@ -120,20 +126,16 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	dirs := openedDirs(t)
 	absent := filepath.Join(t.TempDir(), "absent")
 	t.Setenv(folderVar, absent)
-	for _, c := range []struct {
-		args []string
-		want string
-	}{
+	for _, c := range append([]refusedLine{
 		{[]string{"access"}, "name what to do: cyfr access browser none, tailnet, domain or proxy"},
 		{[]string{"access", "browser", "tls"}, `cyfr access browser takes none, tailnet, domain or proxy; "tls" is none of them`},
 		{[]string{"access", "browser", "domain", "--domain", "cyfr.example.com", "--new-node"}, "`--new-node` is for joining a tailnet, and this command chooses `domain`"},
 		{[]string{"access", "browser", "domain", "--tailscale-auth-key-file", "key"}, "`--tailscale-auth-key-file` is for joining a tailnet, and this command chooses `domain`"},
-		{[]string{"access", "browser", "proxy", "--domain", "cyfr.example.com", "--proxy-hops", "1", "--proxy-cidrs", "10.0.0.0/8"}, "are set none of the others can be"},
 		{[]string{"access", "link", "sideways"}, `cyfr access link takes on, off, show or rotate; "sideways" is none of them`},
 		{[]string{"restore"}, "accepts 1 arg(s), received 0"},
 		{[]string{"access", "screen", "on"}, "`cyfr access screen on` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64"},
 		{[]string{"access", "screen", "sideways"}, `cyfr access screen takes on or off; "sideways" is neither`},
-	} {
+	}, refusedLines...) {
 		err := runCommandLine(t, c.args...)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s answered %v, want %q", strings.Join(c.args, " "), err, c.want)
@@ -141,10 +143,7 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	}
 	// Typed bare or with more than one word, a command that takes one word
 	// answers with these words alone.
-	for _, c := range []struct {
-		args []string
-		want string
-	}{
+	for _, c := range []refusedLine{
 		{[]string{"access", "browser"}, "cyfr access browser takes none, tailnet, domain or proxy"},
 		{[]string{"access", "link"}, "cyfr access link takes on, off, show or rotate"},
 		{[]string{"access", "screen"}, "cyfr access screen takes on or off"},

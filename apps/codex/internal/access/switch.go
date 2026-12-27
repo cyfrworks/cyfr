@@ -98,6 +98,9 @@ func (e *Engine) readState() (envState, error) {
 // private address, whose refusals come after any of theirs. A hosting
 // machine's head is its access settings alone.
 func headOf(values map[string]string) (Head, error) {
+	if err := checkSettings(values); err != nil {
+		return Head{}, err
+	}
 	hosting, err := release.Enterprise(values)
 	if err != nil {
 		return Head{}, err
@@ -157,7 +160,7 @@ func (st envState) describe(h Head) Words {
 	if st.hosting || st.linkErr != nil {
 		return Describe(h, "")
 	}
-	return Describe(h, st.link.Address(h.Port))
+	return Describe(h, privateAddress(st.link, h.Port))
 }
 
 // shared is the address a server with head h gives out (Head.shared):
@@ -288,7 +291,7 @@ func (e *Engine) reopens(ctx context.Context, st envState) bool {
 // and cyfr runs.
 func (e *Engine) servesHead(ctx context.Context, content []byte) bool {
 	c, err := parseConfig(content)
-	if err != nil || !equalBytes(e.servePath(), []byte(serveOpen(proxyPort(c)))) {
+	if err != nil || !equalBytes(e.servePath(), []byte(servedBy(c))) {
 		return false
 	}
 	cs, err := e.observe(ctx)

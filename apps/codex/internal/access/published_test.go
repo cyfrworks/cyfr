@@ -163,7 +163,7 @@ func TestReadProjectAloneTakesNothingFromTheEnvironment(t *testing.T) {
 			t.Fatal(err)
 		}
 		values, head, private, err := ReadProjectAlone(dir)
-		if err != nil || head.Browser != BrowserNone || head.Port != tc.port || private != "http://h-xeypbemm44chehc5.localhost:"+strconv.Itoa(tc.port) {
+		if err != nil || head.Browser != BrowserNone || head.Port != tc.port || private != testPrivateAt+strconv.Itoa(tc.port) {
 			t.Fatalf("%q read as %+v at %s, %v", tc.env, head, private, err)
 		}
 		for k, v := range tc.want {

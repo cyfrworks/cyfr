@@ -38,6 +38,7 @@ type fakeDocker struct {
 }
 
 type fakeState struct {
+	placed
 	Project    string
 	Containers map[string]*fakeContainer
 	Volumes    map[string]*fakeNode
@@ -255,6 +256,9 @@ func (f *fakeDocker) handle(c *fakeCall) fakeAnswer {
 		}
 		return fakeAnswer{Stdout: name + "\n"}
 	case "run":
+		if a, own := f.runs(c); own {
+			return a
+		}
 		return f.run(args[1:])
 	case "attach":
 		name := args[len(args)-1]
@@ -367,6 +371,9 @@ func (f *fakeDocker) exec(args []string) fakeAnswer {
 	ct, ok := f.st.Containers[name]
 	if !ok || !running(ct.State) {
 		return fail(1, "Error response from daemon: container %s is not running", name)
+	}
+	if a, own := f.asks(ct, args[1:]); own {
+		return a
 	}
 	if len(args) >= 3 && args[1] == "tailscale" && args[2] == "status" {
 		if ct.WantsKey {
@@ -617,6 +624,8 @@ type fakeService struct {
 	Profiles      []string          `yaml:"profiles,omitempty"`
 	Environment   map[string]string `yaml:"environment,omitempty"`
 	Ports         []fakePort        `yaml:"ports,omitempty"`
+	Networks      map[string]any    `yaml:"networks,omitempty"`
+	Labels        map[string]any    `yaml:"labels,omitempty"`
 }
 
 // fakePort is a published port as compose flattens it, whichever syntax
@@ -756,7 +765,7 @@ func (f *fakeDocker) load(files, profiles []string, env []string, stdin string) 
 			if cfg.Networks == nil {
 				cfg.Networks = map[string]any{}
 			}
-			cfg.Networks[name] = n
+			cfg.Networks[name] = resolvedAll(n, lookup)
 		}
 		for svcName, raw := range doc.Services {
 			svc := cfg.Services[svcName]
@@ -774,6 +783,12 @@ func (f *fakeDocker) load(files, profiles []string, env []string, stdin string) 
 				svc.Build = v
 			}
 			svc.Ports = mergePorts(svc.Ports, fakePorts(raw["ports"], lookup))
+			if v, ok := raw["networks"].(map[string]any); ok {
+				svc.Networks, _ = resolvedAll(v, lookup).(map[string]any)
+			}
+			if v, ok := raw["labels"].(map[string]any); ok {
+				svc.Labels = v
+			}
 			if v, ok := raw["profiles"].([]any); ok {
 				svc.Profiles = nil
 				for _, p := range v {
@@ -806,6 +821,27 @@ func (f *fakeDocker) load(files, profiles []string, env []string, stdin string) 
 		}
 	}
 	return cfg, nil
+}
+
+// resolvedAll is v with every ${…} of its texts resolved.
+func resolvedAll(v any, lookup func(string) (string, bool)) any {
+	switch v := v.(type) {
+	case string:
+		return interpolate(v, lookup)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = resolvedAll(item, lookup)
+		}
+		return out
+	case map[string]any:
+		out := map[string]any{}
+		for k, item := range v {
+			out[k] = resolvedAll(item, lookup)
+		}
+		return out
+	}
+	return v
 }
 
 var interpolation = regexp.MustCompile(`\$\{([A-Za-z0-9_]+)(?:(:?[-?])([^}]*))?\}`)

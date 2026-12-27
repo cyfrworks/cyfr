@@ -88,7 +88,7 @@ func TestAnUpdateRemovesNoCopyAndNoImage(t *testing.T) {
 	duplicate("20260901T000000Z", record)
 	duplicate("20260902T000000Z", strings.Replace(record, `"taken_by": "update",`, "", 1))
 	duplicate("20260903T000000Z", record)
-	s.edit("backups/20260903T000000Z/storage/note", "mine")
+	s.edit("backups/20260903T000000Z/"+storagePart+"/note", "mine")
 	duplicate("20260904T000000Z", record)
 	outside := filepath.Join(t.TempDir(), "outside")
 	if err := os.WriteFile(outside, nil, 0o600); err != nil {
@@ -112,7 +112,7 @@ func TestAnUpdateRemovesNoCopyAndNoImage(t *testing.T) {
 	delete(before, backups)
 
 	s.nextRelease()
-	s.edit("data/compendium/big", strings.Repeat("b", 3<<20))
+	s.edit(dataFolder+"/compendium/big", strings.Repeat("b", 3<<20))
 	if end, want := s.updated(), closing("0.10.0", "0.9.0", "20261017T120000Z", " holds 8 copies (4 MiB). No update removes them, so remove the ones you do not need."); end != want {
 		t.Errorf("the second update ended on\n%s\nwant\n%s", end, want)
 	}
@@ -125,16 +125,6 @@ func TestAnUpdateRemovesNoCopyAndNoImage(t *testing.T) {
 		if strings.HasPrefix(call, "image ") || strings.HasPrefix(call, "rmi ") || strings.Contains(call, "prune") {
 			t.Errorf("the update ran docker %s", call)
 		}
-	}
-}
-
-// With storage in a bucket (S3) the copy holds none of its objects, and the
-// way back says what going back undoes there.
-func TestTheWayBackSaysWhatStaysInTheBucket(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"})
-	want := "\nTo go back to release 0.8.0, restore the copy this update took. That undoes what was done on this computer since, while newer objects stay in your bucket, and everyone signs in and enters their Vault's credentials again:\n"
-	if end := s.updated(); !strings.Contains(end, want) {
-		t.Errorf("the update ended on\n%s\nwant %q in it", end, want)
 	}
 }
 

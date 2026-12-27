@@ -69,11 +69,11 @@ func TestARefusedRestorePutsTheDevicesBackAsTheyWere(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.dir, ".env"), append(r.env, deviceLines("/dev/kvm", "/dev/net/tun")...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.setService("volumes_from", []string{"service:other"})
+	refused := r.misfit()
 	before := string(r.live) + deviceLines("", "")
 	r.edit(".env", before)
 	compose := read(t, filepath.Join(r.project, "docker-compose.yml"))
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "volumes_from") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), refused) {
 		t.Fatalf("restore answered %v, want its refusal of the configuration\n%s", err, out)
 	}
 	r.configAsBefore(compose, before)
