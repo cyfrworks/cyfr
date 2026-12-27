@@ -267,7 +267,8 @@ test("what a person types into a form stays on their screen until they send it, 
 });
 
 test("everyone who sent a form is listed with each answer in words, under its question", async () => {
-  const form = { ...lunch("face-1"), acted: { people: 1, last: 3 } };
+  // Sending it is the last thing that changed the form: it is the form that was sent.
+  const form = { ...lunch("face-1"), changed: 3, acted: { people: 1, last: 3 } };
   const sent: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "veg", value: { yes: false } }, { key: "day", value: { picked: [1] } }] } };
   const { node, root } = await canvas([form], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 4, acts: [sent] } } : paged(4, [form])) } });
   assert.match(words(node("lunch"), "cv-acted")[0] ?? "", /^Ben sent this · .+ · used by 1 person$/);
@@ -1258,18 +1259,23 @@ test("a canvas nobody looks at any more reads no further page of who used a cont
   }
 });
 
-test("an answer sent at a revision this screen has not read up to names no choice of the form it shows: the form may be another by then", async () => {
-  // The screen has the canvas at revision 3. Someone sent at revision 5, after revision 4 may have turned the choices round.
+test("an answer names a choice of the form on the screen only where that form is of the sending's own revision: how far the rest of the canvas was read says nothing of it", async () => {
+  // The screen has the form as of revision 3. Someone sent at revision 5, after revision 4 may have turned the choices round.
   const sent: Acted = { person: "per_ben", revision: 5, at: 1_800_000_000_000, did: { sent: [{ key: "day", value: { picked: [1] } }] } };
   const form = { ...lunch("face-1"), changed: 3, acted: { people: 1, last: 5 } };
-  const { node, root, home } = await canvas([form], { answers: { "canvas.read": ({ of }: Asked) => (of?.acts ? { acts: { revision: 5, acts: [sent] } } : paged(3, [form])) } });
+  const { node, root, home, made } = await canvas([form], { answers: { "canvas.read": ({ of }: Asked) => (of?.acts ? { acts: { revision: 5, acts: [sent] } } : paged(3, [form])) } });
   const listed = async () => {
     node("lunch").button("Everyone who used Lunch").click();
     await settle();
     return (root.classed("cv-acts")[0] as Page).tagged("li")[0]?.textContent ?? "";
   };
   assert.match(await listed(), /Sent: Day = Choice 2$/);
-  // Once the screen has read that far, and the form was not written since the sending, the place is the choice standing there.
+  // Something else on the canvas is told at revision 5: the canvas is read that far, and the form on the screen is still the one of revision 3.
+  home.says("canvas.changes", batch(5, [view("aside", { note: { text: "x" } }, { ...at(500, 40, 100, 100), changed: 5 })]));
+  await settle();
+  assert.deepEqual([made.store.revision, made.store.view("lunch")?.changed], [5, 3]);
+  assert.match(await listed(), /Sent: Day = Choice 2$/);
+  // Once the form itself is the one of the sending's revision, the place is the choice standing there.
   home.says("canvas.changes", batch(5, [{ ...form, changed: 5 }]));
   await settle();
   assert.match(await listed(), /Sent: Day = Tuesday$/);
@@ -1293,4 +1299,33 @@ test("who used a form last is said in its strip alone when it is read: the form 
   assert.match(words(node("lunch"), "cv-acted")[0] ?? "", /^Ben sent this · .+ · used by 1 person$/);
   // The node, what it says and the field that is typed into are the very elements they were.
   assert.deepEqual([node("lunch") === whole, node("lunch").classed("cv-content")[0] === body, node("lunch").tagged("input")[0] === dish, dish.value], [true, true, true, "Sou"]);
+});
+
+test("a further page of who used a control that waits its turn is not asked for once the reading began again or the control is another", async () => {
+  const pressed: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { pressed: {} } };
+  const control = (node: string, x: number) => view(node, { button: { label: node } }, { ...at(x, 40, 200, 40), face: "face-1", acted: { people: 1, last: 3 } });
+  for (const ends of ["reread", "another"] as const) {
+    const waits: ReturnType<typeof later<unknown>>[] = [];
+    let pages = 0;
+    const read = ({ of }: Asked) => {
+      // The canvas is read once: a reading that begins again waits for its page for good.
+      if (!of?.acts) return pages++ === 0 ? paged(4, [control("go", 40), control("stop", 300)]) : new Promise(() => {});
+      const wait = later<unknown>();
+      waits.push(wait);
+      return wait.promise;
+    };
+    const { home } = await canvas([], { answers: { "canvas.read": read } });
+    // The first control's first page says there is more: its next waits behind the other control's read, which is on its way.
+    waits[0]?.resolve({ acts: { revision: 4, acts: [{ ...pressed, revision: 2 }], next: "p2" } });
+    await settle();
+    assert.deepEqual(forActs(home), [["go", undefined], ["stop", undefined]]);
+    if (ends === "reread") home.says("canvas.changes", { reread: true });
+    else home.says("canvas.changes", batch(6, [{ ...control("go", 40), made: 6, changed: 6 }], [{ node: "go", at: 5 }]));
+    await settle();
+    waits[1]?.resolve({ acts: { revision: 4, acts: [pressed] } });
+    await settle(8);
+    // Its turn came, and it was not asked for. The control that is another is read of from its own first page.
+    assert.deepEqual(forActs(home).filter(([, after]) => after !== undefined), [], ends);
+    assert.deepEqual(forActs(home).slice(2), ends === "another" ? [["go", undefined]] : [], ends);
+  }
 });

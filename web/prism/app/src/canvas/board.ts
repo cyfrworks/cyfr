@@ -79,19 +79,20 @@ const NOTICE_MS = 8000;
  * What a person did with a control, in words. An answer that picked among
  * choices names them by their place, and a place is read as the choice
  * standing there only where the form on this screen is the one that was
- * sent: the screen has read the canvas as far as `read`, which is at least
- * the sending's revision, and nothing changed the node after that revision.
- * Of an earlier sending, and of one this screen has not read up to, the
- * places are said as they were sent: the choices may stand in another order
- * there, and nothing here says in which.
+ * sent. Using a control is a change of its node at that revision, so that
+ * is so exactly where the node's own `changed` is the sending's revision:
+ * the node is neither older than the sending nor written since. How far
+ * the canvas as a whole was read says nothing of one node, since its pages
+ * need not agree on a revision. Of any other sending the places are said
+ * as they were sent: the choices may stand in another order there, and
+ * nothing here says in which.
  */
-function does({ did, revision }: Acted, of: NodeView | undefined, read: number): string {
+function does({ did, revision }: Acted, of: NodeView | undefined): string {
   if ("pressed" in did) return "Pressed";
   if ("moved" in did) return `Moved to ${did.moved}`;
   if ("switched" in did) return did.switched ? "Switched on" : "Switched off";
   const fields = propsOf(of, "form")?.fields ?? [];
-  // The node on the screen is the form as it was sent only where this screen has read as far as the sending, and nothing wrote the node after it.
-  const asItWas = of !== undefined && revision <= read && of.changed <= revision;
+  const asItWas = of?.changed === revision;
   return `Sent: ${did.sent.map(({ key, value }) => {
     const field = fields.find((one) => one.key === key);
     return `${field ? labelOf(field) : key} = ${saidOf(value, asItWas ? field?.choices : [])}`;
@@ -105,17 +106,18 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /**
    * One read of the canvas is on its way at a time, whoever asks: its pages,
    * a model's parts and what people did with a control wait for one another
-   * in the order they were asked. `wanted` is asked as its turn comes: a
-   * read that nobody waits for by then is not made.
+   * in the order they were asked. `still` is asked as a read's turn comes:
+   * one that nobody waits for by then is not made, and comes to nothing.
    */
   let reads: Promise<unknown> = Promise.resolve();
-  function queued<Is>(run: () => Promise<Is>): Promise<Is> {
-    const next = reads.then(run, run);
+  function queued<Is>(run: () => Promise<Is>, still?: () => boolean): Promise<Is | undefined> {
+    const turn = () => (still && !still() ? Promise.resolve(undefined) : run());
+    const next = reads.then(turn, turn);
     reads = next.catch(() => {});
     return next;
   }
   const port: CanvasPort = {
-    call: (op, args) => (op === "canvas.read" ? queued(() => (ended ? Promise.reject(new Error("over")) : options.port.call(op, args))) : options.port.call(op, args)),
+    call: (op, args) => (op === "canvas.read" ? (queued(() => (ended ? Promise.reject(new Error("over")) : options.port.call(op, args))) as never) : options.port.call(op, args)),
     sub: (stream, subject, on, cursor) => options.port.sub(stream, subject, on, cursor),
     asset: (of, blob, called) => options.port.asset(of, blob, called),
   };
@@ -330,9 +332,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const still = () => !ended && store.reading === reading && store.view(of.node)?.made === of.made && wanted();
     const node = of.node;
     for (let after: string | undefined; ; ) {
-      if (!still()) return false;
-      const answer = await port.call("canvas.read", { thread, of: { acts: node }, ...(after === undefined ? {} : { after }) });
-      if (!still()) return false;
+      // It is asked whether it is still wanted as its turn comes, and again as its answer does.
+      const answer = await queued(() => options.port.call("canvas.read", { thread, of: { acts: node }, ...(after === undefined ? {} : { after }) }), still);
+      if (answer === undefined || !still()) return false;
       if (!("acts" in answer) || each(answer.acts.acts) === true) return true;
       if (answer.acts.next === undefined || answer.acts.next === after || answer.acts.acts.length === 0) return true;
       after = answer.acts.next;
@@ -381,7 +383,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     acts.hidden = false;
     try {
       const wanted = () => listing === mine && !acts.hidden;
-      const read = await readActs(of, (page) => void list.append(...page.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act, store.view(node), store.revision)}`))), wanted);
+      const read = await readActs(of, (page) => void list.append(...page.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act, store.view(node))}`))), wanted);
       if (read && list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
     } catch {
       if (!ended && listing === mine) list.append(el("li", { class: "trouble" }, "That could not be read."));

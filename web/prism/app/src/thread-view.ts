@@ -89,7 +89,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
   function pointing(to: Pointing | undefined, by: "hand" | "home" = "hand"): void {
     // What left the canvas is taken out of what goes with the next words. Where nothing goes with them, because it was sent or left out, nothing is put there by it.
     if (by === "home" && (pointed === undefined || left)) return;
-    withWhat++;
+    // Only its person's own doing is a new choice of what goes with their words: what the home took away is still what they chose, less what is gone, and goes to rest with the words it was sent with.
+    if (by === "hand") withWhat++;
     [pointed, left] = [to, false];
     const many = to?.nodes.length ?? 0;
     points.hidden = many === 0;

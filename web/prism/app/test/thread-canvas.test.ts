@@ -226,3 +226,28 @@ test("what leaves the canvas takes away from what goes with the next words, and 
     assert.deepEqual(kernel.asked("message.send"), [how === "kept" ? { body: "And then.", thread: THREAD, pointing: { revision: 3, nodes: ["b"] } } : { body: "And then.", thread: THREAD }], how);
   }
 });
+
+test("what the home takes out of what was picked while words are on their way is no new choice: once they are answered, nothing of it goes with the next", async () => {
+  const note = (node: string, x: number): NodeView => ({ node, order: 1, rect: { x, y: 80, w: 100, h: 60 }, is: { note: { text: node } }, made: 2, changed: 2, by: approve.by });
+  const waits: (() => void)[] = [];
+  const send = ({ thread }: Json) => new Promise((resolve) => waits.push(() => resolve({ sent: { message: "m1", seq: 9, thread } })));
+  const { ground: on, kernel } = await ground([approve, note("a", 0), note("b", 200)], "desk", { "message.send": send });
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const board = made.classed("board")[0] as Page;
+  const points = made.classed("pointing")[0] as Page;
+  const pick = (node: string, shiftKey: boolean) => (board.classed("cv-stage")[0] as Page).dispatch("pointerdown", { target: board.all.find((one) => one.getAttribute("data-node") === node)?.classed("cv-content")[0], shiftKey, pointerId: 1, pointerType: "mouse", button: 0, clientX: 0, clientY: 0 });
+  pick("a", false);
+  pick("b", true);
+  await says(made, "About these two.");
+  assert.deepEqual(kernel.asked("message.send"), [{ body: "About these two.", thread: THREAD, pointing: { revision: 3, nodes: ["b", "a"] } }]);
+  // Before the words are answered, one of the two is removed by somebody else: what goes with words is the other alone.
+  kernel.tells("canvas.changes", { batch: { revision: 4, by: approve.by, at: 1, nodes: [], gone: [{ node: "a", at: 4 }], assets: [] } });
+  await settle();
+  assert.match(points.textContent, /1 thing\./);
+  // The answer comes: what was sent with those words goes with no later ones.
+  waits[0]?.();
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.equal(points.hidden, true);
+  await says(made, "And then.");
+  assert.deepEqual(kernel.asked("message.send")[1], { body: "And then.", thread: THREAD });
+});
