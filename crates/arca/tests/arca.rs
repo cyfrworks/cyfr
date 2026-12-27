@@ -316,7 +316,7 @@ fn a_domain_declares_its_tables_and_statements() {
         }
     );
     assert_eq!(PAGE.statement().name, "PAGE");
-    assert_eq!(NOTES.statements.len(), 25);
+    assert_eq!(NOTES.statements.len(), 26);
 }
 
 #[tokio::test]
