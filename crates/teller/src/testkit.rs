@@ -129,6 +129,7 @@ pub fn answer(credential: &str, answer: &[u8], piece: usize) -> Vec<u8> {
             mask: &mask,
             tls: Policy::nothing_more().tls(),
             response_bytes: 1024 * 1024,
+            leave: crate::leaving::of_a_job().0,
             goes_out: || Ok(()),
         };
         let (tell, mut heard) = tokio::sync::mpsc::channel(1);

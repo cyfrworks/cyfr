@@ -28,6 +28,7 @@ mod folder;
 mod http;
 mod intake;
 mod keyring;
+mod leaving;
 mod log;
 mod masking;
 mod policy;

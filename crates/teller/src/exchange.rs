@@ -417,6 +417,7 @@ impl Teller {
             form(&fields),
             &tls,
             MAX_ANSWER_BYTES,
+            &sent.leave,
             || self.goes_out(client.binding.home, generation, sent),
         );
         let fetched = timeout_at(until, fetched).await;
@@ -581,7 +582,7 @@ mod tests {
                 })
             };
             let until = Instant::now() + std::time::Duration::from_secs(60);
-            let reached = Sent::default();
+            let reached = Sent::by(crate::leaving::of_a_job().0);
             let granted = refreshes.once(&account, until, &reached, ask).await;
             assert!(granted.is_ok_and(|it| it.envelope.0 == format!("granted {at}")));
             sent.get()

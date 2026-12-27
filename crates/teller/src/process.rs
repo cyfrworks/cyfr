@@ -65,8 +65,9 @@ pub(crate) fn harden() -> Result<(), Stop> {
 }
 
 /// As many files as the system lets this have. A job that sends something has
-/// a connection of its own beside the home's, and what a process begins with
-/// may be less than two for each of `MAX_CONNECTIONS`.
+/// a connection of its own beside the home's, and one more file while it asks
+/// what that is left with, and what a process begins with may be less than
+/// three for each of `MAX_CONNECTIONS`.
 fn widen() -> Result<(), Stop> {
     let files = rustix::process::getrlimit(Resource::Nofile);
     let files = Rlimit {

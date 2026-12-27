@@ -25,6 +25,7 @@ use crate::floor::Floor;
 use crate::folder::Folder;
 use crate::http::Failed;
 use crate::keyring::{self, Keyring};
+use crate::leaving::{self, Leave};
 use crate::log::{Entry, Outcome};
 use crate::policy::Policy;
 use crate::request::Ready;
@@ -68,16 +69,26 @@ pub(crate) struct Teller {
 
 /// Whether any of a job's request may have gone out, however the job ends:
 /// what the other side did with it is then not known.
-#[derive(Default)]
-pub(crate) struct Sent(AtomicBool);
+pub(crate) struct Sent {
+    is_set: AtomicBool,
+    /// Where the connection it went by goes as it ends.
+    pub(crate) leave: Leave,
+}
 
 impl Sent {
+    pub(crate) fn by(leave: Leave) -> Self {
+        Self {
+            is_set: AtomicBool::new(false),
+            leave,
+        }
+    }
+
     pub(crate) fn set(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.is_set.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn is_set(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.is_set.load(Ordering::Relaxed)
     }
 }
 
@@ -322,7 +333,9 @@ impl Teller {
         })
     }
 
-    /// Does the one job `stream` brings.
+    /// Does the one job `stream` brings, and is done once the connection it
+    /// went out by is over too: until then that takes one of the places there
+    /// are for jobs.
     pub(crate) async fn serve(&self, stream: UnixStream) {
         let mut home = Home::new(stream);
         let first = async {
@@ -342,7 +355,8 @@ impl Teller {
             Ok(Ok(Frame::Data(_)) | Err(Gone::Closed)) | Err(_) => return,
         };
         let mut entry = Entry::of(&job);
-        let sent = Sent::default();
+        let (leave, left) = leaving::of_a_job();
+        let sent = Sent::by(leave);
         let ended = self.answer(&mut home, job, &mut entry, &sent).await;
         entry.write(match &ended {
             Ok(()) => Outcome::Done,
@@ -359,9 +373,13 @@ impl Teller {
             }
             Err(Ended::Cut | Ended::Gone(_)) => false,
         };
-        if answered {
-            let _ = timeout(HANG_UP_WITHIN, home.finish()).await;
-        }
+        drop(sent);
+        let hangs_up = async move {
+            if answered {
+                let _ = timeout(HANG_UP_WITHIN, home.finish()).await;
+            }
+        };
+        tokio::join!(hangs_up, left.over());
     }
 
     async fn answer(
