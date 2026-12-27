@@ -23,7 +23,7 @@ import { type CanvasFit, Ledger, budgetOf, pixelRatio, preflightCanvas, prefligh
 import type { SceneInput } from "./scene3d.ts";
 import { surfacesOf } from "./sculta.ts";
 import type { CanvasStore, Told } from "./store.ts";
-import type { AssetId, Blob, CanvasPort, NodeId, Pick, Point, Rect, Surface } from "./types.ts";
+import type { AssetId, Blob, CanvasPort, NodeId, Pick, Point, Placed, Surface } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 
 /** Where a scene is looked at from: an orbit about a point, in metres and radians, with the field in degrees. */
@@ -38,7 +38,7 @@ export interface Look {
 /** One scene's part of the drawing surface, in its CSS pixels from the top left. */
 export interface Region {
   scene: NodeId;
-  rect: Rect;
+  rect: Placed;
   look: Look;
 }
 
@@ -731,7 +731,7 @@ export class Viewports {
       // What the press was made on is what is drawn, which may be older than the document while the scene is being made anew.
       const [picking, drawn, reading] = [++this.#picking, shown.drawn, store.reading];
       if (!drawn) return;
-      const met = within && (await this.#stage?.cast(within, { x: event.clientX - within.rect.x, y: event.clientY - within.rect.y }, (node) => this.#whole(store.asset(propsOf(store.view(node) ?? ({ is: {} } as never), "model")?.asset)?.blob ?? "")));
+      const met = within && (await this.#stage?.cast(within, { x: event.clientX - within.rect.x, y: event.clientY - within.rect.y }, (node) => this.#whole(store.asset(propsOf(store.view(node), "model")?.asset)?.blob ?? "")));
       // An answer that comes once the scene was made anew, the node is another, or a newer press was made, is of nothing on the screen.
       if (!met || this.#shown.get(scene) !== shown || picking !== this.#picking || shown.drawn !== drawn || store.reading !== reading) return;
       // It names the node that was drawn, at the revision it was drawn from: of a node that is another by now, it names nothing.

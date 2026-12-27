@@ -47,9 +47,9 @@ import type { Avatar, Extensions } from "./extensions.ts";
 import type { Inspected } from "./glb.ts";
 import type { Instance, Model, PartData } from "./gltf3d.ts";
 import { type Hit, METRE } from "./pick.ts";
-import { voxelGrid } from "./preflight.ts";
+import { copiesOf, voxelGrid } from "./preflight.ts";
 import { type Tags, surfaceAt } from "./sculta.ts";
-import type { AssetId, Blob, Hold, Kinds, Material, NodeId, NodeView, Pose, PreflightBudget, Vec3 } from "./types.ts";
+import type { AssetId, Blob, Hold, Kinds, Material, NodeId, NodeView, Pose, PreflightBudget, Vector } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 
 /** What a scene is made from. */
@@ -111,8 +111,10 @@ interface Owned {
   tags?: Tags | undefined;
 }
 
-const metres = ({ x, y, z }: Vec3): Vector3 => new Vector3(x / METRE, y / METRE, z / METRE);
+const metres = ({ x, y, z }: Vector): Vector3 => new Vector3(x / METRE, y / METRE, z / METRE);
 const DEGREE = Math.PI / 180_000;
+/** The micrometres in each unit a scene shows its lengths in. */
+const UNITS: Record<NonNullable<Kinds["scene"]["unit"]>, number> = { mm: 1000, cm: 10_000, m: METRE, inch: 25_400 };
 
 function pose(object: Object3D, said: Pose | undefined): void {
   if (said?.at) object.position.copy(metres(said.at));
@@ -181,7 +183,9 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
     const map = of?.texture === undefined ? undefined : input.texture(of.texture);
     if (map && of?.blocky) map.magFilter = map.minFilter = NearestFilter;
     const opacity = (of?.opacity ?? 1000) / 1000;
-    const one = new MeshStandardMaterial({ color: tint, metalness: (of?.metal ?? 0) / 1000, roughness: (of?.rough ?? 700) / 1000, opacity, transparent: opacity < 1, emissive: tint, emissiveIntensity: (of?.glow ?? 0) / 1000, ...(map ? { map } : {}) });
+    // What glows gives off its own colour, whatever lights it. What does not gives off none.
+    const glow = of?.glow === undefined ? new Color(0x000000) : new Color(colour(of.glow, "raised"));
+    const one = new MeshStandardMaterial({ color: tint, metalness: (of?.metal ?? 0) / 1000, roughness: (of?.rough ?? 700) / 1000, opacity, transparent: opacity < 1, emissive: glow, ...(map ? { map } : {}) });
     made.push(one);
     return one;
   }
@@ -203,8 +207,8 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
       pose(owner, solid.pose);
       const shape = solidGeometry(solid.form, metres(solid.size ?? { x: METRE, y: METRE, z: METRE }));
       made.push(shape);
-      const [count, step] = [solid.again?.count ?? { x: 1, y: 1, z: 1 }, metres(solid.again?.step ?? { x: 0, y: 0, z: 0 })];
-      const copies = Math.max(1, count.x) * Math.max(1, count.y) * Math.max(1, count.z);
+      const [count, step] = [solid.again ?? { x: 1, y: 1, z: 1 }, metres(solid.again?.step ?? { x: 0, y: 0, z: 0 })];
+      const copies = copiesOf(solid.again);
       let mesh: Mesh;
       if (copies === 1) mesh = new Mesh(shape, material(solid.material));
       else {
@@ -326,12 +330,16 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
     if (measure) {
       const [from, to] = [held(measure.from), held(measure.to)];
       if (!from || !to) continue;
-      const line = new BufferGeometry().setFromPoints([from, to]);
+      // Along one axis of the scene, it runs as far as its other end reaches along that axis.
+      const along = measure.along ?? "straight";
+      const end = along === "straight" ? to : from.clone();
+      if (along !== "straight") end[along] = to[along];
+      const line = new BufferGeometry().setFromPoints([from, end]);
       made.push(line);
       drawn.add(new Line(line, stroke));
       const unit = said.unit ?? "m";
-      const length = (view.length ?? Math.round(from.distanceTo(to) * METRE)) / (unit === "mm" ? 1000 : unit === "cm" ? 10_000 : METRE);
-      labels.push({ node: view.node, at: from.clone().lerp(to, 0.5), says: `${Number(length.toFixed(3))} ${unit}` });
+      const length = (view.length ?? Math.round(from.distanceTo(end) * METRE)) / UNITS[unit];
+      labels.push({ node: view.node, at: from.clone().lerp(end, 0.5), says: `${Number(length.toFixed(3))} ${unit === "inch" ? "in" : unit}` });
     } else if (annotation) {
       const at = held(annotation.about);
       if (at) labels.push({ node: view.node, at, says: `${annotation.resolved ? "✓ " : ""}${annotation.text ?? ""}` });
@@ -341,7 +349,7 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   const box = new Box3().setFromObject(drawn);
   const around = box.isEmpty() ? new Sphere(new Vector3(), 1) : box.getBoundingSphere(new Sphere());
   around.radius = Math.max(around.radius, 0.05);
-  if (said.ground === "grid" || said.ground === "plain") {
+  if (said.ground === "grid" || said.ground === "floor") {
     // A square of the grid is the power of ten that suits what stands on it: a metre under a hut, a centimetre under a bracket.
     const span = 10 ** Math.floor(Math.log10(around.radius)) * 40;
     const ground = said.ground === "grid" ? new GridHelper(span, 40, colour("quiet", "quiet"), colour("line", "line")) : new Mesh(new PlaneGeometry(span, span).rotateX(-Math.PI / 2), material({ color: "ground", rough: 1000 }));

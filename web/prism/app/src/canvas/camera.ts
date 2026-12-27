@@ -5,7 +5,7 @@
 // is one plane of board units, a pixel each at zoom 1. A camera and its zoom
 // stay on their own screen unless their person lets others follow.
 
-import type { Point, Rect } from "./types.ts";
+import type { Point, Placed } from "./types.ts";
 
 /** The board reaches this far from its middle, each way. */
 export const REACH = 1_000_000;
@@ -53,23 +53,23 @@ export class Camera {
   }
 
   /** What of the board a screen of `size` shows, and `margin` pixels of the screen around it. */
-  seen(size: Size, margin = 0): Rect {
+  seen(size: Size, margin = 0): Placed {
     const [w, h] = [(size.width + 2 * margin) / this.zoom, (size.height + 2 * margin) / this.zoom];
     return { x: this.x - w / 2, y: this.y - h / 2, w, h };
   }
 
   /** Looks at the whole of `rect`, with a little room around it. */
-  fit(rect: Rect, size: Size): void {
+  fit(rect: Placed, size: Size): void {
     this.x = rect.x + rect.w / 2;
     this.y = rect.y + rect.h / 2;
     this.zoom = held(Math.min(size.width / (rect.w + 96), size.height / (rect.h + 96), 1), ZOOM_LEAST, ZOOM_MOST);
   }
 }
 
-export const meets = (one: Rect, other: Rect): boolean => one.x < other.x + other.w && other.x < one.x + one.w && one.y < other.y + other.h && other.y < one.y + one.h;
-export const holds = (rect: Rect, point: Point): boolean => point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h;
+export const meets = (one: Placed, other: Placed): boolean => one.x < other.x + other.w && other.x < one.x + one.w && one.y < other.y + other.h && other.y < one.y + one.h;
+export const holds = (rect: Placed, point: Point): boolean => point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h;
 /** The least rectangle around two points. */
-export const around = (one: Point, other: Point): Rect => ({ x: Math.min(one.x, other.x), y: Math.min(one.y, other.y), w: Math.abs(one.x - other.x), h: Math.abs(one.y - other.y) });
+export const around = (one: Point, other: Point): Placed => ({ x: Math.min(one.x, other.x), y: Math.min(one.y, other.y), w: Math.abs(one.x - other.x), h: Math.abs(one.y - other.y) });
 
 /** What a pointer went down on. */
 export type Under = "empty" | "selected" | "node";
@@ -77,7 +77,7 @@ export type Under = "empty" | "selected" | "node";
 export type Motion =
   | { pan: Point }
   | { drag: Point; from: Point }
-  | { marquee: Rect }
+  | { marquee: Placed }
   | { pinch: number; at: Point; pan: Point };
 /** How a gesture ended: a press that did not move, or what it had become. */
 export type Ended = "press" | "pan" | "drag" | "marquee" | "pinch" | "none";

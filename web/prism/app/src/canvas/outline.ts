@@ -77,7 +77,7 @@ export class Outline {
       if (open.of !== listOf(view, asset.blob)) void this.#listParts(view, asset.blob);
       lines.push(...this.#parts(view, depth + 1, asset.blob));
     }
-    for (const node of [...this.#open.keys()]) if (!propsOf(store.view(node) ?? ({ is: {} } as NodeView), "model")) this.#open.delete(node);
+    for (const node of [...this.#open.keys()]) if (!propsOf(store.view(node), "model")) this.#open.delete(node);
     this.#lines = lines;
     this.#active = Math.min(this.#active, Math.max(0, lines.length - 1));
     this.#draw();

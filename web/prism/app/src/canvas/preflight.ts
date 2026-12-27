@@ -112,6 +112,9 @@ export function preflightAsset(asset: Asset, budget: PreflightBudget, block: Blo
   });
 }
 
+/** How many of a solid `again` makes: so many along each axis, and one where it says nothing. */
+export const copiesOf = (again: Kinds["solid"]["again"]): number => (again ? times(Math.max(1, again.x), Math.max(1, again.y), Math.max(1, again.z)) : 1);
+
 /** The triangles a solid is drawn with, at most. */
 export const SOLID_TRIANGLES: Record<NonNullable<Kinds["solid"]["form"]>, number> = { cuboid: 12, sphere: 960, cylinder: 128, cone: 96, capsule: 640, torus: 1536, plane: 2, wedge: 8 };
 
@@ -231,8 +234,7 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
         const solid = propsOf(view, "solid");
         const voxels = propsOf(view, "voxels");
         if (solid) {
-          const { count } = solid.again ?? { count: { x: 1, y: 1, z: 1 } };
-          const made = times(Math.max(1, count.x), Math.max(1, count.y), Math.max(1, count.z));
+          const made = copiesOf(solid.again);
           if (made > budget.again_copies) unfit(`It is copied ${many(made)} times, and this screen draws ${many(budget.again_copies)}.`);
           copies = plus(copies, solid.again ? made : 0);
           const drawn = SOLID_TRIANGLES[solid.form ?? "cuboid"] ?? 12;

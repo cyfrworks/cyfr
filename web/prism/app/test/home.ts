@@ -52,6 +52,16 @@ export class FakeKernel {
     return () => void (this.reading.get(key) === on && this.reading.delete(key));
   }
 
+  /** A stream that is read once and not followed: a canvas reads its own this way. Nothing is said on it here. */
+  sub(stream: string, subject: Json): () => void {
+    this.calls.push([`sub ${stream}`, subject]);
+    return () => void this.calls.push([`unsub ${stream}`, subject]);
+  }
+
+  async asset(): Promise<never> {
+    throw refusal("not_found", "There is no such asset here.", "not_found");
+  }
+
   /** Has the home say something on a stream, by its thread, its run or its name. */
   says(key: string, item: Json, seq: number): void {
     this.reading.get(key)?.item(item, String(seq));

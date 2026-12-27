@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The colours a canvas is drawn in. A node's colour is `#rrggbb` or the name
-// of a theme colour, which stays legible in light and dark. Nothing else a
-// node says is ever given to a page as a colour.
+// The colours a canvas is drawn in. A node's colour is `#rrggbb`, in lowercase
+// as its home holds it, or the name of a theme colour, which stays legible in
+// light and dark. Nothing else a node says is ever given to a page as a
+// colour.
 
-import type { Colour, Tone } from "./types.ts";
+import { own } from "./checked.ts";
+import type { Color, Tone } from "./types.ts";
 
 /** Each theme colour, in light and in dark. */
 const THEME: Record<string, readonly [light: string, dark: string]> = {
@@ -25,7 +27,7 @@ const THEME: Record<string, readonly [light: string, dark: string]> = {
   pink: ["#b3327f", "#ff9ed2"],
   gray: ["#8b8d94", "#7c7f87"],
 };
-const TONES: Record<Tone, string> = { plain: "line", good: "green", warning: "orange", wrong: "red" };
+const TONES: Record<Tone, string> = { plain: "line", accent: "accent", good: "green", warn: "orange", bad: "red" };
 /** The colours other people's screens are marked in, by turn. */
 const PEOPLE = ["purple", "teal", "orange", "pink", "green", "blue"];
 
@@ -38,17 +40,17 @@ export class Palette {
 
   /** A theme colour, by its name. */
   theme(name: string): string {
-    return (THEME[name] ?? (THEME.ink as readonly [string, string]))[this.dark ? 1 : 0];
+    return (own(THEME, name) ?? (THEME.ink as readonly [string, string]))[this.dark ? 1 : 0];
   }
 
   /** A node's colour as a page takes one, or `otherwise` where it names none. */
-  of(colour: Colour | undefined, otherwise: string): string {
-    if (colour !== undefined && /^#[0-9a-f]{6}$/i.test(colour)) return colour;
-    return this.theme(colour !== undefined && colour in THEME ? colour : otherwise);
+  of(colour: Color | undefined, otherwise: string): string {
+    if (colour !== undefined && /^#[0-9a-f]{6}$/.test(colour)) return colour;
+    return this.theme(colour !== undefined && Object.hasOwn(THEME, colour) ? colour : otherwise);
   }
 
   tone(tone: Tone | undefined): string {
-    return this.theme(TONES[tone ?? "plain"] ?? "line");
+    return this.theme(TONES[tone ?? "plain"]);
   }
 
   /** The colour one other screen is marked in. */

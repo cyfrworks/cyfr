@@ -5,7 +5,10 @@
 // from nothing else: no address is followed, no shader comes from a file,
 // and an extension outside the list has no effect. A file's geometry,
 // materials and pictures are made once and shared by every node that shows
-// it; each node has its own parts, skeleton and movements.
+// it; each node has its own parts, skeleton and movements. What is put on
+// the graphics card of its geometry is what its home counted: one buffer
+// for each accessor, whichever parts name it, and the shapes a part morphs
+// to for that part alone.
 
 import {
   AnimationClip,
@@ -48,7 +51,8 @@ import {
 } from "three";
 
 import type { Drawable } from "./extensions.ts";
-import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, elements } from "./glb.ts";
+import { own } from "./checked.ts";
+import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, OF_SHAPES, type Picture, elements } from "./glb.ts";
 
 /** Makes a picture of a file ready to be put on a graphics card, at the size this screen holds it. Nothing where it cannot. */
 export type Decode = (picture: Picture) => Promise<Drawable | undefined>;
@@ -101,7 +105,7 @@ export interface Model {
   instance(): Instance;
   /** Pictures that are not drawn on this screen, and why. */
   missing: string[];
-  /** The bytes of the attributes and orders of points that were made for it. */
+  /** The bytes of the buffers that were made of its geometry. */
   geometry_bytes: number;
   dispose(): void;
 }
@@ -222,36 +226,61 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   const plain = material(undefined);
   disposed.push(plain, ...materials);
 
+  let geometry_bytes = 0;
+  /** Counts a buffer that was made, as it is made. */
+  const counted = (made: BufferAttribute): BufferAttribute => {
+    geometry_bytes += made.array.byteLength;
+    return made;
+  };
+  /** One buffer for each accessor a part is drawn by: every part that names the accessor shares it. */
+  const buffers = new Map<number, BufferAttribute>();
+  function buffer(index: number): BufferAttribute {
+    let made = buffers.get(index);
+    if (!made) {
+      const { array, size, normalized } = elements(file, index);
+      buffers.set(index, (made = counted(new BufferAttribute(array, size, normalized))));
+    }
+    return made;
+  }
+
   function geometry(primitive: GltfPrimitive): BufferGeometry {
     const made = new BufferGeometry();
     for (const [name, index] of Object.entries(primitive.attributes)) {
-      const to = ATTRIBUTES[name]?.as;
-      if (to === undefined) continue;
-      const { array, size, normalized } = elements(file, index);
-      made.setAttribute(to, new BufferAttribute(array, size, normalized));
+      const to = own(ATTRIBUTES, name)?.as;
+      if (to !== undefined) made.setAttribute(to, buffer(index));
     }
     const mode = primitive.mode ?? 4;
-    const indices = primitive.indices === undefined ? undefined : elements(file, primitive.indices).array;
     const points = made.getAttribute("position").count;
-    if (mode === 5 || mode === 6) made.setIndex(new BufferAttribute(triangles(mode, indices?.length ?? points, points, (nth) => (indices ? (indices[nth] as number) : nth)), 1));
-    else if (indices) made.setIndex(new BufferAttribute(indices, 1));
+    if (mode === 5 || mode === 6) {
+      // A strip or a fan is drawn as the triangles it makes: their order is written out, in place of the order its file has.
+      const order = primitive.indices === undefined ? undefined : elements(file, primitive.indices).array;
+      made.setIndex(counted(new BufferAttribute(triangles(mode, order?.length ?? points, points, (nth) => (order ? (order[nth] as number) : nth)), 1)));
+    } else if (primitive.indices !== undefined) made.setIndex(buffer(primitive.indices));
+    // The shapes it morphs to are this primitive's own, whichever share an accessor: each a place for every point, and nothing where a shape says nothing.
     const targets = primitive.targets ?? [];
-    for (const [from, to] of [["POSITION", "position"], ["NORMAL", "normal"]] as const) {
+    for (const from of OF_SHAPES) {
       if (!targets.some((target) => target[from] !== undefined)) continue;
-      made.morphAttributes[to] = targets.map((target) => {
+      made.morphAttributes[from === "POSITION" ? "position" : "normal"] = targets.map((target) => {
         const index = target[from];
-        if (index === undefined) return new BufferAttribute(new Float32Array(made.getAttribute("position").count * 3), 3);
-        const { array, size } = elements(file, index);
-        return new BufferAttribute(array, size);
+        return counted(new BufferAttribute(index === undefined ? new Float32Array(points * 3) : (elements(file, index).array as Float32Array), 3));
       });
     }
     made.morphTargetsRelative = true;
-    if (mode >= 4 && !made.getAttribute("normal")) made.computeVertexNormals();
     disposed.push(made);
-    for (const attribute of [...Object.values(made.attributes), ...Object.values(made.morphAttributes).flat(), ...(made.index ? [made.index] : [])]) geometry_bytes += (attribute as BufferAttribute).array.byteLength;
     return made;
   }
-  let geometry_bytes = 0;
+  /** A material for a part whose file gives it no normals: each face is lit as it lies, and no buffer is made for it. */
+  const faceted = new Map<Material, Material>();
+  function flat(of: Material): Material {
+    let made = faceted.get(of);
+    if (!made) {
+      made = of.clone();
+      (made as MeshStandardMaterial).flatShading = true;
+      faceted.set(of, made);
+      disposed.push(made);
+    }
+    return made;
+  }
   const geometries = (json.meshes ?? []).map((mesh) => mesh.primitives.map(geometry));
   const lines = new LineBasicMaterial();
   const dots = new PointsMaterial({ size: 2, sizeAttenuation: false });
@@ -261,7 +290,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   /** Every node a movement moves, and all below it. */
   const tracks = (json.animations ?? []).map((animation) =>
     animation.channels.flatMap(({ sampler, target }) => {
-      const path = PATHS[target.path];
+      const path = own(PATHS, target.path);
       const sampled = animation.samplers[sampler];
       if (path === undefined || target.node === undefined || !sampled) return [];
       const times = elements(file, sampled.input).array as Float32Array;
@@ -308,8 +337,9 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
       const skeleton = skeletons[said.skin ?? -1];
       for (const [nth, primitive] of mesh.primitives.entries()) {
         const shape = geometries[said.mesh]?.[nth] as BufferGeometry;
-        const drawn = materials[primitive.material ?? -1] ?? plain;
         const mode = primitive.mode ?? 4;
+        const lit = materials[primitive.material ?? -1] ?? plain;
+        const drawn = mode >= 4 && !(lit instanceof MeshBasicMaterial) && !shape.getAttribute("normal") ? flat(lit) : lit;
         let part: Object3D;
         if (mode === 0) part = new Points(shape, dots);
         else if (mode === 1) part = new LineSegments(shape, lines);

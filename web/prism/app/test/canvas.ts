@@ -7,7 +7,7 @@
 
 import type { AssetBytes } from "../src/kernel.ts";
 import type { Clock } from "../src/canvas/presence.ts";
-import type { Asset, CanvasPort, Hears, Kind, ModelFacts, NodeView } from "../src/canvas/types.ts";
+import type { Asset, Batch, CanvasPort, Hears, Kind, ModelFacts, NodeView, Streams } from "../src/canvas/types.ts";
 
 type Json = Record<string, any>;
 
@@ -44,9 +44,9 @@ export class FakeHome implements CanvasPort {
   }
 
   /** Has the home say something on a stream that is still read. */
-  says(stream: "canvas.changes" | "canvas.presence", item: Json): void {
+  says<Name extends keyof Streams>(stream: Name, item: Streams[Name]["item"]): void {
     const held = this.reading.get(stream);
-    if (held && !held.stopped) held.on.item(item, String(item.batch?.revision ?? 0));
+    if (held && !held.stopped) held.on.item(item, String("batch" in item ? item.batch.revision : 0));
   }
 
   ends(stream: "canvas.changes" | "canvas.presence", reason: string): void {
@@ -66,7 +66,7 @@ export class FakeHome implements CanvasPort {
 export const view = (node: string, is: Kind, more: Partial<NodeView> = {}): NodeView => ({ node, order: 0, is, made: 1, changed: 1, by: { person: "per_ana", through: "aqua" }, ...more });
 
 export const page = (revision: number, nodes: NodeView[], more: Json = {}) => ({ canvas: { revision, nodes, assets: [], ...more } });
-export const batch = (revision: number, nodes: NodeView[], gone: { node: string; at: number }[] = [], assets: Asset[] = []) => ({ batch: { revision, by: { person: "per_ana", through: "hand" }, at: 1_800_000_000_000, nodes, gone, assets } });
+export const batch = (revision: number, nodes: NodeView[], gone: { node: string; at: number }[] = [], assets: Asset[] = []): { batch: Batch } => ({ batch: { revision, by: { person: "per_ana", through: "hand" }, at: 1_800_000_000_000, nodes, gone, assets } });
 
 /** Something a test resolves when it chooses to. */
 export function later<Is>(): { promise: Promise<Is>; resolve(value: Is): void } {

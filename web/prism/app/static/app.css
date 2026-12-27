@@ -80,6 +80,15 @@ dd { margin: 0; overflow-wrap: anywhere; }
 
 /* ── a thread ────────────────────────────────────────────── */
 .thread { display: flex; flex-direction: column; height: 100%; min-height: 18rem; max-width: 60rem; margin: 0 auto; }
+.thread.drawn { max-width: none; }
+.panes { flex: 1; min-height: 0; display: flex; gap: 16px; }
+.talk { flex: 1 1 22rem; min-width: 0; max-width: 60rem; display: flex; flex-direction: column; }
+.thread.drawn .talk { flex: 0 1 26rem; }
+.board { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.tabs { display: none; gap: 4px; }
+.tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.pointing { margin: 0 0 6px; padding: 4px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--raised); }
+.pointing button { padding: 0 8px; }
 .thread > header, .canvas > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .thread > header h1, .canvas > header h1 { flex: 1; overflow-wrap: anywhere; }
 .manage { flex-basis: 100%; }
@@ -135,6 +144,11 @@ figure { margin: 8px 0 0; }
 .cv-standing { flex: 1; margin: 0; min-height: 1.45em; }
 .cv-zoom { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
 .cv-follow { display: flex; align-items: center; gap: 4px; }
+.cv-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cv-banner .trouble { margin: 0 0 6px; }
+.cv-again { margin-bottom: 6px; padding: 2px 10px; }
+.cv-readonly > .cv-bar .cv-standing:not(:empty) { flex: 1 1 100%; order: -1; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--ink); }
+.cv-readonly > .cv-body { border-style: dashed; }
 .cv-notices { margin: 0; padding: 0; list-style: none; }
 .cv-notices li { margin: 4px 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--wrong); background: var(--raised); }
 .cv-body { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--ground); }
@@ -167,8 +181,9 @@ figure { margin: 8px 0 0; }
 .cv-scene > .cv-content { position: relative; padding: 0; overflow: hidden; cursor: grab; }
 .cv-scene > .cv-content:focus-visible { outline-offset: -3px; }
 .cv-good > .cv-content { border-color: light-dark(#1f7a45, #7fd6a0); }
-.cv-warning > .cv-content { border-color: light-dark(#b8610e, #ffb36b); }
-.cv-wrong > .cv-content { border-color: var(--wrong); }
+.cv-warn > .cv-content { border-color: light-dark(#b8610e, #ffb36b); }
+.cv-accent > .cv-content { border-color: var(--accent); }
+.cv-bad > .cv-content { border-color: var(--wrong); }
 .cv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cv-figure { text-align: end; font-variant-numeric: tabular-nums; }
 .cv-table table { width: 100%; }
@@ -247,6 +262,10 @@ figure { margin: 8px 0 0; }
   .threads { grid-area: stage; z-index: 40; width: min(20rem, 88%); display: none; }
   .threads.open { display: flex; }
   .page { padding: 12px; }
+  /* A thread's messages and its canvas take the screen in turn. */
+  .thread.drawn .tabs { display: flex; }
+  .thread.drawn .talk { flex: 1 1 auto; }
+  .panes[data-shows="talk"] > .board, .panes[data-shows="board"] > .talk { display: none; }
   .settings { flex-direction: column; gap: 12px; }
   .sections { flex-direction: row; flex-wrap: wrap; width: auto; }
 }

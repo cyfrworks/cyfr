@@ -24,7 +24,7 @@ const day = Math.floor(Date.now() / 86_400_000);
 async function opened(width = 1200, answers: Record<string, unknown> = {}) {
   const body = page();
   const listeners = new Map<string, (event: Json) => void>();
-  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} }, addEventListener: (type: string, run: (event: Json) => void) => void listeners.set(type, run) });
+  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} }, addEventListener: (type: string, run: (event: Json) => void) => void listeners.set(type, run) });
   const posted: Json[] = [];
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
   const port = { onmessage: (_: { data: Json }) => {}, postMessage: (message: Json) => void (posted.push(message), queueMicrotask(() => answer(message))) };
@@ -50,9 +50,11 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}) {
 }
 
 test("it opens on today's thread, which it finds in the list and reads from the start of what is held", async () => {
-  const { body, heading, reading, posted } = await opened();
+  const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["layout.changes", {}], ["thread.events", { thread: THREAD }]]);
+  // The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["layout.changes", {}], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }]]);
+  assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.some(({ cursor }) => cursor !== undefined), false);
   const list = body.classed("threads")[0] as Page;
   assert.deepEqual(list.tagged("button").slice(0, 3).map(({ textContent }) => textContent), ["Today", "Move the blog", "Words (Ada)"]);
@@ -68,10 +70,11 @@ test("each page is a press away, and what one read is read no more once another 
   }
   const current = body.tagged("button").filter((made) => made.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
   assert.deepEqual(current, ["Threads", "Move the blog"]);
-  // The layout and the thread that is shown are read, and nothing else.
-  const open = new Set(posted.filter(({ t }) => t === "sub").map(({ id }) => id));
+  // The layout, the thread that is shown and its canvas are read, and nothing else: no canvas of a thread that was left.
+  const open = new Map(posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => [id, [stream, args.thread]]));
   for (const { id } of posted.filter(({ t }) => t === "unsub")) open.delete(id);
-  assert.equal(open.size, 2);
+  const shown = THREAD.replace("8798", "8799");
+  assert.deepEqual([...open.values()].sort(), [["canvas.presence", shown], ["layout.changes", undefined], ["thread.events", shown]]);
 });
 
 test("that a card is open is said, with how many wait, and nothing of what it says", async () => {

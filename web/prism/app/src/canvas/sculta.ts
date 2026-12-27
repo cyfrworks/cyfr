@@ -7,19 +7,20 @@
 // add up, and no face of the file is read.
 
 import type { Gltf, GltfPrimitive } from "./glb.ts";
-import type { Surface, SurfaceForm } from "./types.ts";
+import { own } from "./checked.ts";
+import type { Surface } from "./types.ts";
 
 /** A face's form as the file writes it, and as a pick says it. */
-const FORMS: Record<string, SurfaceForm> = { plane: "plane", cyl: "cylinder", cone: "cone", sphere: "sphere", torus: "torus" };
+const FORMS: Record<string, Surface["form"]> = { plane: "plane", cyl: "cylinder", cone: "cone", sphere: "sphere", torus: "torus" };
 /** The most faces one mesh lists. */
 const FACES = 65_535;
 
 /** A file's face tags: of each tagged mesh, its faces' forms, and each primitive's runs as `count, code` in turn. */
-export type Tags = ReadonlyMap<number, { forms: SurfaceForm[]; runs: Int32Array[] }>;
+export type Tags = ReadonlyMap<number, { forms: Surface["form"][]; runs: Int32Array[] }>;
 
 /** The tags of a file, where every one of them holds. `triangles` says how many a primitive draws. */
 export function readTags(json: Gltf, triangles: (primitive: GltfPrimitive) => number): Tags | undefined {
-  const tags = new Map<number, { forms: SurfaceForm[]; runs: Int32Array[] }>();
+  const tags = new Map<number, { forms: Surface["form"][]; runs: Int32Array[] }>();
   for (const [index, mesh] of (json.meshes ?? []).entries()) {
     const listed = mesh.extras?.sculta_surfaces;
     const primitives = mesh.primitives ?? [];
@@ -28,9 +29,9 @@ export function readTags(json: Gltf, triangles: (primitive: GltfPrimitive) => nu
       continue;
     }
     if (!Array.isArray(listed) || listed.length > FACES) return undefined;
-    const forms: SurfaceForm[] = [];
+    const forms: Surface["form"][] = [];
     for (const face of listed) {
-      const form = FORMS[String((face as { k?: unknown } | null)?.k)];
+      const form = own(FORMS, String((face as { k?: unknown } | null)?.k));
       if (form === undefined) return undefined;
       forms.push(form);
     }

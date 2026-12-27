@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
-import type { Asset, NodeView, Pointing } from "../src/canvas/types.ts";
+import type { Acted, Asset, Form, NodeView, Pointing } from "../src/canvas/types.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, later, model, page as paged, png, settle, view } from "./canvas.ts";
 import { Page, page } from "./page.ts";
 
@@ -154,7 +154,7 @@ test("each structured node is real elements at the rectangle its home resolved, 
   const nodes = [
     view("plan", { card: { title: "Plan", text: "Three steps", tone: "good" } }, at(40, 40, 320, 200)),
     view("step", { markdown: { text: "**First**, measure." } }, { inside: "plan", ...at(16, 80, 280, 60) }),
-    view("costs", { table: { columns: [{ key: "item", title: "Item" }, { key: "eur", title: "EUR", is: "figure", decimals: 2 }], rows: [{ key: "r1", cells: { item: "Wood", eur: 1250 } }, { key: "r2", cells: { item: "Glue", eur: 399 } }], sort_by: "eur" } }, at(400, 40, 480, 320)),
+    view("costs", { table: { columns: [{ key: "item", label: "Item" }, { key: "eur", label: "EUR", holds: "figure" }], rows: [{ key: "r1", cells: ["Wood", "12.50"] }, { key: "r2", cells: ["Glue", "3.99"] }], sort_by: "eur" } }, at(400, 40, 480, 320)),
     view("ring", { shape: { form: "ellipse", text: "Here" } }, at(40, 300, 160, 96)),
   ];
   const { node, root, made, loads } = await canvas(nodes);
@@ -188,12 +188,12 @@ test("who drew a node and who sees it stand in a strip outside what the node its
 });
 
 test("in a shared thread a press stands on the node, attributed, starts nobody's Aqua, and never looks dead", async () => {
-  const pressed = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { pressed: {} } };
-  const go = view("go", { button: { label: "Approve the plan" } }, { ...at(40, 40, 200, 40), face: "face-1", acted: pressed });
-  const { home, node, asked } = await canvas([go], { answers: { "canvas.act": { acted: { revision: 5, told: false } }, "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 5, acts: [pressed, { ...pressed, person: "per_ana" }] } } : paged(4, [go])) } });
+  const pressed: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { pressed: {} } };
+  const go = view("go", { button: { label: "Approve the plan" } }, { ...at(40, 40, 200, 40), face: "face-1", acted: { people: 2, last: 3 } });
+  const { home, node, asked, root } = await canvas([go], { answers: { "canvas.act": { acted: { revision: 5, told: false } }, "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 5, acts: [pressed, { ...pressed, person: "per_ana" }] } } : paged(4, [go])) } });
   const strip = node("go").classed("cv-strip")[0] as Page;
-  // Who pressed last, and when: the full list is one press away.
-  assert.match(words(strip, "cv-acted")[0] ?? "", /^Ben pressed this · /);
+  // How many have pressed it: who they are, and when each did, is one press away.
+  assert.deepEqual([words(strip, "cv-acted"), words(strip, "cv-all")], [["Used by 2 people"], ["All"]]);
   node("go").button("Approve the plan").click();
   await settle();
   assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "go", seen: "face-1", did: { pressed: {} } }]);
@@ -206,11 +206,13 @@ test("in a shared thread a press stands on the node, attributed, starts nobody's
   strip.button("Everyone who used Approve the plan").click();
   await settle();
   assert.deepEqual(home.asked("canvas.read").at(-1), { thread: THREAD, of: { acts: "go" } });
+  const acts = root.classed("cv-acts")[0] as Page;
+  assert.deepEqual([acts.hidden, acts.tagged("li").map((line) => line.textContent.replace(/ · .* · /, " · "))], [false, ["Ben · Pressed", "Ana · Pressed"]]);
 });
 
 test("in a person's own thread a press tells their Aqua, and the offer to ask it is not shown", async () => {
   const go = view("go", { button: { label: "Go" } }, { ...at(40, 40, 200, 40), face: "face-1" });
-  const quiet = view("dim", { slider: { label: "Dim", value: 40, least: 0, most: 100, step: 5, unit: "%" } }, { ...at(40, 120, 320, 64), face: "face-s" });
+  const quiet = view("dim", { slider: { label: "Dim", value: 40, least: 0, most: 100, step: 5, unit: "percent" } }, { ...at(40, 120, 320, 64), face: "face-s" });
   const { home, node, root } = await canvas([go, quiet], { shared: false, answers: { "canvas.act": { acted: { revision: 5, told: true } } } });
   assert.equal(root.tagged("button").some((made) => made.textContent === "Ask my Aqua"), false);
   node("go").button("Go").click();
@@ -235,7 +237,7 @@ test("a control that changed since it was drawn is not pressed for its person: i
   assert.deepEqual([home.asked("canvas.act").length, node("go").tagged("button").map((made) => made.textContent).includes("Delete everything")], [1, true]);
 });
 
-const FORM = { title: "Lunch", fields: [{ key: "dish", label: "Dish", is: "words" as const, needed: true }, { key: "veg", label: "Vegetarian", is: "yes_or_no" as const }, { key: "day", label: "Day", is: "one" as const, choices: [{ key: "mon", label: "Monday" }, { key: "tue", label: "Tuesday" }] }], send: "Order" };
+const FORM: Form = { title: "Lunch", fields: [{ key: "dish", label: "Dish", asks: "words", needed: true }, { key: "veg", label: "Vegetarian", asks: "yes_or_no" }, { key: "day", label: "Day", asks: "one", choices: ["Monday", "Tuesday"] }], send: "Order" };
 const lunch = (face: string, form = FORM, changed = 1) => view("lunch", { form }, { ...at(40, 40, 360, 400), face, changed });
 
 test("what a person types into a form stays on their screen until they send it, and says who will see it", async () => {
@@ -245,17 +247,29 @@ test("what a person types into a form stays on their screen until they send it, 
   // No field hides what is typed into it.
   assert.deepEqual(form.tagged("input").map((input) => input.getAttribute("type")), ["text", "checkbox", "radio", "radio"]);
   const before = home.calls.length;
-  const [dish, veg, monday] = form.tagged("input") as [Page, Page, Page];
+  const [dish, veg, monday, tuesday] = form.tagged("input") as [Page, Page, Page, Page];
+  // A choice is known by its place among the others.
+  assert.deepEqual([monday, tuesday].map((choice) => choice.getAttribute("data-key")), ["day.0", "day.1"]);
   dish.value = "Soup";
   dish.dispatch("input");
   veg.checked = true;
   veg.dispatch("change");
-  monday.checked = true;
-  monday.dispatch("change");
+  tuesday.checked = true;
+  tuesday.dispatch("change");
   assert.equal(home.calls.length, before);
   form.button("Order").click();
   await settle();
-  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "lunch", seen: "face-1", did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "veg", value: { yes: true } }, { key: "day", value: { picked: ["mon"] } }] } }]);
+  assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "lunch", seen: "face-1", did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "veg", value: { yes: true } }, { key: "day", value: { picked: [1] } }] } }]);
+});
+
+test("everyone who sent a form is listed with each answer in words, under its question", async () => {
+  const form = { ...lunch("face-1"), acted: { people: 1, last: 3 } };
+  const sent: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "veg", value: { yes: false } }, { key: "day", value: { picked: [1] } }] } };
+  const { node, root } = await canvas([form], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 4, acts: [sent] } } : paged(4, [form])) } });
+  assert.deepEqual(words(node("lunch"), "cv-acted"), ["Used by 1 person"]);
+  node("lunch").button("Everyone who used Lunch").click();
+  await settle();
+  assert.match((root.classed("cv-acts")[0] as Page).tagged("li")[0]?.textContent ?? "", /^Ben · .+ · Sent: Dish = Soup; Vegetarian = No; Day = Tuesday$/);
 });
 
 test("a form that changes under a draft keeps what was typed, says that it changed, and lists what will not be sent", async () => {
@@ -266,7 +280,7 @@ test("a form that changes under a draft keeps what was typed, says that it chang
   const veg = node("lunch").tagged("input")[1] as Page;
   veg.checked = true;
   veg.dispatch("change");
-  home.says("canvas.changes", batch(6, [lunch("face-2", { ...FORM, fields: [{ key: "dish", label: "Main dish", is: "words", needed: true }] }, 6)]));
+  home.says("canvas.changes", batch(6, [lunch("face-2", { ...FORM, fields: [{ key: "dish", label: "Main dish", asks: "words", needed: true }] }, 6)]));
   await settle();
   const form = node("lunch");
   assert.deepEqual([form.tagged("input").map((input) => input.value), form.tagged("input")[0] === dish], [["Soup"], false]);
@@ -321,6 +335,22 @@ test("a part of a model chosen in the outline is picked by its file and index, w
   assert.deepEqual(pointed.at(-1), { revision: 4, nodes: ["bracket"], pick: { asset: BLOB, node_index: 0, part_name: "plate" } });
 });
 
+test("the parts of a file are read on past a page that names movements alone, and no further than a page that brings nothing", async () => {
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket" })];
+  const pages: Record<string, object> = {
+    first: { parts: [], plays: ["wave"], next: "p2" },
+    p2: { parts: [{ node_index: 0, part_name: "plate" }], plays: [], next: "p3" },
+    p3: { parts: [], plays: [], next: "p4" },
+  };
+  const { root, home } = await canvas(nodes, { assets: [model()], answers: { "canvas.read": ({ of, after }: { of?: { parts?: string }; after?: string }) => (of?.parts ? { parts: { blob: BLOB, ...pages[after ?? "first"] } } : paged(4, nodes, { assets: [model()] })) } });
+  const list = root.tagged("ul").find((made) => made.getAttribute("role") === "listbox") as Page;
+  list.dispatch("keydown", { key: "ArrowDown" });
+  list.dispatch("keydown", { key: "ArrowRight" });
+  await settle(8);
+  assert.deepEqual(home.asked("canvas.read").filter(({ of }) => of?.parts).map(({ after }) => after), [undefined, "p2", "p3"]);
+  assert.deepEqual(list.tagged("li").map((row) => row.textContent), ["3D scene, 3D scene", "Bracket, Model", "plate, part"]);
+});
+
 test("in a hand a canvas opens as one column of its nodes in outline order, with the board one tap away", async () => {
   const nodes = [view("plan", { card: { title: "Plan" } }, { order: 1, ...at(400, 40, 320, 200) }), view("step", { note: { text: "First" } }, { inside: "plan", ...at(16, 60, 200, 100) }), view("ring", { shape: { form: "ellipse", text: "Here" } }, { order: 2, ...at(40, 300, 160, 96) })];
   const { root, stage, node } = await canvas(nodes, { posture: "hand" });
@@ -336,7 +366,7 @@ test("in a hand a canvas opens as one column of its nodes in outline order, with
 
 test("a hand moves a painted node: it shows at once, others see it held, and letting go writes it against the revision on the screen", async () => {
   const { home, made, stage, time } = await canvas([view("ring", { shape: { form: "ellipse" } }, at(100, 100, 160, 96))], { answers: { "canvas.apply": { applied: { revision: 5, replaced: [], more: 0 } } } });
-  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  home.says("canvas.presence", { you: 1, here: [], left: [], done: true });
   const pointer = (type: string, x: number, y: number) => stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, target: stage });
   pointer("pointerdown", 150, 150);
   assert.deepEqual(made.pointing(), { revision: 4, nodes: ["ring"] });
@@ -361,6 +391,8 @@ const plate = (): ArrayBuffer => {
   file.mesh(SQUARE.positions, SQUARE.indices, { name: "plate" });
   return file.done().buffer as ArrayBuffer;
 };
+/** What the plate takes: its four points and their order. */
+const PLATE_BYTES = 4 * 12 + 6 * 2;
 const yard = (more: NodeView[] = []) => [view("yard", { scene: { ground: "grid" } }, at(40, 40, 640, 400)), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket" }), ...more];
 
 test("the third layer is loaded when the first scene comes into view, and a model's file is asked for only once its facts fit", async () => {
@@ -391,8 +423,8 @@ test("a model that fits is read from its bytes, held to its own header, and coun
   await settle(8);
   const { home, drawing, made, frame, node } = opened;
   assert.deepEqual([home.asked("asset"), drawing.count("model"), drawing.did.findLast(([what]) => what === "set")], [[{ blob: BLOB }], 1, ["set", "yard", ["bracket"], []]]);
-  // What is counted is what was made for it: its points, their order, and the normals worked out for them.
-  assert.equal(made.viewports.ledger.total, 4 * 12 + 6 * 2 + 4 * 12);
+  // What is counted is what was made for it: its points and their order.
+  assert.equal(made.viewports.ledger.total, PLATE_BYTES);
   // One context draws every scene that is on the screen, each in its own region.
   (node("yard").classed("cv-content")[0] as Page).rect = { x: 40, y: 40, width: 640, height: 400 };
   frame();
@@ -461,7 +493,7 @@ test("a lost context leaves each scene its last picture, is made again from the 
 
 test("when the home goes out of reach every other screen is cleared at once, and what is shown is read-only", async () => {
   const { home, made, root } = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))]);
-  home.says("canvas.presence", { you: "scr_me", here: [{ screen: "scr_ana", person: "per_ana", now: { picked: ["a"] } }], left: [], done: true });
+  home.says("canvas.presence", { you: 1, here: [{ screen: 2, person: "per_ana", now: { picked: ["a"] } }], left: [], done: true });
   assert.equal(made.presence.others.length, 1);
   made.reach(false);
   assert.deepEqual([made.presence.others.length, made.store.away, words(root, "cv-standing")], [0, true, ["Out of reach. What you see is as it was."]]);
@@ -489,7 +521,7 @@ test("a hand that holds a node lets go of nothing once the node is another of it
 
 test("a second finger ends what the first one held: the node is back where its home has it, and nothing is written", async () => {
   const { home, made, stage, time } = await canvas([ring()], { answers: { "canvas.apply": { applied: { revision: 9, replaced: [], more: 0 } } } });
-  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  home.says("canvas.presence", { you: 1, here: [], left: [], done: true });
   const finger = (type: string, id: number, x: number, y: number) => pointer(stage, type, x, y, { pointerId: id, pointerType: "touch" });
   // A tap picks it out, and then one finger holds it.
   finger("pointerdown", 1, 150, 150);
@@ -526,7 +558,7 @@ test("what an input method composes in a form that is replaced is typed into not
 test("entering a form picks nothing out and tells nobody, and what became of a sending is said beside the form as it is drawn then", async () => {
   const sent = later<unknown>();
   const { home, made, stage, node, pointed, time } = await canvas([lunch("face-1")], { answers: { "canvas.act": () => sent.promise } });
-  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  home.says("canvas.presence", { you: 1, here: [], left: [], done: true });
   const dish = node("lunch").tagged("input")[0] as Page;
   stage.dispatch("pointerdown", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 60, clientY: 120, target: dish });
   time.pass(200);
@@ -545,11 +577,11 @@ test("entering a form picks nothing out and tells nobody, and what became of a s
 });
 
 test("a slider someone else holds says who holds it and where, before they let go", async () => {
-  const dim = view("dim", { slider: { label: "Dim", value: 40, least: 0, most: 100, unit: "%" } }, { ...at(40, 120, 320, 64), face: "f" });
+  const dim = view("dim", { slider: { label: "Dim", value: 40, least: 0, most: 100, unit: "percent" } }, { ...at(40, 120, 320, 64), face: "f" });
   const { home, node } = await canvas([dim]);
-  home.says("canvas.presence", { you: "scr_me", here: [{ screen: "scr_ana", person: "per_ana", now: { moves: { node: "dim", value: 65 } } }], left: [], done: true });
+  home.says("canvas.presence", { you: 1, here: [{ screen: 2, person: "per_ana", now: { moves: { node: "dim", value: 65 } } }], left: [], done: true });
   assert.deepEqual(words(node("dim"), "cv-moving"), ["Ana: 65 %"]);
-  home.says("canvas.presence", { here: [{ screen: "scr_ana", person: "per_ana", now: {} }], left: [] });
+  home.says("canvas.presence", { here: [{ screen: 2, person: "per_ana", now: {} }], left: [] });
   assert.deepEqual(words(node("dim"), "cv-moving"), [""]);
 });
 
@@ -632,8 +664,8 @@ test("a scene that is made anew from an unchanged document keeps what it holds, 
   const assets = [wood(1, 21_846), model()];
   const { home, made, drawing } = await canvas([...yard(), box(1)], { assets, files: { [BLOB]: plate(), [assets[0]?.blob as string]: png(64, 64).buffer as ArrayBuffer } });
   await settle(8);
-  // Its points and their order with the normals made for them, a 64-pixel picture with its smaller copies, and the box.
-  const held = 108 + Math.ceil((64 * 64 * 4 * 4) / 3) + 12 * 96 + 64;
+  // Its points and their order, a 64-pixel picture with its smaller copies, and the box.
+  const held = PLATE_BYTES + Math.ceil((64 * 64 * 4 * 4) / 3) + 12 * 96 + 64;
   assert.deepEqual([made.viewports.ledger.total, home.asked("asset").length, drawing.count("picture")], [held, 2, 1]);
   // Something of the scene changes that is neither the model nor the picture.
   home.says("canvas.changes", batch(6, [{ ...box(1), name: "Crate", changed: 6 }]));
@@ -642,7 +674,7 @@ test("a scene that is made anew from an unchanged document keeps what it holds, 
   // The box loses its picture: the picture is let go, and so is its charge.
   home.says("canvas.changes", batch(7, [{ ...view("box1", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } }, { inside: "yard" }), changed: 7 }]));
   await settle(8);
-  assert.deepEqual([made.viewports.ledger.total, drawing.count("picture let go")], [108 + 12 * 96 + 64, 1]);
+  assert.deepEqual([made.viewports.ledger.total, drawing.count("picture let go")], [PLATE_BYTES + 12 * 96 + 64, 1]);
 });
 
 test("what was taken for a model that could not be made is given back", async () => {
@@ -714,29 +746,29 @@ test("a screen that comes to be held in a hand holds a hand's ledger, and a scen
   const { home, made, held, node, drawing } = await canvas(nodes, { assets: [model({ asset: "one", blob: A }), model({ asset: "two", blob: B })], files: { [A]: plate(), [B]: plate() } });
   await settle(8);
   const { ledger } = made.viewports;
-  assert.deepEqual([ledger.limit, ledger.total, ledger.of("yard")], [512 * MiB, 216, 108]);
+  assert.deepEqual([ledger.limit, ledger.total, ledger.of("yard")], [512 * MiB, 2 * PLATE_BYTES, PLATE_BYTES]);
   held.as = "hand";
   made.resize();
   await settle(8);
-  assert.deepEqual([ledger.limit, ledger.total], [192 * MiB, 216]);
+  assert.deepEqual([ledger.limit, ledger.total], [192 * MiB, 2 * PLATE_BYTES]);
 
-  // With room for little more, a box added to the hall is made room for by letting go of the yard.
-  ledger.limit = 1400;
+  // With room for one byte less than a box takes, one added to the hall is made room for by letting go of the yard.
+  ledger.limit = 2 * PLATE_BYTES + 12 * 96 + 64 - 1;
   home.says("canvas.changes", batch(6, [view("crate", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } }, { inside: "hall", changed: 6 })]));
   await settle(8);
   const yard = node("yard");
-  assert.deepEqual([ledger.of("yard"), ledger.of("hall"), words(yard, "cv-scene-note"), (yard.classed("cv-poster")[0] as Page).hidden], [0, 108 + 12 * 96 + 64, ["Not drawn just now, to make room for another scene."], false]);
+  assert.deepEqual([ledger.of("yard"), ledger.of("hall"), words(yard, "cv-scene-note"), (yard.classed("cv-poster")[0] as Page).hidden], [0, PLATE_BYTES + 12 * 96 + 64, ["Not drawn just now, to make room for another scene."], false]);
   // Its person asks for it again, and there is room now.
   ledger.limit = 192 * MiB;
   const sets = drawing.count("set");
   yard.button("Draw it again").click();
   await settle(8);
-  assert.deepEqual([ledger.of("yard"), words(yard, "cv-scene-note"), drawing.count("set"), (yard.classed("cv-poster")[0] as Page).hidden], [108, [""], sets + 1, true]);
+  assert.deepEqual([ledger.of("yard"), words(yard, "cv-scene-note"), drawing.count("set"), (yard.classed("cv-poster")[0] as Page).hidden], [PLATE_BYTES, [""], sets + 1, true]);
 });
 
 test("a session that begins again is a whole reading that begins again: the document, and who is here", async () => {
   const { home, made } = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))]);
-  home.says("canvas.presence", { you: "scr_1", here: [], left: [], done: true });
+  home.says("canvas.presence", { you: 11, here: [], left: [], done: true });
   // The session ends: every stream of it ends with it.
   home.ends("canvas.changes", "session");
   home.ends("canvas.presence", "session");
@@ -781,7 +813,7 @@ test("a scene is held to its sum again by what its files really take, before any
   // Three of them fit: 80 MiB of the 96.
   const three = await canvas(nodes.slice(0, 4), { posture: "hand", assets, files: Object.fromEntries(blobs.map((blob) => [blob, pictured([4096, 1024], [2048, 2048])])) });
   await settle(12);
-  const each = 108 + Math.ceil((2048 * 512 * 16) / 3) + Math.ceil((2048 * 2048 * 16) / 3);
+  const each = PLATE_BYTES + Math.ceil((2048 * 512 * 16) / 3) + Math.ceil((2048 * 2048 * 16) / 3);
   assert.deepEqual([three.drawing.count("model"), three.made.viewports.ledger.total, three.made.viewports.ledger.total < 96 * MiB], [3, 3 * each, true]);
 });
 
@@ -792,7 +824,7 @@ test("what was taken for a model that is still being made is given back when the
   opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
   await settle(8);
   const { ledger } = opened.made.viewports;
-  assert.deepEqual([opened.drawing.count("model"), ledger.total], [1, 108]);
+  assert.deepEqual([opened.drawing.count("model"), ledger.total], [1, PLATE_BYTES]);
   // The model is removed while it is being made. The scene stays, with nothing in it.
   opened.home.says("canvas.changes", batch(6, [], [{ node: "bracket", at: 6 }]));
   await settle(8);
@@ -944,7 +976,7 @@ test("an answer to a press in a scene is dropped once the node it met is another
 
 test("where a pointer is inside a form is told to nobody, from the moment it goes down to the moment it is let go", async () => {
   const { home, stage, node, time } = await canvas([lunch("face-1")]);
-  home.says("canvas.presence", { you: "scr_me", here: [], left: [], done: true });
+  home.says("canvas.presence", { you: 1, here: [], left: [], done: true });
   time.pass(200);
   await settle();
   const told = home.asked("canvas.tell").length;

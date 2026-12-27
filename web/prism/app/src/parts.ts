@@ -7,7 +7,7 @@
 
 import { type Args, type Operation, words } from "./catalog.ts";
 import { type Child, type View, button, el, sure } from "./dom.ts";
-import type { Kernel } from "./kernel.ts";
+import type { Kernel, Posture } from "./kernel.ts";
 import type { Asks } from "./markdown.ts";
 import type { People } from "./people.ts";
 import type { Place } from "./places.ts";
@@ -21,6 +21,8 @@ export interface Ground {
   /** What a link and a copy ask the kernel for. */
   asks: Asks;
   go(place: Place): void;
+  /** How the screen is held: a desk's, or one in a hand. */
+  posture(): Posture;
   /** Opens a tincture beside the page. */
   open(tincture: string): void;
 }

@@ -2,13 +2,16 @@
 // Copyright 2026 CYFR Works Inc.
 
 // A thread on a screen: what was said, the cards placed in it, what is
-// said next, and how the thread itself is kept. A card of a thread is its
-// Aqua's content: what a person does with one is an ordinary call, and a
-// look-alike of the kernel's own cards settles nothing.
+// said next, its canvas beside all that, and how the thread itself is kept.
+// A card of a thread is its Aqua's content: what a person does with one is
+// an ordinary call, and a look-alike of the kernel's own cards settles
+// nothing. What a person picks out on the canvas goes with their next words.
 
 import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
+import { type CanvasView, canvasView } from "./canvas/board.ts";
+import { canvasPort } from "./canvas/port.ts";
 import { type View, button, el, icon, sure } from "./dom.ts";
-import type { Attachment } from "./gen/message.ts";
+import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
 import { type Ground, bytes, facts, row, when } from "./parts.ts";
@@ -54,12 +57,62 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
   let known = named;
   /** Nobody looks at it any more: a picture that comes now would be let go by nobody. */
   let over = false;
+  /** The thread's canvas, once it is known which thread this is. */
+  let canvas: CanvasView | undefined;
+  /** What is picked out on the canvas, and whether its person left it out of what they say next. */
+  let pointed: Pointing | undefined;
+  let left = false;
+  const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
+  const talk = el("div", { class: "talk" });
+  const board = el("div", { class: "board", hidden: "" });
+  /** In a hand one of the two is shown at a time, and these choose which. On a desk both stand side by side. */
+  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, button("Messages", () => shows("talk")), button("On the canvas", () => shows("board")));
+  const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
+  function shows(pane: "talk" | "board"): void {
+    panes.setAttribute("data-shows", pane);
+    for (const [nth, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String((nth === 0) === (pane === "talk")));
+    canvas?.resize();
+  }
 
   const thread = new Thread(kernel, draw, named, people.me?.person);
   if (isShared(named)) body.placeholder = "Say something to everyone here";
 
+  /** What goes with the next words is said above them, with the way to leave it out. */
+  function pointing(to: Pointing | undefined): void {
+    [pointed, left] = [to, false];
+    const many = to?.nodes.length ?? 0;
+    points.hidden = many === 0;
+    points.replaceChildren(...(many === 0 ? [] : [`Goes with what you picked out on the canvas: ${many === 1 ? "1 thing" : `${many} things`}. `, button("Leave it out", () => ((left = true), void (points.hidden = true)))]));
+  }
+
+  /** Draws the canvas of the thread this is, over the application's one way out: read, followed and written as the home has it. */
+  function draws(of: string): void {
+    canvas = canvasView({
+      port: canvasPort(kernel),
+      thread: of,
+      shared: isShared(of),
+      name: (person) => people.name(person),
+      asks: ground.asks,
+      posture: ground.posture,
+      pointed: pointing,
+      // Nothing is sent by it: the words are the person's to write, to their own Aqua alone, with what they asked about.
+      askAqua(about) {
+        pointing(about);
+        aside.checked = true;
+        shows("talk");
+        body.focus();
+      },
+    });
+    board.replaceChildren(canvas.element);
+    [board.hidden, tabs.hidden] = [false, false];
+    element.classList.add("drawn");
+  }
+
   function draw(state: State): void {
-    if (state.thread && !known) kept.known((known = state.thread));
+    if (state.thread && !known) {
+      kept.known((known = state.thread));
+      draws(known);
+    }
     // Read while it is at its end, a thread stays there. One that was scrolled back stays where it is.
     const follows = said.scrollHeight - said.scrollTop - said.clientHeight < 48;
     const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as { item: Item; element: HTMLElement }) : { item, element: drawItem(item) }]));
@@ -133,7 +186,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     if (text.trim() === "" && carried.length === 0) return;
     body.value = "";
     attach([]);
-    const id = await thread.send(text, carried, aside.checked);
+    const id = await thread.send(text, carried, aside.checked, left ? undefined : pointed);
     if (id !== undefined) {
       // What is said next is said to everyone again, unless its person says otherwise.
       aside.checked = false;
@@ -167,18 +220,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
 
   const title = named === undefined || kept.listed?.kind === "daily" ? undefined : (kept.listed?.title ?? kept.title ?? "Shared thread");
   const heading = title === undefined ? el("h1", {}, "Today") : el("h1", {}, title);
-  const canvas = button("Canvas", () => (known ? ground.go({ page: "canvas", thread: known }) : void (trouble.textContent = "Say something first: a canvas draws what is in a thread.")));
+  /** The thread as the tincture its layout names draws it. */
+  const tincture = button("Canvas", () => (known ? ground.go({ page: "canvas", thread: known }) : void (trouble.textContent = "Say something first: a canvas draws what is in a thread.")));
   const element = el(
     "section",
     { class: "thread" },
-    el("header", {}, heading, canvas, title !== undefined && manage(ground, kept, named as string, title, (sentence) => void (trouble.textContent = sentence))),
-    said,
-    turn,
-    trouble,
-    chosen,
-    el("div", { class: "composer" }, files, icon("Attach files", "attach", () => files.click()), body, send, stop),
-    isShared(named) && el("label", { class: "aside" }, aside, " To your Aqua alone"),
+    el("header", {}, heading, tabs, tincture, title !== undefined && manage(ground, kept, named as string, title, (sentence) => void (trouble.textContent = sentence))),
+    panes,
   );
+  talk.append(said, turn, trouble, points, chosen, el("div", { class: "composer" }, files, icon("Attach files", "attach", () => files.click()), body, send, stop), ...(isShared(named) ? [el("label", { class: "aside" }, aside, " To your Aqua alone")] : []));
+  shows("talk");
+  if (known) draws(known);
   return {
     element,
     adopt: (of) => thread.adopt(of),
@@ -186,6 +238,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
       over = true;
       thread.end();
       pictures.end();
+      canvas?.end?.();
     },
   };
 }

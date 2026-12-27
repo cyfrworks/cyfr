@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A thread's view with its canvas: every thread draws the one its home
+// has, over the application's one way out, and what a person picks out on
+// it goes with their next words.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { NodeView } from "../src/canvas/types.ts";
+import type { Posture } from "../src/kernel.ts";
+import type { Ground } from "../src/parts.ts";
+import { People } from "../src/people.ts";
+import { type ThreadView, threadView } from "../src/thread-view.ts";
+import { OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
+import { FakeKernel } from "./home.ts";
+import { type Page, page, settle } from "./page.ts";
+
+type Json = Record<string, any>;
+const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+const SHARED = THREAD.replace("thr_", "sth_");
+const FACE = `sha256:${"ab".repeat(32)}`;
+
+/** A button somebody's Aqua drew, as a home tells it. */
+const approve: NodeView = { node: "approve", order: 0, name: "Approve", rect: { x: 0, y: 0, w: 160, h: 40 }, is: { button: { label: "Approve" } }, made: 2, changed: 3, by: { person: OTHER_PERSON, through: "aqua" }, face: FACE };
+
+/** What a thread's view stands on, over a home whose canvas holds `nodes`. */
+async function ground(nodes: NodeView[], posture: Posture = "desk") {
+  page();
+  const answers: Record<string, unknown> = { "canvas.read": { canvas: { revision: 3, nodes, assets: [] } }, "message.send": ({ thread }: Json) => ({ sent: { message: "m9", seq: 9, thread: thread ?? THREAD } }) };
+  const kernel = new FakeKernel(new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) }));
+  const people = new People(kernel.as);
+  await people.read();
+  kernel.calls.length = 0;
+  const made: Ground = { kernel: kernel.as, people, asks: { open() {}, copy() {} }, go() {}, posture: () => posture, open() {} };
+  return { ground: made, kernel };
+}
+async function shown(view: ThreadView): Promise<Page> {
+  for (let turn = 0; turn < 6; turn++) await settle();
+  return view.element as unknown as Page;
+}
+const streams = (kernel: FakeKernel, how: "sub" | "unsub") => kernel.calls.filter(([op]) => op.startsWith(`${how} canvas.`)).map(([op, { thread }]) => [op.slice(how.length + 1), thread]);
+const says = async (made: Page, words: string) => {
+  (made.tagged("textarea")[0] as Page).value = words;
+  made.button("Send").click();
+  for (let turn = 0; turn < 6; turn++) await settle();
+};
+
+test("a shared thread draws its canvas beside what is said, and asking one's own Aqua about a control opens the composer on words to it alone, with what was asked about", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {} }, SHARED));
+  // It is read of its home, followed from the revision its first page had, and this screen is one of those on it.
+  assert.deepEqual([kernel.asked("canvas.read"), streams(kernel, "sub")], [[{ thread: SHARED }], [["canvas.presence", SHARED], ["canvas.changes", SHARED]]]);
+  const board = made.classed("board")[0] as Page;
+  assert.equal(board.hidden, false);
+  // Who drew it and who sees it stand outside what the node itself says.
+  const strip = board.classed("cv-strip")[0] as Page;
+  assert.match(strip.textContent, /^Drawn by .+’s Aqua/);
+  assert.match(strip.textContent, /Seen by everyone here/);
+  assert.equal(board.classed("cv-content").some((content) => /Drawn by|Seen by/.test(content.textContent)), false);
+
+  const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
+  const points = made.classed("pointing")[0] as Page;
+  assert.deepEqual([aside.checked, points.hidden], [false, true]);
+  board.button("Ask my Aqua").click();
+  // Nothing is sent by it: the words are the person's to write.
+  assert.deepEqual([aside.checked, points.hidden, kernel.asked("message.send"), kernel.asked("canvas.act")], [true, false, [], []]);
+  assert.match(points.textContent, /^Goes with what you picked out on the canvas: 1 thing\./);
+  await says(made, "Should I approve this?");
+  assert.deepEqual(kernel.asked("message.send"), [{ body: "Should I approve this?", thread: SHARED, aside: true, pointing: { revision: 3, nodes: ["approve"] } }]);
+  // What is said next is said to everyone again.
+  assert.equal(aside.checked, false);
+});
+
+test("in a person's own thread nothing offers to ask an Aqua, and what is picked out goes with the next words unless its person leaves it out", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const board = made.classed("board")[0] as Page;
+  assert.match((board.classed("cv-strip")[0] as Page).textContent, /Seen by you and your Aqua/);
+  assert.throws(() => board.button("Ask my Aqua"));
+
+  // Every node is reached in the outline, by keyboard and by pointer alike.
+  const row = () => (board.classed("cv-outline")[0] as Page).tagged("li")[0] as Page;
+  assert.equal(row().textContent, "Approve, Button");
+  const points = made.classed("pointing")[0] as Page;
+  row().click();
+  assert.equal(points.hidden, false);
+  points.button("Leave it out").click();
+  assert.equal(points.hidden, true);
+  await says(made, "Never mind.");
+  row().click();
+  await says(made, "What does this do?");
+  assert.deepEqual(kernel.asked("message.send"), [{ body: "Never mind.", thread: THREAD }, { body: "What does this do?", thread: THREAD, pointing: { revision: 3, nodes: ["approve"] } }]);
+});
+
+test("today's thread draws its canvas once it is known which thread it is, and a view that ended reads no canvas", async () => {
+  const { ground: on, kernel } = await ground([approve]);
+  const view = threadView(on, { known() {}, changed() {} });
+  const made = await shown(view);
+  const board = made.classed("board")[0] as Page;
+  assert.deepEqual([board.hidden, (made.classed("tabs")[0] as Page).hidden, kernel.asked("canvas.read")], [true, true, []]);
+  view.adopt(THREAD);
+  await shown(view);
+  assert.deepEqual([board.hidden, kernel.asked("canvas.read"), streams(kernel, "unsub")], [false, [{ thread: THREAD }], []]);
+  view.end?.();
+  assert.deepEqual(streams(kernel, "unsub").sort(), [["canvas.changes", THREAD], ["canvas.presence", THREAD]]);
+});
+
+test("in a hand what is said and the canvas take the screen in turn, and the canvas opens as one column of its nodes", async () => {
+  const { ground: on } = await ground([approve], "hand");
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const [panes, tabs] = [made.classed("panes")[0] as Page, made.classed("tabs")[0] as Page];
+  const pressed = () => tabs.tagged("button").map((tab) => [tab.textContent, tab.getAttribute("aria-pressed")]);
+  assert.deepEqual([panes.getAttribute("data-shows"), pressed()], ["talk", [["Messages", "true"], ["On the canvas", "false"]]]);
+  tabs.button("On the canvas").click();
+  assert.deepEqual([panes.getAttribute("data-shows"), pressed()], ["board", [["Messages", "false"], ["On the canvas", "true"]]]);
+  const board = made.classed("board")[0] as Page;
+  assert.deepEqual([(board.classed("cv-stack")[0] as Page).hidden, (board.classed("cv-stage")[0] as Page).hidden], [false, true]);
+  assert.equal((board.classed("cv-stack")[0] as Page).classed("cv-button").length, 1);
+});

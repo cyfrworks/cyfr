@@ -15,7 +15,7 @@ import { when } from "../parts.ts";
 import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
-import { type Drawing, ELEMENTS, type Mounted, called, figure, mount } from "./controls.ts";
+import { type Drawing, ELEMENTS, type Mounted, called, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
 import { Outline } from "./outline.ts";
@@ -23,8 +23,8 @@ import { connectorPath, nearPath, paint, paintOver } from "./paint.ts";
 import { POINTED, pointing } from "./pick.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
-import { CanvasStore, type Notice, type Told } from "./store.ts";
-import type { CanvasPort, Did, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Rect, Where } from "./types.ts";
+import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
+import type { CanvasPort, Did, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 import { type Staging, Viewports } from "./viewport3d.ts";
 
@@ -69,12 +69,22 @@ const NEAR = 240;
 /** How long a notice stays. */
 const NOTICE_MS = 8000;
 
-const does = (did: Did): string => ("pressed" in did ? "Pressed" : "moved" in did ? `Moved to ${did.moved}` : "switched" in did ? (did.switched ? "Switched on" : "Switched off") : `Sent: ${did.sent.map(({ key, value }) => `${key} = ${"words" in value ? value.words : "picked" in value ? value.picked.join(", ") : value.yes ? "yes" : "no"}`).join("; ")}`);
+/** What a person did with a control, in words. Of a form, each answer under its question as the form has it now. */
+function does(did: Did, of: NodeView | undefined): string {
+  if ("pressed" in did) return "Pressed";
+  if ("moved" in did) return `Moved to ${did.moved}`;
+  if ("switched" in did) return did.switched ? "Switched on" : "Switched off";
+  const fields = propsOf(of, "form")?.fields ?? [];
+  return `Sent: ${did.sent.map(({ key, value }) => {
+    const field = fields.find((one) => one.key === key);
+    return `${field ? labelOf(field) : key} = ${saidOf(value, field?.choices)}`;
+  }).join("; ")}`;
+}
 
 export function canvasView(options: CanvasOptions): CanvasView {
   const { port, thread, shared, name } = options;
   const clock = options.clock ?? CLOCK;
-  const nextFrame = options.nextFrame ?? ((run: (ms: number) => void) => void requestAnimationFrame(run));
+  const nextFrame = options.nextFrame ?? ((run: (ms: number) => void) => void globalThis.requestAnimationFrame?.(run));
   const palette = new Palette(globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches === true);
   const camera = new Camera();
   const gestures = new Gestures();
@@ -96,7 +106,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     listed = !listed;
     sync();
   });
-  const bar = el("header", { class: "cv-bar" }, status, button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow"), flip);
+  /** What moves the board, and is of no use while a hand reads the canvas as a column. */
+  const looks = [button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow")];
+  const bar = el("header", { class: "cv-bar" }, status, ...looks, flip);
 
   const store = new CanvasStore(port, thread, notice);
   const presence = new Presence(
@@ -112,10 +124,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let selected: NodeId[] = [];
   /** What of the first selected node was picked out, and the revision it was picked at. */
   let picked: { revision: number; pick?: Pick; row?: string } | undefined;
-  let marquee: Rect | undefined;
+  let marquee: Placed | undefined;
   let cursor: Point | undefined;
   /** What a hand holds, each where it is held and which node of its name it is. */
-  let dragging: Map<NodeId, { rect: Rect; made: number }> | undefined;
+  let dragging: Map<NodeId, { rect: Placed; made: number }> | undefined;
   let moving: { node: NodeId; value: number } | undefined;
   /** In a hand: the column of nodes, or the board. */
   let listed = true;
@@ -182,8 +194,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   function marks(): void {
     for (const [node, { view: drawn, made }] of mounted) {
       if (!made.remote) continue;
-      const slider = propsOf(drawn, "slider");
-      made.remote(presence.others.flatMap(({ person, now }) => (now.moves?.node === node ? [`${name(person)}: ${figure(now.moves.value, slider?.decimals, slider?.unit)}`] : [])).join(", "));
+      const read = sliderFigure(store, propsOf(drawn, "slider") ?? {});
+      made.remote(presence.others.flatMap(({ person, now }) => (now.moves?.node === node ? [`${name(person)}: ${read(now.moves.value)}`] : [])).join(", "));
     }
   }
 
@@ -205,15 +217,19 @@ export function canvasView(options: CanvasOptions): CanvasView {
         const answer = await port.call("canvas.read", { thread, of: { parts: blob }, ...(after === undefined ? {} : { after }) });
         if (!("parts" in answer)) break;
         parts.push(...answer.parts.parts);
-        if (answer.parts.next === undefined || answer.parts.next === after || answer.parts.parts.length === 0) break;
-        after = answer.parts.next;
+        // A page may name movements alone: the parts go on after it. One that brings nothing at all, or leads nowhere new, is the last.
+        const { next } = answer.parts;
+        if (next === undefined || next === after || answer.parts.parts.length + answer.parts.plays.length === 0) break;
+        after = next;
       }
       return parts;
     },
     faces: (blob, node_index) => viewports.faces(blob, node_index),
   });
 
-  const element = el("section", { class: "cv", "aria-label": "Canvas" }, bar, trouble, notices, body, outline.element);
+  /** Begins the reading again, where it ended and nothing reads it. */
+  const again = button("Read it again", () => store.open(), { class: "cv-again", hidden: "" });
+  const element = el("section", { class: "cv", "aria-label": "Canvas" }, bar, el("div", { class: "cv-banner" }, trouble, again), notices, body, outline.element);
 
   // ── what is picked out ───────────────────────────────────────
 
@@ -266,7 +282,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       for (let after: string | undefined; ; ) {
         const answer = await port.call("canvas.read", { thread, of: { acts: node }, ...(after === undefined ? {} : { after }) });
         if (!("acts" in answer)) break;
-        list.append(...answer.acts.acts.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act.did)}`)));
+        list.append(...answer.acts.acts.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act.did, of)}`)));
         if (answer.acts.next === undefined || answer.acts.next === after || answer.acts.acts.length === 0) break;
         after = answer.acts.next;
       }
@@ -357,7 +373,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
    * that. Only that is ever cut: the strip beside a node has no part that
    * clips it, however deep the node lies.
    */
-  function place(made: Mounted, rect: Rect | undefined, flowing: boolean, seen?: Rect): void {
+  function place(made: Mounted, rect: Placed | undefined, flowing: boolean, seen?: Placed): void {
     const { style } = made.element;
     made.element.classList.toggle("cv-flowing", flowing);
     [style.left, style.top, style.width, style.height] = flowing || !rect ? ["", "", "", ""] : [`${rect.x}px`, `${rect.y}px`, `${rect.w}px`, `${rect.h}px`];
@@ -397,6 +413,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const column = hand && listed;
     flip.hidden = !hand;
     flip.textContent = listed ? "Board" : "List";
+    for (const one of looks) one.hidden = column;
     if (inspected !== undefined && !store.view(inspected)) inspected = undefined;
     alone.hidden = inspected === undefined;
     stage.hidden = column || !alone.hidden;
@@ -408,14 +425,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const near = camera.seen(size, NEAR);
     viewports.postured();
     /** What is left to be seen inside a container, in its own space: a card shows no more than itself, and a group whatever the cards around it do. */
-    const inner = (card: boolean, rect: Rect, seen?: Rect): Rect | undefined => {
+    const inner = (card: boolean, rect: Placed, seen?: Placed): Placed | undefined => {
       const moved = seen && { x: seen.x - rect.x, y: seen.y - rect.y, w: seen.w, h: seen.h };
       if (!card) return moved;
       if (!moved) return { x: 0, y: 0, w: rect.w, h: rect.h };
       const [x, y] = [Math.max(0, moved.x), Math.max(0, moved.y)];
       return { x, y, w: Math.max(0, Math.min(rect.w, moved.x + moved.w) - x), h: Math.max(0, Math.min(rect.h, moved.y + moved.h) - y) };
     };
-    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, seen?: Rect) => {
+    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, seen?: Placed) => {
       const row: HTMLElement[] = [];
       for (const of of store.inside(container)) {
         if (of.hidden) continue;
@@ -491,13 +508,17 @@ export function canvasView(options: CanvasOptions): CanvasView {
     }
     status.textContent = store.standing === "reading" ? "Reading…" : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
     trouble.textContent = store.trouble ?? "";
+    // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.
+    const ended = store.standing === "over" || store.standing === "fault";
+    again.hidden = !ended;
+    element.classList.toggle("cv-readonly", ended || store.away);
     if (store.standing === "live" && !fitted && size.width > 0) fit();
     viewports.changed(change);
     outline.draw();
     sync();
   }
 
-  function everything(): Rect | undefined {
+  function everything(): Placed | undefined {
     const all = store.inside().flatMap((of) => (of.rect && !of.hidden ? [of.rect] : []));
     if (all.length === 0) return undefined;
     const [x, y] = [Math.min(...all.map((rect) => rect.x)), Math.min(...all.map((rect) => rect.y))];
@@ -563,7 +584,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.getAttribute?.("data-node")) return over.getAttribute("data-node") as NodeId;
     return undefined;
   };
-  let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Rect; made: number }> } | undefined;
+  let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Placed; made: number }> } | undefined;
   /** Puts back what a hand held: nothing of it is written. */
   const dropped = () => {
     for (const node of dragging?.keys() ?? []) store.hold(node, undefined);
@@ -588,7 +609,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     gestures.down(event.pointerId, where, touch, below, event.button === 1 || event.altKey);
     // A mouse moves the node it went down on: it is picked at once.
     if (node !== undefined && !touch && below === "node") choose(node, undefined, undefined, event.shiftKey);
-    if (first) pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, { rect: store.view(one)?.rect as Rect, made: store.view(one)?.made as number }]] : []))) };
+    if (first) pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, { rect: store.view(one)?.rect as Placed, made: store.view(one)?.made as number }]] : []))) };
   });
 
   stage.addEventListener("pointermove", (event: PointerEvent) => {

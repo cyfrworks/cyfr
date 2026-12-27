@@ -6,13 +6,10 @@
 import type { Kernel } from "../kernel.ts";
 import type { CanvasPort } from "./types.ts";
 
-type Loose = { call(op: string, args: object): Promise<unknown>; sub(stream: string, subject: object, on: object, cursor?: string): () => void };
-
 export function canvasPort(kernel: Pick<Kernel, "call" | "sub" | "asset">): CanvasPort {
-  const loose = kernel as unknown as Loose;
   return {
-    call: (op, args) => loose.call(op, args) as never,
-    sub: (stream, subject, on, cursor) => loose.sub(stream, subject, on, cursor),
+    call: (op, args) => kernel.call(op, args),
+    sub: (stream, subject, on, cursor) => kernel.sub(stream, subject, on, cursor),
     asset: (thread, blob, called) => kernel.asset(thread, blob, called),
   };
 }

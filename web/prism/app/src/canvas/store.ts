@@ -8,7 +8,8 @@
 // person types into a form stays here until they send it.
 
 import { Refused } from "../kernel.ts";
-import type { Asset, AssetId, Batch, By, CanvasPort, Did, Digest, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Rect, Revision, Value } from "./types.ts";
+import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
+import { readChange } from "./reads.ts";
 import { propsOf } from "./types.ts";
 
 /** Reading its pages, following, ended, or told something no home says. */
@@ -37,13 +38,15 @@ export interface Notice {
 export interface Draft {
   made: Revision;
   /** The face it was last laid against. */
-  face: Digest | undefined;
+  face: Blob | undefined;
   values: Record<string, Value>;
   labels: Record<string, string>;
+  /** The choices each picked answer was picked among, by their words: an answer names a choice by its place among them. */
+  choices: Record<string, readonly string[]>;
   /** It was written for an earlier form: the person reads it over before sending. */
   earlier: boolean;
-  /** Values whose fields are gone. They are not sent. */
-  unsent: { label: string; value: Value }[];
+  /** Answers whose questions are gone, as their person gave them. They are not sent. */
+  unsent: { label: string; says: string }[];
   sending: boolean;
   /** Counts what its person did to it: an answer to an earlier sending leaves what was typed since. */
   edits: number;
@@ -53,7 +56,7 @@ export interface Draft {
 /** The control a person had in front of them: which node of that name, and the face it showed. */
 export interface Seen {
   made: Revision;
-  face: Digest | undefined;
+  face: Blob | undefined;
 }
 
 /** How an act ended. `over` is of an act whose reading ended before its answer came: nothing is made of it. */
@@ -79,25 +82,42 @@ function isDay(words: string): boolean {
   // A month or a day there is none of is no date at all, or one of another day.
   return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(words);
 }
-/** A figure as a form writes one: digits, with a point among them at most. */
-const isFigure = (words: string): boolean => /^-?\d+(?:[.,]\d+)?$/.test(words.trim());
+/** A figure as a form writes one: digits, with a sign before and a point among them at the most. */
+const isFigure = (words: string): boolean => /^-?\d+(?:\.\d+)?$/.test(words);
+/** What a field is called: its label, or its key where it has none. */
+export const labelOf = (field: FormField): string => field.label ?? field.key;
+/** An answer as its person gave it, in words. `among` are the choices a picked one was picked among. */
+export const saidOf = (value: Value, among: readonly string[] = []): string => ("words" in value ? value.words : "picked" in value ? value.picked.map((at) => among[at] ?? `Choice ${at + 1}`).join(", ") : value.yes ? "Yes" : "No");
 /**
  * Whether a value is one its field takes as it is now: of its kind and in
  * its form, of choices there are, and one alone where one is asked. What a
  * field could not show is never one it takes.
  */
 const fits = (field: FormField, value: Value): boolean => {
-  if ("yes" in value) return field.is === "yes_or_no";
-  if ("picked" in value) return (field.is === "many" || (field.is === "one" && value.picked.length <= 1)) && value.picked.every((picked) => field.choices?.some((choice) => choice.key === picked));
-  return field.is === "words" || (field.is === "figure" && isFigure(value.words)) || (field.is === "date" && isDay(value.words));
+  if ("yes" in value) return field.asks === "yes_or_no";
+  if ("picked" in value) return (field.asks === "many" || (field.asks === "one" && value.picked.length <= 1)) && value.picked.every((at, nth) => Number.isInteger(at) && at >= 0 && at < (field.choices?.length ?? 0) && value.picked.indexOf(at) === nth);
+  const words = value.words.trim();
+  return field.asks === "words" || (field.asks === "figure" && isFigure(words)) || (field.asks === "date" && isDay(words));
 };
 /** Whether a value is of the kind its field takes, whatever its form: what a person is still typing is. */
-const takes = (field: FormField, value: Value): boolean => ("words" in value ? field.is === "words" || field.is === "figure" || field.is === "date" : fits(field, value));
-const empty = (value: Value | undefined): boolean => value === undefined || ("words" in value && value.words === "") || ("picked" in value && value.picked.length === 0);
+const takes = (field: FormField, value: Value): boolean => ("words" in value ? field.asks === "words" || field.asks === "figure" || field.asks === "date" : fits(field, value));
+const empty = (value: Value | undefined): boolean => value === undefined || ("words" in value && value.words.trim() === "") || ("picked" in value && value.picked.length === 0);
+/** A picked answer among other choices than it was picked among: those of its words the field has now, by their place there, and the words it has no more. */
+function carried(picked: readonly number[], from: readonly string[], to: readonly string[]): { still: number[]; lost: string[] } {
+  const [still, lost]: [number[], string[]] = [[], []];
+  for (const at of picked) {
+    const words = from[at];
+    const now = words === undefined ? -1 : to.indexOf(words);
+    if (now >= 0 && !still.includes(now)) still.push(now);
+    else lost.push(words ?? `Choice ${at + 1}`);
+  }
+  return { still, lost };
+}
+const draft = (view: NodeView): Draft => ({ made: view.made, face: view.face, values: {}, labels: {}, choices: {}, earlier: false, unsent: [], sending: false, edits: 0 });
 const quiet = (): Told => ({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
 
 interface Held {
-  rect: Rect;
+  rect: Placed;
   /** Which holding this is: an answer to an earlier one leaves it. */
   nth: number;
   /** The revision that brings what was written, once the home has said it. */
@@ -115,6 +135,8 @@ interface Folded {
   nodes: Map<NodeId, { made: Revision | undefined; nth: number }>;
 }
 
+/** Whether a `set` changes nothing of what its node's kind holds. */
+const plain = (op: Extract<Op, { set: unknown }>): boolean => op.set.to === undefined && op.set.without === undefined;
 const target = (op: Op): NodeId | undefined => ("add" in op ? op.add.node : "set" in op ? op.set.node : "place" in op ? op.place.node : "remove" in op ? op.remove : undefined);
 
 export class CanvasStore {
@@ -240,7 +262,7 @@ export class CanvasStore {
   }
 
   /** Where a node is on the board: its rectangle, out of its containers' spaces. */
-  place(node: NodeId): Rect | undefined {
+  place(node: NodeId): Placed | undefined {
     const view = this.view(node);
     if (!view?.rect) return undefined;
     let { x, y } = view.rect;
@@ -317,8 +339,11 @@ export class CanvasStore {
       "canvas.changes",
       { thread: this.thread },
       {
-        item: (change) => {
+        item: (item) => {
           if (reading !== this.#reading) return;
+          // What is no change to a canvas is not taken, and nothing after it could be laid on what it left out.
+          const change = readChange(item);
+          if (!change) return this.#fault("Your CYFR said something of this canvas that is no change to one. Read it again.");
           if ("reread" in change) return this.open();
           const { revision, nodes, gone, assets } = change.batch;
           this.#merge(revision, nodes, gone, assets);
@@ -411,7 +436,7 @@ export class CanvasStore {
   // ── a hand's edits ───────────────────────────────────────────
 
   /** Shows a node where a hand holds it, before it is let go. Without a rectangle, it is back where the home has it. */
-  hold(node: NodeId, rect: Rect | undefined): void {
+  hold(node: NodeId, rect: Placed | undefined): void {
     if (rect && this.#nodes.has(node)) this.#held.set(node, { rect, nth: ++this.#nth, until: Number.POSITIVE_INFINITY });
     else this.#held.delete(node);
     this.#moved(node);
@@ -433,8 +458,10 @@ export class CanvasStore {
     }
     for (const op of ops) {
       const node = target(op);
-      const made = node === undefined || "add" in op ? undefined : this.#nodes.get(node)?.made;
-      if (node !== undefined && !("add" in op) && (made === undefined || made !== (seen.get(node) ?? made))) {
+      // A node that this batch adds itself is the batch's own to go on with: the home says what comes of it.
+      const added = "add" in op || this.#next?.ops.some((queued) => "add" in queued && queued.add.node === node) === true;
+      const made = node === undefined || added ? undefined : this.#nodes.get(node)?.made;
+      if (node !== undefined && !added && (made === undefined || made !== (seen.get(node) ?? made))) {
         this.#held.delete(node);
         this.#moved(node);
         this.#noticed({ node, says: `Your change was not kept: ${whyNot(made === undefined ? "gone" : "kind")}.` });
@@ -442,8 +469,9 @@ export class CanvasStore {
       }
       this.#next ??= { ops: [], base: this.revision, plain: true, nodes: new Map() };
       if ("remove" in op || "undo" in op || "bring" in op) this.#next.plain = false;
-      const earlier = "set" in op ? this.#next.ops.find((folded) => "set" in folded && folded.set.node === op.set.node) : undefined;
-      if (earlier && "set" in earlier && "set" in op) Object.assign(earlier.set, op.set);
+      // Where a node stands, what it is called and whether it is locked or hidden are each said whole: the newest replaces what waits. What a kind holds is laid on by its home, a write after another.
+      const last = "set" in op && plain(op) ? this.#next.ops.findLast((queued) => target(queued) === node) : undefined;
+      if (last && "set" in last && plain(last) && "set" in op) Object.assign(last.set, op.set);
       else this.#next.ops.push(op);
       if (node !== undefined) this.#next.nodes.set(node, { made, nth: this.#held.get(node)?.nth ?? 0 });
     }
@@ -568,28 +596,38 @@ export class CanvasStore {
    * value, the field is empty again. `seen` is the form they typed into:
    * what was typed into a node that is another by now is nobody's, and what
    * was typed into a form that has changed since is kept only where the form
-   * as it is now takes it, marked as written for an earlier one.
+   * as it is now takes it, marked as written for an earlier one. `among` are
+   * the choices a picked answer was picked among, as its person read them.
    */
-  fill(node: NodeId, seen: Seen, key: string, value: Value | undefined): void {
+  fill(node: NodeId, seen: Seen, key: string, value: Value | undefined, among: readonly string[] = []): void {
     const view = this.#nodes.get(node);
     if (!view || view.made !== seen.made) return;
     const field = propsOf(view, "form")?.fields?.find((one) => one.key === key);
     const earlier = view.face !== seen.face;
-    let draft = this.#drafts.get(node);
-    if (!draft) this.#drafts.set(node, (draft = { made: view.made, face: view.face, values: {}, labels: {}, earlier: false, unsent: [], sending: false, edits: 0 }));
-    draft.edits++;
-    delete draft.trouble;
-    if (earlier) draft.earlier = true;
+    const held = this.#drafts.get(node) ?? draft(view);
+    this.#drafts.set(node, held);
+    held.edits++;
+    delete held.trouble;
+    if (earlier) held.earlier = true;
+    const label = held.labels[key] ?? (field ? labelOf(field) : key);
+    let now = value;
+    // What was picked among an earlier form's choices is picked among the ones there are now, by its words.
+    if (earlier && field && value && "picked" in value) {
+      const { still, lost } = carried(value.picked, among, field.choices ?? []);
+      if (lost.length > 0) held.unsent.push({ label, says: lost.join(", ") });
+      now = still.length > 0 ? { picked: still } : undefined;
+    }
     // What is typed into the form as it stands is kept as it is typed. What was typed into an earlier one stays only where the form now takes it whole.
-    if (!field || (value !== undefined && !(earlier ? fits : takes)(field, value))) {
+    if (!field || (now !== undefined && !(earlier ? fits : takes)(field, now))) {
       if (!earlier) return;
       // The form has no such question any more, or asks it another way.
-      if (value !== undefined && !empty(value)) draft.unsent.push({ label: draft.labels[key] ?? field?.label ?? key, value });
+      if (now !== undefined && !empty(now)) held.unsent.push({ label, says: saidOf(now, field?.choices ?? among) });
       return this.#touched(node);
     }
-    if (value === undefined) delete draft.values[key];
-    else draft.values[key] = value;
-    draft.labels[key] = field.label;
+    if (now === undefined) delete held.values[key];
+    else held.values[key] = now;
+    held.labels[key] = labelOf(field);
+    held.choices[key] = field.choices ?? [];
     if (earlier) this.#touched(node);
   }
 
@@ -608,76 +646,85 @@ export class CanvasStore {
     const view = this.#nodes.get(node);
     if (!view || view.made !== seen.made) return "changed";
     const fields = propsOf(view, "form")?.fields ?? [];
-    const draft = this.#drafts.get(node) ?? { made: view.made, face: view.face, values: {}, labels: {}, earlier: false, unsent: [], sending: false, edits: 0 };
-    if (draft.sending) return "refused";
-    this.#drafts.set(node, draft);
+    const held = this.#drafts.get(node) ?? draft(view);
+    if (held.sending) return "refused";
+    this.#drafts.set(node, held);
     if (view.face !== seen.face) {
-      draft.earlier = true;
+      held.earlier = true;
       this.#touched(node);
       return "changed";
     }
     // Only what the form as it is now asks, in a way it takes, is sent.
     let unfit = false;
     const misformed: string[] = [];
-    for (const [key, value] of Object.entries(draft.values)) {
+    for (const [key, value] of Object.entries(held.values)) {
       const field = fields.find((one) => one.key === key);
       if (field && (fits(field, value) || empty(value))) continue;
       // What its person typed here, into this question, stays for them to mend. Anything else is no answer to it.
       if (field && takes(field, value)) {
-        misformed.push(`${field.label} is not a ${field.is === "date" ? "day" : "figure"}`);
+        misformed.push(`${labelOf(field)} is not a ${field.asks === "date" ? "day" : "figure"}`);
         continue;
       }
-      draft.unsent.push({ label: draft.labels[key] ?? key, value });
-      delete draft.values[key];
-      draft.earlier = unfit = true;
+      held.unsent.push({ label: held.labels[key] ?? key, says: saidOf(value, held.choices[key]) });
+      delete held.values[key];
+      held.earlier = unfit = true;
     }
-    const missing = fields.filter((field) => field.needed && empty(draft.values[field.key]));
-    if (unfit) draft.trouble = "Some answers no longer fit this form. Read it over, then send.";
-    else if (misformed.length > 0) draft.trouble = `${misformed.join(", ")}.`;
-    else if (missing.length > 0) draft.trouble = `Still needed: ${missing.map(({ label }) => label).join(", ")}.`;
-    else delete draft.trouble;
-    if (draft.trouble !== undefined) {
+    const missing = fields.filter((field) => field.needed && empty(held.values[field.key]));
+    if (unfit) held.trouble = "Some answers no longer fit this form. Read it over, then send.";
+    else if (misformed.length > 0) held.trouble = `${misformed.join(", ")}.`;
+    else if (missing.length > 0) held.trouble = `Still needed: ${missing.map(labelOf).join(", ")}.`;
+    else delete held.trouble;
+    if (held.trouble !== undefined) {
       this.#touched(node);
       return "refused";
     }
-    const sent: Filled[] = fields.flatMap(({ key }) => (empty(draft.values[key]) ? [] : [{ key, value: draft.values[key] as Value }]));
-    const edits = draft.edits;
+    const sent: Filled[] = fields.flatMap(({ key }) => (empty(held.values[key]) ? [] : [{ key, value: held.values[key] as Value }]));
+    const edits = held.edits;
     const reading = this.#reading;
-    draft.sending = true;
+    held.sending = true;
     this.#touched(node);
     const outcome = await this.act(node, seen, { sent });
-    draft.sending = false;
+    held.sending = false;
     // The reading may have ended since the answer came: nothing is made of it, and what was typed stays.
     if (reading !== this.#reading) return "over";
     // What was typed since, or into another node of this name, is not what was sent.
-    const still = this.#drafts.get(node) === draft;
-    if (outcome === "acted" && still && draft.edits === edits) this.#drafts.delete(node);
-    else if (outcome === "changed") draft.earlier = true;
+    const still = this.#drafts.get(node) === held;
+    if (outcome === "acted" && still && held.edits === edits) this.#drafts.delete(node);
+    else if (outcome === "changed") held.earlier = true;
     if (still) this.#touched(node);
     return outcome;
   }
 
   /** Lays a draft against a form as it is now: what its fields take stays in it, and the rest is listed as not sent. */
   #lay(view: NodeView): void {
-    const draft = this.#drafts.get(view.node);
-    if (!draft) return;
-    if (draft.made !== view.made) return void this.#drafts.delete(view.node);
-    if (draft.face === view.face) return;
+    const held = this.#drafts.get(view.node);
+    if (!held) return;
+    if (held.made !== view.made) return void this.#drafts.delete(view.node);
+    if (held.face === view.face) return;
     const fields = propsOf(view, "form")?.fields ?? [];
-    for (const [key, value] of Object.entries(draft.values)) {
+    for (const [key, value] of Object.entries(held.values)) {
       const field = fields.find((one) => one.key === key);
-      const label = draft.labels[key] ?? key;
-      if (field) draft.labels[key] = field.label;
-      if (field && fits(field, value)) continue;
+      const label = held.labels[key] ?? key;
+      const among = held.choices[key] ?? [];
+      if (field) held.labels[key] = labelOf(field);
+      // A choice is carried by its words: its place among the others may be another now.
+      const moved = field && "picked" in value ? carried(value.picked, among, field.choices ?? []) : undefined;
+      const now = moved ? { picked: moved.still } : value;
+      if (field && fits(field, now) && !moved?.lost.length) {
+        held.values[key] = now;
+        held.choices[key] = field.choices ?? [];
+        continue;
+      }
       // Of several choices, those the field still has stay where it still takes several.
-      const still = field?.is === "many" && "picked" in value ? value.picked.filter((picked) => field.choices?.some((choice) => choice.key === picked)) : [];
-      const lost = "picked" in value ? { picked: value.picked.filter((picked) => !still.includes(picked)) } : value;
-      draft.unsent.push({ label, value: lost });
-      if (still.length > 0) draft.values[key] = { picked: still };
-      else delete draft.values[key];
+      const still = field?.asks === "many" && moved ? moved.still : [];
+      held.unsent.push({ label, says: moved ? (still.length > 0 ? moved.lost : [...moved.still.map((at) => field?.choices?.[at] as string), ...moved.lost]).join(", ") : saidOf(value, among) });
+      if (still.length > 0) {
+        held.values[key] = { picked: still };
+        held.choices[key] = field?.choices ?? [];
+      } else delete held.values[key];
     }
-    draft.face = view.face;
-    draft.earlier = true;
-    draft.edits++;
+    held.face = view.face;
+    held.earlier = true;
+    held.edits++;
   }
 }
