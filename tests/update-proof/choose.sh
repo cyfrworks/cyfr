@@ -26,6 +26,9 @@
 # The run passes the 50 newest published releases (`gh release list
 # --limit 50`): a release on head's schema older than those fifty is not
 # found, and the base is the old side instead.
+#
+# Under RELEASE_BOOT_STACK=v2 both are choose-v2.sh's, for a home of V2: its
+# migrations are other files, and its base is pinned.
 
 MIGRATIONS=apps/arca/priv/repo/migrations
 
@@ -68,3 +71,8 @@ old_side() {
   echo "base $base"
   echo "the old side is $(git -C "$repo" rev-parse --short=12 "$base"), the oldest commit of head's first-parent line with head's schema (${schema:0:12}), since no published release shares it (${newest:-no release is published})"
 }
+
+if [ "${RELEASE_BOOT_STACK:-}" = v2 ]; then
+  # shellcheck source=tests/update-proof/choose-v2.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/choose-v2.sh"
+fi

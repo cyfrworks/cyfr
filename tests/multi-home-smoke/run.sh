@@ -33,7 +33,12 @@
 # failures: `unsigned` has the stranger sign beta.test, so every browser
 # refuses beta and the smoke fails; `silent` stops beta's server before the
 # browsers start, so the run fails naming the cell.
+# With RELEASE_BOOT_STACK=v2 it is run-v2.sh, whose header says what it shows.
 set -euo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/run-v2.sh" "$@"
+fi
 
 FAULT="${MULTI_HOME_SMOKE_FAULT:-}"
 case "$FAULT" in

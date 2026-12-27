@@ -94,7 +94,7 @@ jobs:
         include:
           - name: amd64
             runner: ubuntu-latest
-            suites: workspace enterprise keeper runner codex hostd harness stack prism-rings locus slice teller shared-thread chat card consent
+            suites: workspace enterprise keeper runner codex hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update
           # The slice's proof needs Chrome, which has no build for it, and
           # locus-arm64.yml builds the carried image there.
           - name: arm64
