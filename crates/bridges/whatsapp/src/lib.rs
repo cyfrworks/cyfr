@@ -55,10 +55,11 @@ impl ChatBridge for WhatsApp {
 
     /// Every number has a path of its own, and one stands here for them all.
     fn needs(&self) -> Vec<Need> {
-        let messages = format!("{VERSION}/0/messages");
+        // Which number it sends from comes with a chat, and is not known
+        // before there is one.
         vec![Need {
             with: Credential::Bot,
-            to: self.base.takes(Method::Post, Some(&messages)),
+            to: self.base.takes(Method::Post, Some(VERSION)),
         }]
     }
 

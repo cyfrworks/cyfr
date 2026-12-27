@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use prima::chat::{BridgeResponse, Button, ChatVerdict, Inbound, Press, Said, Sender};
-use prima::dest::{Scheme, Target};
+use prima::dest::{Destination, Scheme, Target};
 use prima::testkit::chat::{Played, Transcript, done, names};
 use prima::{CardId, StandingId};
 use serde_json::{Value as Json, json};
@@ -540,9 +540,35 @@ fn it_needs_a_token_that_may_go_wherever_a_session_is_come_back_to() {
         (
             &json!(["discord.com"]),
             &json!(["POST"]),
-            &json!(["/api/v10/channels/0/messages"])
+            &json!(["/api/v10"])
         )
     );
+    // It says something in a channel, and answers a press where that is
+    // answered: neither is known as a chat is paired.
+    let mut bound = says.clone();
+    let mut bound = |path: &str| -> Destination {
+        bound["paths"] = json!([path]);
+        serde_json::from_value(bound.clone()).unwrap()
+    };
+    let channel = format!("/api/v10/channels/{CHAT}/messages");
+    for path in [&*channel, "/api/v10/interactions/1/token/callback"] {
+        let sent = Target {
+            scheme: Scheme::Https,
+            host: "discord.com",
+            port: 443,
+            method: Method::Post,
+            path,
+        };
+        assert!(needs[0].to.covers(&sent), "{path}");
+    }
+    assert!(needs[0].to.is_within(&bound("/api/v10")));
+    for path in [
+        "/api/v10/channels/0/messages",
+        "/api/v10/channels",
+        "/api/v9",
+    ] {
+        assert!(!needs[0].to.is_within(&bound(path)), "{path}");
+    }
     assert_eq!(
         (&opens["hosts"], &opens["methods"], &opens["paths"]),
         (

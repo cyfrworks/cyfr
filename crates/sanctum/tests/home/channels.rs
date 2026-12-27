@@ -246,8 +246,8 @@ fn chats() -> Chats {
     gateway.hosts.push(below);
     let (bot, opener) = (Credential::Bot, Credential::Opener);
     let slack = |method| post("slack.com", Some(method));
-    let discord = post("discord.com", Some("api/v10/channels/0/messages"));
-    let whatsapp = post("graph.facebook.com:8443", Some("v27.0/0/messages"));
+    let discord = post("discord.com", Some("api/v10"));
+    let whatsapp = post("graph.facebook.com:8443", Some("v27.0"));
     [
         (
             Platform::Telegram,
@@ -377,13 +377,35 @@ fn misbound() -> Vec<Misbound> {
             &["/api"],
             &["GET", "the path /,"],
         ),
+        // Which channel it speaks in is not known before it is paired, and no
+        // one of them is the others.
+        discord(
+            &["discord.com", "*.discord.gg"],
+            &["GET", "POST"],
+            &["/api/v10/channels/0/messages"],
+            &["POST", "to discord.com at the path /api/v10,"],
+        ),
         of(
             Platform::WhatsApp,
             "bot",
             sent_to(&["graph.facebook.com"], &["POST"], &[]),
-            &["graph.facebook.com:8443", "/v27.0/0/messages"],
+            &["graph.facebook.com:8443", "the path /v27.0,"],
+        ),
+        // And so for the number it writes from.
+        of(
+            Platform::WhatsApp,
+            "bot",
+            whatsapp(&["/v27.0/0/messages"]),
+            &["graph.facebook.com:8443", "the path /v27.0,"],
         ),
     ]
+}
+
+/// What a token of WhatsApp's may be sent to, where its API is another's.
+fn whatsapp(paths: &[&str]) -> Value {
+    let mut to = sent_to(&["graph.facebook.com"], &["POST"], paths);
+    to["port"] = 8443.into();
+    to
 }
 
 /// Those that may go everywhere the platform's bridge sends them.
@@ -393,11 +415,7 @@ fn bound(platform: Platform) -> [Value; 2] {
         Platform::Slack => sent_to(&["slack.com"], &["POST"], &["/api"]),
         // The one below covers the gateway too.
         Platform::Discord => sent_to(&["discord.com", "*.discord.gg"], &["GET", "POST"], &[]),
-        Platform::WhatsApp => {
-            let mut to = sent_to(&["graph.facebook.com"], &["POST"], &["/v27.0"]);
-            to["port"] = 8443.into();
-            to
-        }
+        Platform::WhatsApp => whatsapp(&["/v27.0"]),
     };
     [bot, sent_to(&["slack.com"], &["POST"], &["/api"])]
 }
@@ -435,6 +453,29 @@ async fn a_chat_is_paired_by_a_credential_that_may_go_where_its_bridge_sends_it(
         let paired = home.asks_to_pair(&me, platform).await;
         let carried: Vec<_> = home.carried().await.into_iter().map(|it| it.0).collect();
         assert_eq!(carried, [paired.channel], "{platform:?}");
+    }
+    // The Gateway is at the root of its own name, so that a path of the API's
+    // goes with that one.
+    for (platform, to) in [
+        (Platform::WhatsApp, whatsapp(&[])),
+        (
+            Platform::Discord,
+            sent_to(
+                &["discord.com", "*.discord.gg"],
+                &["GET", "POST"],
+                &["/api/v10", "/"],
+            ),
+        ),
+    ] {
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let entry = EntryId::mint(1, [77; 10]).to_string();
+        let kept = opener(&entry, to);
+        testing::store(&home.sanctum, person_of(&me), CredentialKind::Chat, kept).await;
+        let mut args = pairing(platform);
+        args["bot"] = entry.into();
+        // It is asked to sign for it, and nothing is lacking.
+        asked(home.pair(&me, raw(args)).await);
     }
     for (nth, misbound) in misbound().into_iter().enumerate() {
         let Misbound {

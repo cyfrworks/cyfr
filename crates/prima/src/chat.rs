@@ -551,7 +551,11 @@ impl Base {
         let authority = authority.and_then(|rest| rest.strip_suffix('/'));
         let authority = authority.ok_or(InvalidBase)?;
         let (host, port) = match authority.split_once(':') {
-            Some((host, port)) => (host, port.parse().map_err(|_| InvalidBase)?),
+            // A number reads with a sign too, and no address has one.
+            Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => {
+                (host, port.parse().map_err(|_| InvalidBase)?)
+            }
+            Some(_) => return Err(InvalidBase),
             None => (authority, 443),
         };
         let host = HostPattern::parse(&host.to_ascii_lowercase());
@@ -779,6 +783,9 @@ mod tests {
             "https://bots.example:65536/",
             "https://bots.example:443:443/",
             "https://bots.example:/",
+            "https://bots.example:+443/",
+            "https://bots.example:-443/",
+            "https://bots.example: 443/",
             "api.telegram.org/",
             "",
         ] {

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use prima::chat::{Button, ChatVerdict, Inbound, Press, Said};
+use prima::dest::{Destination, Scheme, Target};
 use prima::testkit::chat::{Transcript, done, names};
 use prima::{CardId, StandingId};
 
@@ -313,15 +314,34 @@ fn it_is_a_bridge_the_gateway_can_hold_and_is_asked_for_nothing() {
     assert_eq!(done(async { 1 }), 1);
 }
 
+/// The number a message is sent from is in its path, and no pairing knows it:
+/// a token that may go to one number alone is not one for every other.
 #[test]
-fn it_needs_a_token_that_may_go_where_it_sends_a_number_s_messages() {
+fn it_needs_a_token_that_may_go_where_it_sends_any_number_s_messages() {
     let [Need { with, to }] = &bridge().needs()[..] else {
         panic!("it has one token")
     };
     assert_eq!(*with, Credential::Bot);
-    let to = serde_json::to_value(to).unwrap();
-    assert_eq!(to["hosts"], serde_json::json!(["graph.facebook.com"]));
-    assert_eq!(to["methods"], serde_json::json!(["POST"]));
-    let path = format!("/{VERSION}/0/messages");
-    assert_eq!(to["paths"], serde_json::json!([path]));
+    let mut to_value = serde_json::to_value(to).unwrap();
+    assert_eq!(to_value["hosts"], serde_json::json!(["graph.facebook.com"]));
+    assert_eq!(to_value["methods"], serde_json::json!(["POST"]));
+    let mut bound = |paths: &[&str]| -> Destination {
+        to_value["paths"] = serde_json::json!(paths);
+        serde_json::from_value(to_value.clone()).unwrap()
+    };
+    let sent = Target {
+        scheme: Scheme::Https,
+        host: "graph.facebook.com",
+        port: 443,
+        method: Method::Post,
+        path: "/v27.0/100000000000002/messages",
+    };
+    for paths in [&["/v27.0"][..], &["/"], &[]] {
+        let bound = bound(paths);
+        assert!(to.is_within(&bound) && bound.covers(&sent), "{paths:?}");
+    }
+    for path in ["/v27.0/0/messages", "/v27.0/0", "/v21.0", "/v27"] {
+        let bound = bound(&[path]);
+        assert!(!to.is_within(&bound) && !bound.covers(&sent), "{path}");
+    }
 }

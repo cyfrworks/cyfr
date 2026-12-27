@@ -27,6 +27,9 @@ use wire::{Heard, Place};
 /// Where Discord's API is, and where a bot first asks for a socket.
 pub const API: &str = "https://discord.com/";
 pub const GATEWAY: &str = "https://gateway.discord.gg/";
+
+/// Where the version of the API this bridge speaks is.
+const REST: &str = "api/v10";
 /// Where Discord has a bot come back to a session: at a name of its choosing
 /// below this one.
 const RESUMES_BELOW: &str = "*.discord.gg";
@@ -60,7 +63,7 @@ impl Discord {
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
         Ok(BridgeRequest {
             method: Method::Post,
-            url: self.api.at(&format!("api/v10/{path}")),
+            url: self.api.at(&format!("{REST}/{path}")),
             headers: vec![
                 header("content-type", "application/json"),
                 header("user-agent", AGENT),
@@ -184,9 +187,9 @@ impl ChatBridge for Discord {
     /// all. A socket that may not be come back to loses what was written
     /// while there was none.
     fn needs(&self) -> Vec<Need> {
-        let says = self
-            .api
-            .takes(Method::Post, Some("api/v10/channels/0/messages"));
+        // It posts to a chat's channel, and to whatever a press is answered
+        // at, neither of which is known before there is one.
+        let says = self.api.takes(Method::Post, Some(REST));
         let mut opens = self.gateway.takes(Method::Get, Some(""));
         opens.hosts.extend(HostPattern::parse(RESUMES_BELOW));
         [says, opens]
