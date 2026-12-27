@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+# shellcheck shell=bash
+#
+# The V2 side of choose.sh, sourced by it under RELEASE_BOOT_STACK=v2: it
+# defines again what choose.sh defines, under the same names, for a home that
+# is `cyfrd`'s.
+#
+#   schema_of REPO COMMIT
+#       Which schema the tree of COMMIT gives a home: the SHA-256, in lowercase
+#       hex, of every migration a home is opened with, its path, a newline and
+#       its bytes, folder after folder as V2_MIGRATIONS has them and in name
+#       order within one. Those are Arca's own and each domain's of
+#       crates/cyfrd/src/opening.rs DOMAINS, which choose-v2-test.sh holds this
+#       list to. It is read from the tree alone and is no fingerprint a program
+#       answers: two trees share a schema exactly when these are equal, and
+#       what a release runs on is what its image says (`cyfrd admin schema`),
+#       which the proof compares between its two sides.
+#   v2_base REPO
+#       The commit tests/update-proof/v2-base pins: the first of main whose
+#       home is on the schema a release has and that installs whole. Nothing
+#       older is ever the old side.
+#   v2_base_holds REPO HEAD MAIN
+#       Fails, saying why, unless that commit is on the first-parent line of
+#       MAIN, is HEAD or before it, and has HEAD's schema. A migration that is
+#       added after it moves the base, and the pin is then moved by whoever
+#       adds it.
+#   old_side REPO HEAD [TAG...]
+#       The old side, given the published releases' tags newest first: the
+#       newest of them that is of this stack and whose schema is HEAD's
+#       (`release TAG`), else the base (`base COMMIT`): the pinned commit, or
+#       the first after it on HEAD's first-parent line from which every commit
+#       to HEAD has HEAD's schema. A HEAD the pinned commit is not before has
+#       no old side. A release whose tree still has the other
+#       stack's migrations is that stack's, and is passed over: no install of
+#       it becomes a home of this one. The two lines printed are choose.sh's.
+
+# Where a home's migrations are, in the order they are digested.
+V2_MIGRATIONS=(
+  crates/arca/src/schema
+  crates/sanctum/migrations
+  crates/compendium/migrations
+  crates/opus/migrations
+  crates/aqua/migrations
+  crates/aqua-memory/migrations
+  crates/emissary/migrations
+)
+# What only a tree of the other stack has.
+V2_OTHER_STACK=apps/arca/priv/repo/migrations
+V2_BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/v2-base"
+
+schema_of() {
+  python3 -I - "$1" "$2" "${V2_MIGRATIONS[@]}" <<'PY'
+import hashlib, subprocess, sys
+repo, commit, *folders = sys.argv[1:]
+def git(*args, check=True):
+    return subprocess.run(["git", "-C", repo, *args], check=check, capture_output=True)
+digest = hashlib.sha256()
+for folder in folders:
+    # A tree from before a domain had any has no such folder.
+    listed = git("ls-tree", "--name-only", f"{commit}:{folder}", check=False)
+    if listed.returncode != 0:
+        git("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+        continue
+    for name in sorted(n for n in listed.stdout.decode().splitlines() if n.endswith(".sql")):
+        path = f"{folder}/{name}"
+        digest.update(path.encode() + b"\n" + git("cat-file", "blob", f"{commit}:{path}").stdout)
+print(digest.hexdigest())
+PY
+}
+
+v2_base() {
+  local pin
+  pin="$(cat "$V2_BASE" 2>/dev/null)" || { echo "there is no ${V2_BASE##*/}" >&2; return 1; }
+  [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "${V2_BASE##*/} is to be one commit's whole name and nothing else" >&2; return 1; }
+  git -C "$1" rev-parse -q --verify "$pin^{commit}" || { echo "${V2_BASE##*/} names $pin, which is no commit here" >&2; return 1; }
+}
+
+# Whether COMMIT is on the first-parent line of TIP in REPO. The whole line is
+# read: one that stops at the first match ends git by a signal, which a caller
+# that minds a pipe's every part takes for no match.
+v2_on_line() {
+  [ "$(git -C "$1" rev-list --first-parent "$3" 2>/dev/null | grep -cx "$2")" = 1 ]
+}
+
+# Fails, saying so, unless the pinned commit PIN is HEAD or before it in REPO.
+v2_before() {
+  git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null || {
+    echo "${V2_BASE##*/} names ${2:0:12}, which $3 does not come after"
+    return 1
+  }
+}
+
+v2_base_holds() {
+  local repo="$1" head="$2" main="$3" pin
+  pin="$(v2_base "$repo")" || return 1
+  v2_on_line "$repo" "$pin" "$main" || {
+    echo "${V2_BASE##*/} names ${pin:0:12}, which is not on the first-parent line of $main"
+    return 1
+  }
+  v2_before "$repo" "$pin" "$head" || return 1
+  [ "$(schema_of "$repo" "$pin")" = "$(schema_of "$repo" "$head")" ] || {
+    echo "${V2_BASE##*/} names ${pin:0:12}, whose schema is $(schema_of "$repo" "$pin" | cut -c1-12), and $head has $(schema_of "$repo" "$head" | cut -c1-12): whoever changed a migration moves the pin to the first commit of main that has it"
+    return 1
+  }
+}
+
+old_side() {
+  local repo="$1" head="$2" schema tag commit newest="" changed parent pin base
+  shift 2
+  schema="$(schema_of "$repo" "$head")" || return 1
+  pin="$(v2_base "$repo")" || return 1
+  v2_before "$repo" "$pin" "$head" >&2 || return 1
+  for tag in "$@"; do
+    commit="$(git -C "$repo" rev-parse -q --verify "refs/tags/$tag^{commit}")" || continue
+    ! git -C "$repo" cat-file -e "$commit:$V2_OTHER_STACK" 2>/dev/null || continue
+    [ -n "$newest" ] || newest="$tag, whose schema is $(schema_of "$repo" "$commit" | cut -c1-12)"
+    if [ "$(schema_of "$repo" "$commit")" = "$schema" ]; then
+      echo "release $tag"
+      echo "the old side is release $tag, the newest published release whose schema is head's (${schema:0:12})"
+      return 0
+    fi
+  done
+  base="$pin"
+  while read -r changed; do
+    [ -n "$changed" ] || continue
+    parent="$(git -C "$repo" rev-parse -q --verify "$changed^1")" || break
+    if [ "$(schema_of "$repo" "$parent")" != "$schema" ]; then
+      base="$changed"
+      break
+    fi
+  done < <(git -C "$repo" log --first-parent --format=%H "$pin..$head" -- "${V2_MIGRATIONS[@]}")
+  echo "base $base"
+  if [ "$base" = "$pin" ]; then
+    echo "the old side is ${base:0:12}, the base ${V2_BASE##*/} pins, from which every commit to head has head's schema (${schema:0:12}), since no published release of this stack shares it (${newest:-none is published})"
+  else
+    echo "the old side is ${base:0:12}, the first commit after the pinned base with head's schema (${schema:0:12}), since no published release of this stack shares it (${newest:-none is published})"
+  fi
+}
