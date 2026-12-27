@@ -4,18 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CyfrError, type Page, connect } from "../src/cyfr.ts";
-
-/** A page whose parent is `parent`, and what posts a message to it. */
-function page() {
-  const parent = {};
-  let heard: (event: MessageEvent) => void = () => {};
-  let late: () => void = () => {};
-  const window: Page = { parent, addEventListener: (_type, listener) => void (heard = listener) };
-  const cyfr = connect(window, (_ms, run) => void (late = run));
-  const post = (source: unknown, data: unknown, ports: MessagePort[]) => heard({ source, data, ports } as unknown as MessageEvent);
-  return { cyfr, parent, post, late: () => late() };
-}
+import { CyfrError } from "../src/cyfr.ts";
+import { page } from "./page.ts";
 
 function next(port: MessagePort): Promise<unknown> {
   return new Promise((resolve) => {
@@ -109,9 +99,9 @@ test("a call that names no reagent, or hears with no function, is refused unsent
 });
 
 test("a page no port came to is no frame", async () => {
-  const { cyfr, parent, post, late } = page();
+  const { cyfr, parent, post, pass } = page();
   const waiting = cyfr.invoke("r:local.http:2.0.4", "api#fetch");
-  late();
+  pass(30_000);
   await assert.rejects(waiting, { code: "no_frame" });
   await assert.rejects(cyfr.invoke("r:local.http:2.0.4", "api#fetch"), { code: "no_frame" });
   const { port1: kernel, port2: frame } = new MessageChannel();
