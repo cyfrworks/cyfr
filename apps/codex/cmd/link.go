@@ -143,7 +143,7 @@ func linkSwitched(ctx context.Context, out io.Writer, app bool) func(stackEngine
 		switch {
 		case !head.Link():
 			fmt.Fprintln(out, "The CYFR app no longer reaches this server through its link.")
-		case !stackRuns(ctx, e, "cyfr"):
+		case !stackRuns(ctx, e, endpointService):
 			if !app {
 				fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.")
 			}
@@ -284,7 +284,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 			return err
 		}
 	}
-	running := stackRuns(ctx, e, "cyfr", "link")
+	running := stackRuns(ctx, e, endpointService, "link")
 	if running {
 		if err := e.Hold(rotateCause); err != nil {
 			return fmt.Errorf("cyfr access link rotate could not record that it starts CYFR again (%v). Nothing was changed.", engineFailure(err))
@@ -401,19 +401,16 @@ func erased(out io.Writer, line string) string {
 // errWaitStopped is a wait for the link ended before the link was ready.
 var errWaitStopped = errors.New("the wait for it was stopped")
 
-// linkMarker begins the line linkExpr prints: the link the endpoint holds
-// for its one open CYFR (Sanctum.Link.link/1), empty before the CYFR is
-// open or the link service has sent it.
-const (
-	linkMarker = "CYFR_LINK_TEXT="
-	linkExpr   = `IO.puts("CYFR_LINK_TEXT=" <> (case Cyfr.Instances.open_instances() do [instance] -> Sanctum.Link.link(instance); _ -> nil end || ""))`
-)
+// linkMarker begins the line the endpoint's link read prints (linkRead):
+// the link the endpoint holds for its one open CYFR, empty before the CYFR
+// is open or the link service has sent it.
+const linkMarker = "CYFR_LINK_TEXT="
 
-// endpointLink is the link the running cyfr holds, read through its own
-// node: a link with no role, which carries the server's pre-shared key, so
+// endpointLink is the link the running cyfr holds, read from the server
+// itself: a link with no role, which carries the server's pre-shared key, so
 // nothing of the answer is logged.
 func endpointLink(ctx context.Context, e stackEngine, head access.Head) (link.Link, error) {
-	answer, err := composeRead(ctx, e, head, "exec", "-T", "cyfr", "bin/cyfr", "rpc", linkExpr)
+	answer, err := composeRead(ctx, e, head, append([]string{"exec", "-T", endpointService}, linkRead...)...)
 	if err != nil {
 		return link.Link{}, fmt.Errorf("the server did not answer: %v", err)
 	}

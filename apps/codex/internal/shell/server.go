@@ -556,7 +556,7 @@ var actions = map[string]action{
 	// nothing more; one still drawn (a refused PIN or prompt) is shown
 	// again, and any other end says why and closes.
 	"/confirm/decide": {run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		confirmed := srv.Shell.Decide(ctx, string(f.get("ref")), string(f.get("decision")) == "confirm", f.get("secret"))
+		confirmed := srv.Shell.Decide(ctx, string(f.get("ref")), string(f.get("card")), string(f.get("decision")) == "confirm", f.get("secret"))
 		v, ok := srv.Shell.confirmView(ctx, string(f.get("ref")))
 		if !ok || stale(ctx) {
 			srv.gaveUp(ctx, w, r)

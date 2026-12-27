@@ -25,6 +25,7 @@ mod notes;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
+pub mod seed;
 mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;

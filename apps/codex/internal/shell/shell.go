@@ -35,7 +35,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -45,7 +44,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,7 +55,6 @@ import (
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
-	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/presence"
 	"github.com/cyfr/codex/internal/refusal"
 )
@@ -214,8 +211,9 @@ type PendingConfirm struct {
 	// OneStep is the CYFR's word, from its stored record alone, that this
 	// device's own press asked for a change CYFR ships: its proof's system
 	// prompt is the one step, and no window is shown where the device has
-	// one (confirmation.pending's one_step).
+	// one.
 	OneStep bool
+	card    card
 	drawn   time.Time
 }
 
@@ -284,30 +282,6 @@ func (p *PendingConfirm) Asked() string {
 		return "a request at " + name
 	}
 	return ""
-}
-
-// PendingPasskey is a passkey a browser asks to add to the account, as the
-// shell drew it from the CYFR: its ref, the key read as the log reads one,
-// the short code derived here from its kid, the digest of the whole key
-// (every field its add_key holds) that the page's form carries back, and
-// when it was drawn.
-type PendingPasskey struct {
-	Ref    string
-	Key    account.Key
-	Code   string
-	Digest string
-	drawn  time.Time
-}
-
-// keyDigest is the digest a passkey page binds its approval to: SHA-256 of
-// the JCS bytes of the key's whole map, unpadded base64url.
-func keyDigest(k account.Key) string {
-	raw, err := account.JCS(k.Map())
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
-	return account.B64(sum[:])
 }
 
 // making is an account being made from this device: the attempt, the
@@ -2482,13 +2456,12 @@ func (s *Shell) reserve(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var asked ops.SessionUnlockAnswer
-	if err := json.Unmarshal(raw, &asked); err != nil {
+	challenge, err := unlockChallenge(raw)
+	if err != nil {
 		return "", ErrRefused
 	}
 	// The challenge is the device proof protocol's own JSON, which
 	// Challenge reads and checks; nothing is signed without it.
-	challenge, _ := asked.Challenge.Get()
 	c, err := Challenge(challenge, "unlock", s.binding())
 	if err != nil {
 		return "", err
@@ -2515,14 +2488,8 @@ func (s *Shell) reserve(ctx context.Context) (string, error) {
 	// CYFR issued a ticket: one this device cannot read, or one for
 	// another session, is not a refusal of its proof. The lock kept above
 	// still retires the session reserved.
-	var got ops.SessionUnlockAnswer
-	if err := json.Unmarshal(raw, &got); err != nil {
-		return "", errTicketUnread
-	}
-	ticket, hasTicket := got.Ticket.Get()
-	id, hasSession := got.SessionId.Get()
-	_, hasExpiry := got.ExpiresAt.Get()
-	if !hasTicket || !hasSession || !hasExpiry || ticket == "" || id != session {
+	ticket, ok := unlockTicket(raw, session)
+	if !ok {
 		return "", errTicketUnread
 	}
 	if !s.current() {
@@ -2703,18 +2670,16 @@ func (s *Shell) watched() error {
 	return nil
 }
 
-// What a locked device says where it is asked to confirm or approve.
-const (
-	unlockToConfirm = "Unlock this device first, then confirm the change again from the page that asked."
-	unlockToApprove = "Unlock this device first, then approve the passkey again in Settings, under Devices."
-)
+// unlockToConfirm is what a locked device says where it is asked to
+// confirm.
+const unlockToConfirm = "Unlock this device first, then confirm the change again from the page that asked."
 
 // confirmWindow is how long a drawn confirmation or passkey request may
 // wait for the PIN.
 const confirmWindow = 60 * time.Second
 
 // Draw fetches the confirmation ref names from the CYFR over the channel
-// (confirmation.pending), its preview, and shows it on this device's own
+// (pending), its preview, and shows it on this device's own
 // page. Nothing a browser sent is drawn but the ref. It answers whether
 // the CYFR holds no such confirmation: one made or ended already.
 func (s *Shell) Draw(ctx context.Context, ref string) (gone bool) {
@@ -2751,103 +2716,24 @@ func (s *Shell) Draw(ctx context.Context, ref string) (gone bool) {
 	return false
 }
 
-// errNoConfirmation is a confirmation.pending answer that holds no record
+// errNoConfirmation is the CYFR's answer to pending that holds no record
 // by the name asked: none, several, or another's.
 var errNoConfirmation = errors.New("That change was made or ended already, so there is nothing to confirm.")
 
-// errUnreadableConfirmation is a confirmation.pending answer this device
+// errUnreadableConfirmation is an answer to pending this device
 // cannot read: a confirmation waits, and nothing of it is drawn or signed.
 var errUnreadableConfirmation = errors.New("CYFR holds a confirmation by that name that this device cannot read. Nothing is shown, and nothing is signed.")
 
-// pending reads ref's record from the CYFR: what this device draws
-// before it signs.
-func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error) {
-	raw, err := s.ch.Call(ctx, "confirmation.pending", map[string]any{"request": ref})
-	if err != nil {
-		return nil, err
-	}
-	var got ops.ConfirmationPendingAnswer
-	if err := json.Unmarshal(raw, &got); err != nil {
-		return nil, errUnreadableConfirmation
-	}
-	if len(got.Confirmations) != 1 || got.Confirmations[0].Ref != ref {
-		return nil, errNoConfirmation
-	}
-	r := got.Confirmations[0]
-	preview, err := values(r.Preview)
-	if err != nil {
-		return nil, errUnreadableConfirmation
-	}
-	asker, err := values(r.Asker)
-	if err != nil {
-		return nil, errUnreadableConfirmation
-	}
-	var words *Words
-	if r.Words != nil {
-		words = &Words{Title: r.Words.Title, Sentence: r.Words.Sentence}
-	}
-	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: preview, Asker: asker,
-		Words: words, OneStep: saysOneStep(r.OneStep), drawn: s.cfg.Now()}, nil
-}
-
-// saysOneStep is the CYFR's one_step, false where it says nothing of it: a
-// CYFR that marks no record so is the ordinary path.
-func saysOneStep(field ops.Field[bool]) bool {
-	one, _ := field.Get()
-	return one
-}
-
-// values reads each JSON value of an object the CYFR stored as given; a
-// value this device cannot read (a number past float64) reads nothing.
-func values(object map[string]json.RawMessage) (map[string]any, error) {
-	read := make(map[string]any, len(object))
-	for key, raw := range object {
-		var value any
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return nil, err
-		}
-		read[key] = value
-	}
-	return read, nil
-}
-
-// answer confirms the record ref by key (Prima.SignIn): the CYFR's
-// confirm request for it, asked on this device's channel
-// (confirmation.request), held to this CYFR and the confirm purpose, its
-// digest signed by key, and the answer {challenge, kid, sig} presented
-// (confirmation.confirm).
-func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
-	raw, err := s.ch.Call(ctx, "confirmation.request", map[string]any{"ref": ref})
-	if err != nil {
-		return err
-	}
-	// The request is Prima.SignIn's own JSON, which ReadRequest reads and
-	// checks; nothing is signed without it.
-	var got ops.ConfirmationRequestAnswer
-	var request any
-	if err := json.Unmarshal(raw, &got); err != nil || json.Unmarshal(got.Request, &request) != nil {
-		return errors.New("CYFR answered no request to sign")
-	}
-	r, err := account.ReadRequest(request)
-	if err != nil || r.Purpose != "confirm" || r.Audience != s.cfg.Address {
-		return errors.New("CYFR answered no request to sign")
-	}
-	answer, err := r.Answer(account.Kid(s.rec.PublicKey), key.Sign)
-	if err != nil {
-		return err
-	}
-	_, err = s.ch.Call(ctx, "confirmation.confirm", map[string]any{"ref": ref, "answer": answer})
-	return err
-}
-
-// Decide answers the drawn confirmation: cancelled, timed out or changed
-// at the CYFR since it was drawn, nothing is signed. Otherwise the PIN
+// Decide answers the drawn confirmation from the page that showed it,
+// which carries shown back: cancelled, answered by a page that showed
+// another one (stale), timed out or changed at the CYFR since it was
+// drawn, nothing is signed. Otherwise the PIN
 // opens the key afresh (the chip authorizes again; a passphrase decrypts
 // again; the system's prompt asks again, naming the change: Reason), never
 // the key this unlock holds, and that key signs the CYFR's
-// request, which confirmation.confirm presents. The page says what the
+// request, which answer presents. The page says what the
 // CYFR answered; confirmed is whether the CYFR took the confirmation.
-func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []byte) (confirmed bool) {
+func (s *Shell) Decide(ctx context.Context, ref, shown string, confirm bool, secret []byte) (confirmed bool) {
 	defer erase(secret)
 	ctx, give, ok := s.take(ctx)
 	if !ok {
@@ -2862,6 +2748,8 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 	case !confirm:
 		s.confirm = nil
 		s.say("Nothing was confirmed.")
+		return
+	case s.stale(drawn, shown):
 		return
 	case s.cfg.Now().Sub(drawn.drawn) >= confirmWindow:
 		s.confirm = nil
@@ -2901,7 +2789,7 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 	}
 	s.confirm = nil
 	if err != nil {
-		s.say("CYFR did not take the confirmation: %s", s.sentence(err))
+		s.say("%s", s.unconfirmed(err))
 		return
 	}
 	s.say("Confirmed on this device.")
@@ -2913,7 +2801,7 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 var errNotWaiting = errors.New("CYFR holds no passkey request by that name")
 
 // DrawPasskey fetches the passkey request ref names from the CYFR over the
-// channel (pairing.waiting) and shows it on this device's own page, with
+// channel (waiting) and shows it on this device's own page, with
 // the short code derived here from its key. Nothing a browser sent is
 // drawn but the ref, and the code the CYFR names is not read: the person
 // compares the one this device derives with the one the asking browser
@@ -2940,156 +2828,6 @@ func (s *Shell) DrawPasskey(ctx context.Context, ref string) {
 		return
 	}
 	s.passkey = p
-}
-
-// waiting reads ref's passkey request from the CYFR: what this device
-// draws before it signs. The key is read as the log reads one and must be
-// a passkey.
-func (s *Shell) waiting(ctx context.Context, ref string) (*PendingPasskey, error) {
-	if ref == "" {
-		return nil, errNotWaiting
-	}
-	raw, err := s.ch.Call(ctx, "pairing.waiting", map[string]any{"ref": ref})
-	if err != nil {
-		return nil, err
-	}
-	var got ops.PairingWaitingAnswer
-	if err := json.Unmarshal(raw, &got); err != nil || len(got.Waiting) != 1 || got.Waiting[0].Ref != ref {
-		return nil, errNotWaiting
-	}
-	// The key is the account log's own JSON, read as the log reads one.
-	var listed any
-	if err := json.Unmarshal(got.Waiting[0].Key, &listed); err != nil {
-		return nil, errNotWaiting
-	}
-	key, ok := account.ReadKey(listed)
-	if !ok || key.Kind != "passkey" {
-		return nil, errNotWaiting
-	}
-	digest := keyDigest(key)
-	if digest == "" {
-		return nil, errNotWaiting
-	}
-	return &PendingPasskey{Ref: ref, Key: key, Code: account.ShortCode(key.Kid), Digest: digest, drawn: s.cfg.Now()}, nil
-}
-
-// waitingSentence is what the person reads when a passkey request could
-// not be read from the CYFR.
-func (s *Shell) waitingSentence(err error) string {
-	if errors.Is(err, errNotWaiting) {
-		return "CYFR no longer holds that request, so nothing was added."
-	}
-	return s.sentence(err) + " Nothing was added."
-}
-
-// DecidePasskey answers the drawn passkey request from the page that
-// showed the key whose whole digest is digest (keyDigest): a page whose
-// key is no longer the one drawn under ref (drawn again since, with a key
-// that differs in any field, or not drawn any more), cancelled, timed out
-// or changed at the CYFR since it was drawn (read again by its ref, the
-// same whole key), signs nothing, and each is decided before the PIN is
-// opened.
-// Otherwise the PIN opens the key afresh, never the key this unlock holds,
-// and that key signs the add_key entry adding the key the page showed to
-// the account's log at its directory. The shell's one lock is held from
-// the check to the signature, so no draw lands between them. The page
-// says what happened. It answers whether the request is settled: the
-// account lists the passkey now, or the person cancelled it.
-func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve bool, secret []byte) bool {
-	defer erase(secret)
-	ctx, give, ok := s.take(ctx)
-	if !ok {
-		return false
-	}
-	defer give()
-	if s.ch == nil {
-		s.say(unlockToApprove)
-		return false
-	}
-	drawn := s.passkey
-	switch {
-	case drawn == nil || drawn.Ref != ref || digest == "" ||
-		subtle.ConstantTimeCompare([]byte(drawn.Digest), []byte(digest)) != 1:
-		s.say("That request changed since this window showed its code, so nothing was added. Approve it again in Settings, under Devices.")
-		return false
-	case !approve:
-		s.passkey = nil
-		s.say("Nothing was added.")
-		s.settle(ctx, ref)
-		return true
-	case s.cfg.Now().Sub(drawn.drawn) >= confirmWindow:
-		s.passkey = nil
-		s.say("That request waited too long, so nothing was added. Approve it again in Settings, under Devices.")
-		return false
-	}
-	now, err := s.waiting(ctx, ref)
-	if !s.current() {
-		return false
-	}
-	if err == nil && now.Digest != drawn.Digest {
-		err = errNotWaiting
-	}
-	if err != nil {
-		s.passkey = nil
-		s.say("%s", s.waitingSentence(err))
-		return false
-	}
-	fresh, err := s.fresh(ctx, s.rec, secret, "add the passkey "+drawn.Code+" to your account")
-	erase(secret) // before any network; the deferred one is every other exit's
-	if err != nil {
-		if errors.Is(err, errUnanswered) {
-			drawn.drawn = s.cfg.Now() // shown once more, for its button to ask again
-		}
-		return false
-	}
-	if !s.current() {
-		fresh.Erase()
-		return false
-	}
-	directory := s.rec.Directory
-	if directory == "" {
-		directory = s.cfg.Directory
-	}
-	d := account.Directory{URL: directory, Client: s.cfg.Client}
-	err = account.Approve(ctx, d, s.rec.Identifier, s.rec.PublicKey, fresh.Sign, drawn.Key, s.cfg.Now().UnixMilli())
-	fresh.Erase()
-	if !s.current() {
-		return false
-	}
-	s.passkey = nil
-	switch {
-	case err == nil:
-		s.say("Added to your account. The browser that asked signs in with its passkey now.")
-		s.settle(ctx, ref)
-		return true
-	case errors.Is(err, account.ErrListed):
-		s.say("Your account lists that passkey already.")
-		s.settle(ctx, ref)
-		return true
-	case errors.Is(err, account.ErrNotListed):
-		s.say("Your account does not list this device any more, so it cannot add a passkey.")
-	case errors.Is(err, account.ErrUnanswered):
-		s.say("Your account's answer did not arrive, so this device does not know whether the passkey was added. " +
-			"Sign in with it in the browser that asked, or look at your account's devices page, which lists every key.")
-	case errors.Is(err, account.ErrUnreachable):
-		s.say("Your account could not be reached just now. Nothing was added; approve it again in Settings, under Devices.")
-	default:
-		s.say("The passkey was not added: %s", s.sentence(err))
-	}
-	return false
-}
-
-// settle tells the CYFR that the person decided ref's passkey request
-// here, added or refused, so their open pages show it no longer. A CYFR
-// that does not hear it forgets the request when its time ends.
-func (s *Shell) settle(ctx context.Context, ref string) {
-	_, _ = s.ch.Call(ctx, "pairing.settle", map[string]any{"ref": ref})
-}
-
-// same is whether the confirmation at the CYFR is still the one drawn:
-// its operation and preview.
-func same(a, b *PendingConfirm) bool {
-	return a.Operation == b.Operation && reflect.DeepEqual(a.Preview, b.Preview)
 }
 
 func erase(bufs ...[]byte) {

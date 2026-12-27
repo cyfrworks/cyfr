@@ -29,14 +29,24 @@ use crate::tincture::rules::content_type;
 use crate::version::{Content, Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId};
 use crate::{Core, lock};
 
-/// The seed entries this release loads into an athanor.
-pub const SHIPPED: [&str; 3] = [
+/// The seed entries this release loads into an athanor: each the seed folder
+/// holds.
+pub const SHIPPED: [&str; 10] = [
+    "r:local.files:1.0.3",
+    "r:local.github-actions:1.1.0",
     "r:local.http:2.0.4",
     "r:local.openai:2.0.3",
+    "r:local.openrouter:2.0.4",
+    "t:local.canvas:0.15.6",
+    "t:local.kanban:1.4.1",
+    "t:local.overview:2.0.2",
+    "t:local.village:1.4.1",
     "t:local.weather-lookup:0.5.0",
 ];
 
 const MAX_DEPTH: usize = 8;
+/// Where a tincture's build keeps the packages it fetched.
+pub(crate) const FETCHED: &str = "node_modules";
 
 const MISSING: Refusal = Refusal::new(
     Class::Corrupt,
@@ -66,16 +76,16 @@ impl Shipped {
     }
 
     /// The version `entry` names, from the release's seed folder `root`,
-    /// under `entries/<namespace>/<kind>/<name>/<version>`.
+    /// under `entries/<namespace>/<kind>/<name>/<version>`. A link anywhere
+    /// below `root` refuses it: what a release ships is in its own folder.
     pub fn read(root: &Path, entry: &EntryRef) -> Result<Self, Refusal> {
         let version = entry.version().ok_or(MISSING)?;
         let kind = entry.kind.letter().to_string();
-        let folder = root
-            .join("entries")
-            .join(entry.namespace())
-            .join(kind)
-            .join(entry.name())
-            .join(version);
+        let mut folder = root.to_owned();
+        for part in ["entries", entry.namespace(), &kind, entry.name(), version] {
+            folder.push(part);
+            is_folder(&folder)?;
+        }
         let manifest = file(&folder.join(MANIFEST), MAX_MANIFEST_BYTES)?;
         let manifest = Manifest::read(entry, &manifest)?;
         let mut files = Files::new();
@@ -108,6 +118,12 @@ impl Shipped {
     }
 }
 
+/// A link to a folder is none.
+fn is_folder(path: &Path) -> Result<(), Refusal> {
+    let about = std::fs::symlink_metadata(path).map_err(|_| MISSING)?;
+    about.is_dir().then_some(()).ok_or(MISSING)
+}
+
 /// A file of at most `most` bytes. A link and a folder are no file.
 fn file(path: &Path, most: usize) -> Result<Vec<u8>, Refusal> {
     let about = std::fs::symlink_metadata(path).map_err(|_| MISSING)?;
@@ -122,13 +138,17 @@ fn file(path: &Path, most: usize) -> Result<Vec<u8>, Refusal> {
     (bytes.len() <= most).then_some(bytes).ok_or(TOO_LARGE)
 }
 
-/// Every file below `folder` that is `wanted`, by its path.
+/// Every file below `folder` that is `wanted`, by its path. What is neither a
+/// file nor a folder, a link above all, refuses them all, and so does a name
+/// that is no text. The packages a build fetched beside its sources are none
+/// of what is shipped.
 fn below(
     folder: &Path,
     bounds: crate::bundle::Bounds,
     wanted: &dyn Fn(&str) -> bool,
     files: &mut Files,
 ) -> Result<(), Refusal> {
+    is_folder(folder)?;
     let mut folders = vec![(folder.to_owned(), String::new(), 0)];
     while let Some((folder, name, depth)) = folders.pop() {
         if depth > MAX_DEPTH {
@@ -136,14 +156,18 @@ fn below(
         }
         for item in std::fs::read_dir(folder).map_err(|_| MISSING)? {
             let item = item.map_err(|_| MISSING)?;
-            let Some(named) = item.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
+            let named = item.file_name();
+            let named = named.to_str().ok_or(MISSING)?;
             let path = format!("{name}{named}");
+            // Of the item itself, whatever a link leads to.
             let kind = item.file_type().map_err(|_| MISSING)?;
             if kind.is_dir() {
-                folders.push((item.path(), format!("{path}/"), depth + 1));
-            } else if kind.is_file() && wanted(&path) {
+                if named != FETCHED {
+                    folders.push((item.path(), format!("{path}/"), depth + 1));
+                }
+            } else if !kind.is_file() {
+                return Err(MISSING);
+            } else if wanted(&path) {
                 if files.len() == bounds.files {
                     return Err(TOO_LARGE);
                 }

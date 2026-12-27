@@ -20,6 +20,7 @@ use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
 use crate::ports::frame_facts;
 use crate::rows::Held;
+use crate::seed::FETCHED;
 use crate::version::{Provenance, served};
 use crate::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, Output, Shipped,
@@ -81,25 +82,34 @@ fn listed(entry: &EntryRef) -> Listed {
     let manifest = Manifest::read(entry, &manifest).expect("its manifest reads");
     let bytes = match entry.kind {
         EntryKind::Reagent => std::fs::read(folder.join("reagent.wasm")).expect("it is built"),
-        EntryKind::Tincture => {
-            let mut files = Files::new();
-            let mut folders = vec![(folder, String::new())];
-            while let Some((folder, below)) = folders.pop() {
-                for item in std::fs::read_dir(folder).expect("a folder is read") {
-                    let item = item.expect("it is read");
-                    let named = item.file_name().into_string().expect("a name is text");
-                    let path = format!("{below}{named}");
-                    if item.path().is_dir() {
-                        folders.push((item.path(), format!("{path}/")));
-                    } else {
-                        files.insert(path, std::fs::read(item.path()).expect("a file is read"));
-                    }
-                }
-            }
-            bundle::write(&served(files))
-        }
+        EntryKind::Tincture => bundle::write(&served(below(folder))),
     };
     list(manifest, bytes)
+}
+
+/// Every file below `folder`, by its path, but for the packages a build
+/// fetched. A link is none, as `Shipped::read` has it.
+fn below(folder: PathBuf) -> Files {
+    let mut files = Files::new();
+    let mut folders = vec![(folder, String::new())];
+    while let Some((folder, below)) = folders.pop() {
+        for item in std::fs::read_dir(folder).expect("a folder is read") {
+            let item = item.expect("it is read");
+            let named = item.file_name().into_string().expect("a name is text");
+            let path = format!("{below}{named}");
+            // Of the item itself, whatever a link leads to.
+            let kind = item.file_type().expect("it is of a kind");
+            if kind.is_dir() {
+                if named != FETCHED {
+                    folders.push((item.path(), format!("{path}/")));
+                }
+            } else {
+                assert!(kind.is_file(), "{path} is no file");
+                files.insert(path, std::fs::read(item.path()).expect("a file is read"));
+            }
+        }
+    }
+    files
 }
 
 fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
@@ -281,5 +291,29 @@ impl BuildRunner for FakeBuilds {
         };
         let both = ["javascript", "rust"].map(toolchain).to_vec();
         Box::pin(async { Ok(both) })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn what_a_build_fetched_is_not_listed_and_a_link_of_its_name_is_no_folder() {
+        let root = std::env::temp_dir().join(format!("cyfr-shelf-{}", std::process::id()));
+        let entry = root.join("entry");
+        std::fs::create_dir_all(entry.join("node_modules/.bin")).unwrap();
+        std::fs::write(entry.join("node_modules/a.js"), "0").unwrap();
+        symlink("../a.js", entry.join("node_modules/.bin/a")).unwrap();
+        std::fs::write(entry.join("index.html"), "0").unwrap();
+        let listed = below(entry.clone());
+        std::fs::rename(entry.join("node_modules"), root.join("elsewhere")).unwrap();
+        symlink(root.join("elsewhere"), entry.join("node_modules")).unwrap();
+        let linked = std::panic::catch_unwind(|| below(entry));
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(listed.keys().collect::<Vec<_>>(), ["index.html"]);
+        assert!(linked.is_err());
     }
 }

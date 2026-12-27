@@ -817,83 +817,23 @@ func TestHeld_AChangeIsConfirmedByTheSystemsPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	home.mu.Lock()
-	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+	home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
 	home.mu.Unlock()
-	page := at(app, "/confirm?ref=cnr_1")
+	page := at(app, "/confirm?ref="+confirmRef)
 	if !strings.Contains(page, "vault.create github?") || strings.Contains(page, `name="secret"`) {
 		t.Fatalf("the confirmation's page:\n%s", page)
 	}
-	decide := url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}}
+	decide := url.Values{"ref": {confirmRef}, "decision": {"confirm"}}
 	answer = presence.ErrNotProved
-	if page := body(app.post("/confirm/decide", decide)); !strings.Contains(page, "did not get your confirmation") || home.heard("confirmation.confirm") {
+	if page := body(app.post("/confirm/decide", decide)); !strings.Contains(page, "did not get your confirmation") || home.heard(callConfirm) {
 		t.Fatalf("refused at the prompt:\n%s", page)
 	}
 	answer = nil
-	if page := body(app.post("/confirm/decide", decide)); !strings.Contains(page, "Confirmed on this device") || !home.heard("confirmation.confirm") {
+	if page := body(app.post("/confirm/decide", decide)); !strings.Contains(page, "Confirmed on this device") || !home.heard(callConfirm) {
 		t.Fatalf("confirmed at the prompt:\n%s", page)
 	}
-	if len(asked) != 2 || asked[0] != "confirm “vault.create github”" {
+	if len(asked) != 2 || asked[0] != untitledReason {
 		t.Fatalf("the prompt was asked %q", asked)
-	}
-}
-
-// A change CYFR ships, which this device's own press asked for, is
-// confirmed in one step: the page Prism opened shows nothing and sends its
-// own Confirm, the system's prompt names the change in the change's own
-// words, and the window closes at once, keeping the title the app hides it
-// by (tests/fixtures/device_unlock.json, exchange.shell.confirm.one_step).
-// Only the CYFR's stored record makes it one: a record it does not say so
-// of, or one this device cannot read, is the ordinary page.
-func TestHeld_AChangeCYFRShipsIsConfirmedByTheSystemsPromptAlone(t *testing.T) {
-	var v struct {
-		Exchange struct {
-			Shell struct {
-				Confirm struct {
-					OneStep struct{ Query, Value, Title string } `json:"one_step"`
-				} `json:"confirm"`
-			} `json:"shell"`
-		} `json:"exchange"`
-	}
-	fixture(t, "device_unlock.json", &v)
-	one := v.Exchange.Shell.Confirm.OneStep
-	var asked []string
-	home, app, _ := appAt(t, func(c *Config) {
-		c.Prove = func(_ context.Context, reason string) error { asked = append(asked, reason); return nil }
-	})
-	if _, err := app.shell.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	words := map[string]any{"title": "Add the program", "sentence": "It runs on this CYFR as listed."}
-	home.mu.Lock()
-	home.pending["cnr_1"] = map[string]any{"operation": "programs.create", "one_step": true, "words": words,
-		"preview": map[string]any{"resource": "antigravity", "athanor": "Household", "known": true}}
-	home.pending["cnr_2"] = map[string]any{"operation": "programs.create", "one_step": false, "words": words,
-		"preview": map[string]any{"resource": "antigravity", "athanor": "Household"}}
-	home.pending["cnr_3"] = map[string]any{"operation": "programs.create", "one_step": true, "words": words, "preview": "unreadable"}
-	home.mu.Unlock()
-	title := "<title>" + one.Title + "</title>"
-	page := at(app, "/confirm?ref=cnr_1&"+one.Query+"="+one.Value)
-	if !strings.Contains(page, title) || !strings.Contains(page, `<form id="one"`) || strings.Contains(page, "Add the program antigravity?") {
-		t.Fatalf("the one step's page:\n%s", page)
-	}
-	decide := url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "one": {"1"}}
-	page = body(app.post("/confirm/decide", decide))
-	if !strings.Contains(page, title) || !strings.Contains(page, "<h1>Confirmed</h1>") || !home.heard("confirmation.confirm") {
-		t.Fatalf("the one step, confirmed:\n%s", page)
-	}
-	if len(asked) != 1 || asked[0] != "add the program antigravity" {
-		t.Fatalf("the system's prompt was asked %q", asked)
-	}
-	// The ordinary page, shown: a record not said to be one step, and one
-	// this device cannot read, however the address asks.
-	for ref, says := range map[string]string{"cnr_2": "<h1>Add the program antigravity?</h1>", "cnr_3": "cannot read"} {
-		page := at(app, "/confirm?ref="+ref+"&"+one.Query+"="+one.Value)
-		if strings.Contains(page, title) || strings.Contains(page, `<form id="one"`) || !strings.Contains(page, says) {
-			t.Fatalf("%s is not the ordinary page:\n%s", ref, page)
-		}
-	}
-	if len(asked) != 1 {
-		t.Fatalf("the system's prompt was asked without the one step: %q", asked)
 	}
 }
 
@@ -910,21 +850,19 @@ func TestHeld_APasskeyIsApprovedByTheSystemsPrompt(t *testing.T) {
 	}
 	key := newPasskey(t)
 	home.mu.Lock()
-	home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+	home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
 	home.mu.Unlock()
-	if page := at(app, "/passkey?ref=pkw_1"); strings.Contains(page, `name="secret"`) {
+	if page := at(app, "/passkey?ref="+waitingRef); strings.Contains(page, `name="secret"`) {
 		t.Fatalf("the passkey's page asks for a PIN:\n%s", page)
 	}
-	decide := url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}}
-	identifier := home.accounts.Holder("ada")
+	decide := url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}}
 	app.post("/passkey/decide", decide)
-	if _, listed := home.accounts.State(t, identifier).Key(key.Kid); listed {
+	if approved(t, home, "ada", key) {
 		t.Fatal("refused at the prompt, the passkey was added")
 	}
 	answer = nil
 	app.post("/passkey/decide", decide)
-	if _, listed := home.accounts.State(t, identifier).Key(key.Kid); !listed || len(asked) != 2 ||
-		asked[1] != "add the passkey "+account.ShortCode(key.Kid)+" to your account" {
+	if listed := approved(t, home, "ada", key); !listed || len(asked) != 2 || asked[1] != approvalReason(waitingRef, key) {
 		t.Fatalf("approved at the prompt, listed %v, asked %q", listed, asked)
 	}
 }
@@ -956,13 +894,10 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 		decide       url.Values
 		done         func(*fakeHome) bool
 	}{
-		{"/confirm", "Confirm</button>", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}},
-			func(home *fakeHome) bool { return home.heard("confirmation.confirm") }},
-		{"/passkey", "Approve</button>", url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}},
-			func(home *fakeHome) bool {
-				_, listed := home.accounts.State(t, home.accounts.Holder("ada")).Key(key.Kid)
-				return listed
-			}},
+		{"/confirm", "Confirm</button>", url.Values{"ref": {confirmRef}, "decision": {"confirm"}},
+			func(home *fakeHome) bool { return home.heard(callConfirm) }},
+		{"/passkey", approveButton, url.Values{"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}},
+			func(home *fakeHome) bool { return approved(t, home, "ada", key) }},
 	} {
 		within := anActionsTime{t.Context(), make(chan struct{})}
 		left := true
@@ -983,10 +918,13 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 		home.mu.Lock()
-		home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
-		home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+		home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+		home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
 		home.mu.Unlock()
 		at(app, c.page+"?ref="+c.decide.Get("ref"))
+		if c.page == "/confirm" {
+			bindShown(app, c.decide)
+		}
 		r := httptest.NewRequestWithContext(within, http.MethodPost, "http://"+Listen+c.page+"/decide", strings.NewReader(c.decide.Encode()))
 		r.Header.Set("Origin", Origin)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1008,8 +946,8 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 func TestHeld_AWindowClosedAtThePromptLeavesNoWords(t *testing.T) {
 	key := newPasskey(t)
 	for page, decide := range map[string]url.Values{
-		"/confirm": {"ref": {"cnr_1"}, "decision": {"confirm"}},
-		"/passkey": {"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}},
+		"/confirm": {"ref": {confirmRef}, "decision": {"confirm"}},
+		"/passkey": {"ref": {waitingRef}, "key": {approvalDigest(waitingRef, key)}, "decision": {"approve"}},
 	} {
 		window, closes := context.WithCancel(t.Context())
 		home, app, _ := appAt(t, func(c *Config) {
@@ -1019,10 +957,13 @@ func TestHeld_AWindowClosedAtThePromptLeavesNoWords(t *testing.T) {
 			t.Fatal(err)
 		}
 		home.mu.Lock()
-		home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
-		home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+		home.pending[confirmRef] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+		home.waiting[waitingRef] = waitingPasskey(waitingRef, key)
 		home.mu.Unlock()
 		at(app, page+"?ref="+decide.Get("ref"))
+		if page == "/confirm" {
+			bindShown(app, decide)
+		}
 		r := httptest.NewRequestWithContext(window, http.MethodPost, "http://"+Listen+page+"/decide", strings.NewReader(decide.Encode()))
 		r.Header.Set("Origin", Origin)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1061,4 +1002,26 @@ func TestStyle_IsTheOneGiven(t *testing.T) {
 	if b.srv.homeOrigin() != "" || strings.Contains(w.Header().Get("Content-Security-Policy"), "://") {
 		t.Fatalf("a sign-in names an origin of a CYFR's: %s", w.Header().Get("Content-Security-Policy"))
 	}
+}
+
+// A confirmation's one step is asked for by the address the vector gives
+// and shown under the title it gives (tests/fixtures/device_unlock.json,
+// exchange.shell.confirm.one_step); what a CYFR makes of it is
+// oneStepConfirms.
+func TestHeld_AChangeCYFRShipsIsConfirmedByTheSystemsPromptAlone(t *testing.T) {
+	var v struct {
+		Exchange struct {
+			Shell struct {
+				Confirm struct {
+					OneStep struct{ Query, Value, Title string } `json:"one_step"`
+				} `json:"confirm"`
+			} `json:"shell"`
+		} `json:"exchange"`
+	}
+	fixture(t, "device_unlock.json", &v)
+	one := v.Exchange.Shell.Confirm.OneStep
+	if one.Title != oneTitle || one.Query != "one" || one.Value != "1" {
+		t.Fatalf("the vector's one step is %+v", one)
+	}
+	oneStepConfirms(t, one)
 }

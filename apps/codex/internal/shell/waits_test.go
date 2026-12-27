@@ -343,8 +343,8 @@ func TestRender_NoPageWaitsForAnActionInFlight(t *testing.T) {
 	g.reached(t)
 	var page, confirm, passkey string
 	returns(t, "a page", func() { page = b.aloud() })
-	returns(t, "the confirm page", func() { confirm = body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)) })
-	returns(t, "the passkey page", func() { passkey = body(b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil)) })
+	returns(t, "the confirm page", func() { confirm = body(b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)) })
+	returns(t, "the passkey page", func() { passkey = body(b.do(http.MethodGet, "/passkey?ref="+waitingRef, "", nil)) })
 	returns(t, "whether it is unlocked", func() { b.shell.Unlocked() })
 	if !strings.Contains(page, `action="/unlock"`) || !strings.Contains(confirm, unlockToConfirm) || !strings.Contains(passkey, unlockToApprove) {
 		t.Fatalf("beside an unlock in flight:\n%s\n%s\n%s", page, confirm, passkey)
@@ -599,38 +599,6 @@ func TestLock_AfterAnUnlockFinishedLeavesNoSession(t *testing.T) {
 	}
 }
 
-// The lock a channel's end makes waits for no decision in flight either.
-func TestLock_AChannelsEndWaitsForNoWorkInFlight(t *testing.T) {
-	home := newFakeHome(t)
-	g := newGate(t)
-	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), gated(g, func(r *http.Request) bool { return !theDial(r) }))
-	p := setUpAndOpen(t, home, b)
-	key := newPasskey(t)
-	home.mu.Lock()
-	home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
-	home.mu.Unlock()
-	b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil)
-	g.shut()
-	decided := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		decided <- b.post("/passkey/decide", url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}, "secret": {p}})
-	}()
-	g.reached(t)
-	home.closeChannels(4403)
-	var w *httptest.ResponseRecorder
-	returns(t, "the decision the channel's end cut short", func() { w = <-decided })
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("the decision cut short answered %d:\n%s", w.Code, body(w))
-	}
-	b.hides("the channel's end")
-	if b.shell.Unlocked() {
-		t.Fatal("the channel's end hid the screen and left the shell unlocked")
-	}
-	if page := b.page(); !strings.Contains(page, "you are no longer in it, this device was taken off it") {
-		t.Fatalf("the lock page does not say why the channel ended:\n%s", page)
-	}
-}
-
 // A channel that a lock's cut ended, as a write cut short ends it, is that
 // lock's and no failure to reach the CYFR.
 func TestLock_AChannelItsCutEndedIsNoFailure(t *testing.T) {
@@ -715,19 +683,19 @@ func TestLock_HidesTheScreenBeforeItTellsTheCYFR(t *testing.T) {
 // A confirmation a lock cut short is told neither as done nor as failed.
 func TestLock_AConfirmationItCutShortSaysNeitherDoneNorFailed(t *testing.T) {
 	home, b, p := confirmable(t)
-	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	b.do(http.MethodGet, "/confirm?ref="+confirmRef, "", nil)
 	g := newGate(t)
 	g.shut()
 	home.mu.Lock()
 	home.answering = func(op string, _ map[string]any) {
-		if op == "confirmation.request" {
+		if op == callAsked {
 			_ = g.pass(context.Background())
 		}
 	}
 	home.mu.Unlock()
 	decided := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		decided <- b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
+		decided <- b.post("/confirm/decide", url.Values{"ref": {confirmRef}, "decision": {"confirm"}, "secret": {p}})
 	}()
 	g.reached(t)
 	locked := make(chan struct{})
@@ -771,7 +739,7 @@ func TestLock_ACancelledIntentLeavesTheChannelToTheLock(t *testing.T) {
 	called := make(chan struct{})
 	go func() {
 		defer close(called)
-		_, _ = ch.Call(ctx, "confirmation.pending", map[string]any{"request": "cnr_1"})
+		_, _ = ch.Call(ctx, callPending, map[string]any{"request": confirmRef})
 	}()
 	g.reached(t)
 	cancel()
@@ -790,7 +758,7 @@ func TestLock_ACancelledIntentLeavesTheChannelToTheLock(t *testing.T) {
 	ops := home.opsSeen()
 	home.mu.Lock()
 	defer home.mu.Unlock()
-	if !slices.Equal(home.locked, []string{"ses_1"}) || len(ops) < 2 || !slices.Equal(ops[len(ops)-2:], []string{"confirmation.pending", "session.lock"}) {
+	if !slices.Equal(home.locked, []string{"ses_1"}) || len(ops) < 2 || !slices.Equal(ops[len(ops)-2:], []string{callPending, "session.lock"}) {
 		t.Fatalf("the lock after it retired %v, the CYFR having read %v", home.locked, ops)
 	}
 }

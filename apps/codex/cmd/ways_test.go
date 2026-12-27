@@ -363,7 +363,7 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
 	s.answer("logs.out", "booting\n")
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	reached := "by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine"
 	shownLink := func(line, text string) *desktop.WaysLink {
 		t.Helper()
@@ -435,7 +435,7 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	// the command does, and the look after it reads it once more: two
 	// reads of the endpoint's link.
 	on := shownWay(t, desktop.Way{Link: access.LinkOn})
-	rpcs := func() int { return strings.Count(strings.Join(s.log(), "\n"), " rpc ") }
+	rpcs := func() int { return strings.Count(strings.Join(s.log(), "\n"), linkReadLine) }
 	before := rpcs()
 	made, err = waysWork(t, desktop.WaysChange, &on)
 	if err != nil {

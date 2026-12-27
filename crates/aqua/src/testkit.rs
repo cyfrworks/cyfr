@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Delivery, Lane, ReadTx, ScopedRead, Store, StoreError, WriteTx};
+use arca::{
+    AthanorTx, Delivery, Lane, ReadTx, Record, Row, ScopedRead, Store, StoreError, WriteTx,
+};
 use prima::task::BoxFuture;
 use prima::{
     CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
@@ -23,7 +25,8 @@ use crate::ops::{
     ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
     ThreadUpdate, ThreadUpdateAnswer,
 };
-use crate::tables::{TURN, TurnRow};
+use crate::tables::{CREW_AT, CREW_ONE, CrewRow, TURN, TurnRow};
+use crate::{Crew, SeedFile};
 
 /// Hands the consumer `name` of `aqua` the next record it is owed, as the
 /// home does when it is open, and answers what came of it.
@@ -89,6 +92,61 @@ pub fn shared_message<'x>(
     let mut said = crate::messages::latest(&rows, thread, 1_000)?;
     let first = said.pop().ok_or(crate::threads::NO_THREAD)?;
     Ok(first.id)
+}
+
+/// Has the person of `rows` change their rules to `text`, and answers the
+/// revision that is.
+pub fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusal> {
+    Crew::changes_rules(rows, text)
+}
+
+/// The same of a file of their packs, or of one that is new.
+pub fn changes_file(rows: &AthanorTx<'_, '_>, file: SeedFile) -> Result<u64, Refusal> {
+    Crew::changes_file(rows, file)
+}
+
+/// One of the crew at a revision: how it stands among what was shipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stands {
+    pub revision: u64,
+    /// What it is told, or the digest of a file.
+    pub content: String,
+    /// Whether it is as a release brought it.
+    pub is_shipped: bool,
+    /// What a release brought beside what its person changed.
+    pub offered: Option<String>,
+}
+
+/// How `name` stands: the soul, the rules, a member, or `files/` and the
+/// path of a file.
+pub fn stands(rows: &impl ScopedRead, name: &str) -> Result<Option<Stands>, Refusal> {
+    let name = arca::Value::Text(name);
+    let Some(row) = rows.one::<_, CrewRow>(CREW_ONE, [("name", name)])? else {
+        return Ok(None);
+    };
+    let offered: Option<OfferedRow> = rows.one(CREW_ONE, [("name", name)])?;
+    let content = |row: CrewRow| row.text.or(row.digest).unwrap_or_default();
+    let offered = match offered.and_then(|it| it.0) {
+        Some(at) => {
+            let at = [("name", name), ("revision", arca::Value::Integer(at))];
+            rows.one::<_, CrewRow>(CREW_AT, at)?.map(content)
+        }
+        None => None,
+    };
+    Ok(Some(Stands {
+        revision: row.revision,
+        is_shipped: row.shipped.as_ref() == Some(&row.content),
+        content: content(row),
+        offered,
+    }))
+}
+
+struct OfferedRow(Option<i64>);
+
+impl Record for OfferedRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        crate::tables::unless_null(row, "offered", || row.integer("offered")).map(Self)
+    }
 }
 
 /// Where a thread's rows would be: in its person's scope, or in one of its

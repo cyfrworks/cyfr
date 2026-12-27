@@ -235,7 +235,7 @@ fn read_json<T: DeserializeOwned>(row: &Row<'_>, column: &'static str) -> Result
 }
 
 /// A column that may hold nothing.
-fn unless_null<T>(
+pub(crate) fn unless_null<T>(
     row: &Row<'_>,
     column: &'static str,
     read: impl FnOnce() -> Result<T, StoreError>,

@@ -55,6 +55,9 @@ on:
       - '.env.*.example'
       - 'wit/**'
       - 'seed/**'
+      # The account pages as V2 builds them, held to V1's build of the same
+      # source and served by the registry stand-in's test.
+      - 'web/account/**'
       # Surfaces the vocabulary gate scans: it cannot turn red on a change it
       # never runs on.
       - 'scripts/**'
@@ -120,6 +123,9 @@ on:
       - '.env.*.example'
       - 'wit/**'
       - 'seed/**'
+      # The account pages as V2 builds them, held to V1's build of the same
+      # source and served by the registry stand-in's test.
+      - 'web/account/**'
       # Surfaces the vocabulary gate scans: it cannot turn red on a change it
       # never runs on.
       - 'scripts/**'
@@ -307,8 +313,9 @@ jobs:
           fi
       # The account pages are built from apps/cyfr/assets/account into
       # priv/static/account/ and tracked, since a directory embeds them at
-      # compile time and cyfr.run vendors them built. A source edit without
-      # a rebuild fails here.
+      # compile time and cyfr.run vendors them built. V2 builds the same
+      # bytes into web/account/dist/, which is tracked too. A source edit
+      # without a rebuild of both fails here.
       - name: The built account pages are their source's
         run: |
           set -euo pipefail
@@ -317,6 +324,10 @@ jobs:
             echo "::error::apps/cyfr/priv/static/account/ is not the build of apps/cyfr/assets/account: run mix esbuild account and commit the result"
             git status --porcelain -- apps/cyfr/priv/static/account/
             git diff --stat -- apps/cyfr/priv/static/account/
+            exit 1
+          fi
+          if ! diff -ru apps/cyfr/priv/static/account/ web/account/dist/; then
+            echo "::error::web/account/dist/ is not the build of apps/cyfr/assets/account: run npm ci && npm run build in web/account and commit the result"
             exit 1
           fi
       # Every checked-in test WASM fixture is its source's build: the WAT
