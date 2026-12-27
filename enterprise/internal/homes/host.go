@@ -147,8 +147,11 @@ func (h *Host) Make(ctx context.Context, row store.Home) error {
 	return h.Islands.Make(ctx, row)
 }
 
-// Unmake takes the home's folders away, and its island, with what is in them.
+// Unmake takes the home's groups, island and folders away with what is in them.
 func (h *Host) Unmake(ctx context.Context, row store.Home) error {
+	if err := h.clearGroups(ctx, row.ID, true); err != nil {
+		return err
+	}
 	if h.Islands != nil {
 		if err := h.Islands.Unmake(ctx, row); err != nil {
 			return err
@@ -161,6 +164,16 @@ func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 // hear it any more, and ends by itself within the time any home has to drain;
 // its teller would once it is idle, and has nobody to serve by then.
 func (h *Host) Clear(ctx context.Context, row store.Home) error {
+	if err := h.clearGroups(ctx, row.ID, false); err != nil {
+		return err
+	}
+	if h.Islands != nil {
+		h.Islands.End(row)
+	}
+	return nil
+}
+
+func (h *Host) clearGroups(ctx context.Context, id string, removing bool) error {
 	trees := slices.Clone(h.Earlier)
 	if h.Groups != nil {
 		trees = append(trees, h.Groups)
@@ -174,15 +187,19 @@ func (h *Host) Clear(ctx context.Context, row store.Home) error {
 		failed := make([]error, len(trees))
 		var all sync.WaitGroup
 		for i, tree := range trees {
-			all.Go(func() { failed[i] = clearGroup(ctx, tree.Group(row.ID, one.program), one.within, one.tell) })
+			all.Go(func() { failed[i] = clearGroup(ctx, tree.Group(id, one.program), one.within, one.tell) })
 		}
 		all.Wait()
 		if err := errors.Join(failed...); err != nil {
-			return fmt.Errorf("what an earlier node left as its %s: %w", one.program, err)
+			return fmt.Errorf("its %s group: %w", one.program, err)
 		}
 	}
-	if h.Islands != nil {
-		h.Islands.End(row)
+	if removing {
+		for _, tree := range trees {
+			if err := tree.RemoveHome(id); err != nil {
+				return fmt.Errorf("the home's group: %w", err)
+			}
+		}
 	}
 	return nil
 }

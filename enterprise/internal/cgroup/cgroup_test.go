@@ -144,6 +144,82 @@ func TestAProcessInAGroupIsToldToEnd(t *testing.T) {
 	}
 }
 
+func TestSiblingGroupCanBeMadeDuringRemoval(t *testing.T) {
+	var all *Tree
+	if os.Geteuid() == 0 {
+		all = tree(t)
+	} else {
+		var err error
+		if all, err = Unbounded(t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, old := range []struct {
+		name          string
+		teller, stale bool
+	}{
+		{"both absent", false, false},
+		{"cyfrd absent", true, false},
+		{"cyfrd stale", true, true},
+	} {
+		t.Run(old.name, func(t *testing.T) {
+			cyfrd, teller := all.Group("siblings", "cyfrd"), all.Group("siblings", "teller")
+			t.Cleanup(func() {
+				for _, group := range []*Group{cyfrd, teller} {
+					if err := group.Remove(); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			makeGroup := func(group *Group) *os.File {
+				t.Helper()
+				folder, err := group.Make(limits)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return folder
+			}
+			for i := range 128 {
+				if old.teller {
+					_ = makeGroup(teller).Close()
+				}
+				var previous *os.File
+				if old.stale {
+					previous = makeGroup(cyfrd)
+					if err := cyfrd.Kill(); err != nil {
+						_ = previous.Close()
+						t.Fatal(err)
+					}
+				}
+				removed := make(chan error, 1)
+				go func() { removed <- teller.Remove() }()
+				fresh, makeErr := cyfrd.Make(limits)
+				if err := <-removed; err != nil {
+					t.Errorf("iteration %d: removing teller: %v", i, err)
+				}
+				if makeErr != nil {
+					if previous != nil {
+						_ = previous.Close()
+					}
+					t.Fatalf("iteration %d: making cyfrd: %v", i, makeErr)
+				}
+				if previous != nil {
+					before, beforeErr := previous.Stat()
+					after, afterErr := fresh.Stat()
+					_ = previous.Close()
+					if beforeErr != nil || afterErr != nil || os.SameFile(before, after) {
+						t.Errorf("iteration %d: want a fresh group, got old group %v (%v) and new group %v (%v)", i, before, beforeErr, after, afterErr)
+					}
+				}
+				_ = fresh.Close()
+				if err := cyfrd.Remove(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestAGroupIsBounded(t *testing.T) {
 	all := tree(t)
 	if !all.bounds {
