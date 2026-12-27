@@ -307,3 +307,19 @@ async fn a_question_aside_is_asked_only_where_its_person_sits() {
     let refused = home.send(&alice, "k2", alone).await.unwrap_err();
     assert_eq!(refused.class(), prima::Class::InvalidArgument);
 }
+
+#[tokio::test]
+async fn a_turn_asked_beside_a_thread_ends_when_its_person_sits_there_no_more() {
+    let script = Scripted::default().then(ended(&says_aloud()));
+    let seated = seated(script).await;
+    let own = seated.asks("Tell them hello").await;
+    assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
+    // She leaves, as the home has it, and whoever hears of seats is told.
+    testing::unseated(&seated.home.sanctum, seated.person()).await;
+    for _ in 0..4 {
+        delivers(&seated.home.aqua, "aqua.seat").await.unwrap();
+    }
+    assert_eq!(seated.own(own).await.last().unwrap(), "Stopped");
+    assert!(seated.home.begun().is_none());
+    assert_eq!(seated.read().await, Vec::<String>::new());
+}

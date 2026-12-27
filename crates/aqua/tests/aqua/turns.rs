@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use aqua::Aqua;
+use aqua::consumers::AthanorSeeder;
 use aqua::ops::thread::{Author, ThreadEvent, TurnChange};
 use aqua::ops::{
     MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
@@ -213,6 +214,16 @@ pub(crate) fn home_with(runs: Scripted, parts: Parts, lines: Option<Vec<LineAnsw
 /// A home of `parts` and of what Aqua needs beside them, whose Sanctum is
 /// made by `open`.
 pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> Sanctum) -> Home {
+    home_seeded(runs, parts, open, None)
+}
+
+/// The same, whose new athanors are given what `seeder` brings.
+pub(crate) fn home_seeded(
+    runs: Scripted,
+    parts: Parts,
+    open: impl FnOnce(Parts) -> Sanctum,
+    seeder: Option<Arc<dyn AthanorSeeder>>,
+) -> Home {
     let (owners, tasks) = (Arc::new(Owners::default()), Arc::new(Handed::default()));
     let steps = Arc::new(Steps::default());
     let parts = Parts {
@@ -229,6 +240,10 @@ pub(crate) fn home_of(runs: Scripted, parts: Parts, open: impl FnOnce(Parts) -> 
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
     assert!(owned.is_ok());
     let aqua = Aqua::new(sanctum.clone(), compendium, opus.clone(), Arc::new(NoQuota));
+    let aqua = match seeder {
+        Some(seeder) => aqua.seeded_by(seeder),
+        None => aqua,
+    };
     Home {
         sanctum,
         aqua: Arc::new(aqua),
