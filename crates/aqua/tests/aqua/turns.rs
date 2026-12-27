@@ -62,6 +62,8 @@ struct Owners {
     says: Mutex<VecDeque<Answered>>,
     /// What happens before the next of those calls is answered.
     answering: Mutex<VecDeque<Meanwhile>>,
+    /// Whether a file a turn writes is decided by the home's own rows.
+    judges: AtomicBool,
     /// The names of those calls, as they came.
     asked: Mutex<Vec<String>>,
 }
@@ -76,9 +78,19 @@ impl Handlers for Owners {
     fn call(&self, call: Dispatch) -> BoxFuture<'_, Outcome> {
         if call.name.as_str() != "run.start" {
             self.asked.lock().unwrap().push(call.name.to_string());
+            let first = self.answering.lock().unwrap().pop_front();
+            if call.name.as_str() == "file.write" && self.judges.load(Ordering::Relaxed) {
+                let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move {
+                    let outcome = writes(sanctum, call).await;
+                    if let Some(first) = first {
+                        first().await;
+                    }
+                    outcome
+                });
+            }
             let said = self.says.lock().unwrap().pop_front();
             let said = said.unwrap_or_else(|| panic!("nobody answers {}", call.name));
-            let first = self.answering.lock().unwrap().pop_front();
             return Box::pin(async {
                 if let Some(first) = first {
                     first().await;
@@ -124,6 +136,44 @@ impl Handlers for Owners {
     fn subscribe(&self, asked: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
         Box::pin(async move { Nothing.subscribe(asked).await })
     }
+}
+
+/// A file a turn writes, as far as its person is asked about it: the home
+/// decides by its own rows whether it may, as it does for the one that
+/// writes it, and nothing is written.
+async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
+    use opus::ops::FileWrite;
+    use opus::ops::file::FileWriteAnswer;
+    use sanctum::asking::{About, Doing, Leave};
+    let home = sanctum.clone();
+    let asks = move |call: sanctum::Admitted<FileWrite>| -> BoxFuture<'static, _> {
+        Box::pin(async move {
+            let store = home.store().clone();
+            let asked = store.write(Lane::Normal, move |tx| {
+                let path = call.args().path.clone();
+                let about = About {
+                    digest: prima::digest::Digest::of(path.as_bytes()),
+                    what: Doing::Storage {
+                        path,
+                        action: sanctum::cards::StorageAction::Write,
+                        folder: "notes/".to_owned(),
+                    },
+                    facts: Vec::new(),
+                };
+                home.cards().turn(tx, &call, about)
+            });
+            Ok(match asked.await? {
+                Leave::Asked(card) => FileWriteAnswer::Asked { card },
+                Leave::Given => FileWriteAnswer::Written {
+                    revision: 1,
+                    size: 4,
+                },
+            })
+        })
+    };
+    let gate = sanctum.gate();
+    let written = gate.answer::<FileWrite>(&call.caller, call.raw, asks, sanctum::unrepeatable);
+    written.await
 }
 
 /// The turns Aqua's rows say are carried on, and the attempts Opus's hold
@@ -419,6 +469,12 @@ impl Home {
     /// whoever made it is answered.
     pub(crate) fn before_the_answer(&self, first: Meanwhile) {
         self.owners.answering.lock().unwrap().push_back(first);
+    }
+
+    /// From here on a file a turn writes is decided by the home's own rows:
+    /// its person is asked on a card of the home's, and answers that.
+    pub(crate) fn judges(&self) {
+        self.owners.judges.store(true, Ordering::Relaxed);
     }
 
     /// The names of the calls that started no run, as they came.

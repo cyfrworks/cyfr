@@ -350,3 +350,177 @@ async fn a_turn_is_said_to_have_ended_once_and_only_when_it_has_for_good() {
     assert!(matches!(owed().await, Delivery::Passed(_)));
     assert_eq!(owed().await, Delivery::Idle);
 }
+
+/// What the home's own cards do with a turn that waits: Alice's Aqua writes
+/// her files, each of which she is asked about on a card of the home's.
+mod of_the_homes_own {
+    use std::sync::Arc;
+
+    use aqua::Aqua;
+    use aqua::ops::{
+        CrewHandlers, CrewSet, CrewSetAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
+    };
+    use arca::{Delivery, Lane, OutboxRecord, ScopedTx as _};
+    use opus::RunState;
+    use opus::testkit::Scripted;
+    use prima::task::Exit;
+    use prima::{CardId, Refusal, Revision, StandingId, ThreadId};
+    use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
+    use sanctum::testing::{self, alice};
+    use sanctum::{Caller, RawCall, RawSubject, Sanctum};
+    use serde_json::json;
+    use serde_json::value::to_raw_value;
+
+    use super::super::assistant::hears;
+    use super::super::live::{live, say, signs_in};
+    use super::super::turns::{Home, calls, ended, raw, says, until_it_waits, waiting};
+
+    fn writes_a_file(path: &str) -> Result<RunState, Refusal> {
+        let file = json!({ "path": path, "content": { "text": "Milk" } });
+        ended(&calls("file-write", &file.to_string()))
+    }
+
+    /// Her Aqua may write her files, and the home decides each by its rows.
+    async fn writes_files(home: &Home, me: &Caller) {
+        let told = json!({ "name": "aqua", "seen": 0, "tools": ["file.write"] });
+        let call = home.sanctum.gate().admit::<CrewSet>(me, raw(&told, "c1"));
+        let set = CrewHandlers::set(&*home.aqua, call.await.unwrap()).await;
+        assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })));
+        home.judges();
+    }
+
+    /// The card `who` is asked on now, and its revision.
+    async fn card_of(sanctum: &Sanctum, who: &Caller) -> Option<(CardId, u64)> {
+        let every = RawSubject(to_raw_value(&json!({})).unwrap().into());
+        let cards = sanctum
+            .gate()
+            .open::<SystemCards>(who, every)
+            .await
+            .unwrap();
+        let cards = SystemHandlers::cards(sanctum, cards, None).await;
+        let mut cards = Box::pin(cards.unwrap());
+        let mut next: prima::task::BoxFuture<'_, _> = Box::pin(cards.next());
+        let shown = until_it_waits(&mut next).await??;
+        Some((shown.data.card, shown.data.revision))
+    }
+
+    /// `who` allows once what they are asked on, and whoever asked hears.
+    async fn allows(sanctum: &Sanctum, aqua: &Aqua, who: &Caller) {
+        let (card, revision) = card_of(sanctum, who).await.expect("they are asked");
+        let verdict = json!({ "card": card, "revision": revision, "verdict": "allow_once" });
+        let raw = RawCall::new(to_raw_value(&verdict).unwrap().into());
+        let settle = sanctum.gate().admit::<SystemSettle>(who, raw).await;
+        SystemHandlers::settle(sanctum, settle.unwrap())
+            .await
+            .unwrap();
+        while aqua::testkit::delivers(aqua, "aqua.card").await.unwrap() != Delivery::Idle {}
+    }
+
+    async fn last(home: &Home, me: &Caller, thread: ThreadId) -> String {
+        let mut events = home.events(me, thread, None).await.unwrap();
+        waiting(&mut events).await.pop().unwrap().1
+    }
+
+    #[tokio::test]
+    async fn a_yes_that_is_quicker_than_the_answer_that_asks_is_not_lost() {
+        let script = Scripted::default()
+            .then(writes_a_file("notes/list.md"))
+            .then(ended(&says("Written.")));
+        let (home, _teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        writes_files(&home, &me).await;
+        // She says yes as soon as she is asked, before the turn has heard
+        // that it is to wait for her.
+        let (sanctum, aqua, her) = (home.sanctum.clone(), home.aqua.clone(), me.clone());
+        home.before_the_answer(Box::new(move || {
+            Box::pin(async move { allows(&sanctum, &aqua, &her).await })
+        }));
+        let thread = say(&home, &me, "Write it down").await;
+        assert_eq!(home.carried().unwrap().await, Exit::Done);
+        assert!(home.begun().is_none());
+        assert_eq!(home.tools_asked(), ["file.write", "file.write"]);
+        assert_eq!(last(&home, &me, thread).await, "Answered");
+    }
+
+    /// A schedule of hers that says `note` in a thread of her own, and that
+    /// thread.
+    async fn scheduled(home: &Home, me: &Caller, note: &str) -> (StandingId, ThreadId) {
+        use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
+        let gate = home.sanctum.gate();
+        let made = gate.admit::<ThreadCreate>(me, raw(&json!({ "title": "Lists" }), "w1"));
+        let made = ThreadHandlers::create(&*home.aqua, made.await.unwrap()).await;
+        let ThreadCreateAnswer::Created { thread } = made.unwrap();
+        let set = json!({
+            "title": "Say it", "when": { "at": 4_102_444_800_000_u64 },
+            "starts": { "thread": { "thread": thread, "note": note } },
+        });
+        let call = gate
+            .admit::<ScheduleSet>(me, raw(&set, "sch"))
+            .await
+            .unwrap();
+        let ScheduleSetAnswer::Set { schedule, .. } = home.opus.set(call).await.unwrap() else {
+            panic!("it is set")
+        };
+        (schedule, thread)
+    }
+
+    /// The schedule fires, and whoever hears of it is told.
+    async fn fires(home: &Home, me: &Caller, schedule: StandingId, thread: ThreadId) {
+        let athanor = testing::athanor_kept(&home.sanctum, me.person().unwrap()).await;
+        let owed = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let fired = opus::ScheduleFired {
+                schedule,
+                due_at: 1,
+                thread,
+            };
+            tx.athanor(&arca::testkit::athanor(tx, athanor))
+                .emit(OutboxRecord {
+                    kind: opus::SCHEDULE_FIRED,
+                    source_id: format!("{schedule}:1"),
+                    source_revision: Revision(1),
+                    payload: json!(fired),
+                })?;
+            Ok::<_, Refusal>(())
+        });
+        owed.await.unwrap();
+        hears(home, "aqua.wake").await;
+    }
+
+    /// A turn nobody watches writes two files, and she is asked about each.
+    /// It waits for her at the first with nobody to ask, and goes on as the
+    /// same turn: nobody was told that it ended there, so nobody takes back
+    /// the card it asks her on next.
+    #[tokio::test]
+    async fn a_turn_that_waited_with_nobody_to_ask_keeps_the_card_it_asks_on_next() {
+        let script = Scripted::default()
+            .then(writes_a_file("notes/list.md"))
+            .then(writes_a_file("notes/more.md"))
+            .then(ended(&says("Written.")));
+        let (home, _teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        writes_files(&home, &me).await;
+        let (schedule, thread) = scheduled(&home, &me, "Write the lists").await;
+        fires(&home, &me, schedule, thread).await;
+        home.carry().await;
+        assert_eq!(last(&home, &me, thread).await, "Waiting");
+        let (first, _) = card_of(&home.sanctum, &me).await.expect("she is asked");
+
+        let (sanctum, aqua): (Arc<Sanctum>, Arc<Aqua>) = (home.sanctum.clone(), home.aqua.clone());
+        allows(&sanctum, &aqua, &me).await;
+        home.carry().await;
+        assert_eq!(home.tools_asked(), ["file.write"; 3]);
+        assert_eq!(last(&home, &me, thread).await, "Waiting");
+        // Whoever takes back what an ended turn asked hears of none, and the
+        // card she is asked on now is hers to answer.
+        let ended = async || testing::work_ended(&sanctum).await.unwrap();
+        assert_eq!(ended().await, Delivery::Idle);
+        let (second, _) = card_of(&sanctum, &me).await.expect("she is asked again");
+        assert_ne!(second, first);
+
+        allows(&sanctum, &aqua, &me).await;
+        home.carry().await;
+        assert_eq!(home.tools_asked(), ["file.write"; 4]);
+        assert_eq!(last(&home, &me, thread).await, "Answered");
+        assert!(matches!(ended().await, Delivery::Passed(_)));
+    }
+}

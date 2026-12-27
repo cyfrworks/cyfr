@@ -194,7 +194,7 @@ async fn chat(home: &Home, teller: &FakeCustody, me: &Caller) -> (StandingId, Ca
     (channel, paired.unwrap().caller)
 }
 
-async fn say(home: &Home, caller: &Caller, body: &str) -> ThreadId {
+pub(crate) async fn say(home: &Home, caller: &Caller, body: &str) -> ThreadId {
     let key = body.replace(' ', "-");
     let sent = home.send(caller, &key, json!({ "body": body })).await;
     let MessageSendAnswer::Sent { thread, .. } = sent.unwrap();
