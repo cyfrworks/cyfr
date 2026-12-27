@@ -83,6 +83,9 @@ impl ChatBridge for Sockets {
 /// A house whose bridge opens `request`, once a chat waits to be paired.
 struct Opens {
     house: House,
+    cookie: String,
+    /// What a chat is paired with there.
+    pairing: serde_json::Value,
     channel: StandingId,
     came: mpsc::UnboundedReceiver<Result<Came, BridgeError>>,
 }
@@ -127,14 +130,23 @@ impl Opens {
         }
         let emissary = house.emissary.clone();
         tokio::spawn(async move { emissary.run_chat().await });
-        let paired = house.signed(&cookie, "channel.pair", &args).await;
-        let channel = paired["unpaired"]["channel"].as_str().unwrap();
-        let channel = StandingId::parse(channel).unwrap();
-        Self {
+        let mut opens = Self {
             house,
-            channel,
+            cookie,
+            pairing: args,
+            channel: StandingId::mint(1, [9; 10]),
             came,
-        }
+        };
+        opens.pairs().await;
+        opens
+    }
+
+    /// Asks for a pairing, which ends the one that waited before it.
+    async fn pairs(&mut self) {
+        let (cookie, args) = (&self.cookie, &self.pairing);
+        let paired = self.house.signed(cookie, "channel.pair", args).await;
+        let channel = paired["unpaired"]["channel"].as_str().unwrap();
+        self.channel = StandingId::parse(channel).unwrap();
     }
 
     async fn came(&mut self) -> Result<Came, BridgeError> {
@@ -250,6 +262,33 @@ async fn a_socket_goes_to_the_address_the_platform_made() {
     let mut rest = Vec::new();
     let ends = timeout(WITHIN, stream.read_to_end(&mut rest)).await;
     ends.expect("it is closed").unwrap();
+}
+
+/// A socket is held by the right of the channel it was opened by. When that
+/// ends it is closed, though the bot has another: that opens its own.
+#[tokio::test]
+async fn a_socket_ends_with_the_channel_that_opened_it() {
+    let url = "wss://wss.slack.test/link/";
+    let mut opens = Opens::new(Platform::Slack, alone(url), |custody| custody).await;
+    let (_, _, mut first) = opens.house.dialed.next().await;
+    let head = asked(&mut first).await;
+    let switches = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\
+         sec-websocket-accept: {}\r\n\r\n",
+        accept_of(key_in(&head))
+    );
+    let greets = [switches.as_bytes(), &frame(0x81, b"hello")].concat();
+    first.write_all(&greets).await.unwrap();
+    assert_eq!(opens.came().await, Ok(Came::Text("hello".to_owned())));
+    assert_eq!(heard(&mut first).await, (0x81, b"heard hello".to_vec()));
+
+    opens.pairs().await;
+    let mut rest = Vec::new();
+    let ends = timeout(WITHIN, first.read_to_end(&mut rest)).await;
+    ends.expect("it is closed").unwrap();
+    let (host, _, mut second) = opens.house.dialed.next().await;
+    assert_eq!(host, "wss.slack.test");
+    asked(&mut second).await;
 }
 
 /// An address that is not the platform's own is dialed by nobody, and not
