@@ -172,6 +172,13 @@ export async function stack({ kept = false } = {}) {
       chown ${teller}:${cyfrd} /v/run-teller && chmod 2770 /v/run-teller`;
     await run("docker", ["run", "--rm", "-i", ...volumes, IMAGE, "sh", "-ec", script], { input: JSON.stringify({ policy, description }) });
 
+    // The link that sets the home up, which its operator is given once: as the
+    // home's own user, while nobody serves it. What it says is not said again.
+    const operator = ["run", "--rm", ...label, "--network", "none", "--user", `${cyfrd}:${cyfrd}`, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"];
+    const told = [...given("built"), ...volume("home", "/home/cyfr"), ...volume("run-home", "/run/home")];
+    const setup = await text(docker(...operator, ...told, IMAGE, "/built/cyfrd", "admin", "setup-link", "--description", "/run/home/description.json"));
+    if (!/^https:\/\/home\.test\/setup#[0-9a-f]{64}$/.test(setup)) throw new Error("cyfrd admin setup-link answered with what is no link of the home's");
+
     /** Starts one part, which holds no right and writes in no place but its own. */
     const start = (role, user, options, ...command) =>
       docker("run", "-d", "--name", `${name}-${role}`, ...label, "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", ...options, IMAGE, ...command);
@@ -203,6 +210,7 @@ export async function stack({ kept = false } = {}) {
     const steer = async (path, body = "") => (await fetch(`http://${world}:8080${path}`, { method: "POST", body })).json();
     const whole = {
       name,
+      setup,
       flags: [`--host-resolver-rules=MAP home.test ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
       remove,
       /** How a part stands, how much it wrote and which of `wanted`, by name: never what it wrote. */

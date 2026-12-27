@@ -48,7 +48,6 @@ pub(crate) enum Site<'p> {
     /// beside it.
     Still(&'p Path),
     /// Of this connection alone.
-    #[cfg(feature = "testkit")]
     Memory,
 }
 
@@ -117,7 +116,6 @@ impl Db {
                 still(path),
                 flags | OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
             ),
-            #[cfg(feature = "testkit")]
             Site::Memory => Connection::open_in_memory(),
         }?;
         conn.busy_timeout(PATIENCE)?;
@@ -127,10 +125,8 @@ impl Db {
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
         let kept = match site {
             Site::File(_) | Site::Snapshot(_) => PRAGMAS,
-            // It has no journal.
-            Site::Still(_) => &PRAGMAS[1..],
-            #[cfg(feature = "testkit")]
-            Site::Memory => &PRAGMAS[1..],
+            // Neither has a journal.
+            Site::Still(_) | Site::Memory => &PRAGMAS[1..],
         };
         for (pragma, value, answer) in kept {
             conn.pragma_update_and_check(None, pragma, value, |_| Ok(()))

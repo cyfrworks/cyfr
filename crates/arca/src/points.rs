@@ -30,6 +30,8 @@ points! {
     Take,
     /// A commit of an opening that has it: a migration, an index.
     Prepare,
+    /// The commit that says that the file was put back from a snapshot.
+    Declare,
     /// What another opening was still writing is cleared away.
     Clear,
     /// The reserve is written beside its place.

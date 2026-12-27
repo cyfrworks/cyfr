@@ -28,8 +28,7 @@ use sanctum::ops::{
 };
 use sanctum::testing::{self, Account, Directory, FakeCustody, LiveGate, Parts, alice, bob};
 use sanctum::{
-    Admitted, Caller, Foundation, Outcome, RawCall, RawSubject, SessionToken, SignInAnswer,
-    TurnClaim, Written,
+    Admitted, Caller, Foundation, Outcome, RawCall, RawSubject, SessionToken, TurnClaim, Written,
 };
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
@@ -107,14 +106,8 @@ fn opened(folder: &Path, runs: Scripted) -> (Home, LeaseKeeper) {
 }
 
 async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
-    let people = home.sanctum.people();
-    let asked = people.challenge(ORIGIN).await.unwrap();
-    let answer = SignInAnswer {
-        signed: account.passkey_signs(&asked.request),
-        origin: ORIGIN.to_owned(),
-        ingress: Ingress::Loopback,
-    };
-    let token = people.sign_in(answer).await.unwrap().token;
+    let session = sanctum::testing::signs_in(&home.sanctum, account, ORIGIN);
+    let (people, token) = (home.sanctum.people(), session.await.unwrap().token);
     let caller = people.session(&token, ORIGIN, Ingress::Loopback).await;
     (caller.unwrap().into(), token)
 }

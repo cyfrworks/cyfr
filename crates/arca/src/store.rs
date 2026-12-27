@@ -75,6 +75,8 @@ pub enum OpenError {
     Held,
     /// The folder is another home's. Nothing was written.
     AnotherHome,
+    /// There is no home in the folder, where one is asked for that is there.
+    Absent,
     /// The folder, or a folder or a file of the home in it, is another user's
     /// or is not for its user alone: a folder is `0700` and a file `0600`.
     /// Whoever set the home up says whose it is.
@@ -83,7 +85,8 @@ pub enum OpenError {
     Denied,
     /// The file is older than one already served. Nothing was written.
     RolledBack {
-        row: Generation,
+        /// None of a file that was never served.
+        row: Option<Generation>,
         floor: Generation,
     },
     /// A newer release wrote the file: it had a migration that this one does
@@ -124,6 +127,14 @@ pub enum Lane {
     /// reserve does not stop them. Only so many wait, and one more is
     /// refused with what it is of.
     Audit,
+}
+
+/// What waits in one queue of a home's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Waits {
+    pub jobs: usize,
+    /// How long the first of them has waited.
+    pub longest: Duration,
 }
 
 /// Whether the disk has room for the home to take on more than it gives up.
@@ -309,7 +320,7 @@ impl Machine for ThisMachine {
     }
 }
 
-fn random(_: Generation) -> [u8; 10] {
+fn random(_: Option<Generation>) -> [u8; 10] {
     let mut bytes = [0; 10];
     rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())
         .expect("the kernel gives ten bytes once it has started");
@@ -327,7 +338,17 @@ impl Store {
         floor: Option<Generation>,
         domains: &'static [DomainSpec],
     ) -> Result<Opening, OpenError> {
-        let terms = Terms {
+        let terms = Self::terms(home, floor, domains)?;
+        Self::open_by(folder.to_owned(), terms).await
+    }
+
+    /// What a home on this machine is opened by, to be served.
+    pub(crate) fn terms<'d>(
+        home: HomeId,
+        floor: Option<Generation>,
+        domains: &'d [DomainSpec],
+    ) -> Result<Terms<'d>, OpenError> {
+        Ok(Terms {
             home,
             floor,
             domains,
@@ -335,8 +356,8 @@ impl Store {
             budget: Some(BUDGET),
             random,
             marks: Marks::HOME,
-        };
-        Self::open_by(folder.to_owned(), terms).await
+            serves: true,
+        })
     }
 
     /// Opens a home by `terms`, for whoever may come back to it long after it
@@ -485,6 +506,26 @@ impl Store {
         self.handle(holding::collect).await
     }
 
+    /// What waits to be done just now, by the name of each queue there is.
+    pub fn waits(&self) -> Vec<(&'static str, Waits)> {
+        match &*self.0.workers {
+            Workers::Threads {
+                writer,
+                reading,
+                handling,
+            } => vec![
+                ("control", writer.waits(Lane::Control)),
+                ("normal", writer.waits(Lane::Normal)),
+                ("audit", writer.waits(Lane::Audit)),
+                ("reads", reading.waits(Lane::Normal)),
+                ("blobs", handling.waits(Lane::Normal)),
+            ],
+            // Whoever asks does it.
+            #[cfg(feature = "testkit")]
+            Workers::Asker(_) => Vec::new(),
+        }
+    }
+
     pub(crate) fn depot(&self) -> &Arc<Depot> {
         &self.0.depot
     }
@@ -513,8 +554,11 @@ impl Store {
         self.0.claim.activation
     }
 
+    /// Which opening that serves the home this is, counting from the first.
+    /// One that has it aside is none, and says the last there was, or the
+    /// first that there will be.
     pub fn generation(&self) -> Generation {
-        self.0.claim.generation
+        self.0.claim.generation.unwrap_or(Generation::FIRST)
     }
 
     /// Whether the disk has room, from memory. It is looked at every few

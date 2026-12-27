@@ -18,7 +18,7 @@ pub(crate) fn code(end: &str) -> i32 {
 }
 
 /// A home that was open once, and closed.
-fn closed() -> (Place, Teller) {
+pub(crate) fn closed() -> (Place, Teller) {
     let place = Place::new();
     let teller = teller(&place.at("run/teller.sock"));
     let description = place.describes(port(), &json!({ "status_fd": 5 }));
@@ -186,7 +186,7 @@ fn a_teller_that_does_not_answer_is_waited_for_so_long_and_no_longer() {
     });
     thread::sleep(Duration::from_secs(4));
     let _late = UnixListener::bind(late).unwrap();
-    let held = Teller::new(&held, true);
+    let held = Teller::new(&held, Does::Keep);
     let ends = [
         "teller_absent",
         "teller_silent",
@@ -214,7 +214,7 @@ fn a_teller_that_does_not_answer_is_waited_for_so_long_and_no_longer() {
 fn a_home_that_is_stopped_as_it_opens_ends_at_once_having_said_nothing() {
     let place = Place::new();
     let teller_at = place.at("run/teller.sock");
-    let teller = Teller::new(&teller_at, true);
+    let teller = Teller::new(&teller_at, Does::Keep);
     for is_told in [false, true] {
         let description = place.describes(port(), &json!({ "status_fd": 5 }));
         let (started, read) = Started::unheard(&place, |pipe| serves(&description, pipe));

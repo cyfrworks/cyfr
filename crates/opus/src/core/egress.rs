@@ -2,13 +2,66 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Whether a request may be pinned at all, before its person is asked and
-//! before anything is looked up, and what one that carries a credential may
-//! say itself.
+//! before anything is looked up, which address it is pinned to, and what one
+//! that carries a credential may say itself.
 
+use std::net::IpAddr;
+
+use ipnet::IpNet;
 use prima::locus::authority::Egress;
-use prima::net;
+use prima::net::{self, Reach, Verdict};
 
 use crate::core::Url;
+
+/// What the operator says of where the requests of this home's people may go,
+/// a run's and those to their tool servers.
+#[derive(Debug, Clone, Default)]
+pub struct EgressPolicy {
+    /// The hosts whose private addresses a request may reach. A person's
+    /// answer adds none.
+    pub private_hosts: Vec<String>,
+    /// The networks this home's own services answer on, which no request
+    /// reaches.
+    pub own: Vec<IpNet>,
+}
+
+impl EgressPolicy {
+    /// The `addresses` of `host`, each as the one rule judges it.
+    pub(crate) fn judge(
+        &self,
+        host: &str,
+        addresses: impl IntoIterator<Item = IpAddr>,
+    ) -> Vec<(IpAddr, Verdict)> {
+        let listed = |private: &String| private.eq_ignore_ascii_case(host);
+        let reach = Reach {
+            own: &self.own,
+            private_host: self.private_hosts.iter().any(listed),
+        };
+        let judge = |address| (address, net::judge(address, reach));
+        addresses.into_iter().map(judge).collect()
+    }
+
+    /// The one of the `addresses` of `host` that a request there is sent
+    /// to, or none when it may reach none of them.
+    pub fn pick(&self, host: &str, addresses: impl IntoIterator<Item = IpAddr>) -> Option<IpAddr> {
+        chosen(&self.judge(host, addresses))
+    }
+}
+
+/// The address a request is pinned to, among those `judged`: one that may
+/// be reached, and an IPv4 one where there is one, since the island's guard
+/// forwards nothing else from the role.
+pub(crate) fn chosen(judged: &[(IpAddr, Verdict)]) -> Option<IpAddr> {
+    let reached =
+        |(_, verdict): &&(IpAddr, Verdict)| matches!(verdict, Verdict::Public | Verdict::Private);
+    let mut reached = judged.iter().filter(reached).map(|(address, _)| *address);
+    let first = reached.next()?;
+    Some(if first.is_ipv4() {
+        first
+    } else {
+        reached.find(IpAddr::is_ipv4).unwrap_or(first)
+    })
+}
 
 /// Whether a manifest's `egress` reaches `url`, or the name of what refuses
 /// it. A redirect's hop is `from` the request that was answered with it: one

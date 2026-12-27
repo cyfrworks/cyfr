@@ -9,6 +9,8 @@
     reason = "a test starts work of its own, under no home's scope"
 )]
 
+#[path = "arca/aside.rs"]
+mod aside;
 #[path = "arca/blobs.rs"]
 mod blobs;
 #[path = "arca/crash.rs"]

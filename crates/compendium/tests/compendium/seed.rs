@@ -18,7 +18,7 @@ use prima::task::Exit;
 use prima::teller::Placement;
 use prima::{AthanorId, Class, FrameId, Ingress, Refusal};
 use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Parts, alice};
-use sanctum::{Caller, EntryFacts, RawCall, Sanctum, SignInAnswer};
+use sanctum::{Caller, EntryFacts, RawCall, Sanctum};
 
 use crate::support::{Home, entry};
 
@@ -450,14 +450,8 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
 /// Signs `account` in at a home whose Gate decides by its own rows.
 pub async fn signs_in(sanctum: &Sanctum, account: &Account) -> Caller {
     const ORIGIN: &str = "https://home.example";
-    let people = sanctum.people();
-    let asked = people.challenge(ORIGIN).await.unwrap();
-    let answer = SignInAnswer {
-        signed: account.passkey_signs(&asked.request),
-        origin: ORIGIN.to_owned(),
-        ingress: Ingress::Loopback,
-    };
-    let session = people.sign_in(answer).await.unwrap();
+    let session = sanctum::testing::signs_in(sanctum, account, ORIGIN);
+    let (people, session) = (sanctum.people(), session.await.unwrap());
     let browser = people.session(&session.token, ORIGIN, Ingress::Loopback);
     browser.await.unwrap().into()
 }

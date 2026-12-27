@@ -996,9 +996,9 @@ mod tests {
     use sanctum::{Caller, Execution, RawCall, TurnClaim};
 
     use super::*;
+    use crate::LocusEndpoint;
     use crate::ops::RunStartArgs;
     use crate::testkit::Hosts;
-    use crate::{EgressPolicy, LocusEndpoint};
 
     #[tokio::test]
     async fn a_run_is_answered_for_by_the_standing_that_began_whatever_asked_for_it() {
@@ -1028,7 +1028,6 @@ mod tests {
             host_api: "http://127.0.0.1:1".to_owned(),
             root: Root::new(Secret::new([7; 32])),
             builds: None,
-            egress: EgressPolicy::default(),
             backends: None,
         };
         let opus = Hosts::default().opus(sanctum.clone(), compendium, endpoint);
@@ -1228,7 +1227,6 @@ mod tests {
             host_api: "http://127.0.0.1:1".to_owned(),
             root: Root::new(Secret::new([7; 32])),
             builds: None,
-            egress: EgressPolicy::default(),
             backends: None,
         };
         let opus = Hosts::default().opus(sanctum, Arc::new(compendium), endpoint);

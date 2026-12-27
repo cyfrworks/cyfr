@@ -12,6 +12,9 @@ use crate::opening::Stop;
 /// Before anything is read: no memory of this process goes to a file or to
 /// another process of its user, and nothing it could start would hold more
 /// rights. A core limit of 0 still hands a core to a handler; 1 does not.
+///
+/// It opens as many files as the system lets it: what a process begins with
+/// may be fewer than a home has connections, its teller's among them.
 pub(crate) fn harden() -> Result<(), Stop> {
     let core = Rlimit {
         current: Some(1),
@@ -19,6 +22,13 @@ pub(crate) fn harden() -> Result<(), Stop> {
     };
     let failed = |what: &'static str| move |why| Stop::Faulted(format!("{what}: {why}"));
     rustix::process::setrlimit(Resource::Core, core).map_err(failed("limiting cores"))?;
+    let files = rustix::process::getrlimit(Resource::Nofile);
+    let files = Rlimit {
+        current: files.maximum,
+        ..files
+    };
+    // One that may not say so goes on with what it has.
+    let _ = rustix::process::setrlimit(Resource::Nofile, files);
     rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
         .map_err(failed("refusing dumps"))?;
     rustix::thread::set_no_new_privs(true).map_err(failed("refusing privileges"))

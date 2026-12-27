@@ -301,7 +301,9 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
 
 /// Lists the installation `peer` as `person`'s, in the transaction that let
 /// them or their `device` in through it. A peer that stands already stays
-/// whose it is.
+/// whose it is, and one they came through by a browser alone is the first
+/// device's of theirs that is let in through it: it stands for as long as
+/// that is, and is its way back.
 pub(crate) fn came_through(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -310,16 +312,24 @@ pub(crate) fn came_through(
     device: Option<Digest>,
 ) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
-    if matches!(reach_in(&rows, peer, now)?, Reach::Standing(_)) {
-        return Ok(());
-    }
-    rows.put_link_peer(&LinkPeerRow {
-        key: *peer,
-        person,
-        device,
-        suspended: false,
-        at: now,
-    })?;
+    let stands = match reach_in(&rows, peer, now)? {
+        Reach::Standing(_) => rows.link_peer(peer)?,
+        _ => None,
+    };
+    let row = match stands {
+        Some(row) if row.person == person && row.device.is_none() && device.is_some() => {
+            LinkPeerRow { device, ..row }
+        }
+        Some(_) => return Ok(()),
+        None => LinkPeerRow {
+            key: *peer,
+            person,
+            device,
+            suspended: false,
+            at: now,
+        },
+    };
+    rows.put_link_peer(&row)?;
     // Whoever else was provisional or joining is read again.
     core.link.changed(tx);
     Ok(())
