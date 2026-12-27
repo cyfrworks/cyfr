@@ -63,7 +63,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   void forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
     ...part("Devices", devices, "None waits."),
     ...part("Answered for good", answered, "Nothing: you are asked each time."),
-    ...part("Suspended by a restore", suspended, "Nothing."),
+    ...part("Credentials and chats a restore suspended", suspended, "None."),
     ...(isAdministrator ? part("People", [gives("Invite someone", () => forms.invite())]) : []),
   ]);
   // What could not be read is said, and never shown as nothing.
