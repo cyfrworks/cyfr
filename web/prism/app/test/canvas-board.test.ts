@@ -1020,3 +1020,93 @@ test("what became of a sending in a reading that is over is said beside nothing"
   await settle();
   assert.deepEqual([words(node("lunch"), "cv-status"), node("lunch").tagged("input")[0]?.value], [[""], ""]);
 });
+
+test("a model that is done in the very moment the canvas ends is let go of, and nothing is drawn after the end", async () => {
+  for (let turns = 0; turns < 8; turns++) {
+    const waits = later<unknown>();
+    const opened = await canvas([], { assets: [model()], files: { [BLOB]: plate() } });
+    opened.drawing.waits = waits.promise;
+    opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
+    await settle(8);
+    // The canvas ends a different number of turns after the model is made, each time.
+    let wait = waits.promise;
+    for (let turn = 0; turn < turns; turn++) wait = wait.then(() => {});
+    void wait.then(() => opened.made.end?.());
+    waits.resolve(undefined);
+    await settle(8);
+    const did = opened.drawing.did.map(([what]) => what);
+    assert.deepEqual([did.filter((what) => what === "model let go").length, did.lastIndexOf("set") < did.lastIndexOf("dispose"), opened.made.viewports.ledger.total], [1, true, 0], `${turns} turns: ${did.join(" ")}`);
+  }
+});
+
+test("a press while a scene is being made anew is a press on what is drawn: it names that, at the revision it was drawn from, or nothing", async () => {
+  const OTHER = `sha256:${"7".repeat(64)}`;
+  const hit = { node: "bracket", hit: { of: { asset: BLOB }, node_index: 0, world: { x: 1, y: 0, z: 0 }, point: { x: 1, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 }, atRest: true } };
+  const { home, drawing, node, pointed } = await canvas(yard(), { assets: [model(), model({ asset: "bracket_r5", blob: OTHER })], files: { [BLOB]: plate(), [OTHER]: plate() } });
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 40, y: 40, width: 640, height: 400 };
+  const press = () => ["pointerdown", "pointerup"].forEach((type) => slot.dispatch(type, { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 100 }));
+  // The node comes to show another file at revision 6, and that file is still being made.
+  const loading = later<unknown>();
+  drawing.waits = loading.promise;
+  home.says("canvas.changes", batch(6, [{ ...(yard()[1] as NodeView), is: { model: { asset: "bracket_r5" } }, changed: 6 }]));
+  await settle(8);
+  // What is on the screen is still the first file, drawn from revision 4: that is what the press names.
+  drawing.casts = Promise.resolve(hit);
+  press();
+  await settle(8);
+  assert.deepEqual([pointed.at(-1)?.revision, pointed.at(-1)?.pick?.asset], [4, BLOB]);
+
+  // The node is replaced outright while the old drawing still stands: a press on it names nothing.
+  home.says("canvas.changes", batch(8, [view("bracket", { model: { asset: "bracket_r5" } }, { inside: "yard", name: "Bracket", made: 8, changed: 8 })], [{ node: "bracket", at: 7 }]));
+  await settle(8);
+  const picks = pointed.filter((one) => one?.pick).length;
+  press();
+  await settle(8);
+  assert.equal(pointed.filter((one) => one?.pick).length, picks);
+  // Once the new drawing is there, a press names it, at the revision it was drawn from.
+  loading.resolve(undefined);
+  await settle(8);
+  drawing.casts = Promise.resolve({ ...hit, hit: { ...hit.hit, of: { asset: OTHER } } });
+  press();
+  await settle(8);
+  assert.deepEqual([pointed.at(-1)?.revision, pointed.at(-1)?.pick?.asset], [8, OTHER]);
+});
+
+test("a picture whose file the canvas has no room for any more is let go of at once, and its place says so", async () => {
+  const closed: number[] = [];
+  const bitmap = async () => ({ close: () => void closed.push(1) }) as ImageBitmap;
+  const files = Array.from({ length: 64 }, (_, nth) => ({ ...picture(64, 64), asset: `p${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}` }));
+  const last = files[63] as Asset;
+  const { home, node, root } = await canvas([view("pic", { image: { asset: "p63", says: "The last one" } }, at(40, 40, 64, 64))], { assets: files, files: { [last.blob]: png(64, 64).buffer as ArrayBuffer }, bitmap });
+  await settle(8);
+  assert.deepEqual([closed.length, root.all.some((element) => element.getAttribute("data-node") === "pic")], [0, false]);
+  // A file whose name comes before all of them makes this one the sixty-fifth.
+  home.says("canvas.changes", batch(5, [view("memo", { note: { text: "n" } }, { changed: 5, ...at(400, 40, 200, 200) })], [], [{ ...picture(64, 64), asset: "a00", blob: `sha256:${"f".repeat(64)}` }]));
+  await settle(8);
+  assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["The last one is not drawn: This canvas has more than 64 files."]]);
+});
+
+test("a wheel turned over a scene that has the focus moves that scene nearer, and the board behind it not at all", async () => {
+  const { made, stage, node, frame, drawing } = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 40, y: 40, width: 640, height: 400 };
+  Object.assign(document, { activeElement: slot });
+  const handled = { stopped: false, defaultPrevented: false };
+  const wheel = { deltaX: 0, deltaY: 60, clientX: 100, clientY: 100, target: slot, stopPropagation: () => void (handled.stopped = true), preventDefault: () => void (handled.defaultPrevented = true) };
+  slot.dispatch("wheel", wheel);
+  frame();
+  const look = (drawing.did.findLast(([what]) => what === "frame") as unknown[])[1];
+  assert.deepEqual([handled, look !== undefined], [{ stopped: true, defaultPrevented: true }, true]);
+  // Should it reach the board all the same, the board leaves what was already used alone.
+  stage.dispatch("wheel", { ...wheel, defaultPrevented: true });
+  assert.deepEqual([made.camera.x, made.camera.y], [500, 300]);
+  // Without the focus the scene takes none of it, and the board moves.
+  Object.assign(document, { activeElement: undefined });
+  const passed = { stopped: false };
+  slot.dispatch("wheel", { ...wheel, stopPropagation: () => void (passed.stopped = true) });
+  stage.dispatch("wheel", { ...wheel, target: stage });
+  assert.deepEqual([passed.stopped, made.camera.y], [false, 360]);
+});

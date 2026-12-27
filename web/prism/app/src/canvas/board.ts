@@ -318,7 +318,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   function picture(of: NodeView): void {
     const asset = store.asset(propsOf(of, "image")?.asset);
     const was = pictures.get(of.node);
-    if (asset && was?.of === decoding(asset.blob)) return;
+    // What is held is kept only while it is this file's, decoded for this way of holding the screen, and the canvas still has room for the file.
+    if (asset && was?.of === decoding(asset.blob) && refusal(of) === was.why) return;
     // What was decoded of another file, or for another way of holding the screen, is let go of before anything stands in its place.
     was?.bitmap?.close();
     pictures.delete(of.node);
@@ -651,7 +652,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   stage.addEventListener(
     "wheel",
     (event: WheelEvent) => {
-      if (native(event.target)) return;
+      // A wheel that a scene with the focus turned to its own use moves nothing else.
+      if (event.defaultPrevented || native(event.target)) return;
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) camera.zoomAt(Math.exp(-event.deltaY * 0.01), at(event), size);
       else camera.pan(-event.deltaX, -event.deltaY);

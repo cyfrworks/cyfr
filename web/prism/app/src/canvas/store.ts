@@ -73,7 +73,12 @@ const why = (error: unknown, otherwise: string): string => (error instanceof Ref
 const AWAY = "Your CYFR cannot be reached. Nothing was changed.";
 
 /** A day as a form writes one: a year, a month and a day there is. */
-const isDay = (words: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(words) && new Date(`${words}T00:00:00Z`).toISOString().startsWith(words);
+function isDay(words: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(words)) return false;
+  const day = new Date(`${words}T00:00:00Z`);
+  // A month or a day there is none of is no date at all, or one of another day.
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(words);
+}
 /** A figure as a form writes one: digits, with a point among them at most. */
 const isFigure = (words: string): boolean => /^-?\d+(?:[.,]\d+)?$/.test(words.trim());
 /**
@@ -271,7 +276,8 @@ export class CanvasStore {
           if (first) this.#follow(reading, revision);
           return { next };
         });
-        if (answer === undefined) return;
+        // The reading may have ended in the moment its page was merged: no further page of it is asked for.
+        if (answer === undefined || reading !== this.#reading) return;
         if (answer === "none") return this.#fault("Your CYFR answered with something that is no canvas.");
         if (answer === "empty") return this.#fault("Your CYFR sent a page with nothing in it. Open the canvas again.");
         if (answer.next === undefined) break;
@@ -636,10 +642,13 @@ export class CanvasStore {
     }
     const sent: Filled[] = fields.flatMap(({ key }) => (empty(draft.values[key]) ? [] : [{ key, value: draft.values[key] as Value }]));
     const edits = draft.edits;
+    const reading = this.#reading;
     draft.sending = true;
     this.#touched(node);
     const outcome = await this.act(node, seen, { sent });
     draft.sending = false;
+    // The reading may have ended since the answer came: nothing is made of it, and what was typed stays.
+    if (reading !== this.#reading) return "over";
     // What was typed since, or into another node of this name, is not what was sent.
     const still = this.#drafts.get(node) === draft;
     if (outcome === "acted" && still && draft.edits === edits) this.#drafts.delete(node);

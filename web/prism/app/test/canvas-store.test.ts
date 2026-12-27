@@ -469,3 +469,35 @@ test("what a question no longer takes in its form is never sent: a day is a day,
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[1]?.did, { sent: [{ key: "who", value: { words: "2026-02-28" } }] });
 });
+
+test("a day there is none of is no day, and a draft that holds one does not stop the document from being merged", async () => {
+  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", [{ key: "when", label: "When", is: "words" }]), note("a", "a", 4)]) });
+  await settle();
+  store.fill("signup", seen(store, "signup"), "when", { words: "2026-13-01" });
+  home.says("canvas.changes", batch(5, [form("face-2", [{ key: "when", label: "When", is: "date" }], { changed: 5 }), note("a", "after", 5)]));
+  // The whole batch is taken: the form, the node after it, and the revision.
+  assert.deepEqual([store.revision, store.view("signup")?.face, textOf(store, "a"), store.draft("signup")?.values, store.draft("signup")?.unsent], [5, "face-2", "after", {}, [{ label: "When", value: { words: "2026-13-01" } }]]);
+});
+
+test("a reading that ends in the moment a page of it is merged asks for no further page", async () => {
+  const { home, store } = opened({ "canvas.read": ({ after }: { after?: string }) => page(3, [note(after === undefined ? "a" : `${after}x`, "n", 3)], { next: after === undefined ? "a" : `${after}x` }) });
+  // The seat is lost as the second page is merged: there would be a third, and it is not asked for.
+  store.watch((told) => told.nodes.has("ax") && home.ends("canvas.changes", "revoked"));
+  await settle(8);
+  assert.deepEqual([home.asked("canvas.read").length, store.standing], [2, "over"]);
+});
+
+test("a sending whose reading ends before it is done with its answer is not said to be sent, and keeps what was typed", async () => {
+  const { home, store } = opened({ "canvas.read": page(4, [form("face-1")]), "canvas.act": { acted: { revision: 5, told: true } } });
+  await settle();
+  store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
+  // The seat is lost after the home's answer was read, and before the sending has done anything with it.
+  const act = store.act.bind(store);
+  store.act = async (...said) => {
+    const came = await act(...said);
+    home.ends("canvas.changes", "revoked");
+    return came;
+  };
+  assert.equal(await store.send("signup", seen(store, "signup")), "over");
+  assert.deepEqual([store.standing, store.draft("signup")?.values, store.draft("signup")?.sending], ["over", { name: { words: "Ana" } }, false]);
+});

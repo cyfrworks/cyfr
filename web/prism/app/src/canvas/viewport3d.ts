@@ -138,6 +138,8 @@ interface Shown {
   charges: Map<string, number>;
   /** Charges taken for what is still being made, each with the making that took it: it alone gives it back, or the making after it does. */
   pending: Map<string, number>;
+  /** What its drawing on the screen was made of: the revision of the document, and which node of its name each one in it was. A making that is under way changes none of it until it is drawn. */
+  drawn?: { revision: number; mades: Map<NodeId, number> };
   /** Pictures of materials whose own first bytes refused them, each by its name, and why. */
   refused: Map<AssetId, string>;
   /** It was let go of to make room, and is drawn again when its person asks. */
@@ -375,6 +377,7 @@ export class Viewports {
     shown.pending.clear();
     shown.refused.clear();
     delete shown.seen;
+    delete shown.drawn;
     this.ledger.release(scene);
   }
 
@@ -550,7 +553,7 @@ export class Viewports {
     // Now it is made. A charge is taken before each thing is, and given back where the thing is never finished.
     if (!this.#charge(scene, shown, "declared", fit.declared_bytes)) return refuse("there is no room left for it on this screen.");
     /** Takes a charge, makes the thing, and keeps the charge only if the thing was made for this making. */
-    const made = async <Is extends { dispose(): void }>(what: string, bytes: number, makes: () => Promise<Is>): Promise<Is | "full" | "failed" | "stale"> => {
+    const made = async <Is extends { dispose(): void }>(what: string, bytes: number, makes: () => Promise<Is>, keep: (is: Is) => void): Promise<"kept" | "full" | "failed" | "stale"> => {
       if (!this.#charge(scene, shown, what, bytes)) return "full";
       shown.pending.set(what, making);
       /** Gives the charge back, unless a later making has taken it for its own by now. */
@@ -566,8 +569,10 @@ export class Viewports {
           back();
           return "stale";
         }
+        // It is taken into the scene in the same breath it is found to be this making's: nothing can end between the two.
         shown.pending.delete(what);
-        return is;
+        keep(is);
+        return "kept";
       } catch {
         back();
         return stale() ? "stale" : "failed";
@@ -575,16 +580,15 @@ export class Viewports {
     };
     for (const [blob, file] of files) {
       const users = models.filter((node) => blobOf(node.node) === blob && !skipped.has(node.node));
-      const model = await made(`model:${blob}`, file.geometry_bytes + file.texture_bytes, () => stage.model(file));
-      if (model === "stale") return;
-      if (model === "full" || model === "failed") for (const node of users) skipped.set(node.node, model === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");
-      else shown.models.set(blob, { model, file });
+      const came = await made(`model:${blob}`, file.geometry_bytes + file.texture_bytes, () => stage.model(file), (model) => void shown.models.set(blob, { model, file }));
+      // What was kept is the scene's, and whatever ended the making since has let go of it with the scene.
+      if (came === "stale" || stale()) return;
+      if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");
     }
     for (const [id, read] of pictures) {
-      const texture = await made(`texture:${id}`, read.charge, () => stage.picture(read));
-      if (texture === "stale") return;
-      if (texture === "full" || texture === "failed") shown.refused.set(id, texture === "full" ? "there is no room left for it on this screen." : `${id} could not be read.`);
-      else shown.textures.set(id, texture);
+      const came = await made(`texture:${id}`, read.charge, () => stage.picture(read), (texture) => void shown.textures.set(id, texture));
+      if (came === "stale" || stale()) return;
+      if (came !== "kept") shown.refused.set(id, came === "full" ? "there is no room left for it on this screen." : `${id} could not be read.`);
     }
 
     try {
@@ -606,6 +610,8 @@ export class Viewports {
       // Whatever of it was made is let go of, and its place says so.
       return refuse("it could not be put together.");
     }
+    // What is on the screen now is this: the document at this revision, with these nodes in it.
+    shown.drawn = { revision: store.revision, mades: new Map(nodes.map(({ node, made: at }) => [node, at])) };
     const opens = propsOf(view, "scene")?.opens_at;
     shown.look ??= { ...(shown.seen.bookmarks.find(({ node }) => node === opens)?.look ?? shown.seen.around) };
     shown.poster.hidden = true;
@@ -722,20 +728,23 @@ export class Viewports {
       if (!down.delete(event.pointerId) || down.size > 0 || moved >= 4) return;
       const within = region();
       const { store } = this.#to;
-      // What the press was made on: this drawing of the scene, at this revision of this reading, with these nodes in it.
-      const [picking, making, reading, revision] = [++this.#picking, shown.making, store.reading, store.revision];
-      const mades = new Map([...shown.members].map((node) => [node, store.view(node)?.made]));
+      // What the press was made on is what is drawn, which may be older than the document while the scene is being made anew.
+      const [picking, drawn, reading] = [++this.#picking, shown.drawn, store.reading];
+      if (!drawn) return;
       const met = within && (await this.#stage?.cast(within, { x: event.clientX - within.rect.x, y: event.clientY - within.rect.y }, (node) => this.#whole(store.asset(propsOf(store.view(node) ?? ({ is: {} } as never), "model")?.asset)?.blob ?? "")));
       // An answer that comes once the scene was made anew, the node is another, or a newer press was made, is of nothing on the screen.
-      if (!met || this.#shown.get(scene) !== shown || picking !== this.#picking || shown.making !== making || store.reading !== reading) return;
-      if (store.view(met.node)?.made === undefined || store.view(met.node)?.made !== mades.get(met.node)) return;
-      this.#to.picked(scene, met.node, pickOf(met.hit), revision);
+      if (!met || this.#shown.get(scene) !== shown || picking !== this.#picking || shown.drawn !== drawn || store.reading !== reading) return;
+      // It names the node that was drawn, at the revision it was drawn from: of a node that is another by now, it names nothing.
+      if (store.view(met.node)?.made === undefined || store.view(met.node)?.made !== drawn.mades.get(met.node)) return;
+      this.#to.picked(scene, met.node, pickOf(met.hit), drawn.revision);
     };
     slot.addEventListener("pointerup", (event: PointerEvent) => void up(event));
     slot.addEventListener("pointercancel", (event: PointerEvent) => void down.delete(event.pointerId));
     slot.addEventListener("wheel", (event: WheelEvent) => {
       if (document.activeElement !== slot) return;
+      // It is this scene's: the board behind it does not move with it.
       event.preventDefault();
+      event.stopPropagation();
       looks((look) => dollied(look, Math.exp(event.deltaY * 0.001)));
     });
     slot.addEventListener("keydown", (event: KeyboardEvent) => {
