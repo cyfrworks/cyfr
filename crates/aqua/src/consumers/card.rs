@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `aqua.card`: tells the turn that waits at a card how its person settled
+//! it, and carries on one that ended there with nobody to ask.
+
+use arca::{Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
+use prima::Refusal;
+use sanctum::{CARD_SETTLED, CardSettled, Entered};
+
+use crate::engine::Engine;
+use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
+
+pub(crate) struct Settled(pub(crate) Engine);
+
+impl Consumer for Settled {
+    type Domain = AquaTables;
+    const SPEC: ConsumerSpec = ConsumerSpec {
+        name: "aqua.card",
+        subscribes: &[CARD_SETTLED],
+        cursors: CURSORS,
+        parked: GIVEN_UP,
+    };
+
+    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        let Self(engine) = self;
+        let CardSettled { card, allowed } = record.read()?;
+        if let Entered::Athanor(grant) = engine.sanctum.reactions().enter(tx, record)? {
+            let rows = tx.athanor(&grant);
+            let next = engine.turns(tx, &rows).card_settled(card, allowed)?;
+            engine.starts_after(tx, next.into_iter().collect());
+        }
+        Ok(Reaction::Done)
+    }
+}

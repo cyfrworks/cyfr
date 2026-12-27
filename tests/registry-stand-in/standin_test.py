@@ -13,7 +13,8 @@
 #     origin as its directory and registry, and its host in its name
 #     answers;
 #   - the account pages, served with --pages from the tree's built bundle
-#     (apps/cyfr/priv/static/account): each of the eight names answers its
+#     (apps/cyfr/priv/static/account, and web/account/dist where the tree
+#     has it): each of the eight names answers its
 #     file's bytes with its type, the pages' three headers and its ETag,
 #     and a revalidation naming the ETag, weakly, strongly or as *, answers
 #     304; any other /account/ name answers 404 with the headers; without
@@ -23,7 +24,8 @@
 #     pages, the configuration, the policy and a name over TLS, verified
 #     against that authority, as one started without it answers over
 #     plain HTTP; a client that speaks plain HTTP to it gets no answer,
-#     and the next TLS client is answered;
+#     and the next TLS client is answered; one started with --also-tls
+#     answers at both its addresses, of one state;
 #   - the directory: every scenario of tests/fixtures/directory_wire.json but
 #     the three of production limits, each step but those whose expected
 #     answer is `unverified` for a signature (the stand-in checks none, and
@@ -47,6 +49,7 @@ import http.client
 import json
 import os
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -59,6 +62,8 @@ STANDIN = os.path.join(HERE, "standin.py")
 REGISTRY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "registry_wire.json"), encoding="utf-8"))
 DIRECTORY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "directory_wire.json"), encoding="utf-8"))
 PAGES = os.path.join(ROOT, "apps", "cyfr", "priv", "static", "account")
+# The same pages as V2 builds them, which a tree may not have.
+V2_PAGES = os.path.join(ROOT, "web", "account", "dist")
 IDENTITY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "identity.json"), encoding="utf-8"))
 LIMITS = {"sixth genesis from one source", "identity capacity", "log capacity and recovery reserve"}
 
@@ -260,11 +265,11 @@ PAGE_HEADERS = {
 }
 
 
-def page_checks():
-    pages = StandIn("pages", "--origin", "https://dir.test", "--pages", PAGES)
+def page_checks(folder=PAGES, name="pages"):
+    pages = StandIn(name, "--origin", "https://dir.test", "--pages", folder)
     headed = lambda headers: all(headers.get(k) == v for k, v in PAGE_HEADERS.items())
     for name, file, content_type in PAGE_NAMES:
-        body = open(os.path.join(PAGES, file), "rb").read()
+        body = open(os.path.join(folder, file), "rb").read()
         tag = '"%s"' % hashlib.sha256(body).hexdigest()
         status, sent, headers = pages.request("GET", "/account/" + name, raw=True)
         check(status == 200 and sent == body and headers.get("content-type") == content_type and headed(headers)
@@ -545,6 +550,22 @@ def tls_checks():
     secure.stop()
     plain.stop()
 
+    # One state at two addresses: what is written at the first is read at the
+    # second, over TLS.
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        second_port = free.getsockname()[1]
+    both = StandIn("tls-also", *served, "--also-tls", "127.0.0.1:%d" % second_port, cert, key)
+    genesis = DIRECTORY["entries"]["genesis-alice"]
+    wrote, _, _ = both.request("POST", "/directory/v1/register", genesis)
+    first_port, both.port, both.tls = both.port, second_port, trusting
+    path = "/directory/v1/per_" + hashlib.sha256(genesis.encode()).hexdigest()
+    over_tls = both.request("GET", path)
+    both.port, both.tls = first_port, None
+    check(wrote == 200 and over_tls[0] == 200 and over_tls[:2] == both.request("GET", path)[:2],
+          "with --also-tls the log written over plain HTTP is read at the second address over TLS", (wrote, over_tls[:2]))
+    both.stop()
+
 
 def lifecycle_checks():
     state = os.path.join(scratch, "restart-state.json")
@@ -583,6 +604,10 @@ try:
     identity_checks()
     unowned_checks()
     page_checks()
+    if os.path.isdir(V2_PAGES):
+        page_checks(V2_PAGES, "pages-v2")
+    else:
+        print("NOTE: this tree has no web/account/dist, so V2's build of the account pages was not checked")
     tls_checks()
     lifecycle_checks()
 finally:

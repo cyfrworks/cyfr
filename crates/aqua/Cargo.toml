@@ -32,3 +32,4 @@ tokio = { workspace = true, features = ["sync", "time"] }
 arca = { workspace = true, features = ["testkit"] }
 aqua = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+trybuild.workspace = true
