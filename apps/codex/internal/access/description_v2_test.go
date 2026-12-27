@@ -125,9 +125,7 @@ func TestDescriptionsAreOnesCyfrdOpensBy(t *testing.T) {
 			has := map[string]bool{}
 			members("", written, func(at, kind string) {
 				has[at] = true
-				// The tunnel's secret and a role's are members of P2.4's
-				// vector (TestSecretsOfTheDescription holds them).
-				if known[at] != kind && !newMembers.MatchString(at) {
+				if known[at] != kind {
 					t.Errorf("%s is a %s, and cyfrd knows it as %q", at, kind, known[at])
 				}
 			})
@@ -139,10 +137,6 @@ func TestDescriptionsAreOnesCyfrdOpensBy(t *testing.T) {
 		})
 	}
 }
-
-// newMembers are the members the composition of the platform gave a
-// description, which the vector of a tree from before it does not have.
-var newMembers = regexp.MustCompile(`^\.listeners\.tunnel\.secret$|^\.locus\.(builds|backends)(\.|$)`)
 
 // Each way in answers to its own names, and no name is served by two: this
 // computer's at the port it is published at, whoever ends TLS at the home's

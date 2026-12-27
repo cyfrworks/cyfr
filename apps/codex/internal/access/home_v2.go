@@ -428,7 +428,11 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 		// Whoever comes by the published port comes from the gateway, and
 		// nobody else is on that network. It is a proxy's listener, since a
 		// loopback one is the container's own, which this machine cannot
-		// reach.
+		// reach. The home takes http://localhost for this machine's own
+		// address by either (crates/sanctum/src/people.rs, local). What
+		// differs is that a program here says itself where it is, in
+		// X-Forwarded-For, which its tries are counted by, and that
+		// /api/health/metrics is a loopback listener's alone.
 		Listeners:      HomeListeners{Proxy: AddressListener{Bind: net.JoinHostPort(at.own, strconv.Itoa(h.Port)), Hosts: []string{"localhost", "127.0.0.1"}}},
 		TrustedProxies: []string{at.gateway},
 		PrivateHosts:   private, Prism: prismFolder, Seed: seedFolder,

@@ -1309,6 +1309,47 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
     }
 }
 
+/// A home in a container is reached on its own machine through a listener for a
+/// proxy. What is this machine's is told by the address a session is at, and
+/// by nothing of how it came: a person at `localhost` goes on while their
+/// account cannot be read, by either listener, and one at an address others
+/// reach waits, by either.
+#[tokio::test]
+async fn whoever_is_at_the_machine_itself_goes_on_by_whichever_listener_they_came() {
+    for (origin, goes_on) in [
+        ("http://localhost:4000", true),
+        ("http://127.0.0.1:4000", true),
+        (ORIGIN, false),
+    ] {
+        for ingress in [Ingress::Loopback, Ingress::Proxy] {
+            let home = home();
+            let people = home.sanctum.people();
+            let asked = people.challenge(origin).await.unwrap();
+            let answer = SignInAnswer {
+                signed: alice().passkey_signs(&asked.request),
+                origin: origin.to_owned(),
+                ingress,
+            };
+            let token = people.sign_in(answer).await.unwrap().token;
+            let here: Caller = people
+                .session(&token, origin, ingress)
+                .await
+                .unwrap()
+                .into();
+            assert_eq!(asks(&home, &here).await, Ok(()), "{origin} {ingress:?}");
+
+            home.directory.reachable(false);
+            home.clock.advance_ms(24 * 60 * MINUTE_MS);
+            testing::follow_all(&home.sanctum).await;
+            let answered = asks(&home, &here).await;
+            assert_eq!(answered.is_ok(), goes_on, "{origin} {ingress:?}");
+            if let Err(why) = answered {
+                assert_eq!(why.reason.as_str(), "directory_unread");
+            }
+        }
+    }
+}
+
 /// A home that starts follows the accounts that are here by itself, until it
 /// closes.
 #[tokio::test]

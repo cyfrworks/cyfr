@@ -84,7 +84,8 @@ packed=$output/cyfr-scaffold.tar.gz
 scripts/v2/release/scaffold.sh "$packed" "$version" "$cyfr" "$runs"
 scripts/v2/release/manifest.sh "$packed" "$version" "$cyfr" "$enterprise" "$runs" "$schema" >"$output/release.json"
 # The one check release.yml holds its own to.
-python3 -I tests/ci-release-graph.py --manifest "$output/release.json" --version "$version" --scaffold "$packed" >/dev/null
+told=$(python3 -I tests/ci-release-graph.py --manifest "$output/release.json" --version "$version" --scaffold "$packed" 2>&1) ||
+  fail "release.json is none that cyfr reads: $told"
 ok 'what a CYFR is set up from is packed, and release.json is one that cyfr reads'
 
 compiled=()

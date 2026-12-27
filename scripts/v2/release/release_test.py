@@ -17,6 +17,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 CYFR, ENTERPRISE, LOCUS = ("sha256:" + letter * 64 for letter in "abc")
 SCHEMA = "5e" * 32
+# What is a release's version, for whoever makes one or reads one.
+VERSIONS = json.loads((ROOT / "tests/fixtures/release_manifest.json").read_text())["versions"]
 
 
 def run(script, *args, **more):
@@ -34,21 +36,33 @@ class Release(unittest.TestCase):
         return self.folder / name
 
     def test_version(self):
-        for text, says in {
-            '[workspace.package]\nversion = "1.2.3"\n': "1.2.3\n",
-            '[workspace.package]\nversion = "1.2.3-alpha.4"\n': "1.2.3-alpha.4\n",
-            '[package]\nversion = "1.2.3"\n': None,
-            '[workspace.package]\nversion = "1.2"\n': None,
-            '[workspace.package]\nversion = "01.2.3"\n': None,
-            '[workspace.package]\nversion = "1.2.3+build"\n': None,
-            '[workspace.package]\nversion = "1.2.3-٣"\n': None,
-            '[workspace.package]\nversion = "1.2.3\\n"\n': None,
-        }.items():
+        """The workspace's version is a release's, by the one rule."""
+        def said(text):
+            (self.folder / "Cargo.toml").write_text(text)
+            return run("version.sh", self.folder / "Cargo.toml")
+
+        self.assertGreater(min(len(VERSIONS["accepted"]), len(VERSIONS["refused"])), 9)
+        # A basic string of TOML's has the escapes of JSON's.
+        workspace = lambda version: f"[workspace.package]\nversion = {json.dumps(version)}\n"
+        for version in VERSIONS["accepted"]:
+            with self.subTest(version):
+                got = said(workspace(version))
+                self.assertEqual((got.returncode, got.stdout), (0, version + "\n"), got.stderr)
+        for text in [*map(workspace, VERSIONS["refused"]), '[package]\nversion = "1.2.3"\n', "[workspace]\n", "[workspace.package]\nversion = 1\n"]:
             with self.subTest(text):
-                (self.folder / "Cargo.toml").write_text(text)
-                said = run("version.sh", self.folder / "Cargo.toml")
-                self.assertEqual((said.returncode, said.stdout), (0, says) if says else (1, ""), said.stderr)
-        self.assertRegex(run("version.sh").stdout, r"^\d+\.\d+\.\d+")
+                got = said(text)
+                self.assertEqual((got.returncode, got.stdout), (1, ""), got.stderr)
+        self.assertIn(run("version.sh").stdout.strip(), (ROOT / "Cargo.toml").read_text())
+
+    def test_scaffold_version(self):
+        """A scaffold is packed of a release's version, by the same rule."""
+        for version in VERSIONS["accepted"]:
+            with self.subTest(version), tarfile.open(self.pack(version, CYFR, LOCUS)) as packed:
+                self.assertIn(f"ghcr.io/cyfrworks/cyfr:{version}@{CYFR}\n", packed.extractfile("docker-compose.yml").read().decode())
+        for version in VERSIONS["refused"]:
+            with self.subTest(version):
+                self.assertEqual(run("scaffold.sh", self.folder / "refused", version, CYFR, LOCUS).returncode, 64)
+                self.assertFalse((self.folder / "refused").exists())
 
     def test_schema(self):
         table = {
@@ -112,56 +126,79 @@ class Release(unittest.TestCase):
                 self.assertEqual((said.returncode, said.stdout), (1, ""))
 
 
-# What a service that both stacks run has another way in V2's, and why:
+# What a service that both stacks run has another way in V2's, and why. What is
+# said of one another way in the two, and means the same, is no difference
+# (alike).
 ANY = {
     "build": "V2 compiles its Locus nowhere by the stack",
     "container_name": "two stacks run on one machine",
-    "image": "one that is tried out is named by .env",
-    "profiles": "a checkout's stack may be the home alone",
-    "security_opt": "a checkout has its profiles elsewhere",
+}
+LOCUS_ONLY = {"profiles": "a checkout's stack may be the home alone", "environment": "its home is at an address of V2's own network"}
+BY_SOCKET = {
+    "depends_on": "it reaches its home by a socket", "networks": "it reaches its home by a socket",
+    "user": "the socket is its home's group's", "volumes": "the socket",
 }
 DIFFERS = {
-    "locus": {"environment": "its home is at an address of V2's own network"},
-    "locus-guard": {"environment": "its home is at an address of V2's own network"},
-    "caddy": {
-        "depends_on": "its home is another service", "environment": "it reaches its home by a socket", "networks": "it reaches its home by a socket",
-        "ports": "one that is tried out has others", "user": "the socket is its home's group's", "volumes": "the socket",
-    },
-    "tailscale": {
-        "depends_on": "it reaches its home by a socket", "networks": "it reaches its home by a socket", "ports": "nothing of V1's proxy for tests",
-        "user": "the socket is its home's group's", "volumes": "the socket",
+    "locus": LOCUS_ONLY,
+    "locus-guard": LOCUS_ONLY,
+    "caddy": BY_SOCKET | {"environment": "it reaches its home by a socket", "ports": "one that is tried out has others"},
+    "tailscale": BY_SOCKET | {"ports": "nothing of V1's proxy for tests"},
+    "link": {
+        "image": "it is in V2's image of a home", "command": "that image starts another program", "user": "a user of its own",
+        "healthcheck": "V2's image has none to turn off", "ipc": "as every program of V2's image",
     },
 }
-# Of what differs whole, the settings that are the same all the same.
-ADDRESSES = {"LOCUS_RUNTIME_HOST_API_URL", "CYFR_GUARD_CONTROL_PLANE", "CYFR_GUARD_HOST_API"}
+# Of the settings that differ, the ones that do.
+ADDRESSES = {"LOCUS_RUNTIME_HOST_API_URL", "CYFR_GUARD_CONTROL_PLANE", "CYFR_GUARD_HOST_API", "CYFR_PROXY_PORT"}
+PROFILES = {"../../apps/locus/keeper/seccomp/container.json": "./container.seccomp.json", "../../apps/locus/keeper/seccomp/keeper.json": "./keeper.seccomp.json"}
+
+
+def alike(service):
+    """A service of V2's as its scaffold has it: a checkout's seccomp profiles
+    are elsewhere, and an image that .env may name is the one it is else."""
+    service = dict(service)
+    if "security_opt" in service:
+        service["security_opt"] = [f"seccomp={PROFILES[it.removeprefix('seccomp=')]}" if it.startswith("seccomp=") else it for it in service["security_opt"]]
+    if "image" in service:
+        service["image"] = re.sub(r"^\$\{CYFR_LOCUS_IMAGE:-(.*)\}$", r"\1", service["image"])
+    return service
 
 
 def services(path):
     return yaml.safe_load((ROOT / path).read_text())["services"]
 
 
-SHIPPED, OWN = services("docker-compose.yml"), services("deploy/v2/docker-compose.yml")
+SHIPPED = services("docker-compose.yml")
+OWN = {name: alike(service) for name, service in services("deploy/v2/docker-compose.yml").items()}
 
 
 class Carried(unittest.TestCase):
+    def test_every_service_is_compared(self):
+        both = SHIPPED.keys() & OWN.keys()
+        self.assertEqual(both, DIFFERS.keys())
+        # The home itself is V2's own, and so is its teller.
+        self.assertEqual((SHIPPED.keys() - both, OWN.keys() - both), ({"cyfr"}, {"cyfrd", "teller"}))
+
     def test_services(self):
         for name, differs in DIFFERS.items():
-            allowed = ANY | differs
             for key in SHIPPED[name].keys() | OWN[name].keys():
                 with self.subTest(f"{name}: {key}"):
-                    if key not in allowed:
+                    if key not in ANY | differs:
                         self.assertEqual(SHIPPED[name].get(key), OWN[name].get(key))
             # A difference that is none any more is not one to be let.
-            for key in differs:
+            for key in differs | {key: "" for key in ANY if key in SHIPPED[name]}:
                 with self.subTest(f"{name}: {key} differs"):
                     self.assertNotEqual(SHIPPED[name].get(key), OWN[name].get(key))
 
-    def test_settings(self):
-        for name in ("locus", "locus-guard"):
-            settings = lambda stack: {it for it in stack[name]["environment"] if it.split("=")[0] not in ADDRESSES}
-            self.assertEqual(settings(SHIPPED), settings(OWN))
-            confined = lambda stack: {it for it in stack[name]["security_opt"] if "seccomp=" not in it}
-            self.assertEqual(confined(SHIPPED), confined(OWN))
+    def test_what_differs_does_so_only_there(self):
+        settings = lambda service: {it for it in service.get("environment", []) if it.split("=")[0] not in ADDRESSES}
+        mounts = lambda service: {it for it in service["volumes"] if not it.startswith("edge-socket:")}
+        for name, differs in DIFFERS.items():
+            with self.subTest(name):
+                if "environment" in differs:
+                    self.assertEqual(settings(SHIPPED[name]), settings(OWN[name]))
+                if "volumes" in differs:
+                    self.assertEqual(mounts(SHIPPED[name]), mounts(OWN[name]))
 
 
 if __name__ == "__main__":

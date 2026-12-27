@@ -16,11 +16,30 @@ name: V2 release rehearsal
 on:
   push:
     branches: [main]
+    # What a release is made by and of, and what `cyfr` does to a home. Its
+    # pages and its device shell have suites of their own (codex-ci.yml,
+    # v2-suites.yml), and so has each crate: of those, what `cyfr` asks a home
+    # and tells it is here.
     paths: &paths
       - '.github/workflows/v2-release.yml'
       - 'scripts/v2/release/**'
       - 'deploy/v2/**'
       - 'Dockerfile.cyfrd'
+      - 'apps/codex/go.*'
+      - 'apps/codex/cmd/**.go'
+      - '!apps/codex/cmd/**_test.go'
+      - '!apps/codex/cmd/**_v1.go'
+      - 'apps/codex/internal/access/**.go'
+      - 'apps/codex/internal/apparmor/**.go'
+      - 'apps/codex/internal/link/**.go'
+      - 'apps/codex/internal/release/**.go'
+      - 'apps/codex/internal/scaffold/**.go'
+      - '!apps/codex/internal/**_test.go'
+      - 'crates/cyfrd/src/admin.rs'
+      - 'crates/cyfrd/src/description.rs'
+      - 'crates/teller/src/floor.rs'
+      - 'crates/teller/src/keyring.rs'
+      - 'contracts/vectors/host_control.json'
   pull_request:
     paths: *paths
   workflow_dispatch:

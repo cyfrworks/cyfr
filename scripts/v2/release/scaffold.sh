@@ -13,7 +13,8 @@
 # VERSION and the digests are a release's: every image of CYFR's is then named
 # as ghcr.io/cyfrworks/cyfr:VERSION@CYFR_DIGEST, and Locus's the same way, so
 # that a CYFR runs the images its release signed and no others. Without them
-# the images are the ones .env names, or the latest. VERSION is a release
+# CYFR's image is the one .env names, which it then has to (CYFRD_IMAGE), and
+# Locus's the one it names or the latest. VERSION is a release
 # version by tests/fixtures/release_manifest.json's rule, and a digest
 # sha256: and 64 lowercase hexadecimal digits.
 #
@@ -79,7 +80,7 @@ swap(
     1,
 )
 if version:
-    swap("${CYFRD_IMAGE:-ghcr.io/cyfrworks/cyfr:latest}", f"ghcr.io/cyfrworks/cyfr:{version}@{cyfr}", 1)
+    swap("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}", f"ghcr.io/cyfrworks/cyfr:{version}@{cyfr}", 1)
     swap("${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}", f"ghcr.io/cyfrworks/cyfr-locus:{version}@{locus}", 2)
     loose = [line for line in text.splitlines() if re.match(r"\s*image:", line) and not re.search(r"@sha256:[0-9a-f]{64}$", line)]
     if loose:

@@ -65,7 +65,7 @@ func shippedCompose(t *testing.T) []byte {
 	text := string(data)
 	for _, swap := range [][2]string{
 		{"    profiles: [\"locus\"]\n", ""},
-		{"${CYFRD_IMAGE:-ghcr.io/cyfrworks/cyfr:latest}", "ghcr.io/cyfrworks/cyfr:latest"},
+		{"${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}", "ghcr.io/cyfrworks/cyfr:latest"},
 		{"${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}", "ghcr.io/cyfrworks/cyfr-locus:latest"},
 		{"${CYFR_NET:-172.16.241}", "172.16.241"},
 	} {

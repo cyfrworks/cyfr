@@ -48,7 +48,9 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
 name=${PROOF_RUN_PREFIX:-}cyfr-v2-release-$$
 work=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 home=$work/$name
-old=0.0.0 new=0.0.1-smoke.$$
+# Versions of this run's alone: the images are named by them, so that no other
+# run's are taken for its own, and none that was here before is taken away.
+old=0.0.0-smoke.$$ new=0.0.1-smoke.$$
 tools=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
 made=() # images named or built here
 cleanup() {
@@ -104,17 +106,16 @@ net=172.16.$((RANDOM % 200 + 20))
 releases=$work/releases
 for version in "$old" "$new"; do
   if [ "$version" = "$old" ]; then from=$image; else from=$name-new; fi
-  docker tag "$from" "ghcr.io/cyfrworks/cyfr:$version"
-  docker tag "$locus" "ghcr.io/cyfrworks/cyfr-locus:$version"
-  made+=("ghcr.io/cyfrworks/cyfr:$version" "ghcr.io/cyfrworks/cyfr-locus:$version")
+  for one in "$from=ghcr.io/cyfrworks/cyfr:$version" "$locus=ghcr.io/cyfrworks/cyfr-locus:$version"; do
+    ! docker image inspect "${one#*=}" >/dev/null 2>&1 || fail "${one#*=} is here already, and is not this run's"
+    docker tag "${one%%=*}" "${one#*=}"
+    made+=("${one#*=}")
+  done
   cyfr=$(digest "ghcr.io/cyfrworks/cyfr:$version") runs=$(digest "ghcr.io/cyfrworks/cyfr-locus:$version")
   [ -n "$cyfr" ] && [ -n "$runs" ] || fail 'Docker names no local image by its digest: it needs the containerd image store'
   mkdir -p "$releases/$version"
   packed=$releases/$version/cyfr-scaffold.tar.gz
   "$root/scripts/v2/release/scaffold.sh" "$packed" "$version" "$cyfr" "$runs" >/dev/null
-  "$root/scripts/v2/release/manifest.sh" "$packed" "$version" "$cyfr" "$cyfr" "$runs" "$schema" >"$releases/$version/release.json"
-  python3 -I "$root/tests/ci-release-graph.py" --manifest "$releases/$version/release.json" --version "$version" --scaffold "$packed" >"$work/said" ||
-    fail "release $version: $(cat "$work/said")"
   # On a machine others work on, this one has a port and a network of its own.
   python3 -I - "$packed" "$port" "$net" <<'PY'
 import io, sys, tarfile
@@ -134,6 +135,10 @@ with tarfile.open(path, "w:gz") as packed:
             one.size = len(data)
         packed.addfile(one, None if data is None else io.BytesIO(data))
 PY
+  # Of the scaffold as it is served, so its digest is the one that is.
+  "$root/scripts/v2/release/manifest.sh" "$packed" "$version" "$cyfr" "$cyfr" "$runs" "$schema" >"$releases/$version/release.json"
+  python3 -I "$root/tests/ci-release-graph.py" --manifest "$releases/$version/release.json" --version "$version" --scaffold "$packed" >"$work/said" 2>&1 ||
+    fail "release $version: $(cat "$work/said")"
 done
 echo "$old" >"$releases/latest"
 ok 'two releases are packed, and release.json has the shape of any'

@@ -33,7 +33,7 @@
 name: cyfr-v2
 
 x-program: &program
-  image: ${CYFRD_IMAGE:-ghcr.io/cyfrworks/cyfr:latest}
+  image: ${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}
   read_only: true
   cap_drop:
     - ALL
@@ -339,6 +339,13 @@ services:
         limits:
           memory: 256M
 
+# Whoever comes by the port `cyfr` publishes comes through that gateway, to a
+# listener of the home's for a proxy, since the container's own loopback cannot
+# be reached from here. The home still takes http://localhost:CYFR_PORT for an
+# address of this machine alone. Two things are a proxy listener's own: what a
+# program on this machine says in X-Forwarded-For is where its tries are counted,
+# and /api/health/metrics, which only a loopback listener has, is not served.
+#
 # The home's two addresses are fixed: its Locus calls it back at one, which
 # the guard lets the runtime reach, and is kept from the other, where this
 # machine alone reaches it, from the gateway. CYFR_NET is the network both are

@@ -334,6 +334,18 @@ misconfigurations:
       - "Dockerfile.locus"
     statement: the image starts as root to drop privileges itself; see the comment above.
 
+  # USER 0:0: the hosting machine's image starts cyfr-hostd as root on
+  # purpose. It starts each home's cyfrd and cyfr-teller under OS users of
+  # that home's own, which takes root, and refuses to serve as anyone else
+  # (enterprise/cmd/cyfr-hostd/main.go). Lift if cyfr-hostd can start a
+  # home under its own users without starting as root itself.
+  - id: DS-0002
+    # owner: @moonmoon69
+    expired_at: 2027-04-15
+    paths:
+      - "scripts/v2/release/enterprise.Dockerfile"
+    statement: cyfr-hostd starts each home's cyfrd and cyfr-teller under per-home OS users; see the comment above.
+
   # apt-get install without --no-install-recommends, in the builder and
   # runner stages of both images. Lift by adding the flag to those
   # `apt-get install` lines and checking that the images still build and
