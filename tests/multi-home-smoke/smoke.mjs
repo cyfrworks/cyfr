@@ -4,13 +4,14 @@
 // What every browser of the harness's matrix finds at the homes of one
 // `cyfr-hostd` (run-v2.sh, whose header says what each check is):
 //
-//   node smoke.mjs HOMES.json ACCOUNTS.json NAME OUT
+//   node smoke.mjs HOMES.json ACCOUNTS.json NAME OUT KEEPS_TO_TLS
 //
 // HOMES.json is the harness's, whose routed names are no home's. NAME is an
 // account of ACCOUNTS.json (tests/lib/accounts.mjs), whose person set up every
 // home. A browser signs them in itself, from a page of the home's own origin,
 // so that the cookie it has is the one the home's answer set; the passkey's
 // signature alone is made here, as their account's page has it made.
+// KEEPS_TO_TLS is the one Strict-Transport-Security a home's answer has.
 
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,11 +23,16 @@ import {
 import { accountsIn } from "../lib/accounts.mjs";
 import { passkeySigns } from "../lib/home.mjs";
 
-const [homesFile, accountsFile, name, outDir] = process.argv.slice(2);
+const [homesFile, accountsFile, name, outDir, keepsToTls] = process.argv.slice(2);
 const { homes, unsigned, routed: strangers } = readHomes(homesFile);
 const [alpha, beta] = homes;
 const pairs = [[alpha, beta], [beta, alpha]];
-const person = accountsIn(accountsFile)[name];
+const accounts = accountsIn(accountsFile);
+if (!Object.hasOwn(accounts, name)) {
+  console.error(`FAIL: ${accountsFile} has no account ${name}`);
+  process.exit(1);
+}
+const person = accounts[name];
 mkdirSync(outDir, { recursive: true });
 
 // A browser's refusal of a certificate, as each names it.
@@ -83,15 +89,20 @@ async function enters(page, site) {
 /** The session cookie that `context` has for `site`, whole. */
 const sessionOf = async (context, site) => (await context.cookies(site.origin)).find((it) => it.name === SESSION_COOKIE.name);
 
+/** Every Strict-Transport-Security that an answer has. */
+const toldOfTls = (response) => response.headerValues("strict-transport-security");
+
 async function home(page, proxy, site) {
   const url = `${site.origin}/`;
   const response = await page.goto(url);
   const facts = await secureContext(page);
   const seen = proxy.seen.findLast((r) => r.url === url && r.fetch?.dest === "document");
   const framedByNothing = (seen?.answered?.policy ?? "").includes("frame-ancestors 'none'");
+  const told = await toldOfTls(response);
   return [
-    response.status() === 200 && facts.protocol === "https:" && facts.secure && facts.subtle && facts.digest && framedByNothing,
-    { status: response.status(), ...facts, framed_by_nothing: framedByNothing },
+    response.status() === 200 && facts.protocol === "https:" && facts.secure && facts.subtle && facts.digest && framedByNothing &&
+      told.length === 1 && told[0] === keepsToTls,
+    { status: response.status(), ...facts, framed_by_nothing: framedByNothing, strict_transport_security: told },
   ];
 }
 
@@ -107,7 +118,8 @@ async function refused(page, site) {
 async function unknown(page, site) {
   const response = await page.goto(`${site.origin}/`);
   const cookies = (await page.context().cookies()).length;
-  return [response.status() === 421 && cookies === 0, { status: response.status(), cookies }];
+  const told = await toldOfTls(response);
+  return [response.status() === 421 && cookies === 0 && told.length === 0, { status: response.status(), cookies, strict_transport_security: told }];
 }
 
 async function passkey(page, site, other) {

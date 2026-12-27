@@ -14,12 +14,13 @@
 #
 #   home        each home's own page answers over HTTPS under the run's
 #               authority, is a secure context whose `crypto.subtle`
-#               digests, and is framed by nothing
+#               digests, is framed by nothing, and tells the browser once to
+#               keep to TLS (contracts/vectors/transport_security.json)
 #   unsigned    two names the run's authority did not sign, one signed by
 #               a stranger and one presenting a home's certificate, are
 #               refused
 #   unknown     a name the authority signed and the daemon has no home of is
-#               misdirected (421), and sets no cookie
+#               misdirected (421), sets no cookie and says nothing of TLS
 #   passkey     each home lets its person in by their passkey and calls them
 #               by the cookie it then set; what the passkey signed for the
 #               other home is refused, and sets none
@@ -72,7 +73,7 @@ cleanup() {
   rm -f "$OUT/accounts.json"
   stop_proof_container
   [ "$code" -eq 0 ] || hosted_said
-  hosted_clear
+  hosted_clear || [ "$code" -ne 0 ] || code=1
   if [ "${RELEASE_BOOT_KEEP:-}" = 1 ]; then echo "kept $WORK"; else rm -rf "${WORK:?}"; fi
   exit "$code"
 }
@@ -107,7 +108,7 @@ fi
 step "the multi-home smoke in $PLAYWRIGHT_IMAGE"
 mkdir -p "$OUT"
 (umask 077 && cp "$(cell_accounts_file "$ALPHA")" "$OUT/accounts.json")
-playwright_run multi-home-smoke smoke.mjs /authority/homes.json /out/accounts.json owner /out ||
+playwright_run multi-home-smoke smoke.mjs /authority/homes.json /out/accounts.json owner /out "$HOSTED_KEEPS_TO_TLS" ||
   fail "the multi-home smoke failed: the lines above name each check, browser and home"
 ok "every browser is let in at each home by its own cookie, and at neither by the other's"
 

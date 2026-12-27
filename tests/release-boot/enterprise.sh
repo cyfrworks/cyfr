@@ -41,16 +41,17 @@
 #            up; a name that is taken makes none. Making one opens nothing.
 #   set up   the first request opens a home. Its first person sets it up by
 #            the link, signed in by their passkey, and administers it; the link
-#            is good once.
+#            is good once. Whoever a home lets in is told, once in an answer, to
+#            keep to TLS (contracts/vectors/transport_security.json).
 #   sleeps   a home nobody asks for closes by itself, and one its operator
 #            closes is closed; each is opened by the next request, and its
 #            person is signed in still.
 #   apart    after both have slept, the session of one home's person is none at
 #            the other, whichever of the two is asked, and is good at its own.
 #   removed  an open home is not removed; a closed one is, with its folder, its
-#            groups and its processes, its name is no home's, and the other
-#            home is as it was. The daemon then ends well, and has written down
-#            no credential and no home's name.
+#            groups and its processes, its name is no home's and is told nothing
+#            of TLS, and the other home is as it was. The daemon then ends
+#            well, and has written down no credential and no home's name.
 #
 # It needs Docker Engine 28 or later on a cgroup v2 host, Go, Node, Python and
 # what builds the release, which RELEASE_BOOT_IMAGE takes out of an image and
@@ -71,7 +72,7 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
   cleanup() {
     local code=$?
     [ "$code" -eq 0 ] || hosted_said
-    hosted_clear
+    hosted_clear || [ "$code" -ne 0 ] || code=1
     if [ "${RELEASE_BOOT_KEEP:-}" = 1 ]; then echo "kept $WORK"; else rm -rf "${WORK:?}"; fi
     exit "$code"
   }
@@ -86,11 +87,14 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
     LOG_SECRETS+=("$TOKEN")
     [ "$(field "$answer" administrator)" = true ] || fail "whoever set https://$(cell_value "$1" CYFR_HOST) up does not administer it"
   }
-  # answers CELL COOKIE STATUS WHAT: a call at the home by the cookie.
+  # answers CELL COOKIE STATUS WHAT: a call at the home by the cookie. One that
+  # is let in is told to keep to TLS.
   answers() {
     local status
     status="$(hosted_call "$1" "$2")" || fail "$4: no answer"
     [ "$status" = "$3" ] || fail "$4: $status, not $3"
+    [ "$status" != 200 ] || [ "$(hosted_keeps_to_tls)" = "$HOSTED_KEEPS_TO_TLS" ] ||
+      fail "$4: its Strict-Transport-Security is '$(hosted_keeps_to_tls)', not '$HOSTED_KEEPS_TO_TLS' once"
   }
   # traces CELL: whatever the daemon's machine has by the home's id: folders,
   # groups and processes.
@@ -167,6 +171,7 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
   [ -z "$(hosted_listed "$ALPHA")" ] || fail "alpha.test is removed, and is listed"
   status="$(hosted_status alpha.test /)"
   [ "$status" = 421 ] || fail "a home that is removed answers $status at its name, not 421"
+  [ -z "$(hosted_keeps_to_tls)" ] || fail "a name that is no home's is told Strict-Transport-Security: $(hosted_keeps_to_tls)"
   answers "$BETA" "$bob" 200 "beta.test is called by its person once alpha.test is gone"
   hosted_stop
   for secret in "${LOG_SECRETS[@]}" alpha.test beta.test; do

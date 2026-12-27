@@ -95,7 +95,7 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
   cleanup() {
     local code=$?
     [ "$code" -eq 0 ] || hosted_said
-    hosted_clear
+    hosted_clear || [ "$code" -ne 0 ] || code=1
     docker rm --force "$READ" >/dev/null 2>&1 || true
     rm -rf "${WORK:?}"
     exit "$code"

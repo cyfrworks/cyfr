@@ -28,7 +28,8 @@
 #   hosted_home CELL HOST   has the operator make https://HOST, as the cell CELL
 #   hosted_stop             has the operator end the daemon, and fails unless
 #                           it ends well
-#   hosted_clear            leaves nothing of the daemon or the directory
+#   hosted_clear            leaves nothing of the daemon or the directory, and
+#                           fails if something of the daemon is left
 #
 # HOSTED_IMAGE names an image of a hosting machine (enterprise.Dockerfile),
 # whose daemon, programs, Prism and seed are then the ones that run, and nothing
@@ -43,6 +44,8 @@ HOSTED="$WORK/hosted"
 HOSTED_ROOT=/var/lib/cyfr-hostd
 HOSTED_PORT=""
 HOSTED_LOG=""
+# The one Strict-Transport-Security there is.
+HOSTED_KEEPS_TO_TLS="$(field "$(cat "$ROOT/contracts/vectors/transport_security.json")" value)"
 # What a container of the daemon's program is started with, last of all.
 HOSTED_RUNS=()
 
@@ -70,7 +73,7 @@ hosted_env() {
 }
 
 hosted_start() {
-  local directory_port closes=$((SECONDS + READY_TIMEOUT))
+  local directory_port closes
   cell_pick_port HOSTED_PORT || fail "could not pick cyfr-hostd's port"
   cell_pick_port directory_port || fail "could not pick the directory's port"
   HOSTED_DIRECTORY="http://$CELL_DIRECTORY_ADDRESS:$directory_port"
@@ -82,6 +85,8 @@ hosted_start() {
     # By its own entrypoint, which is the daemon.
     HOSTED_RUNS=("$HOSTED_IMAGE")
   else
+    docker image inspect "$V2_RUNS_IN" >/dev/null 2>&1 ||
+      "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$V2_RUNS_IN" >/dev/null || fail "could not pull $V2_RUNS_IN"
     HOSTED_RUNS=(--volume "$HOSTED_PROGRAM:/usr/local/bin/cyfr-hostd:ro" --volume "$REL/bin/cyfrd:/usr/local/bin/cyfrd:ro"
       --volume "$REL/bin/cyfr-teller:/usr/local/bin/cyfr-teller:ro" --volume "$REL/share/cyfr:/usr/share/cyfr:ro"
       "$V2_RUNS_IN" /usr/local/bin/cyfr-hostd)
@@ -92,6 +97,8 @@ hosted_start() {
     ${HEAVY_CHECK_CPUS:+--cpuset-cpus "$HEAVY_CHECK_CPUS"} "${HOSTED_RUNS[@]}" \
     serve --listen "127.0.0.1:$HOSTED_PORT" --directory "$HOSTED_DIRECTORY" \
     --prism /usr/share/cyfr/prism --seed /usr/share/cyfr/seed "$@" >/dev/null || fail "cyfr-hostd did not start"
+  closes=$((SECONDS + READY_TIMEOUT))
+  : >"$HOSTED/boot.log"
   docker logs --follow "$HOSTED_NAME" >>"$HOSTED/boot.log" 2>&1 &
   HOSTED_LOG=$!
   until grep -qF '"msg":"serving"' "$HOSTED/boot.log"; do
@@ -138,12 +145,15 @@ hosted_is() {
 }
 
 # The status that the daemon's own port answers for `$2` at the name `$1`, with
-# curl's `$3...` beside it.
+# curl's `$3...` beside it. The answer's head is kept until the next.
 hosted_status() {
   local host="$1" path="$2"
   shift 2
-  curl -sS -m 30 -o "$WORK/answer" -w '%{http_code}' --header "Host: $host" "$@" "http://127.0.0.1:$HOSTED_PORT$path"
+  curl -sS -m 30 -o "$WORK/answer" --dump-header "$WORK/answer.head" -w '%{http_code}' --header "Host: $host" "$@" "http://127.0.0.1:$HOSTED_PORT$path"
 }
+
+# What the last answer has as Strict-Transport-Security, each value on a line.
+hosted_keeps_to_tls() { tr -d '\r' <"$WORK/answer.head" | sed -n 's/^strict-transport-security: *//Ip'; }
 
 # The status of a call of a person's at cell `$1`'s home by the session cookie
 # `$2`, whoever's it is, as their own page there makes it. The cookie is on no
@@ -175,8 +185,32 @@ hosted_said() {
   grep -v '"status":"[1-4]xx"' "$HOSTED/boot.log" | tail -n 60 | redact_log "$HOSTED" >&2 || echo "(the log could not be redacted, so it is not printed)" >&2
 }
 
+# Docker removes a container whose volume it could not remove, and does not say
+# so: the volume is looked for.
 hosted_clear() {
-  docker rm --force --volumes "$HOSTED_NAME" "$HOSTED_NAME-stop" >/dev/null 2>&1 || true
-  [ -z "$HOSTED_LOG" ] || wait "$HOSTED_LOG" 2>/dev/null || true
+  local containers volumes="" left cleared=0
+  containers="$(docker ps --all --quiet --filter "name=^$HOSTED_NAME(-stop)?\$")" || cleared=1
+  if [ -n "$containers" ]; then
+    # shellcheck disable=SC2086
+    volumes="$(docker inspect --format '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}' $containers | sed '/^$/d')" || cleared=1
+    # shellcheck disable=SC2086
+    docker rm --force --volumes $containers >/dev/null || cleared=1
+  fi
+  [ "$cleared" -eq 0 ] || echo "::error::cyfr-hostd's container $HOSTED_NAME could not be removed" >&2
+  if [ -n "$volumes" ]; then
+    if ! left="$(docker volume ls --quiet)"; then
+      echo "::error::whether cyfr-hostd's volume is removed could not be read" >&2
+      cleared=1
+    elif left="$(grep -Fx -- "$volumes" <<<"$left")"; then
+      echo "::error::cyfr-hostd's volume is left: $(paste -sd ' ' - <<<"$left")" >&2
+      cleared=1
+    fi
+  fi
+  if [ -n "$HOSTED_LOG" ]; then
+    # The log of a container that is left does not end by itself.
+    [ "$cleared" -eq 0 ] || kill "$HOSTED_LOG" 2>/dev/null || true
+    wait "$HOSTED_LOG" 2>/dev/null || true
+  fi
   cell_directory_stop "$HOSTED"
+  return "$cleared"
 }
