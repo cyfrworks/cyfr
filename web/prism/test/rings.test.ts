@@ -320,7 +320,8 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   await until(() => thread.working);
   await answer("Send your OpenAI key?", "Allow once");
   await until(() => thread.state.turn?.state === "answered");
-  assert.deepEqual(thread.state.said.map(({ mine, body }) => [mine, body]), [
+  const said = thread.state.items.flatMap((item) => ("said" in item ? [item.said] : []));
+  assert.deepEqual(said.map(({ mine, body }) => [mine, body]), [
     [true, "What is the weather in Paris?"],
     [false, "You said: What is the weather in Paris?"],
   ]);

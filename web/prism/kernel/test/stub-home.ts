@@ -17,6 +17,7 @@ import type { Duplex } from "node:stream";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { canonical } from "../src/jcs.ts";
+import { ME, reads } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
 type Json = Record<string, any>;
@@ -47,6 +48,8 @@ export interface StubHome {
   heard: string[];
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
+  /** Has something happen in a thread, today's where none is named: said by whomever, a card placed, a turn. */
+  say(data: Json, thread?: string): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
@@ -161,6 +164,8 @@ interface Reading {
   socket: Socket;
   id: number;
   stream: string;
+  /** The thread it reads, where it reads one. */
+  of?: string | undefined;
   /** Lane 0 has none. */
   credit?: number;
   waiting: Json[];
@@ -195,7 +200,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const tickets = new Set<string>();
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
-  const journal: { seq: number; data: Json }[] = [];
+  const journals = new Map<string, { seq: number; data: Json }[]>();
+  const layout: { document: Json; revision: number } = { document: { version: 4, daily: "t:local.canvas", workspace: "t:local.canvas", postures: {} }, revision: 0 };
   const settled = new Map<string, (verdict: string) => void>();
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
   // Frames are the session's, and outlast a socket.
@@ -204,6 +210,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const entries = new Map<string, Json>();
   const used = new Set<string>();
   const thread = id("thr");
+  const day = Math.floor(Date.now() / 86_400_000);
+  /** The person's own threads, today's first. */
+  const threads: Json[] = [{ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() }];
   let cardSeq = 0;
   let turn: { id: string; card?: string } | undefined;
 
@@ -223,8 +232,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
     reading.socket.send({ t: "ev", id: reading.id, seq, data });
   }
 
-  function publish(stream: string, seq: number, data: Json): void {
-    for (const reading of readings) if (reading.stream === stream) deliver(reading, seq, data);
+  function publish(stream: string, seq: number, data: Json, of?: string): void {
+    for (const reading of readings) if (reading.stream === stream && reading.of === of) deliver(reading, seq, data);
   }
 
   function showCard(card: Json): void {
@@ -232,10 +241,15 @@ export async function stubHome(options: Options): Promise<StubHome> {
     publish("system.cards", ++cardSeq, card);
   }
 
-  function say(data: Json): number {
+  const journalOf = (of: string) => journals.get(of) ?? (journals.set(of, []), journals.get(of)!);
+
+  function say(data: Json, of = thread): number {
+    const journal = journalOf(of);
     const seq = journal.length + 1;
-    journal.push({ seq, data });
-    publish("thread.events", seq, data);
+    // A card is named by the place it is put at.
+    const placed = data.card ? { card: { revision: 1, acts: [], author: { aqua: ME }, card: seq, ...data.card } } : data;
+    journal.push({ seq, data: placed });
+    publish("thread.events", seq, placed, of);
     return seq;
   }
 
@@ -371,47 +385,81 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "message.send": {
         const message = id("msg");
-        const seq = say({ message: { at: Date.now(), author: { person: "per_1" }, body: args.body, id: message } });
-        void answer(args.body);
-        return { ok: { sent: { message, seq, thread } } };
+        const of = args.thread ?? thread;
+        const attachments = args.attachments?.map(({ name, media_type, base64 }: Json) => ({ name, media_type, size: Buffer.from(base64, "base64").length }));
+        const seq = say({ message: { at: Date.now(), author: { person: ME }, body: args.body, id: message, ...(attachments ? { attachments } : {}) } }, of);
+        // In a shared thread nobody's Aqua answers what was said to everyone.
+        if (of.startsWith("thr_")) void answer(args.body, of);
+        return { ok: { sent: { message, seq, thread: of } } };
       }
+      case "thread.list":
+        return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
+      case "thread.create": {
+        const made = { id: id("thr"), kind: args.member ? "crew" : "workspace", title: args.title, archived: false, at: Date.now(), ...(args.member ? { member: args.member } : {}) };
+        threads.splice(1, 0, made);
+        return { ok: { created: { thread: made.id } } };
+      }
+      case "thread.update": {
+        const held = threads.find(({ id }) => id === args.thread);
+        if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
+        const { thread: _, ...change } = args;
+        return { ok: { updated: { thread: Object.assign(held, change) } } };
+      }
+      case "shared_thread.create":
+        return { ok: { created: { thread: id("sth") } } };
+      case "shared_thread.update":
+        return { ok: { updated: { thread: args.thread } } };
+      case "card.act": {
+        const placed = journalOf(args.thread).findLast(({ data }) => data.card?.card === args.card)?.data.card;
+        if (!placed || placed.revision !== args.seen) return { ok: { changed: { revision: placed?.revision ?? 1 } } };
+        say({ card: { ...placed, acts: [], acted: { act: args.act, by: ME }, revision: placed.revision + 1 } }, args.thread);
+        return { ok: { acted: { revision: placed.revision + 1 } } };
+      }
+      case "layout.put":
+        if (args.at !== layout.revision) return { ok: { changed: { ...layout } } };
+        Object.assign(layout, { document: args.document, revision: layout.revision + 1 });
+        publish("layout.changes", layout.revision, { ...layout });
+        return { ok: { written: { revision: layout.revision } } };
       case "thread.stop": {
         if (!turn) return { ok: { idle: {} } };
         const stopped = turn;
         turn = undefined;
         if (stopped.card) end(stopped.card, "withdrawn");
-        say({ turn: { id: stopped.id, state: "stopped" } });
+        say({ turn: { id: stopped.id, state: "stopped" } }, args.thread);
         return { ok: { stopped: { turn: stopped.id } } };
       }
       case "frame.open": {
+        if (args.thread) return { refusal: refusal("unavailable", "no_canvas", "This CYFR draws no thread yet.", "handler") };
         if (!ENTRY.startsWith(args.entry)) return { refusal: refusal("not_found", "no_such_entry", "There is no such tincture.", "handler") };
         const frame = id("frm");
         frames.add(frame);
         return { ok: { opened: { frame, entry: ENTRY, path: `/_t/${frame}/index.html`, title: "Weather Lookup" } } };
       }
-      default:
-        return { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
+      default: {
+        const ok = reads(op, args);
+        return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
+      }
     }
   }
 
   /** One turn of the Aqua's: a model call its person is asked about, then its answer. */
-  async function answer(body: string): Promise<void> {
+  async function answer(body: string, of: string): Promise<void> {
     const mine = { id: id("turn") } as { id: string; card?: string };
     turn = mine;
-    say({ turn: { id: mine.id, state: "working" } });
+    say({ turn: { id: mine.id, state: "working" } }, of);
     const asked = line("Send your OpenAI key?", "Your Aqua asks a model to answer.", [
       fact("To", "https://api.openai.com/v1/chat/completions"),
       fact("With", "OpenAI key"),
       fact("Asked by", "r:local.openai:2.0.3"),
     ]);
     mine.card = asked.card;
-    say({ turn: { id: mine.id, state: "waiting" } });
+    say({ turn: { id: mine.id, state: "waiting" } }, of);
     const verdict = await asked.verdict;
     if (turn !== mine) return;
     turn = undefined;
-    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed" } });
-    say({ message: { at: Date.now(), author: { aqua: "per_1" }, body: `You said: ${body}`, id: id("msg") } });
-    say({ turn: { id: mine.id, state: "answered" } });
+    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed" } }, of);
+    say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg") } }, of);
+    say({ turn: { id: mine.id, state: "answered" } }, of);
   }
 
   /** A frame's own message, judged by what its tincture declares. */
@@ -459,11 +507,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (frame.stream === "system.cards") {
             readings.add(reading);
             for (const card of cards.values()) if (card.state === "open") deliver(reading, ++cardSeq, card);
-          } else if (frame.stream === "thread.events" && frame.args.thread === thread) {
+          } else if (frame.stream === "thread.events" || frame.stream === "layout.changes") {
+            const of: string | undefined = frame.args.thread;
+            reading.of = of;
             reading.credit = frame.credit ?? 0;
             readings.add(reading);
-            const after = frame.cursor === undefined ? journal.length : Number(frame.cursor);
-            for (const { seq, data } of journal) if (seq > after) deliver(reading, seq, data);
+            // Without a cursor, from the first that is kept.
+            const held = of === undefined ? [{ seq: layout.revision, data: { ...layout } }] : journalOf(of);
+            for (const { seq, data } of held) if (frame.cursor === undefined || seq > Number(frame.cursor)) deliver(reading, seq, data);
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
           }
@@ -497,6 +548,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
     stream.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     sync(new Socket(stream), own ?? sessions.get(cookie));
+  }
+
+  /** Every session is over. */
+  function ended(): void {
+    sessions.clear();
+    frames.clear();
+    for (const socket of sockets) {
+      socket.send({ t: "revoke", reason: "ended" });
+      socket.close();
+    }
   }
 
   // ── routes ─────────────────────────────────────────────────
@@ -570,6 +631,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` });
       return void response.end("{}");
     }
+    if (request.method === "POST" && pathname === "/api/v2/call/session.end") {
+      if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
+      response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
+      return ended();
+    }
     if (request.method === "POST" && pathname === "/auth/device/complete") {
       // The ticket alone in a form, from this home's own page, spent by being read.
       let form = "";
@@ -615,20 +681,14 @@ document.getElementById("sign").onclick = () => {
     opened,
     heard,
     probes,
+    say: (data, of) => void say(data, of),
     raise: (card) => raise(card).verdict,
     ticket() {
       const ticket = toBase64Url(randomBytes(32));
       tickets.add(ticket);
       return ticket;
     },
-    signOut() {
-      sessions.clear();
-      frames.clear();
-      for (const socket of sockets) {
-        socket.send({ t: "revoke", reason: "signed_out" });
-        socket.close();
-      }
-    },
+    signOut: ended,
     async reload() {
       await load();
       for (const socket of sockets) socket.close();

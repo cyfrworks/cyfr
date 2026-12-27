@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What every page is made of: a heading, lists that are read a piece at a
+// time, forms, and buttons that each do one operation. What an operation
+// is called, warns of and asks for are the catalog's words.
+
+import { type Args, type Operation, words } from "./catalog.ts";
+import { type Child, type View, button, el, sure } from "./dom.ts";
+import type { Kernel } from "./kernel.ts";
+import type { Asks } from "./markdown.ts";
+import type { People } from "./people.ts";
+import type { Place } from "./places.ts";
+import { Refused } from "./kernel.ts";
+import { why } from "./thread.ts";
+
+/** What a page stands on. */
+export interface Ground {
+  kernel: Kernel;
+  people: People;
+  /** What a link and a copy ask the kernel for. */
+  asks: Asks;
+  go(place: Place): void;
+  /** Opens a tincture beside the page. */
+  open(tincture: string): void;
+}
+
+/** What an operation does that is not undone: it is asked for twice. */
+const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw)$/;
+
+type Value = string | number | boolean | undefined | unknown;
+export interface Field {
+  /** The argument it fills in, whose word is the catalog's unless `label` says another. */
+  name: string;
+  kind?: "text" | "long" | "number" | "check" | "json" | "choice";
+  label?: string;
+  value?: string | number | boolean;
+  options?: [value: string, label: string][];
+  optional?: boolean;
+  /** What such a thing looks like. */
+  like?: string;
+}
+type Filled = Record<string, any>;
+
+/** A list on a page, which can be read again. */
+export interface Listing {
+  element: HTMLElement;
+  again(): Promise<void>;
+}
+
+export class Page implements View {
+  readonly element: HTMLElement;
+  readonly ground: Ground;
+  readonly #body = el("div", { class: "body" });
+  readonly #trouble = el("p", { class: "trouble", role: "alert" });
+
+  constructor(ground: Ground, title: string, sentence = "") {
+    this.ground = ground;
+    this.element = el("section", { class: "sheet" }, el("h1", {}, title), sentence !== "" && el("p", { class: "quiet" }, sentence), this.#trouble, this.#body);
+  }
+
+  add(...parts: Child[]): this {
+    this.#body.append(...parts.filter((part) => part !== undefined && part !== false));
+    return this;
+  }
+
+  say(sentence: string): void {
+    this.#trouble.textContent = sentence;
+  }
+
+  /** Does something, and says why where it was not done. Resolves to what came of it, or nothing. */
+  async does<Made>(run: () => Promise<Made>, otherwise = "That could not be done."): Promise<Made | undefined> {
+    this.say("");
+    try {
+      return await run();
+    } catch (error) {
+      const signs = error instanceof Refused && error.refusal.class === "confirmation_required";
+      this.say(signs ? "Your CYFR asks you to sign for this. It is done once you do." : why(error, otherwise));
+      return undefined;
+    }
+  }
+
+  /** A button that does `op`, and then what follows from it. */
+  act<Name extends Operation>(op: Name, args: Args<Name>, then: () => unknown = () => {}, label = words(op).title): HTMLButtonElement {
+    const run = async () => {
+      made.disabled = true;
+      const done = await this.does(() => this.ground.kernel.call(op, args));
+      made.disabled = false;
+      if (done !== undefined) then();
+    };
+    const made = ENDS.test(op) ? sure(label, run) : button(label, run);
+    return made;
+  }
+
+  /** A form for `op`, folded away until it is wanted. `args` makes the call of what was filled in. */
+  form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled) => Args<Name>, then: (answer: any) => unknown = () => {}, title = words(op).title): HTMLElement {
+    const { sentence, labels } = words(op);
+    const made = fields.map((field) => ({ field, ...control(field) }));
+    const run = async () => {
+      send.disabled = true;
+      const filled: Filled = {};
+      const answer = await this.does(async () => {
+        for (const { field, read } of made) {
+          const value = read();
+          if (value === undefined && !field.optional) throw new Missing(`${field.label ?? labels[field.name] ?? field.name} is missing, or cannot be read.`);
+          if (value !== undefined) filled[field.name] = value;
+        }
+        return this.ground.kernel.call(op, args(filled));
+      });
+      send.disabled = false;
+      if (answer === undefined) return;
+      folded.removeAttribute("open");
+      for (const { clear } of made) clear();
+      then(answer);
+    };
+    const send = button(title, run, { class: "send" });
+    const folded = el(
+      "details",
+      { class: "form" },
+      el("summary", {}, title),
+      sentence !== undefined && el("p", { class: "quiet" }, sentence),
+      // No form element: a sandboxed page submits none.
+      ...made.map(({ field, element }) => el("label", {}, el("span", {}, field.label ?? labels[field.name] ?? field.name), element)),
+      send,
+    );
+    return folded;
+  }
+
+  /** A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before. */
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string): Listing {
+    const rows = el("div", { class: "rows" });
+    const more = button("More", () => read(from));
+    more.hidden = true;
+    let from: string | undefined;
+    /** Which reading is the last one that was asked for: an older one's answer is dropped. */
+    let reading = 0;
+    const read = async (next?: string) => {
+      const mine = ++reading;
+      const page = await this.does(() => load(next), "That could not be read.");
+      if (mine !== reading) return;
+      if (!page) return void (next === undefined && rows.replaceChildren(el("p", { class: "quiet" }, "This could not be read.")));
+      if (next === undefined) rows.replaceChildren();
+      rows.append(...page.items.map((item) => row(item, read)));
+      if (rows.children.length === 0) rows.append(el("p", { class: "quiet" }, none));
+      from = page.next;
+      more.hidden = from === undefined;
+    };
+    void read();
+    return { element: el("div", {}, rows, more), again: () => read() };
+  }
+}
+
+/** What was not filled in, said as a refusal would be. */
+export class Missing extends Refused {
+  constructor(message: string) {
+    super({ class: "invalid_argument", reason: "missing", message, stage: "surface" });
+  }
+}
+
+/** One thing in a list: what it is, how it stands, and what can be done with it. */
+export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
+  return el("div", { class: "row" }, el("div", { class: "what" }, el("strong", {}, what), el("span", { class: "quiet" }, stands)), el("div", { class: "acts" }, ...acts));
+}
+
+/** A part of a page under its own heading. */
+export const part = (title: string, ...parts: Child[]): HTMLElement => el("section", { class: "part" }, el("h2", {}, title), ...parts);
+
+/** What an object holds, a line for each member. */
+export function facts(of: object): HTMLElement {
+  const said = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
+  return el("dl", {}, ...Object.entries(of).filter(([, value]) => value !== undefined).flatMap(([name, value]) => [el("dt", {}, name.replaceAll("_", " ")), el("dd", {}, said(value))]));
+}
+
+export const when = (at: number | undefined): string => (at === undefined ? "" : new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+
+export function bytes(count: number): string {
+  const units = ["bytes", "kB", "MB", "GB", "TB"];
+  const at = count < 1000 ? 0 : Math.min(units.length - 1, Math.floor(Math.log10(count) / 3));
+  if (count === 1) return "1 byte";
+  return `${at === 0 ? count : (count / 1000 ** at).toFixed(1)} ${units[at]}`;
+}
+
+/** The parts of a list a person typed: by commas, spaces or lines. */
+export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter(Boolean);
+
+function control({ kind = "text", value, options = [], like }: Field): { element: HTMLElement; read(): Value; clear(): void } {
+  const first = value === undefined ? "" : String(value);
+  if (kind === "check") {
+    const element = el("input", { type: "checkbox" });
+    element.checked = value === true;
+    return { element, read: () => element.checked, clear: () => void (element.checked = value === true) };
+  }
+  const element =
+    kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
+  element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
+  const read = (): Value => {
+    const typed = kind === "long" ? element.value : element.value.trim();
+    if (typed === "") return undefined;
+    if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
+    if (kind !== "json") return typed;
+    try {
+      const said: unknown = JSON.parse(typed);
+      return typeof said === "object" && said !== null && !Array.isArray(said) ? said : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return { element, read, clear: () => void (element.value = kind === "choice" ? element.value : first) };
+}

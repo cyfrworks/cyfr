@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What the stub home answers of the operations it only reads: one of each
+// thing a page of the application shows, some of it as hostile as an
+// outsider's text may be. Nothing here changes.
+
+type Json = Record<string, any>;
+
+export const ME = "usr_01a09fee-045b-770b-b745-a62792bb8701";
+export const OTHER_PERSON = "usr_01a09fee-045b-770b-b745-a62792bb8702";
+const RUN = "run_01a09fee-045b-770b-b745-a62792bb8798";
+const STANDING = "std_01a09fee-045b-770b-b745-a62792bb8798";
+const SHARE = "shr_01a09fee-045b-770b-b745-a62792bb8798";
+const DIGEST = `sha256:${"ab".repeat(32)}`;
+const HOSTILE = '<img src=x onerror="globalThis.ran = true"> [x](javascript:globalThis.ran=true)';
+const AT = 1_798_000_000_000;
+
+/** The files there are, by their paths. */
+export const FILES: Record<string, Buffer> = {
+  "data/notes.md": Buffer.from(`# Notes\n\nSee [the docs](https://docs.example/a) and ${HOSTILE}\n`),
+  "data/pixel.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+  "data/reports/long.txt": Buffer.from("0123456789".repeat(5000)),
+};
+/** How much of a file one answer holds. */
+const PIECE = 32_768;
+
+const ENTRY: Json = {
+  entry: "t:local.weather-lookup",
+  active: "0.5.0",
+  origin: "seed",
+  follows: "release",
+  offered: "0.6.0",
+  versions: [{ version: "0.5.0", digest: DIGEST, origin: "seed", stored_at: AT }],
+  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE } },
+  source: { revision: 3, more: false, files: [{ path: "index.html", bytes: 120 }] },
+};
+const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed" };
+
+/** What `op` answers of `args`, or nothing where the stub reads no such thing. */
+export function reads(op: string, args: Json): Json | undefined {
+  switch (op) {
+    case "athanor.get":
+      return { athanor: { administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb8798", bytes: 123_456, person: ME, state: "live" } };
+    case "door.list":
+      if (args.show === "rules") return { rules: { more: false, rules: [{ account: "eve@example.com", rule: "deny" }] } };
+      if (args.show === "invitations") return { invitations: { more: false, invitations: [{ invitation: "i1", label: "Sam", expires_at: AT }] } };
+      return { people: { more: false, people: [{ account: "alice", administrator: true, bytes: 1, person: ME, state: "live" }, { account: "bob", administrator: false, bytes: 2, person: OTHER_PERSON, state: "live" }] } };
+    case "entry.search":
+      return { entries: { more: false, entries: [{ entry: ENTRY.entry, active: "0.5.0", description: `Looks the weather up. ${HOSTILE}`, origin: "seed" }, { entry: "r:local.http", active: "2.0.4", description: "Fetches a page.", origin: "seed" }] } };
+    case "entry.inspect":
+      if (args.file) return { file: { content: { text: HOSTILE }, path: args.file, revision: 3 } };
+      if (args.functions) return { functions: { document: { "api#fetch": {} }, version: "2.0.4" } };
+      return { entry: { ...ENTRY, entry: args.entry } };
+    case "build.toolchains":
+      return { toolchains: { toolchains: [{ name: "rust", digest: DIGEST }] } };
+    case "file.list": {
+      const under = Object.entries(FILES).filter(([path]) => path.startsWith(args.folder));
+      const folders = new Set(under.map(([path]) => path.slice(args.folder.length)).filter((rest) => rest.includes("/")).map((rest) => rest.slice(0, rest.indexOf("/"))));
+      const files = under.filter(([path]) => !path.slice(args.folder.length).includes("/"));
+      return { files: { files: [...[...folders].map((folder) => ({ folder })), ...files.map(([path, { length }]) => ({ file: { name: path.slice(args.folder.length), revision: 1, size: length, written_at: AT } }))] } };
+    }
+    case "file.read": {
+      const file = FILES[args.path];
+      if (!file) return undefined;
+      const from = args.from ?? 0;
+      const next = from + PIECE < file.length ? { next: from + PIECE } : {};
+      return { piece: { content: { base64: file.subarray(from, from + PIECE).toString("base64") }, revision: 1, size: file.length, ...next } };
+    }
+    case "file.offers":
+      return { offers: { offers: [] } };
+    case "run.list":
+      return { runs: { runs: [RUNNING] } };
+    case "run.get":
+      return { run: { run: RUNNING, output: `{"said": "${HOSTILE.replaceAll('"', "'")}"}`, uncertain: [] } };
+    case "schedule.list":
+      return { schedules: { schedules: [{ schedule: STANDING, title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { cron: { expression: "0 8 * * 1-5", zone: 60 } }, next: AT }] } };
+    case "feed.list":
+      return { feeds: { feeds: [{ feed: STANDING, name: "weather", label: "Weather", entry: "r:local.http", function: "api#fetch", every_minutes: 60, state: "active" }] } };
+    case "webhook.list":
+      return { webhooks: { webhooks: [{ webhook: STANDING, title: "Pushes", path: "/hooks/abc", starts: { reagent: "r:local.http" }, state: "active" }] } };
+    case "program.list":
+      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], folder: { scratch: {} }, hosts: [], revision: 1, sessions: [], ended: [] }] } };
+    case "share.list":
+      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "t:local.board", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "r:local.http", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
+    case "channel.list":
+      return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
+    case "session.list":
+      return { listed: { devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
+    case "pairing.waiting":
+      return { waiting: { devices: [] } };
+    case "system.answers":
+      return { answers: { answers: [], more: false } };
+    case "crew.list":
+      return { crew: { members: [{ name: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
+    case "note.list":
+      return { notes: { notes: [{ note: "n1", at: AT, body: HOSTILE, by: "aqua" }] } };
+    case "toolserver.list":
+      return args.server ? { tools: { tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+    case "registry.set":
+      return { registries: { registries: [], namespaces: [], defaults: { registries: ["https://registry.example"], namespaces: [] } } };
+    case "usage.read":
+      return { usage: { others: [], yours: [{ day: 20_800, kind: "run", amount: 7_200_000 }] } };
+    case "settings.get":
+      return { settings: { caps: { seats_per_thread: 20 }, revision: 1 } };
+    case "decision.list":
+      return { decisions: { decisions: [{ decision: 1, operation: "message.send", actor: "person", admitted: true, at: AT }] } };
+    case "shared_thread.people":
+      return { people: { more: false, people: [ME, OTHER_PERSON] } };
+    default:
+      return undefined;
+  }
+}

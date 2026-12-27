@@ -201,6 +201,8 @@ export class Forms {
     const from = app ? [el("p", { class: "from" }, `${app} asks you for this`)] : [];
     this.dialog.replaceChildren(...from, el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
     if (!this.dialog.open) this.dialog.showModal();
+    // Where there is nothing to fill in, a key that was on its way presses nothing but this.
+    if (!submit) close.focus();
     return new Promise((resolve) => void (this.#open = { form, resolve }));
   }
 

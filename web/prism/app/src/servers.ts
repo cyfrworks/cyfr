@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The servers whose tools a person's Aqua and reagents may use: which
+// there are, what each offers, and one of its tools tried by hand.
+
+import { button, el } from "./dom.ts";
+import type { At } from "./gen/toolserver.ts";
+import { type Ground, Missing, Page, facts, part, row, several } from "./parts.ts";
+
+const FIELDS = [
+  { name: "url", label: "Its address", optional: true, like: "https://mcp.example/mcp" },
+  { name: "program", label: "Or a program of yours", optional: true },
+  { name: "entry", label: "A credential it takes", optional: true, like: "ent_…" },
+  { name: "header", label: "The header that credential goes in", optional: true, value: "authorization" },
+  { name: "template", label: "How it stands there", optional: true, value: "Bearer {}" },
+  { name: "tools", label: "Only these tools", optional: true, like: "search, read_*" },
+];
+
+/** How a server is reached, as its person filled it in. */
+export function atOf({ url, program, entry, header, template }: Record<string, any>): At {
+  if (program) return { program };
+  if (!url) throw new Missing("Its address is missing, or the program it is.");
+  return { url: { url, ...(entry ? { attached: { entry, header: header ?? "authorization", ...(template ? { template } : {}) } } : {}) } };
+}
+
+const toolsOf = ({ tools }: Record<string, any>) => (tools ? { tools: several(tools) } : {});
+
+export function servers(ground: Ground, page: Page): void {
+  const { kernel } = ground;
+  const shown = el("div", {});
+  const list = page.list(
+    async () => {
+      const answer = await kernel.call("toolserver.list", {});
+      return { items: "servers" in answer ? answer.servers.servers : [] };
+    },
+    ({ server, reached, state, reason, tools, revision }, again) => {
+      const reachedAt = "url" in reached ? reached.url : `the program ${reached.program}`;
+      const change = () => {
+        // Which credential it takes is not said back: a server changed here is told anew.
+        const [url, program, ...rest] = FIELDS as [(typeof FIELDS)[number], (typeof FIELDS)[number]];
+        const form = page.form("toolserver.update", ["url" in reached ? { ...url, value: reached.url } : url, "program" in reached ? { ...program, value: reached.program } : program, ...rest], (filled) => ({ server, seen: revision, at: atOf(filled), ...toolsOf(filled) }), () => (shown.replaceChildren(), again()), `Change ${server}`);
+        form.setAttribute("open", "");
+        shown.replaceChildren(form);
+      };
+      return row(server, [reachedAt, state, reason, `${tools} tools`].filter(Boolean).join(" · "), button("Its tools", () => shown.replaceChildren(offered(server))), button("Change", change), page.act("toolserver.delete", { server }, again));
+    },
+    "You connected none.",
+  );
+  const offered = (server: string) =>
+    part(
+      `What ${server} offers`,
+      page.list(
+        async (after) => {
+          const answer = await kernel.call("toolserver.list", { server, ...(after ? { after } : {}) });
+          return "tools" in answer ? { items: answer.tools.tools, next: answer.tools.next } : { items: [] };
+        },
+        ({ tool, description }) => row(tool, description, button("Try it", () => tried(server, tool))),
+        "It offers nothing.",
+      ).element,
+    );
+  async function tried(server: string, tool: string): Promise<void> {
+    const answer = await page.does(() => kernel.call("toolserver.list", { server, tool }));
+    if (!answer || !("tool" in answer)) return;
+    const { declared, description, input_schema } = answer.tool;
+    const returned = el("pre", { hidden: "" });
+    const form = page.form("toolserver.call", [{ name: "arguments", kind: "json", value: "{}" }], ({ arguments: given }) => ({ server, tool, declared, arguments: given }), (called) => {
+      if (!("returned" in called)) return;
+      const { content, cut, failed } = called.returned;
+      returned.hidden = false;
+      returned.textContent = `${failed ? "It failed:\n" : ""}${content}${cut ? "\n…" : ""}`;
+    });
+    form.setAttribute("open", "");
+    shown.replaceChildren(part(tool, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => shown.replaceChildren(offered(server)))));
+  }
+  page.add(list.element, shown, page.form("toolserver.create", [{ name: "server", like: "search" }, ...FIELDS], (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }), () => list.again()));
+}
