@@ -144,8 +144,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             if control && (!last || length > MAX_CONTROL_BYTES) {
                 return Err(PROTOCOL);
             }
-            // Before any room is made for it.
-            if length > MAX_SYNC_FRAME_BYTES - held {
+            // Before any room is made for it. A control frame between two
+            // pieces of a message is no part of it.
+            if !control && length > MAX_SYNC_FRAME_BYTES - held {
                 return Err(Broken::Refused(Closing::TooLarge));
             }
             let mut mask = [0; 4];
@@ -328,6 +329,20 @@ mod tests {
         // In pieces that are each within it.
         let pieces = [sent(0x01, &most[..most.len() - 1]), sent(0x80, b"xx")];
         assert_eq!(reads(&pieces.concat()).await, (vec![], too_large));
+    }
+
+    /// A control frame between two pieces counts by itself: one is read where
+    /// the message has all the room there is.
+    #[tokio::test]
+    async fn a_ping_takes_no_room_from_the_message_around_it() {
+        let most = vec![b'x'; MAX_SYNC_FRAME_BYTES];
+        let pieces = [sent(0x01, &most), sent(0x89, b"there?"), sent(0x80, b"")];
+        let (read, ended) = reads(&pieces.concat()).await;
+        assert_eq!(ended, Broken::Cut);
+        let [Incoming::Ping(pinged), Incoming::Text(text)] = &read[..] else {
+            panic!("a ping, and then the message")
+        };
+        assert_eq!((&pinged[..], text.len()), (&b"there?"[..], most.len()));
     }
 
     #[tokio::test]

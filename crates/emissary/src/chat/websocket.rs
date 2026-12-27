@@ -117,9 +117,14 @@ impl Reader {
             let held = self.text.as_ref().map_or(0, Vec::len);
             let length = usize::try_from(length).unwrap_or(usize::MAX);
             let control = opcode & 0x08 != 0;
-            // Before any more of it is waited for.
-            if control && (!last || length > MAX_CONTROL_BYTES) || length > MAX_MESSAGE_BYTES - held
-            {
+            // Before any more of it is waited for. One between two pieces of
+            // a message is no part of it, however long that is by now.
+            let is_too_long = if control {
+                !last || length > MAX_CONTROL_BYTES
+            } else {
+                length > MAX_MESSAGE_BYTES - held
+            };
+            if is_too_long {
                 return Err(Broken);
             }
             let Some(payload) = rest.get(wide..wide + length) else {
@@ -254,6 +259,25 @@ mod tests {
         // In pieces that are each within it.
         let pieces = [sent(0x01, &most[..most.len() - 1]), sent(0x80, b"xx")];
         assert_eq!(reads(&pieces.concat(), 64 * 1024), (vec![], true));
+    }
+
+    /// A control frame between two pieces counts by itself: one is read where
+    /// the message has all the room there is, and none is longer for it.
+    #[test]
+    fn a_ping_takes_no_room_from_the_message_around_it() {
+        let most = vec![b'x'; MAX_MESSAGE_BYTES];
+        let ping = [b'p'; MAX_CONTROL_BYTES];
+        let pieces = [sent(0x01, &most), sent(0x89, &ping), sent(0x80, b"")].concat();
+        let (read, broken) = reads(&pieces, 64 * 1024);
+        assert!(!broken);
+        let [Incoming::Ping(pinged), Incoming::Text(text)] = &read[..] else {
+            panic!("a ping, and then the message")
+        };
+        assert_eq!((&pinged[..], text.len()), (&ping[..], most.len()));
+        for control in [0x88, 0x89, 0x8a] {
+            let pieces = [sent(0x01, b"x"), sent(control, &[0; 126])].concat();
+            assert_eq!(reads(&pieces, 64), (vec![], true), "{control:x}");
+        }
     }
 
     /// The server's half reads what this one writes, at every length its head
