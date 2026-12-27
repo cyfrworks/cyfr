@@ -100,6 +100,25 @@ impl Placed {
         }
     }
 
+    /// The next opening, where the rows of `which` list no piece, as those
+    /// that were stored before any did.
+    async fn unlisted(self, which: &str) -> Self {
+        let Self {
+            folder,
+            clock,
+            opening,
+        } = self;
+        opening.lease.release().await.unwrap();
+        drop(opening.store);
+        testkit::by_hand(&folder, &format!("UPDATE blobs SET pieces = x'' {which}"));
+        let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+        Self {
+            folder,
+            clock,
+            opening,
+        }
+    }
+
     fn store(&self) -> &Store {
         &self.opening.store
     }
@@ -689,6 +708,75 @@ async fn the_pieces_of_a_blob_join_to_its_whole() {
             ..even
         };
         assert_eq!(reason(blobs.piece(&elsewhere, 0).await), MISSING);
+    }
+}
+
+/// A home whose blobs were stored before any row listed their pieces: they
+/// are none of them corrupt, and are read whole. Whoever holds the same bytes
+/// again lists their pieces for everyone who does.
+#[tokio::test]
+async fn what_was_stored_before_pieces_is_read_in_them_once_it_is_held_again() {
+    const UNLISTED: (Class, Reason) = (Class::InvalidArgument, Reason::new("blob_not_in_pieces"));
+    let placed = Placed::new().await;
+    let whole = three_pieces();
+    let (kept, alone) = {
+        let (store, blobs) = (placed.store(), unlimited(placed.store()));
+        let kept = keep(&blobs, store, 1, &whole).await.unwrap();
+        keep(&blobs, store, 2, &whole).await.unwrap();
+        (kept, keep(&blobs, store, 3, b"alone").await.unwrap())
+    };
+    // As the migration leaves the rows it finds.
+    let placed = placed.unlisted("").await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    for blob in [&kept, &alone] {
+        assert_eq!(reason(blobs.piece(blob, 0).await), UNLISTED);
+    }
+    assert!(blobs.read(&kept).await.unwrap() == whole);
+    // Where it ends is known without a list.
+    assert_eq!(reason(blobs.piece(&kept, 3).await), PAST_THE_END);
+
+    // Staged, and held by nobody yet, it says nothing for those who do.
+    let (staged, charge) = stage(&blobs, athanor_scope(), ids().0, &whole).await;
+    assert_eq!(reason(blobs.piece(&kept, 0).await), UNLISTED);
+    mine(store, move |rows| attach(rows, 4, staged, charge))
+        .await
+        .unwrap();
+    let is_read = async || {
+        for (index, piece) in whole.chunks(PIECE_BYTES).enumerate() {
+            assert!(blobs.piece(&kept, index as u32).await.unwrap() == piece);
+        }
+    };
+    is_read().await;
+    // The holders that listed none have the list after it lets go.
+    for holder in [4, 1] {
+        mine(store, move |rows| detach(rows, holder)).await.unwrap();
+        store.collect().await.unwrap();
+        is_read().await;
+    }
+    // Whoever holds other bytes is given no list of these.
+    assert_eq!(reason(blobs.piece(&alone, 0).await), UNLISTED);
+}
+
+/// Two hold the same bytes and one of them lists no piece of theirs, first
+/// the one whose row comes first and then the other.
+#[tokio::test]
+async fn a_holder_that_lists_no_piece_hides_no_list_of_anothers() {
+    let whole = three_pieces();
+    for unlisted in ["note-1", "note-2"] {
+        let placed = Placed::new().await;
+        let kept = {
+            let (store, blobs) = (placed.store(), unlimited(placed.store()));
+            keep(&blobs, store, 1, &whole).await.unwrap();
+            keep(&blobs, store, 2, &whole).await.unwrap()
+        };
+        let of = format!("WHERE held_by = '{unlisted}'");
+        let placed = placed.unlisted(&of).await;
+        let blobs = unlimited(placed.store());
+        for (index, piece) in whole.chunks(PIECE_BYTES).enumerate() {
+            let read = blobs.piece(&kept, index as u32).await;
+            assert!(read.unwrap() == piece, "{unlisted} {index}");
+        }
     }
 }
 

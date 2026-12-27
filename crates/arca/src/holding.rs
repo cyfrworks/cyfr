@@ -44,10 +44,12 @@ pub(crate) fn keep(db: &Db, marks: Marks) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// What a row of `blobs` says of one piece.
+/// What the rows of an object say of one piece of it.
 pub(crate) struct Listed {
     pub(crate) size: u64,
-    /// What the piece hashes to, where the row lists it.
+    /// Whether any of them lists what its pieces hash to.
+    pub(crate) in_pieces: bool,
+    /// What this one does.
     pub(crate) hash: Option<[u8; 32]>,
 }
 
@@ -173,18 +175,20 @@ impl Engine {
     }
 
     /// How large `object` is and what its piece `index` hashes to, if it was
-    /// published and somebody holds it still: `is_live`, and what the row
-    /// says of one piece.
+    /// published and somebody holds it still. A row that lists its pieces is
+    /// asked before one that lists none.
     pub(crate) fn listed(&self, object: &Object, index: u32) -> Result<Option<Listed>, StoreError> {
         self.look(|_| {
             self.own("blobs", |db| {
-                let held = "SELECT size, substr(pieces, 1 + 32 * ?3, 32) FROM blobs \
-                            WHERE scope_id = ?1 AND digest = ?2 AND state = 'live' LIMIT 1";
+                let held = "SELECT size, length(pieces) > 0, substr(pieces, 1 + 32 * ?3, 32) \
+                            FROM blobs WHERE scope_id = ?1 AND digest = ?2 AND state = 'live' \
+                            ORDER BY length(pieces) DESC LIMIT 1";
                 let of = params![object.0.to_string(), object.1.to_string(), index];
                 db.row(held, of, |row| {
                     Ok(Listed {
                         size: unsigned(row, 0)?,
-                        hash: row.get::<_, Vec<u8>>(1)?.try_into().ok(),
+                        in_pieces: row.get(1)?,
+                        hash: row.get::<_, Vec<u8>>(2)?.try_into().ok(),
                     })
                 })
             })
@@ -192,7 +196,9 @@ impl Engine {
     }
 
     /// Gives what was staged to `holder`. One that holds the same bytes
-    /// already holds them once, and is charged once.
+    /// already holds them once, and is charged once. Whoever else holds them
+    /// and lists no piece of theirs is given the list, and has it still once
+    /// `holder` lets go.
     pub(crate) fn publish(
         &self,
         scope: ScopeId,
@@ -233,6 +239,11 @@ impl Engine {
                     pieces,
                 ],
             )
+        })?;
+        self.own("blobs", |db| {
+            let lists = "UPDATE blobs SET pieces = ?3 \
+                         WHERE scope_id = ?1 AND digest = ?2 AND length(pieces) = 0 AND size > 0";
+            db.run(lists, params![of[0], of[1], pieces])
         })?;
         Ok(blob)
     }

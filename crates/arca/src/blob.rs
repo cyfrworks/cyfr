@@ -341,6 +341,14 @@ const NO_PIECE: Refusal = Refusal::new(
     "What is stored ends before that.",
 );
 
+/// Its bytes are there, and no row says what their pieces hash to: they were
+/// stored before any did, and nobody has held the same ones since.
+const NOT_IN_PIECES: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("blob_not_in_pieces"),
+    "This is read whole, and not in pieces.",
+);
+
 /// How many bytes one piece of a blob is. The last is what is left.
 pub const PIECE_BYTES: usize = 131_072;
 
@@ -412,7 +420,9 @@ impl Blobs {
 
     /// The piece `index` of a blob that was published and that somebody still
     /// holds, `PIECE_BYTES` long or what is left. It is held to its own hash,
-    /// and nothing else of the blob is read.
+    /// and nothing else of the blob is read. One that was stored before pieces
+    /// were listed is refused as `blob_not_in_pieces`, and never read whole
+    /// in their place.
     pub async fn piece(&self, blob: &BlobRef, index: u32) -> Result<Vec<u8>, Refusal> {
         let object = (blob.scope, blob.digest);
         let found = self
@@ -421,6 +431,7 @@ impl Blobs {
         match found.await? {
             Piece::Read(bytes) => Ok(bytes),
             Piece::PastTheEnd => Err(NO_PIECE),
+            Piece::Unlisted => Err(NOT_IN_PIECES),
             Piece::NotThere => Err(NOT_THERE),
         }
     }
@@ -430,6 +441,7 @@ impl Blobs {
 enum Piece {
     Read(Vec<u8>),
     PastTheEnd,
+    Unlisted,
     NotThere,
 }
 
@@ -482,6 +494,9 @@ fn piece(store: &Store, object: &Object, index: u32) -> Result<Piece, StoreError
     let left = listed.size.saturating_sub(from);
     if left == 0 {
         return Ok(Piece::PastTheEnd);
+    }
+    if !listed.in_pieces {
+        return Ok(Piece::Unlisted);
     }
     let length = usize::try_from(left).map_or(PIECE_BYTES, |left| left.min(PIECE_BYTES));
     let corrupt = StoreError::Corrupt { statement: "blobs" };
