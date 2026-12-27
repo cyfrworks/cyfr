@@ -59,7 +59,7 @@ Beyond `/sync` as `emissary.md` §4.2 frames it:
 
 ## What a frame asks
 
-A page calls `window.cyfr`; the SDK sends one message for each call over the frame's port, and the kernel reads its shape and its size (`kernel/src/wire/port.ts`). A message that is none is answered `invalid_argument` by its `id`.
+A page calls `window.cyfr`; the SDK sends one message for each call over the frame's port, and the kernel reads its shape and its size (`kernel/src/wire/port.ts`). A message that is none is answered `invalid_argument` by its `id`. Each `id` is higher than the one before it, but for an `unsub`, which names its stream's: one used again is refused (`number_reused`), so that the home's answer to one ask is never taken for its answer to another.
 
 The kernel answers these itself, and tells the application of a verb as `frame_verb`:
 

@@ -17,6 +17,8 @@ import { type FromFrame, type Rect, type ToApp, type Told, count, isFrameId, isO
 interface Open {
   frame: HTMLIFrameElement;
   port: MessagePort;
+  /** The number of the last thing it asked. */
+  last: number;
   /** What it asked that the home has not answered, and each stream it has open. */
   asked: Set<number>;
   /** The links it asked to open, by the call each was asked in: the home is asked first whether its card holds one. */
@@ -64,7 +66,7 @@ export class Frames {
     const handshake = { cyfr: "port", frame: frameId, canvas, thread, subject };
     // The port goes to the first page the frame loads, and to no later one.
     frame.addEventListener("load", () => frame.contentWindow?.postMessage(handshake, "*", [theirs]), { once: true });
-    this.#open.set(frameId, { frame, port, asked: new Set(), links: new Map(), placed: new Map() });
+    this.#open.set(frameId, { frame, port, last: -1, asked: new Set(), links: new Map(), placed: new Map() });
     this.#stage.append(frame);
     return true;
   }
@@ -142,6 +144,11 @@ export class Frames {
     const answer = (id: number, ok: object) => open.port.postMessage({ t: "result", id, ok });
     const message = readFromFrame(data);
     if (!message) return refuse(isObject(data) ? data.id : undefined, refused("invalid_argument", "malformed", "That is no message of a tincture's."));
+    if ("id" in message && message.t !== "unsub") {
+      // A number is one ask's alone: what the home says of one is never taken for its word on another.
+      if (message.id <= open.last) return refuse(message.id, refused("invalid_argument", "number_reused", "That number was another ask's."));
+      open.last = message.id;
+    }
     const hidden = open.frame.hidden !== false;
     if (hidden && "id" in message && SEEN.includes(message.t === "verb" ? message.verb : message.t)) return answer(message.id, { cancelled: {} });
     switch (message.t) {

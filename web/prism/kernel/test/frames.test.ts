@@ -141,8 +141,8 @@ test("an app's request is held to the list of what an app may ask, which is not 
   // Everything the catalog names, and what it does not: none is marked for an app to ask, whoever else may call it.
   const named = [...operations(), "share.forget", "vault.read", "no_such.operation"];
   assert.ok(["message.send", "thread.stop", "frame.open", "run.start", "system.settle", "vault.put"].every((name) => named.includes(name)));
-  const ask = () => {
-    for (const [id, operation] of named.entries()) port.postMessage({ t: "request", id, operation, args: {} });
+  const ask = (from = 0) => {
+    for (const [nth, operation] of named.entries()) port.postMessage({ t: "request", id: from + nth, operation, args: {} });
     return settle();
   };
 
@@ -152,8 +152,8 @@ test("an app's request is held to the list of what an app may ask, which is not 
   show();
   await settle();
   heard.length = 0;
-  await ask();
-  assert.deepEqual(heard.map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason]), named.map((_, id) => ["result", id, "forbidden", "not_requestable"]));
+  await ask(named.length);
+  assert.deepEqual(heard.map(({ t, id, refusal }) => [t, id, refusal.class, refusal.reason]), named.map((_, nth) => ["result", named.length + nth, "forbidden", "not_requestable"]));
   assert.deepEqual(sent, []);
   for (const name of [...named, "__proto__", "constructor"]) assert.equal(mayRequest(name), false, name);
   port.close();
@@ -414,10 +414,11 @@ test("what a frame shows its person is the application's to do, and only while t
   assert.deepEqual([sent, told], [[], []]);
   assert.deepEqual(heard.splice(0), [1, 2, 3, 4].map((id) => ({ t: "result", id, ok: { cancelled: {} } })));
   show();
+  asks[2] = { ...asks[2], id: 5 } as (typeof asks)[number];
   for (const message of asks) port.postMessage(message);
   await settle();
   assert.deepEqual(told, asks.map(({ verb, args }) => ({ t: "frame_verb", frame_id: FRAME, verb, args })));
-  assert.deepEqual([heard.at(-1), sent], [{ t: "result", id: 1, ok: { opened: {} } }, []]);
+  assert.deepEqual([heard.at(-1), sent], [{ t: "result", id: 5, ok: { opened: {} } }, []]);
   port.close();
 });
 
@@ -468,6 +469,29 @@ test("a link is opened by its person's press, once the home found it in its card
   assert.equal(bar.hidden, false);
   frames.close(FRAME);
   assert.equal(bar.hidden, true);
+});
+
+test("a link nobody found in a card is never asked about under another call's number", async () => {
+  const { frames, sent, bar, show, load } = managed();
+  const { port, heard } = load();
+  show();
+  await settle();
+  heard.length = 0;
+  const link = (id: number, url: string) => ({ t: "open_link", id, card: "msg_1", revision: 7, url });
+  // The home's word on one is no word on what is asked since by the same number, whatever the first was.
+  port.postMessage(link(1, "https://a.example"));
+  port.postMessage(link(1, "https://evil.example"));
+  port.postMessage({ t: "invoke", id: 2, ref: "r:local.http:2.0.4", fn: "api#fetch", args: {} });
+  port.postMessage({ t: "unsub", id: 2 });
+  port.postMessage(link(2, "https://evil.example"));
+  await settle();
+  assert.deepEqual(sent.map(([, { t, id, url }]) => [t, id, url]), [["open_link", 1, "https://a.example"], ["invoke", 2, undefined], ["unsub", 2, undefined]]);
+  assert.deepEqual(heard.splice(0).map(({ id, refusal }) => [id, refusal.reason]), [[1, "number_reused"], [2, "number_reused"]]);
+  frames.deliver(FRAME, { t: "result", id: 2, ok: {} });
+  assert.equal(bar.hidden, true);
+  frames.deliver(FRAME, { t: "result", id: 1, ok: {} });
+  assert.equal(bar.querySelectorAll("strong")[0]?.textContent, "a.example");
+  port.close();
 });
 
 test("a frame in sight asks its person for a secret by name, and learns only whether one was stored", async () => {
