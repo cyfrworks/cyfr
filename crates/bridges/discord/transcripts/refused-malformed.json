@@ -1,0 +1,63 @@
+{
+  "about": "A message is refused as it stands: status 400 and code 50035, with what is wrong named by its place.",
+  "from_docs": [
+    "https://docs.discord.com/developers/reference#error-messages",
+    "https://docs.discord.com/developers/topics/opcodes-and-status-codes#json"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data. The request that is refused is an ordinary message, which this answer was not documented for.",
+  "unverified": [
+    "That this error has this path for a missing custom_id; the shape and the words are from the page's example for another field."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "Are you there?",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": 50035,
+          "errors": {
+            "components": {
+              "0": {
+                "components": {
+                  "0": {
+                    "custom_id": {
+                      "_errors": [
+                        {
+                          "code": "BASE_TYPE_REQUIRED",
+                          "message": "This field is required"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message": "Invalid Form Body"
+        }
+      }
+    }
+  ]
+}

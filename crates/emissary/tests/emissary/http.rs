@@ -451,12 +451,11 @@ async fn a_call_carries_its_key_and_its_confirmation_beside_its_arguments() {
     assert_eq!(other.why(), refused("conflict", "idempotency_key_reused"));
 
     // A change its person signs for is answered with its card.
-    let bot = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-    let pair = json!({ "platform": "telegram", "bot": bot });
-    let asked = house.page(call("channel.pair", &pair)).await;
+    let chat = json!({ "label": "WeChat" });
+    let asked = house.page(call("channel.create", &chat)).await;
     assert_eq!(asked.status, 428);
     let card = asked.json()["card"].as_str().unwrap().to_owned();
-    let unsigned = call("channel.pair", &pair).header("cyfr-confirmation", &card);
+    let unsigned = call("channel.create", &chat).header("cyfr-confirmation", &card);
     let unsigned = house.page(unsigned).await;
     assert_eq!(
         (unsigned.status, unsigned.json()["card"].as_str()),
@@ -469,7 +468,7 @@ async fn a_call_carries_its_key_and_its_confirmation_beside_its_arguments() {
         (call("message.send", &json!({ "text": "Hi" })), 400),
         (call("message.send", &json!([])), 400),
         (
-            call("channel.pair", &pair).header("cyfr-confirmation", "7"),
+            call("channel.create", &chat).header("cyfr-confirmation", "7"),
             400,
         ),
         (

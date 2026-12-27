@@ -16,6 +16,7 @@ use prima::digest::Digest;
 use prima::{CardId, RestoreId};
 
 use crate::authority::StandingKind;
+use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::gate::ENDED;
@@ -61,6 +62,8 @@ pub(crate) async fn restore(base: &Foundation, id: RestoreId) -> Result<Restored
 /// Takes it all away, and says how many people were given a checklist.
 fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
     rows.take_away()?;
+    // No chat acts any more: whoever carries one lets go of it now.
+    rows.signal(CHANNELS);
     rows.spend_setup(tx.now().0)?;
     let people = everyone(rows)?;
     let let_in = people.iter().filter(|person| person.admitted);

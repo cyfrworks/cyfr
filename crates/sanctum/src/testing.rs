@@ -84,8 +84,8 @@ pub use threads::{
 };
 
 pub use cards::{
-    Shown, allows_once, answers_kept, chat_of, chats_of, denies, disclosed, ends_at, enters_anew,
-    gives_more, lets, lets_in, makes, renews, revokes, stood,
+    Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
+    enters_anew, gives_more, lets, lets_in, makes, renews, revokes, stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -1352,9 +1352,13 @@ pub type Asked = (Job, Vec<u8>);
 
 enum Scripted {
     Answers(Result<Answer, Refusal>, Vec<Vec<u8>>),
+    /// What its job says decides the answer.
+    Goes(Goes, Vec<Vec<u8>>),
     /// Never answered, or only so far.
     Stalls(Option<(Answer, Vec<Vec<u8>>)>, LetGo),
 }
+
+type Goes = Box<dyn FnOnce(&Job) -> Answer + Send>;
 
 /// Kept by a job whose end never comes, and says when whoever asked it has
 /// let go of it.
@@ -1653,6 +1657,17 @@ impl FakeCustody {
         self
     }
 
+    /// The same, with what `goes` makes of the job: a socket is opened by the
+    /// key it was asked for with.
+    pub fn goes_by(
+        self,
+        goes: impl FnOnce(&Job) -> Answer + Send + 'static,
+        body: Vec<Vec<u8>>,
+    ) -> Self {
+        lock(&self.script).push_back(Scripted::Goes(Box::new(goes), body));
+        self
+    }
+
     /// Goes silent over the next job: after what it has `begun` to answer,
     /// if anything. What is answered beside is cancelled once whoever asked
     /// has let go of the job.
@@ -1699,6 +1714,7 @@ impl FakeCustody {
             .job(job, whole.as_deref())
             .map_err(|_| NOT_ITS_ANSWER)?;
         let is_verify = matches!(asked.0, Job::Verify { .. });
+        let job = asked.0.clone();
         lock(&self.asked).push(asked);
         let next = if is_verify {
             let valid = lock(&self.signed).pop_front().unwrap_or(Ok(true));
@@ -1708,6 +1724,7 @@ impl FakeCustody {
         };
         let (answer, pieces, held) = match next {
             Scripted::Answers(answer, pieces) => (answer?, pieces, None),
+            Scripted::Goes(goes, pieces) => (goes(&job), pieces, None),
             Scripted::Stalls(Some((answer, pieces)), held) => (answer, pieces, Some(held)),
             Scripted::Stalls(None, held) => return Ok(Err(held)),
         };

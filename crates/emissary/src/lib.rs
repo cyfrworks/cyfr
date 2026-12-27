@@ -49,7 +49,7 @@ use tokio::sync::watch;
 
 use asking::Holder;
 pub use shell::{InvalidBundle, ShellBundle};
-pub use site::Site;
+pub use site::{Dials, Site};
 pub use socket::MAX_SYNC_FRAME_BYTES;
 
 /// Emissary's table, for `Store::open`.
@@ -146,13 +146,14 @@ impl Emissary {
 
     /// Answers whatever comes over one connection, until it closes.
     pub async fn serve<C: AsyncConn>(&self, accepted: AcceptedIngress<C>) {
-        let (home, closing) = (&self.home, self.home.closing());
+        let (home, chat, closing) = (&self.home, &self.chat, self.home.closing());
         if closing.is_cancelled() {
             return;
         }
         let _one = home.opened();
         let (ingress, peer) = (accepted.ingress(), *accepted.peer());
-        let answers = service_fn(|request| serve::request::<C>(home, (ingress, peer), request));
+        let answers =
+            service_fn(|request| serve::request::<C>((home, chat), (ingress, peer), request));
         let connection = http1::Builder::new()
             .timer(io::Clock)
             .header_read_timeout(HEAD_WITHIN)

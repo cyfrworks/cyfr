@@ -66,7 +66,7 @@ use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
 use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
 
-pub use channels::{CHANNELS, Channel, Channels, Paired, Writer, Written};
+pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
 pub use consumers::{
     ENTRY_ACTIVATED, ENTRY_REMOVED, EntryActivated, EntryRemoved, PROGRAM_SESSION_ENDED,
     ProgramSessionEnded, ProgramVersion, RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
@@ -306,9 +306,10 @@ impl Sanctum {
         Devices::new(self.core.clone())
     }
 
-    /// Counts one delivery to a webhook from `client`, or refuses it past
-    /// what one posts in a minute: before anything of it is read or kept,
-    /// whichever webhook it names and whether there is one.
+    /// Counts one delivery from `client` to a webhook, or to a chat whose
+    /// platform posts what is written, or refuses it past what one posts in
+    /// a minute: before anything of it is read or kept, whichever it names
+    /// and whether there is one.
     pub async fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
         let tried = rates::Tried::from(client, rates::Kind::Delivery);
         self.core.count(vec![tried]).await
