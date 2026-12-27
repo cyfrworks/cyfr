@@ -31,6 +31,7 @@ mod manifest;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod ports;
+mod prefs;
 mod purge;
 mod registry;
 mod rows;
@@ -46,12 +47,14 @@ mod version;
 mod watch;
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
 use prima::{AthanorId, EntryRef, Refusal, RunId, ScopeId};
 use sanctum::Sanctum;
+
+use ports::OwnThreads;
 
 pub use activation::Follows;
 pub use asking::Acted;
@@ -70,6 +73,7 @@ pub use frames::{
 };
 pub use layout::Layout;
 pub use manifest::{Canvas, MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Page, Storage, Window};
+pub use prefs::Schema;
 pub use registry::{Published, Pulled, Registries, Unpublished};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
@@ -99,6 +103,8 @@ pub(crate) struct Core {
     /// What every athanor is filled with as it is made.
     shipped: Vec<Shipped>,
     names: Arc<dyn registry::Names>,
+    /// Who keeps people's own threads.
+    threads: OnceLock<Arc<dyn OwnThreads>>,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
     /// The entries a test lists, in place of the athanor's own rows.
@@ -184,6 +190,7 @@ impl Compendium {
             blobs,
             shipped,
             names: Arc::new(registry::SystemNames),
+            threads: OnceLock::new(),
             building: Mutex::default(),
             #[cfg(feature = "testkit")]
             listed: None,
@@ -194,6 +201,14 @@ impl Compendium {
         Self {
             core: Arc::new(core),
         }
+    }
+
+    /// The same, with `threads` saying which threads people have of their
+    /// own. Without it a frame is opened on none of them.
+    #[must_use]
+    pub fn drawing(self, threads: Arc<dyn OwnThreads>) -> Self {
+        self.core.threads.get_or_init(|| threads);
+        self
     }
 
     pub fn entries(&self) -> Entries {

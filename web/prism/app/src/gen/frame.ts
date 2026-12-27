@@ -6,9 +6,18 @@
 /** Open a tincture. */
 export interface FrameOpenArgs {
   entry: string;
+  subject?: Subject;
   thread?: Thread;
 }
-export type FrameOpenAnswer = { opened: { entry: string; frame: FrameId; path: string; title: string } };
+export type FrameOpenAnswer = { opened: { canvas?: OfCanvas; entry: string; frame: FrameId; path: string; subject?: Subject; thread?: Drawn; title: string } };
+
+/** Keep how you like a canvas. */
+export interface FramePrefsArgs {
+  at: Revision;
+  document: Record<string, unknown>;
+  frame: FrameId;
+}
+export type FramePrefsAnswer = { changed: Prefs } | { written: Prefs };
 
 /** Keep something an open page works with. */
 export interface FramePutArgs {
@@ -26,6 +35,12 @@ export interface FrameStateSubject {
   thread?: Thread;
 }
 
+export interface Drawn {
+  id: Thread;
+  kind: "daily" | "workspace" | "crew" | "shared";
+  title: string;
+}
+
 export type FrameId = string;
 
 export type Json = string;
@@ -38,12 +53,28 @@ export interface Kept {
 
 export type Key = string;
 
+export interface OfCanvas {
+  person: { name: string };
+  prefs?: Prefs;
+}
+
+export interface Prefs {
+  document: Record<string, unknown>;
+  revision: Revision;
+}
+
 export type Revision = number;
+
+export interface Subject {
+  id: string;
+  kind: "run" | "thread" | "schedule" | "entry" | "file";
+}
 
 export type Thread = string;
 
 export interface Operations {
   "frame.open": { args: FrameOpenArgs; answer: FrameOpenAnswer };
+  "frame.prefs": { args: FramePrefsArgs; answer: FramePrefsAnswer };
   "frame.put": { args: FramePutArgs; answer: FramePutAnswer };
 }
 
@@ -56,9 +87,18 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
-        "entry": "Tincture"
+        "entry": "Tincture",
+        "subject": "On",
+        "thread": "Thread"
       },
       "title": "Open"
+    }
+  },
+  "frame.prefs": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Keep this"
     }
   },
   "frame.put": {

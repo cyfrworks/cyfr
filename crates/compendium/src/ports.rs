@@ -6,13 +6,39 @@
 
 use arca::{AthanorRead, SharedTx};
 use prima::digest::Digest;
-use prima::{EntryRef, Refusal};
+use prima::{EntryRef, Refusal, ThreadId};
 use sanctum::{EntryFacts, Execution, ExecutionFences, FrameFacts};
 
 use crate::manifest::Manifest;
 use crate::rows;
 use crate::tincture::rules::FramePolicy;
 use crate::{builds, frames};
+
+/// What a canvas is told of the thread of its person's own that it draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadFacts {
+    pub kind: ThreadKind,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadKind {
+    Daily,
+    Workspace,
+    Crew,
+}
+
+/// The threads people have of their own, which are kept above this crate.
+/// Whoever answers holds nothing, and reads through the rows it is given.
+pub trait OwnThreads: Send + Sync {
+    /// The thread of the person `rows` are of, or none when they have no
+    /// such thread.
+    fn thread(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<ThreadFacts>, Refusal>;
+}
 
 /// What the Gate asks of an entry.
 pub struct Facts;

@@ -168,7 +168,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
     }));
     let builds = Arc::new(BuildClient::new(locus.clone(), sanctum.store().home()));
     let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), prepared.shipped);
-    let compendium = Arc::new(compendium);
+    let compendium = Arc::new(compendium.drawing(Arc::new(aqua::ports::Threads)));
     let packs = Arc::new(aqua::ports::Packs);
     let opus = Arc::new(Opus::new(
         sanctum.clone(),

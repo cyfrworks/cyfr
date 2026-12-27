@@ -12,13 +12,13 @@ use arca::{AthanorRead, Lane};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, Refusal};
+use prima::{AthanorId, EntryRef, Refusal, ThreadId};
 use sanctum::testing::NoQuota;
 use sanctum::{EntryFacts, FrameFacts, Sanctum};
 
 use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
-use crate::ports::frame_facts;
+use crate::ports::{OwnThreads, ThreadFacts, ThreadKind, frame_facts};
 use crate::rows::Held;
 use crate::seed::FETCHED;
 use crate::version::{Provenance, served};
@@ -182,6 +182,7 @@ impl Shelf {
             blobs,
             shipped: Vec::new(),
             names: Arc::new(crate::registry::SystemNames),
+            threads: std::sync::OnceLock::new(),
             building: std::sync::Mutex::default(),
             listed: Some(self),
         })
@@ -190,6 +191,25 @@ impl Shelf {
     /// What the Gate is told of these.
     pub fn facts(self) -> Facts {
         Facts(self)
+    }
+}
+
+/// Has everyone have whichever thread is asked for, but one.
+pub struct EveryThread {
+    /// The one nobody has.
+    pub but: Option<ThreadId>,
+}
+
+impl OwnThreads for EveryThread {
+    fn thread(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<ThreadFacts>, Refusal> {
+        Ok((self.but != Some(thread)).then(|| ThreadFacts {
+            kind: ThreadKind::Workspace,
+            title: "Move the blog".to_owned(),
+        }))
     }
 }
 

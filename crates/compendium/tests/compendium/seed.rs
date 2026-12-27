@@ -616,6 +616,7 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
     // Whoever signed in opens a frame of the tincture, once they hold it.
     let opens = async || {
         let call = RawCall::of(&FrameOpenArgs {
+            subject: None,
             entry: entry("t:local.weather-lookup"),
             thread: None,
         });

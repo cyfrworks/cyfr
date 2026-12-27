@@ -8,7 +8,9 @@
 use arca::testkit::{clock, opening_with_domains, seated};
 use arca::{Lane, Store};
 use prima::{Actor, Generation, PersonId, TurnId};
-use sanctum::testing::{NoQuota, athanor_of, people};
+use sanctum::testing::{
+    AllowGate, NoQuota, Parts, Rights, athanor_of, known, people, person, shares_tincture,
+};
 
 use super::*;
 use crate::bundle::{self, Files};
@@ -284,4 +286,92 @@ async fn a_binding_is_reached_by_the_rows_it_is_kept_in_and_no_other() {
     for (scope, binding) in [(athanor, &shared), (other, &shared), (other, &own)] {
         assert_eq!(placed(scope, binding), Err(NOT_FOUND));
     }
+}
+
+/// Whoever visits a tincture by its share works with what its owner's page
+/// keeps, and with nothing of that name in their own athanor.
+#[tokio::test]
+async fn what_a_visitor_keeps_is_the_owners() {
+    let entry = EntryRef::parse("t:local.weather-lookup:0.5.0").unwrap();
+    let parts = Parts {
+        catalog: crate::ops::declare(prima::Catalog::default()),
+        entries: Arc::new(crate::ports::Facts),
+        ..Parts::default()
+    };
+    let parts = parts.with_domains(&[crate::DOMAIN]);
+    let rights = Rights::default();
+    let gate = AllowGate {
+        rights: rights.clone(),
+        ..AllowGate::default()
+    };
+    let sanctum = Arc::new(gate.sanctum(parts));
+    let builds = Arc::new(crate::testkit::FakeBuilds::default());
+    let compendium = crate::Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
+    let compendium = Arc::new(compendium);
+    let [owner, visitor] = [0, 1].map(|nth| people().seated[nth]);
+    let (owners, visits) = (person(owner), person(visitor));
+    known(&sanctum, &[&owners, &visits]).await;
+    let shipped = crate::Shipped::read(&crate::testkit::seed_folder(), &entry).unwrap();
+    for of in [owner, visitor] {
+        let shipped = [shipped.clone()];
+        let filled = crate::testkit::fill(&compendium, athanor_of(of), &shipped);
+        filled.await.unwrap();
+    }
+    let share = prima::ShareId::mint(1, [5; 10]);
+    rights.share(share, owner, [visitor]);
+    shares_tincture(&sanctum, share, owner, entry.clone(), None).await;
+
+    let session = visits.session().unwrap().clone();
+    let (core, named) = (compendium.core.clone(), entry.clone());
+    let opened = sanctum.store().write(Lane::Normal, move |tx| {
+        let used = core.sanctum.shares().enter(tx, visitor, share)?;
+        let rows = tx.athanor(used.grant());
+        let held = core.held(&rows, &named)?;
+        let serving = Serving {
+            files: held.blob(&rows),
+            manifest: held.manifest,
+        };
+        let frame = sanctum::NewFrame {
+            entry: named,
+            manifest: serving.manifest.digest,
+            binding: FrameBinding::Tincture,
+        };
+        let frame = core.sanctum.frames().visit(tx, &used, &session, frame)?;
+        Frames::serves(&core, tx, frame, &serving, None)?;
+        Ok::<_, Refusal>(frame)
+    });
+    let frame = opened.await.unwrap();
+    let args = crate::ops::FramePutArgs {
+        at: 0,
+        frame,
+        key: "city".to_owned(),
+        thread: None,
+        value: Some(r#""Lisbon""#.to_owned()),
+    };
+    let call = sanctum::RawCall::of(&args).unwrap();
+    let call = sanctum.gate().admit::<FramePut>(&visits, call).await;
+    let put = crate::ops::FrameHandlers::put(&*compendium, call.unwrap()).await;
+    let written = crate::ops::FramePutAnswer::Written { revision: 1 };
+    assert!(put.unwrap() == written);
+
+    let frames = compendium.frames();
+    let binding = Binding::Tincture(entry.unversioned());
+    let kept = sanctum.store().read(move |tx| {
+        let count = |of| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(of)));
+            Ok::<_, Refusal>(frames.state(&rows, &binding, Revision(0))?.len())
+        };
+        Ok::<_, Refusal>((count(owner)?, count(visitor)?))
+    });
+    assert_eq!(kept.await, Ok((1, 0)));
+    // And they read it as it is kept.
+    let subject = serde_json::json!({ "frame": frame });
+    let subject = sanctum::RawCall::of(&subject).unwrap().args;
+    let subject = sanctum::RawSubject(subject);
+    let grant = sanctum
+        .gate()
+        .open::<crate::ops::FrameState>(&visits, subject);
+    let read = crate::ops::FrameHandlers::state(&*compendium, grant.await.unwrap(), None);
+    let first = read.await.unwrap().next().await.unwrap();
+    assert_eq!((&*first.data.key, first.data.revision), ("city", 1));
 }

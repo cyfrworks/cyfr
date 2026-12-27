@@ -32,6 +32,9 @@ operations:
         # The thread a canvas draws. A shared one is drawn by its own copy of
         # `entry`. Without one, the frame's data is the tincture's own.
         thread: { $ref: "#/$defs/Thread" }
+        # What its page is told it was opened on. It lets the page read
+        # nothing of it.
+        subject: { $ref: "#/$defs/Subject" }
     answers:
       opened:
         type: object
@@ -49,9 +52,14 @@ operations:
           # The page to load, under this home's own address.
           path: { type: string, minLength: 1, maxLength: 512 }
           title: { type: string, maxLength: 200 }
+          # The rest is what its page is told as it begins. A page that is
+          # no canvas has no `canvas`.
+          canvas: { $ref: "#/$defs/OfCanvas" }
+          thread: { $ref: "#/$defs/Drawn" }
+          subject: { $ref: "#/$defs/Subject" }
     words:
       title: Open
-      labels: { entry: Tincture }
+      labels: { entry: Tincture, thread: Thread, subject: On }
 
   # One key of what the frame's binding keeps, at the revision the page read.
   # A value is any JSON, as its text; left out, the key is removed.
@@ -98,6 +106,37 @@ operations:
     words:
       title: Keep this
 
+  # What is sent is laid over what is kept, a widget at a time, and held to
+  # the fields the canvas declares. A shared thread's canvas has none: no one
+  # person's are read there.
+  frame.prefs:
+    summary: Keep how you like a canvas.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: frame, kind: frame }
+    args:
+      type: object
+      additionalProperties: false
+      required: [frame, document, at]
+      properties:
+        frame: { $ref: "#/$defs/FrameId" }
+        document: { x-document: { maxBytes: 16384 } }
+        # The revision the page has, or 0 for one that was told of none.
+        at: { $ref: "#/$defs/Revision" }
+    answers:
+      written: { $ref: "#/$defs/Prefs" }
+      # Another screen wrote them since, and nothing was kept.
+      changed: { $ref: "#/$defs/Prefs" }
+    words:
+      title: Keep this
+
 streams:
   # Every key as it stands, and each change after. One that was removed comes
   # without a value.
@@ -132,6 +171,44 @@ $defs:
     maxLength: 40
     x-rust: prima::ThreadRef
     examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  # One thing of the person's, or of a thread they are in, by its id.
+  Subject:
+    type: object
+    additionalProperties: false
+    required: [kind, id]
+    properties:
+      kind: { type: string, enum: [run, thread, schedule, entry, file] }
+      id: { type: string, minLength: 1, maxLength: 256 }
+  OfCanvas:
+    type: object
+    additionalProperties: false
+    required: [person]
+    properties:
+      # Of a canvas that declares any.
+      prefs: { $ref: "#/$defs/Prefs" }
+      person:
+        type: object
+        additionalProperties: false
+        required: [name]
+        properties:
+          name: { type: string, minLength: 1, maxLength: 255 }
+  Prefs:
+    type: object
+    additionalProperties: false
+    required: [document, revision]
+    properties:
+      document: { x-document: { maxBytes: 16384 } }
+      revision: { $ref: "#/$defs/Revision" }
+  Drawn:
+    type: object
+    additionalProperties: false
+    required: [kind, id, title]
+    properties:
+      kind: { type: string, enum: [daily, workspace, crew, shared] }
+      id: { $ref: "#/$defs/Thread" }
+      # Of two people's: what the other one is known by. A Daily one has
+      # none.
+      title: { type: string, maxLength: 255 }
   Key: { type: string, minLength: 1, maxLength: 128 }
   Json: { type: string, minLength: 1, maxLength: 3072 }
   Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }

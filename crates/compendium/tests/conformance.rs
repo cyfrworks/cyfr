@@ -13,7 +13,7 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use compendium::ops::{
     BuildCompile, BuildToolchains, BuildValidate, EntryActivate, EntryFork, EntryInspect,
-    EntryPublish, EntryPull, EntryRemove, EntrySearch, FrameOpen, FramePut, FrameState,
+    EntryPublish, EntryPull, EntryRemove, EntrySearch, FrameOpen, FramePrefs, FramePut, FrameState,
     LayoutChanges, LayoutPut, RegistryDefaults, RegistrySet, SourceWrite,
 };
 use compendium::ports::Facts;
@@ -253,6 +253,7 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     homes.operation::<RegistrySet>().await;
     homes.operation::<LayoutPut>().await;
     homes.operation::<FrameOpen>().await;
+    homes.operation::<FramePrefs>().await;
     homes.operation::<FramePut>().await;
     homes.stream::<LayoutChanges>().await;
     homes.stream::<FrameState>().await;
@@ -283,7 +284,7 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
 fn the_six_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() {
     let catalog = compendium::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 16);
+    assert_eq!(operations.len(), 17);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()

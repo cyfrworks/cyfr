@@ -17,6 +17,7 @@ use prima::locus::authority::{Egress, Limits, parse_duration};
 use prima::teller::{Placement, Template};
 use prima::{Class, EntryRef, OpName, Reason, Refusal, jcs, net};
 
+use crate::prefs::{Field, Fields, MAX_CHARS, Schema};
 use crate::shape;
 
 /// The most bytes a manifest spans.
@@ -117,8 +118,8 @@ pub struct Canvas {
     /// What it may do to a card, of `answer.words`, `dismiss`,
     /// `change.words` and `change.params`.
     pub acts: Vec<String>,
-    /// Whether it keeps anything for its person.
-    pub prefs: bool,
+    /// What it keeps for its person, if anything.
+    pub prefs: Option<Schema>,
 }
 
 /// What a tincture's manifest says of its page.
@@ -510,8 +511,7 @@ fn canvas(value: &Value) -> Result<Canvas, Refusal> {
     if let Some(params) = reading.may("params") {
         shape::normal(params).map_err(|_| INVALID)?;
     }
-    let kept = reading.may("prefs");
-    kept.map(prefs).transpose()?;
+    let prefs = reading.may("prefs").map(prefs).transpose()?;
     if let Some(chrome) = reading.may("chrome") {
         let path = text(chrome, 256)?;
         if !is_page_path(path) || !path.ends_with(".css") {
@@ -523,64 +523,64 @@ fn canvas(value: &Value) -> Result<Canvas, Refusal> {
         && acts.iter().all(|it| ACTS.contains(&&**it))
         // An act is on a card the canvas was shown.
         && (acts.is_empty() || data.iter().any(|it| it == CARDS));
-    let canvas = Canvas {
-        data,
-        acts,
-        prefs: kept.is_some(),
-    };
+    let canvas = Canvas { data, acts, prefs };
     known.then_some(canvas).ok_or(INVALID)
 }
 
 /// What a canvas keeps for its person: for each widget, and for itself, the
 /// fields it has and what each may be.
-fn prefs(value: &Value) -> Result<(), Refusal> {
+pub(crate) fn prefs(value: &Value) -> Result<Schema, Refusal> {
     let mut reading = Reading::of(value)?;
+    let mut schema = Schema::default();
     if let Some(widgets) = reading.may("widgets") {
         let widgets = widgets
             .as_object()
             .filter(|it| it.len() <= MAX_CANVAS_NAMES);
         for (name, widget) in widgets.ok_or(INVALID)?.iter() {
+            let fields = fields(widget)?;
             // Whether it is shown and where is every widget's.
-            if !is_need(name) || fields(widget)?.iter().any(|it| ["on", "rect"].contains(it)) {
+            if !is_need(name) || ["on", "rect"].iter().any(|it| fields.contains_key(*it)) {
                 return Err(INVALID);
             }
+            schema.widgets.insert(name.to_owned(), fields);
         }
     }
     if let Some(own) = reading.may("canvas") {
-        fields(own)?;
+        schema.canvas = fields(own)?;
     }
-    reading.done()
+    reading.done()?;
+    Ok(schema)
 }
 
-/// The names of the fields a part of a canvas's preferences has.
-fn fields(value: &Value) -> Result<Vec<&str>, Refusal> {
+/// The fields a part of a canvas's preferences has.
+fn fields(value: &Value) -> Result<Fields, Refusal> {
     let mut reading = Reading::of(value)?;
     let held = reading.may("fields");
     reading.done()?;
     let Some(held) = held else {
-        return Ok(Vec::new());
+        return Ok(Fields::new());
     };
     let held = held.as_object().filter(|it| it.len() <= MAX_FIELDS);
-    let held = held.ok_or(INVALID)?;
-    for (name, field) in held.iter() {
-        let kind = field.get("type").and_then(Value::as_text);
-        let members = field.as_object().ok_or(INVALID)?;
-        // A shape says each of these, and more than a preference may be.
-        let simple = match kind.ok_or(INVALID)? {
-            "boolean" | "integer" => members.len() == 1,
-            "string" => {
-                let max = members.get("max").map_or(Some(256), Value::as_integer);
-                members.len() <= 2 && max.is_some_and(|max| max <= 256)
-            }
-            "enum" => members.len() == 2,
-            _ => false,
-        };
+    let mut fields = Fields::new();
+    for (name, field) in held.ok_or(INVALID)?.iter() {
         text(&name.into(), MAX_NAME_BYTES)?;
-        if !simple || shape::normal(field).is_err() {
-            return Err(INVALID);
-        }
+        // A shape says each of these, and more than a preference may be.
+        shape::normal(field).map_err(|_| INVALID)?;
+        let mut reading = Reading::of(field)?;
+        let read = match reading.need("type")?.as_text().ok_or(INVALID)? {
+            "boolean" => Field::Boolean,
+            "integer" => Field::Integer,
+            "string" => {
+                let most = reading.may("max").map(|max| count(max, MAX_CHARS));
+                Field::Text(most.transpose()?.unwrap_or(MAX_CHARS))
+            }
+            "enum" => Field::Enum(texts(reading.need("values")?, MAX_TEXT_BYTES)?),
+            _ => return Err(INVALID),
+        };
+        reading.done()?;
+        fields.insert(name.to_owned(), read);
     }
-    Ok(held.names().collect())
+    Ok(fields)
 }
 
 impl Manifest {
@@ -918,7 +918,14 @@ mod tests {
         let expected = Canvas {
             data: vec![CARDS.to_owned()],
             acts: vec!["dismiss".to_owned()],
-            prefs: true,
+            prefs: Some(Schema {
+                widgets: [(
+                    "runs".to_owned(),
+                    [("wide".to_owned(), Field::Boolean)].into(),
+                )]
+                .into(),
+                canvas: Fields::new(),
+            }),
         };
         assert_eq!(page.canvas, Some(expected));
         for wrong in [

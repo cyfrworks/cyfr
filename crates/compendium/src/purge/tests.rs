@@ -13,8 +13,8 @@ use super::*;
 use crate::rows;
 use crate::seed::Shipped;
 use crate::tables::{
-    ADD_ACTIVATION, ADD_LAYOUT, ADD_ORDER, ADD_SOURCE, ADD_STATE, LAYOUT, ORDERS, SERVED_OF,
-    SERVES, SOURCE, STATE_AFTER,
+    ADD_ACTIVATION, ADD_LAYOUT, ADD_ORDER, ADD_PREFS, ADD_SOURCE, ADD_STATE, LAYOUT, ORDERS, PREFS,
+    SERVED_OF, SERVES, SOURCE, STATE_AFTER,
 };
 use crate::testkit::seed_folder;
 use crate::version::Provenance;
@@ -37,6 +37,7 @@ fn state(rows: &impl ScopedTx, keys: usize) -> Result<(), StoreError> {
             ("value", Value::Text("1")),
             ("revision", Value::Integer(n as i64 + 1)),
             ("source_scopes", Value::Text(&nothing)),
+            ("at", Value::Integer(1)),
         ];
         rows.run(ADD_STATE, row)?;
     }
@@ -85,6 +86,12 @@ async fn a_purge_goes_in_batches_until_nothing_of_its_scope_is_left() {
                 ("revision", Value::Integer(1)),
             ];
             rows.run(ADD_LAYOUT, layout)?;
+            let prefs = [
+                ("entry", Value::Text("t:local.canvas")),
+                ("document", Value::Text("{}")),
+                ("revision", Value::Integer(1)),
+            ];
+            rows.run(ADD_PREFS, prefs)?;
             Ok::<_, StoreError>(())
         });
         filled.await.unwrap();
@@ -109,11 +116,13 @@ async fn a_purge_goes_in_batches_until_nothing_of_its_scope_is_left() {
             let rows = tx.athanor(&athanor(tx, of));
             let source: Vec<There> = rows.many(SOURCE, [("entry", Value::Text("r:local.a"))])?;
             let layout: Vec<There> = rows.many(LAYOUT, ())?;
-            left.push((kept(&rows)?, source.len(), layout.len()));
+            let canvas = [("entry", Value::Text("t:local.canvas"))];
+            let prefs: Vec<There> = rows.many(PREFS, canvas)?;
+            left.push((kept(&rows)?, source.len(), layout.len(), prefs.len()));
         }
         Ok::<_, StoreError>(left)
     });
-    assert_eq!(left.await.unwrap(), [(0, 0, 0), (7, 1, 1)]);
+    assert_eq!(left.await.unwrap(), [(0, 0, 0, 0), (7, 1, 1, 1)]);
     store.collect().await.unwrap();
     assert!(blobs.read(&held[0]).await.is_err() && blobs.read(&held[1]).await.is_ok());
 }
@@ -158,6 +167,7 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                     ("files_scope", Value::Text(&scope)),
                     ("files_digest", Value::Text(&digest)),
                     ("files_bytes", Value::Integer(bytes as i64)),
+                    ("subject", Value::Null),
                 ];
                 tx.home::<CompendiumTables>().run(SERVES, served)?;
                 let order = [

@@ -27,7 +27,7 @@ use crate::ops::{EntryActivate, EntryFork, EntryPublish, EntryPull, EntryRemove}
 use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
 use crate::sources::{self, TREE_BOUNDS, Tree};
-use crate::tables::{DROP_ACTIVATION, DROP_BINDING, DROP_ENTRY, DROP_VERSIONS, FORKS};
+use crate::tables::{DROP_ACTIVATION, DROP_BINDING, DROP_ENTRY, DROP_PREFS, DROP_VERSIONS, FORKS};
 use crate::tincture::rules::FramePolicy;
 use crate::version::{Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_files};
 use crate::{builds, registry};
@@ -476,6 +476,7 @@ impl Whole {
         if entry.kind == EntryKind::Tincture {
             let binding = Binding::Tincture(entry.clone()).text();
             rows.run(DROP_BINDING, [("binding", Value::Text(&binding))])?;
+            rows.run(DROP_PREFS, at)?;
             Frames::serves_no_more(tx, rows, entry)?;
         }
         if !self.versions.is_empty() {

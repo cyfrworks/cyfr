@@ -220,7 +220,7 @@ impl Live {
         assert!(matches!(activated, EntryActivateAnswer::Activated { .. }));
     }
 
-    async fn removes(&self, named: &str) {
+    pub async fn removes(&self, named: &str) {
         let args = EntryRemoveArgs {
             entry: entry(named),
         };

@@ -15,6 +15,15 @@
           },
           "most": {
             "opened": {
+              "canvas": {
+                "person": {
+                  "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                "prefs": {
+                  "document": {},
+                  "revision": 9007199254740991
+                }
+              },
               "entry": "t:local.weather-lookup:0.5.0",
               "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
               "path": {
@@ -22,6 +31,15 @@
                   "a",
                   512
                 ]
+              },
+              "subject": {
+                "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "kind": "file"
+              },
+              "thread": {
+                "id": "thr_01a09fee-045b-770b-b745-a62792bb8798",
+                "kind": "shared",
+                "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               },
               "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
@@ -39,6 +57,10 @@
         {
           "args": {
             "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kind": "file"
+            },
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
@@ -55,6 +77,10 @@
         {
           "args": [
             "t:local.weather-lookup",
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kind": "file"
+            },
             "thr_01a09fee-045b-770b-b745-a62792bb8798"
           ],
           "expect": "refused",
@@ -112,6 +138,178 @@
             "entry": "t:local.weather-lookup"
           },
           "expect": "accepted",
+          "why": "subject left out"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": null
+          },
+          "expect": "refused",
+          "why": "subject null"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "a",
+              "kind": "run",
+              "x_unknown": 1
+            }
+          },
+          "expect": "refused",
+          "why": "subject with a member it does not have"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "file"
+            ]
+          },
+          "expect": "refused",
+          "why": "subject as a list of its members"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "kind": "run"
+            }
+          },
+          "expect": "refused",
+          "why": "subject id left out"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": null,
+              "kind": "run"
+            }
+          },
+          "expect": "refused",
+          "why": "subject id null"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "",
+              "kind": "run"
+            }
+          },
+          "expect": "refused",
+          "why": "subject id empty"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": {
+                "$repeat": [
+                  "a",
+                  257
+                ]
+              },
+              "kind": "run"
+            }
+          },
+          "expect": "refused",
+          "why": "subject id one character past its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "kind": "run"
+            }
+          },
+          "expect": "accepted",
+          "why": "subject id at its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": 1,
+              "kind": "run"
+            }
+          },
+          "expect": "refused",
+          "why": "subject id a number"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "a"
+            }
+          },
+          "expect": "refused",
+          "why": "subject kind left out"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "a",
+              "kind": null
+            }
+          },
+          "expect": "refused",
+          "why": "subject kind null"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "a",
+              "kind": ""
+            }
+          },
+          "expect": "refused",
+          "why": "subject kind empty"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "a",
+              "kind": "x_other"
+            }
+          },
+          "expect": "refused",
+          "why": "subject kind none of its words"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": {
+              "id": "a",
+              "kind": {
+                "run": null
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "subject kind an object of its word"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup",
+            "subject": "x"
+          },
+          "expect": "refused",
+          "why": "subject a text"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup"
+          },
+          "expect": "accepted",
           "why": "thread left out"
         },
         {
@@ -161,6 +359,243 @@
           },
           "expect": "refused",
           "why": "thread a number"
+        }
+      ]
+    },
+    "frame.prefs": {
+      "answers": {
+        "changed": {
+          "least": {
+            "changed": {
+              "document": {},
+              "revision": 0
+            }
+          },
+          "most": {
+            "changed": {
+              "document": {},
+              "revision": 9007199254740991
+            }
+          }
+        },
+        "written": {
+          "least": {
+            "written": {
+              "document": {},
+              "revision": 0
+            }
+          },
+          "most": {
+            "written": {
+              "document": {},
+              "revision": 9007199254740991
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "at": 0,
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "at": 9007199254740991,
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            9007199254740991,
+            {},
+            "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at left out"
+        },
+        {
+          "args": {
+            "at": null,
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at null"
+        },
+        {
+          "args": {
+            "at": -1,
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at one below its least"
+        },
+        {
+          "args": {
+            "at": 9007199254740992,
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at one past its most"
+        },
+        {
+          "args": {
+            "at": 0.5,
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at a fraction"
+        },
+        {
+          "args": {
+            "at": "0",
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at a text"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "document left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": null,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "document null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": "{}",
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "document a text"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": [],
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "document a list"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {
+              "a": {
+                "$repeat": [
+                  "a",
+                  16384
+                ]
+              }
+            },
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "document a member given its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {}
+          },
+          "expect": "refused",
+          "why": "frame left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {},
+            "frame": null
+          },
+          "expect": "refused",
+          "why": "frame null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {},
+            "frame": ""
+          },
+          "expect": "refused",
+          "why": "frame empty"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {},
+            "frame": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "frame one character past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {},
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "frame its example drawn out past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {},
+            "frame": "x"
+          },
+          "expect": "refused",
+          "why": "frame of another kind"
+        },
+        {
+          "args": {
+            "at": 0,
+            "document": {},
+            "frame": 1
+          },
+          "expect": "refused",
+          "why": "frame a number"
         }
       ]
     },

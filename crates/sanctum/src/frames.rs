@@ -7,7 +7,9 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, AthanorRead, Head, ReadTx, SeatCheck, Tx, WallTime, WriteTx};
+use arca::{
+    Access, AthanorGrant, AthanorRead, EitherRead, Head, ReadTx, SeatCheck, Tx, WallTime, WriteTx,
+};
 use prima::digest::Digest;
 use prima::{
     AthanorId, Class, EntryRef, FrameId, PersonId, Reason, Refusal, SessionId, ShareId,
@@ -94,6 +96,19 @@ pub struct FrameContext<'x> {
 }
 
 impl FrameContext<'_> {
+    fn of(row: FrameRow) -> Self {
+        Self {
+            frame: row.id,
+            session: row.session,
+            person: row.person,
+            entry: row.entry,
+            manifest: row.manifest,
+            binding: row.binding,
+            share: row.share,
+            _brand: PhantomData,
+        }
+    }
+
     pub fn frame(&self) -> FrameId {
         self.frame
     }
@@ -126,6 +141,16 @@ impl FrameContext<'_> {
     pub fn share(&self) -> Option<ShareId> {
         self.share
     }
+}
+
+/// What the page of a frame is told of whom it is shown to and where.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// What its person is known by here.
+    pub person: String,
+    /// What the shared thread it draws is called: its title, or for one of
+    /// two people what the other is known by. None for any other frame.
+    pub thread: Option<String>,
 }
 
 pub struct Frames {
@@ -170,7 +195,7 @@ pub(crate) fn own<'x>(
     tx: &impl Tx<'x>,
     frame: FrameId,
     of: Option<&Session>,
-) -> Result<(FrameRow, AthanorGrant<'x>), Refusal> {
+) -> Result<(FrameRow, AthanorGrant<'x>, Option<SeatCheck<'x>>), Refusal> {
     let rows = core.rows(tx);
     let (row, session) = open(core, &rows, frame, tx.now().0)?;
     if of.is_some_and(|of| of.id() != row.session || of.is_over(tx.now())) {
@@ -184,17 +209,20 @@ pub(crate) fn own<'x>(
         execution: None,
         reduces: false,
     };
-    if let FrameBinding::Shared(thread) = row.binding {
-        drop(core.seat(tx, &basis, thread).map_err(gone)?);
-    }
+    let seat = match row.binding {
+        FrameBinding::Shared(thread) => Some(core.seat(tx, &basis, thread).map_err(gone)?),
+        FrameBinding::Tincture | FrameBinding::Thread(_) => None,
+    };
     let grant = core.enter(tx, &basis).map_err(gone)?;
-    Ok((row, grant))
+    Ok((row, grant, seat))
 }
 
 /// The athanor a frame is open in, by the right it was opened by.
 pub(crate) enum Place<'x> {
     /// Its person's own.
     Own(AthanorGrant<'x>),
+    /// The same, with their seat in the shared thread it draws.
+    Seated(AthanorGrant<'x>, SeatCheck<'x>),
     /// A share's owner's, which its person visits.
     Visit(SharedUse<'x>),
 }
@@ -202,7 +230,7 @@ pub(crate) enum Place<'x> {
 impl<'x> Place<'x> {
     pub(crate) fn grant(&self) -> &AthanorGrant<'x> {
         match self {
-            Self::Own(grant) => grant,
+            Self::Own(grant) | Self::Seated(grant, _) => grant,
             Self::Visit(used) => used.grant(),
         }
     }
@@ -217,9 +245,12 @@ pub(crate) fn entered<'x>(
     frame: FrameId,
     of: Option<&Session>,
 ) -> Result<(FrameRow, Place<'x>), Refusal> {
-    let (row, own) = own(core, tx, frame, of)?;
+    let (row, own, seat) = own(core, tx, frame, of)?;
     let place = match row.share {
-        None => Place::Own(own),
+        None => match seat {
+            None => Place::Own(own),
+            Some(seat) => Place::Seated(own, seat),
+        },
         Some(share) => {
             let used = Shares::new(core.clone()).enter(tx, row.person, share);
             Place::Visit(used.map_err(gone)?)
@@ -523,16 +554,24 @@ impl Frames {
     /// its session, its person, and the seat or the share it was opened by.
     /// It is refused alike whether it ended or never was.
     pub fn enter<'x>(&self, tx: &impl Tx<'x>, frame: FrameId) -> Result<FrameContext<'x>, Refusal> {
-        let (row, _) = entered(&self.core, tx, frame, None)?;
-        Ok(FrameContext {
-            frame: row.id,
-            session: row.session,
-            person: row.person,
-            entry: row.entry,
-            manifest: row.manifest,
-            binding: row.binding,
-            share: row.share,
-            _brand: PhantomData,
+        Ok(FrameContext::of(entered(&self.core, tx, frame, None)?.0))
+    }
+
+    /// What the page of `open` is told of its person, and of the shared
+    /// thread it draws, as `tx` has them.
+    pub fn told<'x>(&self, tx: &impl Tx<'x>, open: &FrameContext<'x>) -> Result<Shown, Refusal> {
+        let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        let thread = match open.binding {
+            FrameBinding::Tincture | FrameBinding::Thread(_) => None,
+            FrameBinding::Shared(thread) => {
+                let sits = judge.how(&rows, thread, open.person)?;
+                let other = sits.with.map(|other| other.account);
+                Some(sits.title.or(other).unwrap_or_default())
+            }
+        };
+        Ok(Shown {
+            person: judge.named(&rows, open.person)?.account,
+            thread,
         })
     }
 
@@ -572,6 +611,46 @@ impl Frames {
     ) -> Result<AthanorRead<'t, 'x>, Refusal> {
         let (_, place) = entered(&self.core, tx, frame, Some(session))?;
         Ok(tx.athanor(place.grant()))
+    }
+
+    /// The rows what a frame of `session` keeps is in, with the frame, if both
+    /// go on in `tx`: those of the athanor it is open in, or of the shared
+    /// thread it draws, by its person's seat there.
+    pub fn keeps<'t, 'x>(
+        &self,
+        tx: &'t ReadTx<'x>,
+        session: &Session,
+        frame: FrameId,
+    ) -> Result<(FrameContext<'x>, EitherRead<'t, 'x>), Refusal> {
+        let (row, place) = entered(&self.core, tx, frame, Some(session))?;
+        let rows = match &place {
+            Place::Seated(_, seat) => EitherRead::Shared(tx.shared(seat)),
+            Place::Own(_) | Place::Visit(_) => EitherRead::Athanor(tx.athanor(place.grant())),
+        };
+        Ok((FrameContext::of(row), rows))
+    }
+
+    /// Which of `frames`, opened in `session`, are over while it goes on.
+    /// Once the session itself is, so are all of them, and none is named.
+    pub fn over<'x>(
+        &self,
+        tx: &ReadTx<'x>,
+        session: &Session,
+        frames: &[FrameId],
+    ) -> Result<Vec<FrameId>, Refusal> {
+        let held = self.core.rows(tx).session(session.id())?;
+        if held.is_none_or(|held| held.ended) || session.is_over(tx.now()) {
+            return Ok(Vec::new());
+        }
+        let mut over = Vec::new();
+        for frame in frames {
+            match entered(&self.core, tx, *frame, Some(session)) {
+                Ok(_) => {}
+                Err(why) if why.class == Class::NotFound => over.push(*frame),
+                Err(why) => return Err(why),
+            }
+        }
+        Ok(over)
     }
 
     /// Ends a frame of `session`, and withdraws what it asked that still

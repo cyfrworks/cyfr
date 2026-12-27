@@ -15,6 +15,12 @@ pub mod frame {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub subject: Option<Subject>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub thread: Option<::prima::ThreadRef>,
     }
     ::prima::object_only!(FrameOpenArgs);
@@ -26,6 +32,9 @@ pub mod frame {
     impl ::prima::op::Bounded for FrameOpenArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
+            if let Some(value) = &self.subject {
+                ::prima::op::Bounded::check(value)?;
+            }
             if let Some(value) = &self.thread {
                 ::prima::op::check_written("thread", value, 40, 40)?;
             }
@@ -37,9 +46,27 @@ pub mod frame {
     pub enum FrameOpenAnswer {
         #[serde(rename = "opened")]
         Opened {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            canvas: Option<OfCanvas>,
             entry: ::prima::EntryRef,
             frame: ::prima::FrameId,
             path: String,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            subject: Option<Subject>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            thread: Option<Drawn>,
             title: String,
         },
     }
@@ -69,7 +96,7 @@ pub mod frame {
                 arg: "entry",
                 kind: "entry",
             }),
-            labels: &[("entry", "Tincture")],
+            labels: &[("entry", "Tincture"), ("subject", "On"), ("thread", "Thread")],
             title: "Open",
             sentence: None,
         };
@@ -80,6 +107,73 @@ pub mod frame {
         }
     }
     impl ::prima::op::Keyed for FrameOpen {}
+    /// Keep how you like a canvas.
+    pub struct FramePrefs;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct FramePrefsArgs {
+        pub at: u64,
+        pub document: ::prima::json::Document,
+        pub frame: ::prima::FrameId,
+    }
+    ::prima::object_only!(FramePrefsArgs);
+    impl ::std::fmt::Debug for FramePrefsArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FramePrefsArgs")
+        }
+    }
+    impl ::prima::op::Bounded for FramePrefsArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            ::prima::op::check_document("document", &self.document, 16384)?;
+            ::prima::op::check_written("frame", &self.frame, 40, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum FramePrefsAnswer {
+        #[serde(rename = "changed")]
+        Changed(Prefs),
+        #[serde(rename = "written")]
+        Written(Prefs),
+    }
+    ::prima::object_only!(FramePrefsAnswer);
+    impl ::std::fmt::Debug for FramePrefsAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FramePrefsAnswer")
+        }
+    }
+    impl ::prima::Operation for FramePrefs {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("frame.prefs");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "compendium",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            requestable: false,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "frame",
+                kind: "frame",
+            }),
+            labels: &[],
+            title: "Keep this",
+            sentence: None,
+        };
+        type Args = FramePrefsArgs;
+        type Answer = FramePrefsAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Keep something an open page works with.
     pub struct FramePut;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -220,6 +314,47 @@ pub mod frame {
             subject.thread
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum DrawnKind {
+        #[serde(rename = "daily")]
+        Daily,
+        #[serde(rename = "workspace")]
+        Workspace,
+        #[serde(rename = "crew")]
+        Crew,
+        #[serde(rename = "shared")]
+        Shared,
+    }
+    ::prima::name_only!(DrawnKind);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Drawn {
+        pub id: ::prima::ThreadRef,
+        pub kind: DrawnKind,
+        pub title: String,
+    }
+    ::prima::object_only!(Drawn);
+    impl ::std::fmt::Debug for Drawn {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Drawn")
+        }
+    }
+    impl ::prima::op::Bounded for Drawn {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("id", &self.id, 40, 40)?;
+            ::prima::op::check_text("title", &self.title, 0, 255)?;
+            Ok(())
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Kept {
@@ -253,6 +388,114 @@ pub mod frame {
             Ok(())
         }
     }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct OfCanvasPerson {
+        pub name: String,
+    }
+    ::prima::object_only!(OfCanvasPerson);
+    impl ::std::fmt::Debug for OfCanvasPerson {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("OfCanvasPerson")
+        }
+    }
+    impl ::prima::op::Bounded for OfCanvasPerson {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("name", &self.name, 1, 255)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct OfCanvas {
+        pub person: OfCanvasPerson,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub prefs: Option<Prefs>,
+    }
+    ::prima::object_only!(OfCanvas);
+    impl ::std::fmt::Debug for OfCanvas {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("OfCanvas")
+        }
+    }
+    impl ::prima::op::Bounded for OfCanvas {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::Bounded::check(&self.person)?;
+            if let Some(value) = &self.prefs {
+                ::prima::op::Bounded::check(value)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Prefs {
+        pub document: ::prima::json::Document,
+        pub revision: u64,
+    }
+    ::prima::object_only!(Prefs);
+    impl ::std::fmt::Debug for Prefs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Prefs")
+        }
+    }
+    impl ::prima::op::Bounded for Prefs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_document("document", &self.document, 16384)?;
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                0,
+                9007199254740991,
+            )?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum SubjectKind {
+        #[serde(rename = "run")]
+        Run,
+        #[serde(rename = "thread")]
+        Thread,
+        #[serde(rename = "schedule")]
+        Schedule,
+        #[serde(rename = "entry")]
+        Entry,
+        #[serde(rename = "file")]
+        File,
+    }
+    ::prima::name_only!(SubjectKind);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Subject {
+        pub id: String,
+        pub kind: SubjectKind,
+    }
+    ::prima::object_only!(Subject);
+    impl ::std::fmt::Debug for Subject {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Subject")
+        }
+    }
+    impl ::prima::op::Bounded for Subject {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("id", &self.id, 1, 256)?;
+            Ok(())
+        }
+    }
     /// What answers for `frame`. `cyfrd` binds each method to its name.
     pub trait FrameHandlers: Send + Sync + 'static {
         /// Open a tincture.
@@ -265,6 +508,11 @@ pub mod frame {
             &self,
             call: ::sanctum::Repeat<FrameOpen>,
         ) -> ::prima::task::BoxFuture<'_, Result<FrameOpenAnswer, ::prima::Refusal>>;
+        /// Keep how you like a canvas.
+        fn prefs(
+            &self,
+            call: ::sanctum::Admitted<FramePrefs>,
+        ) -> ::prima::task::BoxFuture<'_, Result<FramePrefsAnswer, ::prima::Refusal>>;
         /// Keep something an open page works with.
         fn put(
             &self,
@@ -282,10 +530,15 @@ pub mod frame {
     }
     /// Adds every operation and stream of `frame`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
-        catalog.with::<FrameOpen>().with::<FramePut>().with_stream::<FrameState>()
+        catalog
+            .with::<FrameOpen>()
+            .with::<FramePrefs>()
+            .with::<FramePut>()
+            .with_stream::<FrameState>()
     }
 }
 pub use frame::{
-    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePut, FramePutAnswer,
-    FramePutArgs, FrameState, FrameStateSubject,
+    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePrefs,
+    FramePrefsAnswer, FramePrefsArgs, FramePut, FramePutAnswer, FramePutArgs, FrameState,
+    FrameStateSubject,
 };

@@ -5,11 +5,13 @@
 
 use std::sync::Arc;
 
-use arca::{Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
+use arca::{
+    AthanorGrant, EitherRead, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Value,
+};
 use prima::entry::EntryKind;
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
-use prima::{Class, FrameId, PersonId, Reason, Refusal, Revision, Seq, ThreadRef, b64};
+use prima::{Class, FrameId, PersonId, Reason, Refusal, Revision, Seq, ShareId, ThreadRef, b64};
 use sanctum::{Admitted, CallKey, Event, FrameBinding, Grant, NewFrame, Repeat, Source};
 
 use crate::activation::Follows;
@@ -18,24 +20,30 @@ use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::entries;
 use crate::events::{FRAME_STATE, LAYOUT};
 use crate::frames::{
-    Binding, Frames, HomeRows, NOT_A_CANVAS, Serving, StateWrite, Writer, page, sent, serving,
+    Binding, Frames, HomeRows, NOT_A_CANVAS, Serving, StateWrite, Writer, opened_on, page, sent,
+    serving,
 };
 use crate::layout::Layout;
+use crate::ops::frame::{Drawn, DrawnKind, OfCanvas, OfCanvasPerson, Prefs, Subject};
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryFork,
     EntryForkAnswer, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryPublish,
     EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove, EntryRemoveAnswer, EntrySearch,
-    EntrySearchAnswer, FrameHandlers, FrameOpen, FrameOpenAnswer, FramePut, FramePutAnswer,
-    FrameState, LayoutChanges, LayoutHandlers, LayoutPut, LayoutPutAnswer, RegistryDefaults,
-    RegistryDefaultsAnswer, RegistryHandlers, RegistrySet, RegistrySetAnswer, SourceHandlers,
-    SourceWrite, SourceWriteAnswer, build, entry, frame, layout,
+    EntrySearchAnswer, FrameHandlers, FrameOpen, FrameOpenAnswer, FramePrefs, FramePrefsAnswer,
+    FramePut, FramePutAnswer, FrameState, LayoutChanges, LayoutHandlers, LayoutPut,
+    LayoutPutAnswer, RegistryDefaults, RegistryDefaultsAnswer, RegistryHandlers, RegistrySet,
+    RegistrySetAnswer, SourceHandlers, SourceWrite, SourceWriteAnswer, build, entry, frame, layout,
 };
+use crate::ports::ThreadKind;
+use crate::prefs::{self, Schema};
 use crate::registry::Published;
 use crate::rows::{self, CORRUPT, Columns, NOT_FOUND, number};
 use crate::sources::{self, SourceWritten, Sources};
 use crate::state::StateKey;
-use crate::tables::{ADD_LAYOUT, DROP_LAYOUT, LAYOUT as LAYOUT_ROW, OPENED, OPENED_BY};
+use crate::tables::{
+    ADD_LAYOUT, ADD_PREFS, DROP_LAYOUT, LAYOUT as LAYOUT_ROW, OPENED, OPENED_BY, PREFS, SET_PREFS,
+};
 use crate::tincture::rules::FramePolicy;
 use crate::version::Origin;
 use crate::watch::{Look, watch};
@@ -50,6 +58,21 @@ const NO_FRAME: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("frame_not_found"),
     "There is no such frame.",
+);
+const NO_THREAD: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("thread_not_found"),
+    "There is no such thread.",
+);
+const NO_SUBJECT: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("subject_malformed"),
+    "What a tincture is opened on is named by its id.",
+);
+const NO_PREFS: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("no_preferences"),
+    "This page keeps no preferences.",
 );
 const NO_FUNCTIONS: Refusal = Refusal::new(
     Class::NotFound,
@@ -628,16 +651,119 @@ impl LayoutHandlers for Compendium {
     }
 }
 
-/// What `frame.open` answers: the frame, and the page it loads under this
-/// home's own address.
-fn opened(serving: &Serving, frame: FrameId) -> Result<FrameOpenAnswer, Refusal> {
-    let policy = FramePolicy::of(&serving.manifest).ok_or(NOT_FOUND)?;
+/// What `frame.open` answers of a frame that is open in `tx`: the page it
+/// loads under this home's own address, and what that page is told as it
+/// begins. `own` is its person's own athanor.
+fn opened<'x>(
+    core: &Core,
+    tx: &impl HomeRows<'x>,
+    own: &AthanorGrant<'x>,
+    frame: FrameId,
+) -> Result<FrameOpenAnswer, Refusal> {
+    let (frames, rows) = (core.sanctum.frames(), tx.read_athanor(own));
+    let open = frames.enter(tx, frame)?;
+    let policy = FramePolicy::of(&serving(tx, frame)?.manifest).ok_or(NOT_FOUND)?;
+    let told = frames.told(tx, &open)?;
+    let thread = match open.binding() {
+        FrameBinding::Tincture => None,
+        FrameBinding::Thread(id) => {
+            let threads = core.threads.get().ok_or(NO_THREAD)?;
+            let facts = threads.thread(&rows, id)?.ok_or(NO_THREAD)?;
+            Some(Drawn {
+                id: ThreadRef::Own(id),
+                kind: match facts.kind {
+                    ThreadKind::Daily => DrawnKind::Daily,
+                    ThreadKind::Workspace => DrawnKind::Workspace,
+                    ThreadKind::Crew => DrawnKind::Crew,
+                },
+                title: facts.title,
+            })
+        }
+        FrameBinding::Shared(id) => Some(Drawn {
+            id: ThreadRef::Shared(id),
+            kind: DrawnKind::Shared,
+            title: told.thread.unwrap_or_default(),
+        }),
+    };
+    let prefs = declared(&policy, open.binding())
+        .map(|schema| kept_prefs(&rows, policy.entry())?.told(schema))
+        .transpose()?;
+    let person = OfCanvasPerson { name: told.person };
+    let subject = opened_on(tx, frame)?;
+    let subject = subject.map(|text| serde_json::from_str(&text).map_err(|_| CORRUPT));
     Ok(FrameOpenAnswer::Opened {
+        canvas: policy.canvas().map(|_| OfCanvas { person, prefs }),
         entry: policy.entry().clone(),
         frame,
         path: format!("/_t/{frame}/{}", policy.page()),
+        subject: subject.transpose()?,
+        thread,
         title: policy.title().to_owned(),
     })
+}
+
+/// The fields of what a frame's canvas keeps for its person. A shared
+/// thread's keeps none, whatever it declares: what someone likes is read in
+/// no page that others gave the thread.
+fn declared(policy: &FramePolicy, binding: FrameBinding) -> Option<&Schema> {
+    let own = !matches!(binding, FrameBinding::Shared(_));
+    policy
+        .canvas()
+        .filter(|_| own)
+        .and_then(|it| it.prefs.as_ref())
+}
+
+/// What a canvas keeps for its person, and the revision that is at: 0 of
+/// whoever changed nothing yet.
+struct KeptPrefs {
+    document: Option<String>,
+    revision: u64,
+}
+
+impl Record for KeptPrefs {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            document: Some(row.text("document")?.to_owned()),
+            revision: row.count("revision")?,
+        })
+    }
+}
+
+impl KeptPrefs {
+    fn value(&self) -> Result<json::Value, Refusal> {
+        let Some(text) = &self.document else {
+            return Ok(prefs::none());
+        };
+        prefs::kept(text).ok_or(CORRUPT.into())
+    }
+
+    /// As a canvas that declares `schema` is told of them.
+    fn told(&self, schema: &Schema) -> Result<Prefs, Refusal> {
+        let document = json::write(&schema.trimmed(&self.value()?));
+        Ok(Prefs {
+            document: Document::parse(&document).map_err(|_| CORRUPT)?,
+            revision: self.revision,
+        })
+    }
+}
+
+/// What the canvas `entry`, at whichever version, keeps for whom `rows` are
+/// of.
+fn kept_prefs(rows: &impl ScopedRead, entry: &prima::EntryRef) -> Result<KeptPrefs, Refusal> {
+    let entry = entry.unversioned().to_string();
+    let kept = rows.one(PREFS, [("entry", Value::Text(&entry))])?;
+    Ok(kept.unwrap_or(KeptPrefs {
+        document: None,
+        revision: 0,
+    }))
+}
+
+/// Whether `subject` names a thing as an id does. What it is of is not
+/// looked for: its page is told what it was told, and reads nothing by it.
+fn names_one(subject: &Subject) -> bool {
+    let id = subject.id.as_bytes();
+    let of_id = |it: &u8| it.is_ascii_alphanumeric() || b"_.:@/-".contains(it);
+    id.first().is_some_and(u8::is_ascii_alphanumeric) && id.iter().all(of_id)
 }
 
 struct OpenedRow(FrameId);
@@ -707,6 +833,12 @@ impl FrameHandlers for Compendium {
                 return Err(NOT_A_CANVAS);
             }
             let session = call.session().ok_or(NO_SESSION)?;
+            let subject = call.args().subject.as_ref();
+            if subject.is_some_and(|subject| !names_one(subject)) {
+                return Err(NO_SUBJECT);
+            }
+            let subject = subject.map(|it| serde_json::to_string(it).map_err(|_| CORRUPT));
+            let subject = subject.transpose()?;
             let frame = NewFrame {
                 entry: policy.entry().clone(),
                 manifest: policy.manifest(),
@@ -721,12 +853,12 @@ impl FrameHandlers for Compendium {
                 None => frames.open(tx, &grant, session, frame)?,
                 Some(seat) => frames.open_seated(tx, &grant, seat, session, frame)?,
             };
-            Frames::serves(&core, tx, frame, &serving)?;
+            Frames::serves(&core, tx, frame, &serving, subject.as_deref())?;
             match &seat {
                 None => remember(&own, call.key(), frame)?,
                 Some(seat) => remember(&tx.shared(seat), call.key(), frame)?,
             }
-            opened(&serving, frame)
+            opened(&core, tx, &grant, frame)
         }))
     }
 
@@ -734,6 +866,7 @@ impl FrameHandlers for Compendium {
         &self,
         call: Repeat<FrameOpen>,
     ) -> BoxFuture<'_, Result<FrameOpenAnswer, Refusal>> {
+        let core = self.core.clone();
         Box::pin(self.core.store().read(move |tx| {
             let key = keyed(call.key());
             let rows = call.read(tx)?;
@@ -741,8 +874,11 @@ impl FrameHandlers for Compendium {
                 rows.one(OPENED_BY, [("call_key", Value::Text(&key))])?;
             let gone = Repeat::<FrameOpen>::unanswerable;
             let OpenedRow(frame) = frame.ok_or(gone())?;
-            // One that ended long ago is served nothing any more.
-            opened(&serving(tx, frame).map_err(|_| gone())?, frame)
+            // One that has ended since is nothing any more.
+            opened(&core, tx, &call.enter(tx)?, frame).map_err(|why| match why.class {
+                Class::NotFound => gone(),
+                _ => why,
+            })
         }))
     }
 
@@ -750,7 +886,7 @@ impl FrameHandlers for Compendium {
         let core = self.core.clone();
         Box::pin(self.core.store().write(Lane::Normal, move |tx| {
             let args = call.args();
-            let binding = bound(&core, tx, (args.frame, args.thread), call.person())?;
+            let (binding, share) = bound(&core, tx, (args.frame, args.thread), call.person())?;
             let (key, value) = (StateKey::parse(&args.key)?, sent(args.value.as_deref())?);
             let (frames, at) = (Frames::new(core.clone()), Revision(args.at));
             let came = match &binding {
@@ -760,8 +896,15 @@ impl FrameHandlers for Compendium {
                     frames.write(&tx.shared(&rows), by, &key, &value, at)?
                 }
                 Binding::Thread(_) | Binding::Tincture(_) => {
-                    let rows = tx.athanor(&call.enter(tx)?);
-                    let nothing = prima::ScopeSet::new();
+                    let (own, nothing) = (call.enter(tx)?, prima::ScopeSet::new());
+                    // Whoever visits a tincture works with what is its
+                    // owner's, as its owner does.
+                    let used = share.map(|share| {
+                        let shares = core.sanctum.shares();
+                        shares.enter(tx, call.person(), share)
+                    });
+                    let used = used.transpose()?;
+                    let rows = tx.athanor(used.as_ref().map_or(&own, |used| used.grant()));
                     frames.write_own(&rows, &binding, &nothing, &key, &value, at)?
                 }
             };
@@ -782,6 +925,69 @@ impl FrameHandlers for Compendium {
         }))
     }
 
+    fn prefs(
+        &self,
+        call: Admitted<FramePrefs>,
+    ) -> BoxFuture<'_, Result<FramePrefsAnswer, Refusal>> {
+        let (core, call) = (self.core.clone(), Arc::new(call));
+        Box::pin(async move {
+            let at = call.clone();
+            let whose = core.store().read(move |tx| {
+                let grant = at.enter(tx)?;
+                Ok::<_, Refusal>(grant.athanor())
+            });
+            // Whoever has no room left keeps nothing more, small as this is.
+            // Its row costs them nothing once it is there: there is one for
+            // each canvas, and it is no larger than a document may be.
+            let bytes = call.args().document.bytes() as u64;
+            let room = core.blobs.charge(whose.await?, bytes).await?;
+            let store = core.store().clone();
+            let kept = store.write(Lane::Normal, move |tx| {
+                let args = call.args();
+                let rows = tx.athanor(&call.enter(tx)?);
+                let open = core.sanctum.frames().enter(tx, args.frame)?;
+                if open.person() != call.person() || open.share().is_some() {
+                    return Err(NO_FRAME);
+                }
+                let served = serving(tx, args.frame).map_err(|why| match why.class {
+                    Class::NotFound => NO_FRAME,
+                    _ => why,
+                })?;
+                let policy = FramePolicy::of(&served.manifest).ok_or(NO_FRAME)?;
+                let schema = declared(&policy, open.binding()).ok_or(NO_PREFS)?;
+                let stands = kept_prefs(&rows, policy.entry())?;
+                let next = schema.laid(&stands.value()?, args.document.value())?;
+                if stands.revision != args.at {
+                    // The change that was made last, asked again.
+                    let repeats =
+                        stands.revision == args.at + 1 && stands.document.as_ref() == Some(&next);
+                    let told = stands.told(schema)?;
+                    return Ok(if repeats {
+                        FramePrefsAnswer::Written(told)
+                    } else {
+                        FramePrefsAnswer::Changed(told)
+                    });
+                }
+                let entry = policy.entry().unversioned().to_string();
+                let now = KeptPrefs {
+                    document: Some(next),
+                    revision: stands.revision + 1,
+                };
+                let row = [
+                    ("entry", Value::Text(&entry)),
+                    ("document", rows::text_or_null(now.document.as_deref())),
+                    ("revision", Value::Integer(number(now.revision)?)),
+                ];
+                let is_new = stands.document.is_none();
+                rows.run(if is_new { ADD_PREFS } else { SET_PREFS }, row)?;
+                Ok::<_, Refusal>(FramePrefsAnswer::Written(now.told(schema)?))
+            });
+            let kept = kept.await;
+            drop(room);
+            kept
+        })
+    }
+
     fn state(
         &self,
         grant: Grant<FrameState>,
@@ -796,8 +1002,17 @@ impl FrameHandlers for Compendium {
                 let looks = move |tx: &ReadTx<'_>| {
                     let subject = grant.subject();
                     let named = (subject.frame, subject.thread);
-                    let binding = bound(&core, tx, named, grant.person())?;
-                    let (frames, rows) = (Frames::new(core.clone()), grant.read(tx)?);
+                    let (binding, share) = bound(&core, tx, named, grant.person())?;
+                    let frames = Frames::new(core.clone());
+                    let used = share.map(|share| {
+                        let shares = core.sanctum.shares();
+                        shares.enter(tx, grant.person(), share)
+                    });
+                    let used = used.transpose()?;
+                    let rows = match &used {
+                        None => grant.read(tx)?,
+                        Some(used) => EitherRead::Athanor(tx.athanor(used.grant())),
+                    };
                     let kept = frames.state(&rows, &binding, Revision(after.0))?;
                     let upto = Seq(frames.revision(&rows, &binding)?.0);
                     let event = |kept: crate::Kept| Event {
@@ -820,8 +1035,8 @@ impl FrameHandlers for Compendium {
     }
 }
 
-/// The binding of a frame `person` has open, if `thread` is the thread it
-/// draws: the Gate found the caller's seat by what the call named, and the
+/// The binding of a frame `person` has open, with the share it is a visit
+/// by, if `thread` is the thread it draws: the Gate found the caller's seat by what the call named, and the
 /// frame's own row says what it is of. One whose tincture was removed is of
 /// nothing any more.
 fn bound<'x>(
@@ -829,7 +1044,7 @@ fn bound<'x>(
     tx: &impl HomeRows<'x>,
     (frame, thread): (FrameId, Option<ThreadRef>),
     person: PersonId,
-) -> Result<Binding, Refusal> {
+) -> Result<(Binding, Option<ShareId>), Refusal> {
     let open = core.sanctum.frames().enter(tx, frame)?;
     let binding = Binding::of(&open);
     serving(tx, frame).map_err(|why| match why.class {
@@ -837,6 +1052,6 @@ fn bound<'x>(
         _ => why,
     })?;
     (open.person() == person && binding.thread() == thread)
-        .then_some(binding)
+        .then_some((binding, open.share()))
         .ok_or(NO_FRAME)
 }

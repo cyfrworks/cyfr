@@ -343,7 +343,7 @@ impl Asked {
             return Err(NO_FRAME);
         };
         let entered = frames::own(core, tx, frame, Some(session));
-        let (row, grant) = entered.map_err(|why| why.at(Stage::May))?;
+        let (row, grant, _) = entered.map_err(|why| why.at(Stage::May))?;
         if row.person != found.person {
             return Err(NO_FRAME);
         }
