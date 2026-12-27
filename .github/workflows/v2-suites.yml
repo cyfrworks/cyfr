@@ -394,11 +394,6 @@ jobs:
           image: cyfrd
           write: 'false'
 
-      - name: Compile the hosting machine's image
-        run: |
-          docker buildx build --builder default --load --tag cyfr-enterprise:ci --build-arg CYFR=cyfrd:ci \
-            --build-context hosting=enterprise --file scripts/v2/release/enterprise.Dockerfile .
-
       - &hosting-go
         name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -419,10 +414,13 @@ jobs:
           RELEASE_BOOT_STACK: v2
           RELEASE_BOOT_IMAGE: cyfrd:ci
 
+      # The proof makes the hosting machine's image on the home's itself, as a
+      # release does (scripts/v2/release/rehearse.sh).
       - name: Test that the hosting machine's image is a home's and what hosting adds
-        run: tests/release-boot/enterprise-image.sh cyfr-enterprise:ci cyfrd:ci
+        run: tests/release-boot/enterprise-image.sh
         env:
           RELEASE_BOOT_STACK: v2
+          RELEASE_BOOT_IMAGE: cyfrd:ci
 
   homes:
     name: Two homes under one hosting daemon

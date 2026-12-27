@@ -69,10 +69,21 @@
 #               and the seed it has, makes a home, which its first person sets
 #               up and calls, and ends well (tests/multi-home-smoke/hosted.sh).
 #
+# Named no image, that side takes the home's from RELEASE_BOOT_IMAGE and makes
+# the hosting machine's on it here, as a release does
+# (scripts/v2/release/rehearse.sh), under a name of this run's own, which it
+# removes again. An image it is given is left where it is.
+#
 # That side needs Docker Engine 28 or later on a cgroup v2 host, Node and
 # Python, and takes about a quarter of a minute.
 set -euo pipefail
 
+# The hosting machine's image where this run makes it, and no other.
+MADE=""
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ] && [ "$#" -eq 0 ] && [ -n "${RELEASE_BOOT_IMAGE:-}" ]; then
+  MADE="${PROOF_RUN_PREFIX:-}cyfr-hosting-image-$$:made"
+  set -- "$MADE" "$RELEASE_BOOT_IMAGE"
+fi
 if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
   echo "usage: $0 ENTERPRISE_IMAGE ORDINARY_IMAGE" >&2
   exit 64
@@ -97,6 +108,10 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
     [ "$code" -eq 0 ] || hosted_said
     hosted_clear || [ "$code" -ne 0 ] || code=1
     docker rm --force "$READ" >/dev/null 2>&1 || true
+    if [ -n "$MADE" ] && docker image inspect "$MADE" >/dev/null 2>&1 && ! docker image rm "$MADE" >/dev/null; then
+      echo "the hosting machine's image this run made, $MADE, could not be removed" >&2
+      [ "$code" -ne 0 ] || code=1
+    fi
     rm -rf "${WORK:?}"
     exit "$code"
   }
@@ -116,9 +131,15 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
   }
   LICENCES='{{index .Config.Labels "org.opencontainers.image.licenses"}}'
   RUNS='{{json .Config.Entrypoint}} {{.Config.User}}'
-  for image in "$ENTERPRISE" "$ORDINARY"; do
-    docker image inspect "$image" >/dev/null 2>&1 || fail "no local image $image"
-  done
+  docker image inspect "$ORDINARY" >/dev/null 2>&1 || fail "no local image $ORDINARY"
+  if [ -n "$MADE" ]; then
+    ! docker image inspect "$MADE" >/dev/null 2>&1 || fail "there is an image $MADE already, which this run did not make"
+    step "the hosting machine's image, made on $ORDINARY as a release makes it"
+    docker buildx build --builder default --quiet --load --tag "$MADE" --build-arg "CYFR=$ORDINARY" \
+      --build-context hosting=enterprise --file scripts/v2/release/enterprise.Dockerfile . >/dev/null ||
+      fail "the hosting machine's image was not made on $ORDINARY"
+  fi
+  docker image inspect "$ENTERPRISE" >/dev/null 2>&1 || fail "no local image $ENTERPRISE"
 
   step "the home's image ($ORDINARY)"
   is_as "$ORDINARY" "$LICENCES" Apache-2.0
