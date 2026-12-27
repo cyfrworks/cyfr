@@ -114,8 +114,12 @@ dependencies = [
  "arca",
  "opus",
  "prima",
+ "proptest",
  "sanctum",
+ "serde",
+ "serde_json",
  "tokio",
+ "trybuild",
 ]
 
 [[package]]

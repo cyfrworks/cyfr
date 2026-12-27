@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/capture_scope_is_a_witness.rs:11:27
+   |
+11 |     CaptureScope::Athanor(athanor)
+   |     --------------------- ^^^^^^^ expected `&AthanorGrant<'_>`, found `&AthanorId`
+   |     |
+   |     arguments to this enum variant are incorrect
+   |
+   = note: expected reference `&arca::witness::AthanorGrant<'_>`
+              found reference `&AthanorId`
+note: tuple variant defined here
+  --> src/capture.rs
+   |
+   |     Athanor(&'a AthanorGrant<'x>),
+   |     ^^^^^^^
