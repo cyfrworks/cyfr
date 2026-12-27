@@ -207,7 +207,7 @@ impl Accounts {
     fn keep(&self, file: &Path) -> Result<(), Failed> {
         let text = serde_json::to_string(self).map_err(failed("the accounts"))?;
         let part = file.with_extension(format!("part-{}", std::process::id()));
-        cell::write(&part, &text)?;
+        cell::write(&part, &text, 0o600)?;
         std::fs::rename(&part, file).map_err(failed(file.display()))
     }
 }

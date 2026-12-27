@@ -8,9 +8,9 @@
 //! The teller's folder has its policy and nothing else. It makes its keys and
 //! its floor when it first starts, and they are nobody else's to have.
 
-use std::fs::{DirBuilder, OpenOptions};
+use std::fs::{OpenOptions, Permissions};
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use prima::identity::grammar::{Address, Home};
@@ -36,10 +36,10 @@ pub(crate) struct Asked {
     policy: Map<String, Value>,
 }
 
-/// Writes `text` to `path`, which nobody but this user reads.
-pub(crate) fn write(path: &Path, text: &str) -> Result<(), Failed> {
+/// Writes `text` to `path`, a new file of the mode `mode`.
+pub(crate) fn write(path: &Path, text: &str, mode: u32) -> Result<(), Failed> {
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
+    options.write(true).create_new(true).mode(mode);
     let written = options.open(path).and_then(|mut file| {
         file.write_all(text.as_bytes())?;
         file.sync_all()
@@ -79,15 +79,21 @@ pub(crate) fn make(asked: &Asked) -> Result<Value, Failed> {
     let described = Described::of(cell, &description)?;
 
     std::fs::create_dir_all(cell).map_err(failed(cell.display()))?;
-    for (folder, mode) in [("home", 0o700), ("teller", 0o700), ("run", 0o770)] {
+    // Whoever is in the group has a socket in `run`, and takes nobody else's
+    // away.
+    for (folder, mode) in [("home", 0o700), ("teller", 0o700), ("run", 0o1770)] {
         let path = cell.join(folder);
-        let made = DirBuilder::new().mode(mode).create(&path);
+        let made = std::fs::create_dir(&path);
+        // As it is said here, whatever this user's umask is.
+        let made =
+            made.and_then(|()| std::fs::set_permissions(&path, Permissions::from_mode(mode)));
         made.map_err(failed(path.display()))?;
     }
     let policy = Value::Object(asked.policy.clone()).to_string();
-    write(&cell.join("teller/policy.json"), &policy)?;
+    write(&cell.join("teller/policy.json"), &policy, 0o600)?;
     let path = cell.join(DESCRIPTION);
-    write(&path, &Value::Object(description).to_string())?;
+    // `cyfrd` reads one that is its user's alone to read, and no other.
+    write(&path, &Value::Object(description).to_string(), 0o400)?;
     Ok(json!({ "home": id, "description": path, "origin": described.origin }))
 }
 

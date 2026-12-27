@@ -126,6 +126,7 @@
 # that cannot migrate its database is invisible to it.
 #
 # Usage:  tests/release-boot/boot.sh
+# With RELEASE_BOOT_STACK=v2 it is boot-v2.sh, whose header says what it proves.
 #
 # The cells' deployment files come from the `cyfr` command line, built from
 # apps/codex with this host's go, whose access switch asks Docker for the
@@ -229,6 +230,11 @@ access_vector_boot() {
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 
 set -euo pipefail
+
+# RELEASE_BOOT_STACK=v2 proves the same of `cyfrd` and `cyfr-teller`.
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/boot-v2.sh" "$@"
+fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-boot-XXXXXX")"
 # shellcheck source=release.sh

@@ -180,7 +180,8 @@ fn a_cell_has_a_folder_for_each_of_its_users_and_no_key_of_its_tellers() {
         ("", None),
         ("home", Some(0o700)),
         ("teller", Some(0o700)),
-        ("home.json", Some(0o600)),
+        ("run", Some(0o1770)),
+        ("home.json", Some(0o400)),
     ] {
         let path = cell.join(path);
         assert!(

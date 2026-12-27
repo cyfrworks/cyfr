@@ -26,7 +26,7 @@
 
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { askHome, virtualAuthenticator, waitFor } from "./lib.mjs";
+import { SESSION_COOKIE, askHome, virtualAuthenticator, waitFor } from "./lib.mjs";
 
 const STEP_MS = 60_000;
 // How long a return page that said "Confirmed" has to close its tab.
@@ -393,7 +393,7 @@ export async function setUp(page, keys, home, token, { timeoutMs = STEP_MS } = {
 // The session cookie `page`'s browser holds for `home`, the value a run
 // reads the session from (harness.sh `browser_session`), or null.
 export async function sessionCookie(page, home) {
-  const cookie = (await page.context().cookies(home.origin)).find((c) => c.name === "_cyfr_key");
+  const cookie = (await page.context().cookies(home.origin)).find((c) => c.name === SESSION_COOKIE.name);
   return cookie ? cookie.value : null;
 }
 

@@ -202,6 +202,36 @@ visible text under 12 px and any sideways overflow within a screen; and
 `unmet(measured)`, the screens that break those checks (WCAG 2.2 AA),
 a screen whose scope the page did not hold among them.
 
+## On V2
+
+With `RELEASE_BOOT_STACK=v2` the same functions start homes of `cyfrd` and
+`cyfr-teller` (`harness-v2.sh`, over `tests/release-boot/release-v2.sh`), so a
+proof's script is one script for both releases; without it nothing of V2 is
+read. The proxy, the authority, a proof's asks and the Playwright image are the
+same. What differs is how anybody comes to be there:
+
+- Every home of a run asks one account directory, `https://dir.test`, the
+  stand-in serving this tree's account pages (`tests/registry-stand-in/`). The
+  homes read it over TLS themselves (`--also-tls`), and browsers reach it as a
+  routed name.
+- What a home starts with is written before it is opened, by `cyfr-fixture`
+  (`cell_seed CELL JSON`), which signs nobody in; a home nobody was put in is
+  given a setup link, which is `CELL/setup` until its use.
+- No cookie is minted. `browser_sign_in CELL NAME` signs the account `NAME` in in
+  Chromium, on its own page of the directory with its passkey (`session.mjs`),
+  and `server_fixture CELL person NAME` signs in as that page would, without a
+  browser. The token either answers is the cookie the home set, which
+  `browser_cookie` passes on and `signedIn` (`lib.mjs`) gives a browser of any
+  engine.
+- Once a home is open, `server_fixture` and a proof's own fixture go by its
+  public addresses alone. The V2 side of a `fixture.exs` is the `fixture.mjs`
+  beside it, given the cell's folder and the command (`cell_fixture`), and
+  `tests/lib/home.mjs` is the person's client both are made from.
+
+`run.sh` then shows that: people sign in by a setup link, an invitation and an
+account alone at two homes, and each engine is let in by a home's own cookie and
+by no other (`run-v2.sh`).
+
 ## The multi-home smoke
 
 `tests/multi-home-smoke/run.sh` starts two homes on SQLite, `alpha.test`
