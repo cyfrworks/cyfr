@@ -7,42 +7,11 @@ package cmd
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
-	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
-
-// openTerminal opens a real terminal for the test: ptmx is the person's
-// side of it, pts a program's.
-func openTerminal(t *testing.T) (ptmx, pts *os.File) {
-	t.Helper()
-	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatalf("opening a pseudo-terminal: %v", err)
-	}
-	fd := int(ptmx.Fd())
-	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-		t.Fatalf("unlocking the pseudo-terminal: %v", err)
-	}
-	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
-	if err != nil {
-		t.Fatalf("naming the pseudo-terminal: %v", err)
-	}
-	pts, err = os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatalf("opening the terminal's side: %v", err)
-	}
-	t.Cleanup(func() {
-		pts.Close()
-		ptmx.Close()
-	})
-	return ptmx, pts
-}
 
 // onPseudoTerminal makes standard input and output a real terminal for
 // the test, what the command writes to it read and dropped.

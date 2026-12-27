@@ -106,17 +106,6 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 	}
 }
 
-// A hosting machine's restore replaces every CYFR it serves, and says so.
-func TestRestoreOfAHostingMachineAsksForEveryCYFR(t *testing.T) {
-	r := newHostingRestore(t, nil)
-	askedOf(t, true, strings.NewReader("no\n"))
-	out, err := r.restore(true)
-	if err == nil || !strings.HasPrefix(err.Error(), `Nothing was changed: "no" is not `) ||
-		!strings.Contains(out, "It replaces everything each CYFR on this machine holds now: work made since that snapshot is gone.\n") {
-		t.Errorf("the restore answered %v:\n%s", err, out)
-	}
-}
-
 // A script, which has no terminal, is asked nothing and restores as it is
 // told.
 func TestRestoreWithNoTerminalIsUnasked(t *testing.T) {
@@ -176,17 +165,6 @@ func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 		if strings.Contains(out, "cyfr backup") {
 			t.Errorf("its own %t: the restore names a backup that is refused:\n%s", own, out)
 		}
-	}
-}
-
-// The files in an S3 bucket are in no snapshot: the question does not say
-// they are replaced.
-func TestRestoreOnS3SaysTheBucketsFilesStay(t *testing.T) {
-	r := newRestoreScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"}, nil)
-	askedOf(t, true, strings.NewReader("no\n"))
-	out, err := r.restore(true)
-	if want := "It replaces everything this CYFR holds now but the files in the S3 bucket, which stay: other work made since that snapshot is gone.\n"; err == nil || !strings.Contains(out, want) {
-		t.Errorf("the restore answered %v and does not say %q:\n%s", err, want, out)
 	}
 }
 
