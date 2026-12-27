@@ -4,6 +4,7 @@
 //! The Gate: a caller's proof and a name in, one use of that right out.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -767,10 +768,17 @@ pub(crate) struct Admission {
 /// The `key` is the caller's own text, `/` and the claim's number, so that an
 /// owner can be asked for what was done under the text alone, by whoever
 /// called and was never answered.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CallKey {
     person: PersonId,
     key: String,
+}
+
+/// Its size and never its text, which is the caller's to choose.
+impl fmt::Debug for CallKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a call key of {} bytes", self.key.len())
+    }
 }
 
 impl CallKey {
@@ -1826,6 +1834,20 @@ mod tests {
     use prima::ThreadId;
 
     use super::*;
+
+    /// What a caller chose for its key is in nothing that prints the key an
+    /// owner is handed, by itself or in what holds it.
+    #[test]
+    fn a_call_key_is_printed_without_its_callers_text() {
+        let given = IdempotencyKey::parse("words-of-my-own").unwrap();
+        let key = CallKey::of(PersonId::mint(1, [1; 10]), &given, RecordId(7));
+        assert_eq!(key.key(), "words-of-my-own/7");
+        assert_eq!(format!("{key:?}"), "a call key of 17 bytes");
+        let held = Some((key, given));
+        for printed in [format!("{held:?}"), format!("{held:#?}")] {
+            assert!(!printed.contains("words"), "{printed}");
+        }
+    }
 
     /// A shared thread is reached by what is declared to reach one, and is
     /// never taken for the caller's own rows or for nobody's.
