@@ -143,14 +143,14 @@ test("which way a face looks is told by the inverse transpose of what moves its 
   assert.deepEqual([met?.normal, met?.point], [{ x: -447_214, y: 0, z: 894_427 }, { x: 500_000, y: 250_000, z: 250_000 }]);
 });
 
-/** A file made ready, what its header was charged for, and the geometry of each of its parts. */
+/** A file made ready, what its header says a screen makes of it and is charged for, what its home counts, and the geometry of each of its parts. */
 async function ready(bytes: Uint8Array) {
   const read = inspectGlb(bytes, DESK, 16);
   if ("refused" in read) throw new Error(read.refused);
   const model = await buildModel(read.ok, async () => undefined);
   const geometries: BufferGeometry[] = [];
   model.instance().root.traverse((object) => object instanceof Mesh && geometries.push(object.geometry));
-  return { made: model.geometry_bytes, charged: read.ok.geometry_bytes, geometries };
+  return { made: model.geometry_bytes, charged: read.ok.upload_bytes, counted: read.ok.geometry_bytes, geometries };
 }
 
 test("what is made of a file for drawing is exactly what its header was charged for", async () => {
@@ -178,7 +178,7 @@ test("two parts that name the same lists of a file are drawn from one buffer of 
   assert.ok(one.getAttribute("position") === other.getAttribute("position") && one.getAttribute("normal") === other.getAttribute("normal") && one.index === other.index);
 });
 
-test("a strip or a fan is made with its triangles written out, in place of the order its header was charged for", async () => {
+test("a strip or a fan is made with its triangles written out, and is charged for them: more than its home counts of the order its file has", async () => {
   const strip = new GlbFile();
   strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
   const fan = new GlbFile();
@@ -186,9 +186,14 @@ test("a strip or a fan is made with its triangles written out, in place of the o
   // The fan has no order of its own: its points are drawn as they come.
   delete fan.json.meshes[0].primitives[0].indices;
   for (const [what, file, own, order] of [["a strip", strip, 4 * 2, [0, 1, 3, 3, 1, 2]], ["a fan", fan, 0, [0, 1, 2, 0, 2, 3]]] as const) {
-    const { made, charged, geometries } = await ready(file.done());
-    assert.deepEqual([charged, made], [4 * 12 + own, charged - own + 2 * 3 * 2], what);
+    const bytes = file.done();
+    const { made, charged, counted, geometries } = await ready(bytes);
+    // Its home counts its points and the order its file has. A screen holds the points and two triangles of three places each.
+    assert.deepEqual([counted, charged, made], [4 * 12 + own, 4 * 12 + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2], what);
     assert.deepEqual([...(geometries[0]?.index?.array ?? [])], order, what);
+    // A screen that has room for what its home counts and not for what is made of it draws none of it.
+    const fits = (most: number) => "ok" in inspectGlb(bytes, { ...DESK, asset_geometry_bytes: most }, 16);
+    assert.deepEqual([fits(charged), fits(charged - 1), counted < charged], [true, false, true], what);
   }
 });
 

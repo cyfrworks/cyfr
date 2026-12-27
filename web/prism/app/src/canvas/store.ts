@@ -471,7 +471,8 @@ export class CanvasStore {
       if ("remove" in op || "undo" in op || "bring" in op) this.#next.plain = false;
       // Where a node stands, what it is called and whether it is locked or hidden are each said whole: the newest replaces what waits. What a kind holds is laid on by its home, a write after another.
       const last = "set" in op && plain(op) ? this.#next.ops.findLast((queued) => target(queued) === node) : undefined;
-      if (last && "set" in last && plain(last) && "set" in op) Object.assign(last.set, op.set);
+      // A rectangle is laid on member by member, as its home lays it: a side one of them leaves out stays as the other said it.
+      if (last && "set" in last && plain(last) && "set" in op) Object.assign(last.set, op.set, last.set.rect && op.set.rect ? { rect: { ...last.set.rect, ...op.set.rect } } : {});
       else this.#next.ops.push(op);
       if (node !== undefined) this.#next.nodes.set(node, { made, nth: this.#held.get(node)?.nth ?? 0 });
     }

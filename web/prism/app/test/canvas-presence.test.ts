@@ -116,3 +116,57 @@ test("every other screen is cleared when the stream ends or the home is lost, an
   presence.lost();
   assert.equal(presence.you, undefined);
 });
+
+test("a screen that nobody looks at any more tells nothing: what waited for a telling on its way is not told once that settles", async () => {
+  const flying = later<unknown>();
+  const { home, presence, time } = opened({ "canvas.tell": () => flying.promise });
+  home.says("canvas.presence", { you: 1, here: [], left: [], done: true });
+  presence.tell({ picked: ["a"] });
+  await settle();
+  // One is on its way, and a newer place waits for it.
+  presence.tell({ picked: ["b"] });
+  assert.equal(home.asked("canvas.tell").length, 1);
+  presence.end();
+  flying.resolve({ told: {} });
+  await settle();
+  time.pass(1000);
+  await settle();
+  assert.equal(home.asked("canvas.tell").length, 1);
+  // Nor is anything told of it afterwards.
+  presence.tell({ picked: ["c"] });
+  time.pass(1000);
+  await settle();
+  assert.equal(home.asked("canvas.tell").length, 1);
+});
+
+test("what is no place a screen can be in is taken of nobody: a list that is none, a name that is no node's, and a word beside the numbers", () => {
+  const { home, presence } = opened();
+  const says = (item: unknown) => (home.says as (stream: string, item: unknown) => void)("canvas.presence", item);
+  says({ you: 1, here: [here(2, "per_ana", { picked: ["a"] })], left: [], done: true });
+  const held = () => presence.others.map(({ screen, now }) => [screen, now]);
+  assert.deepEqual(held(), [[2, { picked: ["a"] }]]);
+  const wrong: unknown[] = [
+    { picked: 7 },
+    { picked: "a" },
+    { picked: [7] },
+    { picked: ["Not A Name"] },
+    { picked: Array.from({ length: 33 }, (_, nth) => `n${nth}`) },
+    { cursor: { board: { x: 1.5, y: 2 } } },
+    { cursor: { board: { x: 1, y: 2 }, scene: { scene: "yard", point: { x: 0, y: 0, z: 0 } } } },
+    { cursor: { somewhere: {} } },
+    { drags: [{ node: "a", rect: { x: "1" } }] },
+    { drags: {} },
+    { moves: { node: "a" } },
+    { view: { board: { center: { x: 0, y: 0 }, zoom: 0 } } },
+    { view: { scene: { scene: "yard", eye: { x: 0, y: 0, z: 0 } } } },
+  ];
+  for (const now of wrong) {
+    says({ here: [{ screen: 3, person: "per_ben", now }], left: [2] });
+    assert.deepEqual(held(), [[2, { picked: ["a"] }]], JSON.stringify(now));
+  }
+  // The control: each of these is a place, and is taken.
+  for (const now of [{ picked: ["b"] }, { cursor: { scene: { scene: "yard", point: { x: 0, y: 0, z: 0 } } } }, { drags: [{ node: "a", rect: { x: 1 } }] }, { moves: { node: "a", value: -3 } }, { view: { board: { center: { x: 0, y: 0 }, zoom: 1000 } } }]) {
+    says({ here: [{ screen: 2, person: "per_ana", now }], left: [] });
+    assert.deepEqual(held(), [[2, now]], JSON.stringify(now));
+  }
+});

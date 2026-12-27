@@ -24,7 +24,7 @@ import { POINTED, pointing } from "./pick.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
 import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
-import type { CanvasPort, Did, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
+import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 import { type Staging, Viewports } from "./viewport3d.ts";
 
@@ -69,15 +69,23 @@ const NEAR = 240;
 /** How long a notice stays. */
 const NOTICE_MS = 8000;
 
-/** What a person did with a control, in words. Of a form, each answer under its question as the form has it now. */
-function does(did: Did, of: NodeView | undefined): string {
+/**
+ * What a person did with a control, in words. An answer that picked among
+ * choices names them by their place, and a place is read as the choice
+ * standing there only where the form is as it was when it was sent: nothing
+ * of it changed after that revision. Of an earlier sending the places are
+ * said as they were sent, since the choices may stand in another order by
+ * now, and nothing here says in which they stood.
+ */
+function does({ did, revision }: Acted, of: NodeView | undefined): string {
   if ("pressed" in did) return "Pressed";
   if ("moved" in did) return `Moved to ${did.moved}`;
   if ("switched" in did) return did.switched ? "Switched on" : "Switched off";
   const fields = propsOf(of, "form")?.fields ?? [];
+  const asItWas = of !== undefined && of.changed <= revision;
   return `Sent: ${did.sent.map(({ key, value }) => {
     const field = fields.find((one) => one.key === key);
-    return `${field ? labelOf(field) : key} = ${saidOf(value, field?.choices)}`;
+    return `${field ? labelOf(field) : key} = ${saidOf(value, asItWas ? field?.choices : [])}`;
   }).join("; ")}`;
 }
 
@@ -143,6 +151,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const pictures = new Map<NodeId, { of: string; bitmap?: ImageBitmap; why?: string }>();
   /** Which decoding of which file a picture is: a file decoded for a desk is not the one a hand holds. */
   const decoding = (blob: string) => `${blob}@${options.posture()}`;
+  /** What was last done with each control, as its home told it: for which node of the name and which revision, and the act once it is read. */
+  const lastActs = new Map<NodeId, { of: string; act?: Acted }>();
   /** What became of the last use of each control: which node of its name it was, and what is said of it. */
   const statuses = new Map<NodeId, { made: number; says: string }>();
   /** What the canvas as a whole holds past what one may: worked out once for each change. */
@@ -169,8 +179,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
     shared,
     audience: shared ? "everyone here" : "you and your Aqua",
     asks: options.asks,
-    askAqua: options.askAqua,
+    // What is asked about is picked out, so that it is asked about no longer than it is there.
+    askAqua: (about) => {
+      const [node] = about.nodes;
+      if (node !== undefined) choose(node);
+      options.askAqua(view.pointing() ?? about);
+    },
     showActs,
+    lastAct,
     select: (node, row) => choose(node, undefined, row),
     moving: (node, value) => {
       moving = value === undefined ? undefined : { node, value };
@@ -273,19 +289,52 @@ export function canvasView(options: CanvasOptions): CanvasView {
     clock.after(NOTICE_MS, () => line.remove());
   }
 
+  /** Reads what people did with a control, a page at a time, until `each` has what it wants or there is no more. */
+  async function readActs(node: NodeId, each: (page: readonly Acted[]) => boolean): Promise<void> {
+    for (let after: string | undefined; ; ) {
+      const answer = await port.call("canvas.read", { thread, of: { acts: node }, ...(after === undefined ? {} : { after }) });
+      if (!("acts" in answer) || each(answer.acts.acts)) return;
+      if (answer.acts.next === undefined || answer.acts.next === after || answer.acts.acts.length === 0) return;
+      after = answer.acts.next;
+    }
+  }
+
+  /**
+   * What was last done with a control: the act of the revision its node
+   * names as the last. It is read of the home once for each such revision,
+   * and the control is drawn anew when it is there.
+   */
+  function lastAct(of: NodeView): Acted | undefined {
+    if (!of.acted) return undefined;
+    const key = `${of.made}:${of.acted.last}`;
+    const held = lastActs.get(of.node);
+    if (held?.of === key) return held.act;
+    const mine: { of: string; act?: Acted } = { of: key };
+    lastActs.set(of.node, mine);
+    const { last } = of.acted;
+    const finds = (page: readonly Acted[]): boolean => {
+      const act = page.find(({ revision }) => revision === last);
+      if (act) mine.act = act;
+      return act !== undefined;
+    };
+    void readActs(of.node, finds).then(
+      () => {
+        if (!mine.act || lastActs.get(of.node) !== mine) return;
+        old.add(of.node);
+        sync();
+      },
+      () => {},
+    );
+    return undefined;
+  }
+
   async function showActs(node: NodeId): Promise<void> {
     const of = store.view(node);
     const list = el("ol", {});
     acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, button("Close", () => (acts.hidden = true)));
     acts.hidden = false;
     try {
-      for (let after: string | undefined; ; ) {
-        const answer = await port.call("canvas.read", { thread, of: { acts: node }, ...(after === undefined ? {} : { after }) });
-        if (!("acts" in answer)) break;
-        list.append(...answer.acts.acts.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act.did, of)}`)));
-        if (answer.acts.next === undefined || answer.acts.next === after || answer.acts.acts.length === 0) break;
-        after = answer.acts.next;
-      }
+      await readActs(node, (page) => (list.append(...page.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act, of)}`))), false));
       if (list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
     } catch {
       list.append(el("li", { class: "trouble" }, "That could not be read."));
@@ -470,6 +519,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       mounted.delete(node);
       old.delete(node);
     }
+    for (const node of [...lastActs.keys()]) if (!store.view(node)) lastActs.delete(node);
     for (const node of [...pictures.keys()]) {
       if (store.view(node)) continue;
       pictures.get(node)?.bitmap?.close();
@@ -491,6 +541,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     for (const held of [dragging, pressed?.from]) for (const [node, { made }] of held ?? []) if (change.all || store.view(node)?.made !== made) held?.delete(node);
     if (change.all) {
       statuses.clear();
+      // Nothing of a reading that is over goes with anybody's words.
+      if (selected.length > 0) options.pointed?.(undefined);
       selected = [];
       picked = undefined;
       fitted = false;

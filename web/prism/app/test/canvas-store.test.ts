@@ -507,3 +507,32 @@ test("a sending whose reading ends before it is done with its answer is not said
   assert.equal(await store.send("signup", seen(store, "signup")), "over");
   assert.deepEqual([store.standing, store.draft("signup")?.values, store.draft("signup")?.sending], ["over", { name: { words: "Ana" } }, false]);
 });
+
+test("two edits of a node's rectangle that wait together are laid one on the other, side by side: neither takes what the other said", async () => {
+  const first = later<unknown>();
+  let applies = 0;
+  const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4), note("b", "b", 4)]), "canvas.apply": () => (++applies === 1 ? first.promise : { applied: { revision: 6, replaced: [], more: 0 } }) });
+  await settle();
+  store.write([{ set: { node: "b", name: "B" } }]);
+  // While that flies, one edit says where the node is along, and another how far down and how wide.
+  store.write([{ set: { node: "a", rect: { x: 50 } } }]);
+  store.write([{ set: { node: "a", rect: { y: 60, w: 300 } } }]);
+  // A later word of the same side replaces the earlier one, and what stands beside the rectangle is kept.
+  store.write([{ set: { node: "a", locked: true, rect: { w: 320 } } }]);
+  first.resolve({ applied: { revision: 5, replaced: [], more: 0 } });
+  await settle();
+  assert.deepEqual(home.asked("canvas.apply")[1]?.ops, [{ set: { node: "a", locked: true, rect: { x: 50, y: 60, w: 320 } } }]);
+});
+
+test("a change is taken only with assets that are assets: one that is empty, or says a hash or a size that is none, ends the reading with nothing of it taken", async () => {
+  const good = { asset: "plate", blob: `sha256:${"ab".repeat(32)}`, media: "png", size: 64, texture_bytes: 256, width: 8, height: 8 };
+  const facts = { triangles: 2, vertices: 4, geometry_bytes: 108, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 0 } };
+  const wrong: unknown[] = [{}, { ...good, blob: "sha256:AB" }, { ...good, size: -1 }, { ...good, media: "gif" }, { ...good, asset: "Not A Name" }, { ...good, texture_bytes: 1.5 }, { ...good, more: 1 }, { ...good, media: "glb", model: {} }, { ...good, media: "glb", model: { ...facts, low: { x: 0, y: 0 } } }, { asset: "plate" }];
+  for (const asset of [good, { ...good, media: "glb", model: facts }, ...wrong]) {
+    const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4)]) });
+    await settle();
+    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [note("a", "changed", 5)], gone: [], assets: [asset] } });
+    const taken = !wrong.includes(asset);
+    assert.deepEqual([store.standing, store.revision, store.assets().length, store.view("a")?.changed], taken ? ["live", 5, 1, 5] : ["fault", 4, 0, 4], JSON.stringify(asset));
+  }
+});

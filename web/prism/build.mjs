@@ -86,15 +86,37 @@ const gathered = {
 const NETWORK = ["fetch", "WebSocket", "EventSource", "XMLHttpRequest", "WebTransport", "RTCPeerConnection", "navigator.sendBeacon"];
 const OWNERS = ["", "window.", "self.", "globalThis.", "top.", "parent.", "frames."];
 const mark = (name) => `__reaches_${name.replace(".", "_")}__`;
+const marked = Object.fromEntries(NETWORK.flatMap((name) => OWNERS.map((owner) => [`${owner}${name}`, mark(name)])));
 /**
  * What compiles a module, and what starts a worker, by each name the
  * application's code could call it by. Which modules and which workers a
- * build holds is its inventory's to say (`app/inventory.json`): a bundle
- * that names one of these while its inventory lists none of that kind fails.
+ * build holds is its inventory's to say (`app/inventory.json`), and so is
+ * which of the application's files may make one: each entry lists them as
+ * `by`. A file that names one of these while the inventory lists nothing of
+ * that kind, or lists the file under none of that kind, fails the build.
+ * Each file is read for them by itself, apart from what is bundled: nothing
+ * is written into the bundle to find them.
  */
 const MAKERS = { wasm: ["WebAssembly"], workers: ["Worker", "SharedWorker"] };
 const made = (name) => `__makes_${name}__`;
-const marked = Object.fromEntries([...NETWORK.map((name) => [name, mark(name)]), ...Object.values(MAKERS).flat().map((name) => [name, made(name)])].flatMap(([name, as]) => OWNERS.map((owner) => [`${owner}${name}`, as])));
+const making = Object.fromEntries(Object.values(MAKERS).flat().flatMap((name) => OWNERS.map((owner) => [`${owner}${name}`, made(name)])));
+const MAKES = new RegExp(Object.values(MAKERS).flat().join("|"));
+/** Notes, for each file the application bundles, which of the makers its code names. */
+const makers = (root, found) => ({
+  name: "makers",
+  setup(build) {
+    build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async ({ path }) => {
+      const source = await readFile(path, "utf8");
+      // A name that is nowhere in a file is named by none of its code.
+      if (!MAKES.test(source)) return undefined;
+      const { code } = await transform(source, { loader: /\.[cm]?tsx?$/.test(path) ? "ts" : "js", define: making });
+      const names = Object.values(MAKERS).flat().filter((name) => code.includes(made(name)));
+      if (names.length > 0) found.set(relative(root, path), names);
+      // The file is bundled as it is: this only read it.
+      return undefined;
+    });
+  },
+});
 /** What a file of the application's is in its inventory as, where it is a module or a worker's source. */
 const inventoried = (file) => (file.endsWith(".wasm") ? "wasm" : /\.worker\.[cm]?[jt]s$/.test(file) ? "workers" : undefined);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -147,7 +169,8 @@ async function script(root, ring, plugins = []) {
  * of them together to the inventory.
  */
 async function application(root) {
-  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: marked });
+  const naming = new Map();
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: marked, plugins: [makers(root, naming)] });
   const wrong = await strays(root, "app", metafile);
   const named = (path) => path.slice(path.lastIndexOf("/") + 1);
   const files = Object.fromEntries(outputFiles.map(({ path, contents }) => [named(path), contents]));
@@ -164,22 +187,30 @@ async function application(root) {
   reads("app/out/app.js");
   for (const output of first) if (Object.keys(metafile.outputs[output].inputs).some((file) => file.startsWith(WAITS))) wrong.push(`app/ reads ${WAITS.slice(0, -1)} at the start, in ${named(output)}`);
 
-  // The inventory: every module and every worker's source that is bundled, by its digest, and no other.
+  // The inventory: every module and every worker's source that is bundled, by its digest, and no other; and each file that may make one.
   const pinned = JSON.parse(await readFile(join(root, "app/inventory.json"), "utf8"));
   const held = { wasm: [], workers: [] };
-  for (const file of Object.keys(metafile.inputs).sort()) {
-    const kind = inventoried(file);
-    if (kind) held[kind].push({ path: file, sha256: sha256(await readFile(join(root, file))) });
-  }
+  const bundled = Object.keys(metafile.inputs).sort();
   for (const [kind, names] of Object.entries(MAKERS)) {
+    const what = kind === "wasm" ? "module" : "worker";
     const listed = Array.isArray(pinned[kind]) ? pinned[kind] : [];
-    for (const { path, sha256: digest } of held[kind]) {
+    for (const path of bundled.filter((file) => inventoried(file) === kind)) {
+      const digest = sha256(await readFile(join(root, path)));
       const entry = listed.find((one) => one.path === path);
       if (!entry) wrong.push(`app/ bundles ${path}, which its inventory does not list`);
       else if (entry.sha256 !== digest) wrong.push(`app/ bundles ${path} as ${digest}, and its inventory lists ${entry.sha256}`);
+      else held[kind].push({ path, sha256: digest, by: Array.isArray(entry.by) ? entry.by : [] });
     }
-    for (const { path } of listed) if (!held[kind].some((one) => one.path === path)) wrong.push(`app/'s inventory lists ${path}, which is not bundled`);
-    if (held[kind].length === 0) wrong.push(...names.filter((name) => code.includes(made(name))).map((name) => `app/ names ${name}, and its inventory lists no ${kind === "wasm" ? "module" : "worker"}`));
+    for (const { path } of listed) if (!bundled.includes(path)) wrong.push(`app/'s inventory lists ${path}, which is not bundled`);
+    // Who may make one: the files its entries name, each of which is bundled. Where the inventory lists none of the kind, nobody.
+    const may = new Set(held[kind].flatMap(({ by }) => by));
+    for (const file of may) if (!bundled.includes(file)) wrong.push(`app/'s inventory lets ${file} make a ${what}, and it is not bundled`);
+    for (const [file, named] of naming) {
+      for (const name of names.filter((one) => named.includes(one))) {
+        if (held[kind].length === 0) wrong.push(`app/ names ${name} in ${file}, and its inventory lists no ${what}`);
+        else if (!may.has(file)) wrong.push(`app/ names ${name} in ${file}, which its inventory lets make no ${what}`);
+      }
+    }
   }
   if (wrong.length > 0) throw new Error(`out of its ring:\n${[...new Set(wrong)].join("\n")}`);
   return { files, first: [...first].map(named).sort(), inventory: held };

@@ -9,11 +9,12 @@
 
 import { type Child, button, el } from "../dom.ts";
 import { type Asks, drawn } from "../markdown.ts";
+import { when } from "../parts.ts";
 import type { Palette } from "./colours.ts";
 import { isLight } from "./colours.ts";
 import { pointing } from "./pick.ts";
 import { type CanvasStore, type Outcome, type Seen, labelOf } from "./store.ts";
-import type { FormField, KindName, Kinds, NodeId, NodeView, Param, Pointing, Revision, Unit, Value } from "./types.ts";
+import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Pointing, Revision, Unit, Value } from "./types.ts";
 import { ACTED, kindOf, propsOf } from "./types.ts";
 
 /** What the second layer is drawn with. */
@@ -31,6 +32,8 @@ export interface Drawing {
   askAqua(pointing: Pointing): void;
   /** Shows everyone who used a control. */
   showActs(node: NodeId): void;
+  /** What was last done with a control, once it was read of the home: a node says only how many used it, and at which revision last. */
+  lastAct(view: NodeView): Acted | undefined;
   /** Picks a node out, and a row of it. */
   select(node: NodeId, row?: string): void;
   /** A slider is held at `value`, or let go. */
@@ -103,7 +106,10 @@ export function called(view: NodeView): string {
 }
 export const kindName = (view: NodeView): string => KIND[kindOf(view)];
 
-/** Who drew a node and who sees it; of a control, how many have used it; in a shared thread, the offer to ask one's own Aqua about it. */
+/** What a person did with a control, in a word. */
+const did = (act: Did): string => ("pressed" in act ? "pressed this" : "moved" in act ? "moved this" : "switched" in act ? (act.switched ? "switched this on" : "switched this off") : "sent this");
+
+/** Who drew a node and who sees it; of a control, who used it last and when; in a shared thread, the offer to ask one's own Aqua about it. */
 function strip(view: NodeView, drawing: Drawing): HTMLElement {
   const { name, shared, audience, store } = drawing;
   const kind = kindOf(view);
@@ -111,8 +117,10 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
   const parts: Child[] = [el("span", { class: "cv-by" }, `Drawn by ${author}`), el("span", { class: "cv-seen" }, kind === "form" ? `Sent as you · seen by ${audience} · not for secrets` : `Seen by ${audience}`)];
   const { acted } = view;
   if ((ACTED as readonly string[]).includes(kind)) {
-    // Who they were, what each did and when is one press away: the node says how many, and no more.
-    if (acted) parts.push(el("span", { class: "cv-acted" }, acted.people === 1 ? "Used by 1 person" : `Used by ${acted.people} people`), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
+    // Who used it last, what they did and when, and how many did: everyone of them is one press away.
+    const last = acted && drawing.lastAct(view);
+    const many = acted?.people === 1 ? "used by 1 person" : `used by ${acted?.people} people`;
+    if (acted) parts.push(el("span", { class: "cv-acted" }, last ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
     if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Write to your own Aqua about this, beside the thread" }));
   }
   if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));

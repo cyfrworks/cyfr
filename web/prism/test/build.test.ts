@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -126,35 +126,84 @@ test("the inventory is served with the application, and lists every module and w
 });
 
 for (const [code, says] of [
-  ['void WebAssembly.instantiate(new Uint8Array());', /app\/ names WebAssembly, and its inventory lists no module/],
-  ['void globalThis.WebAssembly.compile(new Uint8Array());', /app\/ names WebAssembly, and its inventory lists no module/],
-  ['new Worker(URL.createObjectURL(new Blob([""])));', /app\/ names Worker, and its inventory lists no worker/],
-  ['new SharedWorker("x");', /app\/ names SharedWorker, and its inventory lists no worker/],
+  ['void WebAssembly.instantiate(new Uint8Array());', /app\/ names WebAssembly in app\/src\/[\w\/.-]+\.ts, and its inventory lists no module/],
+  ['void globalThis.WebAssembly.compile(new Uint8Array());', /app\/ names WebAssembly in app\/src\/[\w\/.-]+\.ts, and its inventory lists no module/],
+  ['new Worker(URL.createObjectURL(new Blob([""])));', /app\/ names Worker in app\/src\/[\w\/.-]+\.ts, and its inventory lists no worker/],
+  ['new SharedWorker("x");', /app\/ names SharedWorker in app\/src\/[\w\/.-]+\.ts, and its inventory lists no worker/],
 ] as const) {
   test(`app/ builds no more with: ${code}`, () => assert.rejects(planted("app/src/main.ts", code), says));
   test(`a piece of app/ that waits builds no more with: ${code}`, () => assert.rejects(planted("app/src/canvas/stage3d.ts", code), says));
 }
 
-test("a module is bundled only as its inventory lists it: by its path, and by the digest of its bytes", async () => {
-  const [module, inventory] = [join(copy.root, "app/src/canvas/planted.wasm"), join(copy.root, "app/inventory.json")];
+test("a module is bundled only as its inventory lists it, by its path and the digest of its bytes, and is compiled only by the files its entry names", async () => {
+  const at_ = (file: string) => join(copy.root, file);
+  const [module, maker, inventory] = ["app/src/canvas/planted.wasm", "app/src/canvas/planted.ts", "app/inventory.json"];
   const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
   const digest = createHash("sha256").update(bytes).digest("hex");
-  const listed = (wasm: object[]) => writeFile(inventory, JSON.stringify({ wasm, workers: [] }));
-  const bundling = () => planted("app/src/canvas/stage3d.ts", 'import planted from "./planted.wasm"; (globalThis as any).planted = planted;');
-  const was = await readFile(inventory);
-  await writeFile(module, bytes);
+  const listed = (wasm: object[]) => writeFile(at_(inventory), JSON.stringify({ wasm, workers: [] }));
+  // One file of the application's holds the module and compiles it, and what draws 3D asks it to.
+  const uses = 'import { compiled } from "./planted.ts"; (globalThis as any).compiled = compiled;';
+  const bundling = (more = "") => planted("app/src/canvas/stage3d.ts", `${uses} ${more}`);
+  const was = await readFile(at_(inventory));
+  await writeFile(at_(module), bytes);
+  await writeFile(at_(maker), 'import planted from "./planted.wasm";\nexport const compiled = () => WebAssembly.compile(planted);\n');
   try {
     await assert.rejects(bundling(), /app\/ bundles app\/src\/canvas\/planted\.wasm, which its inventory does not list/);
-    await listed([{ path: "app/src/canvas/planted.wasm", sha256: "0".repeat(64) }]);
+    await listed([{ path: module, sha256: "0".repeat(64), by: [maker] }]);
     await assert.rejects(bundling(), new RegExp(`app/ bundles app/src/canvas/planted\\.wasm as ${digest}, and its inventory lists 0{64}`));
-    await listed([{ path: "app/src/canvas/planted.wasm", sha256: digest }]);
+    // Listed with nobody to compile it, it is compiled by nobody.
+    await listed([{ path: module, sha256: digest }]);
+    await assert.rejects(bundling(), /app\/ names WebAssembly in app\/src\/canvas\/planted\.ts, which its inventory lets make no module/);
+    await listed([{ path: module, sha256: digest, by: [maker, "app/src/canvas/nowhere.ts"] }]);
+    await assert.rejects(bundling(), /app\/'s inventory lets app\/src\/canvas\/nowhere\.ts make a module, and it is not bundled/);
+
     // Listed as it is, it is bundled, and the inventory that is served says so.
+    await listed([{ path: module, sha256: digest, by: [maker] }]);
     const { app } = await bundling();
-    assert.deepEqual(JSON.parse(await readFile(join(copy.root, "dist", app.root, "inventory.json"), "utf8")), { wasm: [{ path: "app/src/canvas/planted.wasm", sha256: digest }], workers: [] });
+    const served = (name: string) => readFile(join(copy.root, "dist", app.root, name), "utf8");
+    assert.deepEqual(JSON.parse(await served("inventory.json")), { wasm: [{ path: module, sha256: digest, by: [maker] }], workers: [] });
+    // What is served is the code as it was written: it compiles by the engine's own name, and nothing stands in it for a name the build looked for.
+    const scripts = await Promise.all((app.files as string[]).filter((name) => name.endsWith(".js")).map(served));
+    assert.deepEqual([scripts.filter((code) => /__makes_|__reaches_/.test(code)).length, scripts.filter((code) => code.includes("WebAssembly.compile(")).length], [0, 1]);
+    // And it runs: the piece that waits is read by an engine as it is served, and compiles the module it holds.
+    for (const name of app.waiting as string[]) await import(pathToFileURL(join(copy.root, "dist", app.root, name)).href);
+    assert.ok((await (globalThis as any).compiled()) instanceof WebAssembly.Module);
+
+    // A module that is listed opens its compiling to the files its entry names, and to no other file of the bundle.
+    await assert.rejects(bundling("void WebAssembly.validate(new Uint8Array());"), /app\/ names WebAssembly in app\/src\/canvas\/stage3d\.ts, which its inventory lets make no module/);
+    await assert.rejects(planted("app/src/main.ts", `${uses.replace("./planted.ts", "./canvas/planted.ts")} void globalThis.WebAssembly.instantiate(new Uint8Array());`), /app\/ names WebAssembly in app\/src\/main\.ts, which its inventory lets make no module/);
+    // And it opens nothing of another kind: no worker is listed, so none is started.
+    await assert.rejects(bundling('new Worker("x");'), /app\/ names Worker in app\/src\/canvas\/stage3d\.ts, and its inventory lists no worker/);
     // One that is listed and not bundled fails as well: an inventory says what there is.
     await assert.rejects(planted("app/src/main.ts", ""), /app\/'s inventory lists app\/src\/canvas\/planted\.wasm, which is not bundled/);
   } finally {
-    await writeFile(inventory, was);
-    await rm(module, { force: true });
+    await writeFile(at_(inventory), was);
+    await rm(at_(module), { force: true });
+    await rm(at_(maker), { force: true });
+  }
+});
+
+test("a worker's source is held as a module is: listed by its digest, and started only by the files its entry names", async () => {
+  const at_ = (file: string) => join(copy.root, file);
+  const [source, starter, inventory] = ["app/src/canvas/planted.worker.ts", "app/src/canvas/starts.ts", "app/inventory.json"];
+  const text = 'export const SOURCE = "onmessage = () => {}";\n';
+  const digest = createHash("sha256").update(text).digest("hex");
+  const listed = (workers: object[]) => writeFile(at_(inventory), JSON.stringify({ wasm: [], workers }));
+  const bundling = (more = "") => planted("app/src/canvas/stage3d.ts", `import { started } from "./starts.ts"; (globalThis as any).started = started; ${more}`);
+  const was = await readFile(at_(inventory));
+  await writeFile(at_(source), text);
+  await writeFile(at_(starter), 'import { SOURCE } from "./planted.worker.ts";\nexport const started = () => new Worker(URL.createObjectURL(new Blob([SOURCE])));\n');
+  try {
+    await assert.rejects(bundling(), /app\/ bundles app\/src\/canvas\/planted\.worker\.ts, which its inventory does not list/);
+    await listed([{ path: source, sha256: digest, by: [starter] }]);
+    const { app } = await bundling();
+    const scripts = await Promise.all((app.files as string[]).filter((name) => name.endsWith(".js")).map((name) => readFile(join(copy.root, "dist", app.root, name), "utf8")));
+    assert.deepEqual([scripts.filter((code) => /__makes_/.test(code)).length, scripts.filter((code) => code.includes("new Worker(")).length], [0, 1]);
+    await assert.rejects(bundling('new SharedWorker("x");'), /app\/ names SharedWorker in app\/src\/canvas\/stage3d\.ts, which its inventory lets make no worker/);
+    await assert.rejects(bundling("void WebAssembly.validate(new Uint8Array());"), /app\/ names WebAssembly in app\/src\/canvas\/stage3d\.ts, and its inventory lists no module/);
+  } finally {
+    await writeFile(at_(inventory), was);
+    await rm(at_(source), { force: true });
+    await rm(at_(starter), { force: true });
   }
 });

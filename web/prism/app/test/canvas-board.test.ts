@@ -192,8 +192,12 @@ test("in a shared thread a press stands on the node, attributed, starts nobody's
   const go = view("go", { button: { label: "Approve the plan" } }, { ...at(40, 40, 200, 40), face: "face-1", acted: { people: 2, last: 3 } });
   const { home, node, asked, root } = await canvas([go], { answers: { "canvas.act": { acted: { revision: 5, told: false } }, "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 5, acts: [pressed, { ...pressed, person: "per_ana" }] } } : paged(4, [go])) } });
   const strip = node("go").classed("cv-strip")[0] as Page;
-  // How many have pressed it: who they are, and when each did, is one press away.
-  assert.deepEqual([words(strip, "cv-acted"), words(strip, "cv-all")], [["Used by 2 people"], ["All"]]);
+  // Who pressed it last and when, read of the home by the revision the node names, and how many did: each of them is one press away.
+  assert.deepEqual(home.asked("canvas.read").filter(({ of }) => of?.acts), [{ thread: THREAD, of: { acts: "go" } }]);
+  assert.match(words(strip, "cv-acted")[0] ?? "", /^Ben pressed this · .+ · used by 2 people$/);
+  assert.deepEqual(words(strip, "cv-all"), ["All"]);
+  // What the node says is not what the strip says: nothing a node holds stands in it.
+  assert.equal(node("go").classed("cv-content").some((content) => /pressed this/.test(content.textContent)), false);
   node("go").button("Approve the plan").click();
   await settle();
   assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "go", seen: "face-1", did: { pressed: {} } }]);
@@ -266,10 +270,45 @@ test("everyone who sent a form is listed with each answer in words, under its qu
   const form = { ...lunch("face-1"), acted: { people: 1, last: 3 } };
   const sent: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "veg", value: { yes: false } }, { key: "day", value: { picked: [1] } }] } };
   const { node, root } = await canvas([form], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 4, acts: [sent] } } : paged(4, [form])) } });
-  assert.deepEqual(words(node("lunch"), "cv-acted"), ["Used by 1 person"]);
+  assert.match(words(node("lunch"), "cv-acted")[0] ?? "", /^Ben sent this · .+ · used by 1 person$/);
   node("lunch").button("Everyone who used Lunch").click();
   await settle();
   assert.match((root.classed("cv-acts")[0] as Page).tagged("li")[0]?.textContent ?? "", /^Ben · .+ · Sent: Dish = Soup; Vegetarian = No; Day = Tuesday$/);
+});
+
+test("a control whose last act is not read yet, or cannot be, says how many used it, and one used at a later revision is read again", async () => {
+  const pressed: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { switched: true } };
+  const light = view("light", { toggle: { label: "Lights" } }, { ...at(40, 40, 240, 40), face: "face-1", acted: { people: 1, last: 3 } });
+  const acts = later<unknown>();
+  const { home, node } = await canvas([light], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? acts.promise : paged(4, [light])) } });
+  assert.deepEqual(words(node("light"), "cv-acted"), ["Used by 1 person"]);
+  // The act of the revision the node names is the last one, on whichever page it comes.
+  acts.resolve({ acts: { revision: 4, acts: [{ ...pressed, person: "per_ana", revision: 2 }, pressed] } });
+  await settle();
+  assert.match(words(node("light"), "cv-acted")[0] ?? "", /^Ben switched this on · .+ · used by 1 person$/);
+  // Used again, it names another revision: what was read of the one before is said of it no more.
+  home.answers["canvas.read"] = () => ({ acts: { revision: 6, acts: [{ ...pressed, person: "per_ana", revision: 6, did: { switched: false } }] } });
+  home.says("canvas.changes", batch(6, [{ ...light, changed: 6, acted: { people: 2, last: 6 } }]));
+  await settle();
+  assert.match(words(node("light"), "cv-acted")[0] ?? "", /^Ana switched this off · .+ · used by 2 people$/);
+  assert.equal(home.asked("canvas.read").filter(({ of }) => of?.acts).length, 2);
+});
+
+test("a choice someone sent is named only while the form is as it was sent: once it changed, the place they picked is said and no choice standing there by then", async () => {
+  // Ben picked the second of Monday and Tuesday at revision 3. At revision 5 the days stand the other way round.
+  const sent: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "day", value: { picked: [1] } }] } };
+  const was = { ...lunch("face-1"), acted: { people: 1, last: 3 }, changed: 3 };
+  const fields = (was.is as { form: { fields: { key: string; choices?: string[] }[] } }).form.fields;
+  assert.deepEqual(fields.find(({ key }) => key === "day")?.choices?.slice(0, 2), ["Monday", "Tuesday"]);
+  const turned = { ...was, changed: 5, face: "face-2", is: { form: { ...(was.is as { form: object }).form, fields: fields.map((field) => (field.key === "day" ? { ...field, choices: [...(field.choices ?? [])].reverse() } : field)) } } } as NodeView;
+  for (const [form, says] of [[was, /Day = Tuesday$/], [turned, /Day = Choice 2$/]] as const) {
+    const { node, root } = await canvas([form], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? { acts: { revision: 5, acts: [sent] } } : paged(5, [form])) } });
+    node("lunch").button("Everyone who used Lunch").click();
+    await settle();
+    const line = (root.classed("cv-acts")[0] as Page).tagged("li")[0]?.textContent ?? "";
+    assert.match(line, says);
+    assert.equal(/Monday/.test(line), false);
+  }
 });
 
 test("a form that changes under a draft keeps what was typed, says that it changed, and lists what will not be sent", async () => {
@@ -737,6 +776,28 @@ test("a stage that is made again is given its size before it draws, and each sce
   // On the next frame the hall's picture is taken again, though the yard beside it still moves.
   frame();
   assert.deepEqual([taken(posters.yard), taken(posters.hall)], [1, 2]);
+});
+
+test("a model drawn as a strip is counted in the ledger by the triangles written out for it, and where there is room for no more than its home counts, it is not made", async () => {
+  const strip = new GlbFile();
+  strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
+  const bytes = strip.done();
+  const file = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  // Its home counts four points and the four places of its order. A screen holds the points and two triangles of three places each.
+  const [counted, uploaded] = [4 * 12 + 4 * 2, 4 * 12 + 2 * 3 * 2];
+  const drawn = async (room?: number) => {
+    const opened = await canvas([], { assets: [model({}, { geometry_bytes: counted })] });
+    opened.home.files.set(BLOB, { media: "glb", size: bytes.length, bytes: file });
+    if (room !== undefined) opened.made.viewports.ledger.limit = room;
+    opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model({}, { geometry_bytes: counted })]));
+    await settle(8);
+    return opened;
+  };
+  const fits = await drawn();
+  assert.deepEqual([fits.made.viewports.ledger.total, fits.drawing.count("model")], [uploaded, 1]);
+  const full = await drawn(uploaded - 1);
+  assert.deepEqual([full.made.viewports.ledger.total, full.drawing.count("model"), counted < uploaded], [0, 0, true]);
+  assert.equal(words(full.node("yard"), "cv-scene-note")[0], "Bracket is not drawn: There is no room left for it on this screen.");
 });
 
 test("a screen that comes to be held in a hand holds a hand's ledger, and a scene that was let go of to make room is drawn again when asked", async () => {

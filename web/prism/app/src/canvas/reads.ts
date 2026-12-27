@@ -3,58 +3,88 @@
 
 // What a stream of a canvas says, held to being an item of that stream
 // before a reader takes anything of it: the members each shape has and no
-// other, whole numbers where the catalog has them, and one kind there is for
-// each node. What a kind's own properties hold is its home's to have
-// checked, and is drawn as it is told. Each table names every member of its
-// shape as `gen/canvas.ts` has it, and does not compile where it names
-// another or leaves one out.
+// other, whole numbers, names and hashes where the catalog has them, an
+// asset with its facts, where a screen is down to each ID and number, and
+// one kind there is for each node. What a kind's own properties hold is its
+// home's to have checked, and is drawn as it is told. Each table names
+// every member of its shape as `gen/canvas.ts` has it, and does not compile
+// where it names another or leaves one out.
 
-import type { Batch, By, Change, Gone, Here, NodeView, Present, Where } from "./types.ts";
+import type { Asset, Batch, BoardView, By, Change, Gone, Here, InScene, ModelFacts, NodeView, Placed, Point, Pose, Present, Rect, SceneView, Turn, Vector, Where } from "./types.ts";
 import { KINDS } from "./types.ts";
 
 type Held = Record<string, unknown>;
 const isHeld = (value: unknown): value is Held => typeof value === "object" && value !== null && !Array.isArray(value);
 const whole = (value: unknown, least = 0): boolean => Number.isSafeInteger(value) && (value as number) >= least;
+const figure = (value: unknown): boolean => Number.isSafeInteger(value);
 const words = (value: unknown): boolean => typeof value === "string";
+/** A name its writer chose for a node or an asset: lower-case letters, digits, `_` and `-`, up to 64. */
+const named = (value: unknown): boolean => typeof value === "string" && /^[a-z0-9_-]{1,64}$/.test(value);
+/** `sha256:` and 64 lowercase hexadecimal digits. */
+const hashed = (value: unknown): boolean => typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value);
+const MEDIA: readonly unknown[] = ["glb", "vrm", "png", "jpeg", "webp", "ktx2"];
+/** The most a list of a `Where` holds. */
+const PICKED = 32;
+const DRAGS = 16;
 
-/** A closed shape: each member it has, and whether one must be there. */
-function shape<Of>(members: { [Member in keyof Required<Of>]: "needed" | "may" }): (value: unknown) => value is Held {
-  const table = members as Record<string, "needed" | "may">;
-  const needed = Object.keys(table).filter((member) => table[member] === "needed");
-  return (value): value is Held => isHeld(value) && Object.keys(value).every((member) => Object.hasOwn(table, member)) && needed.every((member) => Object.hasOwn(value, member));
+/** What a member of a shape holds: whether it must be there, and what its value has to be. */
+type Member = readonly ["needed" | "may", (value: unknown) => boolean];
+const needed = (is: (value: unknown) => boolean): Member => ["needed", is];
+const may = (is: (value: unknown) => boolean): Member => ["may", is];
+const any = (): boolean => true;
+
+/** A closed shape: each member it has, whether one must be there, and what each holds. */
+function shape<Of>(members: { [Name in keyof Required<Of>]: Member }): (value: unknown) => value is Held {
+  const table = members as Record<string, Member>;
+  const all = Object.keys(table).filter((member) => (table[member] as Member)[0] === "needed");
+  return (value): value is Held => isHeld(value) && Object.entries(value).every(([member, held]) => Object.hasOwn(table, member) && (table[member] as Member)[1](held)) && all.every((member) => Object.hasOwn(value, member));
 }
-
-const isBy = shape<By>({ person: "needed", through: "needed" });
-const isGone = shape<Gone>({ at: "needed", node: "needed" });
-const isBatch = shape<Batch>({ assets: "needed", at: "needed", by: "needed", gone: "needed", nodes: "needed", revision: "needed" });
-const isView = shape<NodeView>({ acted: "may", align_to: "may", by: "needed", changed: "needed", face: "may", geometry: "may", hidden: "may", inside: "may", is: "needed", length: "may", locked: "may", made: "needed", name: "may", node: "needed", order: "needed", rect: "may", source: "may", stale: "may" });
-const isPresent = shape<Present>({ done: "may", here: "needed", left: "needed", you: "may" });
-const isHere = shape<Here>({ now: "needed", person: "needed", screen: "needed" });
-const isWhere = shape<Where>({ cursor: "may", drags: "may", moves: "may", picked: "may", view: "may" });
-
-const by = (value: unknown): boolean => isBy(value) && words(value.person) && (value.through === "hand" || value.through === "aqua");
-/** One node as a home tells it: of one kind there is, with the revisions that say which node it is and how new. */
-function node(value: unknown): boolean {
-  if (!isView(value) || !words(value.node) || !isHeld(value.is) || !by(value.by)) return false;
-  const kinds = Object.keys(value.is);
-  return kinds.length === 1 && Object.hasOwn(KINDS, kinds[0] as string) && isHeld(value.is[kinds[0] as string]) && whole(value.made) && whole(value.changed) && Number.isSafeInteger(value.order);
+/** One object with one member, of those `cases` names, which holds what its case says. */
+function oneOf(cases: Record<string, (value: unknown) => boolean>): (value: unknown) => boolean {
+  return (value) => {
+    if (!isHeld(value)) return false;
+    const [member, ...more] = Object.keys(value);
+    return member !== undefined && more.length === 0 && Object.hasOwn(cases, member) && (cases[member] as (value: unknown) => boolean)(value[member]);
+  };
 }
+const listOf = (is: (value: unknown) => boolean, most = Number.POSITIVE_INFINITY) => (value: unknown): boolean => Array.isArray(value) && value.length <= most && value.every(is);
+const flag = (value: unknown): boolean => typeof value === "boolean";
+
+const isVector = shape<Vector>({ x: needed(figure), y: needed(figure), z: needed(figure) });
+const isTurn = shape<Turn>({ x: needed(figure), y: needed(figure), z: needed(figure) });
+const isPoint = shape<Point>({ x: needed(figure), y: needed(figure) });
+const isPlaced = shape<Placed>({ x: needed(figure), y: needed(figure), w: needed((side) => whole(side, 1)), h: needed((side) => whole(side, 1)) });
+const isRect = shape<Rect>({ x: may(figure), y: may(figure), w: may((side) => whole(side, 1)), h: may((side) => whole(side, 1)) });
+const isPose = shape<Pose>({ at: may(isVector), scale: may(figure), turn: may(isTurn) });
+const isBy = shape<By>({ person: needed(words), through: needed((through) => through === "hand" || through === "aqua") });
+const isGone = shape<Gone>({ at: needed(whole), node: needed(named) });
+const isFacts = shape<ModelFacts>({ geometry_bytes: needed(whole), high: needed(isVector), joints: needed(whole), low: needed(isVector), max_texture_edge: needed(whole), morphs: needed(whole), nodes: needed(whole), parts: needed(whole), plays: needed(whole), surfaces: needed(flag), triangles: needed(whole), vertices: needed(whole) });
+const isAsset = shape<Asset>({ asset: needed(named), blob: needed(hashed), height: may(whole), media: needed((media) => MEDIA.includes(media)), model: may(isFacts), size: needed(whole), texture_bytes: needed(whole), width: may(whole) });
+const isActed = shape<NonNullable<NodeView["acted"]>>({ last: needed(whole), people: needed(whole) });
+/** One kind there is, with what it holds as an object: what that is, its home has checked. */
+const isKind = (value: unknown): boolean => isHeld(value) && Object.keys(value).length === 1 && Object.keys(value).every((kind) => Object.hasOwn(KINDS, kind) && isHeld(value[kind]));
+/** One node as a home tells it: of one kind there is, with the revisions that say which node it is and how new, and a rectangle that is one where it has one. */
+const isView = shape<NodeView>({ acted: may(isActed), align_to: may(isHeld), by: needed(isBy), changed: needed(whole), face: may(words), geometry: may(words), hidden: may(flag), inside: may(named), is: needed(isKind), length: may(whole), locked: may(flag), made: needed(whole), name: may(words), node: needed(named), order: needed(figure), rect: may(isPlaced), source: may(words), stale: may(flag) });
+const isBatch = shape<Batch>({ assets: needed(listOf(isAsset)), at: needed(whole), by: needed(isBy), gone: needed(listOf(isGone)), nodes: needed(listOf(isView)), revision: needed(whole) });
+
+const isInScene = shape<InScene>({ point: needed(isVector), scene: needed(named) });
+const isBoardView = shape<BoardView>({ center: needed(isPoint), zoom: needed((zoom) => whole(zoom, 1)) });
+const isSceneView = shape<SceneView>({ eye: needed(isVector), looks_at: needed(isVector), scene: needed(named) });
+const isDrag = shape<NonNullable<Where["drags"]>[number]>({ node: needed(named), pose: may(isPose), rect: may(isRect) });
+const isMoves = shape<NonNullable<Where["moves"]>>({ node: needed(named), value: needed(figure) });
+/** Where a screen is: IDs and whole numbers alone, each list no longer than it may be. */
+const isWhere = shape<Where>({ cursor: may(oneOf({ board: isPoint, scene: isInScene })), drags: may(listOf(isDrag, DRAGS)), moves: may(isMoves), picked: may(listOf(named, PICKED)), view: may(oneOf({ board: isBoardView, scene: isSceneView })) });
+const isHere = shape<Here>({ now: needed(isWhere), person: needed(words), screen: needed((screen) => whole(screen, 1)) });
+const isPresent = shape<Present>({ done: may(flag), here: needed(listOf(isHere)), left: needed(listOf((screen) => whole(screen, 1))), you: may((screen) => whole(screen, 1)) });
 
 /** An item of `canvas.changes`, or nothing where what was said is none. */
 export function readChange(item: unknown): Change | undefined {
   if (!isHeld(item) || Object.keys(item).length !== 1) return undefined;
   if (item.reread === true) return { reread: true };
-  const { batch } = item;
-  if (!isBatch(batch) || !whole(batch.revision) || !whole(batch.at) || !by(batch.by)) return undefined;
-  const { nodes, gone, assets } = batch;
-  if (!Array.isArray(nodes) || !Array.isArray(gone) || !Array.isArray(assets)) return undefined;
-  return nodes.every(node) && gone.every((one) => isGone(one) && words(one.node) && whole(one.at)) && assets.every(isHeld) ? (item as unknown as Change) : undefined;
+  return isBatch(item.batch) ? (item as unknown as Change) : undefined;
 }
 
 /** An item of `canvas.presence`, or nothing where what was said is none. */
 export function readPresent(item: unknown): Present | undefined {
-  if (!isPresent(item) || !Array.isArray(item.here) || !Array.isArray(item.left)) return undefined;
-  if ((item.you !== undefined && !whole(item.you, 1)) || (item.done !== undefined && typeof item.done !== "boolean")) return undefined;
-  const here = item.here.every((one) => isHere(one) && whole(one.screen, 1) && words(one.person) && isWhere(one.now));
-  return here && item.left.every((screen) => whole(screen, 1)) ? (item as unknown as Present) : undefined;
+  return isPresent(item) ? (item as unknown as Present) : undefined;
 }

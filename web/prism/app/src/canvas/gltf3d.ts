@@ -105,7 +105,7 @@ export interface Model {
   instance(): Instance;
   /** Pictures that are not drawn on this screen, and why. */
   missing: string[];
-  /** The bytes of the buffers that were made of its geometry. */
+  /** The bytes of the buffers that were made of its geometry: what its file's header says a screen makes (`Inspected.upload_bytes`). */
   geometry_bytes: number;
   dispose(): void;
 }

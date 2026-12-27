@@ -540,7 +540,8 @@ export class Viewports {
     const drawn = models.filter((node) => !skipped.has(node.node));
     const used = [...new Set(drawn.map((node) => blobOf(node.node) as Blob))].flatMap((blob) => fileOf(blob) ?? []);
     const sum = checked(() => ({
-      geometry: plus(fit.declared_bytes, ...used.map((file) => file.geometry_bytes)),
+      // Of each file, what this screen makes of it or what its home counts, whichever is more.
+      geometry: plus(fit.declared_bytes, ...used.map((file) => Math.max(file.geometry_bytes, file.upload_bytes))),
       texture: plus(...used.map((file) => file.texture_bytes), ...[...shown.textures.keys()].map((id) => shown.charges.get(`texture:${id}`) ?? 0), ...[...pictures.values()].map((read) => read.charge)),
       // Every use of a file counts, and so does what the scene draws without one.
       triangles: plus(fit.triangles, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.triangles ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.triangles ?? 0)))),
@@ -580,7 +581,7 @@ export class Viewports {
     };
     for (const [blob, file] of files) {
       const users = models.filter((node) => blobOf(node.node) === blob && !skipped.has(node.node));
-      const came = await made(`model:${blob}`, file.geometry_bytes + file.texture_bytes, () => stage.model(file), (model) => void shown.models.set(blob, { model, file }));
+      const came = await made(`model:${blob}`, file.upload_bytes + file.texture_bytes, () => stage.model(file), (model) => void shown.models.set(blob, { model, file }));
       // What was kept is the scene's, and whatever ended the making since has let go of it with the scene.
       if (came === "stale" || stale()) return;
       if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");

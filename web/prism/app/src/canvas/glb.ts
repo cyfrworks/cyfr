@@ -127,7 +127,10 @@ export interface Picture {
 export interface Inspected extends Glb {
   triangles: number;
   vertices: number;
+  /** What its geometry takes as its home counts it (`ModelFacts.geometry_bytes`). */
   geometry_bytes: number;
+  /** What a screen puts on its graphics card of that geometry: what the ledger is charged. */
+  upload_bytes: number;
   texture_bytes: number;
   max_texture_edge: number;
   /** The corners of all that is drawn before anything moves, in micrometres. */
@@ -599,6 +602,37 @@ export function geometryBytes(glb: Glb): number {
 }
 
 /**
+ * What a screen puts on its graphics card of a file's geometry, counted from
+ * its header as `buildModel` makes it: one buffer for each accessor a part
+ * is drawn by, whichever parts name it; the triangles of a strip or a fan
+ * written out, three points each, in place of the order the file has; and
+ * the shapes each primitive morphs to. A home counts neither what a strip
+ * is written out to nor leaves out what nothing is drawn by, so this is
+ * another figure than `geometryBytes`, and the one a ledger is charged.
+ */
+export function uploadBytes(glb: Glb): number {
+  const accessors = list(glb.json.accessors);
+  const buffers = new Set<number>();
+  const made: number[] = [];
+  for (const primitive of list(glb.json.meshes).flatMap((mesh) => list(mesh.primitives))) {
+    for (const [name, index] of Object.entries(primitive.attributes)) if (own(ATTRIBUTES, name)) buffers.add(index);
+    const points = count(accessors[primitive.attributes.POSITION as number]?.count ?? 0);
+    const mode = primitive.mode ?? 4;
+    if (mode === 5 || mode === 6) made.push(times(trianglesOf(glb, primitive), 3, points > 65_535 ? 4 : 2));
+    else if (primitive.indices !== undefined) buffers.add(primitive.indices);
+    const targets = list(primitive.targets);
+    const moved = OF_SHAPES.filter((name) => targets.some((target) => target[name] !== undefined)).length;
+    made.push(times(moved, SHAPE_BYTES, targets.length, points));
+  }
+  // A buffer is made of an accessor's numbers one beside the other, without what fills a matrix's columns up.
+  const packed = (index: number) => {
+    const { accessor, width, size } = layout(glb, index);
+    return times(count(accessor.count), size, width);
+  };
+  return plus(...[...buffers].map(packed), ...made);
+}
+
+/**
  * The nodes of a file as the tree they are: what each does to what is under
  * it, with all above it after that, and how many there are from each down,
  * itself among them. A node under two others, or under itself, is refused.
@@ -726,10 +760,10 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     // What a screen holds, or what it draws where that is more: a mesh is held once whether or not a part draws it, and drawn by each that does.
     const vertices = Math.max(plus(...drawn.map(points)), plus(...[...meshes.keys()].map(points)));
     const triangles = plus(...drawn.flatMap((mesh) => list(meshes[mesh]?.primitives).map((primitive) => trianglesOf(glb, primitive))));
-    const geometry_bytes = geometryBytes(glb);
+    const [geometry_bytes, upload_bytes] = [geometryBytes(glb), uploadBytes(glb)];
     over(triangles, budget.asset_triangles, "triangles");
     over(vertices, budget.asset_vertices, "points");
-    if (geometry_bytes > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
+    if (Math.max(geometry_bytes, upload_bytes) > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
 
     // Only now is any of it read: every index names a point there is, every point is somewhere, and every bone a skin names is one of its skeleton's.
     const whole = new Set<number>();
@@ -755,6 +789,6 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     const texture_bytes = plus(...pictures.map(({ charge }) => charge));
     if (texture_bytes > budget.asset_texture_bytes) unfit("Its pictures take more memory than this screen gives one model.");
     const max_texture_edge = Math.max(0, ...pictures.map(({ width, height }) => Math.max(width, height)));
-    return { ...glb, triangles, vertices, geometry_bytes, texture_bytes, max_texture_edge, low, high, pictures, tags: readTags(json, (primitive) => trianglesOf(glb, primitive)) };
+    return { ...glb, triangles, vertices, geometry_bytes, upload_bytes, texture_bytes, max_texture_edge, low, high, pictures, tags: readTags(json, (primitive) => trianglesOf(glb, primitive)) };
   });
 }

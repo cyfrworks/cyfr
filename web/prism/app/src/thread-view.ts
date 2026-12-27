@@ -62,6 +62,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
   /** What is picked out on the canvas, and whether its person left it out of what they say next. */
   let pointed: Pointing | undefined;
   let left = false;
+  /**
+   * Counts each time the person says whom their next words are for, and
+   * each time what goes with them becomes another. What a sending took with
+   * it is put back to rest only where neither was said anew since: an
+   * answer to earlier words changes nothing of the words to come.
+   */
+  let toWhom = 0;
+  let withWhat = 0;
   const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
   const talk = el("div", { class: "talk" });
   const board = el("div", { class: "board", hidden: "" });
@@ -79,10 +87,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
 
   /** What goes with the next words is said above them, with the way to leave it out. */
   function pointing(to: Pointing | undefined): void {
+    withWhat++;
     [pointed, left] = [to, false];
     const many = to?.nodes.length ?? 0;
     points.hidden = many === 0;
-    points.replaceChildren(...(many === 0 ? [] : [`Goes with what you picked out on the canvas: ${many === 1 ? "1 thing" : `${many} things`}. `, button("Leave it out", () => ((left = true), void (points.hidden = true)))]));
+    points.replaceChildren(...(many === 0 ? [] : [`Goes with what you picked out on the canvas: ${many === 1 ? "1 thing" : `${many} things`}. `, button("Leave it out", () => (withWhat++, (left = true), void (points.hidden = true)))]));
   }
 
   /** Draws the canvas of the thread this is, over the application's one way out: read, followed and written as the home has it. */
@@ -98,6 +107,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
       // Nothing is sent by it: the words are the person's to write, to their own Aqua alone, with what they asked about.
       askAqua(about) {
         pointing(about);
+        toWhom++;
         aside.checked = true;
         shows("talk");
         body.focus();
@@ -186,16 +196,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     if (text.trim() === "" && carried.length === 0) return;
     body.value = "";
     attach([]);
+    const [to, with_] = [toWhom, withWhat];
     const id = await thread.send(text, carried, aside.checked, left ? undefined : pointed);
     if (id !== undefined) {
-      // What is said next is said to everyone again, unless its person says otherwise.
-      aside.checked = false;
+      // What is said next is said to everyone again, with nothing of the canvas, unless its person says otherwise.
+      // Where they have said so while these words were on their way, that is of the words to come, and stands.
+      if (toWhom === to) aside.checked = false;
+      if (withWhat === with_) pointing(undefined);
       return void (carried.length > 0 && sentHere.set(id, carried));
     }
     // What was not said is not lost: it is there to be said again.
     if (body.value === "") body.value = text;
     if (attached.length === 0) attach(carried);
   }
+  aside.addEventListener("change", () => void toWhom++);
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();

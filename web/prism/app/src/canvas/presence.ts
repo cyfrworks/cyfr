@@ -87,11 +87,13 @@ export class Presence {
     this.#changed();
   }
 
+  /** Nobody looks at it any more: nothing that waited to be told is told. */
   end(): void {
     this.#opening++;
     this.#stop?.();
     this.#stop = undefined;
-    this.#waits?.();
+    this.#forget();
+    [this.#next, this.#last] = [undefined, undefined];
   }
 
   /** Says where this screen is now: the whole of it, each time. The newest replaces what was not told yet. */
