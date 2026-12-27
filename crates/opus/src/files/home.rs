@@ -37,7 +37,7 @@ use crate::ops::{
 };
 use crate::testkit::NoPacks;
 use crate::triggers::tests::shipped;
-use crate::{LocusClient, Opus};
+use crate::{EgressPolicy, LocusClient, Opus};
 
 /// What Opus says of an execution, as a home asks it. A turn's step is open
 /// where a test says so.
@@ -188,7 +188,16 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
     let locus = Arc::new(LocusClient::new(None));
     let quota = Arc::new(rooms.clone());
-    let opus = Opus::new(sanctum, compendium, locus, Arc::new(NoPacks), quota);
+    let outward = Arc::new(crate::testkit::Outside::default());
+    let opus = Opus::new(
+        sanctum,
+        compendium,
+        locus,
+        Arc::new(NoPacks),
+        EgressPolicy::default(),
+        outward,
+        quota,
+    );
     let [sender, recipient, other] = people().seated;
     Home {
         opus,

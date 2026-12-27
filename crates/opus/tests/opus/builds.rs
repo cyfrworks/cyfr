@@ -88,7 +88,6 @@ fn locus(builds: Option<BuildsEndpoint>) -> LocusEndpoint {
         root: support::root(),
         builds,
         backends: None,
-        egress: support::listed(&[]),
     }
 }
 

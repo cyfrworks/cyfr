@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use arca::{DomainSpec, FileStanding, LeaseKeeper, OpenError, SecurityCap, Store};
 use prima::teller::Opening;
-use prima::{Activation, Class, Generation, HomeId, Refusal};
+use prima::{Class, Generation, HomeId, Refusal};
 use sanctum::{Custody, Floor, Foundation, RestoreError};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -92,38 +92,43 @@ pub(crate) fn unbarred(bar: Option<&OsStr>) -> Result<(), Stop> {
 
 impl From<OpenError> for Stop {
     fn from(why: OpenError) -> Self {
-        match why {
-            OpenError::Held => Self::Unavailable("another process holds this home".to_owned()),
+        Self::Refused(match why {
+            OpenError::Held => {
+                return Self::Unavailable("another process holds this home".to_owned());
+            }
+            OpenError::Failed(why) => return Self::Faulted(why.to_string()),
             OpenError::AnotherHome => {
-                Self::Refused("the description: folder is another home's than home_id".to_owned())
+                "the description: folder is another home's than home_id".to_owned()
             }
-            OpenError::RolledBack { row, floor } => Self::Refused(format!(
-                "the home's file is of opening {}, and {} was already served: it was put back \
-                 without saying so",
-                row.get(),
-                floor.get()
-            )),
-            OpenError::Exposed => Self::Refused(
+            OpenError::RolledBack { row, floor } => {
+                let row = row.map_or(0, Generation::get);
+                format!(
+                    "the home's file is of opening {row}, and {} was already served: it was put \
+                     back, or made anew, without saying so",
+                    floor.get()
+                )
+            }
+            OpenError::Absent => "there is no home in the folder".to_owned(),
+            OpenError::Exposed => {
                 "the description: folder is another user's, or is not shut to every other"
-                    .to_owned(),
-            ),
-            OpenError::Denied => Self::Refused(
-                "the machine does not let this user write the home's files".to_owned(),
-            ),
-            OpenError::UnknownMigration { domain, name } => Self::Refused(format!(
-                "this release does not know {domain}'s migration {name}"
-            )),
-            OpenError::ChangedMigration { domain, name } => Self::Refused(format!(
-                "the home had another {domain} migration {name} than this release has"
-            )),
-            OpenError::Full { needs_bytes } => Self::Refused(format!(
-                "the disk has no room to open this home: {needs_bytes} bytes have to be free"
-            )),
-            OpenError::Refused { statement, why } => {
-                Self::Refused(format!("{statement} is not what a home may have: {why}"))
+                    .to_owned()
             }
-            OpenError::Failed(why) => Self::Faulted(why.to_string()),
-        }
+            OpenError::Denied => {
+                "the machine does not let this user write the home's files".to_owned()
+            }
+            OpenError::UnknownMigration { domain, name } => {
+                format!("this release does not know {domain}'s migration {name}")
+            }
+            OpenError::ChangedMigration { domain, name } => {
+                format!("the home had another {domain} migration {name} than this release has")
+            }
+            OpenError::Full { needs_bytes } => format!(
+                "the disk has no room to open this home: {needs_bytes} bytes have to be free"
+            ),
+            OpenError::Refused { statement, why } => {
+                format!("{statement} is not what a home may have: {why}")
+            }
+        })
     }
 }
 
@@ -147,17 +152,6 @@ fn teller(why: Refusal) -> Stop {
     match why.class {
         Class::Unavailable | Class::Timeout => Stop::Unavailable(SILENT.to_owned()),
         _ => Stop::Refused(format!("the teller refused this home: {why}")),
-    }
-}
-
-impl Opened {
-    /// Which opening this is.
-    pub(crate) fn activation(&self) -> Activation {
-        self.store.activation()
-    }
-
-    pub(crate) fn generation(&self) -> Generation {
-        self.store.generation()
     }
 }
 
@@ -199,7 +193,7 @@ impl Patience {
 /// The home's file, held by this process, and the one that opens its
 /// credentials.
 pub(crate) struct Opened {
-    store: Store,
+    pub(crate) store: Store,
     cap: SecurityCap,
     standing: FileStanding,
     custody: Custody,
@@ -237,23 +231,19 @@ pub(crate) async fn home(
     prepared: Prepared,
     root: Scope,
 ) -> Result<Home, Stop> {
-    let Opened {
-        store,
-        cap,
-        standing,
-        custody,
-        patience,
-    } = opened;
+    let (store, custody) = (opened.store, opened.custody);
     let opening = Opening {
         activation: store.activation(),
         generation: store.generation(),
     };
     // From here on the teller serves no opening before this one.
-    let greeting = patience.greets(&custody, store.home(), Some(opening));
+    let greeting = opened
+        .patience
+        .greets(&custody, store.home(), Some(opening));
     greeting.await?;
 
-    let base = Foundation::new(store, cap);
-    if let FileStanding::RestoreDeclared(id) = standing {
+    let base = Foundation::new(store, opened.cap);
+    if let FileStanding::RestoreDeclared(id) = opened.standing {
         base.restore(id).await?;
     }
     let home = wiring::home(base, custody, prepared, &root);
@@ -262,11 +252,10 @@ pub(crate) async fn home(
             "what the last opening left cannot be settled: {why}"
         ))
     })?;
-    // Each listener is had before anything is begun: a home that cannot be
-    // reached begins nothing, and has nothing to end.
-    let listeners = Listeners::bind(&description).await?;
     home.start();
-    home.lets_in(listeners);
+    // The last there is: nothing outside reaches the home before all of it is
+    // at work. What began ends with `root` where one of these is not had.
+    home.lets_in(Listeners::bind(&description).await?);
     Ok(home)
 }
 

@@ -324,6 +324,7 @@ impl Sanctum {
 
     /// Gives the home a setup token in the place of any it had, and answers
     /// it, once (`Foundation::mint_setup_token`).
+    #[cfg(any(test, feature = "testkit"))]
     pub async fn mint_setup_token(&self) -> Result<Secret<String>, Refusal> {
         people::mint_setup(&self.core.store, &self.core.cap).await
     }

@@ -20,8 +20,8 @@ use prima::{
 };
 use sanctum::Sanctum;
 use sanctum::authority::{CallerKind, StandingKind, tables};
-use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person};
-use sanctum::{Caller, Execution, ExecutionFences, RawCall, RunClaim, SignInAnswer, TurnClaim};
+use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person, signs_in};
+use sanctum::{Caller, Execution, ExecutionFences, RawCall, RunClaim, TurnClaim};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -128,14 +128,8 @@ impl Homes {
         let open_callers = vec![person(somebody), run, turn];
 
         let sanctum = LiveGate.sanctum(parts());
+        let session = signs_in(&sanctum, &alice(), ORIGIN).await.unwrap();
         let people = sanctum.people();
-        let asked = people.challenge(ORIGIN).await.unwrap();
-        let answer = SignInAnswer {
-            signed: alice().passkey_signs(&asked.request),
-            origin: ORIGIN.to_owned(),
-            ingress: Ingress::Loopback,
-        };
-        let session = people.sign_in(answer).await.unwrap();
         let me = people.session(&session.token, ORIGIN, Ingress::Loopback);
         let me: Caller = me.await.unwrap().into();
         let [run, turn] = working(me.person().unwrap());

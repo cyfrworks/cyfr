@@ -49,7 +49,7 @@ use tokio::sync::watch;
 
 use asking::Holder;
 pub use shell::{InvalidBundle, ShellBundle};
-pub use site::{Outside, Site};
+pub use site::Site;
 pub use socket::MAX_SYNC_FRAME_BYTES;
 
 /// Emissary's table, for `Store::open`.
@@ -72,7 +72,6 @@ struct Home {
     compendium: Arc<Compendium>,
     opus: Arc<Opus>,
     site: Site,
-    outside: Outside,
     tasks: Arc<dyn Tasks>,
     /// Cancelled once the home takes nothing new.
     closing: (Canceller, Token),
@@ -121,8 +120,6 @@ pub struct Emissary {
 }
 
 impl Emissary {
-    /// A home the link is off for, which looks names up as its machine
-    /// does.
     pub fn new(
         sanctum: Arc<Sanctum>,
         compendium: Arc<Compendium>,
@@ -131,27 +128,11 @@ impl Emissary {
         tasks: Arc<dyn Tasks>,
         site: Site,
     ) -> Self {
-        let outside = Outside::default();
-        Self::with(sanctum, compendium, opus, bridges, tasks, site, outside)
-    }
-
-    /// The same, told what `outside` says of the link and of where names
-    /// are found.
-    pub fn with(
-        sanctum: Arc<Sanctum>,
-        compendium: Arc<Compendium>,
-        opus: Arc<Opus>,
-        bridges: Vec<Box<dyn ChatBridge>>,
-        tasks: Arc<dyn Tasks>,
-        site: Site,
-        outside: Outside,
-    ) -> Self {
         let home = Arc::new(Home {
             sanctum,
             compendium,
             opus,
             site,
-            outside,
             tasks,
             closing: Token::new(),
             open: watch::Sender::new(0),

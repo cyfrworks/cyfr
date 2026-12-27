@@ -15,6 +15,7 @@ use prima::{
     AthanorId, Generation, HomeId, PersonId, RestoreId, Revision, ScopeId, Seq, SharedThreadId,
 };
 
+use crate::aside::{self, Holder};
 use crate::domain::{DomainSpec, Statements, TableScope};
 use crate::engine::Machine;
 use crate::event::{Consumer, Delivered, OutboxRecord};
@@ -101,9 +102,10 @@ pub fn clock() -> Clock {
 
 /// Ten bytes no other opening of the same home has, though the clock show the
 /// same. They are the same in every test's fresh home.
-fn of_its_generation(generation: Generation) -> [u8; 10] {
+fn of_its_generation(generation: Option<Generation>) -> [u8; 10] {
     let mut bytes = [0; 10];
-    bytes[2..].copy_from_slice(&generation.get().to_be_bytes());
+    let generation = generation.map_or(0, Generation::get);
+    bytes[2..].copy_from_slice(&generation.to_be_bytes());
     bytes
 }
 
@@ -121,6 +123,7 @@ fn terms<'d>(clock: &Clock, floor: Option<Generation>, domains: &'d [DomainSpec]
             mark: MARK,
             reserve: MARK,
         },
+        serves: true,
     }
 }
 
@@ -165,6 +168,38 @@ pub fn opening_in(
     clock: &Clock,
 ) -> Result<Opening, OpenError> {
     Ok(open::folder(folder, &terms(clock, floor, domains))?)
+}
+
+/// The home in `folder` as `Store::open_aside` opens it, on `clock`.
+pub fn opening_aside(
+    folder: &Path,
+    domains: &[DomainSpec],
+    clock: &Clock,
+) -> Result<Opening, OpenError> {
+    let terms = Terms {
+        serves: false,
+        ..terms(clock, None, domains)
+    };
+    Ok(open::folder(folder, &terms)?)
+}
+
+/// `Store::holder`, on `clock`.
+pub fn holder_in(folder: &Path, clock: &Clock) -> Result<Option<Holder>, OpenError> {
+    aside::holder(folder, &terms(clock, None, &[]))
+}
+
+/// `Store::declare_restore`, on `clock`.
+pub fn declare_restore_in(
+    folder: &Path,
+    domains: &[DomainSpec],
+    clock: &Clock,
+) -> Result<RestoreId, OpenError> {
+    aside::declare(folder, &terms(clock, None, domains))
+}
+
+/// `Store::check`, on `clock`.
+pub fn check_in(folder: &Path, domains: &[DomainSpec], clock: &Clock) -> Result<(), OpenError> {
+    Ok(aside::check(folder, &terms(clock, None, domains))?)
 }
 
 /// One connection of a home of `domains`, for a test of Arca's own.

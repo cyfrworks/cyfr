@@ -7,21 +7,51 @@
 //! When the reader of that pipe is gone, so is the supervisor, and no home
 //! runs on without one.
 
+use std::cell::RefCell;
+use std::convert::Infallible;
 use std::fs::File;
-use std::io::Write as _;
+use std::io::{self, ErrorKind, Write as _};
 
 use arca::WallTime;
 use prima::{Activation, Generation};
 use serde::Serialize;
 use tokio::io::Interest;
 use tokio::net::unix::pipe::Sender;
+use tokio::sync::Notify;
 
 use crate::description::{End, descriptor};
 use crate::opening::Stop;
 
-/// The pipe, to write to, and the same one to be told by that its reader is
-/// gone.
-pub(crate) struct Status(Option<(File, Sender)>);
+/// The pipe, for a home that somebody supervises.
+pub(crate) struct Status(Option<Pipe>);
+
+struct Pipe {
+    to: File,
+    /// The same, to wait by for room in it, and for its reader to be gone.
+    waits: Sender,
+    /// What it had no room for, in its order.
+    left: RefCell<Vec<Line>>,
+    /// Told once there is any.
+    is_left: Notify,
+}
+
+impl Pipe {
+    /// Writes what is left for as long as there is room. A line is written
+    /// whole or not at all: a pipe takes so little in one piece.
+    fn writes(&self) -> io::Result<()> {
+        let mut left = self.left.borrow_mut();
+        while let Some(line) = left.first() {
+            let mut line = serde_json::to_vec(line)?;
+            line.push(b'\n');
+            match (&self.to).write(&line) {
+                Err(why) if why.kind() == ErrorKind::WouldBlock => return Err(why),
+                // One whose reader is gone is told to nobody (`reader_gone`).
+                _ => drop(left.remove(0)),
+            }
+        }
+        Ok(())
+    }
+}
 
 /// What is said, as `contracts/vectors/host_control.json` has it. A member
 /// that is not there is left out, and never null.
@@ -56,62 +86,62 @@ impl Status {
         let Some(number) = number else {
             return Ok(Self(None));
         };
-        let opened = descriptor(number, End::Written)?;
+        let to = descriptor(number, End::Written)?;
         let no_pipe = |_| Stop::Refused(format!("the description: status_fd {number} is no pipe"));
-        let told = opened.try_clone().map_err(no_pipe)?;
-        // From here on neither waits for the reader.
-        let sender = Sender::from_file(told).map_err(no_pipe)?;
-        Ok(Self(Some((opened, sender))))
+        let same = to.try_clone().map_err(no_pipe)?;
+        Ok(Self(Some(Pipe {
+            to,
+            // From here on neither waits for the reader.
+            waits: Sender::from_file(same).map_err(no_pipe)?,
+            left: RefCell::default(),
+            is_left: Notify::new(),
+        })))
     }
 
-    /// Writes one line whole, or none of it: a pipe takes so little in one
-    /// piece. A reader that is gone is found so by `reader_gone`.
-    fn say(&self, line: &Line) {
-        if let (Some((pipe, _)), Ok(mut line)) = (&self.0, serde_json::to_vec(line)) {
-            line.push(b'\n');
-            let mut pipe = pipe;
-            let _ = pipe.write(&line);
+    /// Says `line`, once the pipe has room for it (`delivers`). Whoever is
+    /// behind is told what the home is at by then, and not what it was at
+    /// meanwhile.
+    pub(crate) fn say(&self, line: Line) {
+        if let Some(pipe) = &self.0 {
+            let passes = |line: &Line| matches!(line, Line::Busy {} | Line::Idle { .. });
+            pipe.left.borrow_mut().retain(|line| !passes(line));
+            pipe.left.borrow_mut().push(line);
+            if pipe.writes().is_err() {
+                pipe.is_left.notify_one();
+            }
         }
     }
 
-    /// The home is open, and lets people in. Whoever hears it takes it to be
-    /// at work until it says that it rests.
-    pub(crate) fn ready(&self, activation: Activation) {
-        self.say(&Line::Ready { activation });
+    /// Ready once all that was said is written.
+    pub(crate) async fn is_told(&self) {
+        if let Some(pipe) = &self.0 {
+            while !pipe.left.borrow().is_empty() && pipe.waits.writable().await.is_ok() {
+                let _ = pipe.waits.try_io(|| pipe.writes());
+            }
+        }
     }
 
-    /// The home is at work again, having said that it rests.
-    #[cfg_attr(not(test), expect(dead_code, reason = "see `idle`"))]
-    pub(crate) fn busy(&self) {
-        self.say(&Line::Busy {});
+    /// Writes what there was no room for as soon as there is.
+    pub(crate) async fn delivers(&self) -> Infallible {
+        loop {
+            self.is_told().await;
+            match &self.0 {
+                Some(pipe) => pipe.is_left.notified().await,
+                None => std::future::pending().await,
+            }
+        }
     }
 
-    /// The home rests, until `next_wake` if anything of its own is due.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no domain says yet whether a run or a consumer of its is at work, and a \
-                      home that said it rests while one is would be closed under it"
-        )
-    )]
-    pub(crate) fn idle(&self, next_wake: Option<WallTime>) {
-        self.say(&Line::Idle { next_wake });
-    }
-
-    /// The home has closed cleanly, having let go of its folder.
-    pub(crate) fn exit(&self, next_wake: Option<WallTime>, generation: Generation) {
-        self.say(&Line::Exit {
-            next_wake,
-            generation,
-        });
+    /// Whether anybody hears what is said.
+    pub(crate) fn is_heard(&self) -> bool {
+        self.0.is_some()
     }
 
     /// Ready once nobody reads what is said here. Never for a home nobody
     /// supervises.
     pub(crate) async fn reader_gone(&self) {
-        if let Some((_, sender)) = &self.0
-            && sender.ready(Interest::ERROR).await.is_ok()
+        if let Some(pipe) = &self.0
+            && pipe.waits.ready(Interest::ERROR).await.is_ok()
         {
             return;
         }

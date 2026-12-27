@@ -33,7 +33,7 @@ use crate::ops::{
 use crate::runs::{RunState, RunView};
 use crate::tables::{ADD_FEED, ADD_SCHEDULE, ADD_WEBHOOK, RESULTS, SLUG};
 use crate::testkit::Hosts;
-use crate::{EgressPolicy, LocusEndpoint, RUN_ENDED, Received};
+use crate::{LocusEndpoint, RUN_ENDED, Received};
 
 const MINUTE: u64 = 60_000;
 const HTTP: &str = "r:local.http";
@@ -114,7 +114,6 @@ impl Home {
             service: "wrk_test".to_owned(),
             host_api: "http://127.0.0.1:1".to_owned(),
             root: Root::new(Secret::new([7; 32])),
-            egress: EgressPolicy::default(),
             builds: None,
             backends: None,
         };
