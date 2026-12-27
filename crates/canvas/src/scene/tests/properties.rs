@@ -294,6 +294,32 @@ proptest! {
         }
     }
 
+    /// Whatever came since, a batch is undone as far as it goes: what is left
+    /// is told, and what is there holds together.
+    #[test]
+    fn any_batch_is_undone_as_far_as_it_goes(
+        batches in batches(),
+        undone in prop::collection::vec(any::<prop::sample::Index>(), 1..6),
+    ) {
+        let mut board = begun();
+        for (_, back, ops) in batches {
+            let base = board.revision().saturating_sub(back);
+            board.does(By::hand(person(1)), base, named(&board, &json!(ops)));
+        }
+        for at in undone {
+            let at = at.index(board.revision() as usize) as u64 + 1;
+            let before = board.timeless();
+            match board.hand(json!([{ "undo": at }])) {
+                Came::Applied(_) => is_whole(&board)?,
+                Came::Changed(left) => {
+                    prop_assert!(!left.is_empty() || board.kept[&at].1.is_empty());
+                    prop_assert_eq!(board.timeless(), before);
+                }
+                Came::Refused(why) => prop_assert!(false, "undo {}: {}", at, why),
+            }
+        }
+    }
+
     /// A turn never writes over, moves or removes anything newer than what it
     /// had read, and no batch takes a scope off a node that is still there.
     #[test]
@@ -308,7 +334,10 @@ proptest! {
                 continue;
             };
             if !by_hand {
-                prop_assert!(replaced.is_empty());
+                // What fell with a file it replaced was there when it read,
+                // or is of the batch itself.
+                let is_known = |at: u64| at <= base || at == board.revision();
+                prop_assert!(replaced.iter().all(|it| is_known(it.at)));
             }
             for was in before.nodes() {
                 let now = board.doc.get(&was.id).filter(|now| now.made == was.made);

@@ -213,3 +213,150 @@ fn what_a_node_was_written_from_only_grows() {
     board.hand(undo(4)).applied();
     assert_eq!(sources(&board, "a"), both);
 }
+
+/// Two things one operation wrote are two pieces: what somebody changed since
+/// of the one keeps nothing of the other.
+#[test]
+fn each_property_goes_back_by_itself() {
+    let mut board = Board::default();
+    let sized = |node: &str| {
+        json!({ "add": { "node": node, "name": "Old", "rect": { "x": 1, "w": 50 },
+        "is": { "note": { "text": "old", "fill": "yellow" } } } })
+    };
+    board.hand(json!([sized("n")])).applied();
+    let all = json!([{ "set": { "node": "n", "name": "New", "rect": { "x": 2 }, "hidden": true,
+        "to": { "note": { "text": "new" } }, "without": ["fill"] } }]);
+    board.hand(all).applied();
+    board
+        .does(By::hand(person(2)), 2, json!([text("n", "newer")]))
+        .applied();
+    assert_eq!(board.hand(undo(2)).applied(), told(&[("n", "text")]));
+    let view = json!(board.view("n"));
+    assert_eq!(
+        (&view["name"], view.get("hidden"), &view["rect"]["x"]),
+        (&json!("Old"), None, &json!(1))
+    );
+    let is = json!({ "note": { "text": "newer", "fill": "yellow" } });
+    assert_eq!(view["is"], is);
+    // An entry of a list is as much by itself.
+    let mut board = Board::default();
+    let rows =
+        |a: &str, b: &str| json!([{ "key": "a", "cells": [a] }, { "key": "b", "cells": [b] }]);
+    let table = json!({ "columns": [{ "key": "c" }], "rows": rows("1", "1") });
+    board
+        .hand(json!([{ "add": { "node": "t", "is": { "table": table } } }]))
+        .applied();
+    let writes =
+        |rows: Json| json!([{ "set": { "node": "t", "to": { "table": { "rows": rows } } } }]);
+    board.hand(writes(rows("2", "2"))).applied();
+    board
+        .hand(writes(json!([{ "key": "a", "cells": ["3"] }])))
+        .applied();
+    assert_eq!(board.hand(undo(2)).applied(), told(&[("t", "rows.a")]));
+    let is = json!(board.view("t"))["is"]["table"]["rows"].clone();
+    assert_eq!(is, rows("3", "1"));
+}
+
+/// What only goes together goes back together or stays, and all else of the
+/// batch goes back.
+#[test]
+fn what_needs_a_piece_that_is_left_is_left_too() {
+    // A slider that had a range of its own moves a parameter instead.
+    let mut board = Board::default();
+    let slider = json!({ "label": "Own", "least": 0, "most": 10, "value": 4 });
+    let gap = json!({ "key": "gap", "value": 5, "least": 0, "most": 10 });
+    let recipe = json!({ "made_with": "g", "source": "" });
+    let model =
+        json!({ "add": { "node": "m", "is": { "model": { "recipe": recipe, "params": [gap] } } } });
+    board
+        .hand(json!([
+            scene("yard"),
+            inside("yard", model),
+            json!({ "add": { "node": "s", "is": { "slider": slider } } })
+        ]))
+        .applied();
+    let moves = json!({ "label": "Gap", "moves": { "node": "m", "param": "gap" } });
+    let without = ["least", "most", "value"];
+    board
+        .hand(json!([{ "set": { "node": "s", "name": "Moves", "to": { "slider": moves }, "without": without } }]))
+        .applied();
+    let elsewhere = json!({ "set": { "node": "s", "to": { "slider": { "moves": { "node": "m", "param": "gap" } } } } });
+    board
+        .does(By::hand(person(2)), 2, json!([elsewhere]))
+        .applied();
+    let left = board.hand(undo(2)).applied();
+    let expected = told(&[
+        ("s", "value"),
+        ("s", "most"),
+        ("s", "least"),
+        ("s", "moves"),
+    ]);
+    assert_eq!(left, expected);
+    let view = json!(board.view("s"));
+    assert_eq!(view.get("name"), None);
+    let is = json!({ "label": "Own", "moves": { "node": "m", "param": "gap" } });
+    assert_eq!(view["is"]["slider"], is);
+
+    // A parameter that somebody tied a control to since stays, with that.
+    let mut board = Board::default();
+    let model = json!({ "add": { "node": "m", "is": { "model": { "recipe": recipe } } } });
+    board
+        .hand(json!([scene("yard"), inside("yard", model), note("n")]))
+        .applied();
+    let adds = json!({ "set": { "node": "m", "to": { "model": { "params": [gap] } } } });
+    board.hand(json!([adds, text("n", "x")])).applied();
+    let slider = json!({ "label": "Gap", "moves": { "node": "m", "param": "gap" } });
+    board
+        .hand(json!([{ "add": { "node": "s", "is": { "slider": slider } } }]))
+        .applied();
+    assert_eq!(board.hand(undo(2)).applied(), told(&[("s", "place")]));
+    assert!(board.has("s") && board.view("n").changed == 4);
+}
+
+/// A result, what it says it was made from, and what is said of its parts go
+/// back as one. Whatever was said of a part since is of the file there is now.
+#[test]
+fn a_file_goes_back_with_what_is_said_of_it() {
+    let shown = |board: &Board| {
+        let is = json!(board.view("m"))["is"]["model"].clone();
+        (
+            is["asset"].clone(),
+            is["parts"].clone(),
+            is["plays"].clone(),
+        )
+    };
+    let drawn = || {
+        let mut board = Board::default();
+        board.has_model("data/1.glb", &[(0, Some("lid")), (1, Some("foot"))]);
+        board.has_model("data/2.glb", &[(5, Some("lid")), (6, Some("arm"))]);
+        let bring = |asset: &str, file: &str| json!({ "bring": { "asset": asset, "file": file, "seen": 1 } });
+        let parts =
+            json!([{ "node_index": 0, "hidden": true }, { "node_index": 1, "hidden": true }]);
+        let model = json!({ "add": { "node": "m", "is": { "model": { "asset": "one", "parts": parts } } } });
+        let first = json!([
+            bring("one", "data/1.glb"),
+            scene("yard"),
+            inside("yard", model)
+        ]);
+        board.hand(first).applied();
+        let swap = json!({ "set": { "node": "m", "name": "Two", "to": { "model": { "asset": "two", "plays": "walk" } } } });
+        let fell = board
+            .hand(json!([bring("two", "data/2.glb"), swap]))
+            .applied();
+        assert_eq!(fell, told(&[("m", "parts.1")]));
+        board
+    };
+    let mut board = drawn();
+    let before = json!([{ "node_index": 0, "hidden": true }, { "node_index": 1, "hidden": true }]);
+    assert_eq!(board.hand(undo(2)).applied(), []);
+    assert_eq!(shown(&board), (json!("one"), before, Json::Null));
+    let mut board = drawn();
+    let arm = json!([{ "node_index": 6, "part_name": "arm", "hidden": true }]);
+    board
+        .hand(json!([{ "set": { "node": "m", "to": { "model": { "parts": arm } } } }]))
+        .applied();
+    assert_eq!(board.hand(undo(2)).applied(), told(&[("m", "parts.6")]));
+    let parts = json!([{ "node_index": 5, "part_name": "lid", "hidden": true }, arm[0]]);
+    assert_eq!(shown(&board), (json!("two"), parts, Json::Null));
+    assert_eq!(json!(board.view("m")).get("name"), None);
+}

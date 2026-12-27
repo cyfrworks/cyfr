@@ -325,3 +325,24 @@ fn a_node_that_is_after_one_somewhere_else_is_told_where_that_went() {
     let after = json!([{ "place": { "node": "b", "at": { "after": "a" } } }]);
     assert_eq!(board.aqua(2, after).changed(), told(&[("a", "place")]));
 }
+
+/// Whoever adds something and says no place for it has it go last, whatever
+/// others have put there since they read.
+#[test]
+fn a_node_with_no_place_said_goes_last_beside_what_others_added_since() {
+    let mut board = Board::default();
+    board.hand(json!([note("a")])).applied();
+    board
+        .does(By::hand(person(2)), 1, json!([note("theirs")]))
+        .applied();
+    board.aqua(1, json!([note("mine")])).applied();
+    let order: Vec<_> = board.doc.within(None).map(|it| it.id.to_string()).collect();
+    assert_eq!(order, ["a", "theirs", "mine"]);
+    // After one that was put there since is another matter: it was not read.
+    let mut after = note("last");
+    after["add"]["at"] = json!({ "after": "theirs" });
+    assert_eq!(
+        board.aqua(1, json!([after])).changed(),
+        told(&[("theirs", "there")])
+    );
+}

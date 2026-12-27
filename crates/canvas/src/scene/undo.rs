@@ -6,7 +6,9 @@
 //!
 //! A piece is held against what happened since the batch it undoes. Whatever
 //! was written, attached or used since stays, and everything it would take
-//! with it stays too.
+//! with it stays too. So does a piece that needs one that stays: the canvas
+//! holds to its rules with whatever is put back, and nothing is put back that
+//! only went together with what is not.
 
 use std::collections::BTreeSet;
 
@@ -17,7 +19,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::ops::canvas::OutlinedKind;
 use crate::scene::doc::{Bag, Doc, Held, Mark, Node, Used, Weight, mark_as, mark_of};
 use crate::scene::draft::{Draft, News, Since, Step, Stop};
-use crate::scene::kinds;
+use crate::scene::{kinds, layout, needs};
 
 /// One node, and which of those that have had its id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,26 +117,205 @@ pub(crate) struct Piece {
     pub(crate) puts: Vec<Put>,
 }
 
+impl Piece {
+    /// The properties it writes, the last first.
+    fn values(&self) -> impl Iterator<Item = Written<'_>> {
+        self.puts.iter().rev().filter_map(|put| match put {
+            Put::Value {
+                node,
+                what,
+                value,
+                since,
+                place,
+                ..
+            } => Some(Written {
+                id: &node.id,
+                what,
+                value: value.as_ref(),
+                since: *since,
+                place: *place,
+            }),
+            Put::Place { .. } | Put::Restore { .. } | Put::Remove { .. } => None,
+        })
+    }
+
+    /// Whether it puts one of `ids` somewhere, or back.
+    fn places(&self, ids: &BTreeSet<&NodeId>) -> bool {
+        self.puts.iter().any(|put| match put {
+            Put::Place { node, .. } => ids.contains(&node.id),
+            Put::Restore { nodes } => nodes.iter().any(|it| ids.contains(&it.node.id)),
+            Put::Value { .. } | Put::Remove { .. } => false,
+        })
+    }
+}
+
+/// One property as a piece puts it back.
+struct Written<'p> {
+    id: &'p NodeId,
+    what: &'p str,
+    value: Option<&'p Json>,
+    since: Option<u64>,
+    place: Option<usize>,
+}
+
 impl Draft {
-    /// Puts back what `pieces` say, as far as nothing was done there since.
-    /// What is left as it is is told in `replaced`.
+    /// Puts back what `pieces` say, as far as nothing was done there since and
+    /// nothing of it needs what is left. What is left as it is is told in
+    /// `replaced`.
     pub(crate) fn undoes(&mut self, pieces: &[Piece]) -> Result<(), prima::Refusal> {
-        for piece in pieces.iter().rev() {
-            let mark = self.doc.mark();
-            let done = piece.puts.iter().rev().try_for_each(|put| self.undo(put));
-            match done {
-                Ok(()) => self.seals(),
-                Err(stop) => {
-                    self.doc.back_to(mark);
-                    self.settles(Err(stop))?;
-                }
+        let mut left: BTreeSet<usize> = BTreeSet::new();
+        loop {
+            let back = self.goes_back(pieces, &left)?;
+            let needing = self.needing(pieces, &back);
+            if needing.is_empty() {
+                break;
             }
+            // With these left too, another may need one of them.
+            left.extend(needing);
+            let mut doc = std::mem::take(&mut self.doc);
+            doc.back_to(0);
+            *self = Self::new(doc, self.by, self.since, std::mem::take(&mut self.sources));
         }
         // For an undo, what stops a piece stops no other.
         self.replaced = std::mem::take(&mut self.stops);
         let doc = &self.doc;
         self.touched.retain(|id| doc.has(id));
         Ok(())
+    }
+
+    /// Puts back each of `pieces` that nothing stops and that is none of
+    /// `left`, and answers which those are.
+    fn goes_back(
+        &mut self,
+        pieces: &[Piece],
+        left: &BTreeSet<usize>,
+    ) -> Result<BTreeSet<usize>, prima::Refusal> {
+        let mut back = BTreeSet::new();
+        for (nth, piece) in pieces.iter().enumerate().rev() {
+            if left.contains(&nth) {
+                self.leaves(piece)?;
+                continue;
+            }
+            let mark = self.doc.mark();
+            let done = piece.puts.iter().rev().try_for_each(|put| self.undo(put));
+            match done {
+                Ok(()) => {
+                    self.seals();
+                    back.insert(nth);
+                }
+                Err(Stop::Follows) => {
+                    self.doc.back_to(mark);
+                    self.leaves(piece)?;
+                }
+                Err(stop) => {
+                    self.doc.back_to(mark);
+                    self.settles(Err(stop))?;
+                }
+            }
+        }
+        Ok(back)
+    }
+
+    /// Tells that `piece` is left as it is, by whoever wrote that last.
+    fn leaves(&mut self, piece: &Piece) -> Result<(), prima::Refusal> {
+        for put in &piece.puts {
+            let (id, what) = match put {
+                Put::Value { node, what, .. } => (&node.id, what.as_str()),
+                Put::Place { node, .. } => (&node.id, "place"),
+                Put::Restore { nodes } => {
+                    for id in nodes.iter().map(|it| &it.node.id) {
+                        let gone = self.is_gone(id);
+                        self.settles(Err(Stop::News(gone)))?;
+                    }
+                    continue;
+                }
+                Put::Remove { nodes } => {
+                    for id in nodes.iter().map(|it| &it.id) {
+                        let there = self.stands(id, "place");
+                        self.settles(Err(Stop::News(there)))?;
+                    }
+                    continue;
+                }
+            };
+            let stands = self.stands(id, what);
+            self.settles(Err(Stop::News(stands)))?;
+        }
+        Ok(())
+    }
+
+    /// `what` of the node `id` as somebody wrote it last.
+    fn stands(&self, id: &NodeId, what: &str) -> News {
+        let node = self.doc.get(id);
+        let mark = node.and_then(|node| node.mark(what)).copied();
+        let (at, by) = mark.map_or((0, self.by), |it| (it.at, it.by));
+        self.news(id, what, at, by)
+    }
+
+    /// Which of the pieces that went `back` only went together with one that
+    /// did not: with them, what the canvas holds does not hold together.
+    fn needing(&self, pieces: &[Piece], back: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut needing = BTreeSet::new();
+        let back = || back.iter().rev().map(|nth| (*nth, &pieces[*nth]));
+        let writes = |id: &NodeId, is_it: &dyn Fn(&str) -> bool| {
+            let writes = |(nth, piece): (usize, &Piece)| {
+                let mut values = piece.values();
+                values
+                    .any(|it| it.id == id && is_it(it.what))
+                    .then_some(nth)
+            };
+            back().filter_map(writes).collect::<Vec<_>>()
+        };
+        let before = self.doc.before();
+        for id in &self.touched {
+            let node = self.doc.get(id);
+            if node.is_none_or(|node| needs::hold(&self.doc, node).is_ok()) {
+                continue;
+            }
+            // Each that holds with those before it goes back all the same.
+            let Some(mut held) = before.get(id).copied().flatten().cloned() else {
+                continue;
+            };
+            for (nth, piece) in back() {
+                let mut tried = held.clone();
+                for it in piece.values().filter(|it| it.id == id) {
+                    self.has_back(&mut tried, &it);
+                }
+                if needs::hold(&self.doc, &tried).is_ok() {
+                    held = tried;
+                } else {
+                    needing.insert(nth);
+                }
+            }
+        }
+        for (id, what) in self.without_parts() {
+            needing.extend(writes(&id, &|it| it == what));
+        }
+        for id in self
+            .touched
+            .iter()
+            .filter(|it| layout::comes_back(&self.doc, it))
+        {
+            needing.extend(writes(id, &|it| matches!(it, "align_to" | "from" | "to")));
+        }
+        for wrong in needs::misnamed(&self.doc, &self.touched) {
+            needing.extend(writes(&wrong.node, &|it| it == wrong.what));
+            let mut ends = vec![&wrong.node];
+            if let Some(held) = &wrong.held {
+                needing.extend(writes(held, &|it| {
+                    it == "asset" || it.starts_with("params.")
+                }));
+                ends.push(held);
+            }
+            // Either may be somewhere else, by itself or with what it is in.
+            let above = ends
+                .iter()
+                .flat_map(|id| self.doc.above(id))
+                .map(|it| &it.id);
+            let ends: BTreeSet<&NodeId> = above.chain(ends.iter().copied()).collect();
+            let placed = back().filter(|(_, piece)| piece.places(&ends));
+            needing.extend(placed.map(|(nth, _)| nth));
+        }
+        needing
     }
 
     /// The node that is the one `was`, or why it is not there.
@@ -165,6 +346,7 @@ impl Draft {
                     return Ok(());
                 }
                 self.touches(&node.id, what)?;
+                self.touches_what_it_shows(&node.id, what, value.as_ref())?;
                 holds.iter().try_for_each(|it| self.still(it).map(drop))?;
                 if let Some(value) = value {
                     self.names(&node.id, what, value)?;
@@ -200,6 +382,34 @@ impl Draft {
         }
     }
 
+    /// Asks for what goes with the property `what` of `id` as that becomes
+    /// `value`: with another file, all that is said of the parts of the one it
+    /// shows, and what that was made from; with no parameter, every control
+    /// that moves it.
+    fn touches_what_it_shows(&mut self, id: &NodeId, what: &str, value: Option<&Json>) -> Step<()> {
+        let shows = |asset: Option<&str>| Some(self.doc.assets.get(asset?)?.blob);
+        let now = self.doc.get(id).and_then(|node| node.text(what));
+        if what == "asset" && shows(now) != shows(value.and_then(Json::as_str)) {
+            let parts = self.doc.get(id).map(|node| node.bag.held().marks.keys());
+            let parts = parts.into_iter().flatten();
+            let parts = parts.filter(|it| it.starts_with("parts.") || *it == "made_from");
+            for part in parts.cloned().collect::<Vec<_>>() {
+                self.touches(id, &part)?;
+            }
+            for (holder, what, ..) in self.holds_on_parts(id) {
+                self.touches(&holder, &what)?;
+            }
+        }
+        if value.is_none()
+            && let Some(moves) = self.controls_of(id, what).first()
+        {
+            self.touches_all(moves)?;
+            // It is of the batch itself, and was left.
+            return Err(Stop::Follows);
+        }
+        Ok(())
+    }
+
     /// That `id` is somewhere else than it was.
     fn is_moved(&self, id: &NodeId) -> Stop {
         let node = self.doc.get(id);
@@ -227,18 +437,33 @@ impl Draft {
             return Ok(());
         };
         let mut node = node.clone();
+        let written = Written {
+            id,
+            what,
+            value: value.as_ref(),
+            since,
+            place,
+        };
+        self.has_back(&mut node, &written);
+        self.doc.put(node);
+        Ok(())
+    }
+
+    /// Has `node` hold again what `written` says that it did.
+    fn has_back(&self, node: &mut Node, written: &Written<'_>) {
+        let Written {
+            what, value, place, ..
+        } = *written;
         let mark = Mark {
             at: self.revision,
             by: self.by,
-            made: since.unwrap_or(self.revision),
+            made: written.since.unwrap_or(self.revision),
         };
         if place.is_some() {
             // An entry comes back where it was among the others.
-            self.writes(&mut node, what, None, mark, None);
+            self.writes(node, what, None, mark, None);
         }
-        self.writes(&mut node, what, value, mark, place);
-        self.doc.put(node);
-        Ok(())
+        self.writes(node, what, value.cloned(), mark, place);
     }
 
     fn restores(&mut self, nodes: &[Snapshot]) -> Step<()> {

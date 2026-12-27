@@ -255,9 +255,20 @@ fn held() -> Board {
 #[test]
 fn an_asset_that_is_replaced_carries_over_what_its_names_say() {
     let mut board = held();
-    board
-        .hand(json!([bring("two", "data/2.glb"), shows("m", "two")]))
-        .applied();
+    // What fell is told to whoever did it, though nobody wrote it since.
+    let fell = [
+        ("m", "parts.2"),
+        ("m", "parts.4"),
+        ("foot", "about"),
+        ("nameless", "about"),
+    ];
+    let swap = json!([bring("two", "data/2.glb"), shows("m", "two")]);
+    assert_eq!(held().aqua(1, swap.clone()).applied(), told(&fell));
+    let Ok(Outcome::Done(done)) = board.tries(By::hand(person(1)), 1, &swap) else {
+        panic!("it is done")
+    };
+    assert!(done.replaced.iter().all(|it| it.at == 1));
+    assert_eq!(board.hand(swap).applied(), told(&fell));
     let m = board.doc.get(&id("m")).unwrap();
     assert_eq!(
         m.props()["parts"],
@@ -304,9 +315,15 @@ fn an_asset_is_not_replaced_by_a_turn_under_a_newer_override_or_hold() {
         board.aqua(1, swap.clone()).changed(),
         told(&[("m", "parts.4")])
     );
+    // What a hand writes over is told, and what fell with the file besides.
     assert_eq!(
         board.does(By::hand(person(2)), 1, swap.clone()).applied(),
-        told(&[("m", "parts.4")])
+        told(&[
+            ("m", "parts.4"),
+            ("m", "parts.2"),
+            ("foot", "about"),
+            ("nameless", "about")
+        ])
     );
     let mut board = held();
     let elsewhere = json!([{ "set": { "node": "foot", "to": { "annotation": { "about": { "node": "m", "node_index": 3 } } } } }]);
@@ -391,6 +408,25 @@ fn a_result_of_an_earlier_recipe_or_of_none_is_not_taken() {
         board.aqua(2, result(Some(&source))).changed(),
         told(&[("plate", "made_from")])
     );
+    // What the batch takes back it does not say, and what it says last counts.
+    let mut takes_back = result(Some(&source));
+    let ops = takes_back.as_array_mut().unwrap();
+    ops.push(json!({ "set": { "node": "plate", "without": ["made_from"] } }));
+    let mut fits = plate();
+    files(&mut fits);
+    assert_eq!(
+        fits.hand(takes_back).changed(),
+        told(&[("plate", "made_from")])
+    );
+    let mut says_later = result(Some(&another));
+    let ops = says_later.as_array_mut().unwrap();
+    let says = json!({ "set": { "node": "plate", "to": { "model": { "made_from": source } } } });
+    ops.push(says);
+    fits.hand(says_later).applied();
+    assert_eq!(fits.view("plate").stale, Some(false));
+    // It is of that file, and no word of the one there is next.
+    let next = json!([bring("r2", "data/2.glb"), shows("plate", "r2")]);
+    assert_eq!(fits.hand(next).changed(), told(&[("plate", "made_from")]));
     // Undone, what was made from it fits again.
     board.hand(json!([{ "undo": 2 }])).applied();
     assert_eq!(board.view("plate").source.as_deref(), Some(source.as_str()));

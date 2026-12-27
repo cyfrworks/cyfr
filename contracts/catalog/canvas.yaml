@@ -142,8 +142,9 @@ operations:
         required: [revision, replaced, more]
         properties:
           revision: { $ref: "#/$defs/Revision" }
-          # What was written after `base`, and this wrote over; of an undo,
-          # what was written since and it left as it is.
+          # What was written after `base`, and this wrote over; and, whenever
+          # it was written, what was said of a part that a model's next file
+          # does not have. Of an undo, what it left as it is.
           replaced:
             type: array
             maxItems: 64

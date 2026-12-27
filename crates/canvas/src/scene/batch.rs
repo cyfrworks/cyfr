@@ -39,7 +39,8 @@ pub(crate) struct Done {
     pub(crate) doc: Doc,
     pub(crate) revision: u64,
     pub(crate) by: By,
-    /// What was newer and is written over, or, of an undo, is left.
+    /// What was newer and is written over, and what fell with a file it was
+    /// of; or, of an undo, what is left.
     pub(crate) replaced: Vec<News>,
     /// What undoes it.
     pub(crate) pieces: Vec<Piece>,
@@ -106,7 +107,9 @@ pub(crate) fn apply(
     }
     if draft.stops.is_empty() {
         draft.holds_results();
-        draft.holds_parts();
+        let missing = draft.without_parts();
+        let missing = missing.iter().map(|(id, what)| draft.news(id, what, 0, by));
+        draft.stops = draft.stops.iter().cloned().chain(missing).collect();
     }
     if !draft.stops.is_empty() {
         return Ok(draft.changed());
@@ -190,26 +193,25 @@ impl Draft {
             !(kinds::is_keyed(name) && value.as_array().is_some_and(Vec::is_empty))
         });
         self.adds(&id, kind, add.at.as_ref(), props)?;
-        self.gives_result(&id, &add.is);
+        self.gives_result(id, &add.is);
         Ok(())
     }
 
-    /// Remembers that the batch gives the model `id` an asset, for its source
-    /// is only known once the batch is done.
-    fn gives_result(&mut self, id: &NodeId, kind: &Kind) {
-        if let Kind::Model(model) = kind
-            && model.asset.is_some()
-        {
-            self.results.insert(id.clone(), model.made_from.clone());
+    /// Remembers that the batch gives the model `id` an asset: what that is
+    /// of, and what it is said to be of, is only known once the batch is done.
+    fn gives_result(&mut self, id: NodeId, kind: &Kind) {
+        if matches!(kind, Kind::Model(model) if model.asset.is_some()) {
+            self.results.insert(id);
         }
     }
 
+    /// Each property is a piece of its own in what undoes it.
     fn set(&mut self, set: &Set) -> Step<()> {
         let id = Self::id(&set.node)?;
         self.touched.insert(id.clone());
         let node = self.named(&id)?;
         let kind = node.kind;
-        let to = match &set.to {
+        let mut to = match &set.to {
             Some(to) => {
                 let (named, props) = kinds::untyped(to).ok_or(no::INCONSISTENT)?;
                 if named != kind {
@@ -235,6 +237,19 @@ impl Draft {
         if let Some(align) = &set.align_to {
             self.writes_one(&id, "align_to", Some(untyped(align)?))?;
         }
+        // A result and what it says it was made from are one claim, and go
+        // back as one, with whatever was carried over to it.
+        let asset = to.remove("asset").filter(|_| kind == OutlinedKind::Model);
+        if let Some(asset) = asset.as_ref().and_then(Json::as_str) {
+            self.touches(&id, "asset")?;
+            self.names(&id, "asset", &Json::from(asset))?;
+            self.reassigns(&id, asset)?;
+            if let Some(made_from) = to.remove("made_from") {
+                self.touches(&id, "made_from")?;
+                self.puts(&id, "made_from", Some(made_from))?;
+            }
+            self.seals();
+        }
         for (name, value) in to {
             match value {
                 Json::Array(entries) if kinds::is_keyed(&name) => {
@@ -243,19 +258,14 @@ impl Draft {
                         self.merges(&id, &format!("{name}.{key}"), entry)?;
                     }
                 }
-                Json::String(asset) if name == "asset" && kind == OutlinedKind::Model => {
-                    self.touches(&id, "asset")?;
-                    self.names(&id, "asset", &Json::from(asset.as_str()))?;
-                    self.reassigns(&id, &asset)?;
-                }
                 value => self.writes_one(&id, &name, Some(value))?,
             }
         }
-        if let Some(to) = &set.to {
-            self.gives_result(&id, to);
-        }
         for what in set.without.iter().flatten() {
             self.takes_out(&id, kind, what)?;
+        }
+        if let Some(to) = &set.to {
+            self.gives_result(id, to);
         }
         Ok(())
     }
@@ -265,7 +275,9 @@ impl Draft {
         if let Some(value) = &value {
             self.names(id, what, value)?;
         }
-        self.puts(id, what, value)
+        self.puts(id, what, value)?;
+        self.seals();
+        Ok(())
     }
 
     /// Writes the members `given` gives, and leaves the others as they are.
@@ -296,15 +308,17 @@ impl Draft {
             vec![what.to_owned()]
         };
         for what in whole {
-            let moved_by = self.controls_of(id, &what);
-            self.removes(&moved_by)?;
+            for moved_by in self.controls_of(id, &what) {
+                self.removes(&[moved_by])?;
+                self.seals();
+            }
             self.writes_one(id, &what, None)?;
         }
         Ok(())
     }
 
     /// The controls that move the parameter `what` of `id`.
-    fn controls_of(&self, id: &NodeId, what: &str) -> Vec<NodeId> {
+    pub(crate) fn controls_of(&self, id: &NodeId, what: &str) -> Vec<NodeId> {
         let Some(param) = what.strip_prefix("params.") else {
             return Vec::new();
         };
@@ -361,19 +375,24 @@ impl Draft {
         }
     }
 
-    /// Whether each asset the batch gave a model with a recipe was made from
-    /// what that recipe says now. One of an earlier recipe, or one that does
-    /// not say, is not taken.
+    /// Whether each asset the batch gave a model with a recipe is said to be
+    /// made from what that recipe is, both as the batch leaves them. One of an
+    /// earlier recipe is not taken, and neither is one of which the batch does
+    /// not say, or takes back what it said.
     fn holds_results(&mut self) {
         let results = std::mem::take(&mut self.results);
-        for (id, made_from) in &results {
-            let Some(node) = self.doc.get(id) else {
+        for id in &results {
+            let Some(node) = self.doc.get(id).filter(|it| it.text("asset").is_some()) else {
                 continue;
             };
             let Some(source) = digests::source(node) else {
                 continue;
             };
-            if made_from.as_deref().map(Digest::parse) == Some(Ok(source)) {
+            let is_said = node
+                .mark("made_from")
+                .is_some_and(|it| it.at == self.revision);
+            let made_from = node.text("made_from").filter(|_| is_said);
+            if made_from.map(Digest::parse) == Some(Ok(source)) {
                 continue;
             }
             // Whoever wrote the recipe or a parameter last.
@@ -387,9 +406,9 @@ impl Draft {
         self.results = results;
     }
 
-    /// Whether each part and each movement the batch names of a model is one
-    /// of the file that model shows then.
-    fn holds_parts(&mut self) {
+    /// Each part and each movement that the batch names of a model and that is
+    /// none of the file that model shows then.
+    pub(crate) fn without_parts(&self) -> Vec<(NodeId, String)> {
         let mut missing = Vec::new();
         for node in self.touched.iter().filter_map(|id| self.doc.get(id)) {
             let written = |what: &str| node.mark(what).is_some_and(|it| it.at == self.revision);
@@ -410,11 +429,11 @@ impl Draft {
                     _ => true,
                 };
                 if !is_there {
-                    missing.push(self.news(&node.id, &what, 0, self.by));
+                    missing.push((node.id.clone(), what));
                 }
             }
         }
-        self.stops.extend(missing);
+        missing
     }
 
     /// What of the canvas is another now since something it is told with is:

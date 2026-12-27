@@ -6,7 +6,7 @@
 //! it follows from: that set, and not the list of operations, is what is
 //! held against what was written since, and against locks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use prima::canvas::NodeId;
 use prima::{Refusal, ScopeSet};
@@ -89,7 +89,7 @@ pub(crate) struct Draft {
     missing: BTreeSet<NodeId>,
     /// Those it removes.
     removed: BTreeSet<NodeId>,
-    /// What stops it, and what it wrote over.
+    /// What stops it, and what it wrote over or let fall.
     pub(crate) stops: Vec<News>,
     pub(crate) replaced: Vec<News>,
     /// What undoes it, piece by piece in the order they were done.
@@ -98,8 +98,8 @@ pub(crate) struct Draft {
     puts: Vec<Put>,
     /// The nodes it touched, whatever became of them.
     pub(crate) touched: BTreeSet<NodeId>,
-    /// The models it gave an asset, and the source each says it is of.
-    pub(crate) results: BTreeMap<NodeId, Option<String>>,
+    /// The models it gave an asset.
+    pub(crate) results: BTreeSet<NodeId>,
     pub(crate) known: Known,
 }
 
@@ -119,7 +119,7 @@ impl Draft {
             pieces: Vec::new(),
             puts: Vec::new(),
             touched: BTreeSet::new(),
-            results: BTreeMap::new(),
+            results: BTreeSet::new(),
             known: Known::new(),
         }
     }
@@ -247,9 +247,19 @@ impl Draft {
         Ok(())
     }
 
+    /// Tells that `what` of the node `id` is let fall, whenever it was written:
+    /// what it was of is there no more.
+    fn falls(&mut self, id: &NodeId, what: &str) {
+        let mark = self.doc.get(id).and_then(|node| node.mark(what)).copied();
+        let news = mark.map(|it| self.news(id, what, it.at, it.by));
+        if let Some(news) = news.filter(|it| !self.replaced.contains(it)) {
+            self.replaced.push(news);
+        }
+    }
+
     /// The same for everything of the node `id`, and for what people did
     /// with it: it goes as a whole.
-    fn touches_all(&mut self, id: &NodeId) -> Step<()> {
+    pub(crate) fn touches_all(&mut self, id: &NodeId) -> Step<()> {
         let Some(node) = self.doc.get(id) else {
             return Ok(());
         };
@@ -396,12 +406,14 @@ impl Draft {
         let inside = at.and_then(|it| it.inside.as_deref());
         let inside = inside.map(Self::id).transpose()?;
         self.holds_kind(inside.as_ref(), kind)?;
-        // Without a spot it is last, and with one that names nothing before
-        // it, first.
-        let after = match at {
-            None => self.last_in(inside.as_ref(), id),
-            Some(spot) => spot.after.as_deref().map(Self::id).transpose()?,
+        let Some(spot) = at else {
+            // Last, whatever that comes after: its writer names none of it.
+            let last = self.doc.within(None).next_back();
+            let last = last.map(|it| it.id.clone());
+            return Ok((None, self.order_after(None, last.as_ref(), id)));
         };
+        // One that names nothing before it is first.
+        let after = spot.after.as_deref().map(Self::id).transpose()?;
         if let Some(after) = &after {
             if after == id {
                 return Err(no::HOLDS_ITSELF.into());
@@ -415,11 +427,6 @@ impl Draft {
         }
         let order = self.order_after(inside.as_ref(), after.as_ref(), id);
         Ok((inside, order))
-    }
-
-    fn last_in(&self, inside: Option<&NodeId>, but: &NodeId) -> Option<NodeId> {
-        let mut last = self.doc.within(inside).rev();
-        last.find(|it| it.id != *but).map(|it| it.id.clone())
     }
 
     /// Fails unless `container`, or the board itself, holds things of `kind`.
@@ -673,7 +680,8 @@ impl Draft {
 
     /// Gives the model `id` another asset: each of its overrides and each hold
     /// on a part of it goes to the part of the new file that has its name, if
-    /// that name is one part's alone in both, and is dropped otherwise.
+    /// that name is one part's alone in both, and is dropped otherwise, which
+    /// is told.
     pub(crate) fn reassigns(&mut self, id: &NodeId, asset: &str) -> Step<()> {
         let old = self.doc.get(id).and_then(|node| node.text("asset"));
         let old = old.and_then(|old| self.doc.assets.get(old)).cloned();
@@ -708,6 +716,9 @@ impl Draft {
         // All are let go of before any is put: one may go where another was.
         for part in &parts {
             if let Some(at) = place(part) {
+                if goes_to(at).is_none() {
+                    self.falls(id, &format!("parts.{at}"));
+                }
                 self.puts(id, &format!("parts.{at}"), None)?;
             }
         }
@@ -724,11 +735,9 @@ impl Draft {
         Ok(())
     }
 
-    fn carries_holds(
-        &mut self,
-        id: &NodeId,
-        goes_to: &impl Fn(u64) -> Option<(u64, String)>,
-    ) -> Step<()> {
+    /// Every hold on a part of the model `id`: whose it is, as what, and the
+    /// part.
+    pub(crate) fn holds_on_parts(&self, id: &NodeId) -> Vec<(NodeId, String, Json, u64)> {
         let mut holds = Vec::new();
         for holder in self.doc.holders(id) {
             for (what, value) in kinds::each(holder.props()) {
@@ -738,8 +747,19 @@ impl Draft {
                 }
             }
         }
-        for (holder, what, mut value, part) in holds {
+        holds
+    }
+
+    fn carries_holds(
+        &mut self,
+        id: &NodeId,
+        goes_to: &impl Fn(u64) -> Option<(u64, String)>,
+    ) -> Step<()> {
+        for (holder, what, mut value, part) in self.holds_on_parts(id) {
             self.touches(&holder, &what)?;
+            if goes_to(part).is_none() {
+                self.falls(&holder, &what);
+            }
             let hold = if what.starts_with("rows.") {
                 value.get_mut("about")
             } else {

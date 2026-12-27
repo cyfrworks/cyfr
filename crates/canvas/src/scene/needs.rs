@@ -170,9 +170,24 @@ pub(crate) fn hold(doc: &Doc, node: &Node) -> Result<(), Refusal> {
     }
 }
 
+/// A property that names what is not there, or what it may not.
+pub(crate) struct Misnamed {
+    pub(crate) node: NodeId,
+    pub(crate) what: String,
+    /// The node it names, if it names one.
+    pub(crate) held: Option<NodeId>,
+    why: Refusal,
+}
+
 /// Holds every node the batch touched, and every one that holds on to one of
 /// those, to naming what there is and what it may.
 pub(crate) fn hold_names(doc: &Doc, touched: &BTreeSet<NodeId>) -> Result<(), Refusal> {
+    let first = misnamed(doc, touched).into_iter().next();
+    first.map_or(Ok(()), |it| Err(it.why))
+}
+
+/// Every property of those that does not.
+pub(crate) fn misnamed(doc: &Doc, touched: &BTreeSet<NodeId>) -> Vec<Misnamed> {
     let mut asked: BTreeSet<&NodeId> = BTreeSet::new();
     for id in touched {
         let within = doc.below(id).into_iter().map(|node| &node.id);
@@ -181,34 +196,43 @@ pub(crate) fn hold_names(doc: &Doc, touched: &BTreeSet<NodeId>) -> Result<(), Re
             asked.extend(doc.holders(id).map(|node| &node.id));
         }
     }
-    let revision = doc.revision + 1;
+    let mut misnamed = Vec::new();
     for node in asked.into_iter().filter_map(|id| doc.get(id)) {
-        let scene = doc.scene_of(&node.id).map(|it| &it.id);
         for (what, value) in kinds::each(node.props()) {
-            names_what_there_is(doc, node, &what, value)?;
-            let Some(holding) = kinds::holding(&what, value) else {
-                continue;
-            };
-            let held = NodeId::parse(holding.node).ok();
-            let held = held.and_then(|id| doc.get(&id)).ok_or(no::NAMES_NOTHING)?;
-            let there = doc.scene_of(&held.id).map(|it| &it.id);
-            match (node.kind, what.as_str()) {
-                // A length is between two places of one space, and a scene
-                // opens at a camera of its own.
-                (OutlinedKind::Measure, _) if there != scene => return Err(no::INCONSISTENT),
-                (_, "opens_at") if there != Some(&node.id) => return Err(no::INCONSISTENT),
-                // Two that were moved apart since are each where they are.
-                (_, "align_to")
-                    if held.inside != node.inside
-                        && node.mark("align_to").is_some_and(|it| it.at == revision) =>
-                {
-                    return Err(no::APART);
-                }
-                _ => {}
+            if let Err(why) = names(doc, node, &what, value) {
+                let held = kinds::holding(&what, value);
+                misnamed.push(Misnamed {
+                    node: node.id.clone(),
+                    held: held.and_then(|it| NodeId::parse(it.node).ok()),
+                    what,
+                    why,
+                });
             }
         }
     }
-    Ok(())
+    misnamed
+}
+
+/// Holds `what` of `node` to naming what there is and what it may.
+fn names(doc: &Doc, node: &Node, what: &str, value: &Json) -> Result<(), Refusal> {
+    names_what_there_is(doc, node, what, value)?;
+    let Some(holding) = kinds::holding(what, value) else {
+        return Ok(());
+    };
+    let held = NodeId::parse(holding.node).ok();
+    let held = held.and_then(|id| doc.get(&id)).ok_or(no::NAMES_NOTHING)?;
+    let scene = doc.scene_of(&node.id).map(|it| &it.id);
+    let there = doc.scene_of(&held.id).map(|it| &it.id);
+    let is_new = |what: &str| node.mark(what).is_some_and(|it| it.at > doc.revision);
+    match (node.kind, what) {
+        // A length is between two places of one space, and a scene opens at a
+        // camera of its own.
+        (OutlinedKind::Measure, _) if there != scene => Err(no::INCONSISTENT),
+        (_, "opens_at") if there != Some(&node.id) => Err(no::INCONSISTENT),
+        // Two that were moved apart since are each where they are.
+        (_, "align_to") if held.inside != node.inside && is_new("align_to") => Err(no::APART),
+        _ => Ok(()),
+    }
 }
 
 /// The assets, the part and the parameter that `what` names are there, and
