@@ -234,27 +234,65 @@ async fn what_is_gone_or_is_nobodys_any_more_is_passed() {
     assert!(home.texts(&memory, me(), "guest").await.is_empty());
 }
 
-/// A turn that waited is forgotten, goes on from its card and ends again:
-/// nothing of it is remembered, however often.
+/// A turn that waits is forgotten, goes on from its card, waits once more and
+/// ends for good: nothing of it is remembered, however often it is heard of.
 #[tokio::test]
 async fn a_turn_that_was_forgotten_stays_forgotten() {
     let home = Home::new().await;
-    let of = |revision, text| {
-        home.memory(FakeCaptureSource::default().turn(own(), turn(revision, text, ScopeSet::new())))
-    };
+    let of = |turn| home.memory(FakeCaptureSource::default().turn(own(), turn));
     home.ends_turn(turn_id(), 1).await;
-    let first = of(1, "Called note.add. Waits for its person.");
+    let first = of(waiting(1, "Called note.add. Waits.", ScopeSet::new()));
     first.catches_up().await.unwrap();
     let this = || json!({ "memory": turn_id().to_string() });
     assert_eq!(home.forgets(&first, me(), this()).await, Ok(true));
-    for revision in 2..=3 {
-        home.ends_turn(turn_id(), revision).await;
-        let again = of(revision, "Called note.add. Answered.");
+    for goes_on in [
+        waiting(2, "Called note.add. Waits.", ScopeSet::new()),
+        turn(3, "Called note.add. Answered.", ScopeSet::new()),
+    ] {
+        home.ends_turn(turn_id(), goes_on.revision.0).await;
+        let again = of(goes_on);
         again.catches_up().await.unwrap();
         assert!(home.texts(&again, me(), "note").await.is_empty());
         let (listed, _) = home.lists(&again, me(), json!({})).await.unwrap();
         assert!(listed.is_empty());
         assert_eq!(home.forgets(&again, me(), this()).await, Ok(false));
+    }
+}
+
+/// A schedule's run asks others for what it says, and says one thing. Each of
+/// those was waited for by the run that asked.
+#[tokio::test]
+async fn what_a_schedules_run_asked_others_for_is_not_remembered() {
+    for origin in [Origin::Schedule, Origin::Webhook] {
+        let home = Home::new().await;
+        let returned = |text: &str| RunEnd::Completed(Value::Text(text.to_owned()));
+        let ran = |number, parent, end| RunView {
+            id: RunId::mint(1, numbered(number)),
+            origin,
+            parent,
+            ..run(end, ScopeSet::new())
+        };
+        let whole = ran(1, None, returned("Good morning. Rain at noon."));
+        let part = |number| ran(number, Some(whole.id), returned("rain rain rain"));
+        let failed = ran(4, Some(whole.id), RunEnd::Uncertain);
+        let runs = [part(2), part(3), failed, whole.clone()];
+        let ids = runs.each_ref().map(|run| run.id);
+        let runs = runs
+            .into_iter()
+            .fold(FakeRuns::default(), |all, run| all.run(own(), run));
+        let memory = home.memory_with(FakeCaptureSource::default(), runs);
+        home.commits(move |tx| {
+            let grant = arca::testkit::athanor(tx, mine());
+            let rows = tx.athanor(&grant);
+            ids.into_iter().try_for_each(|id| run_ended(&rows, id))
+        })
+        .await;
+        memory.catches_up().await.unwrap();
+        let (listed, _) = home.lists(&memory, me(), json!({})).await.unwrap();
+        let texts: Vec<_> = listed.into_iter().map(|it| it.text).collect();
+        let of = |what: &str| format!("r:local.weather:1.0.0 today {what}");
+        let said = of("returned: Good morning. Rain at noon.");
+        assert_eq!(texts, [said, of("may or may not have been done.")]);
     }
 }
 

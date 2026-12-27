@@ -1,9 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 CYFR Works Inc.
 
--- Every set of scopes that something remembered was written from, numbered from
--- 1 in the scope it is remembered in. Few things have a set of their own, and
--- which sets may be shown is decided once for each and not for each thing.
+-- Every set of scopes that something remembered was written from, numbered in
+-- the scope it is remembered in: each new one by the least number that is free.
+-- Few things have a set of their own, and which sets may be shown is decided
+-- once for each and not for each thing. A set goes with the last thing of it.
 CREATE TABLE aqua_memory_sources (
     scope_id      TEXT    NOT NULL,
     number        INTEGER NOT NULL,
@@ -33,6 +34,9 @@ CREATE TABLE aqua_memory_items (
     sources         INTEGER NOT NULL,
     -- That of what it was learned from. What is published is of this one.
     revision        INTEGER NOT NULL,
+    -- Whether what it was learned from is still to be heard of again: a turn that
+    -- waits for its person goes on and ends once more.
+    waits           INTEGER NOT NULL CHECK (waits IN (0, 1)),
     -- The fence of the home's lease that it was published under.
     published_fence INTEGER,
     at              INTEGER NOT NULL,
@@ -62,8 +66,9 @@ CREATE TABLE aqua_memory_vectors (
 
 CREATE INDEX aqua_memory_vectors_newest ON aqua_memory_vectors (scope_id, embedder, place);
 
--- What was forgotten, by what it was learned from: a turn that goes on from a
--- card ends again, and is not learned again.
+-- What was forgotten while it was still to be heard of again, by what it was
+-- learned from: it is not learned again. Each goes once that was heard for the
+-- last time.
 CREATE TABLE aqua_memory_forgotten (
     scope_id     TEXT NOT NULL,
     source_event TEXT NOT NULL,

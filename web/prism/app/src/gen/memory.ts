@@ -55,7 +55,7 @@ export const operations = {
         "memory": "Memory",
         "thread": "Thread"
       },
-      "sentence": "It is remembered no more, and one of a shared thread by nobody there. What it was learned from stays.",
+      "sentence": "It is remembered no more. In a shared thread, that is so for everyone there.",
       "title": "Forget this"
     }
   },

@@ -143,29 +143,37 @@ impl Open {
     /// What the things of `rows` were written from, and what of it is shown.
     fn sources(&self, rows: &impl ScopedRead) -> Result<Sources, Refusal> {
         let sets: Vec<SourcesRow> = rows.many(SOURCES, ())?;
-        let shows = |set: &SourcesRow| u8::from(self.shows(rows.scope(), &set.scopes));
-        Ok(Sources {
-            shown: sets.iter().map(shows).collect(),
-            sets: sets.into_iter().map(|set| set.scopes).collect(),
-        })
+        let mut sources = Sources::default();
+        for SourcesRow { number, scopes } in sets {
+            let at = usize::try_from(number)
+                .ok()
+                .and_then(|at| at.checked_sub(1));
+            let at = at.ok_or(NO_SET)?;
+            sources.shown.resize(at + 1, 0);
+            sources.shown[at] = u8::from(self.shows(rows.scope(), &scopes));
+            sources.sets.insert(number, scopes);
+        }
+        Ok(sources)
     }
 }
 
-/// Every set that things of one scope were written from, each at the place of
-/// its number: they are numbered from 1, and none is ever deleted by itself.
+const NO_SET: StoreError = StoreError::Corrupt {
+    statement: "sources",
+};
+
+/// Every set that things of one scope were written from.
+#[derive(Default)]
 struct Sources {
-    sets: Vec<ScopeSet>,
-    /// 1 for each that is shown.
+    /// Each by its number.
+    sets: BTreeMap<u64, ScopeSet>,
+    /// 1 for each that is shown, at the place of its number: they are numbered
+    /// from 1, and a number is free only while there is none for it.
     shown: Vec<u8>,
 }
 
 impl Sources {
     fn hit(&self, row: ItemRow, learned_in: ScopeId, words: &Words) -> Result<MemoryHit, Refusal> {
-        let at = usize::try_from(row.sources).ok();
-        let set = at.and_then(|at| self.sets.get(at.checked_sub(1)?));
-        let set = set.ok_or(StoreError::Corrupt {
-            statement: "sources",
-        })?;
+        let set = self.sets.get(&row.sources).ok_or(NO_SET)?;
         Ok(MemoryHit {
             source: row.source,
             kind: row.kind,

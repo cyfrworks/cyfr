@@ -105,7 +105,7 @@ operations:
       absent: { type: object, additionalProperties: false, properties: {} }
     words:
       title: Forget this
-      sentence: It is remembered no more, and one of a shared thread by nobody there. What it was learned from stays.
+      sentence: It is remembered no more. In a shared thread, that is so for everyone there.
       labels: { memory: Memory, thread: Thread }
 
 $defs:

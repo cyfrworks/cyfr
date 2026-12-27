@@ -256,6 +256,35 @@ async fn one_thing_is_forgotten_by_whoever_may_open_it() {
     assert_eq!(home.forgets(&memory, me(), unseen).await, Ok(true));
 }
 
+/// What is learned once something was forgotten may have the number of its set:
+/// it is shown by what itself was written from.
+#[tokio::test]
+async fn what_was_forgotten_says_nothing_of_what_is_learned_since() {
+    let home = Home::new().await;
+    let source = FakeCaptureSource::default()
+        .message(
+            own(),
+            message_of(1, "from the studio", drawn_from([studio()])),
+        )
+        .message(own(), message_of(2, "from the pair", drawn_from([pair()])))
+        .message(own(), message_of(3, "from nowhere", ScopeSet::new()))
+        .message(
+            own(),
+            message_of(4, "from the studio again", drawn_from([studio()])),
+        );
+    let memory = home.memory(source);
+    home.says(own(), [message_id(1), message_id(2)]).await;
+    memory.catches_up().await.unwrap();
+    let this = json!({ "memory": message_id(1).to_string() });
+    assert_eq!(home.forgets(&memory, me(), this).await, Ok(true));
+    home.says(own(), [message_id(3), message_id(4)]).await;
+    memory.catches_up().await.unwrap();
+    let found = ["from nowhere", "from the pair", "from the studio again"];
+    assert_eq!(home.texts(&memory, me(), "from").await, found);
+    home.rights.unseat(me(), studio());
+    assert_eq!(home.texts(&memory, me(), "from").await, found[..2]);
+}
+
 #[tokio::test]
 async fn no_more_is_found_than_was_asked_for() {
     let home = Home::new().await;

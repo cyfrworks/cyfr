@@ -229,6 +229,15 @@ pub(crate) fn turn(revision: u64, text: &str, sources: ScopeSet) -> CapturedTurn
         revision: Revision(revision),
         text: text.to_owned(),
         source_scopes: sources,
+        waits: false,
+    }
+}
+
+/// The same, which waits for its person.
+pub(crate) fn waiting(revision: u64, text: &str, sources: ScopeSet) -> CapturedTurn {
+    CapturedTurn {
+        waits: true,
+        ..turn(revision, text, sources)
     }
 }
 

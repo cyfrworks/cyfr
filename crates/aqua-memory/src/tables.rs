@@ -32,7 +32,7 @@ arca::domain! {
 
 arca::statements! { AquaMemoryTables;
     ADD_ITEM = insert aqua_memory_items (
-        source_event, kind, place, text, captured, sources, revision, at
+        source_event, kind, place, text, captured, sources, revision, waits, at
     );
     ITEM = query "SELECT i.* FROM own_aqua_memory_items i WHERE i.source_event = :source_event";
     LAST_PLACE = query "SELECT i.place FROM own_aqua_memory_items i
@@ -41,8 +41,11 @@ arca::statements! { AquaMemoryTables;
     // is not found again before it is published again.
     LEARN_AGAIN = update aqua_memory_items
         set "text = '', captured = :captured, sources = :sources,
-            revision = :revision, published_fence = NULL, at = :at"
+            revision = :revision, waits = :waits, published_fence = NULL, at = :at"
         where "source_event = :source_event AND revision < :revision";
+    // The same revision of it, heard of once more.
+    HEARD = update aqua_memory_items set "waits = :waits"
+        where "source_event = :source_event AND revision = :revision";
     UNPUBLISHED = query "SELECT i.* FROM own_aqua_memory_items i
         WHERE i.published_fence IS NULL ORDER BY i.place LIMIT 1";
     // Only what was read is published: one that was learned again since, or
@@ -55,14 +58,24 @@ arca::statements! { AquaMemoryTables;
     FORGET = insert aqua_memory_forgotten (source_event);
     FORGOTTEN = query "SELECT f.source_event FROM own_aqua_memory_forgotten f
         WHERE f.source_event = :source_event";
+    HEARD_LAST = delete aqua_memory_forgotten where "source_event = :source_event";
 
     ADD_SOURCES = insert aqua_memory_sources (number, source_scopes);
     SAME_SOURCES = query "SELECT s.number, s.source_scopes FROM own_aqua_memory_sources s
         WHERE s.source_scopes = :source_scopes";
     SOURCES = query "SELECT s.number, s.source_scopes FROM own_aqua_memory_sources s
         ORDER BY s.number";
-    LAST_SOURCES = query "SELECT s.number, s.source_scopes FROM own_aqua_memory_sources s
-        ORDER BY s.number DESC LIMIT 1";
+    // The least number that no set has.
+    FREE_NUMBER = query "SELECT min(f.number) AS place FROM (
+            SELECT 1 AS number UNION ALL
+            SELECT s.number + 1 FROM own_aqua_memory_sources s
+        ) f WHERE NOT EXISTS (
+            SELECT 1 FROM own_aqua_memory_sources t WHERE t.number = f.number
+        )";
+    // A set that nothing is written from any more.
+    DROP_SOURCES = delete aqua_memory_sources where "number = :number AND NOT EXISTS (
+        SELECT 1 FROM own_aqua_memory_items i WHERE i.sources = :number
+    )";
     // `:shown` has a byte for each set of sources, at the place of its number:
     // 1 where what was written from it is shown. What is not is left out
     // before any limit, and takes no place that something else would have.
@@ -116,6 +129,8 @@ pub(crate) struct ItemRow {
     /// The number of the set it was written from.
     pub(crate) sources: u64,
     pub(crate) revision: Revision,
+    /// Whether what it was learned from is still to be heard of again.
+    pub(crate) waits: bool,
     pub(crate) at: WallTime,
 }
 
@@ -134,6 +149,7 @@ impl Record for ItemRow {
             captured,
             sources: number(row, "sources")?,
             revision: Revision(number(row, "revision")?),
+            waits: row.integer("waits")? == 1,
             at: WallTime(number(row, "at")?),
         })
     }
@@ -181,7 +197,8 @@ impl Record for ForgottenRow {
     }
 }
 
-/// The place of the last thing learned in a scope.
+/// A place in a scope: of the last thing learned there, or of a set's number
+/// that is free.
 pub(crate) struct PlaceRow(pub(crate) u64);
 
 impl Record for PlaceRow {

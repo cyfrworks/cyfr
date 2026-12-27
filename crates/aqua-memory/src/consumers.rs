@@ -68,7 +68,8 @@ impl Capture {
     ) -> Result<Option<Learned>, Refusal> {
         if record.is(TURN_ENDED) {
             let TurnEnded { turn } = record.read()?;
-            return Ok(self.source.turn(tx, grant, turn)?.map(Learned::from));
+            let turn = self.source.turn(tx, grant, turn)?;
+            return Ok(turn.map(|turn| Learned::of_turn(turn, record.source_revision())));
         }
         if record.is(RUN_ENDS) {
             let RunEnded { run } = record.read()?;

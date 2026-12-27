@@ -5,21 +5,19 @@
 
 use std::time::Duration;
 
-use arca::{ScopedTx, Value};
 use prima::task::BoxFuture;
 use prima::{Operation, Refusal, ScopeId};
 use sanctum::Admitted;
 
 use crate::AquaMemory;
 use crate::embed::Meaning;
-use crate::learned::Kind;
+use crate::learned::{Kind, forgets};
 use crate::memory::{MAX_HITS, Memory, MemoryHit, Open, RecallQuery};
 use crate::ops::memory::{Remembered, RememberedKind};
 use crate::ops::{
     MemoryForget, MemoryForgetAnswer, MemoryHandlers, MemoryList, MemoryListAnswer, MemoryRecall,
     MemoryRecallAnswer,
 };
-use crate::tables::{DROP_ITEM, DROP_VECTOR, FORGET};
 
 /// How many are found where nobody says how many.
 const USUAL_HITS: usize = 10;
@@ -50,18 +48,6 @@ fn told<O: Operation>(call: &Admitted<O>, hits: Vec<MemoryHit>) -> Vec<Remembere
         }
     };
     hits.into_iter().map(told).collect()
-}
-
-/// Forgets what was learned from `source`, for good, and answers whether
-/// there was anything.
-fn forgets(rows: &impl ScopedTx, source: &str) -> Result<bool, Refusal> {
-    let of = [("source_event", Value::Text(source))];
-    rows.run(DROP_VECTOR, of)?;
-    let there_was = rows.run(DROP_ITEM, of)?.0 > 0;
-    if there_was {
-        rows.run(FORGET, of)?;
-    }
-    Ok(there_was)
 }
 
 impl MemoryHandlers for AquaMemory {

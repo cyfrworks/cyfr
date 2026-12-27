@@ -4,14 +4,15 @@
 //! What is learned from a message, a turn or a run, and writing it down.
 
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
-use arca::{ScopedTx, Value, WallTime};
+use arca::{ScopedTx, StoreError, Value, WallTime};
 use opus::{Origin, RunEnd, RunState, RunView};
 use prima::json::{self, Value as Json};
 use prima::{Refusal, Revision, ScopeSet};
 
 use crate::tables::{
-    ADD_ITEM, ADD_SOURCES, DROP_VECTOR, FORGOTTEN, ForgottenRow, ITEM, ItemRow, LAST_PLACE,
-    LAST_SOURCES, LEARN_AGAIN, PlaceRow, SAME_SOURCES, SourcesRow, integer, json,
+    ADD_ITEM, ADD_SOURCES, DROP_ITEM, DROP_SOURCES, DROP_VECTOR, FORGET, FORGOTTEN, FREE_NUMBER,
+    ForgottenRow, HEARD, HEARD_LAST, ITEM, ItemRow, LAST_PLACE, LEARN_AGAIN, PlaceRow,
+    SAME_SOURCES, SourcesRow, integer, json,
 };
 
 /// The most characters kept of anything. A message has no more.
@@ -56,6 +57,8 @@ pub(crate) struct Learned {
     kind: Kind,
     text: String,
     source_scopes: ScopeSet,
+    /// Whether what it was learned from is still to be heard of again.
+    waits: bool,
 }
 
 prima::lengths_only! { Learned { text } }
@@ -72,23 +75,26 @@ impl From<CapturedMessage> for Learned {
             },
             text: message.text,
             source_scopes: message.source_scopes,
+            waits: false,
         }
     }
 }
 
-impl From<CapturedTurn> for Learned {
-    fn from(turn: CapturedTurn) -> Self {
+impl Learned {
+    /// What `turn` did, by the record of its end at `heard`. One that waits
+    /// ends again, and one that has already is heard of again: the turn is at
+    /// a later end by now than the one the record is of.
+    pub(crate) fn of_turn(turn: CapturedTurn, heard: Revision) -> Self {
         Self {
             source: turn.id.to_string(),
             revision: turn.revision,
             kind: Kind::Turn,
             text: turn.text,
             source_scopes: turn.source_scopes,
+            waits: turn.waits || turn.revision > heard,
         }
     }
-}
 
-impl Learned {
     /// What `run` came to, once it has ended. It ends once, so there is one
     /// revision of it.
     ///
@@ -102,7 +108,8 @@ impl Learned {
         };
         let waited_for = match run.origin {
             Origin::Interactive | Origin::Programmatic => true,
-            Origin::Schedule | Origin::Webhook => false,
+            // Another run asked for it, and was told.
+            Origin::Schedule | Origin::Webhook => run.parent.is_some(),
             Origin::Feed => return None,
         };
         let came_to = match end {
@@ -120,6 +127,7 @@ impl Learned {
             kind: Kind::Run,
             text,
             source_scopes: run.read_scopes,
+            waits: false,
         })
     }
 
@@ -127,31 +135,41 @@ impl Learned {
     /// this revision or a later one stays as it is, and what was forgotten
     /// stays so. An empty message says nothing to remember.
     pub(crate) fn keep(self, rows: &impl ScopedTx, at: WallTime) -> Result<(), Refusal> {
+        let source = ("source_event", Value::Text(&self.source));
+        let forgotten: Option<ForgottenRow> = rows.one(FORGOTTEN, [source])?;
+        if forgotten.is_some() {
+            if !self.waits {
+                rows.run(HEARD_LAST, [source])?;
+            }
+            return Ok(());
+        }
         if self.text.trim().is_empty() {
             return Ok(());
         }
         let captured: String = self.text.chars().take(MAX_CHARS).collect();
-        let source = ("source_event", Value::Text(&self.source));
-        let forgotten: Option<ForgottenRow> = rows.one(FORGOTTEN, [source])?;
-        if forgotten.is_some() {
-            return Ok(());
-        }
+        let revision = ("revision", integer(self.revision.0));
+        let waits = ("waits", integer(self.waits.into()));
         let there: Option<ItemRow> = rows.one(ITEM, [source])?;
-        let sources = numbered(rows, &self.source_scopes)?;
-        if there.is_some() {
+        if let Some(there) = there {
+            if there.revision >= self.revision {
+                rows.run(HEARD, [source, revision, waits])?;
+                return Ok(());
+            }
+            let sources = numbered(rows, &self.source_scopes)?;
             let again = [
                 source,
                 ("captured", Value::Text(&captured)),
                 ("sources", integer(sources)),
-                ("revision", integer(self.revision.0)),
+                revision,
+                waits,
                 ("at", integer(at.0)),
             ];
-            if rows.run(LEARN_AGAIN, again)?.0 == 0 {
-                return Ok(());
-            }
+            rows.run(LEARN_AGAIN, again)?;
             rows.run(DROP_VECTOR, [source])?;
+            rows.run(DROP_SOURCES, [("number", integer(there.sources))])?;
         } else {
             let last: Option<PlaceRow> = rows.one(LAST_PLACE, ())?;
+            let sources = numbered(rows, &self.source_scopes)?;
             let row = [
                 source,
                 ("kind", Value::Text(self.kind.name())),
@@ -159,13 +177,32 @@ impl Learned {
                 ("text", Value::Text("")),
                 ("captured", Value::Text(&captured)),
                 ("sources", integer(sources)),
-                ("revision", integer(self.revision.0)),
+                revision,
+                waits,
                 ("at", integer(at.0)),
             ];
             rows.run(ADD_ITEM, row)?;
         }
         Ok(())
     }
+}
+
+/// Forgets what was learned from `source`, and answers whether there was
+/// anything. Where it is still to be heard of again, that it was forgotten is
+/// kept until then.
+pub(crate) fn forgets(rows: &impl ScopedTx, source: &str) -> Result<bool, Refusal> {
+    let of = [("source_event", Value::Text(source))];
+    let there: Option<ItemRow> = rows.one(ITEM, of)?;
+    let Some(there) = there else {
+        return Ok(false);
+    };
+    rows.run(DROP_VECTOR, of)?;
+    rows.run(DROP_ITEM, of)?;
+    rows.run(DROP_SOURCES, [("number", integer(there.sources))])?;
+    if there.waits {
+        rows.run(FORGET, of)?;
+    }
+    Ok(true)
 }
 
 /// The number of the set `scopes` in `rows`, which has one from here on.
@@ -176,8 +213,8 @@ fn numbered(rows: &impl ScopedTx, scopes: &ScopeSet) -> Result<u64, Refusal> {
     if let Some(there) = there {
         return Ok(there.number);
     }
-    let last: Option<SourcesRow> = rows.one(LAST_SOURCES, ())?;
-    let number = last.map_or(1, |last| last.number + 1);
+    let free: Option<PlaceRow> = rows.one(FREE_NUMBER, ())?;
+    let number = free.ok_or(StoreError::Internal)?.0;
     rows.run(ADD_SOURCES, [("number", integer(number)), of])?;
     Ok(number)
 }
@@ -193,9 +230,16 @@ fn returned_text(returned: &Json) -> String {
 
 #[cfg(test)]
 mod tests {
-    use prima::{Class, EntryRef, Reason, RunId};
+    use std::os::unix::fs::DirBuilderExt;
+
+    use arca::Lane;
+    use arca::testkit::{athanor, clock, opening_in, read_by_hand};
+    use prima::{Class, EntryRef, Reason, RunId, SharedThreadId, TurnId};
+    use sanctum::testing::{athanor_of, numbered, people};
 
     use super::*;
+    use crate::testkit::{SAYS, drawn_from, message_of};
+    use crate::{Meaning, publish};
 
     fn run(origin: Origin, state: RunState) -> RunView {
         RunView {
@@ -270,5 +314,164 @@ mod tests {
             assert_eq!(Kind::from_name(kind.name()), Some(kind));
         }
         assert_eq!(Kind::from_name("note"), None);
+    }
+
+    /// A home's file, which a test counts the rows of, and which goes with it
+    /// however the test ends.
+    struct File(std::path::PathBuf, arca::Store);
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl File {
+        fn new(name: &str) -> Self {
+            let name = format!("aqua-memory-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let made = std::fs::DirBuilder::new().mode(0o700).create(&folder);
+            made.unwrap();
+            let domains = [sanctum::DOMAIN, SAYS, crate::DOMAIN];
+            let opened = opening_in(&folder, None, &domains, &clock());
+            Self(folder, opened.unwrap().store)
+        }
+
+        /// Does `what` in a person's own rows, and publishes what it left.
+        async fn does(
+            &self,
+            what: impl FnOnce(&arca::AthanorTx<'_, '_>) -> Result<(), Refusal> + Send + 'static,
+        ) {
+            let done = self.1.write(Lane::Normal, move |tx| {
+                let grant = athanor(tx, athanor_of(people().seated[0]));
+                let rows = tx.athanor(&grant);
+                what(&rows)?;
+                publish::now(tx, &rows, Meaning::new("test", &[1.0]).as_ref())
+            });
+            done.await.unwrap();
+        }
+
+        /// How many things, meanings, sets and forgotten ones there are.
+        fn counts(&self) -> [usize; 4] {
+            ["items", "vectors", "sources", "forgotten"].map(|table| {
+                let rows = format!("SELECT scope_id FROM aqua_memory_{table}");
+                read_by_hand(&self.0, &rows).len()
+            })
+        }
+
+        /// Hears of `turn` by the record of its end at `heard`.
+        async fn hears(&self, turn: CapturedTurn, heard: u64) {
+            let learned = Learned::of_turn(turn, Revision(heard));
+            self.does(|rows| learned.keep(rows, AT)).await;
+        }
+
+        /// Forgets that turn, which is there.
+        async fn forgets_turn(&self) {
+            self.does(|rows| {
+                assert!(forgets(rows, &TurnId::mint(1, [1; 10]).to_string())?);
+                Ok(())
+            })
+            .await;
+        }
+    }
+
+    const AT: WallTime = WallTime(1);
+
+    fn threads(numbers: impl IntoIterator<Item = u64>) -> ScopeSet {
+        let threads = numbers.into_iter();
+        drawn_from(threads.map(|it| SharedThreadId::mint(1, numbered(it))))
+    }
+
+    fn turn_of(revision: u64, waits: bool, sources: ScopeSet) -> CapturedTurn {
+        CapturedTurn {
+            id: TurnId::mint(1, [1; 10]),
+            revision: Revision(revision),
+            text: "Called note.add.".to_owned(),
+            source_scopes: sources,
+            waits,
+        }
+    }
+
+    /// As much is kept as there is to remember, however much there was.
+    #[tokio::test]
+    async fn nothing_is_kept_of_what_was_forgotten_and_has_ended() {
+        const AT_ONCE: usize = 500;
+        let file = File::new("ended");
+        let numbers: Vec<u64> = (1..=3_000).collect();
+        for some in numbers.chunks(AT_ONCE) {
+            let some = some.to_vec();
+            file.does(|rows| {
+                some.into_iter().try_for_each(|number| {
+                    let said = message_of(number, "said", threads([number]));
+                    Learned::from(said).keep(rows, AT)
+                })
+            })
+            .await;
+        }
+        assert_eq!(file.counts(), [3_000, 3_000, 3_000, 0]);
+        // A turn that ended for good, from a set that something else is of.
+        file.hears(turn_of(1, false, threads([1])), 1).await;
+        assert_eq!(file.counts(), [3_001, 3_001, 3_000, 0]);
+        for some in numbers.chunks(AT_ONCE) {
+            let some = some.to_vec();
+            file.does(|rows| {
+                some.into_iter().try_for_each(|number| {
+                    let id = message_of(number, "", ScopeSet::new()).id;
+                    assert!(forgets(rows, &id.to_string())?);
+                    Ok(())
+                })
+            })
+            .await;
+        }
+        assert_eq!(file.counts(), [1, 1, 1, 0]);
+        file.forgets_turn().await;
+        assert_eq!(file.counts(), [0; 4]);
+        // The next set is the first again.
+        let said = message_of(1, "said", threads([7]));
+        file.does(|rows| Learned::from(said).keep(rows, AT)).await;
+        let number = read_by_hand(&file.0, "SELECT number FROM aqua_memory_sources");
+        assert_eq!(number[0][0].1, "1");
+    }
+
+    /// A set goes as the last thing of it is written from another.
+    #[tokio::test]
+    async fn a_set_that_nothing_is_written_from_goes() {
+        let file = File::new("sets");
+        file.hears(turn_of(1, true, threads([1])), 1).await;
+        file.hears(turn_of(2, true, threads([1, 2])), 2).await;
+        assert_eq!(file.counts(), [1, 1, 1, 0]);
+        file.hears(turn_of(3, false, threads([1, 2])), 3).await;
+        assert_eq!(file.counts(), [1, 1, 1, 0]);
+    }
+
+    /// That a turn was forgotten is kept until it is heard of for the last
+    /// time, and no longer.
+    #[tokio::test]
+    async fn that_a_turn_was_forgotten_is_kept_while_it_waits() {
+        let file = File::new("waits");
+        file.hears(turn_of(1, true, threads([1])), 1).await;
+        file.forgets_turn().await;
+        assert_eq!(file.counts(), [0, 0, 0, 1]);
+        file.hears(turn_of(2, true, threads([1])), 2).await;
+        assert_eq!(file.counts(), [0, 0, 0, 1]);
+        file.hears(turn_of(3, false, threads([1])), 3).await;
+        assert_eq!(file.counts(), [0; 4]);
+    }
+
+    /// A turn is read as it is now, which may be past the end that the record
+    /// is of. The record of that later end is still to come.
+    #[tokio::test]
+    async fn a_turn_that_ended_again_before_it_was_heard_of_is_heard_of_again() {
+        let file = File::new("late");
+        file.hears(turn_of(2, false, threads([1])), 1).await;
+        file.forgets_turn().await;
+        assert_eq!(file.counts(), [0, 0, 0, 1]);
+        file.hears(turn_of(2, false, threads([1])), 2).await;
+        assert_eq!(file.counts(), [0; 4]);
+        // Forgotten once both were heard, there is nothing more to come.
+        file.hears(turn_of(2, false, threads([1])), 1).await;
+        file.hears(turn_of(2, false, threads([1])), 2).await;
+        file.forgets_turn().await;
+        assert_eq!(file.counts(), [0; 4]);
     }
 }
