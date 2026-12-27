@@ -6,6 +6,9 @@
 use serde_json::json;
 
 use super::*;
+use crate::changes::change;
+use crate::ops::canvas::Change;
+use crate::tables::LogRow;
 
 fn group(node: &str) -> Json {
     json!({ "add": { "node": node, "is": { "group": {} } } })
@@ -220,4 +223,119 @@ fn a_node_is_never_more_than_one_answer_holds() {
     let mut board = Board::default();
     board.hand(json!([rows(195, 1)])).applied();
     assert_eq!(board.hand(more(0)).refused(), "too_many_entries");
+}
+
+/// A canvas of `count` notes of `text`, and what `extra` draws besides.
+fn full(count: usize, text: &str, extra: Vec<Json>) -> Board {
+    let mut board = Board::default();
+    for (nth, path) in (0..64).map(|nth| (nth, format!("data/{nth}.png"))) {
+        board.has_picture(&path, 4_096 - nth, 4_096);
+    }
+    let long = |nth: usize| format!("{nth:-<64}");
+    for nth in 0..count {
+        let note = json!({ "add": { "node": long(nth), "is": { "note": { "text": text } } } });
+        board.hand(json!([note])).applied();
+    }
+    if !extra.is_empty() {
+        board.hand(json!(extra)).applied();
+    }
+    board
+}
+
+/// The item that says how all of `board` stands, and how long that is.
+fn item(board: &Board, gone: usize) -> (Change, usize) {
+    let mut doc = board.doc.clone();
+    // As many are gone as there may be, by names as long as names are.
+    let went = (0..gone).map(|nth| id(&format!("{nth:_<64}")));
+    let went: Vec<_> = went.collect();
+    let by = By::aqua(person(1));
+    doc.gone = went
+        .iter()
+        .map(|it| (it.clone(), Gone { at: 1, by }))
+        .collect();
+    let there = doc.nodes().map(|node| node.id.clone());
+    let row = LogRow {
+        revision: (1 << 53) - 1,
+        by,
+        nodes: Some(there.chain(went).collect()),
+        at: (1 << 53) - 1,
+    };
+    let item = change(&doc, &row, &mut BTreeMap::new()).unwrap();
+    let long = view::bytes(&item);
+    (item, long)
+}
+
+/// Whatever a canvas holds, and in whatever letters, an item of its changes is
+/// at most 240 KiB as it is written, and what would be more has its reader
+/// read again. Each letter is one that JSON writes in more bytes than it is,
+/// or that is several, and each canvas is filled to the last byte an item
+/// holds, and then by one letter more.
+#[test]
+fn no_change_is_longer_than_a_frame_holds() {
+    const ITEM: usize = 240 * 1024;
+    let frame = prima::testkit::contracts_json("vectors/sync_wire.json");
+    let frame = frame["limits"]["frame_bytes"].as_u64().unwrap() as usize;
+    // What a frame says around an item, with every number at its longest.
+    let most = u64::MAX;
+    let around = json!({ "t": "ev", "id": most, "seq": most, "data": {} });
+    assert!(ITEM + around.to_string().len() <= frame);
+
+    let picture = |nth: usize| {
+        let (asset, file) = (
+            format!("{nth:.<64}").replace('.', "p"),
+            format!("data/{nth}.png"),
+        );
+        let image = json!({ "image": { "asset": asset, "says": "\"".repeat(200) } });
+        [
+            json!({ "bring": { "asset": asset, "file": file, "seen": 1 } }),
+            json!({ "add": { "node": format!("i{nth}"), "is": image } }),
+        ]
+    };
+    let pictures: Vec<Json> = (0..64).flat_map(picture).collect();
+    for (letter, gone, extra) in [
+        ("\"", 0, Vec::new()),
+        ("\\", 100, Vec::new()),
+        ("\n", 0, pictures),
+        ("動", 430, Vec::new()),
+        ("𝒳", 0, Vec::new()),
+    ] {
+        let text = letter.repeat(4_096);
+        let one = item(&full(1, &text, Vec::new()), 0).1;
+        let rest = item(&full(0, &text, extra.clone()), gone).1;
+        // As many as there is room for, and then what is left letter by
+        // letter.
+        let count = (ITEM - rest) / one;
+        let board = full(count, &text, extra);
+        let (_, long) = item(&board, gone);
+        assert!(long < ITEM, "{letter:?}: {long}");
+        let note = full(1, &text, Vec::new());
+        let note = note.doc.nodes().next().unwrap().clone();
+        let filled = |more: usize| {
+            let (mut filled, mut one) = (board.clone(), note.clone());
+            one.id = id("filler");
+            one.changes(|held| {
+                let props = json!({ "text": "x".repeat(more) });
+                held.props = props.as_object().unwrap().clone();
+            });
+            filled.doc.put(one);
+            item(&filled, gone)
+        };
+        // The most that is still told as it is, and a letter more.
+        let (mut within, mut past) = (0, ITEM - long);
+        while past - within > 1 {
+            let more = usize::midpoint(within, past);
+            match filled(more).0 {
+                Change::Batch(_) => within = more,
+                Change::Reread(_) => past = more,
+            }
+        }
+        let (most, over) = (filled(within), filled(past));
+        assert!(matches!(over.0, Change::Reread(true)), "{letter:?}");
+        // It is as long as it may be, but for what is counted around it.
+        assert!(
+            (ITEM - 512..=ITEM).contains(&most.1),
+            "{letter:?}: {}",
+            most.1
+        );
+    }
 }

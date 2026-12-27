@@ -220,16 +220,21 @@ impl Drop for Entered {
     }
 }
 
-/// What one reader is told.
-struct Reading {
+/// What one reader was told, and is to be told next.
+struct Telling {
     entered: Entered,
-    grant: Grant<CanvasPresence>,
-    changed: watch::Receiver<u64>,
     /// Everyone it was told of, each by the change that was told last.
     told: BTreeMap<u64, u64>,
     /// Who was there as it opened, until the last of them is told.
     begins: Option<VecDeque<(u64, u64, PresentHereItem)>>,
     is_first: bool,
+}
+
+/// One reader, for as long as it may read.
+struct Reading {
+    telling: Telling,
+    grant: Grant<CanvasPresence>,
+    changed: watch::Receiver<u64>,
     told_at: Option<Instant>,
     seq: Seq,
 }
@@ -242,7 +247,25 @@ enum Next {
     Waits(Option<Instant>),
 }
 
-impl Reading {
+impl Telling {
+    /// What the screen `entered` is told, from who is there now on.
+    fn of(entered: Entered) -> Self {
+        let begins = {
+            let (held, now) = (entered.presence.held(), Instant::now());
+            let there = held.canvases.get(&entered.thread).into_iter().flatten();
+            let there = there.filter(|(id, it)| **id != entered.screen && it.is_there(now));
+            there
+                .map(|(id, it)| (*id, it.change, item_of(*id, it)))
+                .collect()
+        };
+        Self {
+            entered,
+            told: BTreeMap::new(),
+            begins: Some(begins),
+            is_first: true,
+        }
+    }
+
     fn item(&self, here: Vec<PresentHereItem>, left: Vec<u64>) -> Present {
         Present {
             done: None,
@@ -339,7 +362,7 @@ impl Items<Event<Present>> for Reading {
                 if self.grant.revoked().is_cancelled() {
                     return None;
                 }
-                if let Some(item) = self.begins() {
+                if let Some(item) = self.telling.begins() {
                     break item;
                 }
                 // Each is told at most so often, whatever happens meanwhile.
@@ -347,7 +370,7 @@ impl Items<Event<Present>> for Reading {
                     self.waits(Some(told_at + SECOND / TOLD), false).await?;
                 }
                 self.changed.borrow_and_update();
-                match self.moves() {
+                match self.telling.moves() {
                     Next::Tells(item) => {
                         self.told_at = Some(Instant::now());
                         break item;
@@ -355,7 +378,7 @@ impl Items<Event<Present>> for Reading {
                     Next::Waits(until) => self.waits(until, true).await?,
                 }
             };
-            self.is_first = false;
+            self.telling.is_first = false;
             self.seq = Seq(self.seq.0 + 1);
             Some(Event {
                 seq: self.seq,
@@ -409,21 +432,10 @@ pub(crate) async fn open(
     let changed = parts.presence.changed.subscribe();
     let id = thread.to_string();
     let entered = parts.presence.enter(&id, grant.person(), grant.came_by())?;
-    let begins = {
-        let (held, now) = (parts.presence.held(), Instant::now());
-        let there = held.canvases.get(&id).into_iter().flatten();
-        let there = there.filter(|(id, it)| **id != entered.screen && it.is_there(now));
-        there
-            .map(|(id, it)| (*id, it.change, item_of(*id, it)))
-            .collect()
-    };
     Ok(Source::new(Reading {
-        entered,
+        telling: Telling::of(entered),
         grant,
         changed,
-        told: BTreeMap::new(),
-        begins: Some(begins),
-        is_first: true,
         told_at: None,
         seq: Seq(0),
     }))
@@ -507,6 +519,8 @@ fn there(rows: &impl ScopedRead, thread: ThreadRef, said: &Where) -> Result<Wher
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -531,5 +545,85 @@ mod tests {
         assert!(enter("one", 8).is_ok());
         drop(there);
         assert!(presence.held().canvases.is_empty());
+    }
+
+    /// The longest thing the catalog lets a screen say of where it is.
+    fn at_most() -> Where {
+        let node = |nth: usize| format!("{nth:-<64}");
+        let far = -9_999_999_999_i64;
+        let at = json!({ "x": far, "y": far, "z": far });
+        let turn = json!({ "x": -359_999, "y": -359_999, "z": -359_999 });
+        let rect = json!({ "x": -999_999, "y": -999_999, "w": 19_999, "h": 19_999 });
+        let pose = json!({ "at": at, "turn": turn, "scale": 999_999 });
+        let drags = (0..16).map(|nth| json!({ "node": node(nth), "pose": pose, "rect": rect }));
+        let now = json!({
+            "cursor": { "scene": { "scene": node(0), "point": at } },
+            "picked": (0..32).map(node).collect::<Vec<_>>(),
+            "view": { "scene": { "scene": node(0), "eye": at, "looks_at": at } },
+            "moves": { "node": node(0), "value": -9_007_199_254_740_991_i64 },
+            "drags": drags.collect::<Vec<_>>(),
+        });
+        prima::op::read(&now.to_string()).unwrap()
+    }
+
+    /// As many screens as there are, each with as much to say as it may, all
+    /// at once: as a reader begins, as everyone moves, and as half of them
+    /// leave while the others move. Whoever reads is told all of it, and no
+    /// item is more than its bytes.
+    #[test]
+    fn no_item_is_longer_than_it_may_be_whoever_is_there() {
+        let presence = Arc::new(Presence::default());
+        // The numbers of screens are as long as numbers get.
+        presence.held().screens = u64::MAX - 1_000;
+        let person = |nth: usize| PersonId::mint(1, [nth as u8; 10]);
+        let enter = |nth: usize| presence.enter("one", person(nth / 8), None);
+        let enter = |nth: usize| enter(nth).map_err(|why| why.reason).unwrap();
+        let mut others: Vec<Entered> = (0..63).map(enter).collect();
+        let says = |screens: &[Entered]| {
+            for it in screens {
+                let mut held = presence.held();
+                held.changes += 1;
+                let change = held.changes;
+                let screens = held.canvases.get_mut("one").unwrap();
+                let screen = screens.get_mut(&it.screen).unwrap();
+                (screen.now, screen.change) = (at_most(), change);
+            }
+        };
+        let one = view::bytes(&at_most());
+        assert!((6_000..=MESSAGE).contains(&one), "{one}");
+        says(&others);
+        let mut reader = Telling::of(enter(63));
+        let mut longest = 0;
+        let mut takes = |item: &Present| {
+            let long = view::bytes(item);
+            longest = longest.max(long);
+            assert!(long <= ITEM, "{long}");
+        };
+
+        let mut here = Vec::new();
+        loop {
+            let item = reader.begins().unwrap();
+            takes(&item);
+            assert_eq!(item.you.is_some(), reader.is_first);
+            reader.is_first = false;
+            here.extend(item.here.iter().map(|it| it.screen));
+            if item.done == Some(true) {
+                break;
+            }
+        }
+        assert_eq!(here.len(), 63);
+        says(&others);
+        let gone: Vec<u64> = others.drain(..31).map(|it| it.screen).collect();
+        says(&others);
+        let (mut here, mut left) = (BTreeSet::new(), Vec::new());
+        while let Next::Tells(item) = reader.moves() {
+            takes(&item);
+            here.extend(item.here.iter().map(|it| it.screen));
+            left.extend(item.left);
+        }
+        assert_eq!(here, others.iter().map(|it| it.screen).collect());
+        assert_eq!(left, gone);
+        // They were as long as that, and not cut short long before.
+        assert!(longest > ITEM - one - 256, "{longest}");
     }
 }

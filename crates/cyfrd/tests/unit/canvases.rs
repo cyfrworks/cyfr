@@ -367,6 +367,8 @@ impl Socket {
                     127 => self.0.read_u64().await.unwrap() as usize,
                     length => usize::from(length),
                 };
+                // What a page reads at once, whatever is told.
+                assert!(length <= emissary::MAX_SYNC_FRAME_BYTES, "{length}");
                 let mut payload = vec![0; length];
                 self.0.read_exact(&mut payload).await.unwrap();
                 if first == 0x81 {
@@ -581,6 +583,48 @@ async fn a_file_is_brought_in_and_its_pieces_come_by_http_alone() {
     drop(page);
     assert_eq!(hers.until(1, |_| true).await["data"]["left"], json!([you]));
     drop((alice, bob, hers));
+    world.closes().await;
+}
+
+/// A revision that touches as much as an item tells comes in one frame that a
+/// page takes, and one that touches more has the page read again.
+#[tokio::test]
+async fn the_longest_change_there_is_comes_in_one_frame() {
+    let world = World::new().await;
+    let [alice, _] = world.people().await;
+    let made = alice
+        .does("thread.create", json!({ "title": "Work" }))
+        .await;
+    let thread = &made["created"]["thread"];
+    let mut page = alice.socket().await;
+    page.follows(1, "canvas.changes", json!({ "thread": thread }))
+        .await;
+    // Each letter is two in JSON. The first two calls draw, and the third
+    // moves all that is there at once.
+    let text = "\"".repeat(4_096);
+    let node = |nth: usize| format!("{nth:-<64}");
+    let draws = |range: std::ops::Range<usize>| -> Value {
+        range.map(|nth| note(&node(nth), &text)).collect()
+    };
+    let moves = |count: usize| -> Value {
+        let rect = json!({ "x": 1, "y": 1, "w": 100, "h": 100 });
+        let set = |nth| json!({ "set": { "node": node(nth), "rect": rect } });
+        (0..count).map(set).collect()
+    };
+    let mut told = async |revision: u64| {
+        let said = page.until(1, |it| it["seq"] == revision).await;
+        (said["data"].clone(), said.to_string().len())
+    };
+    alice.draws(thread, 0, draws(0..14)).await;
+    alice.draws(thread, 1, draws(14..28)).await;
+    alice.draws(thread, 2, moves(28)).await;
+    let (change, long) = told(3).await;
+    assert_eq!(change["batch"]["nodes"].as_array().unwrap().len(), 28);
+    assert!(long > 230 * 1024, "{long}");
+    alice.draws(thread, 3, draws(28..32)).await;
+    alice.draws(thread, 4, moves(32)).await;
+    assert_eq!(told(5).await.0, json!({ "reread": true }));
+    drop((alice, page));
     world.closes().await;
 }
 
