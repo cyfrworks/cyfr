@@ -226,8 +226,8 @@ pub struct Kept {
     /// None for a key that was removed.
     pub value: Option<Value>,
     pub revision: Revision,
-    /// What whoever reads it has read: the scope it is kept in, and all a
-    /// run or a turn drew it from.
+    /// What whoever reads it has read: the scope it is kept in and, among a
+    /// person's own, all a run or a turn drew it from.
     pub sources: ScopeSet,
 }
 
@@ -480,10 +480,16 @@ fn cleared(flow: &Flow, tx: &SharedTx<'_, '_>, said: &Said) -> Result<Option<Wid
     }
 }
 
-/// What `said` stores beside its write, once `asks` found that it may be
-/// written, or what its person is asked about. It has to be of `digest`.
+/// What is stored beside what `said` writes into `thread`, once `asks`
+/// found that it may be written, or what its person is asked about. It has
+/// to be of `digest`.
+///
+/// What was cleared for everyone seated in a thread is that thread's from
+/// then on, and of nothing else: whoever reads it there has read the
+/// thread. What it was drawn from stays with whoever wrote it.
 fn said_of(
     said: &Said,
+    thread: SharedThreadId,
     digest: Digest,
     asks: impl FnOnce(&Said) -> Result<Option<Widening>, Refusal>,
 ) -> Result<Result<ScopeSet, Widening>, Refusal> {
@@ -491,7 +497,7 @@ fn said_of(
         return Err(NOT_SAID);
     }
     Ok(match asks(said)? {
-        None => Ok(said.read_scopes.clone()),
+        None => Ok(ScopeSet::from_iter([ScopeId::Shared(thread)])),
         Some(widening) => Err(widening),
     })
 }
@@ -668,8 +674,9 @@ impl Frames {
 
     /// Writes one key of a shared thread's state, at the revision its writer
     /// read. `tx` is a live seat's. What a run or a turn writes is cleared in
-    /// this very transaction against whoever sits there now, and what it
-    /// drew on is kept beside the value. `null` removes the key.
+    /// this very transaction against whoever sits there now, and is the
+    /// thread's from then on: whoever reads the key has read the thread, and
+    /// nothing its writer drew on. `null` removes the key.
     pub fn write(
         &self,
         tx: &SharedTx<'_, '_>,
@@ -779,7 +786,10 @@ fn write_shared(
     let binding = Binding::Shared(thread).text();
     write(tx, &binding, key, value, at, || match by {
         Writer::Person(_) => Ok(Ok(ScopeSet::new())),
-        Writer::Flow(said) => said_of(said, Frames::said(thread, key, value, at)?, clears),
+        Writer::Flow(said) => {
+            let digest = Frames::said(thread, key, value, at)?;
+            said_of(said, thread, digest, clears)
+        }
     })
 }
 
@@ -830,8 +840,9 @@ fn copy_page<O: SetsPage>(
             }
         }
         PageWriter::Flow(said) => {
-            let digest = page.digest(seated(tx.scope())?, at)?;
-            if let Err(widening) = said_of(said, digest, clears)? {
+            let thread = seated(tx.scope())?;
+            let digest = page.digest(thread, at)?;
+            if let Err(widening) = said_of(said, thread, digest, clears)? {
                 return Ok(StateWrite::Widening(widening));
             }
         }
