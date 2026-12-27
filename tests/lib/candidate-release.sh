@@ -32,7 +32,9 @@
 #       tailscale/tailscale) pins in COMPOSE.
 #   release_schema REF
 #       The schema fingerprint the app image REF answers, read as
-#       release.yml reads it from the image it publishes.
+#       release.yml reads it from the image it publishes. Under
+#       RELEASE_BOOT_STACK=v2 REF is one of Dockerfile.cyfrd's, which is asked
+#       by `cyfrd admin schema`.
 #   release_manifest FOLDER VERSION CYFR ENTERPRISE LOCUS CADDY TAILSCALE SCHEMA
 #       FOLDER/release.json for VERSION, the images' digests, the scaffold
 #       FOLDER/cyfr-scaffold.tar.gz holds and the schema fingerprint. A
@@ -94,6 +96,13 @@ pinned_digest() {
 
 release_schema() {
   local schema
+  if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+    schema="$(docker run --rm --network none ${PROOF_RUN_PREFIX:+--name "$RUN-schema-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} \
+      "$1" admin schema | sed -n 's/^CYFR_SCHEMA=//p')"
+    [[ "$schema" =~ ^[0-9a-f]{64}$ ]] || fail "the image $1 answered no schema fingerprint: '$schema'"
+    printf '%s\n' "$schema"
+    return
+  fi
   schema="$(docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-schema-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} \
     -e CYFR_BROWSER=none -e "CYFR_SECRET_KEY_BASE=$(od -An -N48 -tx1 /dev/urandom | tr -d ' \n')" \
     -e "CYFR_CRYPTO_KEYRING={\"primary\":\"k1\",\"keys\":{\"k1\":\"$(head -c 32 /dev/urandom | base64 -w0)\"}}" \
