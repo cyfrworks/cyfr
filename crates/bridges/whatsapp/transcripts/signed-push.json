@@ -1,0 +1,27 @@
+{
+  "about": "A push whose X-Hub-Signature-256 is the HMAC-SHA256 of exactly the bytes of body_text with the app secret \"not-a-real-app-secret\", in hex after \"sha256=\".",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. The signature was computed for this file. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "push": {
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "525",
+          "x-hub-signature-256": "sha256=62d9836171f27f64515bafb6e13c199c9c7407a050e37086a2be2bccf897c248"
+        },
+        "body_text": "{\"object\":\"whatsapp_business_account\",\"entry\":[{\"id\":\"100000000000001\",\"changes\":[{\"value\":{\"messaging_product\":\"whatsapp\",\"metadata\":{\"display_phone_number\":\"12025550100\",\"phone_number_id\":\"100000000000002\"},\"contacts\":[{\"profile\":{\"name\":\"Robin Vale\"},\"wa_id\":\"12025550143\",\"user_id\":\"US.10000000000000000001\"}],\"messages\":[{\"from\":\"12025550143\",\"from_user_id\":\"US.10000000000000000001\",\"id\":\"wamid.MADEUP00000000000000000000014\",\"timestamp\":\"1798365780\",\"type\":\"text\",\"text\":{\"body\":\"Meet at 5\"}}]},\"field\":\"messages\"}]}]}"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "status": 200
+      }
+    }
+  ]
+}

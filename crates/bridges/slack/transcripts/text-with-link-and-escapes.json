@@ -1,0 +1,86 @@
+{
+  "about": "A person types a link and the characters & < >: in text the link is wrapped in angle brackets and the three characters are HTML entities.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/reference/events/message.im",
+    "https://docs.slack.dev/messaging/formatting-message-text"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That & < > typed by a person arrive as &amp; &lt; &gt;: the page tells apps to send them so and says that these are what is decoded for display, but shows no such message received.",
+    "That a direct message carries client_msg_id, team and rich_text blocks: the page for message.im says messages often have more fields than it shows, and these are taken from its pages for other message events."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000003",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "context_team_id": "T0MADEUP01",
+          "context_enterprise_id": null,
+          "api_app_id": "A0MADEUP01",
+          "event": {
+            "client_msg_id": "6b000000-0000-4000-8000-000000000001",
+            "type": "message",
+            "text": "Read <https://example.com/notes?a=1&amp;b=2> and check that 5 &lt; 7 &amp; 9 &gt; 8",
+            "user": "U0MADEUP02",
+            "ts": "1798365710.000100",
+            "team": "T0MADEUP01",
+            "blocks": [
+              {
+                "type": "rich_text",
+                "block_id": "b1Xr",
+                "elements": [
+                  {
+                    "type": "rich_text_section",
+                    "elements": [
+                      {
+                        "type": "text",
+                        "text": "Read "
+                      },
+                      {
+                        "type": "link",
+                        "url": "https://example.com/notes?a=1&b=2"
+                      },
+                      {
+                        "type": "text",
+                        "text": " and check that 5 < 7 & 9 > 8"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "channel": "D0MADEUP03",
+            "event_ts": "1798365710.000100",
+            "channel_type": "im"
+          },
+          "type": "event_callback",
+          "event_id": "Ev0MADEUP003",
+          "event_time": 1798365710,
+          "authorizations": [
+            {
+              "enterprise_id": null,
+              "team_id": "T0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "is_bot": true,
+              "is_enterprise_install": false
+            }
+          ],
+          "is_ext_shared_channel": false,
+          "event_context": "EC0MADEUP01"
+        },
+        "type": "events_api",
+        "accepts_response_payload": false
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000003"
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "about": "The business itself writes from the WhatsApp Business app: field \"smb_message_echoes\", with message_echoes in place of messages. The bridge answers 200, so that it is not sent again, and hands nothing on.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/smb_message_echoes"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "push": {
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "538",
+          "x-hub-signature-256": "sha256=21579dd93bd4c8ab30eb533487d97cacbfa072e16020a8aa8e391e388aef5cad"
+        },
+        "body_text": "{\"object\":\"whatsapp_business_account\",\"entry\":[{\"id\":\"100000000000001\",\"changes\":[{\"value\":{\"messaging_product\":\"whatsapp\",\"metadata\":{\"display_phone_number\":\"12025550100\",\"phone_number_id\":\"100000000000002\"},\"contacts\":[{\"wa_id\":\"12025550143\",\"user_id\":\"US.10000000000000000001\"}],\"message_echoes\":[{\"from\":\"12025550100\",\"to\":\"12025550143\",\"to_user_id\":\"US.10000000000000000001\",\"id\":\"wamid.MADEUP00000000000000000000020\",\"timestamp\":\"1798365800\",\"type\":\"text\",\"text\":{\"body\":\"I will call you back.\"}}]},\"field\":\"smb_message_echoes\"}]}]}"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "status": 200
+      }
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "about": "A card is sent as one message of type \"button\", with a button for each answer and its link as an address in the text: an interactive message has one type, and one with reply buttons has no link button.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-reply-buttons-messages",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-cta-url-messages",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That a link button and reply buttons cannot be in one free-form message: it follows from the two pages, and neither says it.",
+    "That the two arrive in the order they were sent; the page says order is not guaranteed.",
+    "That pressing the link button sends no webhook; the page describes none.",
+    "That v27.0 is a released Graph API version: every WhatsApp example uses it, while the Graph API change log opened lists v26.0 as the newest."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v27.0/100000000000002/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "recipient_type": "individual",
+          "to": "+12025550143",
+          "type": "interactive",
+          "interactive": {
+            "type": "button",
+            "body": {
+              "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.\nhttps://assistant.example/cards/7Q2M"
+            },
+            "action": {
+              "buttons": [
+                {
+                  "type": "reply",
+                  "reply": {
+                    "id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d",
+                    "title": "Deny"
+                  }
+                },
+                {
+                  "type": "reply",
+                  "reply": {
+                    "id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c",
+                    "title": "Cancel"
+                  }
+                },
+                {
+                  "type": "reply",
+                  "reply": {
+                    "id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o",
+                    "title": "Allow once"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "contacts": [
+            {
+              "input": "+12025550143",
+              "wa_id": "12025550143"
+            }
+          ],
+          "messages": [
+            {
+              "id": "wamid.MADEUP00000000000000000000106"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "about": "A button is pressed and arrives as an \"interactive\" envelope with a block_actions payload; the bridge must acknowledge it within 3 seconds or the person sees an error. The acknowledgement goes back over the WebSocket and needs no token.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/reference/interaction-payloads/block_actions-payload",
+    "https://docs.slack.dev/interactivity/handling-user-interaction",
+    "https://docs.slack.dev/reference/interaction-payloads/block_suggestion-payload"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. The documented press is in an attachment (container type \"message_attachment\"); this one is in the message itself, with the container of the block_suggestion example. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The name of the channel in a direct message; the page shows only a public channel's.",
+    "The 3 seconds are documented for the answer to an HTTP request; the Socket Mode page names no time."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000006",
+        "payload": {
+          "type": "block_actions",
+          "user": {
+            "id": "U0MADEUP02",
+            "username": "made.up.robin",
+            "name": "made.up.robin",
+            "team_id": "T0MADEUP01"
+          },
+          "api_app_id": "A0MADEUP01",
+          "token": "{}",
+          "container": {
+            "type": "message",
+            "message_ts": "1798365740.000200",
+            "channel_id": "D0MADEUP03",
+            "is_ephemeral": false
+          },
+          "trigger_id": "1000000000001.1000000000002.made-up-trigger",
+          "team": {
+            "id": "T0MADEUP01",
+            "domain": "made-up-workspace"
+          },
+          "enterprise": null,
+          "is_enterprise_install": false,
+          "channel": {
+            "id": "D0MADEUP03",
+            "name": "directmessage"
+          },
+          "message": {
+            "user": "U0MADEUP99",
+            "type": "message",
+            "ts": "1798365740.000200",
+            "bot_id": "B0MADEUP01",
+            "app_id": "A0MADEUP01",
+            "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+            "team": "T0MADEUP01",
+            "bot_profile": {
+              "id": "B0MADEUP01",
+              "app_id": "A0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "name": "Test Assistant",
+              "icons": {
+                "image_36": "https://a.slack-edge.com/80588/img/plugins/app/bot_36.png",
+                "image_48": "https://a.slack-edge.com/80588/img/plugins/app/bot_48.png",
+                "image_72": "https://a.slack-edge.com/80588/img/plugins/app/service_72.png"
+              },
+              "deleted": false,
+              "updated": 1798300000,
+              "team_id": "T0MADEUP01"
+            },
+            "blocks": [
+              {
+                "type": "section",
+                "block_id": "body",
+                "text": {
+                  "type": "plain_text",
+                  "text": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+                  "emoji": false
+                }
+              },
+              {
+                "type": "actions",
+                "block_id": "card-7Q2M",
+                "elements": [
+                  {
+                    "type": "button",
+                    "action_id": "deny",
+                    "text": {
+                      "type": "plain_text",
+                      "text": "Deny",
+                      "emoji": false
+                    },
+                    "value": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d"
+                  },
+                  {
+                    "type": "button",
+                    "action_id": "cancel",
+                    "text": {
+                      "type": "plain_text",
+                      "text": "Cancel",
+                      "emoji": false
+                    },
+                    "value": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c"
+                  },
+                  {
+                    "type": "button",
+                    "action_id": "allow-once",
+                    "text": {
+                      "type": "plain_text",
+                      "text": "Allow once",
+                      "emoji": false
+                    },
+                    "value": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+                  },
+                  {
+                    "type": "button",
+                    "action_id": "open",
+                    "text": {
+                      "type": "plain_text",
+                      "text": "Open",
+                      "emoji": false
+                    },
+                    "url": "https://assistant.example/cards/7Q2M"
+                  }
+                ]
+              }
+            ]
+          },
+          "state": {
+            "values": {}
+          },
+          "response_url": "https://hooks.slack.com/actions/T0MADEUP01/1000000000003/{}",
+          "actions": [
+            {
+              "action_id": "allow-once",
+              "block_id": "card-7Q2M",
+              "text": {
+                "type": "plain_text",
+                "text": "Allow once",
+                "emoji": false
+              },
+              "value": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o",
+              "type": "button",
+              "action_ts": "1798365750.840180"
+            }
+          ]
+        },
+        "type": "interactive",
+        "accepts_response_payload": true
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000006"
+      }
+    }
+  ]
+}

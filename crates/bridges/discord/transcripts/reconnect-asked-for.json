@@ -1,0 +1,67 @@
+{
+  "about": "Discord asks the bridge to reconnect (op 7), which can come at any time, even before hello: it closes with a code other than 1000 and 1001, connects to resume_gateway_url and resumes.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway-events#reconnect",
+    "https://docs.discord.com/developers/events/gateway#resuming"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. 4000 is one choice of a code that is neither 1000 nor 1001. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The host of resume_gateway_url: the change log says it is a session-specific address and no longer always gateway.discord.gg, and no page names one. The one here is invented.",
+    "The d of RESUMED; the page names the event and gives it no fields.",
+    "That s and t are sent as null when op is not 0 is documented in the table of fields, while the page's own examples leave them out."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 7,
+        "d": null,
+        "s": null,
+        "t": null
+      }
+    },
+    {
+      "by": "bridge",
+      "close": {
+        "code": 4000
+      }
+    },
+    {
+      "by": "bridge",
+      "connect": {
+        "url": "wss://gateway-made-up-1.discord.gg/?v=10&encoding=json"
+      }
+    },
+    {
+      "by": "platform",
+      "frame": {
+        "op": 10,
+        "d": {
+          "heartbeat_interval": 45000
+        },
+        "s": null,
+        "t": null
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "op": 6,
+        "d": {
+          "token": "{}",
+          "session_id": "made-up-session",
+          "seq": 21
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {},
+        "s": 22,
+        "t": "RESUMED"
+      }
+    }
+  ]
+}

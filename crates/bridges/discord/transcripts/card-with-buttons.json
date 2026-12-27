@@ -1,0 +1,138 @@
+{
+  "about": "A card is sent as one message with an action row of three buttons, and its link as an address in the text.",
+  "from_docs": [
+    "https://docs.discord.com/developers/components/reference#action-row",
+    "https://docs.discord.com/developers/components/reference#button",
+    "https://docs.discord.com/developers/components/reference#legacy-message-component-behavior",
+    "https://docs.discord.com/developers/resources/message#create-message"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The ids Discord gives the components in its answer: one place says they are numbered in order when left out, and another that messages without IS_COMPONENTS_V2 contain an id of 0.",
+    "The status 200 of Create Message: the page says it returns a message and gives no number."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.\nhttps://assistant.example/cards/7Q2M",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "components": [
+            {
+              "type": 1,
+              "components": [
+                {
+                  "type": 2,
+                  "style": 4,
+                  "label": "Deny",
+                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d"
+                },
+                {
+                  "type": 2,
+                  "style": 2,
+                  "label": "Cancel",
+                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c"
+                },
+                {
+                  "type": 2,
+                  "style": 3,
+                  "label": "Allow once",
+                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o"
+                }
+              ]
+            }
+          ],
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-ratelimit-limit": "5",
+          "x-ratelimit-remaining": "4",
+          "x-ratelimit-reset": "1798365605.123",
+          "x-ratelimit-reset-after": "4.5",
+          "x-ratelimit-bucket": "abcd1234"
+        },
+        "body": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:01.300000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000107",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": null,
+          "content": "Your assistant wants to add \"Lunch with Kim\" to your calendar for Friday at 12:30.",
+          "components": [
+            {
+              "type": 1,
+              "id": 1,
+              "components": [
+                {
+                  "type": 2,
+                  "style": 4,
+                  "label": "Deny",
+                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.d",
+                  "id": 2
+                },
+                {
+                  "type": 2,
+                  "style": 2,
+                  "label": "Cancel",
+                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.c",
+                  "id": 3
+                },
+                {
+                  "type": 2,
+                  "style": 3,
+                  "label": "Allow once",
+                  "custom_id": "card_01a09fee-045b-770b-b745-a62792bb8798.3.o",
+                  "id": 4
+                },
+                {
+                  "type": 2,
+                  "style": 5,
+                  "label": "Open",
+                  "url": "https://assistant.example/cards/7Q2M",
+                  "id": 5
+                }
+              ]
+            }
+          ],
+          "channel_id": "1300000000000000004",
+          "author": {
+            "id": "1300000000000000002",
+            "username": "Test Assistant",
+            "discriminator": "1234",
+            "global_name": null,
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0,
+            "bot": true
+          },
+          "attachments": []
+        }
+      }
+    }
+  ]
+}

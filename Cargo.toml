@@ -15,7 +15,10 @@ members = [
     "crates/aqua-core",
     "crates/aqua-memory",
     "crates/arca",
+    "crates/bridges/discord",
+    "crates/bridges/slack",
     "crates/bridges/telegram",
+    "crates/bridges/whatsapp",
     "crates/compendium",
     "crates/cyfrd",
     "crates/emissary",
@@ -48,7 +51,10 @@ aqua-core = { path = "crates/aqua-core" }
 aqua-memory = { path = "crates/aqua-memory" }
 arca = { path = "crates/arca" }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
+bridge-discord = { path = "crates/bridges/discord" }
+bridge-slack = { path = "crates/bridges/slack" }
 bridge-telegram = { path = "crates/bridges/telegram" }
+bridge-whatsapp = { path = "crates/bridges/whatsapp" }
 compendium = { path = "crates/compendium" }
 ed25519-dalek = { version = "3.0.0", default-features = false }
 emissary = { path = "crates/emissary" }

@@ -1,0 +1,77 @@
+{
+  "about": "Slack is about to refresh the connection: the bridge asks for a new address and connects to it, and only then lets the first go. An app may hold up to 10 connections.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/reference/methods/apps.connections.open"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The host of the WebSocket address: the pages show wss.slack.com and an invented wss- name, and give no list.",
+    "Whether Slack closes the old connection itself, and with what code.",
+    "That num_connections counts the old connection too."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "type": "disconnect",
+        "reason": "refresh_requested",
+        "debug_info": {
+          "host": "wss-111.slack.com"
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/apps.connections.open",
+        "headers": {
+          "content-type": "application/x-www-form-urlencoded",
+          "authorization": "Bearer {}"
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "ok": true,
+          "url": "wss://wss-primary.slack.com/link/?ticket=1234-5679&app_id=5678"
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "connect": {
+        "url": "wss://wss-primary.slack.com/link/?ticket=1234-5679&app_id=5678"
+      }
+    },
+    {
+      "by": "platform",
+      "frame": {
+        "type": "hello",
+        "num_connections": 2,
+        "debug_info": {
+          "host": "applink-2",
+          "started": "2026-12-27 10:00:00.120",
+          "build_number": 54,
+          "approximate_connection_time": 3600
+        },
+        "connection_info": {
+          "app_id": "A0MADEUP01"
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "close": {
+        "code": 1000
+      }
+    }
+  ]
+}
