@@ -7,6 +7,7 @@
 //! held against what was written since, and against locks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use prima::canvas::NodeId;
 use prima::digest::Digest;
@@ -135,7 +136,10 @@ pub(crate) struct Draft {
     /// The models it gave an asset, and the assets it brings in.
     pub(crate) results: BTreeSet<NodeId>,
     pub(crate) brings: BTreeSet<String>,
+    /// What was worked out of the shapes it gives, and of each whose fills it
+    /// puts back.
     pub(crate) known: Known,
+    pub(crate) stood: BTreeMap<NodeId, Standing>,
     /// Whether what is there now was held to all of a canvas's rules.
     pub(crate) is_held: bool,
 }
@@ -162,6 +166,7 @@ impl Draft {
             results: BTreeSet::new(),
             brings: BTreeSet::new(),
             known: Known::new(),
+            stood: BTreeMap::new(),
             is_held: false,
         }
     }
@@ -331,10 +336,25 @@ impl Draft {
 
     /// Has the node `id` hold `value` as `what`, or nothing.
     pub(crate) fn puts(&mut self, id: &NodeId, what: &str, value: Option<Json>) {
+        let made = self.records(id, what);
+        let mark = self.mark_since(made);
+        self.writes(id, what, value, mark, None);
+    }
+
+    /// That something is there since now, or again, which was made at `since`.
+    pub(crate) fn mark_since(&self, since: Option<u64>) -> Mark {
+        Mark {
+            at: self.revision,
+            by: self.by,
+            made: since.unwrap_or(self.revision),
+        }
+    }
+
+    /// Counts that the property `what` of the node `id` is about to change,
+    /// and writes down what it is. Answers since when that is there.
+    pub(crate) fn records(&mut self, id: &NodeId, what: &str) -> Option<u64> {
         self.writes += 1;
-        let Some(node) = self.doc.get(id) else {
-            return;
-        };
+        let node = self.doc.get(id)?;
         let mark = node.mark(what).copied();
         let was = node.value(what).cloned();
         let made = mark.filter(|_| was.is_some()).map(|mark| mark.made);
@@ -354,16 +374,11 @@ impl Draft {
             let shows = self.shows(id);
             self.showed.insert(id.clone(), shows);
         }
-        let mark = Mark {
-            at: self.revision,
-            by: self.by,
-            made: made.unwrap_or(self.revision),
-        };
-        self.writes(id, what, value, mark, None);
+        made
     }
 
     /// Puts `value` as `what` into the node `id`, at `mark` and, for an entry
-    /// that is new to its list, at `place` in it.
+    /// of a list, at `place` in it.
     pub(crate) fn writes(
         &mut self,
         id: &NodeId,
@@ -396,9 +411,16 @@ impl Draft {
     pub(crate) fn standing(&self, node: &Node) -> Option<Standing> {
         let is_new = |mark: &Mark| mark.at == self.revision;
         if node.mark("fills").is_some_and(is_new) {
-            return self.known.get(&bounds::fills_of(node)).copied();
+            return self.knows(node);
         }
         bounds::standing(node)
+    }
+
+    /// What the fills that `node` was given leave standing, where somebody
+    /// worked that out.
+    pub(crate) fn knows(&self, node: &Node) -> Option<Standing> {
+        let worked_out = || self.known.get(&node.value("fills")?.to_string());
+        self.stood.get(&node.id).or_else(worked_out).copied()
     }
 
     /// What `value`, as the property `what` of `id`, names of the canvas: the
@@ -635,7 +657,10 @@ impl Draft {
             kind,
             inside,
             order,
-            bag: Bag::of(Held { props, marks }),
+            bag: Bag::of(Held {
+                props: Arc::new(props),
+                marks,
+            }),
             holds: BTreeSet::new(),
             assets: BTreeSet::new(),
             placed: None,

@@ -706,7 +706,7 @@ impl Draft {
         let nodes = self.touched.iter().filter_map(|id| self.doc.get(id));
         let weighed = nodes.map(|node| {
             let was = before.get(&node.id).copied().flatten();
-            let weight = bounds::weigh(node, was, &self.known)?;
+            let weight = bounds::weigh(node, was, |node| self.knows(node))?;
             Ok((node.id.clone(), weight))
         });
         let weighed: Vec<(NodeId, Weight)> = weighed.collect::<Result<_, Refusal>>()?;

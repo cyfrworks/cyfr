@@ -24,13 +24,13 @@ const NOT_CLEARED: Refusal = Refusal::new(
     "This was not cleared to be drawn here.",
 );
 
-/// A batch as it was done to the canvas it is about to be written to. It is
-/// made of a `Checked` alone, and holds the digest of all it would put in
-/// front of others.
+/// A batch as it was done to the canvas it is about to be written to. One that
+/// somebody is asked about holds the digest of all it would put in front of
+/// others.
 pub struct Drawn {
     pub(crate) done: Done,
     pub(crate) brought: Vec<Brought>,
-    /// None for what a hand did with a control, which nobody is asked about.
+    /// None for what nobody is asked about, which no clearance lets in.
     digest: Option<Digest>,
 }
 
@@ -50,14 +50,19 @@ impl Drawn {
         }
     }
 
+    /// What nobody else reads, or a person's hand draws where others do.
+    pub(crate) fn unasked(done: Done, brought: Vec<Brought>) -> Self {
+        Self {
+            done,
+            brought,
+            digest: None,
+        }
+    }
+
     /// What a person's `hand` did with a control, which is written by no batch
     /// of theirs. Nothing else is written so, wherever it is.
     pub(crate) fn by_hand(done: Done, _hand: &ByHand) -> Self {
-        Self {
-            done,
-            brought: Vec::new(),
-            digest: None,
-        }
+        Self::unasked(done, Vec::new())
     }
 
     /// Of all it would put in front of others.

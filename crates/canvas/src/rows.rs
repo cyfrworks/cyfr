@@ -120,7 +120,7 @@ fn put_node(
     node: &Node,
     is_new: bool,
 ) -> Result<(), StoreError> {
-    let (props, marks) = node.bag.written();
+    let (props, marks) = node.bag.written().map_err(|_| StoreError::Internal)?;
     let (holds, assets) = (written(&node.holds)?, written(&node.assets)?);
     let (person, sources) = (node.by.person.to_string(), written(&node.sources)?);
     let used_by = node.used.map(|it| it.by.to_string());
@@ -301,7 +301,7 @@ fn save_history(
     done: &Done,
 ) -> Result<BTreeSet<String>, StoreError> {
     let person = done.by.person.to_string();
-    let pieces = undo::written(&done.pieces);
+    let pieces = undo::written(&done.pieces).map_err(|_| StoreError::Internal)?;
     let mut assets = undo::assets(&done.pieces);
     assets.extend(done.brought.iter().cloned());
     let named = written(&assets)?;

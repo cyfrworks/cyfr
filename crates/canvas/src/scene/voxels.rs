@@ -10,7 +10,8 @@ use crate::ops::canvas::VoxelsFillsItem;
 const EDGE: usize = 256;
 type Row = [u64; 4];
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Standing {
     pub(crate) blocks: u64,
     /// The faces no other block stands against.

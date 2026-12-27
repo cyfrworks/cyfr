@@ -10,11 +10,12 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use prima::canvas::NodeId;
 use prima::digest::Digest;
 use prima::{PersonId, ScopeSet};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::inspect::Model;
@@ -58,7 +59,8 @@ impl By {
 /// When one property was written last, and by whom. One that was taken out
 /// keeps its mark for a while: whoever writes it from an older reading is
 /// told that it went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "MarkRow", into = "MarkRow")]
 pub(crate) struct Mark {
     pub(crate) at: u64,
     pub(crate) by: By,
@@ -67,11 +69,50 @@ pub(crate) struct Mark {
     pub(crate) made: u64,
 }
 
+/// `[57, "hand", "usr_…", 12]`: when, through what, by whom, and since when it
+/// has been there.
+#[derive(Serialize, Deserialize)]
+struct MarkRow(u64, ByThrough, PersonId, u64);
+
+impl From<MarkRow> for Mark {
+    fn from(MarkRow(at, through, person, made): MarkRow) -> Self {
+        let by = By { person, through };
+        Self { at, by, made }
+    }
+}
+
+impl From<Mark> for MarkRow {
+    fn from(Mark { at, by, made }: Mark) -> Self {
+        Self(at, by.through, by.person, made)
+    }
+}
+
 /// What a node is, by the names `Mark`s have: `text`, `rows.r7`, `place`.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Held {
-    pub(crate) props: Map<String, Json>,
+    /// Whoever keeps how a node stood keeps these very ones: most of what a
+    /// batch does to a node leaves them as they are.
+    #[serde(with = "shared")]
+    pub(crate) props: Arc<Map<String, Json>>,
     pub(crate) marks: BTreeMap<String, Mark>,
+}
+
+mod shared {
+    use super::*;
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        props: &Arc<Map<String, Json>>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
+        props.as_ref().serialize(to)
+    }
+
+    pub(super) fn deserialize<'d, D: serde::Deserializer<'d>>(
+        from: D,
+    ) -> Result<Arc<Map<String, Json>>, D::Error> {
+        Map::deserialize(from).map(Arc::new)
+    }
 }
 
 /// A node's properties, read when they are first asked for: most of a canvas
@@ -104,8 +145,8 @@ impl Bag {
         self.read.get_or_init(|| {
             let (props, marks) = &self.text;
             Some(Held {
-                props: serde_json::from_str(props).ok()?,
-                marks: marks_of(&serde_json::from_str(marks).ok()?)?,
+                props: serde_json::from_str(props).ok().map(Arc::new)?,
+                marks: serde_json::from_str(marks).ok()?,
             })
         })
     }
@@ -127,55 +168,14 @@ impl Bag {
         self.read.get_mut()?.as_mut()
     }
 
-    pub(crate) fn written(&self) -> (String, String) {
-        match self.read.get() {
-            Some(Some(held)) => (
-                Json::Object(held.props.clone()).to_string(),
-                marks_as(&held.marks).to_string(),
-            ),
-            _ => self.text.clone(),
-        }
+    /// The two as they are stored.
+    pub(crate) fn written(&self) -> Result<(String, String), serde_json::Error> {
+        let Some(Some(held)) = self.read.get() else {
+            return Ok(self.text.clone());
+        };
+        let props = serde_json::to_string(held.props.as_ref())?;
+        Ok((props, serde_json::to_string(&held.marks)?))
     }
-}
-
-/// `{"text": [57, "hand", "usr_…", 12]}`: when, through what, by whom, and
-/// since when it has been there.
-pub(crate) fn mark_as(mark: &Mark) -> Json {
-    let through = if mark.by.is_hand() { "hand" } else { "aqua" };
-    serde_json::json!([mark.at, through, mark.by.person.to_string(), mark.made])
-}
-
-pub(crate) fn mark_of(value: &Json) -> Option<Mark> {
-    let [at, through, person, made] = value.as_array()?.as_slice() else {
-        return None;
-    };
-    let through = match through.as_str()? {
-        "hand" => ByThrough::Hand,
-        "aqua" => ByThrough::Aqua,
-        _ => return None,
-    };
-    Some(Mark {
-        at: at.as_u64()?,
-        by: By {
-            person: person.as_str()?.parse().ok()?,
-            through,
-        },
-        made: made.as_u64()?,
-    })
-}
-
-fn marks_as(marks: &BTreeMap<String, Mark>) -> Json {
-    let marks = marks
-        .iter()
-        .map(|(what, mark)| (what.clone(), mark_as(mark)));
-    Json::Object(marks.collect())
-}
-
-fn marks_of(value: &Json) -> Option<BTreeMap<String, Mark>> {
-    let marks = value.as_object()?.iter();
-    marks
-        .map(|(what, mark)| Some((what.clone(), mark_of(mark)?)))
-        .collect()
 }
 
 /// What a node comes to among the bounds of a canvas.
@@ -191,7 +191,8 @@ pub(crate) struct Weight {
 }
 
 /// What people did with a control, as far as every reader is told.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Used {
     pub(crate) people: u64,
     pub(crate) last: u64,
@@ -255,8 +256,7 @@ impl Node {
     pub(crate) fn is(&self) -> Option<Kind> {
         let own = self.props().iter();
         let own = own.filter(|(name, _)| !kinds::COMMON.contains(&name.as_str()));
-        let own = own.map(|(name, value)| (name.clone(), value.clone()));
-        kinds::typed(self.kind, own.collect())
+        kinds::typed(self.kind, own.map(|(name, value)| (name.as_str(), value)))
     }
 
     /// It with every node and every asset that its properties name.
@@ -285,7 +285,7 @@ impl Node {
         let now = value.as_ref().and_then(|it| held_by(what, it));
         let assets = value.iter().flat_map(|it| kinds::assets(what, it));
         self.assets.extend(assets.map(str::to_owned));
-        let was = write(&mut held.props, what, value, place);
+        let was = write(Arc::make_mut(&mut held.props), what, value, place);
         held.marks.insert(what.to_owned(), mark);
         for asset in was.iter().flat_map(|it| kinds::assets(what, it)) {
             let mut values = kinds::values(&held.props);
@@ -336,8 +336,8 @@ fn held_by(what: &str, value: &Json) -> Option<NodeId> {
 }
 
 /// Has `props` hold `value` as `what`, or nothing, and answers what was
-/// there. An entry stays where it is in its list, and one that is new comes at
-/// `place`, or last.
+/// there. An entry comes at `place` in its list. Without one it stays where it
+/// is, and comes last if it is new.
 fn write(
     props: &mut Map<String, Json>,
     what: &str,
@@ -355,15 +355,19 @@ fn write(
     }
     let entries = props.entry(list).or_insert_with(|| Json::Array(Vec::new()));
     let entries = entries.as_array_mut()?;
-    let was = match (kinds::place_of(list, entries, key), value) {
-        (Some(at), Some(value)) => Some(std::mem::replace(&mut entries[at], value)),
-        (Some(at), None) => Some(entries.remove(at)),
-        (None, Some(value)) => {
-            let place = place.unwrap_or(entries.len()).min(entries.len());
-            entries.insert(place, value);
-            None
+    let at = kinds::place_of(list, entries, key);
+    let was = match (at, value) {
+        (Some(at), Some(value)) if place.is_none_or(|it| it == at) => {
+            Some(std::mem::replace(&mut entries[at], value))
         }
-        (None, None) => None,
+        (at, value) => {
+            let was = at.map(|at| entries.remove(at));
+            if let Some(value) = value {
+                let place = place.unwrap_or(entries.len()).min(entries.len());
+                entries.insert(place, value);
+            }
+            was
+        }
     };
     // A list of nothing is no list: it is as if nobody had written one.
     if entries.is_empty() {
@@ -373,7 +377,7 @@ fn write(
 }
 
 /// Which nodes of a model's file draw something, by their places in it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct Places(Vec<u64>);
 
@@ -406,7 +410,7 @@ impl FromIterator<u64> for Places {
 }
 
 /// What a model's file calls its parts and its movements.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Names {
     parts: BTreeMap<u64, String>,

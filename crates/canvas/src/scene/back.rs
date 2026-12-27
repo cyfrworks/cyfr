@@ -24,7 +24,7 @@ use serde_json::Value as Json;
 
 use crate::ops::canvas::OutlinedKind;
 use crate::scene::bounds;
-use crate::scene::doc::{Bag, By, Mark, Node, Weight};
+use crate::scene::doc::{Bag, By, Node, Weight};
 use crate::scene::draft::{Draft, News, Step, Stop};
 use crate::scene::kinds::{self, Grip};
 use crate::scene::undo::{Grasp, Of, Piece, Put, Snapshot, Was};
@@ -809,8 +809,9 @@ impl Draft {
                 if self.is_done(put) {
                     return Ok(());
                 }
-                if let Some((fills, stands)) = value.as_ref().zip(*stands) {
-                    self.known.insert(fills.to_string(), stands);
+                if what == "fills" {
+                    self.stood.remove(&node.id);
+                    self.stood.extend(stands.map(|it| (node.id.clone(), it)));
                 }
                 let names = |it: &Json| kinds::holding(what, it).is_some();
                 let is_let_go = !is_first && value.as_ref().is_some_and(names);
@@ -819,14 +820,9 @@ impl Draft {
                 } else {
                     value.clone()
                 };
-                // What it was is what `puts` writes down, so an undo is undone
-                // alike.
-                self.puts(&node.id, what, value.clone());
+                // So an undo is undone alike.
+                self.records(&node.id, what);
                 let mark = self.mark_since(*since);
-                if place.is_some() {
-                    // An entry comes back where it was among the others.
-                    self.writes(&node.id, what, None, mark, None);
-                }
                 self.writes(&node.id, what, value, mark, *place);
                 Ok(())
             }
@@ -850,15 +846,6 @@ impl Draft {
             }
             Put::Restore { nodes } => self.restores(said, nodes),
             Put::Remove { nodes } => self.removes_own(said, nodes),
-        }
-    }
-
-    /// That something is there again since now, which was made at `since`.
-    fn mark_since(&self, since: Option<u64>) -> Mark {
-        Mark {
-            at: self.revision,
-            by: self.by,
-            made: since.unwrap_or(self.revision),
         }
     }
 
@@ -933,7 +920,7 @@ impl Draft {
             }
             node.sources.absorb(&self.sources);
             if let Some(stands) = snapshot.stands {
-                self.known.insert(bounds::fills_of(&node), stands);
+                self.stood.insert(node.id.clone(), stands);
             }
             self.restored.insert(node.id.clone());
             self.doc.put(node);

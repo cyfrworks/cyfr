@@ -205,46 +205,76 @@ async fn what_models_call_their_parts_costs_nobody_who_does_not_ask() {
     }
 }
 
+/// How long each of three times took that `ops` was done to `thread` and then
+/// undone, by turns.
+async fn done_and_undone(home: &Home, thread: ThreadRef, ops: Json) -> Vec<Duration> {
+    let caller = &home.alice;
+    let mut took = Vec::new();
+    for _ in 0..3 {
+        for is_undo in [false, true] {
+            let base = home.revision(caller, thread).await;
+            let undoes = json!([{ "undo": base }]);
+            let ops = if is_undo { undoes } else { ops.clone() };
+            let began = Instant::now();
+            let came = home.apply(caller, batch(thread, base, ops)).await;
+            took.push(began.elapsed());
+            came.is("applied");
+        }
+    }
+    took
+}
+
 /// As the test above, and run as it is.
 ///
 /// Whatever fills a canvas goes at once and comes back at once: everything
-/// else that writes in the home waits for either.
+/// else that writes in the home waits for either, and one write has a quarter
+/// of a second.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a speed is of an optimised build on a machine that is not busy"]
 async fn all_of_a_canvas_is_removed_and_comes_back_in_time() {
     let home = Home::new().await;
-    let (caller, thread) = (&home.alice, home.own);
-    let all = json!({ "add": { "node": "all", "is": { "group": {} } } });
+    let (caller, group) = (
+        &home.alice,
+        |node: &str| json!({ "add": { "node": node, "is": { "group": {} } } }),
+    );
     let within = |at: &str, mut op: Json| {
         op["add"]["at"] = json!({ "inside": at });
         op
     };
-    home.draws(caller, thread, json!([all])).await;
-    let groups =
-        (0..9).map(|nth| json!({ "add": { "node": format!("g{nth}"), "is": { "group": {} } } }));
-    home.draws(caller, thread, groups.map(|it| within("all", it)).collect())
-        .await;
-    for group in 0..9 {
-        let ops: Vec<Json> = (0..500)
-            .map(|nth| within(&format!("g{group}"), note(&format!("n{group}_{nth}"), "x")))
-            .collect();
+    // As many nodes as there are.
+    home.draws(caller, home.own, json!([group("all")])).await;
+    let groups = (0..9).map(|nth| within("all", group(&format!("g{nth}"))));
+    home.draws(caller, home.own, groups.collect()).await;
+    for nth in 0..9 {
+        let note = |at: usize| within(&format!("g{nth}"), note(&format!("n{nth}_{at}"), "x"));
+        let ops: Vec<Json> = (0..500).map(note).collect();
         for ops in ops.chunks(250) {
-            home.draws(caller, thread, json!(ops)).await;
+            home.draws(caller, home.own, json!(ops)).await;
         }
     }
-    let mut took = Vec::new();
-    for _ in 0..3 {
-        for ops in [json!([{ "remove": "all" }]), Json::Null] {
-            let base = home.revision(caller, thread).await;
-            let undoes = json!([{ "undo": base }]);
-            let ops = if ops.is_null() { undoes } else { ops };
-            let began = Instant::now();
-            home.apply(caller, batch(thread, base, ops))
-                .await
-                .is("applied");
-            took.push(began.elapsed());
-        }
+    let nodes = done_and_undone(&home, home.own, json!([{ "remove": "all" }])).await;
+    // As much of each as there is: shapes of 300 fills, to the last byte.
+    let far = json!({ "x": 63, "y": 255, "z": 255 });
+    let fill = json!({ "from": { "x": 0, "y": 0, "z": 0 }, "to": far });
+    let is = json!({ "edge": 1_000, "blocks": [{ "key": "a" }], "fills": vec![fill; 300] });
+    let yard = json!({ "add": { "node": "yard", "is": { "scene": {} } } });
+    home.draws(caller, home.other, json!([yard])).await;
+    let shapes = 205;
+    let shape = |nth: usize| {
+        let shape = json!({ "add": { "node": format!("v{nth}"), "is": { "voxels": is } } });
+        within("yard", shape)
+    };
+    let all: Vec<Json> = (0..shapes).map(shape).collect();
+    for ops in all.chunks(5) {
+        home.draws(caller, home.other, json!(ops)).await;
     }
-    println!("took 4,510 nodes removed and undone, by turns: {took:?}");
-    assert!(took.iter().all(|it| *it < Duration::from_secs(1)));
+    let bytes = done_and_undone(&home, home.other, json!([{ "remove": "yard" }])).await;
+    let clears = |nth: usize| json!({ "set": { "node": format!("v{nth}"), "without": ["fills"] } });
+    let cleared = (0..shapes).map(clears).collect();
+    let cleared = done_and_undone(&home, home.other, cleared).await;
+    println!("took 4,510 nodes removed and undone, by turns: {nodes:?}");
+    println!("took {shapes} shapes removed and undone, by turns: {bytes:?}");
+    println!("took {shapes} shapes cleared and undone, by turns: {cleared:?}");
+    let all = [nodes, bytes, cleared].concat();
+    assert!(all.iter().all(|it| *it < Duration::from_millis(250)));
 }

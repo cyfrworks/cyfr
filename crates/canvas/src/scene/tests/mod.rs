@@ -194,7 +194,7 @@ impl Board {
             }
         }
         // What is kept of undoing is read back as it was written.
-        let pieces = crate::scene::undo::written(&done.pieces);
+        let pieces = crate::scene::undo::written(&done.pieces).unwrap();
         let pieces = crate::scene::undo::read(&pieces).expect("what was written");
         assert_eq!(pieces, done.pieces);
         self.kept.insert(done.revision, (done.by, pieces));

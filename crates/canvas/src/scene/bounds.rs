@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use prima::Refusal;
 use prima::canvas::NodeId;
-use serde_json::Value as Json;
 
 use crate::ops::canvas::{Kind, OutlinedKind, SolidForm};
 use crate::scene::doc::{Asset, Doc, Node, Weight};
@@ -65,11 +64,6 @@ const fn triangles(form: SolidForm) -> u64 {
 /// out before anything is written, since it takes longer than a write may.
 pub(crate) type Known = BTreeMap<String, Standing>;
 
-pub(crate) fn fills_of(node: &Node) -> String {
-    let fills = node.props().get("fills");
-    fills.map_or_else(String::new, Json::to_string)
-}
-
 impl Weight {
     /// What the shape of a node weighs that leaves `standing`, and is `bytes`
     /// long.
@@ -94,8 +88,12 @@ pub(crate) fn standing(node: &Node) -> Option<Standing> {
 }
 
 /// What `node` comes to. `was` is the same node before, whose shape may be
-/// the same still.
-pub(crate) fn weigh(node: &Node, was: Option<&Node>, known: &Known) -> Result<Weight, Refusal> {
+/// the same still, and `known` is what somebody worked out of it before.
+pub(crate) fn weigh(
+    node: &Node,
+    was: Option<&Node>,
+    known: impl Fn(&Node) -> Option<Standing>,
+) -> Result<Weight, Refusal> {
     let inside = node.inside.as_ref().map_or(0, |it| it.as_str().len());
     let bytes = (view::bytes(node.props()) + node.id.as_str().len() + inside) as u64;
     let own = Weight {
@@ -130,7 +128,11 @@ pub(crate) fn weigh(node: &Node, was: Option<&Node>, known: &Known) -> Result<We
 
 /// What the fills of `node` leave standing: as it was where they are the same,
 /// or as somebody worked out before.
-fn blocks(node: &Node, was: Option<&Node>, known: &Known) -> Result<Standing, Refusal> {
+fn blocks(
+    node: &Node,
+    was: Option<&Node>,
+    known: impl Fn(&Node) -> Option<Standing>,
+) -> Result<Standing, Refusal> {
     let fills = node.props().get("fills");
     if fills.is_none() {
         return Ok(Standing::default());
@@ -141,9 +143,7 @@ fn blocks(node: &Node, was: Option<&Node>, known: &Known) -> Result<Standing, Re
         Some(Kind::Voxels(shape)) => voxels::standing(shape.fills.as_deref().unwrap_or_default()),
         _ => Standing::default(),
     };
-    let standing = before
-        .or_else(|| known.get(&fills_of(node)).copied())
-        .unwrap_or_else(works_out);
+    let standing = before.or_else(|| known(node)).unwrap_or_else(works_out);
     within(standing.blocks <= MAX_BLOCKS, no::VOXEL_BLOCKS)?;
     Ok(standing)
 }

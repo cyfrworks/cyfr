@@ -351,15 +351,18 @@ fn drawn<'x>(
     rows::sound(&done.doc)?;
     let (replaced, revision) = (done.replaced.clone(), done.revision);
     let from = drew_on(&done);
-    let shown = disclose::lines(batch, &done, &assets);
     let brought = copied.into_iter().map(|it| it.staged).collect();
-    let drawn = Drawn::of(
-        &call.args().thread.to_string(),
-        batch,
-        done,
-        brought,
-        &shown,
-    );
+    // Only a turn that draws where others read is asked about, and shown for
+    // that. Writing all of it out takes as long as doing it.
+    let is_asked = is_turn && shared.is_some();
+    let shown = is_asked.then(|| disclose::lines(batch, &done, &assets));
+    let drawn = match &shown {
+        None => Drawn::unasked(done, brought),
+        Some(shown) => {
+            let thread = call.args().thread.to_string();
+            Drawn::of(&thread, batch, done, brought, shown)
+        }
+    };
     match opened {
         Opened::Own(rows, thread, _) => {
             commit_own(rows, *thread, drawn)?;
@@ -374,7 +377,7 @@ fn drawn<'x>(
                     match parts.sanctum.flow().clear(rows, &said)? {
                         Clearance::Cleared(clear) => Passage::Cleared(clear),
                         Clearance::Wider(widening) => {
-                            let facts = disclose::facts(&shown);
+                            let facts = disclose::facts(shown.as_deref().unwrap_or_default());
                             let kind = LineKind::Aloud { widening };
                             let card = asks(parts, tx, said, kind, facts)?;
                             // They widen nothing the card did not show.

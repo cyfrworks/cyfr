@@ -4,7 +4,8 @@
 //! The closed catalog of kinds: what each holds, what a new one needs, how it
 //! is made, and which of its properties name something else on the canvas.
 
-use serde_json::{Map, Value as Json, json};
+use serde::de::value::{MapAccessDeserializer, MapDeserializer};
+use serde_json::{Map, Value as Json};
 
 use crate::ops::canvas::{Kind, Media, OutlinedKind};
 
@@ -201,9 +202,14 @@ pub(crate) const fn made(kind: OutlinedKind) -> (i64, i64) {
 }
 
 /// `own` as the type the catalog has for `kind`.
-pub(crate) fn typed(kind: OutlinedKind, own: Map<String, Json>) -> Option<Kind> {
-    let whole = json!({ word(kind): own });
-    serde_json::from_value(whole).ok()
+pub(crate) fn typed<'a>(
+    kind: OutlinedKind,
+    own: impl Iterator<Item = (&'a str, &'a Json)>,
+) -> Option<Kind> {
+    let own = MapDeserializer::<_, serde_json::Error>::new(own);
+    let whole = std::iter::once((word(kind), MapAccessDeserializer::new(own)));
+    let whole = MapDeserializer::<_, serde_json::Error>::new(whole);
+    Kind::deserialize(MapAccessDeserializer::new(whole)).ok()
 }
 
 /// A kind as it came, as its word and its properties.
@@ -332,6 +338,7 @@ mod tests {
     use super::*;
     use crate::ops::CanvasApply;
     use prima::Operation as _;
+    use serde_json::json;
 
     /// The lists above are the catalog's own: each kind, each of its
     /// properties, and each list whose entries have a key.
