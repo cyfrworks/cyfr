@@ -7,7 +7,7 @@
 //! together.
 
 use hyper::Method;
-use prima::AdmissionEntry;
+use prima::{AdmissionEntry, Ingress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Verb {
@@ -66,6 +66,15 @@ impl Route {
         self.path.starts_with("/_app/") || self.path.starts_with("/_t/")
     }
 
+    /// The one listener it answers on, or none for every one.
+    pub const fn listener(&self) -> Option<Ingress> {
+        match self.admission {
+            Admission::Entry(AdmissionEntry::LinkAdmit) => Some(Ingress::Tunnel),
+            Admission::Entry(AdmissionEntry::Telemetry) => Some(Ingress::Loopback),
+            Admission::Entry(_) | Admission::Door(_) => None,
+        }
+    }
+
     /// What `path` has where this route's names stand, in order, or none
     /// when it is not one of its paths.
     fn holds<'p>(&self, path: &'p str) -> Option<Vec<&'p str>> {
@@ -100,22 +109,35 @@ impl Route {
 pub enum Found<'p> {
     /// It, and what the path has where its names stand.
     Route(&'static Route, Vec<&'p str>),
-    /// The path is one that answers another verb: that one.
+    /// The path is one that answers other verbs: those.
     OtherVerb(&'static str),
     None,
 }
 
-pub fn find<'p>(method: &Method, path: &'p str) -> Found<'p> {
-    let mut other = Found::None;
+/// The route a request that came in by `ingress` is for. One that answers
+/// on another listener alone is none here.
+pub fn find<'p>(ingress: Ingress, method: &Method, path: &'p str) -> Found<'p> {
+    let (mut gets, mut posts) = (false, false);
     for route in &ROUTES {
+        if route.listener().is_some_and(|only| only != ingress) {
+            continue;
+        }
         if let Some(held) = route.holds(path) {
             if method.as_str() == route.verb.name() {
                 return Found::Route(route, held);
             }
-            other = Found::OtherVerb(route.verb.name());
+            match route.verb {
+                Verb::Get => gets = true,
+                Verb::Post => posts = true,
+            }
         }
     }
-    other
+    match (gets, posts) {
+        (true, true) => Found::OtherVerb("GET, POST"),
+        (true, false) => Found::OtherVerb("GET"),
+        (false, true) => Found::OtherVerb("POST"),
+        (false, false) => Found::None,
+    }
 }
 
 const fn entry(verb: Verb, path: &'static str, entry: AdmissionEntry) -> Route {
@@ -134,23 +156,63 @@ const fn door(verb: Verb, path: &'static str, door: Door) -> Route {
     }
 }
 
-pub static ROUTES: [Route; 8] = [
+pub static ROUTES: [Route; 23] = [
     entry(Verb::Get, "/", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/login", AdmissionEntry::ShellAssets),
+    entry(Verb::Get, "/setup", AdmissionEntry::ShellAssets),
+    entry(Verb::Get, "/invite", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/_k/<hash>.js", AdmissionEntry::ShellAssets),
     entry(Verb::Get, "/_app/<hash>/*", AdmissionEntry::ShellAssets),
     entry(Verb::Post, "/auth/sign-in", AdmissionEntry::SignIn),
+    entry(Verb::Post, "/auth/setup", AdmissionEntry::Setup),
+    entry(Verb::Post, "/auth/invite", AdmissionEntry::Invite),
+    entry(
+        Verb::Get,
+        "/auth/device/complete",
+        AdmissionEntry::DeviceUnlock,
+    ),
+    entry(
+        Verb::Post,
+        "/auth/device/complete",
+        AdmissionEntry::DeviceUnlock,
+    ),
+    entry(
+        Verb::Get,
+        "/device/websocket",
+        AdmissionEntry::DeviceChannel,
+    ),
     entry(Verb::Get, "/_t/<frame_id>/*", AdmissionEntry::FrameAssets),
+    entry(
+        Verb::Get,
+        "/auth/oauth/callback",
+        AdmissionEntry::OAuthCallback,
+    ),
+    entry(
+        Verb::Post,
+        "/auth/oauth/callback",
+        AdmissionEntry::OAuthCallback,
+    ),
+    entry(
+        Verb::Post,
+        "/hooks/<slug>",
+        AdmissionEntry::WebhookSignature,
+    ),
+    entry(
+        Verb::Post,
+        "/chat/<platform>/<channel_id>",
+        AdmissionEntry::ChatSignature,
+    ),
+    entry(Verb::Get, "/link/control", AdmissionEntry::LinkAdmit),
+    entry(Verb::Get, "/api/health", AdmissionEntry::Health),
+    entry(Verb::Get, "/api/health/ready", AdmissionEntry::Health),
+    entry(Verb::Get, "/api/health/metrics", AdmissionEntry::Telemetry),
     door(Verb::Post, "/api/v2/call/<name>", Door::Call),
     door(Verb::Get, "/sync", Door::Sync),
 ];
 
-/// The entries a request reaches by no route: a chat platform's messages
-/// come in over the bridge's own connection.
-pub const ROUTELESS: [AdmissionEntry; 2] = [
-    AdmissionEntry::ChatSignature,
-    AdmissionEntry::ChannelPairing,
-];
+/// The entry a request reaches by no route: a chat's message from someone
+/// paired with nobody comes in as any other of its platform's does.
+pub const ROUTELESS: [AdmissionEntry; 1] = [AdmissionEntry::ChannelPairing];
 
 #[cfg(test)]
 mod tests {
@@ -159,6 +221,23 @@ mod tests {
     use prima::testkit::contracts_json;
 
     use super::*;
+
+    const LISTENERS: [Ingress; 4] = [
+        Ingress::Loopback,
+        Ingress::Proxy,
+        Ingress::Tunnel,
+        Ingress::HomeSocket,
+    ];
+
+    /// What the contract calls a listener.
+    fn named(ingress: Ingress) -> &'static str {
+        match ingress {
+            Ingress::Loopback => "loopback",
+            Ingress::Proxy => "proxy",
+            Ingress::Tunnel => "tunnel",
+            Ingress::HomeSocket => "home_socket",
+        }
+    }
 
     #[test]
     fn the_routes_are_the_contracts_own() {
@@ -176,23 +255,31 @@ mod tests {
                 routes.is_empty(),
                 "{name}"
             );
-            held.extend(
-                routes
-                    .iter()
-                    .map(|it| (it.as_str().unwrap().to_owned(), name.to_owned())),
-            );
+            let listeners = entry["ingress"].as_array().map(|only| {
+                let only: Vec<_> = only.iter().map(|it| it.as_str().unwrap()).collect();
+                assert_eq!(only.len(), 1, "{name}");
+                only[0].to_owned()
+            });
+            held.extend(routes.iter().map(|it| {
+                let route = it.as_str().unwrap().to_owned();
+                (route, name.to_owned(), listeners.clone())
+            }));
         }
         for door in table["doors"].as_array().unwrap() {
             held.insert((
                 door["route"].as_str().unwrap().to_owned(),
                 door["serves"].as_str().unwrap().to_owned(),
+                None,
             ));
         }
         let ours: BTreeSet<_> = ROUTES
             .iter()
-            .map(|route| match route.admission {
-                Admission::Entry(entry) => (spelled(route), entry.name().to_owned()),
-                Admission::Door(door) => (spelled(route), door.serves().to_owned()),
+            .map(|route| {
+                let only = route.listener().map(|only| named(only).to_owned());
+                match route.admission {
+                    Admission::Entry(entry) => (spelled(route), entry.name().to_owned(), only),
+                    Admission::Door(door) => (spelled(route), door.serves().to_owned(), only),
+                }
             })
             .collect();
         assert_eq!(ours, held);
@@ -201,13 +288,15 @@ mod tests {
 
     #[test]
     fn a_request_finds_the_one_route_its_path_is_of() {
-        let found = |path| match find(&Method::GET, path) {
+        let found = |path| match find(Ingress::Loopback, &Method::GET, path) {
             Found::Route(route, held) => Some((route.path, held)),
             Found::OtherVerb(_) | Found::None => None,
         };
         for (path, route, held) in [
             ("/", "/", vec![]),
             ("/login", "/login", vec![]),
+            ("/setup", "/setup", vec![]),
+            ("/invite", "/invite", vec![]),
             ("/_k/ab12.js", "/_k/<hash>.js", vec!["ab12"]),
             ("/_app/ab/app.js", "/_app/<hash>/*", vec!["ab", "app.js"]),
             ("/_app/ab/a/b.js", "/_app/<hash>/*", vec!["ab", "a/b.js"]),
@@ -216,6 +305,12 @@ mod tests {
                 "/_t/<frame_id>/*",
                 vec!["frm_1", "x.css"],
             ),
+            ("/auth/device/complete", "/auth/device/complete", vec![]),
+            ("/auth/oauth/callback", "/auth/oauth/callback", vec![]),
+            ("/device/websocket", "/device/websocket", vec![]),
+            ("/api/health", "/api/health", vec![]),
+            ("/api/health/ready", "/api/health/ready", vec![]),
+            ("/api/health/metrics", "/api/health/metrics", vec![]),
             ("/sync", "/sync", vec![]),
         ] {
             assert_eq!(found(path), Some((route, held)), "{path}");
@@ -225,6 +320,7 @@ mod tests {
             "//",
             "/login/",
             "/logins",
+            "/setup/x",
             "/_k/.js",
             "/_k/ab12",
             "/_k/a/b.js",
@@ -234,14 +330,54 @@ mod tests {
             "/_t/",
             "/sync/x",
             "/host/v1/attach",
+            "/hooks/",
+            "/hooks/a/b",
+            "/chat/telegram",
+            "/chat/telegram/",
+            "/chat//std_1",
+            "/api/health/",
+            "/mcp",
         ] {
-            assert_eq!(find(&Method::GET, path), Found::None, "{path}");
+            let nowhere = LISTENERS.map(|by| find(by, &Method::GET, path));
+            assert_eq!(nowhere, [const { Found::None }; 4], "{path}");
+            let nowhere = LISTENERS.map(|by| find(by, &Method::POST, path));
+            assert_eq!(nowhere, [const { Found::None }; 4], "{path}");
         }
-        let call = find(&Method::POST, "/api/v2/call/message.send");
+        let posted = |path| find(Ingress::Loopback, &Method::POST, path);
+        let call = posted("/api/v2/call/message.send");
         assert!(matches!(call, Found::Route(_, held) if held == ["message.send"]));
-        let call = find(&Method::GET, "/api/v2/call/message.send");
-        assert_eq!(call, Found::OtherVerb("POST"));
-        assert_eq!(find(&Method::HEAD, "/"), Found::OtherVerb("GET"));
+        let hook = posted("/hooks/github-push");
+        assert!(matches!(hook, Found::Route(_, held) if held == ["github-push"]));
+        let push = posted("/chat/whatsapp/std_1");
+        assert!(matches!(push, Found::Route(_, held) if held == ["whatsapp", "std_1"]));
+        let got = |path| find(Ingress::Loopback, &Method::GET, path);
+        assert_eq!(got("/api/v2/call/message.send"), Found::OtherVerb("POST"));
+        assert_eq!(got("/auth/setup"), Found::OtherVerb("POST"));
+        assert_eq!(posted("/setup"), Found::OtherVerb("GET"));
+        let headed = |path| find(Ingress::Loopback, &Method::HEAD, path);
+        assert_eq!(headed("/"), Found::OtherVerb("GET"));
+        assert_eq!(
+            headed("/auth/device/complete"),
+            Found::OtherVerb("GET, POST")
+        );
+    }
+
+    #[test]
+    fn a_route_of_one_listener_is_none_on_any_other() {
+        for (path, only) in [
+            ("/link/control", Ingress::Tunnel),
+            ("/api/health/metrics", Ingress::Loopback),
+        ] {
+            for by in LISTENERS {
+                let found = find(by, &Method::GET, path);
+                assert_eq!(matches!(found, Found::Route(..)), by == only, "{path}");
+                // Nor does it say that it answers another verb there.
+                let posted = find(by, &Method::POST, path) == Found::OtherVerb("GET");
+                assert_eq!(posted, by == only, "{path}");
+            }
+        }
+        let everywhere = ROUTES.iter().filter(|route| route.listener().is_none());
+        assert_eq!(everywhere.count(), ROUTES.len() - 2);
     }
 
     #[test]
@@ -257,13 +393,31 @@ mod tests {
             Admission::Entry(entry) => Some(entry),
             Admission::Door(_) => None,
         });
-        let mut named: Vec<_> = routed.chain(ROUTELESS).chain([opus::HOST_API]).collect();
-        named.dedup();
-        assert_eq!(named.len(), AdmissionEntry::ALL.len());
-        assert!(
-            AdmissionEntry::ALL
-                .iter()
-                .all(|entry| named.contains(entry))
-        );
+        let named: BTreeSet<_> = routed
+            .chain(ROUTELESS)
+            .chain([opus::HOST_API])
+            .map(AdmissionEntry::name)
+            .collect();
+        let all: BTreeSet<_> = AdmissionEntry::ALL.map(AdmissionEntry::name).into();
+        assert_eq!(named, all);
+    }
+
+    /// A page that is only ever read is a kernel document: whatever a
+    /// browser is held to there is held to where the document posts.
+    #[test]
+    fn what_a_browser_is_given_a_credential_by_is_posted() {
+        for route in &ROUTES {
+            let Admission::Entry(entry) = route.admission else {
+                continue;
+            };
+            if entry.origin() == Some(prima::OriginRule::Browser) && route.verb == Verb::Get {
+                let posted = find(Ingress::Loopback, &Method::POST, route.path);
+                let same = matches!(
+                    posted,
+                    Found::Route(to, _) if to.admission == route.admission
+                );
+                assert!(same, "{}", route.path);
+            }
+        }
     }
 }

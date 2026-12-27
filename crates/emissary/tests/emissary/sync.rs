@@ -410,3 +410,31 @@ async fn a_home_that_closes_takes_nothing_new_and_lets_its_kernels_come_back() {
     tokio::time::timeout(WITHIN, read).await.unwrap().unwrap();
     assert!(nothing.is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_kernel_that_takes_nothing_as_it_signs_out_keeps_nothing_of_the_home_going() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let at_rest = house.working();
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    // More is said to it than its connection holds, and it reads none.
+    kernel.says(&reads(1, 64)).await;
+    for _ in 0..8 {
+        house.thread.aqua_says(&"x".repeat(60_000));
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // It ends its session by a call it never hears the answer to: the
+    // home's writer waits for it to take what was said before.
+    let ends = json!({ "t": "call", "id": 9, "op": "session.end", "args": {}, "idem": "k" });
+    kernel.says(&ends).await;
+    // The home gives its socket up, and nothing that waited for it to take
+    // something goes on waiting.
+    let done = async {
+        while house.working() > at_rest {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let done = tokio::time::timeout(Duration::from_secs(600), done).await;
+    assert!(done.is_ok(), "{} of {at_rest} go on", house.working());
+    drop(kernel);
+}

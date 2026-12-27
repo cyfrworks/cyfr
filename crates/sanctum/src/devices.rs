@@ -19,6 +19,7 @@ use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Request};
 use prima::identity::{Key, State};
 use prima::json;
+use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::task::Token;
 use prima::{
@@ -32,12 +33,14 @@ use crate::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
 use crate::device::unlock::{SESSION_LIFETIME_MS, TICKET_BYTES, Ticket, Unredeemed};
 use crate::device::wire::{Admission, Hello, Standing, is_name};
 use crate::gate::{Going, PersonCaller};
+use crate::link;
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
 use crate::people::{
-    Arrival, Curves, Drawn, NewSession, draw, end_session, end_sessions_where, held_of, keep,
-    known_by, reading, sign_in_at, ticket_known_by,
+    Arrival, Curves, Drawn, NewSession, Reading, draw, end_session, end_sessions_where, held_of,
+    keep, known_by, reading, setup_known_by, sign_in_at, ticket_known_by,
 };
+use crate::rates::{Client, Counted, Kind, Tried};
 use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
 use crate::tables::{Rows, RowsMut};
 use crate::{Admitted, Core, entropy};
@@ -355,6 +358,10 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     core.connections.end(tx, kid);
     core.unlocking.forget(kid, |_| true);
     rows.signal(DEVICES);
+    // The installation it said hello through is listed no more: nothing
+    // makes it a way back for a device its person let go.
+    rows.drop_link_peers_by(&kid)?;
+    core.link.changed(tx);
     Ok(())
 }
 
@@ -655,6 +662,11 @@ pub struct Asking {
     name: String,
     /// The hash of the invitation's code it brought.
     invitation: Option<Digest>,
+    /// The digest of the setup token it brought. One spelled as none is
+    /// kept as what no token hashes to, and opens nothing.
+    setup: Option<Digest>,
+    /// The installation it came through the link by.
+    peer: Option<PeerKey>,
     request: Request,
     home: Home,
     ingress: Ingress,
@@ -673,6 +685,7 @@ impl Asking {
 pub struct Waits {
     kid: Digest,
     person: PersonId,
+    peer: Option<PeerKey>,
     home: Home,
     ingress: Ingress,
 }
@@ -702,6 +715,15 @@ pub struct LetIn {
     pub caller: PersonCaller,
     /// The certificate it was issued. None for one that connected under its
     /// own.
+    pub certificate: Option<Box<Certificate>>,
+    pub standing: Standing,
+}
+
+/// How a device stands that is let in on its channel and proved its key
+/// there again.
+pub struct Stands {
+    /// The certificate it was issued. None for one that connected under
+    /// its own.
     pub certificate: Option<Box<Certificate>>,
     pub standing: Standing,
 }
@@ -746,6 +768,36 @@ fn connected(
     })
 }
 
+/// The certificate a device that proved its key stands under from here on,
+/// and whether it was issued now: the one it connected under, which is the
+/// last the home issued it, or another for one that asked. Its account is
+/// kept as it was just read first, so a device whose own key is gone from
+/// it, or the key that let it in, stands under none.
+fn stood(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    proving: &Proving,
+    reading: &Reading,
+) -> Result<(DeviceRow, (Certificate, bool)), Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now());
+    let (person, _) = let_in(&rows, proving.kid)?;
+    keep(core, tx, person.id, reading)?;
+    let (person, mut device) = let_in(&rows, proving.kid)?;
+    let home = &proving.home;
+    let certificate = match &proving.certificate {
+        Some(given) => {
+            let good = good_at(core, &device, home, now.0)?;
+            let good = good.filter(|good| *good == **given);
+            (good.ok_or(RENEW)?, false)
+        }
+        None => {
+            let issued = certify(core, &rows, &person, &mut device, home, now.0)?;
+            (issued, true)
+        }
+    };
+    Ok((device, certificate))
+}
+
 /// The device `kid`, if it is let in and so is its person, with them.
 fn let_in(rows: &Rows<'_, '_>, kid: Digest) -> Result<(PersonRow, DeviceRow), Refusal> {
     let device = rows.device(&kid)?;
@@ -766,34 +818,63 @@ fn let_in(rows: &Rows<'_, '_>, kid: Digest) -> Result<(PersonRow, DeviceRow), Re
 /// reason. One whose certificate is not good is refused as `Class::Stale`
 /// once it has proven its key, and renews. An account whose directory could
 /// not be read is refused as `Class::Unavailable`.
+///
+/// Each try at being let in is counted by where it comes from, before the
+/// account's directory is asked or anything is written: the answer to a
+/// hello, a connection, a renewal and a ticket.
 pub struct Devices {
     core: Arc<Core>,
+    client: Client,
+    /// The installation whoever has the channel came through the link by.
+    peer: Option<PeerKey>,
 }
 
 impl Devices {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        Self { core }
+        let (client, peer) = (Client::default(), None);
+        Self { core, client, peer }
+    }
+
+    /// The same for whoever reaches the home from `client`: their tries
+    /// are counted by it.
+    pub fn at(self, client: Client) -> Self {
+        Self { client, ..self }
+    }
+
+    /// The same for a device whose channel came through the link by the
+    /// installation `peer`: once the device is let in, the installation is
+    /// listed as its person's, for as long as the device is.
+    pub fn through(self, peer: PeerKey) -> Self {
+        let peer = Some(peer);
+        Self { peer, ..self }
     }
 
     /// Takes the hello of a device the home has no certificate of, and asks
-    /// it to sign in at `origin`, where it reached the home. The home keeps
-    /// no setup token: the first account it meets is let in, whatever it
-    /// brings, by a device as by a browser. One that calls itself what its
-    /// person could not be shown is refused, whether or not it is known.
+    /// it to sign in at `origin`, where it reached the home. What it brings
+    /// to be let in by, the home's setup token or an invitation's code, is
+    /// held to the home's rows once it has signed, as a browser's is. One
+    /// that calls itself what its person could not be shown is refused,
+    /// whether or not it is known.
     pub fn hello(&self, origin: &str, ingress: Ingress, hello: Hello) -> Result<Asking, Refusal> {
         if !is_name(&hello.display_name) {
             return Err(NOT_A_NAME);
         }
         let request = sign_in_at(&self.core, origin)?;
-        let invitation = match &hello.admission {
-            Some(Admission::Invitation(code)) => Some(known_by(code)),
-            Some(Admission::Setup(_)) | None => None,
+        let (invitation, setup) = match &hello.admission {
+            Some(Admission::Invitation(code)) => (Some(known_by(code)), None),
+            Some(Admission::Setup(token)) => {
+                let closed = Digest::of(&[]);
+                (None, Some(setup_known_by(token).unwrap_or(closed)))
+            }
+            None => (None, None),
         };
         Ok(Asking {
             kid: hello.kid,
             account: hello.identifier.to_string(),
             name: hello.display_name,
             invitation,
+            setup,
+            peer: self.peer,
             home: request.audience.clone(),
             request,
             ingress,
@@ -805,8 +886,22 @@ impl Devices {
     /// their device with them, on the word of its own key. The device of
     /// someone the home knows waits for them, unless it is let in already:
     /// then it has another certificate.
+    ///
+    /// A key a declared restore suspended is a way back for the device that
+    /// said hello through it before: that device, its person's account read
+    /// afresh, is let in again though the restore removed it, and the
+    /// installation is theirs as it was. Anyone else the home knows, and
+    /// any other device of theirs, is let in through that key by nothing.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
+        let brought = match (&asking.invitation, &asking.setup) {
+            (Some(_), _) => Some(Kind::Invitation),
+            (None, Some(_)) => Some(Kind::Setup),
+            (None, None) => None,
+        };
+        let tries = [Some(Kind::Device), brought].into_iter().flatten();
+        let tries = tries.map(|kind| Tried::from(self.client, kind));
+        core.count(tries.collect()).await?;
         let reading = reading(core, &asking.account, &asking.home).await?;
         let now = core.store.now().0;
         let (request, home) = (&asking.request, &asking.home);
@@ -820,6 +915,11 @@ impl Devices {
             reading,
             signer: asking.kid,
             invitation: asking.invitation,
+            setup: asking.setup,
+            // The installation is listed with the device, once that is let
+            // in.
+            peer: None,
+            ingress: asking.ingress,
             ids: [entropy::bytes()?, entropy::bytes()?],
         };
         let held = core.clone();
@@ -828,6 +928,17 @@ impl Devices {
             let (rows, now) = (held.rows_mut(tx), tx.now());
             let person = rows.person(id)?.ok_or(NOT_LET_IN)?;
             let at = (&asking.home, asking.ingress);
+            // Whose way back the installation is, if a restore suspended it.
+            let suspended = match &asking.peer {
+                Some(peer) => rows.link_peer(peer)?.filter(|row| row.suspended),
+                None => None,
+            };
+            let returns = suspended
+                .as_ref()
+                .is_some_and(|row| row.person == id && row.device == Some(asking.kid));
+            if suspended.is_some() && !returns && !begins {
+                return Err(NOT_LET_IN);
+            }
             let known = rows.device(&asking.kid)?;
             let is_new = known.is_none();
             let mut device = known.unwrap_or(DeviceRow {
@@ -839,7 +950,7 @@ impl Devices {
                 state: DeviceState::Waiting,
                 at: now.0,
             });
-            if device.person != id || device.state == DeviceState::Removed {
+            if device.person != id || (device.state == DeviceState::Removed && !returns) {
                 return Err(NOT_LET_IN);
             }
             device.name = asking.name;
@@ -848,7 +959,7 @@ impl Devices {
             }
             let issued = match device.state {
                 DeviceState::Admitted => certify(&held, &rows, &person, &mut device, at.0, now.0)?,
-                _ if begins => {
+                _ if begins || returns => {
                     let signed = (device.kid, at.0);
                     admit(&held, &rows, &person, &mut device, signed, now.0)?
                 }
@@ -858,11 +969,15 @@ impl Devices {
                     return Ok(Greeted::Waits(Waits {
                         kid: device.kid,
                         person: id,
+                        peer: asking.peer,
                         home: asking.home,
                         ingress: asking.ingress,
                     }));
                 }
             };
+            if let Some(peer) = &asking.peer {
+                link::came_through(&held, tx, peer, id, Some(device.kid))?;
+            }
             let let_in = connected(&held, tx, &device, (issued, true), at)?;
             Ok(Greeted::LetIn(Box::new(let_in)))
         });
@@ -873,7 +988,7 @@ impl Devices {
     /// in, or none while it waits still. One they refused is refused.
     pub async fn settled(&self, waits: &Waits) -> Result<Option<LetIn>, Refusal> {
         let core = self.core.clone();
-        let (kid, of) = (waits.kid, waits.person);
+        let (kid, of, peer) = (waits.kid, waits.person, waits.peer);
         let (home, ingress) = (waits.home.clone(), waits.ingress);
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
@@ -890,6 +1005,9 @@ impl Devices {
                 Some(certificate) => certificate,
                 None => certify(&core, &rows, &person, &mut device, &home, now.0)?,
             };
+            if let Some(peer) = &peer {
+                link::came_through(&core, tx, peer, of, Some(kid))?;
+            }
             let at = (&home, ingress);
             connected(&core, tx, &device, (issued, true), at).map(Some)
         });
@@ -905,8 +1023,10 @@ impl Devices {
         client: &Id,
         certificate: Certificate,
     ) -> Result<Proving, Refusal> {
+        let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
         let certificate = Some(Box::new(certificate));
-        self.asks(origin, ingress, client, certificate).await
+        let tried = Tried::from(self.client, Kind::Device);
+        self.asks((home, ingress), client, certificate, tried).await
     }
 
     /// Asks the same device to prove its key for another certificate. The
@@ -917,22 +1037,44 @@ impl Devices {
         ingress: Ingress,
         client: &Id,
     ) -> Result<Proving, Refusal> {
-        self.asks(origin, ingress, client, None).await
+        let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
+        let tried = Tried::from(self.client, Kind::Device);
+        self.asks((home, ingress), client, None, tried).await
+    }
+
+    /// Asks the device of `held`, which is let in on its channel, to prove
+    /// its key there again: for another certificate, or under
+    /// `certificate`, the one its hello was just issued. These tries are
+    /// its own, counted by its key: nobody else where it is spends them.
+    pub async fn again(
+        &self,
+        held: &PersonCaller,
+        certificate: Option<Certificate>,
+    ) -> Result<Proving, Refusal> {
+        let device = held.device().ok_or(NOT_LET_IN)?;
+        let tried = Tried {
+            by: Counted::Device(device.kid),
+            kind: Kind::Device,
+        };
+        let at = (device.home().clone(), held.ingress);
+        let client = client_of(&device.kid)?;
+        self.asks(at, &client, certificate.map(Box::new), tried)
+            .await
     }
 
     async fn asks(
         &self,
-        origin: &str,
-        ingress: Ingress,
+        (home, ingress): (Home, Ingress),
         client: &Id,
         certificate: Option<Box<Certificate>>,
+        tried: Tried,
     ) -> Result<Proving, Refusal> {
-        let home = Home::parse(origin).ok_or(NOT_LET_IN)?;
         let kid = kid_of(client).ok_or(NOT_LET_IN)?;
         let is_its = |it: &Certificate| it.terms().kid == kid && it.terms().client_id == *client;
         if !certificate.as_deref().is_none_or(is_its) {
             return Err(NOT_LET_IN);
         }
+        self.core.count(vec![tried]).await?;
         let core = self.core.clone();
         let (account, bound) = {
             let home = home.clone();
@@ -976,26 +1118,53 @@ impl Devices {
         // ones before them. So a depleted home lets a device in too, by
         // which its person takes away what fills it.
         let let_in = core.store.write(Lane::Control, move |tx| {
-            let (rows, now) = (held.rows_mut(tx), tx.now());
-            let (person, _) = self::let_in(&rows, proving.kid)?;
-            keep(&held, tx, person.id, &reading)?;
-            let (person, mut device) = self::let_in(&rows, proving.kid)?;
-            let home = &proving.home;
-            let certificate = match proving.certificate {
-                Some(given) => {
-                    let good = good_at(&held, &device, home, now.0)?;
-                    let good = good.filter(|good| *good == *given);
-                    (good.ok_or(RENEW)?, false)
-                }
-                None => {
-                    let issued = certify(&held, &rows, &person, &mut device, home, now.0)?;
-                    (issued, true)
-                }
-            };
-            let at = (home, proving.ingress);
+            let (device, certificate) = stood(&held, tx, &proving, &reading)?;
+            let at = (&proving.home, proving.ingress);
             connected(&held, tx, &device, certificate, at)
         });
         let_in.await
+    }
+
+    /// Takes the proof of a device that is let in on its channel and
+    /// proved its key there again (`again`). The connection it has goes
+    /// on, until the end of the certificate it is issued if it asked for
+    /// another: nothing it began by that connection ends, and whatever ends
+    /// the device ends it as before.
+    pub async fn proven_again(
+        &self,
+        held: &PersonCaller,
+        proving: Proving,
+        proof: &Proof,
+    ) -> Result<Stands, Refusal> {
+        let core = &self.core;
+        let connection = held.device().ok_or(NOT_LET_IN)?.clone();
+        if proving.kid != connection.kid || proving.home != *connection.home() {
+            return Err(NOT_LET_IN);
+        }
+        let now = core.store.now().0;
+        let proven = proof.verify(Some(&proving.challenge), now);
+        proven.map_err(|_| NOT_LET_IN)?;
+        let reading = reading(core, &proving.account, &proving.home).await?;
+        let held = core.clone();
+        let stands = core.store.write(Lane::Control, move |tx| {
+            if connection.going.is_over(tx.now()) {
+                return Err(NOT_LET_IN);
+            }
+            let (_, (certificate, is_new)) = stood(&held, tx, &proving, &reading)?;
+            let terms = certificate.terms();
+            let standing = Standing {
+                client_id: terms.client_id.clone(),
+                athanor: terms.athanor.clone(),
+                expires_at: terms.expires_at,
+            };
+            let until = WallTime(terms.expires_at);
+            tx.after_commit(move || connection.going.extend(until));
+            Ok(Stands {
+                certificate: is_new.then(|| Box::new(certificate)),
+                standing,
+            })
+        });
+        stands.await
     }
 
     /// Begins the session a device unlocked, for the browser at `origin`
@@ -1009,6 +1178,8 @@ impl Devices {
     ) -> Result<NewSession, Refusal> {
         let home = Home::parse(origin).ok_or(NOT_UNLOCKED)?;
         let posted = ticket_known_by(ticket).ok_or(NOT_UNLOCKED)?;
+        let tried = Tried::from(self.client, Kind::Ticket);
+        self.core.count(vec![tried]).await?;
         let Drawn { said, hash } = draw()?;
         let core = self.core.clone();
         let opened = self.core.store.write(Lane::Normal, move |tx| {

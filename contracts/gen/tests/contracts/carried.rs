@@ -266,10 +266,11 @@ fn every_carried_vector_is_read_by_exactly_who_is_listed() {
     // One begins that nobody waits for, one that somebody does, and one that
     // reads what is no vector.
     let mut more = readers.clone();
-    more.insert("link".to_owned(), of("crates/aqua"));
-    let said = format!("crates/aqua reads link: name it there in {MANIFEST}");
+    assert!(!more.contains_key("link_code"), "nobody reads it yet");
+    more.insert("link_code".to_owned(), of("crates/aqua"));
+    let said = format!("crates/aqua reads link_code: name it there in {MANIFEST}");
     assert_eq!(astray(&carried(), &more), [said]);
-    more.insert("link".to_owned(), of("crates/prima"));
+    more.insert("link_code".to_owned(), of("crates/prima"));
     assert_eq!(astray(&carried(), &more), [] as [String; 0]);
     more.insert("linked".to_owned(), of("crates/prima"));
     assert_eq!(astray(&carried(), &more).len(), 1);

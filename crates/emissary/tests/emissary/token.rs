@@ -91,7 +91,13 @@ async fn a_chat_reaches_its_persons_aqua_by_its_token_and_nothing_else() {
     // Whatever else there is, over either door: some of every family but the
     // two it calls into.
     let refused = "caller_not_allowed";
-    let answered = ["channel.create", "frame.open", "run.start", "vault.put"];
+    let answered = [
+        "channel.create",
+        "frame.open",
+        "invitation.create",
+        "run.start",
+        "vault.put",
+    ];
     let asked: Vec<&str> = OPERATIONS.iter().copied().chain(answered).collect();
     for name in &asked {
         let args = args(name, "operations", "calls");

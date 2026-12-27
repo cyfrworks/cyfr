@@ -36,11 +36,13 @@ export type ToApp =
 export type FromFrame =
   | { t: "verb"; verb: "ready" | "close"; args: Record<string, never> }
   | { t: "verb"; verb: "title"; args: { title: string } }
+  | { t: "tell"; value: unknown }
   | { t: "invoke"; id: number; ref: string; fn: string; args: object }
   | { t: "request"; id: number; operation: string; args: object };
 
 /** The home to a tincture's frame, through the kernel. */
 export type ToFrame =
+  | { t: "told"; value: unknown }
   | { t: "event"; id: number; event: object }
   | { t: "result"; id: number; ok: unknown }
   | { t: "result"; id: number; refusal: Rejection };
@@ -76,6 +78,10 @@ function isRect(value: unknown): value is Rect {
 export const place = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9]\d{0,19})$/.test(value) && BigInt(value) < 2n ** 64n;
 /** Credit as the home counts it. */
 const credit = (value: unknown) => count(value) && value <= 0xffff_ffff;
+/** A call's key as the home takes one: visible ASCII with no space, no longer than a key is. */
+export const KEY = /^[\x21-\x7e]{1,128}$/;
+/** What one side tells the other: a value alone, which nothing answers. */
+const tells = (m: Held) => only(m, "t", "value") && m.value !== undefined;
 const none = (args: unknown) => isObject(args) && Object.keys(args).length === 0;
 
 /** `value` as a message of the application's, or nothing. */
@@ -86,7 +92,7 @@ export function readToKernel(value: unknown): ToKernel | undefined {
 function fromApp(m: Held): boolean {
   switch (m.t) {
     case "op":
-      return only(m, "t", "id", "op", "args", "idem") && count(m.id) && text(m.op, 200) && isObject(m.args) && text(m.idem, 200);
+      return only(m, "t", "id", "op", "args", "idem") && count(m.id) && text(m.op, 200) && isObject(m.args) && typeof m.idem === "string" && KEY.test(m.idem);
     case "sub":
       return (
         only(m, "t", "id", "stream", "args", "cursor", "credit") &&
@@ -124,6 +130,8 @@ function fromFrame(m: Held): boolean {
       if (!only(m, "t", "verb", "args")) return false;
       if (m.verb === "title") return isObject(m.args) && only(m.args, "title") && text(m.args.title, 200);
       return (m.verb === "ready" || m.verb === "close") && none(m.args);
+    case "tell":
+      return tells(m);
     case "invoke":
       return only(m, "t", "id", "ref", "fn", "args") && count(m.id) && text(m.ref, 200) && reagent.test(m.ref) && text(m.fn, 200) && isObject(m.args);
     case "request":
@@ -135,10 +143,18 @@ function fromFrame(m: Held): boolean {
 
 /** `value` as what the home says to a frame, or nothing. */
 export function readToFrame(value: unknown): ToFrame | undefined {
-  if (!isObject(value) || !count(value.id)) return undefined;
-  const whole =
-    value.t === "event"
-      ? only(value, "t", "id", "event") && isObject(value.event)
-      : value.t === "result" && only(value, "t", "id", "ok", "refusal") && "ok" in value !== "refusal" in value;
-  return whole ? (value as ToFrame) : undefined;
+  return isObject(value) && toFrame(value) ? (value as ToFrame) : undefined;
+}
+
+function toFrame(m: Held): boolean {
+  switch (m.t) {
+    case "told":
+      return tells(m);
+    case "event":
+      return only(m, "t", "id", "event") && count(m.id) && isObject(m.event);
+    case "result":
+      return only(m, "t", "id", "ok", "refusal") && count(m.id) && "ok" in m !== "refusal" in m;
+    default:
+      return false;
+  }
 }

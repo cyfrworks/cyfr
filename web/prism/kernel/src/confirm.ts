@@ -10,7 +10,7 @@
 
 import type { Card } from "./cards.ts";
 import { type Outcome, type Sync, refused, sendable } from "./sync.ts";
-import { isObject } from "./wire/port.ts";
+import { KEY, isObject } from "./wire/port.ts";
 import { isCardId } from "./wire/rejection.ts";
 
 /** The tab's own storage. */
@@ -20,7 +20,9 @@ export type Store = { getItem(key: string): string | null; setItem(key: string, 
 export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 
 /** Why this page was left for the account's pages. */
-export type Handoff = { kind: "sign_in" } | { kind: "confirm"; card: string; revision: number; framed?: boolean };
+export type Handoff = Door | { kind: "confirm"; card: string; revision: number; framed?: boolean };
+/** Which of the home's doors lets its person in, with what the link to it held. */
+export type Door = { kind: "sign_in" } | { kind: "setup"; token: string } | { kind: "invite"; code: string };
 
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "session.unlock", "vault.authorize"]);
@@ -42,8 +44,6 @@ export function pagesOf(directory: string, kernel: string): string {
 }
 
 const WAITING = "cyfr.waiting";
-/** A call's key as the home takes one: visible ASCII with no space, no longer than a key is. */
-const KEY = /^[\x21-\x7e]{1,128}$/;
 /** An operation's name as the home reads one (`prima::op`): `family.action`, lowercase words of letters, digits and `_`, in 64 bytes. */
 const NAME = /^(?=.{1,64}$)[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
 const HANDOFF = "cyfr.handoff";

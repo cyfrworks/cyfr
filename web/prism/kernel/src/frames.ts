@@ -112,6 +112,9 @@ export class Frames {
     } else if (message.t === "verb") {
       if (message.verb === "close") this.close(frameId);
       else this.#carrier.tell({ t: "frame_verb", frame_id: frameId, verb: message.verb, args: message.args });
+    } else if (message.t === "tell") {
+      // Nothing answers it, so nothing says it was not carried.
+      this.#carrier.send(frameId, message);
     } else if (message.t === "request" && (open.frame.hidden || !mayRequest(message.operation))) {
       // An app asks only for what the catalog lets an app ask, and only while its person can see it. Nothing else reaches the home.
       refuse(message.id, refused("forbidden", open.frame.hidden ? "hidden" : "not_requestable", "An app may not ask for that."));

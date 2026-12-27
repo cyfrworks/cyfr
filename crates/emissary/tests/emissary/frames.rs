@@ -8,12 +8,14 @@ use opus::testkit::Scripted;
 use opus::{RunEnd, RunState};
 use prima::json;
 use prima::{Class, Reason, Refusal};
-use sanctum::testing::FakeCustody;
+use sanctum::testing::{FakeCustody, carol};
 use serde_json::{Value, json};
 
-use crate::support::{House, Kernel, WEATHER, WITHIN};
+use crate::support::{House, Kernel, THREAD, WEATHER, WITHIN};
 
 const HTTP: &str = "r:local.http:2.0.4";
+/// How long nothing has to come for it to be taken that nothing does.
+const QUIET: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// A house whose next `runs` runs go on until the test ends them.
 fn running(runs: usize) -> House {
@@ -223,13 +225,192 @@ async fn a_frame_asks_for_so_much_at_once_and_no_more() {
     let cookie = house.alice().await;
     let mut kernel = Kernel::ready(&house, &cookie).await;
     let frame = opens(&mut kernel).await;
-    for id in 0..17 {
+    // One frame waits for so much, and is told so past that.
+    for id in 0..9 {
         kernel.says(&invoke(&frame, id, HTTP)).await;
     }
-    let (_, msg) = told(&mut kernel).await;
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!(of, frame);
     assert_eq!(
         (&msg["id"], &msg["refusal"]["class"]),
-        (&json!(16), &json!("rate_limited"))
+        (&json!(8), &json!("rate_limited"))
+    );
+    started(&house, 8).await;
+    // What it waits for keeps no other frame from asking, up to what the
+    // socket waits for in all.
+    let other = opens(&mut kernel).await;
+    for id in 0..9 {
+        kernel.says(&invoke(&other, id, HTTP)).await;
+    }
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!(of, other);
+    assert_eq!(
+        (&msg["id"], &msg["refusal"]["class"]),
+        (&json!(8), &json!("rate_limited"))
     );
     started(&house, 16).await;
+    let third = opens(&mut kernel).await;
+    kernel.says(&invoke(&third, 0, HTTP)).await;
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!(
+        (of, &msg["refusal"]["class"]),
+        (third, &json!("rate_limited"))
+    );
+    // A place is free again once what held it is answered.
+    let run = started(&house, 16).await[0].run;
+    house.ends(run, RunEnd::Completed(value(json!({})))).await;
+    let (of, msg) = told(&mut kernel).await;
+    assert_eq!((of, &msg["id"]), (frame.clone(), &json!(0)));
+    kernel.says(&invoke(&frame, 9, HTTP)).await;
+    started(&house, 17).await;
+}
+
+fn tells(frame: &str, value: &Value) -> Value {
+    json!({ "t": "frame", "frame_id": frame, "msg": { "t": "tell", "value": value } })
+}
+
+#[tokio::test]
+async fn what_a_frame_tells_is_heard_by_the_others_open_on_the_same_and_by_no_other() {
+    let house = running(1);
+    let cookie = house.alice().await;
+    let mut one = Kernel::ready(&house, &cookie).await;
+    let mut two = Kernel::ready(&house, &cookie).await;
+    let first = opens(&mut one).await;
+    let second = opens(&mut two).await;
+    // Another person's, open on the same tincture and on data of their own.
+    let theirs = house.joins(&cookie, &carol()).await;
+    let mut other = Kernel::ready(&house, &theirs).await;
+    let third = opens(&mut other).await;
+
+    // It is told to every kernel of the session that shows the other frame,
+    // as it was said, and to the frame that said it not at all.
+    let cursor = json!({ "cursor": [1, 2.50] });
+    one.says(&tells(&first, &cursor)).await;
+    for kernel in [&mut one, &mut two] {
+        let (to, msg) = told(kernel).await;
+        assert_eq!(to, second);
+        assert_eq!(
+            msg.to_string(),
+            r#"{"t":"told","value":{"cursor":[1,2.5]}}"#
+        );
+    }
+    // What another person's frame tells stays with what is theirs.
+    other.says(&tells(&third, &cursor)).await;
+    // A kernel tells nothing for a frame of another session.
+    other.says(&tells(&first, &cursor)).await;
+    // A tell that waits for an answer is none.
+    let numbered = json!({ "t": "frame", "frame_id": first, "msg": {
+        "t": "tell", "id": 1, "value": 1,
+    } });
+    one.says(&numbered).await;
+    for kernel in [&mut one, &mut two, &mut other] {
+        kernel.hears_nothing().await;
+    }
+
+    // A frame that was closed hears nothing more. What it still waited for
+    // ends first, and says that it is closed.
+    two.says(&invoke(&second, 1, HTTP)).await;
+    started(&house, 1).await;
+    let close = json!({ "t": "frame", "frame_id": second, "msg": { "t": "close" } });
+    two.says(&close).await;
+    let (_, msg) = told(&mut two).await;
+    assert_eq!(msg["refusal"]["reason"], "frame_not_found");
+    one.says(&tells(&first, &cursor)).await;
+    for kernel in [&mut one, &mut two, &mut other] {
+        kernel.hears_nothing().await;
+    }
+}
+
+#[tokio::test]
+async fn what_a_frame_asks_its_person_for_is_refused_where_it_may_not_be_asked() {
+    let house = running(0);
+    let cookie = house.alice().await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    let frame = opens(&mut kernel).await;
+    let asks = |frame: &str, id: u64, operation: &str| {
+        json!({ "t": "frame", "frame_id": frame, "msg": {
+            "t": "request", "id": id, "operation": operation, "args": {},
+        } })
+    };
+    let cases = [
+        // No name of an operation, and one of none.
+        ("no name", "not_found", "not_offered_here"),
+        ("message.gone", "forbidden", "not_a_frames_to_ask"),
+        // One no frame asks for, whoever its person is.
+        ("message.send", "forbidden", "not_a_frames_to_ask"),
+        ("frame.open", "forbidden", "not_a_frames_to_ask"),
+    ];
+    for (id, (operation, class, reason)) in (1..).zip(cases) {
+        kernel.says(&asks(&frame, id, operation)).await;
+        let (to, msg) = told(&mut kernel).await;
+        assert_eq!(
+            (to, &msg["t"], &msg["id"]),
+            (frame.clone(), &json!("result"), &json!(id))
+        );
+        let why = &msg["refusal"];
+        assert_eq!(
+            (&why["class"], &why["reason"]),
+            (&json!(class), &json!(reason)),
+            "{msg}"
+        );
+        assert_eq!(msg.get("ok"), None);
+    }
+    // A frame of another session asks for nothing here.
+    let elsewhere = house.alice().await;
+    let mut other = Kernel::ready(&house, &elsewhere).await;
+    other.says(&asks(&frame, 9, "message.send")).await;
+    let (_, msg) = told(&mut other).await;
+    assert_eq!(msg["refusal"]["reason"], "frame_not_found");
+    // Nobody was asked anything: no card was raised for any of it.
+    let cards = json!({ "t": "sub", "id": 1, "stream": "system.cards", "args": {} });
+    kernel.says(&cards).await;
+    kernel.hears_nothing().await;
+}
+
+#[tokio::test]
+async fn a_frame_tells_only_so_much_and_so_often_and_keeps_nobody_waiting() {
+    let house = running(0);
+    let cookie = house.alice().await;
+    let mut one = Kernel::ready(&house, &cookie).await;
+    let mut two = Kernel::ready(&house, &cookie).await;
+    let first = opens(&mut one).await;
+    let second = opens(&mut two).await;
+    // Whether what the first frame told reached the other, at every kernel
+    // of its session.
+    async fn reaches(kernels: [&mut Kernel; 2], frames: [&str; 2], value: &Value) -> bool {
+        let [one, two] = kernels;
+        one.says(&tells(frames[0], value)).await;
+        match tokio::time::timeout(QUIET, one.hears()).await {
+            Ok(said) => {
+                assert_eq!(said["frame_id"], *frames[1]);
+                assert_eq!(told(two).await.1["value"], *value);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+    let frames = [&*first, &*second];
+
+    // As much as a tell holds is passed on, and a byte more is not.
+    let most = "x".repeat(3_072 - 2);
+    assert!(reaches([&mut one, &mut two], frames, &json!(most)).await);
+    let more = json!(format!("{most}x"));
+    assert!(!reaches([&mut one, &mut two], frames, &more).await);
+    // So often in one second of the home's clock, and no more.
+    for _ in 1..20 {
+        assert!(reaches([&mut one, &mut two], frames, &json!(1)).await);
+    }
+    assert!(!reaches([&mut one, &mut two], frames, &json!(1)).await);
+    // However much more it tells, whoever else asks is answered.
+    for _ in 0..500 {
+        one.says(&tells(&first, &json!(most))).await;
+    }
+    let stopped = two.calls(7, "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await["ok"], json!({ "idle": {} }));
+    let stopped = one.calls(8, "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await["ok"], json!({ "idle": {} }));
+    two.hears_nothing().await;
+    // In the next second it tells again.
+    house.clock.advance_ms(1_000);
+    assert!(reaches([&mut one, &mut two], frames, &json!(2)).await);
 }

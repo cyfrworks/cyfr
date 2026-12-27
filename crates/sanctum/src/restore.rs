@@ -61,6 +61,7 @@ pub(crate) async fn restore(base: &Foundation, id: RestoreId) -> Result<Restored
 /// Takes it all away, and says how many people were given a checklist.
 fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
     rows.take_away()?;
+    rows.spend_setup(tx.now().0)?;
     let people = everyone(rows)?;
     let let_in = people.iter().filter(|person| person.admitted);
     let let_in: Vec<_> = let_in.map(|person| person.account.clone()).collect();

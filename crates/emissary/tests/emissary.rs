@@ -12,6 +12,12 @@
 
 #[path = "emissary/chat.rs"]
 mod chat;
+#[path = "emissary/conformance.rs"]
+mod conformance;
+#[path = "emissary/device.rs"]
+mod device;
+#[path = "emissary/doors.rs"]
+mod doors;
 #[path = "emissary/frames.rs"]
 mod frames;
 #[path = "emissary/http.rs"]
@@ -22,6 +28,10 @@ mod support;
 mod sync;
 #[path = "emissary/token.rs"]
 mod token;
+#[path = "emissary/tunnel.rs"]
+mod tunnel;
+#[path = "emissary/wire.rs"]
+mod wire;
 
 use std::sync::Arc;
 

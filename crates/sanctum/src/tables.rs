@@ -13,6 +13,7 @@ use arca::{
 };
 use prima::chat::Platform;
 use prima::digest::Digest;
+use prima::link::PeerKey;
 use prima::teller::{Envelope, Held};
 use prima::{
     AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, RestoreId, ScopeId,
@@ -27,9 +28,9 @@ use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
     CardState, Carried, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door,
-    DoorRow, EntryRow, EntryState, FrameRow, Kept, Paused, PendingCode, PendingGrant, PersonRow,
-    RateRow, SeatRow, SessionRow, SettingsRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
-    StandingState, Subject, ThreadKind, ThreadState,
+    DoorRow, EntryRow, EntryState, FrameRow, Kept, LinkPeerRow, Paused, PendingCode, PendingGrant,
+    PersonRow, RateRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse,
+    SharedThreadRow, StandingRow, StandingState, Subject, ThreadKind, ThreadState,
 };
 
 /// Marks a statement as Sanctum's.
@@ -61,6 +62,8 @@ arca::domain! {
         sanctum_decisions: Security,
         sanctum_rates: Security,
         sanctum_settings: Security,
+        sanctum_setup: Security,
+        sanctum_link_peers: Security,
         sanctum_cursors: Home,
         sanctum_parked: Home,
     }
@@ -109,6 +112,8 @@ arca::statements! { SanctumTables;
         where "rowid IN (SELECT gone.rowid FROM sanctum_frames gone WHERE gone.person_id = :person_id LIMIT :most)";
     PURGE_SESSIONS = delete sanctum_sessions
         where "rowid IN (SELECT gone.rowid FROM sanctum_sessions gone WHERE gone.person_id = :person_id LIMIT :most)";
+    PURGE_LINK_PEERS = delete sanctum_link_peers
+        where "rowid IN (SELECT gone.rowid FROM sanctum_link_peers gone WHERE gone.person_id = :person_id LIMIT :most)";
     PURGE_DEVICES = delete sanctum_devices
         where "rowid IN (SELECT gone.rowid FROM sanctum_devices gone WHERE gone.person_id = :person_id LIMIT :most)";
     DROP_ATHANOR = delete sanctum_athanors where "athanor_id = :athanor_id";
@@ -241,6 +246,14 @@ arca::statements! { SanctumTables;
     DROP_CODES = update sanctum_channels set "code_hash = NULL, code_expires_at = NULL, code_tries = 0" where "code_hash IS NOT NULL";
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
     REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL, signing_kid = NULL" where "state <> 'removed'";
+    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "state = 'standing'";
+    // An installation that stood for nobody the home lets in, or by a device
+    // it does not.
+    DROP_STALE_LINK_PEERS = delete sanctum_link_peers
+        where "state = 'standing' AND (person_id NOT IN (SELECT person_id FROM sanctum_people WHERE state = 'admitted') OR (device_kid IS NOT NULL AND device_kid NOT IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted')))";
+    DROP_LINK_PEERS_OF = delete sanctum_link_peers where "person_id = :person_id";
+    DROP_LINK_PEERS_BY = delete sanctum_link_peers where "device_kid = :device_kid";
+    SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
     END_EVERY_FRAME = update sanctum_frames set "state = 'ended'" where "state = 'open'";
     FRAMES_OF_SESSION = query "SELECT frame_id, person_id, athanor_id, session_id, entry, manifest, binding, share, expires_at, state FROM sanctum_frames WHERE session_id = :session_id AND state = 'open' ORDER BY frame_id";
@@ -258,6 +271,17 @@ arca::statements! { SanctumTables;
     ADD_RATE = insert sanctum_rates (caller, bucket, began_at, count);
     SET_RATE = update sanctum_rates set "began_at = :began_at, count = :count" where "caller = :caller AND bucket = :bucket";
     DROP_RATES_BUT = delete sanctum_rates where "began_at <> :began_at";
+
+    SETUP = query "SELECT token_hash, spent_at, at FROM sanctum_setup WHERE id = 1";
+    ADD_SETUP = insert sanctum_setup (id, token_hash, spent_at, at);
+    SET_SETUP = update sanctum_setup set "token_hash = :token_hash, spent_at = :spent_at, at = :at" where "id = 1";
+
+    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
+    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
+    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
+    // The invitations that would let someone in now: each within its time,
+    // and given by someone who administers the home still.
+    INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1";
 
     SETTINGS = query "SELECT settings, revision FROM sanctum_settings WHERE id = 1";
     ADD_SETTINGS = insert sanctum_settings (id, settings, revision);
@@ -1253,6 +1277,56 @@ fn device(row: &DeviceRow) -> Binds {
     ])
 }
 
+impl Record for SetupRow {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_setup",
+        };
+        Ok(Self {
+            token: read.parsed("token_hash", Digest::parse)?,
+            spent_at: read.maybe_number("spent_at")?,
+            at: read.number("at")?,
+        })
+    }
+}
+
+impl Record for LinkPeerRow {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_link_peers",
+        };
+        let suspended = match read.text("state")? {
+            "standing" => false,
+            "suspended" => true,
+            _ => return Err(corrupt(read.table)),
+        };
+        Ok(Self {
+            key: read.parsed("tunnel_key", |text| PeerKey::parse(text).ok_or(()))?,
+            person: read.parsed("person_id", PersonId::parse)?,
+            device: read.maybe_parsed("device_kid", Digest::parse)?,
+            suspended,
+            at: read.number("at")?,
+        })
+    }
+}
+
+fn link_peer(row: &LinkPeerRow) -> Binds {
+    let state = if row.suspended {
+        "suspended"
+    } else {
+        "standing"
+    };
+    Binds(vec![
+        ("tunnel_key", text(row.key)),
+        ("person_id", text(row.person)),
+        ("device_kid", maybe(row.device, text)),
+        ("state", text(state)),
+        ("at", number(row.at)),
+    ])
+}
+
 impl Record for ShareRow {
     fn read(row: &Row<'_>) -> Kept<Self> {
         let read = Read {
@@ -1723,6 +1797,23 @@ impl Rows<'_, '_> {
         self.one(RATE, binds)
     }
 
+    /// The home's setup token. None for a home that was given none.
+    pub(crate) fn setup(&self) -> Kept<Option<SetupRow>> {
+        self.one(SETUP, Binds(Vec::new()))
+    }
+
+    /// The installation that came through the link by `key`.
+    pub(crate) fn link_peer(&self, key: &PeerKey) -> Kept<Option<LinkPeerRow>> {
+        self.one(LINK_PEER, Binds(vec![("tunnel_key", text(key))]))
+    }
+
+    /// How many invitations would let someone in at `now`.
+    pub(crate) fn invitations_open(&self, now: u64) -> Kept<u64> {
+        let binds = Binds(vec![("now", number(now))]);
+        let open: Option<Counted<COUNT>> = self.one(INVITATIONS_OPEN, binds)?;
+        Ok(open.map_or(0, |open| open.0))
+    }
+
     /// How the home is set up. None until anyone set anything.
     pub(crate) fn settings(&self) -> Kept<Option<SettingsRow>> {
         self.one(SETTINGS, Binds(Vec::new()))
@@ -1969,7 +2060,12 @@ impl RowsMut<'_, '_> {
             PURGE_FRAMES,
         ];
         let of_athanor = of_athanor.map(|change| (change, ("athanor_id", text(athanor))));
-        let of_person = [PURGE_VISITS, PURGE_SESSIONS, PURGE_DEVICES];
+        let of_person = [
+            PURGE_VISITS,
+            PURGE_SESSIONS,
+            PURGE_LINK_PEERS,
+            PURGE_DEVICES,
+        ];
         let of_person = of_person.map(|change| (change, ("person_id", text(person))));
         let mut left = most;
         for (change, whose) in of_athanor.into_iter().chain(of_person) {
@@ -2033,6 +2129,16 @@ impl RowsMut<'_, '_> {
 
     pub(crate) fn drop_door(&self, id: &str) -> Kept<()> {
         self.run(DROP_DOOR, Binds(vec![("door_id", text(id))]))
+    }
+
+    /// Lists no installation as `person`'s any more.
+    pub(crate) fn drop_link_peers_of(&self, person: PersonId) -> Kept<()> {
+        self.run(DROP_LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
+    }
+
+    /// Lists no installation by the device `kid` any more.
+    pub(crate) fn drop_link_peers_by(&self, kid: &Digest) -> Kept<()> {
+        self.run(DROP_LINK_PEERS_BY, Binds(vec![("device_kid", text(kid))]))
     }
 
     /// Drops every invitation of `by`'s that nobody has used.
@@ -2127,6 +2233,29 @@ impl RowsMut<'_, '_> {
     pub(crate) fn drop_rates_but(&self, began_at: u64) -> Kept<()> {
         let binds = Binds(vec![("began_at", number(began_at))]);
         self.run(DROP_RATES_BUT, binds)
+    }
+
+    /// Keeps `row` as the home's setup token, in the place of any other.
+    pub(crate) fn put_setup(&self, row: &SetupRow) -> Kept<()> {
+        let mut binds = vec![
+            ("token_hash", text(row.token)),
+            ("spent_at", maybe(row.spent_at, number)),
+            ("at", number(row.at)),
+        ];
+        if self.setup()?.is_some() {
+            return self.run(SET_SETUP, Binds(binds));
+        }
+        binds.push(("id", number(1)));
+        self.run(ADD_SETUP, Binds(binds))
+    }
+
+    /// Keeps `row` in the place of whatever came through the link by its
+    /// key before.
+    pub(crate) fn put_link_peer(&self, row: &LinkPeerRow) -> Kept<()> {
+        if self.link_peer(&row.key)?.is_some() {
+            return self.run(SET_LINK_PEER, link_peer(row));
+        }
+        self.run(ADD_LINK_PEER, link_peer(row))
     }
 
     /// Keeps `row` as how the home is set up.
@@ -2359,7 +2488,9 @@ impl RowsMut<'_, '_> {
 
     /// Takes away everything a declared restore takes from the rows as they
     /// stand, but for the cards that wait or allowed what is not done: each of
-    /// those changes on its own. Who the home lets in, its rules, and who sits where stay.
+    /// those changes on its own, and for the setup token, which is spent
+    /// (`spend_setup`). Who the home lets in, its rules, and who sits where
+    /// stay.
     pub(crate) fn take_away(&self) -> Kept<()> {
         for change in [
             RAISE_PEOPLE,
@@ -2372,6 +2503,10 @@ impl RowsMut<'_, '_> {
             DROP_ALLOWING_ANSWERS,
             DROP_CODES,
             DROP_INVITATIONS,
+            // While the devices are as they were: an installation is a way
+            // back only for a device that was let in until now.
+            DROP_STALE_LINK_PEERS,
+            SUSPEND_LINK_PEERS,
             REMOVE_DEVICES,
             END_EVERY_SESSION,
             END_EVERY_FRAME,
@@ -2379,6 +2514,13 @@ impl RowsMut<'_, '_> {
             self.run(change, Binds(Vec::new()))?;
         }
         Ok(())
+    }
+
+    /// Spends the home's setup token at `now`, if nobody has: one a
+    /// snapshot held unspent opens nothing. Its row stays, so that the home
+    /// is still one that was given a token.
+    pub(crate) fn spend_setup(&self, now: u64) -> Kept<()> {
+        self.run(SPEND_SETUP, Binds(vec![("spent_at", number(now))]))
     }
 
     /// Takes the restore `id` for done, as the last thing its transaction

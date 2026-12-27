@@ -10,6 +10,7 @@ use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::entry::EntryKind;
+use prima::link::PeerKey;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
     AthanorId, CardId, EntryId, EntryRef, FrameId, Ingress, PersonId, SessionId, ShareId,
@@ -213,6 +214,28 @@ pub(crate) struct DeviceRow {
     /// The account key that let it in.
     pub(crate) signer: Option<Digest>,
     pub(crate) state: DeviceState,
+    pub(crate) at: u64,
+}
+
+/// The home's setup token, as it is kept: its digest alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SetupRow {
+    pub(crate) token: Digest,
+    /// When it was spent. None while it waits for whoever opens it.
+    pub(crate) spent_at: Option<u64>,
+    pub(crate) at: u64,
+}
+
+/// One installation that came in through the link, by its tunnel key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkPeerRow {
+    pub(crate) key: PeerKey,
+    pub(crate) person: PersonId,
+    /// The device that said hello through it. None for one a browser alone
+    /// came through.
+    pub(crate) device: Option<Digest>,
+    /// Whether a declared restore suspended it.
+    pub(crate) suspended: bool,
     pub(crate) at: u64,
 }
 

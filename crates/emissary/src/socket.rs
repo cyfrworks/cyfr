@@ -38,7 +38,7 @@ pub(crate) enum Closing {
 }
 
 impl Closing {
-    const fn code(self) -> u16 {
+    pub(crate) const fn code(self) -> u16 {
         match self {
             Self::Done => 1000,
             Self::GoingAway => 1001,
@@ -201,8 +201,25 @@ pub(crate) async fn pong<W: AsyncWrite + Unpin>(to: &mut W, ping: &[u8]) -> io::
     write(to, frame(0xa, ping)).await
 }
 
+/// Asks whoever is at the other end whether they are there.
+pub(crate) async fn ping<W: AsyncWrite + Unpin>(to: &mut W) -> io::Result<()> {
+    write(to, frame(0x9, &[])).await
+}
+
 pub(crate) async fn close<W: AsyncWrite + Unpin>(to: &mut W, why: Closing) -> io::Result<()> {
-    write(to, frame(0x8, &why.code().to_be_bytes())).await?;
+    close_with(to, why.code(), "").await
+}
+
+/// Closes with a code of the protocol the socket carries, and `reason`
+/// for whoever reads one: a few words, or none.
+pub(crate) async fn close_with<W: AsyncWrite + Unpin>(
+    to: &mut W,
+    code: u16,
+    reason: &str,
+) -> io::Result<()> {
+    let mut said = code.to_be_bytes().to_vec();
+    said.extend(reason.bytes().take(MAX_CONTROL_BYTES - 2));
+    write(to, frame(0x8, &said)).await?;
     to.shutdown().await
 }
 
@@ -326,8 +343,36 @@ mod tests {
         }
         let mut out = Vec::new();
         pong(&mut out, b"hi").await.unwrap();
+        ping(&mut out).await.unwrap();
         close(&mut out, Closing::GoingAway).await.unwrap();
-        assert_eq!(out, b"\x8a\x02hi\x88\x02\x03\xe9");
+        assert_eq!(out, b"\x8a\x02hi\x89\x00\x88\x02\x03\xe9");
+        let mut out = Vec::new();
+        close_with(&mut out, 4403, "").await.unwrap();
+        assert_eq!(out, b"\x88\x02\x11\x33");
+        // A reason goes after the code, within what a control frame holds.
+        let mut out = Vec::new();
+        close_with(&mut out, 1013, "later").await.unwrap();
+        assert_eq!(out, b"\x88\x07\x03\xf5later");
+        let mut out = Vec::new();
+        close_with(&mut out, 1013, &"x".repeat(200)).await.unwrap();
+        assert_eq!(out.len(), 2 + 125);
+    }
+
+    #[test]
+    fn a_socket_closes_with_the_wires_codes() {
+        let closes = prima::testkit::own_vectors("sync_wire").section("closes");
+        let own = [
+            ("done", Closing::Done),
+            ("going_away", Closing::GoingAway),
+            ("protocol", Closing::Protocol),
+            ("too_large", Closing::TooLarge),
+            ("overrun", Closing::Overrun),
+        ];
+        let own: serde_json::Map<_, _> = own
+            .into_iter()
+            .map(|(name, why)| (name.to_owned(), why.code().into()))
+            .collect();
+        assert_eq!(closes.as_object(), Some(&own));
     }
 
     #[test]

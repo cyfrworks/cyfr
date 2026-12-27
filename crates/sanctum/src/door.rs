@@ -212,6 +212,9 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     person.rev += 1;
     rows.set_person(&person)?;
     rows.drop_invitations_of(id)?;
+    // No installation is theirs any more: one that is let in again comes
+    // back by none of them.
+    rows.drop_link_peers_of(id)?;
     crate::people::end_sessions(core, tx, id)?;
     crate::devices::end_where(core, tx, id, |_| true)?;
     // Their seats go before what they opened by them does.
@@ -233,8 +236,10 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
         rows.set_athanor(&athanor)?;
         place_changed(&rows, &person, athanor.id, StandingChange::Suspended)?;
     }
-    // Whatever they opened or started is told once this has committed.
+    // Whatever they opened or started is told once this has committed, and
+    // so is whoever holds a socket an installation of theirs opened.
     core.rights.end_person(tx, id);
+    core.link.changed(tx);
     Ok(())
 }
 
@@ -261,6 +266,8 @@ pub(crate) fn administers(
         if !administers {
             rows.drop_invitations_of(person.id)?;
             core.rights.end_person(tx, person.id);
+            // Whoever was joining by an invitation of theirs joins no more.
+            core.link.changed(tx);
         }
     }
     Ok((named, person.id))
@@ -311,7 +318,10 @@ pub(crate) fn uninvite(core: &Core, tx: &WriteTx<'_>, id: &str) -> Result<(), Re
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let waits = |row: &DoorRow| matches!(&row.door, Door::Invitation { expires_at, .. } if now < *expires_at);
     let invited = rows.door(id)?.filter(waits).ok_or(NO_INVITATION)?;
-    Ok(rows.drop_door(&invited.id)?)
+    rows.drop_door(&invited.id)?;
+    // Whoever was joining by it joins no more.
+    core.link.changed(tx);
+    Ok(())
 }
 
 /// Begins erasing what the person of `named` left behind: they were

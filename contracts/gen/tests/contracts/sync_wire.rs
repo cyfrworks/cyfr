@@ -229,7 +229,8 @@ fn homes(frame: &FromHome) -> (&'static str, Value) {
     match frame {
         FromHome::Ready(it) => {
             let said = json!({
-                "activation": it.activation, "session_expires": it.session_expires, "app": it.app
+                "activation": it.activation, "session_id": it.session_id,
+                "session_expires": it.session_expires, "app": it.app
             });
             ("ready", said)
         }
@@ -440,6 +441,7 @@ fn opening(ready: &Value) -> Opening {
     let text = |name: &str| ready[name].as_str().unwrap().to_owned();
     Opening {
         activation: text("activation"),
+        session_id: text("session_id"),
         session_expires: ready["session_expires"].as_u64().unwrap(),
         app: text("app"),
     }

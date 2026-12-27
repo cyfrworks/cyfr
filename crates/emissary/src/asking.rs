@@ -10,6 +10,7 @@ use hyper::HeaderMap;
 use prima::{Class, Ingress, Refusal, SessionId, Stage, StandingId};
 use sanctum::{Caller, Client, Sanctum};
 
+use crate::serve::Arrived;
 use crate::site::{Presented, Reached};
 
 /// What a request presented, and from where, to be looked up as often as
@@ -23,15 +24,21 @@ pub(crate) struct Asking {
 
 impl Asking {
     pub(crate) fn of(
-        (ingress, client): (Ingress, Client),
+        arrived: Arrived,
         reached: &Reached,
         headers: &HeaderMap,
     ) -> Result<Self, Refusal> {
         Ok(Self {
-            ingress,
-            client,
+            ingress: arrived.ingress,
+            client: arrived.client,
             presented: Presented::of(reached, headers)?,
         })
+    }
+
+    /// The page a session's cookie came from, if that is what was
+    /// presented.
+    pub(crate) fn page(&self) -> Option<&str> {
+        self.presented.page()
     }
 
     /// Whoever it is, as the home has them now. A session that is over, a
