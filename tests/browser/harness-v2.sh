@@ -88,6 +88,34 @@ browser_session() {
   printf '%s' "$session"
 }
 
+# The account service's operator's part of a proof's step, for the ask `$1`
+# (account.mjs `whileUnreachable`, `closeAccount`), with its answer in ANSWER:
+#   directory   the run's directory answers nobody, for the mode `down`, or
+#               answers again with all it held, for `none`
+#   tombstone   the account `identifier` is closed for good, by the stand-in's
+#               own route: cyfr.run's is an administrator's act
+# It answers 1, with nothing done, for any other, which is the proof's own.
+browser_account_service() {
+  local op mode
+  op="$(asked "$1" op)"
+  case "$op" in
+    directory)
+      mode="$(asked "$1" mode)"
+      case "$mode" in
+        down) directory_shared_stop ;;
+        none) directory_shared_start ;;
+        *) fail "the account service has no mode '$mode'" ;;
+      esac
+      ANSWER="{\"mode\": \"$mode\"}"
+      ;;
+    tombstone)
+      ANSWER="$(curl -sS -m 10 -X POST "http://127.0.0.1:$DIRECTORY_PORT/stand-in/tombstone/$(asked "$1" identifier)")" ||
+        fail "the account service closed no account"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # Publishes the layout document `$3` for the person whose session token is `$2`
 # on cell `$1`, over the revision `${4:-0}`.
 browser_layout() {
