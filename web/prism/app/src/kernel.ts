@@ -185,8 +185,8 @@ export class Kernel {
   }
 
   /** Asks for an asset of a thread's canvas by its hash. The host reads it of the home, and hands over the whole once it has checked it. */
-  asset(thread: string, blob: string): Promise<AssetBytes> {
-    return this.#ask({ t: "asset", thread, blob }) as Promise<AssetBytes>;
+  asset(thread: string, blob: string, called?: AbortSignal): Promise<AssetBytes> {
+    return this.#ask({ t: "asset", thread, blob }, called) as Promise<AssetBytes>;
   }
 
   /** Asks the kernel for one of its own forms. The application learns only how it ended. */
@@ -244,11 +244,23 @@ export class Kernel {
     }
   }
 
-  #ask(message: Held): Promise<unknown> {
+  /**
+   * Asks the kernel for something, by a number of its own. Where `called`
+   * calls it off while it waits, the kernel is told to cancel it, nothing
+   * answers that, and whoever asked is refused here.
+   */
+  #ask(message: Held, called?: AbortSignal): Promise<unknown> {
     const id = this.#next++;
     return new Promise((resolve, reject) => {
+      const off = () => {
+        if (!this.#asked.delete(id)) return;
+        this.#post({ t: "cancel", id });
+        reject(new Refused({ class: "cancelled", reason: "cancelled", message: "That was called off.", stage: "application" }));
+      };
+      if (called?.aborted) return reject(new Refused({ class: "cancelled", reason: "cancelled", message: "That was called off.", stage: "application" }));
       this.#asked.set(id, { resolve, reject });
       this.#post({ ...message, id });
+      called?.addEventListener("abort", off, { once: true });
     });
   }
 }

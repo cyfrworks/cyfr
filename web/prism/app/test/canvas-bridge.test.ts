@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DRAFT_BYTES, type Home, HostBridge, type Native, type Transport, carried, nativeTransport, portTransport } from "../src/bridge.ts";
+import { DRAFT_BYTES, type Home, HostBridge, type Transport, portTransport } from "../src/bridge.ts";
+import { type Native, carried, nativeTransport } from "../src/host/tauri.ts";
 import { Kernel, Refused } from "../src/kernel.ts";
 
 const home = (more: Partial<Home> = {}): Home => ({ origin: "https://home.example", name: "Home", epoch: 3, activation: "act_1", state: "live", ...more });
@@ -148,4 +149,38 @@ test("a native answer that carries bytes is one binary message, with the bytes p
   nativeTransport({ invoke: async () => undefined, Channel: class { onmessage: (message: unknown) => void = () => {}; constructor() { channels.push(this); } } }).listen((message) => told.push(message));
   channels[0]?.onmessage(binary(envelope, [9, 9, 1, 2, 3, 4, 9]).buffer);
   assert.deepEqual([...new Uint8Array((told[0] as typeof read).msg.ok.bytes)], [1, 2, 3, 4]);
+});
+
+test("what was asked before the host named an epoch goes out first, in the order it was asked, so every number rises", () => {
+  const posted: { msg: { id: number; op?: string } }[] = [];
+  let hear: (message: unknown) => void = () => {};
+  const transport: Transport = { post: (message) => void posted.push(message as never), listen: (heard) => (hear = heard) };
+  // Hearing of its home, the application asks for something at once.
+  const bridge: HostBridge = new HostBridge(transport, { home: () => void kernel.call("athanor.get", {}).catch(() => {}), heard: (message) => kernel.heard(message) });
+  const kernel = new Kernel((message) => bridge.post(message as never), { sysState: () => {}, frameVerb: () => {} });
+  void kernel.call("thread.list", {}).catch(() => {});
+  void kernel.call("card.list", {} as never).catch(() => {});
+  hear({ t: "home", home: home() });
+  assert.deepEqual(posted.map(({ msg }) => [msg.id, msg.op]), [[1, "thread.list"], [2, "card.list"], [3, "athanor.get"]]);
+});
+
+test("an asking that is called off while it waits tells the host to cancel it by its number, and is refused here", async () => {
+  const { kernel, posted, host } = bridged();
+  host({ t: "home", home: home() });
+  const called = new AbortController();
+  const asked = kernel.asset("thr_1", `sha256:${"ab".repeat(32)}`, called.signal);
+  const { id } = posted[0].msg;
+  called.abort();
+  assert.deepEqual(posted[1], { epoch: 3, msg: { t: "cancel", id } });
+  await assert.rejects(asked, (error) => error instanceof Refused && error.refusal.reason === "cancelled");
+  // Nothing answers a cancel, and an answer that was already on its way is nobody's.
+  host({ epoch: 3, msg: { t: "ret", id, ok: { media: "glb", size: 0, bytes: new ArrayBuffer(0) } } });
+  // One that was answered is not cancelled afterwards, and one called off beforehand is never asked.
+  const done = new AbortController();
+  const answered = kernel.asset("thr_1", `sha256:${"cd".repeat(32)}`, done.signal);
+  host({ epoch: 3, msg: { t: "ret", id: posted[2].msg.id, ok: { media: "glb", size: 0, bytes: new ArrayBuffer(0) } } });
+  await answered;
+  done.abort();
+  await assert.rejects(kernel.asset("thr_1", `sha256:${"ef".repeat(32)}`, done.signal));
+  assert.equal(posted.length, 3);
 });

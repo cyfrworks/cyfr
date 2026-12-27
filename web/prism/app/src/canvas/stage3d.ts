@@ -7,23 +7,25 @@
 // is looked at alone. It is loaded when the first scene comes into view, and
 // compiles no shader but its own.
 
-import { PerspectiveCamera, Raycaster, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer } from "three";
+import { PerspectiveCamera, Raycaster, RepeatWrapping, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer } from "three";
 
-import { type Decode, type Model, buildModel, decode } from "./gltf3d.ts";
-import type { Inspected } from "./glb.ts";
-import type { Hit } from "./pick.ts";
+import type { Extensions } from "./extensions.ts";
+import { type Model, buildModel, decode } from "./gltf3d.ts";
+import type { Inspected, Picture } from "./glb.ts";
 import { type BuiltScene, type SceneInput, buildScene, castRay } from "./scene3d.ts";
 import type { NodeId, Point } from "./types.ts";
-import type { Look, Region, Seen } from "./viewport3d.ts";
+import type { Look, Met, Region, Seen } from "./viewport3d.ts";
 
 export class Stage {
   readonly #renderer: WebGLRenderer;
   readonly #camera = new PerspectiveCamera();
   readonly #ray = new Raycaster();
   readonly #scenes = new Map<NodeId, BuiltScene>();
+  readonly #extensions: Extensions;
   #height = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, extensions: Extensions = {}) {
+    this.#extensions = extensions;
     this.#renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
     this.#renderer.outputColorSpace = SRGBColorSpace;
     this.#renderer.autoClear = false;
@@ -35,16 +37,33 @@ export class Stage {
     this.#renderer.setSize(width, height, false);
   }
 
-  /** Makes a model file ready to draw. */
-  model(file: Inspected, decodes: Decode = decode): Promise<Model> {
-    return buildModel(file, decodes);
+  /** A picture as something to put on the graphics card: decoded by the engine, or, of a KTX2 texture, by what a host's build gives for it. */
+  #decode(read: Picture): Promise<TexImageSource | undefined> {
+    return read.media === "ktx2" ? (this.#extensions.transcode?.(read) ?? Promise.resolve(undefined)) : decode(read);
   }
 
-  /** A picture asset as a texture of a solid's or a block's material. */
-  async picture(bytes: Uint8Array<ArrayBuffer>, media: string, shrink: { width: number; height: number } | undefined): Promise<Texture> {
-    const made = new Texture((await createImageBitmap(new Blob([bytes], { type: `image/${media}` }), { imageOrientation: "flipY", ...(shrink ? { resizeWidth: shrink.width, resizeHeight: shrink.height } : {}) })) as unknown as HTMLImageElement);
+  /** Makes a model file ready to draw. */
+  model(file: Inspected): Promise<Model> {
+    return buildModel(file, (read) => this.#decode(read));
+  }
+
+  /** A picture asset as a texture of a solid's or a block's material, at the size this screen holds it. */
+  async picture(read: Picture): Promise<{ dispose(): void }> {
+    const source = await this.#decode(read);
+    if (!source) throw new Error("not decoded");
+    const made = new Texture(source as unknown as HTMLImageElement);
     made.colorSpace = SRGBColorSpace;
+    // What the engine decoded has its first row at the top, and a shape made here counts its rows from the bottom.
+    made.flipY = false;
+    made.wrapT = RepeatWrapping;
+    made.repeat.y = -1;
+    made.offset.y = 1;
     made.needsUpdate = true;
+    const dispose = made.dispose.bind(made);
+    made.dispose = () => {
+      dispose();
+      (source as Partial<ImageBitmap>).close?.();
+    };
     return made;
   }
 
@@ -56,7 +75,7 @@ export class Stage {
     return {
       bookmarks: built.bookmarks.map(({ node, name, eye, looks_at, field }) => ({ node, name, look: lookFrom(eye, looks_at, field) })),
       around: { target: { x: built.around.center.x, y: built.around.center.y, z: built.around.center.z }, distance: built.around.radius * 2.6, azimuth: 0.6, polar: 1.1, field: 45 },
-      moves: built.mixers.length > 0,
+      moves: built.mixers.length > 0 || built.avatars.length > 0,
       labels: built.labels.map(({ node, says }) => ({ node, says })),
     };
   }
@@ -92,6 +111,7 @@ export class Stage {
       const { rect } = region;
       if (!built || rect.w < 1 || rect.h < 1) continue;
       for (const mixer of built.mixers) mixer.update(seconds);
+      for (const avatar of built.avatars) avatar.update(seconds);
       this.#aim(region);
       renderer.setViewport(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
       renderer.setScissor(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
@@ -110,12 +130,12 @@ export class Stage {
   }
 
   /** What a press at `at`, within a scene's region, met. */
-  cast(region: Region, at: Point, surfaces: (node: NodeId) => boolean): { node: NodeId; hit: Hit } | undefined {
+  cast(region: Region, at: Point, surfaces: (node: NodeId) => boolean): Met | Promise<Met> {
     const built = this.#scenes.get(region.scene);
     if (!built) return undefined;
     this.#aim(region);
     this.#ray.setFromCamera(new Vector2((at.x / region.rect.w) * 2 - 1, 1 - (at.y / region.rect.h) * 2), this.#camera);
-    return castRay(built, this.#ray, surfaces);
+    return (this.#extensions.picks ?? castRay)(built, this.#ray, surfaces);
   }
 
   dispose(): void {

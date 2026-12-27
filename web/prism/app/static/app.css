@@ -156,7 +156,6 @@ figure { margin: 8px 0 0; }
 .cv-content :is(button, input:not([type="checkbox"], [type="radio"], [type="range"])) { height: 36px; padding: 0 10px; }
 .cv-inside { position: absolute; inset: 0; pointer-events: none; }
 .cv-inside > * { pointer-events: auto; }
-.cv-card > .cv-inside { overflow: hidden; border-radius: 10px; }
 .cv-card > .cv-content { overflow: hidden; }
 .cv-group > .cv-content { overflow: hidden; pointer-events: none; }
 :is(.cv-table, .cv-chart, .cv-form, .cv-inspector, .cv-markdown, .cv-annotation, .cv-slider) > .cv-content { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; }
@@ -189,6 +188,7 @@ figure { margin: 8px 0 0; }
 .cv-earlier ul { padding-left: 1.2rem; }
 .cv-status { position: absolute; left: 0; top: 100%; width: max-content; max-width: max(100%, 22rem); margin: 4px 0 0; padding: 1px 6px; border-radius: 6px; background: var(--ground); color: var(--quiet); font-size: 12px; }
 .cv-status:empty { display: none; }
+.cv-moving { color: var(--accent); }
 .cv-chart canvas { width: 100%; height: auto; min-height: 0; flex: 1; object-fit: contain; }
 .cv-read { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .cv-placeholder { padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--quiet); }

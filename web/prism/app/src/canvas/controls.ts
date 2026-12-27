@@ -13,8 +13,8 @@ import { when } from "../parts.ts";
 import type { Palette } from "./colours.ts";
 import { isLight } from "./colours.ts";
 import { pointing } from "./pick.ts";
-import type { CanvasStore, Outcome } from "./store.ts";
-import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Pointing, Value } from "./types.ts";
+import type { CanvasStore, Outcome, Seen } from "./store.ts";
+import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Pointing, Revision, Value } from "./types.ts";
 import { ACTED, kindOf, propsOf } from "./types.ts";
 
 /** What the second layer is drawn with. */
@@ -38,6 +38,10 @@ export interface Drawing {
   moving(node: NodeId, value: number | undefined): void;
   /** Fills the stage with a scene, or gives it back. */
   inspect(node: NodeId): void;
+  /** What became of the last use of a control is said beside it, wherever it is drawn by then. */
+  said(node: NodeId, made: Revision, says: string): void;
+  /** What is said beside a control now. */
+  saying(node: NodeId, made: Revision): string;
 }
 
 /** A node on the second layer. */
@@ -47,8 +51,12 @@ export interface Mounted {
   body: HTMLElement;
   /** Where what the node holds goes. */
   inside: HTMLElement;
+  /** Where what became of its last use is said. */
+  status: HTMLElement;
   /** An input method is composing in it: it is not drawn anew under the caret. */
   composing(): boolean;
+  /** Says where someone else holds a slider, before they let go. */
+  remote?(says: string): void;
 }
 
 /** The kinds that are elements. The others are painted. */
@@ -118,11 +126,12 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
   return el("div", { class: `cv-strip${acted || kind === "form" ? " cv-told" : ""}` }, ...parts);
 }
 
+/** The control a person has in front of them, as an act names it. */
+const seenOf = (view: NodeView): Seen => ({ made: view.made, face: view.face });
+
 /** What a control says once it was used: it never looks dead. */
-function outcome(status: HTMLElement, drawing: Drawing, tells: boolean): (came: Outcome) => void {
-  return (came) => {
-    status.textContent = came === "acted" ? (drawing.shared ? "Noted here for everyone. Nobody’s Aqua was started." : tells ? "Told your Aqua." : "Kept.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "";
-  };
+function outcome(view: NodeView, drawing: Drawing, tells: boolean): (came: Outcome) => void {
+  return (came) => drawing.said(view.node, view.made, came === "acted" ? (drawing.shared ? "Noted here for everyone. Nobody’s Aqua was started." : tells ? "Told your Aqua." : "Kept.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "");
 }
 
 function drawCard(card: Kinds["card"]): Child[] {
@@ -156,7 +165,8 @@ function drawTable(view: NodeView, table: Kinds["table"], drawing: Drawing): Chi
 
 function drawField(view: NodeView, field: FormField, value: Value | undefined, drawing: Drawing): HTMLElement {
   const { store } = drawing;
-  const fill = (to: Value | undefined) => store.fill(view.node, field.key, to);
+  // What is typed here is typed into this form as it was drawn, whatever stands under its name by then.
+  const fill = (to: Value | undefined) => store.fill(view.node, seenOf(view), field.key, to);
   const label = `${field.label}${field.needed ? " (needed)" : ""}`;
   if (field.is === "one" || field.is === "many") {
     const picked = new Set(value && "picked" in value ? value.picked : []);
@@ -185,11 +195,11 @@ function drawField(view: NodeView, field: FormField, value: Value | undefined, d
   return el("label", { class: "cv-field" }, el("span", {}, label), input);
 }
 
-function drawForm(view: NodeView, form: Kinds["form"], drawing: Drawing, status: HTMLElement): Child[] {
+function drawForm(view: NodeView, form: Kinds["form"], drawing: Drawing): Child[] {
   const { store } = drawing;
   const draft = store.draft(view.node);
-  const told = outcome(status, drawing, true);
-  const send = button(form.send ?? "Send", async () => told(await store.send(view.node, view.face)), { class: "send" });
+  const told = outcome(view, drawing, true);
+  const send = button(form.send ?? "Send", async () => told(await store.send(view.node, seenOf(view))), { class: "send" });
   send.disabled = draft?.sending === true;
   const earlier = draft?.earlier
     ? el(
@@ -207,13 +217,13 @@ function drawForm(view: NodeView, form: Kinds["form"], drawing: Drawing, status:
 /** The model's parameter a control moves, where it moves one. */
 const moved = (store: CanvasStore, moves: Kinds["slider"]["moves"]): Param | undefined => (moves ? propsOf(store.view(moves.node) ?? ({ is: {} } as NodeView), "model")?.params?.find(({ key }) => key === moves.param) : undefined);
 
-function drawSlider(view: NodeView, slider: Kinds["slider"], drawing: Drawing, status: HTMLElement): Child[] {
+function drawSlider(view: NodeView, slider: Kinds["slider"], drawing: Drawing, held: HTMLElement): Child[] {
   const of = moved(drawing.store, slider.moves) ?? slider;
   const [decimals, unit] = [of.decimals ?? 0, of.unit];
   const range = el("input", { type: "range", min: String(of.least ?? 0), max: String(of.most ?? 100), step: String(of.step ?? 1), "data-key": "range", "aria-valuetext": figure(of.value ?? 0, decimals, unit) });
   range.value = String(of.value ?? 0);
   const shown = el("output", {}, figure(of.value ?? 0, decimals, unit));
-  const told = outcome(status, drawing, slider.tells === true);
+  const told = outcome(view, drawing, slider.tells === true);
   range.addEventListener("input", () => {
     shown.textContent = figure(Number(range.value), decimals, unit);
     range.setAttribute("aria-valuetext", shown.textContent);
@@ -221,16 +231,16 @@ function drawSlider(view: NodeView, slider: Kinds["slider"], drawing: Drawing, s
   });
   range.addEventListener("change", async () => {
     drawing.moving(view.node, undefined);
-    told(await drawing.store.act(view.node, view.face, { moved: Math.round(Number(range.value)) }));
+    told(await drawing.store.act(view.node, seenOf(view), { moved: Math.round(Number(range.value)) }));
   });
-  return [el("label", { class: "cv-field" }, el("span", {}, slider.label ?? "", " ", shown), range)];
+  return [el("label", { class: "cv-field" }, el("span", {}, slider.label ?? "", " ", shown, " ", held), range)];
 }
 
-function drawToggle(view: NodeView, toggle: Kinds["toggle"], drawing: Drawing, status: HTMLElement): Child[] {
+function drawToggle(view: NodeView, toggle: Kinds["toggle"], drawing: Drawing): Child[] {
   const of = moved(drawing.store, toggle.moves);
   const on = of ? of.value !== 0 : toggle.is_on === true;
-  const told = outcome(status, drawing, toggle.tells === true);
-  return [button(toggle.label ?? "", async () => told(await drawing.store.act(view.node, view.face, { switched: !on })), { role: "switch", "aria-checked": String(on), class: "cv-switch" })];
+  const told = outcome(view, drawing, toggle.tells === true);
+  return [button(toggle.label ?? "", async () => told(await drawing.store.act(view.node, seenOf(view), { switched: !on })), { role: "switch", "aria-checked": String(on), class: "cv-switch" })];
 }
 
 function drawChart(view: NodeView, chart: Kinds["chart"], drawing: Drawing): Child[] {
@@ -321,7 +331,8 @@ function drawInspector(inspector: Kinds["inspector"], drawing: Drawing): Child[]
 /** Draws one node as elements. `placeholder` is why it is not drawn as itself, where it is not. */
 export function mount(view: NodeView, drawing: Drawing, placeholder?: string): Mounted {
   const kind = kindOf(view);
-  const status = el("p", { class: "cv-status", role: "status" });
+  const status = el("p", { class: "cv-status", role: "status" }, drawing.saying(view.node, view.made));
+  const held = el("span", { class: "cv-moving" });
   const tone = (propsOf(view, "card") ?? propsOf(view, "button") ?? propsOf(view, "annotation"))?.tone;
   let content: Child[];
   if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${called(view)} is not drawn: ${placeholder}`)];
@@ -334,7 +345,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
         content = drawTable(view, propsOf(view, "table") ?? {}, drawing);
         break;
       case "form":
-        content = drawForm(view, propsOf(view, "form") ?? {}, drawing, status);
+        content = drawForm(view, propsOf(view, "form") ?? {}, drawing);
         break;
       case "chart":
         content = drawChart(view, propsOf(view, "chart") ?? {}, drawing);
@@ -343,14 +354,14 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
         content = drawInspector(propsOf(view, "inspector") ?? {}, drawing);
         break;
       case "slider":
-        content = drawSlider(view, propsOf(view, "slider") ?? {}, drawing, status);
+        content = drawSlider(view, propsOf(view, "slider") ?? {}, drawing, held);
         break;
       case "toggle":
-        content = drawToggle(view, propsOf(view, "toggle") ?? {}, drawing, status);
+        content = drawToggle(view, propsOf(view, "toggle") ?? {}, drawing);
         break;
       case "button": {
-        const told = outcome(status, drawing, true);
-        content = [button(propsOf(view, "button")?.label ?? "", async () => told(await drawing.store.act(view.node, view.face, { pressed: {} })), { class: "cv-press" })];
+        const told = outcome(view, drawing, true);
+        content = [button(propsOf(view, "button")?.label ?? "", async () => told(await drawing.store.act(view.node, seenOf(view), { pressed: {} })), { class: "cv-press" })];
         break;
       }
       case "markdown":
@@ -386,5 +397,5 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   let composing = false;
   element.addEventListener("compositionstart", () => (composing = true));
   element.addEventListener("compositionend", () => (composing = false));
-  return { element, body, inside, composing: () => composing };
+  return { element, body, inside, status, composing: () => composing, ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
 }

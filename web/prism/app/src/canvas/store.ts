@@ -8,7 +8,7 @@
 // person types into a form stays here until they send it.
 
 import { Refused } from "../kernel.ts";
-import type { Asset, AssetId, Batch, By, CanvasPort, Did, Digest, Filled, FormField, Newer, NodeId, NodeView, Op, Rect, Revision, Value } from "./types.ts";
+import type { Asset, AssetId, Batch, By, CanvasPort, Did, Digest, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Rect, Revision, Value } from "./types.ts";
 import { propsOf } from "./types.ts";
 
 /** Reading its pages, following, ended, or told something no home says. */
@@ -45,7 +45,15 @@ export interface Draft {
   /** Values whose fields are gone. They are not sent. */
   unsent: { label: string; value: Value }[];
   sending: boolean;
+  /** Counts what its person did to it: an answer to an earlier sending leaves what was typed since. */
+  edits: number;
   trouble?: string;
+}
+
+/** The control a person had in front of them: which node of that name, and the face it showed. */
+export interface Seen {
+  made: Revision;
+  face: Digest | undefined;
 }
 
 /** How an act ended. */
@@ -64,11 +72,14 @@ export const whyNot = (what: string): string => WHAT[what] ?? `its ${what.replac
 const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
 const AWAY = "Your CYFR cannot be reached. Nothing was changed.";
 
+/** Whether a value is one its field takes: of its kind, of choices there are, and one alone where one is asked. */
 const fits = (field: FormField, value: Value): boolean => {
   if ("yes" in value) return field.is === "yes_or_no";
-  if ("picked" in value) return field.is === "one" || field.is === "many";
+  if ("picked" in value) return (field.is === "many" || (field.is === "one" && value.picked.length <= 1)) && value.picked.every((picked) => field.choices?.some((choice) => choice.key === picked));
   return field.is === "words" || field.is === "figure" || field.is === "date";
 };
+const empty = (value: Value | undefined): boolean => value === undefined || ("words" in value && value.words === "") || ("picked" in value && value.picked.length === 0);
+const quiet = (): Told => ({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
 
 interface Held {
   rect: Rect;
@@ -77,6 +88,17 @@ interface Held {
   /** The revision that brings what was written, once the home has said it. */
   until: Revision;
 }
+
+/** Edits that go to the home as one batch. */
+interface Folded {
+  ops: Op[];
+  /** The revision that was on the screen when the first of them was made. */
+  base: Revision;
+  /** Each node they change: which node of that name it was, and which holding showed the edit. */
+  nodes: Map<NodeId, { made: Revision | undefined; nth: number }>;
+}
+
+const target = (op: Op): NodeId | undefined => ("add" in op ? op.add.node : "set" in op ? op.set.node : "place" in op ? op.place.node : "remove" in op ? op.remove : undefined);
 
 export class CanvasStore {
   readonly thread: string;
@@ -99,13 +121,14 @@ export class CanvasStore {
   #inside: Map<NodeId | undefined, NodeView[]> | undefined;
   /** Each reading has its own number: what an earlier one asked for is dropped. */
   #reading = 0;
-  /** Reads whose answers are still on their way. */
+  /** Reads of this reading whose answers are not merged yet. */
   #reads = 0;
   #stop: (() => void) | undefined;
   #ended = false;
   #nth = 0;
-  #next: { ops: Op[]; nodes: Map<NodeId, number> } | undefined;
-  #flying = false;
+  #next: Folded | undefined;
+  /** The reading whose batch is on its way, if one is. */
+  #flying: number | undefined;
 
   constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}) {
     this.#port = port;
@@ -119,32 +142,43 @@ export class CanvasStore {
     return () => void this.#watchers.delete(watcher);
   }
 
-  /** Begins a reading: from the first page, with nothing kept. */
+  /**
+   * Begins a reading: from the first page, with nothing kept. What an
+   * earlier reading read, held, typed, queued or sent on its way is not this
+   * one's.
+   */
   open(): void {
     if (this.#ended) return;
-    const reading = ++this.#reading;
-    this.#stop?.();
-    this.#stop = undefined;
+    const reading = this.#halt();
     this.#nodes.clear();
     this.#assets.clear();
     this.#told.clear();
-    this.#held.clear();
-    this.#next = undefined;
+    this.#drafts.clear();
     this.#inside = undefined;
     this.revision = 0;
     this.standing = "reading";
     this.trouble = undefined;
-    this.#say({ nodes: new Set(), moved: new Set(), remade: new Set(), all: true });
+    this.#say({ ...quiet(), all: true });
     void this.#pages(reading);
   }
 
   /** Nobody looks at it any more. */
   end(): void {
+    this.#halt();
     this.#ended = true;
-    this.#reading++;
+    this.#watchers.clear();
+  }
+
+  /** Ends the reading there is: its stream, and every read, edit and holding of it. Answers the number of what comes next. */
+  #halt(): number {
     this.#stop?.();
     this.#stop = undefined;
-    this.#watchers.clear();
+    this.#held.clear();
+    this.#next = undefined;
+    this.#flying = undefined;
+    this.#reads = 0;
+    this.#inside = undefined;
+    return ++this.#reading;
   }
 
   // ── the document ─────────────────────────────────────────────
@@ -202,40 +236,54 @@ export class CanvasStore {
     return asset === undefined ? undefined : this.#assets.get(asset);
   }
 
+  /** Every asset of the canvas, in the order of their names. */
+  assets(): Asset[] {
+    return [...this.#assets.values()].sort((one, other) => (one.asset < other.asset ? -1 : 1));
+  }
+
   // ── reading and following ────────────────────────────────────
 
   async #pages(reading: number): Promise<void> {
     try {
       for (let after: string | undefined, first = true; ; first = false) {
-        const answer = await this.#read(reading, after === undefined ? { thread: this.thread } : { thread: this.thread, after });
+        const answer = await this.#read(reading, after === undefined ? { thread: this.thread } : { thread: this.thread, after }, (said) => {
+          if (!("canvas" in said)) return "none" as const;
+          const { revision, nodes, assets, next } = said.canvas;
+          if (next !== undefined && (nodes.length === 0 || next === after)) return "empty" as const;
+          this.#merge(revision, nodes, [], assets);
+          if (first) this.#follow(reading, revision);
+          return { next };
+        });
         if (answer === undefined) return;
-        if (!("canvas" in answer)) return this.#fault("Your CYFR answered with something that is no canvas.");
-        const { revision, nodes, assets, next } = answer.canvas;
-        if (next !== undefined && (nodes.length === 0 || next === after)) return this.#fault("Your CYFR sent a page with nothing in it. Open the canvas again.");
-        this.#merge(revision, nodes, [], assets);
-        if (first) this.#follow(reading, revision);
-        if (next === undefined) break;
-        after = next;
+        if (answer === "none") return this.#fault("Your CYFR answered with something that is no canvas.");
+        if (answer === "empty") return this.#fault("Your CYFR sent a page with nothing in it. Open the canvas again.");
+        if (answer.next === undefined) break;
+        after = answer.next;
       }
       this.standing = "live";
-      for (const node of [...this.#drafts.keys()]) if (!this.#nodes.has(node)) this.#drafts.delete(node);
       this.#forget();
-      this.#say({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
+      this.#say(quiet());
     } catch (error) {
       if (reading !== this.#reading) return;
       this.#over(why(error, "This canvas could not be read. Open it again."));
     }
   }
 
-  /** One read of this reading's. Resolves to nothing when another reading began meanwhile. */
-  async #read(reading: number, args: Parameters<CanvasPort["call"]>[1] & { thread: string }) {
+  /**
+   * One read of this reading's, and what is made of its answer. A removal's
+   * revision is kept until the answer is merged, so no read on its way can
+   * bring a node back. Resolves to nothing when the reading is over.
+   */
+  async #read<Is>(reading: number, args: Operations["canvas.read"]["args"], take: (answer: Operations["canvas.read"]["answer"]) => Is): Promise<Is | undefined> {
     this.#reads++;
     try {
       const answer = await this.#port.call("canvas.read", args);
-      return reading === this.#reading ? answer : undefined;
+      return reading === this.#reading ? take(answer) : undefined;
     } finally {
-      this.#reads--;
-      if (reading === this.#reading) this.#forget();
+      if (reading === this.#reading) {
+        this.#reads--;
+        this.#forget();
+      }
     }
   }
 
@@ -269,10 +317,7 @@ export class CanvasStore {
     for (const view of nodes) {
       if (view.changed <= (this.#told.get(view.node) ?? -1)) continue;
       const was = this.#nodes.get(view.node);
-      if (was && was.made !== view.made) {
-        remade.add(view.node);
-        this.#held.delete(view.node);
-      }
+      if (was && was.made !== view.made) remade.add(view.node);
       this.#told.set(view.node, view.changed);
       this.#nodes.set(view.node, view);
       changed.add(view.node);
@@ -284,8 +329,12 @@ export class CanvasStore {
       if (!this.#nodes.delete(node)) continue;
       changed.add(node);
       remade.add(node);
-      this.#held.delete(node);
       this.#drafts.delete(node);
+    }
+    // Nothing a hand held or queued for a node carries over to another of its name.
+    for (const node of remade) {
+      this.#held.delete(node);
+      this.#unqueue(node);
     }
     if (revision > this.revision) this.revision = revision;
     const moved = new Set<NodeId>();
@@ -306,18 +355,18 @@ export class CanvasStore {
   }
 
   #fault(says: string): void {
-    this.#stop?.();
-    this.#stop = undefined;
-    this.#reading++;
+    this.#halt();
     this.standing = "fault";
     this.trouble = says;
-    this.#say({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
+    this.#say(quiet());
   }
 
+  /** The reading is over: nothing that was on its way changes anything, and nothing is read until it is opened again. */
   #over(says: string): void {
+    this.#halt();
     this.standing = "over";
     this.trouble = says;
-    this.#say({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
+    this.#say(quiet());
   }
 
   #say(told: Told): void {
@@ -326,63 +375,90 @@ export class CanvasStore {
   }
 
   #touched(...nodes: NodeId[]): void {
-    this.#say({ nodes: new Set(nodes), moved: new Set(), remade: new Set(), all: false });
+    this.#say({ ...quiet(), nodes: new Set(nodes) });
   }
 
   #moved(...nodes: NodeId[]): void {
     this.#inside = undefined;
-    this.#say({ nodes: new Set(), moved: new Set(nodes), remade: new Set(), all: false });
+    this.#say({ ...quiet(), moved: new Set(nodes) });
   }
 
   // ── a hand's edits ───────────────────────────────────────────
 
   /** Shows a node where a hand holds it, before it is let go. Without a rectangle, it is back where the home has it. */
   hold(node: NodeId, rect: Rect | undefined): void {
-    if (rect) this.#held.set(node, { rect, nth: ++this.#nth, until: Number.POSITIVE_INFINITY });
+    if (rect && this.#nodes.has(node)) this.#held.set(node, { rect, nth: ++this.#nth, until: Number.POSITIVE_INFINITY });
     else this.#held.delete(node);
     this.#moved(node);
   }
 
   /**
-   * Writes `ops` against the revision on the screen. One batch is on its way
-   * at a time, and what is written meanwhile goes in the next.
+   * Writes `ops` against the revision on the screen. `seen` says which node
+   * of its name each one was when the hand began; without it, the one there
+   * is now. An edit of a node that is another by now, or gone, is not
+   * written. One batch is on its way at a time, and what is written
+   * meanwhile goes in the next.
    */
-  write(ops: Op[]): void {
-    const nodes = ops.flatMap((op) => ("add" in op ? [op.add.node] : "set" in op ? [op.set.node] : "place" in op ? [op.place.node] : "remove" in op ? [op.remove] : []));
+  write(ops: Op[], seen: ReadonlyMap<NodeId, Revision> = new Map()): void {
+    const nodes = ops.flatMap((op) => target(op) ?? []);
     if (this.away || this.standing !== "live") {
       for (const node of nodes) this.#held.delete(node);
       this.#moved(...nodes);
       return this.#noticed({ says: this.away ? AWAY : "This canvas is not being followed. Nothing was changed." });
     }
-    this.#next ??= { ops: [], nodes: new Map() };
     for (const op of ops) {
+      const node = target(op);
+      const made = node === undefined || "add" in op ? undefined : this.#nodes.get(node)?.made;
+      if (node !== undefined && !("add" in op) && (made === undefined || made !== (seen.get(node) ?? made))) {
+        this.#held.delete(node);
+        this.#moved(node);
+        this.#noticed({ node, says: `Your change was not kept: ${whyNot(made === undefined ? "gone" : "kind")}.` });
+        continue;
+      }
+      this.#next ??= { ops: [], base: this.revision, nodes: new Map() };
       const earlier = "set" in op ? this.#next.ops.find((folded) => "set" in folded && folded.set.node === op.set.node) : undefined;
       if (earlier && "set" in earlier && "set" in op) Object.assign(earlier.set, op.set);
       else this.#next.ops.push(op);
+      if (node !== undefined) this.#next.nodes.set(node, { made, nth: this.#held.get(node)?.nth ?? 0 });
     }
-    for (const node of nodes) this.#next.nodes.set(node, this.#held.get(node)?.nth ?? 0);
-    if (!this.#flying) void this.#fly();
+    if (this.#flying === undefined) void this.#fly();
+  }
+
+  /** Takes what is queued for a node out of the batch that waits. */
+  #unqueue(node: NodeId): void {
+    if (!this.#next?.nodes.delete(node)) return;
+    this.#next.ops = this.#next.ops.filter((op) => target(op) !== node);
+    if (this.#next.ops.length === 0) this.#next = undefined;
+    this.#noticed({ node, says: `Your change was not kept: ${whyNot(this.#nodes.has(node) ? "kind" : "gone")}.` });
   }
 
   async #fly(): Promise<void> {
     const batch = this.#next;
     if (!batch) return;
     this.#next = undefined;
-    this.#flying = true;
     const reading = this.#reading;
     /** Takes back what this batch showed, where nothing newer is held there. */
     const withdraw = () => {
-      for (const [node, nth] of batch.nodes) if (this.#held.get(node)?.nth === nth) this.#held.delete(node);
+      for (const [node, { nth }] of batch.nodes) if (this.#held.get(node)?.nth === nth) this.#held.delete(node);
       this.#moved(...batch.nodes.keys());
     };
+    // The home may have gone out of reach since the edit was made.
+    if (this.away || this.standing !== "live") {
+      withdraw();
+      return this.#noticed({ says: AWAY });
+    }
+    this.#flying = reading;
     try {
-      const answer = await this.#port.call("canvas.apply", { thread: this.thread, base: this.revision, ops: batch.ops });
+      const answer = await this.#port.call("canvas.apply", { thread: this.thread, base: batch.base, ops: batch.ops });
       if (reading !== this.#reading) return;
       if ("applied" in answer) {
-        for (const [node, nth] of batch.nodes) {
+        for (const [node, { nth }] of batch.nodes) {
           const held = this.#held.get(node);
           if (held?.nth === nth) held.until = answer.applied.revision;
         }
+        // What was done meanwhile was done over this edit: the home is not to take it for one that missed it.
+        const waits = this.#next as Folded | undefined;
+        if (waits && waits.base < answer.applied.revision) waits.base = answer.applied.revision;
         this.#merge(this.revision, [], [], []);
       } else if ("changed" in answer) {
         withdraw();
@@ -399,8 +475,10 @@ export class CanvasStore {
       withdraw();
       this.#noticed({ says: why(error, "Your change could not be made.") });
     } finally {
-      this.#flying = false;
-      if (reading === this.#reading && this.#next) void this.#fly();
+      if (this.#flying === reading && reading === this.#reading) {
+        this.#flying = undefined;
+        if (this.#next) void this.#fly();
+      }
     }
   }
 
@@ -408,11 +486,13 @@ export class CanvasStore {
   async #again(reading: number, nodes: NodeId[]): Promise<void> {
     try {
       for (let after: string | undefined; ; ) {
-        const answer = await this.#read(reading, { thread: this.thread, of: { nodes }, ...(after === undefined ? {} : { after }) });
-        if (answer === undefined || !("canvas" in answer)) return;
-        this.#merge(answer.canvas.revision, answer.canvas.nodes, [], answer.canvas.assets);
-        if (answer.canvas.next === undefined || answer.canvas.next === after || answer.canvas.nodes.length === 0) return;
-        after = answer.canvas.next;
+        const next = await this.#read(reading, { thread: this.thread, of: { nodes }, ...(after === undefined ? {} : { after }) }, (said) => {
+          if (!("canvas" in said)) return undefined;
+          this.#merge(said.canvas.revision, said.canvas.nodes, [], said.canvas.assets);
+          return said.canvas.next === after || said.canvas.nodes.length === 0 ? undefined : said.canvas.next;
+        });
+        if (next === undefined) return;
+        after = next;
       }
     } catch {
       // The stream brings them.
@@ -422,23 +502,23 @@ export class CanvasStore {
   // ── controls ─────────────────────────────────────────────────
 
   /**
-   * Says what a person did with a control. `seen` is the face of the view
-   * they had in front of them: where the control has another now, nothing is
-   * said.
+   * Says what a person did with a control. `seen` is the control they had in
+   * front of them: where the node is another by now, or has another face,
+   * nothing is said.
    */
-  async act(node: NodeId, seen: Digest | undefined, did: Did): Promise<Outcome> {
+  async act(node: NodeId, seen: Seen, did: Did): Promise<Outcome> {
     const view = this.#nodes.get(node);
-    if (!view || seen === undefined || view.face !== seen) return "changed";
+    if (!view || view.made !== seen.made || seen.face === undefined || view.face !== seen.face) return "changed";
     if (this.away || this.standing !== "live") {
       this.#noticed({ node, says: AWAY });
       return "refused";
     }
     const reading = this.#reading;
     try {
-      const answer = await this.#port.call("canvas.act", { thread: this.thread, node, seen, did });
+      const answer = await this.#port.call("canvas.act", { thread: this.thread, node, seen: seen.face, did });
       if ("acted" in answer) return "acted";
       if (reading === this.#reading && this.revision < answer.changed.revision) await this.#again(reading, [node]);
-      this.#touched(node);
+      if (reading === this.#reading) this.#touched(node);
       return "changed";
     } catch (error) {
       this.#noticed({ node, says: why(error, "That could not be said.") });
@@ -450,17 +530,33 @@ export class CanvasStore {
     return this.#drafts.get(node);
   }
 
-  /** Keeps what a person typed or chose, here and nowhere else. Without a value, the field is empty again. */
-  fill(node: NodeId, key: string, value: Value | undefined): void {
+  /**
+   * Keeps what a person typed or chose, here and nowhere else. Without a
+   * value, the field is empty again. `seen` is the form they typed into:
+   * what was typed into a node that is another by now is nobody's, and what
+   * was typed into a form that has changed since is kept only where the form
+   * as it is now takes it, marked as written for an earlier one.
+   */
+  fill(node: NodeId, seen: Seen, key: string, value: Value | undefined): void {
     const view = this.#nodes.get(node);
-    const field = view && propsOf(view, "form")?.fields?.find((one) => one.key === key);
-    if (!view || !field) return;
+    if (!view || view.made !== seen.made) return;
+    const field = propsOf(view, "form")?.fields?.find((one) => one.key === key);
+    const earlier = view.face !== seen.face;
     let draft = this.#drafts.get(node);
-    if (!draft) this.#drafts.set(node, (draft = { made: view.made, face: view.face, values: {}, labels: {}, earlier: false, unsent: [], sending: false }));
+    if (!draft) this.#drafts.set(node, (draft = { made: view.made, face: view.face, values: {}, labels: {}, earlier: false, unsent: [], sending: false, edits: 0 }));
+    draft.edits++;
+    delete draft.trouble;
+    if (earlier) draft.earlier = true;
+    if (!field || (value !== undefined && !fits(field, value))) {
+      if (!earlier) return;
+      // The form has no such question any more, or asks it another way.
+      if (value !== undefined && !empty(value)) draft.unsent.push({ label: draft.labels[key] ?? field?.label ?? key, value });
+      return this.#touched(node);
+    }
     if (value === undefined) delete draft.values[key];
     else draft.values[key] = value;
     draft.labels[key] = field.label;
-    delete draft.trouble;
+    if (earlier) this.#touched(node);
   }
 
   /** Forgets what was listed as not sent. */
@@ -469,42 +565,55 @@ export class CanvasStore {
     if (!draft) return;
     draft.unsent = [];
     draft.earlier = false;
+    draft.edits++;
     this.#touched(node);
   }
 
   /** Sends a form: every field at once, as one act. A form that changed since it was drawn is not sent by that press. */
-  async send(node: NodeId, seen: Digest | undefined): Promise<Outcome> {
+  async send(node: NodeId, seen: Seen): Promise<Outcome> {
     const view = this.#nodes.get(node);
-    const fields = (view && propsOf(view, "form")?.fields) ?? [];
-    const draft = this.#drafts.get(node) ?? { made: view?.made ?? 0, face: view?.face, values: {}, labels: {}, earlier: false, unsent: [], sending: false };
-    if (!view || draft.sending) return "refused";
-    if (view.face !== seen) {
+    if (!view || view.made !== seen.made) return "changed";
+    const fields = propsOf(view, "form")?.fields ?? [];
+    const draft = this.#drafts.get(node) ?? { made: view.made, face: view.face, values: {}, labels: {}, earlier: false, unsent: [], sending: false, edits: 0 };
+    if (draft.sending) return "refused";
+    this.#drafts.set(node, draft);
+    if (view.face !== seen.face) {
       draft.earlier = true;
       this.#touched(node);
       return "changed";
     }
-    const empty = (value: Value | undefined) => value === undefined || ("words" in value && value.words === "") || ("picked" in value && value.picked.length === 0);
+    // Only what the form as it is now asks, in a way it takes, is sent.
+    let unfit = false;
+    for (const [key, value] of Object.entries(draft.values)) {
+      const field = fields.find((one) => one.key === key);
+      if (field && fits(field, value)) continue;
+      draft.unsent.push({ label: draft.labels[key] ?? key, value });
+      delete draft.values[key];
+      draft.earlier = unfit = true;
+    }
     const missing = fields.filter((field) => field.needed && empty(draft.values[field.key]));
-    if (missing.length > 0) {
-      draft.trouble = `Still needed: ${missing.map(({ label }) => label).join(", ")}.`;
-      this.#drafts.set(node, draft);
+    if (unfit) draft.trouble = "Some answers no longer fit this form. Read it over, then send.";
+    else if (missing.length > 0) draft.trouble = `Still needed: ${missing.map(({ label }) => label).join(", ")}.`;
+    else delete draft.trouble;
+    if (draft.trouble !== undefined) {
       this.#touched(node);
       return "refused";
     }
     const sent: Filled[] = fields.flatMap(({ key }) => (empty(draft.values[key]) ? [] : [{ key, value: draft.values[key] as Value }]));
+    const edits = draft.edits;
     draft.sending = true;
-    delete draft.trouble;
-    this.#drafts.set(node, draft);
     this.#touched(node);
     const outcome = await this.act(node, seen, { sent });
     draft.sending = false;
-    if (outcome === "acted") this.#drafts.delete(node);
+    // What was typed since, or into another node of this name, is not what was sent.
+    const still = this.#drafts.get(node) === draft;
+    if (outcome === "acted" && still && draft.edits === edits) this.#drafts.delete(node);
     else if (outcome === "changed") draft.earlier = true;
-    this.#touched(node);
+    if (still) this.#touched(node);
     return outcome;
   }
 
-  /** Lays a draft against a form as it is now: what has a field stays in it, and what has none is listed as not sent. */
+  /** Lays a draft against a form as it is now: what its fields take stays in it, and the rest is listed as not sent. */
   #lay(view: NodeView): void {
     const draft = this.#drafts.get(view.node);
     if (!draft) return;
@@ -514,19 +623,17 @@ export class CanvasStore {
     for (const [key, value] of Object.entries(draft.values)) {
       const field = fields.find((one) => one.key === key);
       const label = draft.labels[key] ?? key;
-      if (!field || !fits(field, value)) {
-        draft.unsent.push({ label, value });
-        delete draft.values[key];
-      } else if ("picked" in value) {
-        const still = value.picked.filter((picked) => field.choices?.some((choice) => choice.key === picked));
-        const lost = value.picked.filter((picked) => !still.includes(picked));
-        if (lost.length > 0) draft.unsent.push({ label, value: { picked: lost } });
-        if (still.length > 0) draft.values[key] = { picked: still };
-        else delete draft.values[key];
-      }
       if (field) draft.labels[key] = field.label;
+      if (field && fits(field, value)) continue;
+      // Of several choices, those the field still has stay where it still takes several.
+      const still = field?.is === "many" && "picked" in value ? value.picked.filter((picked) => field.choices?.some((choice) => choice.key === picked)) : [];
+      const lost = "picked" in value ? { picked: value.picked.filter((picked) => !still.includes(picked)) } : value;
+      draft.unsent.push({ label, value: lost });
+      if (still.length > 0) draft.values[key] = { picked: still };
+      else delete draft.values[key];
     }
     draft.face = view.face;
     draft.earlier = true;
+    draft.edits++;
   }
 }

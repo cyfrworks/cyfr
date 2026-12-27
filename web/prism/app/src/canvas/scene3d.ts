@@ -24,6 +24,7 @@ import {
   InstancedMesh,
   Line,
   LineBasicMaterial,
+  Matrix3,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -42,6 +43,8 @@ import {
   Vector3,
 } from "three";
 
+import type { Avatar, Extensions } from "./extensions.ts";
+import type { Inspected } from "./glb.ts";
 import type { Instance, Model, PartData } from "./gltf3d.ts";
 import { type Hit, METRE } from "./pick.ts";
 import { voxelGrid } from "./preflight.ts";
@@ -60,7 +63,9 @@ export interface SceneInput {
   /** A colour as a page takes one. */
   colour(colour: string | undefined, otherwise: string): string;
   /** A model's file made ready, with its hash and its face tags where those are whole. */
-  model(view: NodeView): { model: Model; blob: Blob; tags: Tags | undefined } | undefined;
+  model(view: NodeView): { model: Model; file: Inspected; blob: Blob; tags: Tags | undefined } | undefined;
+  /** Plays an avatar, where a host's build gives what does. */
+  avatar?: Extensions["avatar"];
   /** A picture asset as a texture, where it is ready. */
   texture(asset: AssetId): Texture | undefined;
 }
@@ -84,6 +89,8 @@ export interface Label {
 export interface BuiltScene {
   scene: Scene;
   mixers: AnimationMixer[];
+  /** The avatars that play in it. */
+  avatars: Avatar[];
   bookmarks: Bookmark[];
   /** Measures and annotations: words that stand at a place. */
   labels: Label[];
@@ -150,6 +157,7 @@ export function buildScene(input: SceneInput): BuiltScene {
   const scene = new Scene();
   const made: { dispose(): void }[] = [];
   const mixers: AnimationMixer[] = [];
+  const avatars: Avatar[] = [];
   const bookmarks: Bookmark[] = [];
   const objects = new Map<NodeId, Object3D>([[input.scene.node, scene]]);
   const drawn = new Group();
@@ -259,6 +267,7 @@ export function buildScene(input: SceneInput): BuiltScene {
       const owner = new Group();
       pose(owner, model.pose);
       const instance: Instance = ready.model.instance();
+      made.push(instance);
       owner.add(instance.root);
       for (const part of model.parts ?? []) {
         for (const child of instance.nodes[part.node_index]?.children ?? []) {
@@ -266,6 +275,11 @@ export function buildScene(input: SceneInput): BuiltScene {
           if (part.hidden) child.visible = false;
           if (part.material && child instanceof Mesh) child.material = material(part.material);
         }
+      }
+      const avatar = input.avatar?.(ready.file, instance, { ...(model.face === undefined ? {} : { face: model.face }), ...(model.watches_you === undefined ? {} : { watches_you: model.watches_you }) });
+      if (avatar) {
+        avatars.push(avatar);
+        made.push(avatar);
       }
       instance.root.traverse((object) => object.userData.part && owned(object, { node: view.node, of: { asset: ready.blob }, space: instance.root, tags: ready.tags }));
       const clip = model.plays === undefined ? undefined : instance.clips.find(({ name }) => name === model.plays);
@@ -329,7 +343,7 @@ export function buildScene(input: SceneInput): BuiltScene {
     scene.add(new HemisphereLight(0xffffff, 0x666666, 1.2), sun);
   }
   scene.updateMatrixWorld(true);
-  return { scene, mixers, bookmarks, labels, around, sky: new Color(colour(said.sky, "ground")), dispose: () => made.forEach((one) => one.dispose()) };
+  return { scene, mixers, avatars, bookmarks, labels, around, sky: new Color(colour(said.sky, "ground")), dispose: () => made.forEach((one) => one.dispose()) };
 }
 
 /** What a ray met first in a scene: the node it belongs to, and the hit. Nothing where it met nothing of the document's. */
@@ -343,7 +357,8 @@ export function castRay(built: BuiltScene, ray: Raycaster, surfaces: (owner: Nod
     let moving = false;
     for (let above: Object3D | null = met.object; above && !moving; above = above.parent) moving = above.userData.moving === true;
     const inward = new Matrix4().copy(owner.space.matrixWorld).invert();
-    const normal = (met.face?.normal.clone() ?? new Vector3(0, 1, 0)).transformDirection(met.object.matrixWorld).transformDirection(inward);
+    // A normal is turned by the inverse transpose of what moves the points: under a stretch it leans the other way.
+    const normal = (met.face?.normal.clone() ?? new Vector3(0, 1, 0)).applyNormalMatrix(new Matrix3().getNormalMatrix(inward.clone().multiply(met.object.matrixWorld)));
     const surface = part && met.faceIndex != null && surfaces(owner.node) ? surfaceAt(owner.tags, part.mesh, part.primitive, met.faceIndex) : undefined;
     return {
       node: owner.node,

@@ -37,7 +37,11 @@ interface Line {
   says: string;
   /** A model whose parts can be listed. */
   blob?: Blob;
+  /** Which node of its name it was when the line was written. */
+  made: number;
   pick?: Pick;
+  /** A part or a face of its node, not the node itself. */
+  within?: true;
 }
 
 export class Outline {
@@ -47,8 +51,8 @@ export class Outline {
   readonly #to: Outlining;
   #lines: Line[] = [];
   #active = 0;
-  /** The models whose parts are listed, and the parts of each once they are read. */
-  readonly #open = new Map<NodeId, Part[] | undefined>();
+  /** The models whose parts are listed: which node and file each list is of, and its parts once they are read. */
+  readonly #open = new Map<NodeId, { of: string; parts?: Part[] }>();
 
   constructor(to: Outlining) {
     this.#to = to;
@@ -64,21 +68,28 @@ export class Outline {
     const lines: Line[] = [];
     for (const { view, depth } of store.outline()) {
       const asset = store.asset(propsOf(view, "model")?.asset);
-      lines.push({ key: view.node, node: view.node, depth, says: `${called(view)}, ${kindName(view)}${view.stale ? ", being made anew" : ""}`, ...(asset?.model ? { blob: asset.blob } : {}) });
-      if (asset?.model && this.#open.has(view.node)) lines.push(...this.#parts(view, depth + 1, asset.blob));
+      // A shape chosen here is picked by the geometry its view names, as one a ray met is.
+      const shape = propsOf(view, "solid") ?? propsOf(view, "voxels");
+      lines.push({ key: view.node, node: view.node, made: view.made, depth, says: `${called(view)}, ${kindName(view)}${view.stale ? ", being made anew" : ""}`, ...(asset?.model ? { blob: asset.blob } : {}), ...(shape && view.geometry !== undefined ? { pick: chosen({ geometry: view.geometry }) } : {}) });
+      const open = this.#open.get(view.node);
+      if (!asset?.model || !open) continue;
+      // The parts that were read are those of one file shown by one node: of another, they are read anew.
+      if (open.of !== listOf(view, asset.blob)) void this.#listParts(view, asset.blob);
+      lines.push(...this.#parts(view, depth + 1, asset.blob));
     }
-    for (const node of [...this.#open.keys()]) if (!store.view(node)) this.#open.delete(node);
+    for (const node of [...this.#open.keys()]) if (!propsOf(store.view(node) ?? ({ is: {} } as NodeView), "model")) this.#open.delete(node);
     this.#lines = lines;
     this.#active = Math.min(this.#active, Math.max(0, lines.length - 1));
     this.#draw();
   }
 
   #parts(view: NodeView, depth: number, blob: Blob): Line[] {
-    const parts = this.#open.get(view.node);
-    if (!parts) return [{ key: `${view.node}/…`, node: view.node, depth, says: "Reading its parts…" }];
-    return parts.flatMap(({ node_index, part_name }) => [
-      { key: `${view.node}/${node_index}`, node: view.node, depth, says: `${part_name ?? `Part ${node_index}`}, part`, pick: chosen({ asset: blob }, node_index, part_name) },
-      ...this.#to.faces(blob, node_index).map((surface) => ({ key: `${view.node}/${node_index}/${surface.index}`, node: view.node, depth: depth + 1, says: `Face ${surface.index}, ${surface.form}`, pick: chosen({ asset: blob }, node_index, part_name, surface) })),
+    const open = this.#open.get(view.node);
+    const line = { node: view.node, made: view.made, within: true as const };
+    if (!open?.parts || open.of !== listOf(view, blob)) return [{ ...line, key: `${view.node}/…`, depth, says: "Reading its parts…" }];
+    return open.parts.flatMap(({ node_index, part_name }) => [
+      { ...line, key: `${view.node}/${node_index}`, depth, says: `${part_name ?? `Part ${node_index}`}, part`, pick: chosen({ asset: blob }, node_index, part_name) },
+      ...this.#to.faces(blob, node_index).map((surface) => ({ ...line, key: `${view.node}/${node_index}/${surface.index}`, depth: depth + 1, says: `Face ${surface.index}, ${surface.form}`, pick: chosen({ asset: blob }, node_index, part_name, surface) })),
     ]);
   }
 
@@ -96,7 +107,7 @@ export class Outline {
     else this.#list.removeAttribute("aria-activedescendant");
     this.#list.replaceChildren(
       ...this.#lines.slice(first, last).map((line, nth) => {
-        const row = el("li", { id: `cv-row-${line.key}`, role: "option", "aria-selected": String(line.pick === undefined && selected.has(line.node)), "aria-posinset": String(first + nth + 1), "aria-setsize": String(this.#lines.length), "aria-level": String(line.depth + 1), class: first + nth === this.#active ? "cv-active" : undefined }, line.says);
+        const row = el("li", { id: `cv-row-${line.key}`, role: "option", "aria-selected": String(!line.within && selected.has(line.node)), "aria-posinset": String(first + nth + 1), "aria-setsize": String(this.#lines.length), "aria-level": String(line.depth + 1), class: first + nth === this.#active ? "cv-active" : undefined }, line.says);
         row.style.paddingLeft = `${8 + line.depth * 14}px`;
         row.addEventListener("click", () => {
           this.#active = first + nth;
@@ -127,7 +138,9 @@ export class Outline {
       this.#choose();
     } else if (event.key === "ArrowRight" && line.blob !== undefined && !this.#open.has(line.node)) {
       event.preventDefault();
-      void this.#listParts(line.node, line.blob);
+      const view = this.#to.store.view(line.node);
+      if (view?.made === line.made) void this.#listParts(view, line.blob);
+      this.draw();
     } else if (event.key === "ArrowLeft" && this.#open.has(line.node)) {
       event.preventDefault();
       this.#open.delete(line.node);
@@ -143,12 +156,16 @@ export class Outline {
     this.#draw();
   }
 
-  async #listParts(node: NodeId, blob: Blob): Promise<void> {
-    this.#open.set(node, undefined);
-    this.draw();
+  /** Reads the parts of the file a node shows. An answer that comes once the node shows another file, or is another node, is dropped. */
+  async #listParts(view: NodeView, blob: Blob): Promise<void> {
+    const open = { of: listOf(view, blob) };
+    this.#open.set(view.node, open);
     const parts = await this.#to.parts(blob).catch(() => []);
-    if (!this.#open.has(node)) return;
-    this.#open.set(node, parts);
+    if (this.#open.get(view.node) !== open) return;
+    this.#open.set(view.node, { ...open, parts });
     this.draw();
   }
 }
+
+/** Which list of parts is which: one node's, of one file. */
+const listOf = (view: NodeView, blob: Blob): string => `${view.made}:${blob}`;

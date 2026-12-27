@@ -137,11 +137,45 @@ export interface Inspected extends Glb {
 
 const COMPONENT: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
 const TYPE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
+const FLOAT = 5126;
+/** What a renderer makes of a file's attributes: each by the name it is drawn under, and the form it has to have. */
+export const ATTRIBUTES: Record<string, { as: string; type: string[]; component: number[] }> = {
+  POSITION: { as: "position", type: ["VEC3"], component: [FLOAT] },
+  NORMAL: { as: "normal", type: ["VEC3"], component: [FLOAT] },
+  TANGENT: { as: "tangent", type: ["VEC4"], component: [FLOAT] },
+  TEXCOORD_0: { as: "uv", type: ["VEC2"], component: [FLOAT, 5121, 5123] },
+  TEXCOORD_1: { as: "uv1", type: ["VEC2"], component: [FLOAT, 5121, 5123] },
+  COLOR_0: { as: "color", type: ["VEC3", "VEC4"], component: [FLOAT, 5121, 5123] },
+  JOINTS_0: { as: "skinIndex", type: ["VEC4"], component: [5121, 5123] },
+  WEIGHTS_0: { as: "skinWeight", type: ["VEC4"], component: [FLOAT, 5121, 5123] },
+};
+/** What a movement moves, and the form of what it moves it by. */
+const PATHS: Record<string, string> = { translation: "VEC3", rotation: "VEC4", scale: "VEC3", weights: "SCALAR" };
 
-const list = <Of>(value: Of[] | undefined): Of[] => (value === undefined ? [] : Array.isArray(value) ? value : unfit("It is not put together as a glTF file is."));
+const BAD = "It is not put together as a glTF file is.";
 const isHeld = (value: unknown): value is Held => typeof value === "object" && value !== null && !Array.isArray(value);
+const list = <Of>(value: Of[] | undefined): Of[] => (value === undefined ? [] : Array.isArray(value) ? value : unfit(BAD));
+/** An object, where a file must have one. */
+const held = (value: unknown): Held => (isHeld(value) ? value : unfit(BAD));
+/** An object, or nothing. */
+const perhaps = (value: unknown): Held | undefined => (value === undefined ? undefined : held(value));
+/** The place of something among `length` of its kind. */
+const within = (value: unknown, length: number, what: string): number => (count(value) < length ? (value as number) : unfit(`It names ${what} it does not hold.`));
+const maybe = (value: unknown, length: number, what: string): number | undefined => (value === undefined ? undefined : within(value, length, what));
+/** A number within `low` and `high`, or nothing. */
+function figure(value: unknown, low = Number.NEGATIVE_INFINITY, high = Number.POSITIVE_INFINITY): number | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "number" && Number.isFinite(value) && value >= low && value <= high ? value : unfit("It holds a figure outside what glTF gives it.");
+}
+/** Exactly `length` numbers within `low` and `high`, or nothing. */
+function figures(value: unknown, length: number, low?: number, high?: number): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length !== length) unfit(BAD);
+  for (const one of value as unknown[]) if (figure(one, low, high) === undefined) unfit(BAD);
+}
+const among = (value: unknown, of: readonly unknown[]): void => void (value === undefined || of.includes(value) || unfit(BAD));
 
-/** Opens the container: its lengths agree with the file, with one JSON chunk and at most one binary chunk. */
+/** Opens the container: its lengths agree with the file, each chunk begins and ends on a fourth byte, with one JSON chunk and at most one binary chunk. */
 export function readGlb(bytes: Uint8Array): Glb {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 20 || view.getUint32(0, true) !== 0x46546c67) unfit("It is not a glTF file.");
@@ -150,6 +184,7 @@ export function readGlb(bytes: Uint8Array): Glb {
   const chunk = (at: number, type: number, what: string) => {
     const length = view.getUint32(at, true);
     if (view.getUint32(at + 4, true) !== type) unfit(`It has no ${what} where one belongs.`);
+    if (length % 4 !== 0) unfit("Its parts do not end on a fourth byte.");
     if (plus(at, 8, length) > bytes.length) unfit("It is cut short.");
     return bytes.subarray(at + 8, at + 8 + length);
   };
@@ -185,8 +220,177 @@ export function readGlb(bytes: Uint8Array): Glb {
   } catch {
     unfit("Its description cannot be read.");
   }
-  if (!isHeld(json)) unfit("Its description cannot be read.");
-  return { json: json as Gltf, bin };
+  return { json: structure(json, bin?.length ?? 0), bin };
+}
+
+/** A texture a material names, and how it is laid. */
+function textured(value: unknown, textures: number): void {
+  const info = perhaps(value);
+  if (!info) return;
+  within(info.index, textures, "a texture");
+  maybe(info.texCoord, 8, "a set of texture places");
+  figure(info.scale);
+  figure(info.strength, 0, 1);
+  const moved = perhaps(perhaps(info.extensions)?.KHR_texture_transform);
+  figures(moved?.offset, 2);
+  figures(moved?.scale, 2);
+  figure(moved?.rotation);
+  maybe(moved?.texCoord, 8, "a set of texture places");
+}
+
+/**
+ * Holds a description to the form glTF 2.0 gives it: every member that is
+ * read later is of its kind, and every index names something the file
+ * holds. Only what passes is read as a `Gltf`.
+ */
+function structure(said: unknown, binary: number): Gltf {
+  const json = held(said);
+  if (held(json.asset).version !== "2.0") unfit("It is not glTF 2.0.");
+  for (const names of [json.extensionsUsed, json.extensionsRequired]) for (const name of list(names as unknown[])) if (typeof name !== "string") unfit(BAD);
+  const of = (name: string): Held[] => list(json[name] as unknown[]).map(held);
+  const [buffers, views, accessors, images, samplers, textures, materials, meshes, nodes, skins, animations, scenes] = ["buffers", "bufferViews", "accessors", "images", "samplers", "textures", "materials", "meshes", "nodes", "skins", "animations", "scenes"].map(of) as [Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[]];
+
+  if (buffers.length > 1 || buffers.some(({ uri }) => uri !== undefined)) unfit("It names data outside itself.");
+  const declared = buffers[0] ? count(buffers[0].byteLength) : 0;
+  if (declared > binary) unfit("Its binary part is shorter than it says.");
+  for (const view of views) {
+    if (count(view.buffer) !== 0 || buffers.length === 0) unfit("It names data outside itself.");
+    if (plus(count(view.byteOffset ?? 0), count(view.byteLength)) > declared) unfit("Its data reaches past its end.");
+    if (view.byteStride !== undefined && (count(view.byteStride) < 4 || (view.byteStride as number) > 252 || (view.byteStride as number) % 4 !== 0)) unfit(BAD);
+  }
+  for (const accessor of accessors) {
+    if (COMPONENT[accessor.componentType as number] === undefined || TYPE[accessor.type as string] === undefined) unfit("It holds data of a kind glTF has none of.");
+    count(accessor.count);
+    count(accessor.byteOffset ?? 0);
+    maybe(accessor.bufferView, views.length, "data");
+    among(accessor.normalized, [true, false]);
+    const sparse = perhaps(accessor.sparse);
+    if (!sparse) continue;
+    const [indices, values] = [held(sparse.indices), held(sparse.values)];
+    count(sparse.count);
+    if (![5121, 5123, 5125].includes(indices.componentType as number)) unfit("It holds data of a kind glTF has none of.");
+    for (const part of [indices, values]) {
+      within(part.bufferView, views.length, "data");
+      count(part.byteOffset ?? 0);
+    }
+  }
+  const formed = (index: unknown, types: readonly string[], components: readonly number[], what: string): Held => {
+    const accessor = accessors[within(index, accessors.length, "data")] as Held;
+    return types.includes(accessor.type as string) && components.includes(accessor.componentType as number) ? accessor : unfit(`It holds ${what} in a form glTF has none of.`);
+  };
+
+  for (const image of images) {
+    if (image.uri !== undefined) unfit("One of its pictures is an address, not a picture.");
+    within(image.bufferView, views.length, "a picture");
+  }
+  for (const sampler of samplers) for (const key of ["magFilter", "minFilter", "wrapS", "wrapT"]) if (sampler[key] !== undefined) count(sampler[key]);
+  for (const texture of textures) {
+    maybe(texture.source, images.length, "a picture");
+    maybe(texture.sampler, samplers.length, "a way to lay a texture");
+    maybe(perhaps(perhaps(texture.extensions)?.KHR_texture_basisu)?.source, images.length, "a picture");
+  }
+  for (const material of materials) {
+    const pbr = perhaps(material.pbrMetallicRoughness) ?? {};
+    figures(pbr.baseColorFactor, 4, 0, 1);
+    figure(pbr.metallicFactor, 0, 1);
+    figure(pbr.roughnessFactor, 0, 1);
+    figures(material.emissiveFactor, 3, 0, 1);
+    figure(material.alphaCutoff, 0);
+    among(material.alphaMode, ["OPAQUE", "MASK", "BLEND"]);
+    among(material.doubleSided, [true, false]);
+    const more = perhaps(material.extensions) ?? {};
+    const [strength, ior, specular, clearcoat, sheen, transmission] = ["KHR_materials_emissive_strength", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission"].map((name) => perhaps(more[name]) ?? {}) as [Held, Held, Held, Held, Held, Held];
+    perhaps(more.KHR_materials_unlit);
+    perhaps(more.VRMC_materials_mtoon);
+    figure(strength.emissiveStrength, 0);
+    figure(ior.ior, 0);
+    figure(specular.specularFactor, 0, 1);
+    figures(specular.specularColorFactor, 3, 0);
+    for (const key of ["clearcoatFactor", "clearcoatRoughnessFactor"]) figure(clearcoat[key], 0, 1);
+    figures(sheen.sheenColorFactor, 3, 0, 1);
+    figure(sheen.sheenRoughnessFactor, 0, 1);
+    figure(transmission.transmissionFactor, 0, 1);
+    for (const named of [pbr.baseColorTexture, pbr.metallicRoughnessTexture, material.normalTexture, material.occlusionTexture, material.emissiveTexture, specular.specularTexture, specular.specularColorTexture, clearcoat.clearcoatTexture, clearcoat.clearcoatRoughnessTexture, clearcoat.clearcoatNormalTexture, sheen.sheenColorTexture, sheen.sheenRoughnessTexture, transmission.transmissionTexture]) textured(named, textures.length);
+  }
+
+  /** How many shapes each mesh morphs between. */
+  const shapes: number[] = [];
+  for (const mesh of meshes) {
+    const primitives = list(mesh.primitives as unknown[]).map(held);
+    if (primitives.length === 0) unfit(BAD);
+    for (const primitive of primitives) {
+      const attributes = held(primitive.attributes);
+      if (attributes.POSITION === undefined) unfit("One of its meshes has no place for its points.");
+      const points = count(formed(attributes.POSITION, ["VEC3"], [FLOAT], "the points of a mesh").count);
+      for (const [name, index] of Object.entries(attributes)) {
+        const form = ATTRIBUTES[name];
+        const accessor = form ? formed(index, form.type, form.component, "what a mesh is made of") : (accessors[within(index, accessors.length, "data")] as Held);
+        if (accessor.count !== points) unfit("One of its meshes says more of some points than of others.");
+      }
+      if (primitive.indices !== undefined) formed(primitive.indices, ["SCALAR"], [5121, 5123, 5125], "the order of a mesh's points");
+      maybe(primitive.material, materials.length, "a material");
+      among(primitive.mode, [0, 1, 2, 3, 4, 5, 6]);
+      for (const target of list(primitive.targets as unknown[]).map(held)) {
+        for (const [name, index] of Object.entries(target)) if (formed(index, name === "TANGENT" || name === "POSITION" || name === "NORMAL" ? ["VEC3"] : ["VEC2", "VEC3", "VEC4"], [FLOAT, 5120, 5121, 5122, 5123], "a shape of a mesh").count !== points) unfit("One of its meshes says more of some points than of others.");
+        for (const name of ["POSITION", "NORMAL"]) if (target[name] !== undefined) formed(target[name], ["VEC3"], [FLOAT], "a shape of a mesh");
+      }
+    }
+    const targets = list(primitives[0]?.targets as unknown[]).length;
+    if (primitives.some((primitive) => list(primitive.targets as unknown[]).length !== targets)) unfit(BAD);
+    if (mesh.weights !== undefined) figures(mesh.weights, targets);
+    shapes.push(targets);
+  }
+  for (const node of nodes) {
+    for (const child of list(node.children as unknown[])) within(child, nodes.length, "a part");
+    const mesh = maybe(node.mesh, meshes.length, "a mesh");
+    maybe(node.skin, skins.length, "a skeleton");
+    figures(node.matrix, 16);
+    figures(node.translation, 3);
+    figures(node.rotation, 4, -1, 1);
+    figures(node.scale, 3);
+    if (node.weights !== undefined) figures(node.weights, mesh === undefined ? 0 : (shapes[mesh] as number));
+    if (node.name !== undefined && typeof node.name !== "string") unfit(BAD);
+  }
+  for (const skin of skins) {
+    const joints = list(skin.joints as unknown[]);
+    if (joints.length === 0) unfit(BAD);
+    for (const joint of joints) within(joint, nodes.length, "a part");
+    maybe(skin.skeleton, nodes.length, "a part");
+    if (skin.inverseBindMatrices !== undefined && count(formed(skin.inverseBindMatrices, ["MAT4"], [FLOAT], "a skeleton's rest").count) < joints.length) unfit("One of its skeletons has fewer rests than joints.");
+  }
+  for (const animation of animations) {
+    const samplers = list(animation.samplers as unknown[]).map(held);
+    for (const sampler of samplers) {
+      formed(sampler.input, ["SCALAR"], [FLOAT], "the times of a movement");
+      within(sampler.output, accessors.length, "data");
+      among(sampler.interpolation, ["LINEAR", "STEP", "CUBICSPLINE"]);
+    }
+    for (const channel of list(animation.channels as unknown[]).map(held)) {
+      const sampler = samplers[within(channel.sampler, samplers.length, "the course of a movement")] as Held;
+      const target = held(channel.target);
+      const form = PATHS[target.path as string] ?? unfit("It moves something glTF has no movement for.");
+      const node = maybe(target.node, nodes.length, "a part");
+      const each = (sampler.interpolation === "CUBICSPLINE" ? 3 : 1) * (target.path === "weights" ? (shapes[(node === undefined ? undefined : (nodes[node] as Held).mesh) as number] ?? 0) : 1);
+      const output = formed(sampler.output, [form], target.path === "translation" || target.path === "scale" ? [FLOAT] : [FLOAT, 5120, 5121, 5122, 5123], "a movement");
+      if (output.count !== times(count((accessors[sampler.input as number] as Held).count), each)) unfit("One of its movements has more times than places, or fewer.");
+    }
+  }
+  for (const scene of scenes) for (const node of list(scene.nodes as unknown[])) within(node, nodes.length, "a part");
+  maybe(json.scene, scenes.length, "a scene");
+
+  // What an avatar says of its parts names parts the file has.
+  const more = perhaps(json.extensions) ?? {};
+  const bones = perhaps(perhaps(perhaps(more.VRMC_vrm)?.humanoid)?.humanBones) ?? {};
+  for (const bone of Object.values(bones)) within(held(bone).node, nodes.length, "a part");
+  for (const bone of list(perhaps(perhaps(more.VRM)?.humanoid)?.humanBones as unknown[])) within(held(bone).node, nodes.length, "a part");
+  const spring = perhaps(more.VRMC_springBone) ?? {};
+  for (const collider of list(spring.colliders as unknown[])) within(held(collider).node, nodes.length, "a part");
+  for (const one of list(spring.springs as unknown[])) for (const joint of list(held(one).joints as unknown[])) within(held(joint).node, nodes.length, "a part");
+  for (const node of nodes) {
+    const constraint = perhaps(perhaps(perhaps(node.extensions)?.VRMC_node_constraint)?.constraint) ?? {};
+    for (const kind of Object.values(constraint)) maybe(held(kind).source, nodes.length, "a part");
+  }
+  return json as Gltf;
 }
 
 /** The bytes a buffer view names, which lie inside the binary chunk. */
@@ -310,11 +514,31 @@ export function picture(bytes: Uint8Array, budget: PreflightBudget, block: Block
   return { media, bytes, width, height, shrink, charge };
 }
 
+/** The bytes a renderer makes of one primitive: every attribute it draws, its order of points, the normals it works out where the file has none, and each shape it morphs to. */
+export function uploaded(glb: Glb, primitive: GltfPrimitive): number {
+  const accessors = glb.json.accessors ?? [];
+  const points = accessors[primitive.attributes.POSITION as number]?.count ?? 0;
+  const bytes = (index: number) => {
+    const accessor = accessors[index] as GltfAccessor;
+    return times(accessor.count, TYPE[accessor.type] as number, COMPONENT[accessor.componentType] as number);
+  };
+  const mode = primitive.mode ?? 4;
+  const drawn = Object.entries(primitive.attributes).map(([name, index]) => (ATTRIBUTES[name] ? bytes(index) : 0));
+  // A strip or a fan is drawn as the triangles it makes, each naming its three points.
+  if (mode === 5 || mode === 6) drawn.push(times(trianglesOf(glb, primitive), 3, points > 65_535 ? 4 : 2));
+  else if (primitive.indices !== undefined) drawn.push(bytes(primitive.indices));
+  if (mode >= 4 && primitive.attributes.NORMAL === undefined) drawn.push(times(points, 12));
+  const targets = primitive.targets ?? [];
+  for (const name of ["POSITION", "NORMAL"]) if (targets.some((target) => target[name] !== undefined)) drawn.push(times(targets.length, points, 12));
+  return plus(...drawn);
+}
+
 /**
  * Reads a model file's header and holds it to `budget`: the container, the
- * extensions it requires, its counts, every accessor inside its view, a
- * node graph that is a tree, every index and position, and what its
- * geometry and pictures take. Nothing is uploaded or decoded for it.
+ * form of everything in it, the extensions it requires, its counts, every
+ * accessor inside its view, a node graph that is a tree, every index and
+ * position, and what its geometry and pictures take once they are drawn.
+ * Nothing is uploaded or decoded for it.
  */
 export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: BlockBytes): Checked<Inspected> {
   return checked(() => {
@@ -326,8 +550,6 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
       if (PACKED.includes(needed)) unfit(`It needs ${needed}: packed geometry is not drawn here.`);
       if (!EXTENSIONS.includes(needed)) unfit(`It needs ${String(needed)}, which is not drawn here.`);
     }
-    if (list(json.buffers).length > 1 || list(json.buffers).some(({ uri }) => uri !== undefined)) unfit("It names data outside itself.");
-    if (list(json.images).some(({ uri }) => uri !== undefined)) unfit("One of its pictures is an address, not a picture.");
 
     const [accessors, meshes, nodes, skins, animations] = [list(json.accessors), list(json.meshes), list(json.nodes), list(json.skins), list(json.animations)];
     const primitives = meshes.flatMap((mesh) => list(mesh.primitives));
@@ -351,13 +573,13 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     over(plus(...springs.map(({ joints }) => list(joints).length)), MOST.spring_joints, "spring joints");
     over(list(spring.colliders as unknown[] | undefined).length, MOST.colliders, "colliders");
 
-    const taken = accessors.map((_, index) => bounded(glb, index));
+    for (const index of accessors.keys()) bounded(glb, index);
 
     // A tree: every part has at most one parent, and none is its own.
     const parent = new Map<number, number>();
     nodes.forEach((node, index) => {
       for (const child of list(node.children)) {
-        if (!nodes[child] || parent.has(child) || child === index) unfit("Its parts are not a tree.");
+        if (parent.has(child) || child === index) unfit("Its parts are not a tree.");
         parent.set(child, index);
       }
     });
@@ -365,35 +587,15 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
       let steps = 0;
       for (let at: number | undefined = start; at !== undefined; at = parent.get(at)) if (++steps > nodes.length) unfit("Its parts are not a tree.");
     }
-    for (const node of nodes) {
-      if (node.mesh !== undefined && !meshes[node.mesh]) unfit("It names a mesh it does not hold.");
-      if (node.skin !== undefined && !skins[node.skin]) unfit("It names a skeleton it does not hold.");
-    }
-    (function finite(value: unknown): void {
-      if (typeof value === "number" && !Number.isFinite(value)) unfit("It holds a number that is none.");
-      if (typeof value === "object" && value !== null) for (const within of Object.values(value)) finite(within);
-    })([json.materials, json.nodes]);
 
-    const used = new Set<number>();
-    let vertices = 0;
-    for (const primitive of primitives) {
-      const position = primitive.attributes?.POSITION;
-      const held = accessors[position ?? -1];
-      if (!held || held.type !== "VEC3" || held.componentType !== 5126) unfit("One of its meshes has no place for its points.");
-      if (![0, 1, 2, 3, 4, 5, 6].includes(primitive.mode ?? 4)) unfit("One of its meshes is drawn in a way glTF has none of.");
-      vertices = plus(vertices, held.count);
-      for (const index of [...Object.values(primitive.attributes), ...list(primitive.targets).flatMap((target) => Object.values(target)), ...(primitive.indices === undefined ? [] : [primitive.indices])]) {
-        if (!accessors[index]) unfit("It names data it does not hold.");
-        used.add(index);
-      }
-    }
+    const vertices = plus(...primitives.map((primitive) => (accessors[primitive.attributes.POSITION as number] as GltfAccessor).count));
     const triangles = plus(...nodes.flatMap((node) => (node.mesh === undefined ? [] : list(meshes[node.mesh]?.primitives).map((primitive) => trianglesOf(glb, primitive)))));
-    const geometry_bytes = plus(...[...used].map((index) => taken[index] as number));
+    const geometry_bytes = plus(...primitives.map((primitive) => uploaded(glb, primitive)));
     over(triangles, budget.asset_triangles, "triangles");
     over(vertices, budget.asset_vertices, "points");
     if (geometry_bytes > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
 
-    // Only now is any of it read: every index names a point there is, and every point is somewhere.
+    // Only now is any of it read: every index names a point there is, every point is somewhere, and every bone a skin names is one of its skeleton's.
     const whole = new Set<number>();
     for (const primitive of primitives) {
       const position = primitive.attributes.POSITION as number;
@@ -402,10 +604,13 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
         if (!elements(glb, position).array.every(Number.isFinite)) unfit("One of its points is nowhere.");
       }
       if (primitive.indices === undefined) continue;
-      const indices = accessors[primitive.indices] as GltfAccessor;
-      if (indices.type !== "SCALAR" || ![5121, 5123, 5125].includes(indices.componentType)) unfit("One of its meshes names its points in a way glTF has none of.");
       const points = (accessors[position] as GltfAccessor).count;
       if (elements(glb, primitive.indices).array.some((index) => index >= points)) unfit("It names a point it does not hold.");
+    }
+    for (const node of nodes) {
+      const joints = node.skin === undefined ? undefined : skins[node.skin]?.joints.length;
+      if (joints === undefined || node.mesh === undefined) continue;
+      for (const primitive of list(meshes[node.mesh]?.primitives)) if (primitive.attributes.JOINTS_0 !== undefined && elements(glb, primitive.attributes.JOINTS_0).array.some((joint) => joint >= joints)) unfit("One of its meshes hangs on a joint its skeleton does not have.");
     }
 
     const pictures = list(json.images).map((image) => picture(viewed(glb, image.bufferView), budget, block));

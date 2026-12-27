@@ -13,6 +13,6 @@ export function canvasPort(kernel: Pick<Kernel, "call" | "sub" | "asset">): Canv
   return {
     call: (op, args) => loose.call(op, args) as never,
     sub: (stream, subject, on, cursor) => loose.sub(stream, subject, on, cursor),
-    asset: (thread, blob) => kernel.asset(thread, blob),
+    asset: (thread, blob, called) => kernel.asset(thread, blob, called),
   };
 }

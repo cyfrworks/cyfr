@@ -182,12 +182,8 @@ export type KindName = keyof Kinds;
 /** One object with one member: the kind, and its properties. */
 export type Kind = { [Name in KindName]: { [Key in Name]: Kinds[Name] } }[KindName];
 
-export const CONTROLS = ["card", "table", "form", "chart", "inspector", "slider", "toggle", "button", "markdown"] as const;
 /** The kinds a person acts on with `canvas.act`. */
 export const ACTED = ["button", "slider", "toggle", "form"] as const;
-export const SCENE_KINDS = ["solid", "voxels", "model", "light", "camera", "measure"] as const;
-/** The kinds that hold others. */
-export const CONTAINERS = ["card", "group", "scene"] as const;
 
 /** `{words}`, `{picked}`, or `{yes}`. */
 export type Value = { words: string } | { picked: string[] } | { yes: boolean };
@@ -428,7 +424,8 @@ export interface CanvasPort {
   call<Name extends keyof Operations>(op: Name, args: Operations[Name]["args"]): Promise<Operations[Name]["answer"]>;
   /** Reads a stream, after `cursor` when one is given. Returns what ends the reading. */
   sub<Name extends keyof Streams>(stream: Name, subject: { thread: string }, on: Hears<Streams[Name]>, cursor?: string): () => void;
-  asset(thread: string, blob: Blob): Promise<AssetBytes>;
+  /** An asset's bytes. `called` calls the asking off while it waits. */
+  asset(thread: string, blob: Blob, called?: AbortSignal): Promise<AssetBytes>;
 }
 
 /** What a renderer draws within, on a desk and in a hand. */

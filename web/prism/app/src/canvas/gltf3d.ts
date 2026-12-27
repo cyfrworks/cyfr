@@ -46,12 +46,17 @@ import {
   VectorKeyframeTrack,
 } from "three";
 
-import { type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, elements } from "./glb.ts";
+import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, elements } from "./glb.ts";
 
 /** Makes a picture of a file ready to be put on a graphics card, at the size this screen holds it. Nothing where it cannot. */
 export type Decode = (picture: Picture) => Promise<TexImageSource | undefined>;
 
-/** A picture decoded by the engine, scaled as it is decoded where this screen must. */
+/**
+ * A picture decoded by the engine, scaled as it is decoded where this screen
+ * must. A KTX2 texture is no picture an engine decodes: it is drawn where a
+ * transcoder is given in this one's place, and said to be missing where
+ * none is.
+ */
 export const decode: Decode = async ({ media, bytes, width, height, shrink }) => {
   if (media === "ktx2") return undefined;
   const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: Math.ceil(width / shrink), resizeHeight: Math.ceil(height / shrink), resizeQuality: "high" } : {};
@@ -75,6 +80,8 @@ export interface Instance {
   nodes: Object3D[];
   /** The file's movements, for this instance's nodes. */
   clips: AnimationClip[];
+  /** Lets go of what is this instance's alone: its skeletons. */
+  dispose(): void;
 }
 
 /** A file made ready: what is shared by everything that shows it. */
@@ -83,23 +90,23 @@ export interface Model {
   instance(): Instance;
   /** Pictures that are not drawn on this screen, and why. */
   missing: string[];
+  /** The bytes of the attributes and orders of points that were made for it. */
+  geometry_bytes: number;
   dispose(): void;
 }
 
 const WRAP: Record<number, typeof RepeatWrapping | typeof ClampToEdgeWrapping | typeof MirroredRepeatWrapping> = { 10497: RepeatWrapping, 33071: ClampToEdgeWrapping, 33648: MirroredRepeatWrapping };
-const ATTRIBUTES: Record<string, string> = { POSITION: "position", NORMAL: "normal", TANGENT: "tangent", TEXCOORD_0: "uv", TEXCOORD_1: "uv1", COLOR_0: "color", JOINTS_0: "skinIndex", WEIGHTS_0: "skinWeight" };
 const PATHS: Record<string, string> = { translation: "position", rotation: "quaternion", scale: "scale", weights: "morphTargetInfluences" };
 
 type Extended = Record<string, Record<string, unknown> | undefined>;
 const number = (value: unknown, otherwise: number): number => (typeof value === "number" ? value : otherwise);
 
-/** A strip or a fan, as the triangles it draws. */
-function triangles(mode: number, drawn: number, index: (nth: number) => number): number[] {
-  const made: number[] = [];
+/** A strip or a fan, as the triangles it draws: each names its three points, by numbers as wide as `points` needs. */
+function triangles(mode: number, drawn: number, points: number, index: (nth: number) => number): Uint16Array | Uint32Array {
+  const made = new (points > 65_535 ? Uint32Array : Uint16Array)(Math.max(0, drawn - 2) * 3);
   for (let nth = 2; nth < drawn; nth++) {
-    if (mode === 6) made.push(index(0), index(nth - 1), index(nth));
-    else if (nth % 2 === 0) made.push(index(nth - 2), index(nth - 1), index(nth));
-    else made.push(index(nth - 1), index(nth - 2), index(nth));
+    const corners = mode === 6 ? [index(0), index(nth - 1), index(nth)] : nth % 2 === 0 ? [index(nth - 2), index(nth - 1), index(nth)] : [index(nth - 1), index(nth - 2), index(nth)];
+    made.set(corners, (nth - 2) * 3);
   }
   return made;
 }
@@ -207,14 +214,15 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   function geometry(primitive: GltfPrimitive): BufferGeometry {
     const made = new BufferGeometry();
     for (const [name, index] of Object.entries(primitive.attributes)) {
-      const to = ATTRIBUTES[name];
+      const to = ATTRIBUTES[name]?.as;
       if (to === undefined) continue;
       const { array, size, normalized } = elements(file, index);
       made.setAttribute(to, new BufferAttribute(array, size, normalized));
     }
     const mode = primitive.mode ?? 4;
     const indices = primitive.indices === undefined ? undefined : elements(file, primitive.indices).array;
-    if (mode === 5 || mode === 6) made.setIndex(triangles(mode, indices?.length ?? made.getAttribute("position").count, (nth) => (indices ? (indices[nth] as number) : nth)));
+    const points = made.getAttribute("position").count;
+    if (mode === 5 || mode === 6) made.setIndex(new BufferAttribute(triangles(mode, indices?.length ?? points, points, (nth) => (indices ? (indices[nth] as number) : nth)), 1));
     else if (indices) made.setIndex(new BufferAttribute(indices, 1));
     const targets = primitive.targets ?? [];
     for (const [from, to] of [["POSITION", "position"], ["NORMAL", "normal"]] as const) {
@@ -229,8 +237,10 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
     made.morphTargetsRelative = true;
     if (mode >= 4 && !made.getAttribute("normal")) made.computeVertexNormals();
     disposed.push(made);
+    for (const attribute of [...Object.values(made.attributes), ...Object.values(made.morphAttributes).flat(), ...(made.index ? [made.index] : [])]) geometry_bytes += (attribute as BufferAttribute).array.byteLength;
     return made;
   }
+  let geometry_bytes = 0;
   const geometries = (json.meshes ?? []).map((mesh) => mesh.primitives.map(geometry));
   const lines = new LineBasicMaterial();
   const dots = new PointsMaterial({ size: 2, sizeAttenuation: false });
@@ -315,12 +325,13 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
       });
       return new AnimationClip(animation.name ?? `Movement ${nth + 1}`, -1, made);
     });
-    return { root, nodes, clips };
+    return { root, nodes, clips, dispose: () => skeletons.forEach((skeleton) => skeleton.dispose()) };
   }
 
   return {
     instance,
     missing: [...new Set(missing)],
+    geometry_bytes,
     dispose: () => {
       for (const one of disposed) one.dispose();
       for (const source of sources) (source as Partial<ImageBitmap> | undefined)?.close?.();

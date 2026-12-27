@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { EXTENSIONS, type Inspected, inspectGlb, readGlb } from "../src/canvas/glb.ts";
 import { ktx2Bytes, readKtx2 } from "../src/canvas/ktx2.ts";
-import { DESK, HAND, Ledger, pixelRatio, preflightAsset, preflightScene, voxelGrid } from "../src/canvas/preflight.ts";
+import { DESK, HAND, Ledger, pixelRatio, preflightAsset, preflightCanvas, preflightScene, voxelGrid } from "../src/canvas/preflight.ts";
 import { checked } from "../src/canvas/checked.ts";
 import { surfaceAt, surfacesOf } from "../src/canvas/sculta.ts";
 import type { Asset } from "../src/canvas/types.ts";
@@ -35,7 +35,7 @@ const square = (change: (file: GlbFile) => void = () => {}): Uint8Array => {
 
 test("a model file is one glTF 2.0 container whose lengths agree with it", () => {
   const read = inspected(square());
-  assert.deepEqual([read.triangles, read.vertices, read.geometry_bytes, read.texture_bytes, read.max_texture_edge, read.tags], [2, 4, 4 * 12 + 6 * 2, 0, 0, undefined]);
+  assert.deepEqual([read.triangles, read.vertices, read.geometry_bytes, read.texture_bytes, read.max_texture_edge, read.tags], [2, 4, 4 * 12 + 6 * 2 + 4 * 12, 0, 0, undefined]);
   const whole = square();
   assert.match(refusedBy(Uint8Array.from([...whole].with(0, 0x67).with(1, 0x67))), /not a glTF file/);
   assert.match(refusedBy(glb({ asset: {} }, undefined, { version: 1 })), /not glTF 2\.0/);
@@ -100,7 +100,7 @@ test("the parts of a file are a tree, and its counts are the home's own", () => 
   const endless = new GlbFile();
   endless.mesh(SQUARE.positions, SQUARE.indices);
   endless.json.materials = [{ emissiveFactor: ["endless", 0, 0] }];
-  assert.match(refusedBy(endless.done((text) => text.replace('"endless"', "1e999"))), /a number that is none/);
+  assert.match(refusedBy(endless.done((text) => text.replace('"endless"', "1e999"))), /a figure outside what glTF gives it/);
   // A hand draws fewer joints and movements than a home takes.
   const skinned = square((file) => (file.json.skins = [{ joints: Array.from({ length: 200 }, () => 0) }]));
   assert.deepEqual([refusedBy(skinned), /200 joints/.test(refusedBy(skinned, HAND))], ["", true]);
@@ -113,10 +113,10 @@ test("a model over this screen's budget is refused from its header, before anyth
   const bytes = big.done();
   // A file of 38 KiB: 920 triangles, each with points of its own.
   assert.equal(Math.round(bytes.length / 1024), 38);
-  assert.deepEqual([inspected(bytes).triangles, inspected(bytes).geometry_bytes], [920, 2760 * 12 + 2760 * 2]);
+  assert.deepEqual([inspected(bytes).triangles, inspected(bytes).geometry_bytes], [920, 2760 * 12 + 2760 * 2 + 2760 * 12]);
   assert.match(refusedBy(bytes, { ...DESK, asset_triangles: 919 }), /920 triangles, and 919 is the most/);
   assert.match(refusedBy(bytes, { ...DESK, asset_vertices: 2759 }), /2,760 points/);
-  assert.match(refusedBy(bytes, { ...DESK, asset_geometry_bytes: 38_639 }), /more memory than this screen gives one model/);
+  assert.match(refusedBy(bytes, { ...DESK, asset_geometry_bytes: 71_759 }), /more memory than this screen gives one model/);
   assert.match(refusedBy(bytes, { ...DESK, asset_bytes: bytes.length - 1 }), /larger than a canvas takes/);
   // The same mesh drawn by two parts counts twice.
   big.json.nodes.push({ mesh: 0 });
@@ -275,7 +275,7 @@ test("a scene is held to its sum, and what does not fit of it is a placeholder t
   const asset = model({}, { triangles: 300_000 });
   const of = (node: string, is: object, more: object = {}) => view(node, is as never, more);
   const nodes = [of("a", { model: { asset: "bracket_r4" } }), of("b", { model: { asset: "bracket_r4" } }), of("gone", { model: { asset: "nowhere" } }), of("grid", { solid: { form: "sphere", size: { x: 1, y: 1, z: 1 }, again: { count: { x: 200, y: 100, z: 1 }, step: { x: 1, y: 1, z: 1 } } } }), of("box", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } })];
-  const assetOf = (node: { is: object }) => ((node.is as { model?: { asset: string } }).model?.asset === "bracket_r4" ? asset : undefined);
+  const assetOf = (id: string | undefined) => (id === "bracket_r4" ? asset : undefined);
   const desk = preflightScene(nodes, assetOf, DESK, 16);
   assert.deepEqual([desk.refused, [...desk.placeholders], desk.triangles, [...desk.blobs.keys()]], [undefined, [["gone", "Its model is not on this canvas."], ["grid", "It is copied 20,000 times, and this screen draws 10,000."]], 600_012, [BLOB]]);
   // Two uses of an asset count twice against a scene's triangles: a hand has no room for both.
@@ -315,6 +315,111 @@ test("the budgets are the home's bounds on a desk and less in a hand, and a scre
   const MiB = 1024 * 1024;
   assert.deepEqual([DESK.asset_triangles, DESK.scene_triangles, DESK.asset_vertices, DESK.texture_edge, DESK.voxel_fills, DESK.asset_geometry_bytes, DESK.scene_geometry_bytes, DESK.asset_texture_bytes, DESK.scene_texture_bytes], [500_000, 1_500_000, 1_000_000, 4096, 300, 96 * MiB, 256 * MiB, 192 * MiB, 256 * MiB]);
   assert.deepEqual([HAND.asset_triangles, HAND.scene_triangles, HAND.asset_vertices, HAND.texture_edge, HAND.voxel_fills, HAND.asset_geometry_bytes, HAND.scene_geometry_bytes, HAND.asset_texture_bytes, HAND.scene_texture_bytes], [200_000, 400_000, 400_000, 2048, 300, 32 * MiB, 96 * MiB, 64 * MiB, 96 * MiB]);
-  assert.deepEqual([1, 1.5, 2, 3, 0.5].map(pixelRatio), [1, 1.5, 2, 2, 1]);
+  assert.deepEqual([1, 1.5, 2, 3, 0.5].map(pixelRatio), [1, 1.5, 2, 2, 0.5]);
   assert.deepEqual(readGlb(glb({ asset: { version: "2.0" } })), { json: { asset: { version: "2.0" } }, bin: undefined });
+});
+
+test("a description is held to the form glTF 2.0 gives it before anything is read as one", () => {
+  const broken: [string, RegExp, (file: GlbFile) => void][] = [
+    ["a description of another version", /not glTF 2\.0/, (file) => (file.json.asset.version = "1.0")],
+    ["no version at all", /not put together|not glTF 2\.0/, (file) => delete file.json.asset],
+    ["a binary part shorter than it says", /shorter than it says/, (file) => void Object.defineProperty(file.json.buffers[0], "byteLength", { get: () => 4096, set() {}, enumerable: true })],
+    ["a view of another buffer", /outside itself/, (file) => (file.json.bufferViews[0].buffer = 1)],
+    ["a stride that is none", /not put together/, (file) => (file.json.bufferViews[0].byteStride = 6)],
+    ["data of a kind there is none of", /kind glTF has none of/, (file) => (file.json.accessors[0].componentType = 5130)],
+    ["an accessor that is no object", /not put together/, (file) => file.json.accessors.push("POSITION")],
+    ["points that are not three numbers each", /form glTF has none of/, (file) => (file.json.accessors[0].type = "VEC2")],
+    ["an order of points in floats", /form glTF has none of/, (file) => (file.json.accessors[1].componentType = 5126)],
+    ["an attribute of another length than the points", /more of some points/, (file) => (file.json.meshes[0].primitives[0].attributes.NORMAL = file.list(new Float32Array(9), "VEC3"))],
+    ["a material the file does not hold", /a material it does not hold/, (file) => (file.json.meshes[0].primitives[0].material = 2)],
+    ["a texture a material names and the file lacks", /a texture it does not hold/, (file) => (file.json.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }])],
+    ["a texture an extension names and the file lacks", /a texture it does not hold/, (file) => (file.json.materials = [{ extensions: { KHR_materials_clearcoat: { clearcoatTexture: { index: 3 } } } }])],
+    ["a colour of three numbers", /not put together/, (file) => (file.json.materials = [{ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1] } }])],
+    ["a roughness past one", /a figure outside/, (file) => (file.json.materials = [{ pbrMetallicRoughness: { roughnessFactor: 7 } }])],
+    ["an alpha mode there is none of", /not put together/, (file) => (file.json.materials = [{ alphaMode: "GLASS" }])],
+    ["a picture a texture names and the file lacks", /a picture it does not hold/, (file) => (file.json.textures = [{ source: 4 }])],
+    ["a compressed picture a texture names and the file lacks", /a picture it does not hold/, (file) => (file.json.textures = [{ extensions: { KHR_texture_basisu: { source: 4 } } }])],
+    ["a part a part names and the file lacks", /a part it does not hold/, (file) => (file.json.nodes[0].children = [9])],
+    ["a mesh a part names and the file lacks", /a mesh it does not hold/, (file) => (file.json.nodes[0].mesh = 9)],
+    ["a turn of three numbers", /not put together/, (file) => (file.json.nodes[0].rotation = [0, 0, 1])],
+    ["a joint that is no part", /a part it does not hold/, (file) => (file.json.skins = [{ joints: [0, 7] }])],
+    ["a skeleton with no joints", /not put together/, (file) => (file.json.skins = [{ joints: [] }])],
+    ["a skeleton with fewer rests than joints", /fewer rests than joints/, (file) => (file.json.skins = [{ joints: [0, 0], inverseBindMatrices: file.list(new Float32Array(16), "MAT4") }])],
+    ["a movement whose course the file lacks", /the course of a movement/, (file) => (file.json.animations = [{ channels: [{ sampler: 2, target: { node: 0, path: "translation" } }], samplers: [] }])],
+    ["a movement of a part the file lacks", /a part it does not hold/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 5, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a movement of something that does not move", /no movement for/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "colour" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a movement with more times than places", /more times than places/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1, 2]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a turn that moves by three numbers", /form glTF has none of/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "rotation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a scene of a part the file lacks", /a part it does not hold/, (file) => (file.json.scenes[0].nodes = [3])],
+    ["an avatar's bone that is no part", /a part it does not hold/, (file) => (file.json.extensions = { VRMC_vrm: { humanoid: { humanBones: { hips: { node: 12 } } } } })],
+    ["a spring's joint that is no part", /a part it does not hold/, (file) => (file.json.extensions = { VRMC_springBone: { springs: [{ joints: [{ node: 12 }] }] } })],
+  ];
+  for (const [what, says, change] of broken) assert.match(refusedBy(square(change)), says, what);
+  // A joint a mesh hangs on is one its skeleton has.
+  const hung = square((file) => {
+    file.json.skins = [{ joints: [0] }];
+    file.json.nodes[0].skin = 0;
+    Object.assign(file.json.meshes[0].primitives[0].attributes, { JOINTS_0: file.list(Uint8Array.from([0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "VEC4"), WEIGHTS_0: file.list(new Float32Array(16), "VEC4") });
+  });
+  assert.match(refusedBy(hung), /a joint its skeleton does not have/);
+  // Each part of the container begins and ends on a fourth byte.
+  const odd = square();
+  const view = new DataView(odd.buffer);
+  view.setUint32(12, view.getUint32(12, true) - 1, true);
+  assert.match(refusedBy(odd), /do not end on a fourth byte/);
+});
+
+test("what a model is charged for its shape is what is made of it: its points, their order, the normals worked out, and each shape it morphs to", () => {
+  // A strip of four points is drawn as two triangles, each naming its three points.
+  const strip = new GlbFile();
+  strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
+  assert.deepEqual([inspected(strip.done()).triangles, inspected(strip.done()).geometry_bytes], [2, 4 * 12 + 6 * 2 + 4 * 12]);
+  // With its own normals nothing is worked out, and an attribute nothing draws by is not made.
+  const whole = square((file) => Object.assign(file.json.meshes[0].primitives[0].attributes, { NORMAL: file.list(new Float32Array(12), "VEC3"), _ID: file.list(new Float32Array(4), "SCALAR") }));
+  assert.equal(inspected(whole).geometry_bytes, 4 * 12 + 6 * 2 + 4 * 12);
+  const morphed = square((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { POSITION: file.list(new Float32Array(12), "VEC3") }]));
+  assert.equal(inspected(morphed).geometry_bytes, 4 * 12 + 6 * 2 + 4 * 12 + 2 * 4 * 12);
+});
+
+test("a canvas is held to what one holds in all: sixty-four files, two hundred megabytes of them, and eight scenes", () => {
+  const files = Array.from({ length: 66 }, (_, nth) => model({ asset: `a${String(nth).padStart(2, "0")}`, size: 1000 }));
+  const many = preflightCanvas(files, [], DESK);
+  assert.deepEqual([...many.assets.keys()], ["a64", "a65"]);
+  assert.match(many.assets.get("a64") ?? "", /more than 64 files/);
+  const heavy = preflightCanvas(Array.from({ length: 12 }, (_, nth) => model({ asset: `b${String(nth).padStart(2, "0")}`, size: 19_000_000 })), [], DESK);
+  assert.deepEqual([[...heavy.assets.keys()], /more than 200,000,000 bytes together/.test(heavy.assets.get("b10") ?? "")], [["b10", "b11"], true]);
+  const scenes = preflightCanvas([], Array.from({ length: 10 }, (_, nth) => `s${nth}`), DESK);
+  assert.deepEqual([[...scenes.scenes.keys()], scenes.scenes.get("s8")], [["s8", "s9"], "This canvas has more than 8 scenes."]);
+});
+
+test("a scene's sum counts its shapes and the pictures of its materials, before any of them is asked for", () => {
+  const MiB = 1024 * 1024;
+  // Five pictures of a third of 64 MiB each: every one fits a hand alone, and together they pass its 96 MiB for a scene.
+  const picture = (nth: number): Asset => ({ asset: `wood_${nth}`, blob: `sha256:${String(nth).repeat(64)}`, media: "png", size: 9000, texture_bytes: Math.ceil((64 * MiB) / 3), width: 2048, height: 2048 });
+  const assets = new Map([1, 2, 3, 4, 5].map((nth) => [`wood_${nth}`, picture(nth)]));
+  const boxes = [1, 2, 3, 4, 5].map((nth) => view(`box${nth}`, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture: `wood_${nth}` } } }));
+  const hand = preflightScene(boxes, (id) => assets.get(id ?? ""), HAND, 16);
+  assert.match(hand.refused ?? "", /pictures take more memory than this screen gives one scene/);
+  const desk = preflightScene(boxes, (id) => assets.get(id ?? ""), DESK, 16);
+  assert.deepEqual([desk.refused, [...desk.textures.keys()], desk.declared_bytes], [undefined, ["wood_1", "wood_2", "wood_3", "wood_4", "wood_5"], 5 * (12 * 96 + 64)]);
+  // What its solids and blocks take counts against the scene's shapes, with its models'.
+  const crowded = preflightScene([view("m", { model: { asset: "bracket_r4" } }), view("c", { solid: { form: "torus", size: { x: 1, y: 1, z: 1 }, again: { count: { x: 8, y: 8, z: 8 }, step: { x: 1, y: 1, z: 1 } } } })], () => model({}, { geometry_bytes: 96 * MiB - 100_000 }), { ...DESK, scene_geometry_bytes: 96 * MiB }, 16);
+  assert.match(crowded.refused ?? "", /shapes take more memory than this screen gives one scene/);
+  // A picture the canvas does not hold here is said, and the scene is drawn without it.
+  const lone = preflightScene([boxes[0] as never], () => "This canvas has more than 64 files.", DESK, 16);
+  assert.deepEqual([lone.refused, lone.textures.size, lone.notes], [undefined, 0, ["A material's picture is not drawn: This canvas has more than 64 files."]]);
+});
+
+test("the ledger gives back what was taken for something that was never made, and holds less when the screen does", () => {
+  const ledger = new Ledger(DESK.ledger_bytes);
+  const released: string[] = [];
+  const MiB = 1024 * 1024;
+  assert.ok(ledger.reserve("yard", 200 * MiB, () => {}) && ledger.reserve("hall", 150 * MiB, () => {}) && ledger.reserve("lab", 100 * MiB, () => {}));
+  ledger.free("lab", 40 * MiB);
+  ledger.free("lab", 999 * MiB);
+  assert.deepEqual([ledger.of("lab"), ledger.total], [0, 350 * MiB]);
+  ledger.viewed("yard");
+  // In a hand it holds 192 MiB: the scene looked at longest ago goes, and then the next, until what is left fits.
+  ledger.shrink(HAND.ledger_bytes, (scene) => void released.push(scene));
+  assert.deepEqual([ledger.limit, released, ledger.total], [192 * MiB, ["hall", "lab", "yard"], 0]);
 });

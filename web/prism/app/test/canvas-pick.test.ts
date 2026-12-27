@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Raycaster, Vector3 } from "three";
+import { Raycaster, type Skeleton, SkinnedMesh, Vector3 } from "three";
 
 import { inspectGlb } from "../src/canvas/glb.ts";
 import { buildModel } from "../src/canvas/gltf3d.ts";
@@ -27,7 +27,7 @@ async function scene(nodes: NodeView[], file?: Uint8Array, whole = true) {
   const read = file ? inspectGlb(file, DESK, 16) : undefined;
   if (read && "refused" in read) throw new Error(read.refused);
   const model = read ? await buildModel(read.ok, async () => undefined) : undefined;
-  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), texture: () => undefined });
+  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), texture: () => undefined });
   /** What a ray from `from`, looking down -Z, picks. */
   const pick = (from: [number, number, number]): { node: string; pick: Pick } | undefined => {
     const met = castRay(built, new Raycaster(new Vector3(...from), new Vector3(0, 0, -1)), () => whole);
@@ -132,4 +132,60 @@ test("a choice made by keyboard or from the outline names the part and the face,
   const said = pointing(57, many, { pick: picked, row: "r7", spot: { x: 10.4, y: -3.6 } });
   assert.deepEqual([said.revision, said.nodes.length, said.nodes[0], said.row, said.spot, said.pick], [57, 32, "n0", "r7", { x: 10, y: -4 }, picked]);
   assert.deepEqual(pointing(57, ["bracket"]), { revision: 57, nodes: ["bracket"] });
+});
+
+test("which way a face looks is told by the inverse transpose of what moves its points: under a stretch it leans the other way", async () => {
+  // A triangle that looks along (-1, 0, 1), on a part stretched to twice its width.
+  const file = new GlbFile();
+  file.mesh([0, 0, 0, 1, 0, 1, 0, 1, 0], [0, 1, 2], { name: "ramp", node: { scale: [2, 1, 1] } });
+  const { pick } = await scene([within("ramp", { model: { asset: "bracket_r4" } })], file.done());
+  const met = pick([0.5, 0.25, 5])?.pick;
+  assert.deepEqual([met?.normal, met?.point], [{ x: -447_214, y: 0, z: 894_427 }, { x: 500_000, y: 250_000, z: 250_000 }]);
+});
+
+test("what is made of a file for drawing is exactly what its header was charged for", async () => {
+  const files: [string, Uint8Array][] = [
+    ["a square without normals", plate()],
+    ["a strip", (() => {
+      const strip = new GlbFile();
+      strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
+      return strip.done();
+    })()],
+    ["a fan with no order of its own", (() => {
+      const fan = new GlbFile();
+      fan.mesh(SQUARE.positions, [0], { primitive: { mode: 6 } });
+      delete fan.json.meshes[0].primitives[0].indices;
+      return fan.done();
+    })()],
+    ["a mesh with shapes and its own normals", plate((file) => {
+      file.json.meshes[0].primitives[0].attributes.NORMAL = file.list(new Float32Array(12), "VEC3");
+      file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { NORMAL: file.list(new Float32Array(12), "VEC3") }];
+    })],
+  ];
+  for (const [what, bytes] of files) {
+    const read = inspectGlb(bytes, DESK, 16);
+    assert.ok("ok" in read, what);
+    const model = await buildModel(read.ok, async () => undefined);
+    assert.equal(model.geometry_bytes, read.ok.geometry_bytes, what);
+  }
+});
+
+test("a scene that is let go of lets go of each drawing's own skeleton", async () => {
+  const skinned = plate((file) => {
+    file.json.nodes.push({ name: "bone" });
+    file.json.scenes[0].nodes = [0, 1];
+    file.json.skins = [{ joints: [1] }];
+    file.json.nodes[0].skin = 0;
+    Object.assign(file.json.meshes[0].primitives[0].attributes, { JOINTS_0: file.list(new Uint8Array(16), "VEC4"), WEIGHTS_0: file.list(new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), "VEC4") });
+  });
+  const { built } = await scene([bracket(), within("twin", { model: { asset: "bracket_r4" } })], skinned);
+  const letGo: Skeleton[] = [];
+  built.scene.traverse((object) => {
+    if (!(object instanceof SkinnedMesh)) return;
+    const dispose = object.skeleton.dispose.bind(object.skeleton);
+    object.skeleton.dispose = () => (letGo.push(object.skeleton), dispose());
+  });
+  built.dispose();
+  // Two nodes show the file, and each had a skeleton of its own.
+  assert.deepEqual([letGo.length, new Set(letGo).size], [2, 2]);
 });

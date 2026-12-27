@@ -14,11 +14,14 @@ import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
 import { Palette } from "./colours.ts";
-import { type Drawing, ELEMENTS, type Mounted, called, mount } from "./controls.ts";
+import { checked } from "./checked.ts";
+import { type Drawing, ELEMENTS, type Mounted, called, figure, mount } from "./controls.ts";
+import type { Extensions } from "./extensions.ts";
+import { picture as readPicture } from "./glb.ts";
 import { Outline } from "./outline.ts";
 import { connectorPath, nearPath, paint, paintOver } from "./paint.ts";
 import { POINTED, pointing } from "./pick.ts";
-import { pixelRatio, preflightAsset, budgetOf } from "./preflight.ts";
+import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
 import { CanvasStore, type Notice, type Told } from "./store.ts";
 import type { CanvasPort, Did, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Rect, Where } from "./types.ts";
@@ -39,7 +42,11 @@ export interface CanvasOptions {
   /** What is picked out changed: it goes with the person's next words. */
   pointed?(pointing: Pointing | undefined): void;
   clock?: Clock;
-  load?: (canvas: HTMLCanvasElement) => Promise<Staging>;
+  /** What a host's build adds to what is drawn in 3D. */
+  extensions?: Extensions;
+  /** Decodes a picture of the board. The engine's own, unless a test gives another. */
+  bitmap?: (picture: globalThis.Blob, sized: ImageBitmapOptions) => Promise<ImageBitmap>;
+  load?: (canvas: HTMLCanvasElement, extensions: Extensions) => Promise<Staging>;
   nextFrame?: (run: (ms: number) => void) => void;
 }
 
@@ -92,14 +99,23 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const bar = el("header", { class: "cv-bar" }, status, button("−", () => zoom(1 / 1.25), { "aria-label": "Zoom out" }), zoomed, button("+", () => zoom(1.25), { "aria-label": "Zoom in" }), button("Fit", fit, { title: "See everything" }), el("label", { class: "cv-follow", title: "Lets the others here see where you look" }, follow, "Let others follow"), flip);
 
   const store = new CanvasStore(port, thread, notice);
-  const presence = new Presence(port, thread, () => repaint(), clock);
+  const presence = new Presence(
+    port,
+    thread,
+    () => {
+      marks();
+      repaint();
+    },
+    clock,
+  );
   let size: Size = { width: 0, height: 0 };
   let selected: NodeId[] = [];
   /** What of the first selected node was picked out, and the revision it was picked at. */
   let picked: { revision: number; pick?: Pick; row?: string } | undefined;
   let marquee: Rect | undefined;
   let cursor: Point | undefined;
-  let dragging: Map<NodeId, Rect> | undefined;
+  /** What a hand holds, each where it is held and which node of its name it is. */
+  let dragging: Map<NodeId, { rect: Rect; made: number }> | undefined;
   let moving: { node: NodeId; value: number } | undefined;
   /** In a hand: the column of nodes, or the board. */
   let listed = true;
@@ -111,7 +127,13 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const old = new Set<NodeId>();
   /** Nodes whose drawing waits for an input method to finish. */
   const waiting = new Set<NodeId>();
-  const pictures = new Map<NodeId, { blob: string; bitmap?: ImageBitmap }>();
+  /** The picture of each image node: what was decoded of it, or why nothing was. */
+  const pictures = new Map<NodeId, { blob: string; bitmap?: ImageBitmap; why?: string }>();
+  /** What became of the last use of each control: which node of its name it was, and what is said of it. */
+  const statuses = new Map<NodeId, { made: number; says: string }>();
+  /** What the canvas as a whole holds past what one may: worked out once for each change. */
+  let whole: CanvasFit | undefined;
+  const canvasFit = (): CanvasFit => (whole ??= preflightCanvas(store.assets(), [], budgetOf(options.posture())));
 
   const viewports = new Viewports({
     store,
@@ -121,6 +143,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     posture: options.posture,
     picked: (_scene, node, pick) => choose(node, pick),
     clock,
+    ...(options.extensions ? { extensions: options.extensions } : {}),
     ...(options.load ? { load: options.load } : {}),
     nextFrame,
   });
@@ -143,7 +166,24 @@ export function canvasView(options: CanvasOptions): CanvasView {
       inspected = inspected === node ? undefined : node;
       sync();
     },
+    said: (node, made, says) => {
+      // It is said beside the control as it is drawn now, which may be another element than the one that was pressed.
+      if (store.view(node)?.made !== made) return;
+      statuses.set(node, { made, says });
+      const drawn = mounted.get(node);
+      if (drawn && drawn.view.made === made) drawn.made.status.textContent = says;
+    },
+    saying: (node, made) => (statuses.get(node)?.made === made ? (statuses.get(node)?.says ?? "") : ""),
   };
+
+  /** Says on each slider where someone else holds it, before they let go. */
+  function marks(): void {
+    for (const [node, { view: drawn, made }] of mounted) {
+      if (!made.remote) continue;
+      const slider = propsOf(drawn, "slider");
+      made.remote(presence.others.flatMap(({ person, now }) => (now.moves?.node === node ? [`${name(person)}: ${figure(now.moves.value, slider?.decimals, slider?.unit)}`] : [])).join(", "));
+    }
+  }
 
   const outline = new Outline({
     store,
@@ -202,7 +242,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const now: Where = {};
     if (cursor) now.cursor = { board: { x: Math.round(cursor.x), y: Math.round(cursor.y) } };
     if (selected.length > 0) now.picked = selected.slice(0, 32);
-    if (dragging) now.drags = [...dragging].slice(0, 16).map(([node, rect]) => ({ node, rect }));
+    if (dragging && dragging.size > 0) now.drags = [...dragging].slice(0, 16).map(([node, { rect }]) => ({ node, rect }));
     if (moving) now.moves = moving;
     now.view = { board: { center: { x: Math.round(camera.x), y: Math.round(camera.y) }, zoom: Math.round(camera.zoom * 1000) } };
     presence.tell(now);
@@ -257,40 +297,60 @@ export function canvasView(options: CanvasOptions): CanvasView {
     });
   }
 
-  /** Why a node is not drawn as itself, where it is not. */
+  /** Why a node is not drawn as itself, where it is not: from its asset's facts, and from what became of its file. */
   function refusal(of: NodeView): string | undefined {
     const image = propsOf(of, "image");
     if (!image) return undefined;
     const asset = store.asset(image.asset);
     if (!asset) return "its picture is not on this canvas.";
+    if (asset.model || asset.media === "ktx2") return "what it names is no picture a board shows.";
+    const past = canvasFit().assets.get(asset.asset);
+    if (past !== undefined) return past;
     const fits = preflightAsset(asset, budgetOf(options.posture()), 16);
-    return "refused" in fits ? fits.refused : undefined;
+    if ("refused" in fits) return fits.refused;
+    const held = pictures.get(of.node);
+    return held?.blob === asset.blob ? held.why : undefined;
   }
 
-  /** Asks for the pictures of the image nodes that are near, once each. */
+  /** Asks for the pictures of the image nodes that are near, once each: held to its own first bytes, and decoded at the size this screen holds it. */
   function picture(of: NodeView): void {
     const asset = store.asset(propsOf(of, "image")?.asset);
-    if (!asset || asset.model || asset.media === "ktx2" || pictures.get(of.node)?.blob === asset.blob || refusal(of) !== undefined) return;
+    if (!asset || pictures.get(of.node)?.blob === asset.blob || refusal(of) !== undefined) return;
     pictures.get(of.node)?.bitmap?.close();
-    const held: { blob: string; bitmap?: ImageBitmap } = { blob: asset.blob };
+    const held: { blob: string; bitmap?: ImageBitmap; why?: string } = { blob: asset.blob };
     pictures.set(of.node, held);
+    /** Nothing is drawn of it, and why is said in its place. */
+    const refuse = (why: string) => {
+      if (pictures.get(of.node) !== held) return;
+      held.why = why;
+      old.add(of.node);
+      sync();
+    };
     void (async () => {
       try {
         const { bytes } = await port.asset(thread, asset.blob);
-        const bitmap = await createImageBitmap(new Blob([bytes], { type: `image/${asset.media}` }));
+        const read = checked(() => readPicture(new Uint8Array(bytes), budgetOf(options.posture()), 16));
+        if ("refused" in read) return refuse(read.refused);
+        const { media, width, height, shrink } = read.ok;
+        const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: Math.ceil(width / shrink), resizeHeight: Math.ceil(height / shrink), resizeQuality: "high" } : {};
+        const bitmap = await (options.bitmap ?? createImageBitmap)(new Blob([bytes], { type: `image/${media}` }), sized);
         if (pictures.get(of.node) !== held) return bitmap.close();
         held.bitmap = bitmap;
         repaint();
       } catch {
-        // Its place stays empty, with its words in the outline.
+        refuse("its picture could not be read.");
       }
     })();
   }
 
-  function place(made: Mounted, rect: Rect | undefined, flowing: boolean): void {
+  /** Puts a node at its rectangle. Inside a card, what of it reaches past the card is cut away: of what it says, never of the strip beside it. */
+  function place(made: Mounted, rect: Rect | undefined, flowing: boolean, card?: Rect): void {
     const { style } = made.element;
     made.element.classList.toggle("cv-flowing", flowing);
     [style.left, style.top, style.width, style.height] = flowing || !rect ? ["", "", "", ""] : [`${rect.x}px`, `${rect.y}px`, `${rect.w}px`, `${rect.h}px`];
+    const cut = !flowing && rect && card ? [Math.max(0, -rect.y), Math.max(0, rect.x + rect.w - card.w), Math.max(0, rect.y + rect.h - card.h), Math.max(0, -rect.x)] : [];
+    const clip = cut.some((side) => side > 0) ? `inset(${cut.map((side) => `${side}px`).join(" ")})` : "";
+    for (const part of [made.body, made.inside]) part.style.clipPath = clip;
   }
 
   /** One node as elements: made anew where its view is another, and left alone under an input method. */
@@ -298,7 +358,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const why = refusal(of);
     const held = mounted.get(of.node);
     if (held && !old.has(of.node) && held.view.made === of.made && held.view.changed === of.changed && held.why === why) return held.made;
-    if (held?.made.composing()) {
+    // What is being composed is left under its caret, as long as it is this node's: another node of the name is drawn at once.
+    if (held?.made.composing() && held.view.made === of.made) {
       waiting.add(of.node);
       return held.made;
     }
@@ -330,7 +391,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
     const wanted = new Set<NodeId>();
     const near = camera.seen(size, NEAR);
-    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point) => {
+    viewports.postured();
+    const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, card?: Rect) => {
       const row: HTMLElement[] = [];
       for (const of of store.inside(container)) {
         if (of.hidden) continue;
@@ -348,10 +410,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
           viewports.show(of.node, made.body);
           continue;
         }
-        place(made, of.rect, column);
+        place(made, of.rect, column, card);
         row.push(made.element);
         if (kind === "scene") viewports.show(of.node, made.body);
-        else if (kind === "card" || kind === "group") walk(of.node, made.inside, rect ?? origin);
+        else if (kind === "card" || kind === "group") walk(of.node, made.inside, rect ?? origin, kind === "card" ? of.rect : undefined);
       }
       if (row.length !== into.children.length || row.some((one, nth) => into.children[nth] !== one)) into.replaceChildren(...row);
     };
@@ -377,12 +439,18 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const lone = inspected === undefined ? undefined : mounted.get(inspected)?.made;
     if (lone && lone.element.parentElement !== alone) alone.replaceChildren(button("Back to the board", () => drawing.inspect(inspected as NodeId), { class: "cv-back" }), lone.element);
     if (lone) place(lone, undefined, true);
+    marks();
     viewports.moved();
     repaint();
   }
 
   function told(change: Told): void {
+    whole = undefined;
+    for (const node of change.remade) statuses.delete(node);
+    // What a hand holds of a node that is another by now, or gone, it holds no more.
+    for (const held of [dragging, pressed?.from]) for (const [node, { made }] of held ?? []) if (change.all || store.view(node)?.made !== made) held?.delete(node);
     if (change.all) {
+      statuses.clear();
       selected = [];
       picked = undefined;
       fitted = false;
@@ -454,6 +522,11 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const over = stage.getBoundingClientRect();
     return { x: event.clientX - over.x, y: event.clientY - over.y };
   };
+  /** A pointer on a form, or on something to press or type into, picks nothing out: where a person types is told to nobody. */
+  const quiet = (target: EventTarget | null): boolean => {
+    for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.classList?.contains("cv-form") || ["button", "input", "label", "select", "textarea"].includes(over.tagName?.toLowerCase())) return true;
+    return false;
+  };
   /** A pointer on what a node itself says is that node's: typing, selecting and pressing work as anywhere. */
   const native = (target: EventTarget | null): boolean => {
     for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.classList?.contains("cv-content") || over.tagName?.toLowerCase() === "button") return true;
@@ -463,23 +536,31 @@ export function canvasView(options: CanvasOptions): CanvasView {
     for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.getAttribute?.("data-node")) return over.getAttribute("data-node") as NodeId;
     return undefined;
   };
-  let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, Rect> } | undefined;
+  let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Rect; made: number }> } | undefined;
+  /** Puts back what a hand held: nothing of it is written. */
+  const dropped = () => {
+    for (const node of dragging?.keys() ?? []) store.hold(node, undefined);
+    [dragging, pressed] = [undefined, undefined];
+  };
 
   stage.addEventListener("pointerdown", (event: PointerEvent) => {
     if (native(event.target)) {
       const node = nodeOf(event.target);
-      if (node !== undefined && !selected.includes(node)) choose(node, undefined, undefined, event.shiftKey);
+      if (node !== undefined && !selected.includes(node) && !quiet(event.target)) choose(node, undefined, undefined, event.shiftKey);
       return;
     }
+    // A second finger ends what the first one held: the board is pinched, and nothing is moved.
+    if (gestures.active) dropped();
     const where = at(event);
     const node = nodeOf(event.target) ?? under(camera.toBoard(where, size));
     const touch = event.pointerType === "touch";
     const below: Under = node === undefined ? "empty" : selected.includes(node) ? "selected" : "node";
     stage.setPointerCapture(event.pointerId);
+    const first = !gestures.active;
     gestures.down(event.pointerId, where, touch, below, event.button === 1 || event.altKey);
     // A mouse moves the node it went down on: it is picked at once.
     if (node !== undefined && !touch && below === "node") choose(node, undefined, undefined, event.shiftKey);
-    pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, store.view(one)?.rect as Rect]] : []))) };
+    if (first) pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, { rect: store.view(one)?.rect as Rect, made: store.view(one)?.made as number }]] : []))) };
   });
 
   stage.addEventListener("pointermove", (event: PointerEvent) => {
@@ -496,9 +577,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
       marquee = { x: from.x, y: from.y, w: to.x - from.x, h: to.y - from.y };
     } else if (pressed) {
       dragging = new Map();
-      for (const [node, rect] of pressed.from) {
+      for (const [node, { rect, made }] of pressed.from) {
         const held = { ...rect, x: Math.round(rect.x + motion.drag.x / camera.zoom), y: Math.round(rect.y + motion.drag.y / camera.zoom) };
-        dragging.set(node, held);
+        dragging.set(node, { rect: held, made });
         store.hold(node, held);
       }
     }
@@ -509,9 +590,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const up = (event: PointerEvent, cancelled: boolean) => {
     const ended = gestures.up(event.pointerId);
     if (ended === "drag" && dragging) {
-      const ops: Op[] = [...dragging].map(([node, rect]) => ({ set: { node, rect } }));
+      const ops: Op[] = [...dragging].map(([node, { rect }]) => ({ set: { node, rect } }));
       if (cancelled) for (const node of dragging.keys()) store.hold(node, undefined);
-      else if (ops.length > 0) store.write(ops);
+      // Each is written as the node it was when the hand took it.
+      else if (ops.length > 0) store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));
     } else if (ended === "marquee" && marquee) {
       const within = marquee;
       selected = store.inside().flatMap((of) => (of.rect && !of.hidden && meets(of.rect, within) ? [of.node] : [])).slice(0, POINTED);
@@ -571,6 +653,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     pointing: () => (selected.length === 0 ? undefined : pointing(picked?.revision ?? store.revision, selected, { ...(picked?.pick ? { pick: picked.pick } : {}), ...(picked?.row === undefined ? {} : { row: picked.row }) })),
     reach(live) {
       store.away = !live;
+      // A session that begins is a reading that begins: the document, and who is here.
+      if (live && store.standing === "over") store.open();
       if (live) presence.open();
       else presence.lost();
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
@@ -588,6 +672,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       presence.end();
       viewports.end();
       for (const { bitmap } of pictures.values()) bitmap?.close();
+      pictures.clear();
     },
   };
 

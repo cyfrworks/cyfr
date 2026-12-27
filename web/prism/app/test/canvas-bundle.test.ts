@@ -51,5 +51,27 @@ test("the canvas, the bridge and all they bundle name no way to a network, and t
     for (const { path, kind } of metafile.inputs[file]?.imports ?? []) if (kind !== "dynamic-import") eager(path, seen);
     return seen;
   };
-  assert.deepEqual([...eager("app/src/canvas/board.ts")].filter((file) => file.includes("three") || file.endsWith("3d.ts") && !file.endsWith("viewport3d.ts")), []);
+  assert.deepEqual([...eager("app/src/canvas/board.ts")].filter((file) => file.includes("three") || (file.endsWith("3d.ts") && !file.endsWith("viewport3d.ts"))), []);
+});
+
+test("bundled in pieces, the board's own piece holds nothing of three, and the piece that does is fetched only by the import that waits", async () => {
+  const { metafile } = await build({ absWorkingDir: ROOT, entryPoints: ["app/src/canvas/board.ts"], bundle: true, format: "esm", splitting: true, minify: true, target: "es2023", metafile: true, write: false, outdir: "out", logLevel: "silent" });
+  const pieces = Object.entries(metafile.outputs);
+  const holdsThree = ([, piece]: (typeof pieces)[number]) => Object.keys(piece.inputs).some((file) => file.startsWith("node_modules/three/"));
+  const [entry] = pieces.filter(([, piece]) => piece.entryPoint === "app/src/canvas/board.ts");
+  assert.ok(entry);
+  /** Every piece the entry reads at the start, by what each imports without waiting. */
+  const atStart = (name: string, seen = new Set<string>()): Set<string> => {
+    if (seen.has(name)) return seen;
+    seen.add(name);
+    for (const { path, kind } of metafile.outputs[name]?.imports ?? []) if (kind === "import-statement") atStart(path, seen);
+    return seen;
+  };
+  const first = atStart(entry[0]);
+  const heavy = pieces.filter(holdsThree).map(([name]) => name);
+  assert.equal(heavy.length, 1);
+  assert.deepEqual([heavy.some((name) => first.has(name)), entry[1].imports.some(({ path, kind }) => kind === "dynamic-import" && path === heavy[0])], [false, true]);
+  // The piece read at the start is a small part of the whole.
+  const bytes = (names: Iterable<string>) => [...names].reduce((sum, name) => sum + (metafile.outputs[name]?.bytes ?? 0), 0);
+  assert.ok(bytes(first) * 4 < bytes(heavy), `${bytes(first)} at the start, ${bytes(heavy)} waiting`);
 });
