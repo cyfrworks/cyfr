@@ -19,7 +19,7 @@ Run from `web/prism/`, after `npm ci`.
 | `npm run build` | Builds `dist/`, and fails over a budget: the kernel under 20,000 bytes gzipped, generated lists and all, and at most 2,600 lines of source written by hand (the lists in `kernel/src/gen/allow/` are generated, and not counted), the SDK at most 10 kB gzipped. |
 | `npm run check` | `tsc --noEmit` over every package and test. |
 | `npm test` | Each package's tests, then the rings together against the stub home (`test/rings.test.ts`). Plain Node. |
-| `npm run proof` | The slice in this machine's Chrome against the stub home (`test/proof.mjs`), then the rings kept apart (`test/isolation.mjs`). Each ends its home and its browser however it goes: done, failed, told to stop, or out of time. |
+| `npm run proof` | The slice in this machine's Chrome against the stub home (`test/proof.mjs`), then the five shipped tinctures in frames, their built files as they are (`test/tinctures.mjs`), then the rings kept apart (`test/isolation.mjs`). Each ends its home and its browser however it goes: done, failed, told to stop, or out of time. |
 | `npm run isolation` | The rings kept apart, alone: every way out planted in the application's frame and a tincture's, judged by what reaches the stub home and another origin, with each lower ring's policy held to the letter of `prism.md` §4.3 and §4.4 and `Connection-Allowlist` on a frame's page. `ENGINE=firefox` or `ENGINE=webkit` runs it in Playwright's browser, where a lane has installed `playwright` and its browsers; each engine is held to its column of `prism.md` §5. |
 | `npm run measure` | Bundle weights, build time, and the time from an edit to its reloaded screen. |
 | `npm run dev` | The stub home on `127.0.0.1:4780`, rebuilt into on every save. |
@@ -50,8 +50,38 @@ Beyond `/sync` as `emissary.md` §4.2 frames it:
 - **A call answered once.** An operation the catalog marks `replay: never` (`channel.create`, `channel.pair`, `invitation.create`, `session.unlock`, `vault.authorize`) is sent a single time. When the socket is lost before its answer, the kernel says the outcome is uncertain and offers to start again, and never sends it twice. Every other call is made again over the new socket with the same `idem`.
 - **A destination.** Paths are sent as `prima::dest` holds them: without the slash they end in, unless the path is `/`.
 - **A secret.** The sealed plaintext is the canonical JSON of `{"value": "<secret>"}`.
-- **A frame's messages.** Inside `frame {frame_id, msg}`, the kernel sends `{t: "invoke", id, ref, fn, args}`, `{t: "request", id, operation, args}` and `{t: "close"}`, and takes `{t: "event", id, event}`, `{t: "result", id, ok}` or `{t: "result", id, refusal}`, and `{t: "closed"}`. A frame outlasts the socket while `ready` names the same activation: the calls it made that were not answered are answered `uncertain` by the kernel, and it asks again over the new socket. Under another activation the kernel closes it. A `request` is carried only for an operation the catalog marks `requestable`, a list of its own that is no part of what the application may call, and only from a frame its person can see; the catalog marks none, so every `request` is refused by the kernel (`forbidden`: `not_requestable`, or `hidden`) and none is sent. A frame's message that is none of these is answered `invalid_argument` by its `id`. The application's is too, but for a `sub`, which is ended (`end`, `refused`), and `unsub` and `credit`, which wait for no answer.
+- **A frame's messages.** Inside `frame {frame_id, msg}`, the kernel sends what the table below lists and `{t: "close"}`, and takes `{t: "event", id, event}`, `{t: "result", id, ok}` or `{t: "result", id, refusal}`, `{t: "told", value}`, `{t: "told", on, value}` and `{t: "closed"}`. A frame outlasts the socket while `ready` names the same activation: the calls it made that were not answered are answered `uncertain` by the kernel, and it asks again over the new socket. Under another activation the kernel closes it. A `request` is carried only for an operation the catalog marks `requestable`, a list of its own that is no part of what the application may call, and only from a frame its person can see; the catalog marks none, so every `request` is refused by the kernel (`forbidden`: `not_requestable`, or `hidden`) and none is sent. A frame's message that is none of these is answered `invalid_argument` by its `id`. The application's is too, but for a `sub`, which is ended (`end`, `refused`), and `unsub` and `credit`, which wait for no answer.
+- **What a frame is opened on.** The kernel hands a frame's page its port with the frame's id and, from the answer of `frame.open`, its `canvas`, `thread` and `subject`, each null where the answer has none. `told` with `on` as `canvas`, `subject` or `installed` says one of them anew. `posture`, `covered` and `state` are the kernel's own to say, from where the application puts the frame.
 - **Streams.** A stream opened with no `credit` is of lane 0. Any other is sent against its credit, which is at most 4,294,967,295 at once: an `ev` past it ends the stream at the kernel as a `gap`. The application's cursor is the digits of a place, written the one way, as far as 64 bits count (`"0"` to `"18446744073709551615"`); an `ev`'s `seq` is that or a number, and one that is neither is passed over. The application is told every `seq` as text, so it hands one back as a cursor as it is. After a reconnect the kernel asks for lane 0's streams first, then makes the calls that wait, then asks for the rest, each from its cursor and with the credit it has left.
 - **What is sent.** Nothing the home would close the socket for is kept to be sent: a call or a stream whose frame is more than 256 KiB, holds what JSON has no text for, or half of a surrogate pair is refused (`invalid_argument`, `unsendable`) or ended before it is held. An `ev` without `data` and a `frame` without `msg` are passed over, and a `ret` with both `ok` and `refusal` is read as neither (`corrupt`).
 - **Coming back.** A lost socket is dialled again after 250 ms, then twice as long each time up to 8 s, each wait between half of itself and all of it. The wait starts over only once a socket has held for 10 s after `ready`. A call made once the session is over is refused at once.
 - **The account directory.** The kernel goes to sign at the origin of `data-account-directory` only where the CYFR app would take that address (`tests/fixtures/login_directory.json`): `https`, written the one way, with no credentials, query or fragment. It ends in no slash. Beyond the app's rule, a kernel document that is itself served over plain `http` at `127.0.0.1`, a home tried on one machine, may name plain `http` at `127.0.0.1`; no other does.
+
+## What a frame asks
+
+A page calls `window.cyfr`; the SDK sends one message for each call over the frame's port, and the kernel reads its shape and its size (`kernel/src/wire/port.ts`). A message that is none is answered `invalid_argument` by its `id`.
+
+The kernel answers these itself, and tells the application of a verb as `frame_verb`:
+
+| Message | Answer |
+|---|---|
+| `{t: "verb", verb: "ready" \| "title" \| "close" \| "settings" \| "show", args}` | None. `settings` and `show` of a frame out of sight are dropped. |
+| `{t: "verb", verb: "open", id, args: {ref, subject?}}` | `{opened: {}}` once the application is told: nothing says what the application then did. |
+| `{t: "credential", id, name}` | `{saved}`, once the kernel's own form closes. `false` at once for a frame out of sight, while a card waits, or while its person has a form open. |
+
+It carries these to the home, where the frame's row decides. An outcome is an `ok` of one member, the outcome's name, holding what else there is to say of it; a refusal is the outcome `refused`, its class the `reason`.
+
+| Message | The home's answer |
+|---|---|
+| `{t: "invoke", id, ref, fn, args}` | `event`s of its run, then what it returned. |
+| `{t: "action", id, name, args}` | What the action returned. |
+| `{t: "request", id, operation, args}` | An `event` of `{requested: <id>}` once its person is asked, then `{approved: {}}` or `{cancelled: {}}`. The SDK waits half a minute for the first of them and ten minutes once they are asked. |
+| `{t: "sub", id, stream, subject}` | `event`s as `tests/fixtures/tincture_wire.json` has them, without `v` and `sub`: `subscribed`, `event`, `snapshot`, `resync`, `stale`, `ended`. A refusal ends the stream. |
+| `{t: "unsub", id}` | None. |
+| `{t: "put", id, key, value, base, send}` | `{saved: {revision}}` or `{refused: {reason, revision?, value?}}`. It is sent once. |
+| `{t: "tell", value}` | None. The other frames of its binding are told `{t: "told", value}`, whether or not their page listens: `frame.told` is no stream the home is asked for. |
+| `{t: "card", id, acts}` | `{accepted: {}}` or `{refused: {reason, at, revision?}}`. |
+| `{t: "prefs", id, document, base}` | `{saved: {document, revision}}` or `{stale: {document, revision}}`. |
+| `{t: "open_link", id, card, revision, url}` | Any `ok` where the card's text at that revision holds the link. The kernel then asks its person in its bar, naming the host, and answers the page `{opened: {}}` or `{cancelled: {}}`. |
+
+`open`, `open_link`, `card` and `prefs` of a frame out of sight are answered `{cancelled: {}}` and go nowhere. A canvas out of sight lets its streams go and opens them again, each with a `resync`, once it is seen. When the socket is lost each stream is refused as `uncertain`, as each call is: the SDK says `unavailable` and opens it again.

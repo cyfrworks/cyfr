@@ -66,6 +66,7 @@ function rings(store = new FakeStore()) {
   const frames = new Frames(stage as unknown as HTMLElement, {
     send: (frameId, msg) => sync.frame(frameId, msg),
     tell: (message) => kernelEnd.postMessage(message),
+    credential: async (name) => !layer.open && !forms.dialog.open && (await forms.secret(name)).state === "done",
   });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -347,7 +348,7 @@ test("the seed tincture's call runs through its port, the kernel and the home's 
   // The frame's page: the SDK, handed its port by its parent as the page loads.
   const parent = {};
   let post: (event: MessageEvent) => void = () => {};
-  const cyfr = connect({ parent, addEventListener: (_type, heard) => void (post = heard) }, () => {});
+  const cyfr = connect({ parent, addEventListener: (_type, heard) => void (post = heard) }, () => () => {});
   cyfr.ready();
   frame.dispatch("load");
   const [handed] = frame.posted;

@@ -498,3 +498,37 @@ test("a revoke while a signed card is being settled opens nothing over sign-in a
   assert.deepEqual([...store.held], []);
   assert.equal(kernel.status.textContent, "Sign in to open your CYFR.");
 });
+
+test("a tincture's ask for a secret opens the kernel's own form, and never over a card or a form its person has open", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  await openFrame(kernel);
+  const [, frame] = kernel.stage.elements as [FakeElement, FakeElement];
+  frame.dispatch("load");
+  const port = frame.posted[0]?.ports[0] as MessagePort;
+  const heard: Json[] = [];
+  port.onmessage = ({ data }) => void (data.t === "result" && heard.push(data));
+  const app = (kernel.stage.elements[0] as FakeElement).posted[0]?.ports[0] as MessagePort;
+  app.postMessage({ t: "place_frame", frame_id: FRAME, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+  Object.assign(kernel.stage, { clientWidth: 100, clientHeight: 100 });
+  await settle();
+  const ask = async (id: number) => {
+    port.postMessage({ t: "credential", id, name: "weather-api" });
+    await settle();
+  };
+  await ask(1);
+  assert.equal(kernel.form.open, true);
+  const [name, secret] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
+  assert.deepEqual([name.value, secret.value, heard], ["weather-api", "", []]);
+  // Its person has a form open: another is not put in its place.
+  await ask(2);
+  assert.deepEqual(heard.splice(0), [{ t: "result", id: 2, ok: { saved: false } }]);
+  assert.equal(kernel.form.querySelectorAll("input")[0], name);
+  kernel.form.querySelectorAll("button")[0]?.click();
+  await settle();
+  assert.deepEqual(heard.splice(0), [{ t: "result", id: 1, ok: { saved: false } }]);
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  await ask(3);
+  assert.deepEqual([heard, kernel.form.open], [[{ t: "result", id: 3, ok: { saved: false } }], false]);
+  kernel.end();
+});

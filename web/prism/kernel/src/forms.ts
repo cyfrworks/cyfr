@@ -50,9 +50,9 @@ export class Forms {
     this.#store.removeItem(ENTRIES);
   }
 
-  /** Asks for a new secret, seals it and stores it. */
-  secret(): Promise<Filled> {
-    const name = el("input", { required: "", maxlength: "80", autocomplete: "off" });
+  /** Asks for a new secret, seals it and stores it. `named` is what a tincture calls the one it asks for. */
+  secret(named = ""): Promise<Filled> {
+    const name = el("input", { required: "", maxlength: "80", autocomplete: "off", value: named });
     const kind = choice([["api_key", "API key"], ["chat", "Chat bot token"]]);
     const secret = el("input", { type: "password", required: "", autocomplete: "off" });
     const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });

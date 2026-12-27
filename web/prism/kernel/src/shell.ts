@@ -92,6 +92,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const frames = new Frames(stage, {
     send: (frameId, msg) => sync.frame(frameId, msg),
     tell: (message) => shown?.tell(message),
+    // No form is opened over a card, nor in place of one its person has open.
+    credential: async (name) => !layer.open && !forms.dialog.open && (await forms.secret(name)).state === "done",
   });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -175,7 +177,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : "Your CYFR could not be reached.";
   });
 
-  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn), stage, forms.dialog, layer.dialog);
+  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, frames.bar), stage, forms.dialog, layer.dialog);
   // Back from the account's pages: what they signed is in the fragment, and
   // only this page reads it, and only when it left for them.
   let handoff: Handoff | undefined = confirmations.returned();
