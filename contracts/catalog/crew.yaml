@@ -91,7 +91,7 @@ $defs:
   Text: { type: string, maxLength: 16384 }
   Tools:
     type: array
-    maxItems: 32
+    maxItems: 48
     items: { type: string, minLength: 1, maxLength: 65 }
   Brain:
     oneOf:

@@ -184,6 +184,8 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         recorded: true,
         resource: None,
         labels: &[],
+        summary: "",
+        args_schema: None,
         title: "Act",
         sentence: None,
     }

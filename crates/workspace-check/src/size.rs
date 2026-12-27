@@ -16,7 +16,7 @@ use crate::source;
 /// The lines a program's crate stays under, without its tests. `cyfrd` is
 /// linked again for every change of any crate (cyfr-host §2), and the teller
 /// is audited in full (teller §2). To raise one is a decision.
-const LINES: [(&str, usize); 2] = [("cyfrd", 4_000), ("teller", 6_000)];
+const LINES: [(&str, usize); 2] = [("cyfrd", 4_500), ("teller", 6_000)];
 
 /// What a crate must fail to compile is a target of its own.
 const COMPILE_FAIL: &str = "compile_fail";

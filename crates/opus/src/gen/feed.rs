@@ -58,6 +58,10 @@ pub mod feed {
                 kind: "feed",
             }),
             labels: &[("name", "Feed")],
+            summary: "End a feed for good.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"name\"],\"type\":\"object\"}",
+            ),
             title: "End this feed",
             sentence: Some("It runs no more, and its pages have nothing of it to read."),
         };
@@ -131,6 +135,10 @@ pub mod feed {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            summary: "What is kept fresh for your pages.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+            ),
             title: "Feeds",
             sentence: None,
         };
@@ -219,6 +227,10 @@ pub mod feed {
                 ("name", "Called"),
                 ("shape", "Holds to"),
             ],
+            summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
+            ),
             title: "Keep this fresh",
             sentence: Some(
                 "It runs under your name until you end it, whether you are here or not.",

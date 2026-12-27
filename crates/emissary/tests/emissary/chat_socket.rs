@@ -8,8 +8,8 @@ use opus::testkit::Scripted;
 use prima::StandingId;
 use prima::b64;
 use prima::chat::{
-    Base, BridgeCx, BridgeError, Came, ChatBridge, Delivered, InboundSink, Outbound, Platform,
-    Pushed, RawPush, SocketRequest, Transport,
+    Base, BridgeCx, BridgeError, Came, ChatBridge, Delivered, InboundSink, Need, Outbound,
+    Platform, Pushed, RawPush, SocketRequest, Transport,
 };
 use prima::dest::Method;
 use prima::task::BoxFuture;
@@ -41,6 +41,10 @@ impl ChatBridge for Sockets {
 
     fn transport(&self) -> Transport {
         Transport::Socket
+    }
+
+    fn needs(&self) -> Vec<Need> {
+        Vec::new()
     }
 
     fn run<'a>(

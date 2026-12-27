@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use aqua::consumers::AthanorSeeder;
-use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
+use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer, CrewSetArgs};
 use aqua::ports::Packs;
 use aqua::seed::{Seeder, Shipped};
 use aqua::testkit::{Stands, changes_file, changes_rules, retires_file, stands, written};
@@ -718,10 +718,12 @@ impl Place {
     }
 }
 
-/// What a home does as it opens.
-async fn opens_anew(home: &Home) -> Result<usize, Unfollowed> {
+/// What a home does as it opens: how many the release waits for the next
+/// opening for, since their person has no room or the disk has none.
+async fn opens_anew(home: &Home) -> Result<(usize, usize), Unfollowed> {
     let owed = home.sanctum.owes_follow().await?;
-    home.aqua.brings(&owed).await
+    let followed = home.aqua.brings(&owed).await?;
+    Ok((followed.full, followed.unstored))
 }
 
 #[tokio::test]
@@ -730,7 +732,7 @@ async fn a_second_start_writes_no_blob_and_no_revision_and_a_newer_release_is_fo
     let (home, ships, lease) = place.opens(&first, Arc::new(NoQuota));
     testing::resident(&home.sanctum, me()).await;
     // It was never given anything, and catches up.
-    assert_eq!(opens_anew(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok((0, 0)));
     assert_eq!(ships.1.load(Ordering::Relaxed), 1);
     assert_eq!(packs(&home).await[WEB], b"v1");
     drop(home);
@@ -740,7 +742,7 @@ async fn a_second_start_writes_no_blob_and_no_revision_and_a_newer_release_is_fo
     assert!(before.iter().all(|rows| !rows.is_empty()));
     for _ in 0..2 {
         let (home, ships, lease) = place.opens(&first, Arc::new(NoQuota));
-        assert_eq!(opens_anew(&home).await, Ok(0));
+        assert_eq!(opens_anew(&home).await, Ok((0, 0)));
         assert_eq!(ships.1.load(Ordering::Relaxed), 0);
         drop(home);
         lease.release().await.unwrap();
@@ -748,7 +750,7 @@ async fn a_second_start_writes_no_blob_and_no_revision_and_a_newer_release_is_fo
     }
 
     let (home, _, _lease) = place.opens(&Release::of("v2"), Arc::new(NoQuota));
-    assert_eq!(opens_anew(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok((0, 0)));
     assert_eq!(packs(&home).await[WEB], b"v2");
     assert_eq!(stands_at(&home, SOUL).await.content, "The soul, v2.");
 }
@@ -763,7 +765,7 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
     for person in [me(), theirs] {
         testing::resident(&home.sanctum, person).await;
     }
-    assert_eq!(opens_anew(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok((0, 0)));
     drop(home);
     lease.release().await.unwrap();
 
@@ -774,7 +776,7 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
     };
     let mine = before(&place);
     let (home, _, lease) = place.opens(&next, Arc::new(Ceiling(Ok(1))));
-    assert_eq!(opens_anew(&home).await, Ok(1));
+    assert_eq!(opens_anew(&home).await, Ok((1, 0)));
     assert_eq!(home.sanctum.store().parked().await, Ok(Vec::new()));
     assert_eq!(packs(&home).await[WEB], b"v1");
     drop(home);
@@ -782,10 +784,11 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
     assert_eq!(before(&place), mine);
 
     let why = Refusal::new(Class::Unavailable, Reason::new("why"), "No.");
-    let (home, _, lease) = place.opens(&next, Arc::new(Ceiling(Err(why))));
+    let (home, _, lease) = place.opens(&next, Arc::new(Ceiling(Err(why.clone()))));
     let gave_up = Unfollowed::GaveUp {
         consumer: "aqua.fill",
         athanor: athanor_of(me()),
+        why: Some(why),
     };
     assert_eq!(opens_anew(&home).await, Err(gave_up));
     let parked = home.sanctum.store().parked().await.unwrap();
@@ -795,7 +798,7 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
 
     // What was given up on then is not this opening's.
     let (home, _, _lease) = place.opens(&next, Arc::new(NoQuota));
-    assert_eq!(opens_anew(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok((0, 0)));
     assert_eq!(home.sanctum.store().parked().await, Ok(parked));
     assert_eq!(packs(&home).await[WEB], b"v2");
 }
@@ -831,14 +834,14 @@ async fn a_release_costs_a_person_the_bytes_that_are_new_and_no_others() {
     ];
     let (home, _, lease) = place.opens(&Release::of("v1"), Arc::new(NoQuota));
     testing::resident(&home.sanctum, me()).await;
-    assert_eq!(opens_anew(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok((0, 0)));
     drop(home);
     lease.release().await.unwrap();
     let stored = "SELECT sum(size) FROM blobs WHERE state = 'live'";
     assert_eq!(read_by_hand(&place.0, stored)[0][0].1, "6");
     for (nth, (release, full, finds)) in steps.into_iter().enumerate() {
         let (home, _, lease) = place.opens(&release, Arc::new(Ceiling(Ok(7))));
-        assert_eq!(opens_anew(&home).await, Ok(full), "{nth}");
+        assert_eq!(opens_anew(&home).await, Ok((full, 0)), "{nth}");
         assert_eq!(paths(&packs(&home).await), finds, "{nth}");
         assert_eq!(home.sanctum.store().parked().await, Ok(Vec::new()), "{nth}");
         drop(home);
@@ -854,13 +857,17 @@ async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
     let place = Place::new();
     let (home, _, lease) = place.opens(&Release::of("v1"), Arc::new(NoQuota));
     testing::resident(&home.sanctum, me()).await;
-    assert_eq!(opens_anew(&home).await, Ok(0));
+    assert_eq!(opens_anew(&home).await, Ok((0, 0)));
     drop(home);
     lease.release().await.unwrap();
-    for (free, finds) in [(MARK + 1, b"v1"), (MARK + 1, b"v1"), (1 << 40, b"v2")] {
+    for (free, unstored, finds) in [
+        (MARK + 1, 1, b"v1"),
+        (MARK + 1, 1, b"v1"),
+        (1 << 40, 0, b"v2"),
+    ] {
         let (home, ships, lease) = place.opens(&Release::of("v2"), Arc::new(NoQuota));
         place.1.leave_free(free);
-        assert_eq!(opens_anew(&home).await, Ok(0));
+        assert_eq!(opens_anew(&home).await, Ok((0, unstored)));
         assert_eq!(ships.1.load(Ordering::Relaxed), 1);
         assert_eq!(home.sanctum.store().parked().await, Ok(Vec::new()));
         assert_eq!(packs(&home).await[WEB], finds);
@@ -868,4 +875,88 @@ async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
         drop(home);
         lease.release().await.unwrap();
     }
+}
+
+/// What each revision of `name` says of its tools: the text its row has, or
+/// none where nobody said.
+fn said_of_tools(place: &Place, name: &str) -> Vec<Option<String>> {
+    let sql = format!(
+        "SELECT coalesce(tools, 'nobody said') FROM aqua_crew_revisions \
+         WHERE name = '{name}' ORDER BY revision"
+    );
+    let said = read_by_hand(&place.0, &sql).into_iter();
+    let said = said.map(|mut row| row.remove(0).1);
+    said.map(|tools| (tools != "nobody said").then_some(tools))
+        .collect()
+}
+
+/// What somebody of the crew may use is what a release says for as long as
+/// their person says nothing of it, whatever else they change. Once they said
+/// so it is that, and nothing at all is one thing they may say.
+#[tokio::test]
+async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
+    const CORE: [&str; 7] = [
+        "run.start",
+        "file.read",
+        "file.list",
+        "memory.recall",
+        "note.list",
+        "note.add",
+        "card.list",
+    ];
+    let place = Place::new();
+    let (home, _, lease) = place.opens(&Release::of("v1"), Arc::new(NoQuota));
+    testing::resident(&home.sanctum, me()).await;
+    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
+    let of_aqua = writes(&home, |rows| Crew::who(rows, None)).await.tools;
+    assert!(of_aqua.len() > CORE.len());
+    for (name, first, unsaid) in [
+        (SOUL, json!({ "text": "Mine." }), of_aqua),
+        (
+            "ada",
+            json!({ "text": "Ada." }),
+            CORE.map(str::to_owned).into(),
+        ),
+    ] {
+        let sets = async |mut args: serde_json::Value| {
+            args["name"] = name.into();
+            let args: CrewSetArgs = serde_json::from_value(args).unwrap();
+            let set = writes(&home, move |rows| Crew::set(rows, &args)).await;
+            let CrewSetAnswer::Set { member } = set else {
+                panic!("nobody else changes it")
+            };
+            member.tools
+        };
+        for args in [
+            first,
+            json!({ "text": "Another." }),
+            json!({ "brain": model }),
+            json!({ "retired": false }),
+        ] {
+            assert_eq!(sets(args).await, unsaid, "{name}");
+        }
+        // Nothing at all, and that is kept as well as anything.
+        for args in [
+            json!({ "tools": [] }),
+            json!({ "text": "A third." }),
+            json!({ "brain": model }),
+        ] {
+            assert_eq!(sets(args).await, [""; 0], "{name}");
+        }
+        assert_eq!(sets(json!({ "tools": ["note.add"] })).await, ["note.add"]);
+        assert_eq!(sets(json!({ "text": "A fourth." })).await, ["note.add"]);
+        let nothing = || Some("[]".to_owned());
+        let one = || Some(r#"["note.add"]"#.to_owned());
+        assert_eq!(
+            said_of_tools(&place, name),
+            [
+                [None, None, None, None].as_slice(),
+                &[nothing(), nothing(), nothing(), one(), one()]
+            ]
+            .concat(),
+            "{name}"
+        );
+    }
+    drop(home);
+    lease.release().await.unwrap();
 }

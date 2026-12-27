@@ -56,6 +56,8 @@ pub mod pairing {
                 kind: "device",
             }),
             labels: &[("device", "Device")],
+            summary: "Let a device of yours back in.",
+            args_schema: None,
             title: "Let this device back in",
             sentence: Some(
                 "It can sign in as you again, and what it confirms counts as confirmed by you.",
@@ -120,6 +122,8 @@ pub mod pairing {
                 kind: "device",
             }),
             labels: &[("device", "Device")],
+            summary: "Remove a device of yours.",
+            args_schema: None,
             title: "Remove this device",
             sentence: Some(
                 "It is signed out here, and can confirm nothing for you until you let it back in.",
@@ -204,6 +208,8 @@ pub mod pairing {
                 kind: "device",
             }),
             labels: &[("device", "Device"), ("verdict", "Answer")],
+            summary: "Let a device that waits in, or refuse it.",
+            args_schema: None,
             title: "Answer a device that waits",
             sentence: None,
         };
@@ -260,6 +266,8 @@ pub mod pairing {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "Your devices that ask to be let in here.",
+            args_schema: None,
             title: "Devices that wait",
             sentence: None,
         };

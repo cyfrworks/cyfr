@@ -9,13 +9,13 @@ use std::time::Duration;
 use arca::testkit::delivered;
 use arca::{
     Consumer, ConsumerSpec, Delivered, Domain, Migration, OutboxRecord, Reaction, RecordKind,
-    SearchIndex, Statement, Statements, Table, TableScope, WriteTx,
+    SearchIndex, Statement, Statements, StoreError, Table, TableScope, WriteTx,
 };
 use prima::{AthanorId, Revision, ScopeId, Seq, SharedThreadId};
 use sanctum::testing::{archive, deny, stop};
 use sanctum::{
     ATHANOR_FOLLOW, ATHANOR_MADE, AthanorMade, CARD_SETTLED, CHANNELS, CardSettled, Entered,
-    Unfollowed,
+    Followed, Following, Unfollowed,
 };
 
 use super::*;
@@ -371,16 +371,26 @@ async fn every_live_athanor_is_owed_a_record_of_its_own_at_each_opening() {
     owed(&sanctum, None).await;
 }
 
+/// What `owed` comes to for a consumer that is handed what `delivered` says,
+/// and how many of those it asked for.
+async fn passed(
+    owed: &Following,
+    delivered: Vec<Result<Delivery, StoreError>>,
+) -> (Result<Followed, Unfollowed>, usize) {
+    let (all, mut left) = (delivered.len(), delivered.into_iter());
+    let next = || std::future::ready(left.next().expect("it asks for no more"));
+    let came = owed.passed_by("one", &Arc::default(), next).await;
+    (came, all - left.len())
+}
+
 /// What each record of a consumer comes to for the opening that waits for it.
 #[tokio::test(start_paused = true)]
 async fn an_opening_waits_for_its_own_records_and_ends_with_one_that_is_given_up_on() {
-    use arca::StoreError;
     let (folder, clock) = (Folder::new(), arca::testkit::clock());
     let (sanctum, _lease) = opens(&folder, &clock);
     // Nobody is here yet, and nobody is waited for.
     let owed = sanctum.owes_follow().await.unwrap();
-    let passed = Ok(Delivery::Passed(Seq(1)));
-    assert_eq!(owed.goes_on("one", passed).await, Ok(false));
+    assert_eq!(passed(&owed, vec![]).await, (Ok(Followed::default()), 0));
 
     for number in [1, 2] {
         testing::resident(&sanctum, numbered(number)).await;
@@ -389,23 +399,46 @@ async fn an_opening_waits_for_its_own_records_and_ends_with_one_that_is_given_up
     let records = follows(&folder);
     let [first, last] = [0, 1].map(|at| Seq(records[at][0].parse().unwrap()));
     let earlier = Seq(first.0 - 1);
+    let nothing = Followed::default();
+    // Whoever nobody came to before the disk was full waits for the next.
+    let unstored = |unstored| Followed {
+        unstored,
+        ..nothing
+    };
     let began = tokio::time::Instant::now();
-    for (delivered, goes_on) in [
-        (Ok(Delivery::Passed(earlier)), true),
-        (Ok(Delivery::Passed(first)), true),
-        (Ok(Delivery::More(last)), true),
-        (Ok(Delivery::Passed(last)), false),
-        // It is of something else, or of an opening before this.
-        (Ok(Delivery::Parked(earlier)), true),
-        (Ok(Delivery::Idle), false),
+    for (delivered, asked, came) in [
+        // What is of something else, or of an opening before this, ends
+        // nothing.
+        (
+            vec![
+                Ok(Delivery::Passed(earlier)),
+                Ok(Delivery::Parked(earlier)),
+                Ok(Delivery::Passed(first)),
+                Ok(Delivery::More(last)),
+                Ok(Delivery::Passed(last)),
+                Ok(Delivery::Idle),
+            ],
+            5,
+            nothing,
+        ),
+        (
+            vec![Ok(Delivery::Idle), Ok(Delivery::Passed(last))],
+            1,
+            nothing,
+        ),
         // Whoever frees room has to be let in.
-        (Err(StoreError::Depleted), false),
+        (
+            vec![Err(StoreError::Depleted), Ok(Delivery::Passed(last))],
+            1,
+            unstored(2),
+        ),
+        (
+            vec![Ok(Delivery::Passed(first)), Err(StoreError::Depleted)],
+            2,
+            unstored(1),
+        ),
     ] {
-        assert_eq!(
-            owed.goes_on("one", delivered.clone()).await,
-            Ok(goes_on),
-            "{delivered:?}"
-        );
+        assert_eq!(passed(&owed, delivered).await, (Ok(came), asked));
     }
     assert_eq!(began.elapsed(), Duration::ZERO);
     // One that failed is tried again a while later, and later each time.
@@ -413,17 +446,21 @@ async fn an_opening_waits_for_its_own_records_and_ends_with_one_that_is_given_up
     for times in [1, 5] {
         let began = tokio::time::Instant::now();
         let failed = Ok(Delivery::Failed(first, times));
-        assert_eq!(owed.goes_on("one", failed).await, Ok(true));
+        let (came, asked) = passed(&owed, vec![failed, Ok(Delivery::Idle)]).await;
+        assert_eq!((came, asked), (Ok(nothing), 2));
         assert!(began.elapsed() > waited);
         waited = began.elapsed();
     }
     for (seq, [_, scope, ..]) in [first, last].into_iter().zip(&records) {
-        let gave_up = owed.goes_on("one", Ok(Delivery::Parked(seq))).await;
-        let athanor = AthanorId::parse(scope).unwrap();
-        let consumer = "one";
-        assert_eq!(gave_up, Err(Unfollowed::GaveUp { consumer, athanor }));
+        let (gave_up, _) = passed(&owed, vec![Ok(Delivery::Parked(seq))]).await;
+        let gone = Unfollowed::GaveUp {
+            consumer: "one",
+            athanor: AthanorId::parse(scope).unwrap(),
+            why: None,
+        };
+        assert_eq!(gave_up, Err(gone));
     }
-    let lost = owed.goes_on("one", Err(StoreError::NotOwner)).await;
+    let (lost, _) = passed(&owed, vec![Err(StoreError::NotOwner)]).await;
     let not_owned = Refusal::from(StoreError::NotOwner);
     assert_eq!(lost, Err(Unfollowed::Failed(not_owned)));
 }
@@ -438,8 +475,8 @@ async fn a_home_whose_disk_is_full_owes_nobody_a_release() {
     clock.leave_free(0);
     let (sanctum, lease) = opens(&folder, &clock);
     let owed = sanctum.owes_follow().await.unwrap();
-    let full = Err(arca::StoreError::Depleted);
-    assert_eq!(owed.goes_on("one", full).await, Ok(false));
+    let (came, asked) = passed(&owed, vec![Err(StoreError::Depleted)]).await;
+    assert_eq!((came, asked), (Ok(Followed::default()), 0));
     assert!(follows(&folder).is_empty());
     drop(sanctum);
     lease.release().await.unwrap();

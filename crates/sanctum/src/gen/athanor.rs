@@ -56,6 +56,8 @@ pub mod athanor {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            summary: "Erase the athanor of someone who was removed from this CYFR.",
+            args_schema: None,
             title: "Erase this athanor",
             sentence: Some(
                 "Everything they kept here is deleted for good, unread. What they said in shared threads stays.",
@@ -139,6 +141,8 @@ pub mod athanor {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "Who you are here, and how your athanor stands.",
+            args_schema: None,
             title: "Your athanor",
             sentence: None,
         };

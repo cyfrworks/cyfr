@@ -53,6 +53,8 @@ pub mod invitation {
             recorded: true,
             resource: None,
             labels: &[("label", "For")],
+            summary: "Invite someone to this CYFR.",
+            args_schema: None,
             title: "Invite someone",
             sentence: Some("Whoever opens the link first joins this CYFR."),
         };
@@ -114,6 +116,8 @@ pub mod invitation {
                 kind: "invitation",
             }),
             labels: &[("invitation", "Invitation")],
+            summary: "Take back an invitation nobody has used.",
+            args_schema: None,
             title: "Take back this invitation",
             sentence: None,
         };

@@ -103,7 +103,7 @@ impl Sink for Kept {
 }
 
 fn bridge_of(api: &str) -> Telegram {
-    Telegram::new(api.to_owned()).unwrap()
+    Telegram::new(Base::parse(api.to_owned()).unwrap())
 }
 
 fn bridge() -> Telegram {
@@ -323,7 +323,7 @@ fn nothing_it_says_of_itself_repeats_what_was_said() {
     let asked = api.asked.lock().unwrap();
     for shown in [
         format!("{ended:?} {refused:?} {taken:?} {asked:?}"),
-        InvalidBase.to_string(),
+        prima::chat::InvalidBase.to_string(),
     ] {
         assert!(!shown.contains("between"), "{shown}");
         assert!(!shown.contains("telegram.test"), "{shown}");
@@ -524,4 +524,17 @@ fn what_the_bot_says_is_sent_as_it_is_with_its_buttons_below() {
         );
         played.is_over();
     }
+}
+
+#[test]
+fn it_needs_a_token_that_may_go_to_any_path_of_the_bot_api() {
+    let [Need { with, to }] = &bridge_of("https://bots.example:8443/").needs()[..] else {
+        panic!("it has one token")
+    };
+    assert_eq!(*with, Credential::Bot);
+    let to = serde_json::to_value(to).unwrap();
+    let anywhere = serde_json::json!({
+        "hosts": ["bots.example"], "scheme": "https", "port": 8443, "methods": ["POST"], "paths": [],
+    });
+    assert_eq!(to, anywhere);
 }

@@ -87,6 +87,8 @@ pub mod message {
                 ("message", "Message"),
                 ("thread", "Thread"),
             ],
+            summary: "A file attached to a message, a piece at a time.",
+            args_schema: None,
             title: "Attached file",
             sentence: None,
         };
@@ -177,6 +179,8 @@ pub mod message {
                 ("body", "Message"),
                 ("thread", "Thread"),
             ],
+            summary: "Say something in a thread. In your own, your Aqua answers.",
+            args_schema: None,
             title: "Send a message",
             sentence: None,
         };

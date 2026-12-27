@@ -324,6 +324,16 @@ fn stop(end: &str) -> Option<Stop> {
             OpenError::ChangedMigration { domain, name }.into()
         }
         "full" => OpenError::Full { needs_bytes: 1 }.into(),
+        "release_unfollowed" => Unfollowed::GaveUp {
+            consumer: "compendium.fill",
+            athanor: sanctum::testing::athanor_of(sanctum::testing::people().seated[0]),
+            why: None,
+        }
+        .into(),
+        "release_changed" => {
+            let version = prima::EntryRef::parse("t:local.canvas:0.15.6").unwrap();
+            Unfollowed::Changed(version).into()
+        }
         "unfit_release" => OpenError::Refused {
             statement: "one",
             why: because(),
@@ -554,7 +564,11 @@ async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can
         );
         arca::testkit::by_hand(&folder.0, &stuck);
         let (opened, begun) = opens(&folder, &shipped).await;
-        let said = format!("{consumer} could not bring this release to {theirs}");
+        // Who, whose, and what it failed by.
+        let said = format!(
+            "{consumer} could not bring this release to {theirs}: store_conflict: Something else \
+             changed this first."
+        );
         assert_eq!(opened, Err(Stop::Faulted(said)));
         assert!(!begun.iter().any(|name| name.starts_with("listeners.")));
         arca::testkit::by_hand(&folder.0, "DROP TRIGGER stuck");

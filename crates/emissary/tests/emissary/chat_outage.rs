@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use opus::testkit::Scripted;
 use prima::chat::{
-    BridgeCx, BridgeError, ChatBridge, Delivered, InboundSink, Outbound, Platform, Pushed, RawPush,
-    Transport,
+    BridgeCx, BridgeError, ChatBridge, Delivered, InboundSink, Need, Outbound, Platform, Pushed,
+    RawPush, Transport,
 };
 use prima::task::BoxFuture;
 use prima::teller::{Answer, Job};
@@ -182,6 +182,10 @@ impl ChatBridge for Tells {
         Transport::Socket
     }
 
+    fn needs(&self) -> Vec<Need> {
+        Vec::new()
+    }
+
     fn run<'a>(
         &'a self,
         cx: &'a BridgeCx,
@@ -282,6 +286,10 @@ impl ChatBridge for Flaps {
 
     fn transport(&self) -> Transport {
         Transport::Socket
+    }
+
+    fn needs(&self) -> Vec<Need> {
+        Vec::new()
     }
 
     fn run<'a>(

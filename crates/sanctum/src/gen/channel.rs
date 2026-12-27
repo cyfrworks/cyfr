@@ -53,6 +53,8 @@ pub mod channel {
             recorded: true,
             resource: None,
             labels: &[("label", "Chat app")],
+            summary: "Let a chat app of your own choosing reach your Aqua.",
+            args_schema: None,
             title: "Connect another chat app",
             sentence: Some(
                 "Whoever holds the token can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.",
@@ -120,6 +122,8 @@ pub mod channel {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "The chats that reach your Aqua.",
+            args_schema: None,
             title: "Chats",
             sentence: None,
         };
@@ -215,6 +219,8 @@ pub mod channel {
                 ("platform", "Chat app"),
                 ("signed_with", "Signed with"),
             ],
+            summary: "Let a chat reach your Aqua.",
+            args_schema: None,
             title: "Pair a chat",
             sentence: Some(
                 "Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.",
@@ -278,6 +284,8 @@ pub mod channel {
                 kind: "channel",
             }),
             labels: &[("channel", "Chat")],
+            summary: "End a chat for good.",
+            args_schema: None,
             title: "End this chat",
             sentence: None,
         };
@@ -355,6 +363,8 @@ pub mod channel {
                 ("channel", "Chat"),
                 ("paused", "Paused"),
             ],
+            summary: "Set whether a chat may allow something once, and pause it or have it go on.",
+            args_schema: None,
             title: "Change this chat",
             sentence: None,
         };

@@ -18,7 +18,7 @@ const KIM: &str = "12025550144";
 const NAMELESS: &str = "US.10000000000000000002";
 
 fn bridge() -> WhatsApp {
-    WhatsApp::new(API.to_owned()).unwrap()
+    WhatsApp::new(Base::parse(API.to_owned()).unwrap())
 }
 
 fn transcript(name: &str) -> Transcript {
@@ -311,5 +311,17 @@ fn it_is_a_bridge_the_gateway_can_hold_and_is_asked_for_nothing() {
     let played = Transcript::of_steps("nothing", &serde_json::json!([])).plays();
     assert_eq!(played.carries(&*bridge, None), Err(BridgeError::Malformed));
     assert_eq!(done(async { 1 }), 1);
-    assert!(WhatsApp::new("http://graph.facebook.com/".to_owned()).is_err());
+}
+
+#[test]
+fn it_needs_a_token_that_may_go_where_it_sends_a_number_s_messages() {
+    let [Need { with, to }] = &bridge().needs()[..] else {
+        panic!("it has one token")
+    };
+    assert_eq!(*with, Credential::Bot);
+    let to = serde_json::to_value(to).unwrap();
+    assert_eq!(to["hosts"], serde_json::json!(["graph.facebook.com"]));
+    assert_eq!(to["methods"], serde_json::json!(["POST"]));
+    let path = format!("/{VERSION}/0/messages");
+    assert_eq!(to["paths"], serde_json::json!([path]));
 }
