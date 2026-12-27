@@ -97,9 +97,12 @@ export class Confirmations {
   async heeding(op: string, args: Record<string, unknown>): Promise<{ outcome: Outcome; heard: Heard }> {
     const heard: Heard = { over: new Map(), missed: !this.#hearing };
     this.#hears.add(heard);
-    const outcome = await this.call(op, args);
-    this.#hears.delete(heard);
-    return { outcome, heard };
+    try {
+      return { outcome: await this.call(op, args), heard };
+    } finally {
+      // A call whose card this tab has no room to keep is done too.
+      this.#hears.delete(heard);
+    }
   }
 
   /** Leaves for the account's pages with what they sign. */

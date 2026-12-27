@@ -812,3 +812,26 @@ test("cards that were over before a secret was asked for, and another while it i
   assert.deepEqual(heard, [{ saved: true }]);
   kernel.end();
 });
+
+test("a tab with no room to keep a call to sign for says so, and hears nothing of the cards for it afterwards", async (t) => {
+  const { kernel, heard, put } = await asked();
+  const { setItem } = kernel.store;
+  kernel.store.setItem = (key, value) => {
+    if (key === "cyfr.waiting") throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    setItem(key, value);
+  };
+  kernel.home.say({ t: "ret", id: put.id, refusal: signs });
+  const status = () => kernel.form.querySelectorAll("p").find((said) => said.getAttribute("role") === "status")?.textContent;
+  await until(() => status() !== "");
+  assert.deepEqual([kernel.form.open, heard], [true, []]);
+  // Whatever else is over from here on is kept nowhere: the call that heeded it is done.
+  const other = "card_01a09fee-045b-770b-b745-a62792bb8799";
+  const kept = t.mock.method(Map.prototype, "set");
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...line, card: other, state: "expired", verdicts: [] } });
+  assert.deepEqual(kept.mock.calls.filter(({ arguments: [key] }) => key === other), []);
+  kept.mock.restore();
+  kernel.form.querySelectorAll("button")[0]?.click();
+  await until(() => heard.length === 1);
+  assert.deepEqual(heard, [{ saved: false }]);
+  kernel.end();
+});
