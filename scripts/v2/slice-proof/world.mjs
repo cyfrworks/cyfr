@@ -92,26 +92,52 @@ const read = async (request) => {
   for await (const piece of request) body += piece;
   return body;
 };
-/** Who answers at each name, and who opens a socket there. */
-const HOSTS = new Map([["dir.test", account], ["api.openai.com", model], ["api.telegram.org", telegram], ["discord.com", discord], ["graph.facebook.com", whatsapp], ["wttr.in", forecast]]);
-const SOCKETS = new Map([["gateway.discord.gg", gateway], ["gateway-slice.discord.gg", gateway]]);
-const nobody = (request, response) => void response.writeHead(421).end();
+/** Has whoever is at the name `request` is for answer it. */
+function answers(request, response, body) {
+  switch (request.headers.host) {
+    case "dir.test":
+      return account(request, response);
+    case "api.openai.com":
+      return model(request, response, body);
+    case "api.telegram.org":
+      return telegram(request, response, body);
+    case "discord.com":
+      return discord(request, response, body);
+    case "graph.facebook.com":
+      return whatsapp(request, response, body);
+    case "wttr.in":
+      return forecast(request, response);
+    default:
+      return void response.writeHead(421).end();
+  }
+}
 const world = createServer({ cert: readFileSync(`${folder}/tls.crt`), key: readFileSync(`${folder}/tls.key`) }, async (request, response) => {
-  const body = await read(request);
-  const answers = HOSTS.get(request.headers.host) ?? nobody;
-  await answers(request, response, body);
+  await answers(request, response, await read(request));
 });
 world.on("upgrade", (request, stream, first) => {
-  const opens = SOCKETS.get(request.headers.host);
-  if (opens) opens(request, stream, first);
+  const { host } = request.headers;
+  if (host === "gateway.discord.gg" || host === "gateway-slice.discord.gg") gateway(request, stream, first);
   else stream.destroy();
 });
 /** What the proof does to it, each answered with what came of it. */
-const STEERED = new Map([["/asked", () => asked], ["/release", release], ...Object.entries(happening).map(([what, happens]) => [`/${what}`, happens])]);
 const steering = plain(async (request, response) => {
-  const body = await read(request);
-  const does = STEERED.get(request.url);
-  if (!does) return json(response, { error: "not_found" }, 404);
-  json(response, (await does(JSON.parse(body || "{}"))) ?? {});
+  const said = JSON.parse((await read(request)) || "{}");
+  const came = (of) => json(response, of ?? {});
+  switch (request.url) {
+    case "/asked":
+      return came(asked);
+    case "/release":
+      return came(release());
+    case "/telegram":
+      return came(happening.telegram(said));
+    case "/discord":
+      return came(happening.discord(said));
+    case "/whatsapp":
+      return came(await happening.whatsapp(said));
+    case "/subscribes":
+      return came(await happening.subscribes(said));
+    default:
+      return json(response, { error: "not_found" }, 404);
+  }
 });
 world.listen(443, () => steering.listen(8080, () => process.stdout.write('{"listening":true}\n')));
