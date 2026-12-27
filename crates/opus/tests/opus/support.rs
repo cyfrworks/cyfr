@@ -30,8 +30,8 @@ use sanctum::testing::{
     athanor_of, bob, person,
 };
 use sanctum::{
-    Caller, Custody, Foundation, Handlers, Outcome, RawCall, RawSubject, Sanctum, SignInAnswer,
-    Subscribe, Subscription,
+    Caller, Custody, Foundation, Handlers, Outcome, RawCall, RawSubject, Sanctum, Subscribe,
+    Subscription,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -176,14 +176,8 @@ pub async fn signs_in(
     sanctum: &Sanctum,
     account: &Account,
 ) -> (Caller, PersonId, prima::AthanorId) {
-    let people = sanctum.people();
-    let asked = people.challenge(ORIGIN).await.unwrap();
-    let answer = SignInAnswer {
-        signed: account.passkey_signs(&asked.request),
-        origin: ORIGIN.to_owned(),
-        ingress: Ingress::Loopback,
-    };
-    let session = people.sign_in(answer).await.unwrap();
+    let session = sanctum::testing::signs_in(sanctum, account, ORIGIN);
+    let (people, session) = (sanctum.people(), session.await.unwrap());
     let browser = people.session(&session.token, ORIGIN, Ingress::Loopback);
     let browser = browser.await.unwrap();
     let me = browser.person();

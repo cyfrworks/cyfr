@@ -243,6 +243,7 @@ async fn a_frames_files_are_had_by_its_id_alone_and_no_cookie_is_looked_at() {
 #[tokio::test]
 async fn a_browser_signs_in_from_the_homes_own_page_and_from_no_other() {
     let house = House::new();
+    house.alice().await;
     let asks = Ask::post("/auth/sign-in", &json!({}));
     // Refused by its head: the body, of any length, is not waited for.
     let elsewhere = refused("forbidden", "another_origin");
@@ -309,8 +310,6 @@ async fn a_browser_signs_in_from_the_homes_own_page_and_from_no_other() {
 #[tokio::test]
 async fn a_hosted_homes_cookie_is_one_no_other_page_can_set() {
     let house = House::new();
-    // The home is set up at its own machine: nobody is its first person
-    // from anywhere else.
     house.alice().await;
     let https = |ask: Ask| {
         ask.host("home.example")

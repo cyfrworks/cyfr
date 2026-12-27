@@ -740,13 +740,21 @@ impl House {
         invited["invited"]["code"].as_str().unwrap().to_owned()
     }
 
-    /// Signs `account` in as a browser does, and answers the cookie it keeps.
+    /// Signs `account` in as a browser does, by a setup token where nobody
+    /// began here yet, and answers the cookie it keeps.
     pub async fn signs_in(&self, account: &Account) -> String {
-        let asked = self.page(Ask::post("/auth/sign-in", &json!({}))).await;
+        let is_set_up = sanctum::testing::is_set_up(&self.sanctum).await.unwrap();
+        let (door, mut signed) = if is_set_up {
+            ("/auth/sign-in", json!({}))
+        } else {
+            let token = self.sanctum.mint_setup_token().await.unwrap();
+            ("/auth/setup", json!({ "token": token.expose_secret() }))
+        };
+        let asked = self.page(Ask::post(door, &json!({}))).await;
         assert_eq!(asked.status, 200, "{asked:?}");
         let asked = asked.json()["request"].as_str().unwrap().to_owned();
-        let signed = json!({ "signed": account.passkey_signs(&asked) });
-        let answer = self.page(Ask::post("/auth/sign-in", &signed)).await;
+        signed["signed"] = account.passkey_signs(&asked).into();
+        let answer = self.page(Ask::post(door, &signed)).await;
         assert_eq!((answer.status, answer.json()), (200, json!({})));
         let cookie = answer.header("set-cookie").unwrap();
         cookie.split(';').next().unwrap().to_owned()
