@@ -149,6 +149,28 @@ pub(crate) fn asks_names(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<St
     asked.into_iter().map(str::to_owned).collect()
 }
 
+/// Every asset that `batch` names, whether or not it was there.
+pub(crate) fn names_assets(batch: &Checked) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    for op in batch.ops() {
+        let is = match op {
+            Op::Add(add) => Some(&add.is),
+            Op::Set(set) => set.to.as_ref(),
+            Op::Bring(bring) => {
+                named.insert(bring.asset.clone());
+                None
+            }
+            Op::Place(_) | Op::Remove(_) | Op::Undo(_) => None,
+        };
+        let props = is.and_then(kinds::untyped).map(|(_, props)| props);
+        for (what, value) in props.iter().flat_map(kinds::values) {
+            let assets = kinds::assets(what, value).into_iter();
+            named.extend(assets.map(str::to_owned));
+        }
+    }
+    named
+}
+
 fn undoes(doc: Doc, undone: u64, writing: Writing, kept: Kept) -> Result<Outcome, Refusal> {
     if undone > doc.revision {
         return Err(no::REVISION_UNKNOWN);

@@ -288,6 +288,105 @@ async fn no_refusal_says_what_is_on_a_canvas() {
     assert_eq!(ahead.refused(), "revision_unknown");
 }
 
+/// What a turn is told of a node it read nothing of comes with all that this
+/// was drawn from, whatever of it the batch did not go with, and so does what
+/// it is told of an asset that no node shows.
+#[tokio::test]
+async fn what_a_batch_does_not_go_with_is_told_with_what_that_was_drawn_from() {
+    let home = Home::new().await;
+    let drew = home.turn(&home.alice, 1, home.own, Some(home.shared));
+    home.drew_on(&drew, &[ScopeId::Shared(shared_id(home.shared))]);
+    let slider = json!({ "label": "x", "least": 0, "most": 10, "value": 8 });
+    let ops = json!([
+        { "add": { "node": "g", "is": { "group": {} } } },
+        { "add": { "node": "h", "at": { "inside": "g" }, "is": { "group": {} } } },
+        { "add": { "node": "s", "is": { "slider": slider } } },
+        { "add": { "node": "yard", "is": { "scene": {} } } },
+    ]);
+    home.apply(&drew, batch(home.own, 0, ops))
+        .await
+        .is("applied");
+    let png = home.writes(&home.alice, "data/p.png", png(10, 10)).await;
+    let bring = json!({ "bring": { "asset": "p", "file": "data/p.png", "seen": png } });
+    home.apply(&drew, batch(home.own, 1, json!([bring])))
+        .await
+        .is("applied");
+    let turn = home.turn(&home.alice, 2, home.own, None);
+    let all = scopes(&home, &[home.shared], true);
+    for (op, what) in [
+        (
+            json!({ "set": { "node": "g", "without": ["text"] } }),
+            "kind",
+        ),
+        (
+            json!({ "set": { "node": "s", "without": ["label"] } }),
+            "label",
+        ),
+        (
+            json!({ "set": { "node": "s", "to": { "slider": { "most": 5 } } } }),
+            "most",
+        ),
+        (
+            json!({ "place": { "node": "g", "at": { "inside": "h" } } }),
+            "place",
+        ),
+        (
+            json!({ "place": { "node": "s", "at": { "inside": "yard" } } }),
+            "kind",
+        ),
+        (
+            json!({ "add": { "node": "m", "at": { "inside": "yard" },
+                "is": { "model": { "asset": "p" } } } }),
+            "asset",
+        ),
+    ] {
+        home.drew_on(&turn, &[]);
+        let came = home.apply(&turn, batch(home.own, 2, json!([op]))).await;
+        assert_eq!(came.is("changed")["newer"][0]["what"], what, "{op}");
+        assert_eq!(came.1, all, "{op}");
+    }
+}
+
+/// Whatever a turn is answered of a batch that brings a file in, it has read
+/// what that was made from: also where no node shows it, and where nothing
+/// was done.
+#[tokio::test]
+async fn a_file_that_is_brought_in_is_read_whatever_becomes_of_the_batch() {
+    let home = Home::new().await;
+    let (turn, own) = (
+        home.turn(&home.alice, 1, home.own, None),
+        home.athanor(&home.alice),
+    );
+    let from = ScopeSet::from_iter([ScopeId::Shared(shared_id(home.pair))]);
+    let (glb, store) = (fixture("plate.glb"), home.sanctum.store());
+    let blob = Digest::of(&glb);
+    let file = home.files.write(store, own, "data/a.glb", glb, from);
+    let seen = file.await;
+    let bring = json!({ "bring": { "asset": "a", "file": "data/a.glb", "seen": seen } });
+    let all = scopes(&home, &[home.pair], true);
+    let gone = json!([bring, text("nobody", "x")]);
+    let came = home.apply(&turn, batch(home.own, 0, gone)).await;
+    came.is("changed");
+    assert_eq!(came.1, all);
+    let came = home.apply(&turn, batch(home.own, 0, json!([bring]))).await;
+    came.is("applied");
+    assert_eq!(came.1, all);
+    // The asset remembers it for whoever asks of it later.
+    let later = home.turn(&home.alice, 2, home.own, None);
+    home.drew_on(&later, &[]);
+    let of = json!({ "thread": home.own, "of": { "parts": blob.to_string() } });
+    let parts = home.read(&later, of).await;
+    assert_eq!(parts.is("parts")["parts"][0]["part_name"], "plate");
+    assert_eq!(parts.1, all);
+    // Of bytes the canvas has none of, there is nothing to tell.
+    let of = json!({ "thread": home.own, "of": { "parts": format!("sha256:{}", "0".repeat(64)) } });
+    let nothing = home.read(&later, of).await.is("parts");
+    assert_eq!(
+        (&nothing["parts"], &nothing["plays"]),
+        (&json!([]), &json!([]))
+    );
+}
+
 /// What lets a batch in was given for that batch: it lets no other in, of the
 /// same turn and in the same transaction either.
 #[tokio::test]

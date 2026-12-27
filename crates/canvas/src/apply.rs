@@ -118,9 +118,15 @@ async fn brings(
             // Whoever may not draw there reads nothing for it.
             look(&call, tx, &*parts.threads, thread)?;
             let grant = call.enter(tx)?;
-            let rows = tx.athanor(&grant);
+            let (rows, own) = (tx.athanor(&grant), own_of(tx, &grant)?);
             let found = wanted.into_iter().map(|bring| {
                 let at = parts.files.at(&rows, &bring.file, Revision(bring.seen))?;
+                // Whatever becomes of the batch from here on is worked out
+                // from the file too, also where that itself is refused.
+                if call.execution().is_some() {
+                    call.drew_on(ScopeId::Athanor(own));
+                    at.drew_on.iter().for_each(|it| call.drew_on(*it));
+                }
                 if at.size > MAX_ASSET {
                     return Err(TOO_LARGE);
                 }
@@ -131,7 +137,7 @@ async fn brings(
                 })
             });
             let found: Result<Vec<_>, Refusal> = found.collect();
-            Ok::<_, Refusal>((own_of(tx, &grant)?, found?))
+            Ok::<_, Refusal>((own, found?))
         });
         found.await?
     };
@@ -316,6 +322,14 @@ fn drawn<'x>(
         }
     });
     let assets: Vec<Asset> = assets.collect();
+    // What is answered of an asset it names is read from that, whether or not
+    // a node shows it.
+    if is_turn {
+        let named = batch::names_assets(batch).into_iter();
+        let named = named.filter_map(|it| doc.assets.get(&it));
+        let from = named.flat_map(|it| it.sources.iter());
+        from.for_each(|it| call.drew_on(*it));
+    }
     let outcome = batch::apply(doc, batch, writing, assets.clone(), kept)?;
     let done = match outcome {
         Outcome::Changed {
@@ -364,9 +378,7 @@ fn drawn<'x>(
                             let kind = LineKind::Aloud { widening };
                             let card = asks(parts, tx, said, kind, facts)?;
                             // They widen nothing the card did not show.
-                            from.iter()
-                                .chain(files.iter())
-                                .for_each(|it| call.drew_on(*it));
+                            from.iter().for_each(|it| call.drew_on(*it));
                             return Ok(CanvasApplyAnswer::Asked { card });
                         }
                     }
