@@ -55,6 +55,8 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+#[path = "home/accounts.rs"]
+mod accounts;
 #[path = "home/approvals.rs"]
 mod approvals;
 #[path = "home/authority.rs"]

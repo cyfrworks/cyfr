@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Reading the account directory over HTTP (`directory_wire.json`), at the
-//! one address the home was told. It is believed about nothing but the order
-//! of a log: Sanctum verifies every entry itself.
+//! one address the home was told. It is believed about the order of a log,
+//! every entry of which Sanctum verifies itself, and about an account being
+//! closed, which nobody signs: that ends access and never gives any.
 
 use std::time::Duration;
 
@@ -12,14 +13,14 @@ use hyper::header::{ACCEPT, HeaderValue};
 use hyper::{Request, StatusCode, Uri};
 use prima::identity::grammar::Address;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal};
+use prima::{Class, Reason, Refusal, json};
 use rustls::pki_types::ServerName;
-use sanctum::DirectoryTransport;
+use sanctum::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
 use crate::opening::Stop;
-use crate::outward::{ask, dial, trusts};
+use crate::outward::{Answer, ask, dial, trusts};
 
 /// How long one page may take, and the most it spans.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -29,11 +30,6 @@ const UNREAD: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("directory_unreachable"),
     "The account directory cannot be reached just now.",
-);
-const UNKNOWN: Refusal = Refusal::new(
-    Class::NotFound,
-    Reason::new("account_unknown"),
-    "The account directory knows no such account.",
 );
 
 pub(crate) struct PinnedDirectory {
@@ -66,10 +62,10 @@ impl PinnedDirectory {
     }
 
     /// One page of `account`'s log, from its entry `from`.
-    async fn page(&self, account: &str, from: u64) -> Result<Vec<u8>, Refusal> {
+    async fn page(&self, account: &str, from: u64) -> Result<Logged, Refusal> {
         let named = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
         if account.is_empty() || !account.bytes().all(named) {
-            return Err(UNKNOWN);
+            return Err(ACCOUNT_UNKNOWN);
         }
         // The page after the entry before it, and the first after none.
         let after = match from {
@@ -78,7 +74,7 @@ impl PinnedDirectory {
         };
         let base = self.address.as_str();
         let url = format!("{base}/directory/v1/{account}?after={after}");
-        let url: Uri = url.parse().map_err(|_| UNKNOWN)?;
+        let url: Uri = url.parse().map_err(|_| ACCOUNT_UNKNOWN)?;
         let name = self.tls.as_ref().map(|(tls, name)| (tls, name.clone()));
         let stream = dial((self.host.as_str(), self.port), name).await;
         let stream = stream.map_err(|_| UNREAD)?;
@@ -87,17 +83,34 @@ impl PinnedDirectory {
         request.headers_mut().insert(ACCEPT, json);
         let answer = ask(stream, &url, request).await.map_err(|_| UNREAD)?;
         match answer.status {
-            StatusCode::OK => answer.whole(MAX_PAGE_BYTES).await.map_err(|_| UNREAD),
-            // It has none by that name, or has one no more.
-            StatusCode::NOT_FOUND | StatusCode::GONE => Err(UNKNOWN),
+            StatusCode::OK => {
+                let page = answer.whole(MAX_PAGE_BYTES).await;
+                page.map(Logged::Page).map_err(|_| UNREAD)
+            }
+            // What is before it may say that a page is gone. That an account
+            // is, the directory says in words of its own.
+            StatusCode::GONE => {
+                let closed = says_gone(answer).await.then_some(Logged::Closed);
+                closed.ok_or(ACCOUNT_UNKNOWN)
+            }
+            // It has none by that name.
+            StatusCode::NOT_FOUND => Err(ACCOUNT_UNKNOWN),
             // Whatever else it says, and wherever it points, is no log.
             _ => Err(UNREAD),
         }
     }
 }
 
+/// Whether `answer` is a directory's own that an account is closed.
+async fn says_gone(answer: Answer) -> bool {
+    let said = answer.whole(MAX_PAGE_BYTES).await.unwrap_or_default();
+    let said = json::read(&said).ok();
+    let error = said.as_ref().and_then(|said| said.get("error"));
+    error.and_then(json::Value::as_text) == Some("gone")
+}
+
 impl DirectoryTransport for PinnedDirectory {
-    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Vec<u8>, Refusal>> {
+    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
         let account = account.to_owned();
         Box::pin(async move {
             let page = timeout(WITHIN, self.page(&account, from)).await;
