@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What of a batch can be told from the batch alone, before anything is read:
-//! its names, its texts, its colours, its size, and that it says each thing
-//! once.
+//! its names, its texts, its colours, its size, that it says each thing once,
+//! and that what it says of one node goes together. Whatever is refused here
+//! is refused whoever drew what before, and says nothing of it.
 
 use std::collections::BTreeSet;
 
@@ -13,9 +14,10 @@ use prima::digest::Digest;
 use serde_json::Value as Json;
 
 use crate::ops::CanvasApplyArgs;
-use crate::ops::canvas::{Bring, Kind, Op};
-use crate::scene::bounds::Known;
-use crate::scene::kinds::{is_keyed, key_of};
+use crate::ops::canvas::{Bring, Kind, Op, Spot};
+use crate::scene::bounds::{Known, MAX_ASSETS};
+use crate::scene::kinds::{self, KINDS, is_keyed, key_of};
+use crate::scene::needs;
 use crate::scene::refusals::{self as no, at};
 use crate::scene::voxels::{self, Standing};
 
@@ -66,6 +68,12 @@ pub(crate) fn check(args: &CanvasApplyArgs) -> Result<Checked, Refusal> {
     if written.len() > MAX_BATCH {
         return Err(no::BATCH_TOO_LONG);
     }
+    // Each is a file to be read, looked into and copied, so more than a canvas
+    // holds are none.
+    let brings = args.ops.iter().filter(|op| matches!(op, Op::Bring(_)));
+    if brings.count() > MAX_ASSETS {
+        return Err(no::ASSETS);
+    }
     let mut added = BTreeSet::new();
     for (nth, op) in args.ops.iter().enumerate() {
         if matches!(op, Op::Undo(_)) && args.ops.len() > 1 {
@@ -104,17 +112,69 @@ fn one<'a>(op: &'a Op, added: &mut BTreeSet<&'a str>) -> Result<(), Refusal> {
             if !added.insert(&add.node) {
                 return Err(no::ADDED_TWICE);
             }
+            let has_rect = add.rect.is_some() || add.align_to.is_some();
+            says_of_one(&add.node, Some(&add.is), has_rect)?;
+            is_beside(&add.node, add.align_to.as_ref().map(|it| &it.node))?;
+            is_put(&add.node, add.at.as_ref())?;
+            let kind = kinds::untyped(&add.is).map(|(kind, _)| kind);
+            let is_on_board = add.at.as_ref().is_none_or(|it| it.inside.is_none());
+            if is_on_board && !kind.is_none_or(kinds::is_of_boards) {
+                return Err(no::NOT_HELD);
+            }
         }
         Op::Set(set) => {
+            let has_rect = set.rect.is_some() || set.align_to.is_some();
+            says_of_one(&set.node, set.to.as_ref(), has_rect)?;
+            is_beside(&set.node, set.align_to.as_ref().map(|it| &it.node))?;
+            let kind = set.to.as_ref().and_then(kinds::untyped);
+            let kind = kind.map(|(kind, _)| kind);
+            let all = kind.as_ref().map_or(&KINDS[..], std::slice::from_ref);
+            let may_be = |what: &String| all.iter().any(|it| kinds::may_be_without(*it, what));
+            if !set.without.iter().flatten().all(may_be) {
+                return Err(no::WITHOUT);
+            }
             let without = set.without.iter().flatten();
             let distinct: BTreeSet<_> = without.clone().collect();
             if distinct.len() != without.count() {
                 return Err(no::KEY_TWICE);
             }
         }
-        Op::Place(_) | Op::Remove(_) | Op::Bring(_) | Op::Undo(_) => {}
+        Op::Place(place) => is_put(&place.node, Some(&place.at))?,
+        Op::Remove(_) | Op::Bring(_) | Op::Undo(_) => {}
     }
     Ok(())
+}
+
+/// Holds what is said of `node` to going together, and to holding on to
+/// something else.
+fn says_of_one(node: &str, is: Option<&Kind>, has_rect: bool) -> Result<(), Refusal> {
+    let Some(is) = is else {
+        return Ok(());
+    };
+    let (kind, props) = kinds::untyped(is).ok_or(no::INCONSISTENT)?;
+    if has_rect && kinds::has_no_rect(kind) {
+        return Err(no::NO_RECTANGLE);
+    }
+    let mut held = kinds::values(&props).filter_map(|(what, value)| kinds::holding(what, value));
+    if held.any(|it| it.node == node) {
+        return Err(no::HOLDS_ITSELF);
+    }
+    needs::goes_together(is)
+}
+
+fn is_beside(node: &str, beside: Option<&String>) -> Result<(), Refusal> {
+    if beside.is_some_and(|it| it == node) {
+        return Err(no::HOLDS_ITSELF);
+    }
+    Ok(())
+}
+
+/// Fails for a node that would be in or after itself.
+fn is_put(node: &str, at: Option<&Spot>) -> Result<(), Refusal> {
+    if at.is_some_and(|it| it.inside.as_deref() == Some(node)) {
+        return Err(no::INSIDE_ITSELF);
+    }
+    is_beside(node, at.and_then(|it| it.after.as_ref()))
 }
 
 /// Whether `text` has only what a person would see where it stands.
@@ -249,6 +309,24 @@ mod tests {
         let why = checked(json!([note("a", ""), note("b", "secret\u{7}")])).unwrap_err();
         assert!(why.message.starts_with("Operation 2: "));
         assert!(!why.message.contains("secret"));
+    }
+
+    /// Each file is read, looked into and copied before anything is written,
+    /// so more than a canvas ever holds are refused before the first.
+    #[test]
+    fn a_batch_brings_in_no_more_files_than_a_canvas_holds() {
+        let brings = |count: usize| {
+            let bring = |nth: usize| {
+                let (asset, file) = (format!("a{nth}"), format!("data/{nth}.png"));
+                json!({ "bring": { "asset": asset, "file": file, "seen": 1 } })
+            };
+            Json::Array((0..count).map(bring).collect())
+        };
+        assert_eq!(checked(brings(64)).unwrap().brings().count(), 64);
+        assert_eq!(reason(brings(65)), "too_many_assets");
+        // Nor does it help to say one of them over and over.
+        let same = vec![brings(1)[0].clone(); 65];
+        assert_eq!(reason(json!(same)), "too_many_assets");
     }
 
     #[test]

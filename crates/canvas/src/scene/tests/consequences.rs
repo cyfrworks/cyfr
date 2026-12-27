@@ -101,12 +101,12 @@ fn a_scene_opens_at_its_own_camera_and_nowhere_once_that_is_gone() {
         told(&[("q", "kind")])
     );
     assert_eq!(
-        board.hand(json!([opens("other", "cam")])).refused(),
-        "node_inconsistent"
+        board.hand(json!([opens("other", "cam")])).changed(),
+        told(&[("cam", "place")])
     );
     board.hand(json!([opens("yard", "cam")])).applied();
     let away = json!([{ "place": { "node": "cam", "at": { "inside": "other" } } }]);
-    assert_eq!(board.hand(away).refused(), "node_inconsistent");
+    assert_eq!(board.hand(away).changed(), told(&[("yard", "opens_at")]));
     board.hand(json!([{ "remove": "cam" }])).applied();
     assert!(
         board
@@ -369,14 +369,61 @@ fn a_part_an_asset_or_a_movement_is_named_only_where_it_is() {
     board.has_picture("data/p.png", 10, 10);
     let image = |asset: &str| json!({ "add": { "node": "p", "is": { "image": { "asset": asset, "says": "It" } } } });
     assert_eq!(
-        board.hand(json!([image("one")])).refused(),
-        "asset_of_another_kind"
+        board.hand(json!([image("one")])).changed(),
+        told(&[("p", "asset")])
     );
     let shown = json!([bring("pic", "data/p.png"), shows("m", "pic")]);
     assert_eq!(board.hand(shown).refused(), "asset_of_another_kind");
     board
         .hand(json!([bring("pic", "data/p.png"), image("pic")]))
         .applied();
+}
+
+/// An image shows another picture once it is given one, as large as that is.
+#[test]
+fn an_image_shows_the_picture_it_is_given() {
+    let mut board = Board::default();
+    board.has_picture("data/small.png", 10, 10);
+    board.has_picture("data/wide.png", 50, 20);
+    let image =
+        json!({ "add": { "node": "i", "is": { "image": { "asset": "small", "says": "A dot" } } } });
+    board
+        .hand(json!([bring("small", "data/small.png"), image]))
+        .applied();
+    assert_eq!(board.rect("i"), [0, 0, 10, 10]);
+    let wide =
+        json!({ "set": { "node": "i", "to": { "image": { "asset": "wide", "says": "A line" } } } });
+    board
+        .hand(json!([bring("wide", "data/wide.png"), wide]))
+        .applied();
+    let is = json!(board.view("i"))["is"]["image"].clone();
+    assert_eq!(is, json!({ "asset": "wide", "says": "A line" }));
+    assert_eq!(board.rect("i"), [0, 0, 50, 20]);
+    board.hand(json!([{ "undo": 2 }])).applied();
+    assert_eq!(board.rect("i"), [0, 0, 10, 10]);
+}
+
+/// A model with no file left has no parts to say anything of.
+#[test]
+fn a_model_without_its_file_lets_fall_what_was_said_of_its_parts() {
+    let mut board = held();
+    let recipe = json!({ "set": { "node": "m", "to": { "model": { "recipe": { "made_with": "g", "source": "" } } } } });
+    board.hand(json!([recipe])).applied();
+    let before = board.timeless();
+    let without = json!([{ "set": { "node": "m", "without": ["asset"] } }]);
+    let fell = told(&[
+        ("m", "parts.0"),
+        ("m", "parts.2"),
+        ("m", "parts.4"),
+        ("foot", "about"),
+        ("lid", "about"),
+        ("nameless", "about"),
+    ]);
+    assert_eq!(board.hand(without).applied(), fell);
+    let m = board.doc.get(&id("m")).unwrap();
+    assert_eq!((m.value("asset"), m.value("parts")), (None, None));
+    board.hand(json!([{ "undo": 3 }])).applied();
+    assert_eq!(board.timeless(), before);
 }
 
 /// A result fits its source, or it is not taken, whoever brings it.
@@ -522,7 +569,10 @@ fn a_measure_is_as_long_as_its_ends_are_apart_now() {
     board.hand(along).applied();
     assert_eq!(board.view("len").length, Some(4_000));
     let elsewhere = json!([scene("other"), measure("other", "far")]);
-    assert_eq!(board.hand(elsewhere).refused(), "node_inconsistent");
+    assert_eq!(
+        board.hand(elsewhere).changed(),
+        told(&[("a", "place"), ("b", "place")])
+    );
     let no_point = inside(
         "yard",
         json!({ "add": { "node": "n", "is": { "measure": {

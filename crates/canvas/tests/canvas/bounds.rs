@@ -14,6 +14,10 @@ use super::support::*;
 
 const NODES: usize = 5_000;
 const INSIDE: usize = 499;
+const MODELS: usize = 64;
+/// How long the name of a part is beside its two first letters, where 4,096
+/// of them come to as much as a file may have.
+const LONG: usize = 62;
 
 fn inside(group: usize, nth: usize, words: &str) -> Json {
     json!({ "add": {
@@ -129,4 +133,118 @@ async fn a_full_canvas_is_drawn_on_and_read_in_time() {
     assert!(change < Duration::from_millis(50), "{told:?}");
     assert!(page < Duration::from_millis(20), "{pages:?}");
     assert!(piece < Duration::from_millis(5), "{pieces:?}");
+}
+
+/// How long `caller` is about each of `of` on `thread`, the least of a few
+/// times: a page, a batch, an act and an item of the stream.
+async fn all_that_read_it(home: &Home, thread: ThreadRef) -> [(&'static str, Duration); 4] {
+    let caller = &home.alice;
+    let mut least = [Duration::MAX; 4];
+    let mut follows = home.changes(caller, thread, None).await.unwrap();
+    for nth in 0..5 {
+        let base = home.revision(caller, thread).await;
+        let face = home.node(caller, thread, "b").await["face"].clone();
+        let press =
+            json!({ "thread": thread, "node": "b", "seen": face, "did": { "pressed": {} } });
+        let mut took = Vec::new();
+        let began = Instant::now();
+        home.read(caller, json!({ "thread": thread }))
+            .await
+            .is("canvas");
+        took.push(began.elapsed());
+        let ops = json!([text("n", &nth.to_string())]);
+        let began = Instant::now();
+        home.apply(caller, batch(thread, base, ops))
+            .await
+            .is("applied");
+        took.push(began.elapsed());
+        let began = Instant::now();
+        while follows.next().await.unwrap().seq.0 <= base {}
+        took.push(began.elapsed());
+        let began = Instant::now();
+        home.acts(caller, raw(&press)).await.is("acted");
+        took.push(began.elapsed());
+        least = std::array::from_fn(|at| least[at].min(took[at]));
+    }
+    let [page, batch, item, act] = least;
+    [
+        ("a page", page),
+        ("a batch", batch),
+        ("its change", item),
+        ("an act", act),
+    ]
+}
+
+/// As the test above, and run as it is.
+///
+/// A canvas of as many models as one holds, each of as many parts as a file
+/// has and as long names as they may have, is one of a few nodes to whoever
+/// does not ask what a part is called.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a speed is of an optimised build on a machine that is not busy"]
+async fn what_models_call_their_parts_costs_nobody_who_does_not_ask() {
+    let home = Home::new().await;
+    let button = json!({ "add": { "node": "b", "is": { "button": { "label": "Go" } } } });
+    home.draws(&home.alice, home.own, json!([button, note("n", "x")]))
+        .await;
+    let without = all_that_read_it(&home, home.own).await;
+    for nth in 0..MODELS {
+        let path = format!("data/{nth}.glb");
+        let glb = parts_named((0..4_096).map(|part| format!("{nth:02}{part:-<LONG$}")));
+        let seen = home.writes(&home.alice, &path, glb).await;
+        let ops = json!([{ "bring": { "asset": format!("a{nth}"), "file": path, "seen": seen } }]);
+        home.draws(&home.alice, home.own, ops).await;
+    }
+    let with = all_that_read_it(&home, home.own).await;
+    for ((what, without), (_, with)) in without.into_iter().zip(with) {
+        println!("took {without:?} without models, {with:?} with: {what}");
+        assert!(
+            with < without + Duration::from_millis(20),
+            "{what}: {with:?}"
+        );
+    }
+}
+
+/// As the test above, and run as it is.
+///
+/// Whatever fills a canvas goes at once and comes back at once: everything
+/// else that writes in the home waits for either.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a speed is of an optimised build on a machine that is not busy"]
+async fn all_of_a_canvas_is_removed_and_comes_back_in_time() {
+    let home = Home::new().await;
+    let (caller, thread) = (&home.alice, home.own);
+    let all = json!({ "add": { "node": "all", "is": { "group": {} } } });
+    let within = |at: &str, mut op: Json| {
+        op["add"]["at"] = json!({ "inside": at });
+        op
+    };
+    home.draws(caller, thread, json!([all])).await;
+    let groups =
+        (0..9).map(|nth| json!({ "add": { "node": format!("g{nth}"), "is": { "group": {} } } }));
+    home.draws(caller, thread, groups.map(|it| within("all", it)).collect())
+        .await;
+    for group in 0..9 {
+        let ops: Vec<Json> = (0..500)
+            .map(|nth| within(&format!("g{group}"), note(&format!("n{group}_{nth}"), "x")))
+            .collect();
+        for ops in ops.chunks(250) {
+            home.draws(caller, thread, json!(ops)).await;
+        }
+    }
+    let mut took = Vec::new();
+    for _ in 0..3 {
+        for ops in [json!([{ "remove": "all" }]), Json::Null] {
+            let base = home.revision(caller, thread).await;
+            let undoes = json!([{ "undo": base }]);
+            let ops = if ops.is_null() { undoes } else { ops };
+            let began = Instant::now();
+            home.apply(caller, batch(thread, base, ops))
+                .await
+                .is("applied");
+            took.push(began.elapsed());
+        }
+    }
+    println!("took 4,510 nodes removed and undone, by turns: {took:?}");
+    assert!(took.iter().all(|it| *it < Duration::from_secs(1)));
 }

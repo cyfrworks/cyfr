@@ -9,6 +9,7 @@ use serde_json::json;
 use super::*;
 use crate::changes::change;
 use crate::scene::bounds as limits;
+use crate::scene::undo::Put;
 use crate::scene::{kinds, layout};
 use crate::tables::LogRow;
 
@@ -146,6 +147,13 @@ fn op() -> impl Strategy<Value = Json> {
         2 => set(a("board"), (a("board"), side).prop_map(|(node, side)| json!({ "align_to": { "node": node, "side": side } }))),
         2 => set(a("board"), (-400i64..400, 1u64..400).prop_map(|(x, w)| json!({ "rect": { "x": x, "w": w } }))),
         2 => set(a("model"), param().prop_map(|param| json!({ "without": [format!("params.{param}")] }))),
+        1 => set(a("model"), param().prop_map(|param| json!({ "to": { "model": { "params": [{ "key": param, "value": 7 }] } } }))),
+        1 => set(a("model"), (0u64..3).prop_map(|part| json!({ "to": { "model": { "parts": [{ "node_index": part, "hidden": true }] } } }))),
+        1 => set(a("board"), Just(json!({ "without": ["align_to"] }))),
+        1 => set(a("connector"), hold("any").prop_map(|from| json!({ "to": { "connector": { "from": from } } }))),
+        1 => set(a("annotation"), hold("model").prop_map(|about| json!({ "to": { "annotation": { "about": about } } }))),
+        1 => set(a("slider"), (a("model"), param()).prop_map(|(node, param)| json!({ "to": { "slider": {
+            "moves": { "node": node, "param": param } } } }))),
         1 => set(a("any"), prop::bool::weighted(0.3).prop_map(|locked| json!({ "locked": locked }))),
         3 => (a("board"), within("holds")).prop_map(|(node, inside)| {
             let at = inside.map_or(json!({}), |inside| json!({ "inside": inside }));
@@ -199,7 +207,7 @@ fn is_whole(board: &Board) -> Result<(), TestCaseError> {
                 }
                 if let Some(part) = holding.part {
                     let asset = held.unwrap().text("asset").unwrap();
-                    prop_assert!(doc.assets[asset].part(part).is_some(), "{} {what}", node.id);
+                    prop_assert!(doc.assets[asset].parts.has(part), "{} {what}", node.id);
                 }
             }
             for asset in kinds::assets(&what, value) {
@@ -215,6 +223,12 @@ fn is_whole(board: &Board) -> Result<(), TestCaseError> {
         prop_assert!(node.inside.as_ref().is_none_or(|it| doc.has(it)));
         prop_assert!(node.changed <= doc.revision && node.made <= node.changed);
         prop_assert!(view::longest(doc, node) <= limits::MAX_NODE);
+        let assets = node
+            .assets
+            .iter()
+            .map(|it| view::bytes(&doc.assets[it].wire()) + 1);
+        let beside = node.weight.bytes as usize + assets.sum::<usize>() + limits::TOLD_BESIDE;
+        prop_assert!(view::longest(doc, node) <= beside);
         let told = serde_json::to_string(&view::view(doc, node).unwrap()).unwrap();
         prop_assert!(told.len() <= view::longest(doc, node));
         prop_assert_eq!(
@@ -239,6 +253,67 @@ fn is_whole(board: &Board) -> Result<(), TestCaseError> {
         prop_assert_eq!(&one.placed, &other.placed, "{}", one.id);
     }
     Ok(())
+}
+
+/// Of each node of `now`, all that it holds and where it is are as they are
+/// `there`, just before an undo, or as they were before what that undoes, and
+/// never what was between. Answers whether all of `pieces` went back.
+fn is_either(now: &Doc, there: &Doc, was: &Doc, pieces: &[Piece]) -> Result<bool, TestCaseError> {
+    for node in now.nodes() {
+        let of = |doc: &'_ Doc| {
+            let found = doc.get(&node.id).filter(|it| it.made == node.made);
+            found.cloned()
+        };
+        let (there, was) = (of(there), of(was));
+        let either = || [&there, &was].into_iter().flatten();
+        prop_assert!(
+            either().any(|it| it.inside == node.inside),
+            "{} place",
+            node.id
+        );
+        let all = either().flat_map(|it| kinds::each(it.props()).map(|(what, _)| what));
+        let all: std::collections::BTreeSet<String> = all.collect();
+        for (what, _) in kinds::each(node.props()) {
+            prop_assert!(all.contains(&what), "{} {}", node.id, what);
+        }
+        for what in all {
+            let is_one = either().any(|it| it.value(&what) == node.value(&what));
+            prop_assert!(is_one, "{} {}", node.id, what);
+        }
+    }
+    // What goes again was not there before, whatever else was done to it.
+    let puts = || pieces.iter().flat_map(|it| &it.puts);
+    let went = |id: &NodeId| {
+        let mut goes = puts().filter_map(|put| match put {
+            Put::Remove { nodes } => Some(nodes),
+            _ => None,
+        });
+        !now.has(id) && goes.any(|nodes| nodes.iter().any(|it| it.id == *id))
+    };
+    let is_back = |put: &Put| match put {
+        Put::Value { node, .. } | Put::Place { node, .. } if went(&node.id) => true,
+        Put::Value {
+            node, what, value, ..
+        } => {
+            let now = now.get(&node.id).filter(|it| it.made == node.made);
+            now.is_some_and(|it| it.value(what) == value.as_ref())
+        }
+        Put::Place { node, inside, .. } => now
+            .get(&node.id)
+            .is_some_and(|it| it.inside.as_ref() == inside.as_ref().map(|it| &it.id)),
+        Put::Restore { nodes } => nodes.iter().all(|it| now.has(&it.node.id)),
+        Put::Remove { nodes } => nodes
+            .iter()
+            .all(|it| now.get(&it.id).is_none_or(|now| now.made != it.made)),
+    };
+    // Of what a batch wrote twice the first says what was there before it.
+    let mut said = std::collections::BTreeSet::new();
+    let puts = puts().filter(|put| match put {
+        Put::Value { node, what, .. } => said.insert((node.id.clone(), what.clone())),
+        Put::Place { node, .. } => said.insert((node.id.clone(), "place".to_owned())),
+        Put::Restore { .. } | Put::Remove { .. } => true,
+    });
+    Ok(puts.filter(|put| !is_back(put)).count() == 0)
 }
 
 /// A quarter of what `PROPTEST_CASES` asks for: each case is many batches.
@@ -302,15 +377,23 @@ proptest! {
         undone in prop::collection::vec(any::<prop::sample::Index>(), 1..6),
     ) {
         let mut board = begun();
+        let mut stood = vec![Doc::default(), board.doc.clone()];
         for (_, back, ops) in batches {
             let base = board.revision().saturating_sub(back);
             board.does(By::hand(person(1)), base, named(&board, &json!(ops)));
+            stood.resize(board.revision() as usize + 1, board.doc.clone());
         }
         for at in undone {
             let at = at.index(board.revision() as usize) as u64 + 1;
-            let before = board.timeless();
+            let (before, there) = (board.timeless(), board.doc.clone());
             match board.hand(json!([{ "undo": at }])) {
-                Came::Applied(_) => is_whole(&board)?,
+                Came::Applied(left) => {
+                    is_whole(&board)?;
+                    let was = &stood[at as usize - 1];
+                    let all_went = is_either(&board.doc, &there, was, &board.kept[&at].1)?;
+                    prop_assert!(all_went || !left.is_empty(), "undo {}", at);
+                    stood.push(board.doc.clone());
+                }
                 Came::Changed(left) => {
                     prop_assert!(!left.is_empty() || board.kept[&at].1.is_empty());
                     prop_assert_eq!(board.timeless(), before);

@@ -11,12 +11,12 @@ use prima::digest::Digest;
 use prima::{Refusal, ScopeSet};
 use serde_json::{Map, Value as Json, json};
 
-use crate::ops::canvas::{Add, Kind, Media, Op, OutlinedKind, Place, Set};
+use crate::ops::canvas::{Add, Kind, Op, OutlinedKind, Place, Set};
 use crate::scene::check::Checked;
-use crate::scene::doc::{Asset, By, Doc, Node, Used};
-use crate::scene::draft::{Draft, News, Since, Step, Stop};
+use crate::scene::doc::{Asset, By, Doc, Node, Used, Weight};
+use crate::scene::draft::{Draft, MARKS_KEPT, News, Since, Step, Stop};
 use crate::scene::refusals::{self as no, at};
-use crate::scene::undo::{self, Piece};
+use crate::scene::undo::{self, Piece, Put};
 use crate::scene::{bounds, digests, kinds, layout, needs};
 
 /// What a batch comes to.
@@ -87,7 +87,6 @@ pub(crate) fn apply(
     let mut draft = Draft::new(doc, by, Since::Read(batch.base()), sources);
     draft.known.clone_from(batch.known());
     let mut brought = brought.into_iter();
-    let mut brings = BTreeSet::new();
     for (nth, op) in batch.ops().iter().enumerate() {
         let step = match op {
             Op::Add(add) => draft.add(add),
@@ -97,24 +96,57 @@ pub(crate) fn apply(
             Op::Bring(_) => brought
                 .next()
                 .ok_or(Stop::Refused(no::INCONSISTENT))
-                .and_then(|asset| {
-                    brings.insert(asset.id.clone());
-                    draft.bring(asset)
-                }),
+                .and_then(|asset| draft.bring(asset)),
             Op::Undo(_) => Err(no::UNDO_ALONE.into()),
         };
         draft.settles(step).map_err(|why| at(nth, why))?;
     }
     if draft.stops.is_empty() {
         draft.holds_results();
-        let missing = draft.without_parts();
-        let missing = missing.iter().map(|(id, what)| draft.news(id, what, 0, by));
-        draft.stops = draft.stops.iter().cloned().chain(missing).collect();
+        let missing = draft.without_parts().into_iter();
+        let missing: Vec<_> = missing
+            .map(|(id, what)| draft.news(&id, &what, 0, by))
+            .collect();
+        draft.stops.extend(missing);
     }
-    if !draft.stops.is_empty() {
-        return Ok(draft.changed());
+    draft.done()
+}
+
+/// Every asset that `batch` may ask the names of, on the canvas `doc`: those a
+/// model of its changes from and to, and that of a model whose movement it
+/// says. They are read for it before it is done.
+pub(crate) fn asks_names(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<String> {
+    let mut asked: BTreeSet<&str> = BTreeSet::new();
+    let shows = |node: &str| doc.get(&NodeId::parse(node).ok()?)?.text("asset");
+    for op in batch.ops() {
+        let (node, is) = match op {
+            Op::Add(add) => (&add.node, Some(&add.is)),
+            Op::Set(set) => (&set.node, set.to.as_ref()),
+            Op::Place(_) | Op::Remove(_) | Op::Bring(_) | Op::Undo(_) => continue,
+        };
+        if let Some(Kind::Model(model)) = is
+            && (model.asset.is_some() || model.plays.is_some())
+        {
+            asked.extend(model.asset.as_deref());
+            asked.extend(shows(node));
+        }
     }
-    draft.done(brings).map(|done| Outcome::Done(Box::new(done)))
+    let Kept::There { pieces, .. } = kept else {
+        return asked.into_iter().map(str::to_owned).collect();
+    };
+    for put in pieces.iter().flat_map(|it| &it.puts) {
+        match put {
+            Put::Value {
+                node, what, value, ..
+            } if what == "asset" || what == "plays" => {
+                asked.extend(shows(node.id.as_str()));
+                let asset = value.as_ref().filter(|_| what == "asset");
+                asked.extend(asset.and_then(Json::as_str));
+            }
+            _ => {}
+        }
+    }
+    asked.into_iter().map(str::to_owned).collect()
 }
 
 fn undoes(doc: Doc, undone: u64, writing: Writing, kept: Kept) -> Result<Outcome, Refusal> {
@@ -134,8 +166,7 @@ fn undoes(doc: Doc, undone: u64, writing: Writing, kept: Kept) -> Result<Outcome
         draft.stops = std::mem::take(&mut draft.replaced);
         return Ok(draft.changed());
     }
-    let done = draft.done(BTreeSet::new())?;
-    Ok(Outcome::Done(Box::new(done)))
+    draft.done()
 }
 
 /// What a person did with the control `control`, as `used` says: it writes one
@@ -150,20 +181,20 @@ pub(crate) fn writes(
     let mut draft = Draft::new(doc, writing.by, since, writing.sources);
     if let Some((id, what, value)) = writes {
         let step = draft.touches(id, what);
-        let step = step.and_then(|()| draft.puts(id, what, Some(value)));
+        let step = step.map(|()| draft.puts(id, what, Some(value)));
         draft.settles(step)?;
     }
     if !draft.stops.is_empty() {
         return Ok(draft.changed());
     }
-    if let Some(mut node) = draft.doc.get(control).cloned() {
-        node.used = Some(used);
-        draft.doc.put(node);
-        draft.is_seen_anew(control);
-    }
-    let done = draft.done(BTreeSet::new())?;
-    Ok(Outcome::Done(Box::new(done)))
+    draft.doc.change(control, |node| node.used = Some(used));
+    draft.is_seen_anew(control);
+    draft.done()
 }
+
+/// How often one batch is tried without something it wrote, to say what of it
+/// does not go with the rest. Past that it is told all it wrote there.
+const TRIES: usize = 256;
 
 impl Draft {
     fn changed(mut self) -> Outcome {
@@ -171,7 +202,7 @@ impl Draft {
         self.doc.back_to(0);
         Outcome::Changed {
             doc: Box::new(self.doc),
-            newer: self.stops,
+            newer: self.stops.news,
             touched: self.touched,
         }
     }
@@ -237,17 +268,13 @@ impl Draft {
         if let Some(align) = &set.align_to {
             self.writes_one(&id, "align_to", Some(untyped(align)?))?;
         }
-        // A result and what it says it was made from are one claim, and go
-        // back as one, with whatever was carried over to it.
-        let asset = to.remove("asset").filter(|_| kind == OutlinedKind::Model);
-        if let Some(asset) = asset.as_ref().and_then(Json::as_str) {
+        // What a model shows takes with it all that is said of its parts.
+        if kind == OutlinedKind::Model
+            && let Some(asset) = to.remove("asset")
+        {
             self.touches(&id, "asset")?;
-            self.names(&id, "asset", &Json::from(asset))?;
-            self.reassigns(&id, asset)?;
-            if let Some(made_from) = to.remove("made_from") {
-                self.touches(&id, "made_from")?;
-                self.puts(&id, "made_from", Some(made_from))?;
-            }
+            self.names((&id, kind), "asset", &asset)?;
+            self.reassigns(&id, asset.as_str())?;
             self.seals();
         }
         for (name, value) in to {
@@ -272,10 +299,11 @@ impl Draft {
 
     fn writes_one(&mut self, id: &NodeId, what: &str, value: Option<Json>) -> Step<()> {
         self.touches(id, what)?;
-        if let Some(value) = &value {
-            self.names(id, what, value)?;
+        let kind = self.doc.get(id).map(|node| node.kind);
+        if let Some((value, kind)) = value.as_ref().zip(kind) {
+            self.names((id, kind), what, value)?;
         }
-        self.puts(id, what, value)?;
+        self.puts(id, what, value);
         self.seals();
         Ok(())
     }
@@ -296,10 +324,10 @@ impl Draft {
     /// Takes `what` out of the node `id`, and with a parameter every control
     /// that moves it.
     fn takes_out(&mut self, id: &NodeId, kind: OutlinedKind, what: &str) -> Step<()> {
-        if !kinds::may_be_without(kind, what) {
-            return Err(no::WITHOUT.into());
-        }
         let node = self.named(id)?;
+        if !kinds::may_be_without(kind, what) {
+            return Err(self.is_told_or(id, "kind", no::WITHOUT));
+        }
         let whole = if kinds::is_keyed(what) {
             let entries = kinds::each(node.props()).map(|(it, _)| it);
             let of_it = |it: &String| it.split_once('.').is_some_and(|(list, _)| list == what);
@@ -312,9 +340,22 @@ impl Draft {
                 self.removes(&[moved_by])?;
                 self.seals();
             }
-            self.writes_one(id, &what, None)?;
+            if kind == OutlinedKind::Model && what == "asset" {
+                self.touches(id, "asset")?;
+                self.reassigns(id, None)?;
+                self.seals();
+            } else {
+                self.writes_one(id, &what, None)?;
+            }
         }
         Ok(())
+    }
+
+    /// The node `id` as `what`, for one that somebody drew before. Of one that
+    /// the batch adds itself `why` says nothing but what its writer wrote.
+    fn is_told_or(&self, id: &NodeId, what: &str, why: Refusal) -> Stop {
+        let node = self.doc.get(id).filter(|_| !self.is_own(id));
+        node.map_or(why.into(), |node| self.is_other(node, what))
     }
 
     /// The controls that move the parameter `what` of `id`.
@@ -337,28 +378,50 @@ impl Draft {
         let (kind, was_in_scene) = (node.kind, self.doc.is_in_scene(&id));
         let (inside, order) = self.spot(&id, kind, Some(&place.at))?;
         if let Some(inside) = &inside {
-            let below = self.doc.below(&id);
-            if *inside == id || below.iter().any(|it| it.id == *inside) {
-                return Err(no::INSIDE_ITSELF.into());
-            }
+            self.is_outside(inside, &id)?;
         }
         // What either holds never goes from the one to the other.
         let scene = inside.as_ref().and_then(|it| self.doc.scene_of(it));
         if scene.is_some() != was_in_scene {
-            return Err(no::NOT_HELD.into());
+            let container = inside.as_ref().filter(|it| !self.is_own(it));
+            return Err(self.is_told_or(container.unwrap_or(&id), "kind", no::NOT_HELD));
         }
         self.touches(&id, "place")?;
-        self.moves(&id, inside, order)
+        self.moves(&id, inside, order);
+        Ok(())
+    }
+
+    /// Fails if `inside` is anywhere in `id`: as the first that somebody put
+    /// there before, or as what its writer wrote where the batch put them all.
+    fn is_outside(&self, inside: &NodeId, id: &NodeId) -> Step<()> {
+        let above = self
+            .doc
+            .get(inside)
+            .into_iter()
+            .chain(self.doc.above(inside));
+        let within: Vec<&Node> = above.take_while(|it| it.id != *id).collect();
+        let top = within.last().and_then(|it| it.inside.as_ref());
+        if inside != id && top != Some(id) {
+            return Ok(());
+        }
+        let is_new = |it: &&&Node| it.mark("place").is_some_and(|it| it.at == self.revision);
+        let stored = within.iter().find(|it| !is_new(it));
+        Err(stored.map_or(no::INSIDE_ITSELF.into(), |it| {
+            Stop::News(self.is_elsewhere(it))
+        }))
     }
 
     fn remove(&mut self, id: &str) -> Step<()> {
         let id = Self::id(id)?;
         self.touched.insert(id.clone());
         self.named(&id)?;
-        self.removes(&[id])
+        self.removes(std::slice::from_ref(&id))?;
+        self.removed.insert(id);
+        Ok(())
     }
 
     fn bring(&mut self, asset: Asset) -> Step<()> {
+        self.brings.insert(asset.id.clone());
         match self.doc.assets.get(&asset.id) {
             Some(held) if held.blob != asset.blob => Err(no::ASSET_TAKEN.into()),
             // It is there, from whoever brought it first, and from these.
@@ -401,7 +464,7 @@ impl Draft {
             let last = marks.map(|(_, mark)| mark).max_by_key(|mark| mark.at);
             let (at, by) = last.map_or((0, self.by), |it| (it.at.min(self.doc.revision), it.by));
             let news = self.news(id, "made_from", at, by);
-            self.stops.push(news);
+            self.stops.hears(news);
         }
         self.results = results;
     }
@@ -416,15 +479,12 @@ impl Draft {
             for (what, value) in kinds::each(node.props()).filter(|(what, _)| written(what)) {
                 let is_there = match what.as_str() {
                     "plays" => asset.is_some_and(|it| {
-                        it.plays
-                            .iter()
-                            .any(|name| Some(name.as_str()) == value.as_str())
+                        let mut plays = it.names().plays.iter();
+                        plays.any(|name| Some(name.as_str()) == value.as_str())
                     }),
                     _ if what.starts_with("parts.") => {
                         let index = value.get("node_index").and_then(Json::as_u64);
-                        asset
-                            .zip(index)
-                            .is_some_and(|(it, at)| it.part(at).is_some())
+                        asset.zip(index).is_some_and(|(it, at)| it.parts.has(at))
                     }
                     _ => true,
                 };
@@ -469,38 +529,189 @@ impl Draft {
     /// Raises when the node `id` changed: it is told otherwise now, and
     /// nobody wrote any of it. Who wrote it last is who did before, so nobody
     /// who presses something is said to have drawn it.
-    fn is_seen_anew(&mut self, id: &NodeId) {
-        if let Some(node) = self.doc.get(id) {
-            let mut node = node.clone();
-            node.changed = self.revision;
-            self.doc.put(node);
+    pub(crate) fn is_seen_anew(&mut self, id: &NodeId) {
+        let revision = self.revision;
+        self.doc.change(id, |node| node.changed = revision);
+    }
+
+    /// Holds every node of the batch, and all of them together, to what any
+    /// canvas is held to (§4.1). What the batch alone says wrong is refused.
+    /// Whatever depends on what somebody drew before is told as that, since a
+    /// refusal says to nobody what it was worked out from.
+    fn holds_together(&mut self) -> Result<(), Refusal> {
+        let (mut told, mut tries) = (Vec::new(), TRIES);
+        let before = self.doc.before();
+        for id in &self.touched {
+            let Some(node) = self.doc.get(id) else {
+                continue;
+            };
+            let in_scene = self.doc.is_in_scene(id);
+            let Err(why) = needs::hold(node, in_scene) else {
+                continue;
+            };
+            // It is a bound, which says how much there may be of anything.
+            if why == no::ENTRIES {
+                return Err(why);
+            }
+            if let Some(was) = before.get(id).copied().flatten() {
+                told.extend(self.goes_against((was, node), in_scene, &mut tries));
+                continue;
+            }
+            let mut above = self.doc.above(id);
+            let stored = above.find(|it| !self.is_own(&it.id));
+            match stored.filter(|_| needs::hold(node, !in_scene).is_ok()) {
+                Some(container) => told.push(self.news_of(container, "kind")),
+                None => return Err(why),
+            }
         }
+        for wrong in needs::misnamed(&self.doc, &self.touched, &self.restored) {
+            let stands = self.stands_against(&wrong);
+            if stands.is_empty() {
+                return Err(wrong.why);
+            }
+            told.extend(stands);
+        }
+        for ring in layout::rings(&self.doc, &self.touched) {
+            let stored = ring.iter().filter(|id| !self.is_own(id));
+            let stored: Vec<_> = stored.filter_map(|id| self.doc.get(id)).collect();
+            if stored.is_empty() {
+                return Err(no::COMES_BACK);
+            }
+            told.extend(
+                stored
+                    .into_iter()
+                    .flat_map(|it| self.is_placed_by(it, &ring)),
+            );
+        }
+        drop(before);
+        self.stops.extend(told);
+        Ok(())
+    }
+
+    /// `node` as `what`, for being what it is.
+    fn news_of(&self, node: &Node, what: &str) -> News {
+        self.news(&node.id, what, node.changed, node.by)
+    }
+
+    /// What the batch wrote of the node that was `was`, and that does not go
+    /// with the rest of it: each thing without which it would. Where no one
+    /// thing is that, all it wrote there.
+    fn goes_against(
+        &self,
+        (was, node): (&Node, &Node),
+        in_scene: bool,
+        tries: &mut usize,
+    ) -> Vec<News> {
+        let marks = node.bag.held().marks.iter();
+        let written = marks.filter(|(what, mark)| mark.at == self.revision && *what != "place");
+        let written: Vec<&String> = written.map(|(what, _)| what).collect();
+        let is_it = |what: &&&String| {
+            if *tries == 0 {
+                return false;
+            }
+            *tries -= 1;
+            let mut without = node.clone();
+            let mark = was.mark(what).or(node.mark(what)).copied();
+            if let Some(mark) = mark {
+                without.writes(what, was.value(what).cloned(), mark, None);
+            }
+            needs::hold(&without, in_scene).is_ok()
+        };
+        let mut alone: Vec<&String> = written.iter().filter(is_it).copied().collect();
+        if alone.is_empty() {
+            alone = written;
+        }
+        let told = alone.into_iter().map(|what| {
+            let (at, by) = was.mark(what).map_or((0, self.by), |it| (it.at, it.by));
+            self.news(&node.id, what, at, by)
+        });
+        told.collect()
+    }
+
+    /// What somebody drew before that `wrong` does not go with: what says it,
+    /// if that was there, or where its ends are. Nothing where the batch says
+    /// all of it.
+    fn stands_against(&self, wrong: &needs::Misnamed) -> Vec<News> {
+        let Some(node) = self.doc.get(&wrong.node) else {
+            return Vec::new();
+        };
+        let mark = node.mark(&wrong.what);
+        if let Some(mark) = mark.filter(|mark| mark.at != self.revision) {
+            return vec![self.news(&node.id, &wrong.what, mark.at, mark.by)];
+        }
+        let held = wrong.held.as_ref().and_then(|id| self.doc.get(id));
+        // A scene opens at a camera of its own wherever it is itself.
+        let node = (wrong.what != "opens_at").then_some(node);
+        let ends = [node, held].into_iter().flatten();
+        // Each by the first thing that somebody drew on the way out to where
+        // it is.
+        let told = ends.filter_map(|end| {
+            let mut way = [end].into_iter().chain(self.doc.above(&end.id));
+            let stored = way.find(|it| !self.is_own(&it.id))?;
+            Some(self.is_elsewhere(stored))
+        });
+        told.collect()
+    }
+
+    /// Each property of `node` that has it placed by one of `ring`.
+    fn is_placed_by<'n>(
+        &'n self,
+        node: &'n Node,
+        ring: &'n BTreeSet<NodeId>,
+    ) -> impl Iterator<Item = News> {
+        let what = ["align_to", "from", "to"].into_iter();
+        let there = what.filter_map(|what| {
+            let holding = kinds::holding(what, node.value(what)?)?;
+            let is_of_it = ring.iter().any(|id| id.as_str() == holding.node);
+            Some((what, node.mark(what).filter(|_| is_of_it)?))
+        });
+        there.map(|(what, mark)| {
+            let is_new = mark.at == self.revision;
+            let (at, by) = if is_new {
+                (0, self.by)
+            } else {
+                (mark.at, mark.by)
+            };
+            self.news(&node.id, what, at, by)
+        })
+    }
+
+    /// Works out what each node of the batch weighs. What a shape leaves
+    /// standing takes long to work out, and never is here where anybody knew
+    /// it before.
+    fn weighs(&mut self) -> Result<(), Refusal> {
+        let before = self.doc.before();
+        let nodes = self.touched.iter().filter_map(|id| self.doc.get(id));
+        let weighed = nodes.map(|node| {
+            let was = before.get(&node.id).copied().flatten();
+            let weight = bounds::weigh(node, was, &self.known)?;
+            Ok((node.id.clone(), weight))
+        });
+        let weighed: Vec<(NodeId, Weight)> = weighed.collect::<Result<_, Refusal>>()?;
+        let forgotten = self.revision.saturating_sub(MARKS_KEPT);
+        for (id, weight) in weighed {
+            self.doc.change(&id, |node| {
+                node.weight = weight;
+                node.forgets(forgotten);
+            });
+        }
+        Ok(())
     }
 
     /// Holds what the batch leaves to every rule, and lays it out.
-    fn done(mut self, brought: BTreeSet<String>) -> Result<Done, Refusal> {
-        for id in &self.touched {
-            if let Some(node) = self.doc.get(id) {
-                needs::hold(&self.doc, node)?;
-            }
+    fn done(mut self) -> Result<Outcome, Refusal> {
+        if self.stops.is_empty() && !self.is_held {
+            self.holds_together()?;
         }
-        let weighed: Vec<Node> = self
-            .touched
-            .iter()
-            .filter_map(|id| self.doc.get(id).cloned())
-            .collect();
-        for mut node in weighed {
-            let was = self.doc.before().get(&node.id).copied().flatten();
-            node.weight = bounds::weigh(&node, was, &self.known)?;
-            self.doc.put(node);
+        if !self.stops.is_empty() {
+            return Ok(self.changed());
         }
-        needs::hold_names(&self.doc, &self.touched)?;
-        layout::check(&self.doc, &self.touched)?;
+        self.weighs()?;
         self.ripples();
         for id in layout::lay(&mut self.doc, &self.touched) {
             self.is_seen_anew(&id);
         }
-        bounds::hold(&self.doc, &brought)?;
+        bounds::hold(&self.doc, &self.brings)?;
         let pieces = self.undoing();
         // What came and went within the batch was never there to anyone.
         let touched = self.doc.before().into_iter();
@@ -511,30 +722,19 @@ impl Draft {
                 bounds::fits(&self.doc, node)?;
             }
         }
-        Ok(Done {
+        Ok(Outcome::Done(Box::new(Done {
             revision: self.revision,
             by: self.by,
-            replaced: self.replaced,
+            replaced: self.replaced.news,
             pieces,
             touched,
-            brought,
+            brought: self.brings,
             doc: self.doc,
-        })
+        })))
     }
 }
 
 /// A part of an operation as the JSON a node keeps.
 fn untyped(value: &impl serde::Serialize) -> Step<Json> {
     serde_json::to_value(value).map_err(|_| no::INCONSISTENT.into())
-}
-
-/// Whether a node of `kind` may show an asset of `media`.
-pub(crate) const fn shows(kind: OutlinedKind, what_is_texture: bool, media: Media) -> bool {
-    match (kind, media) {
-        (OutlinedKind::Model, Media::Glb | Media::Vrm) => !what_is_texture,
-        (_, Media::Glb | Media::Vrm) => false,
-        (OutlinedKind::Image, Media::Ktx2) => false,
-        (OutlinedKind::Model, _) => what_is_texture,
-        _ => true,
-    }
 }

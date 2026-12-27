@@ -313,10 +313,8 @@ fn no_change_is_longer_than_a_frame_holds() {
         let filled = |more: usize| {
             let (mut filled, mut one) = (board.clone(), note.clone());
             one.id = id("filler");
-            one.changes(|held| {
-                let props = json!({ "text": "x".repeat(more) });
-                held.props = props.as_object().unwrap().clone();
-            });
+            let mark = *one.mark("text").unwrap();
+            one.writes("text", Some("x".repeat(more).into()), mark, None);
             filled.doc.put(one);
             item(&filled, gone)
         };
@@ -338,4 +336,29 @@ fn no_change_is_longer_than_a_frame_holds() {
             most.1
         );
     }
+}
+
+/// Whatever follows from an operation counts with it, so that no batch keeps
+/// whoever else writes waiting for longer than a full canvas takes.
+#[test]
+fn a_batch_changes_no_more_than_the_home_waits_for() {
+    let mut board = Board::default();
+    let rows: Vec<Json> = (0..200)
+        .map(|nth| json!({ "key": format!("r{nth}") }))
+        .collect();
+    for nth in 0..101 {
+        let table = json!({ "columns": [{ "key": "c" }], "rows": rows });
+        board
+            .hand(json!([{ "add": { "node": format!("t{nth}"), "is": { "table": table } } }]))
+            .applied();
+    }
+    let without = |count: usize| -> Json {
+        let each = (0..count).map(|nth| format!("t{nth}"));
+        each.map(|node| json!({ "set": { "node": node, "without": ["rows"] } }))
+            .collect()
+    };
+    assert_eq!(board.hand(without(101)).refused(), "batch_does_too_much");
+    board.hand(without(100)).applied();
+    // Whatever was done is undone.
+    assert_eq!(board.hand(json!([{ "undo": 102 }])).applied(), []);
 }

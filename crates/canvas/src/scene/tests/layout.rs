@@ -130,10 +130,12 @@ fn nothing_in_a_scene_has_a_rectangle_and_a_connector_ends_at_the_scene() {
         .applied();
     assert_eq!(board.view("q").rect, None);
     assert_eq!(board.rect("k"), [100, 100, 1_220, 100]);
-    let rect = json!([{ "set": { "node": "q", "rect": { "x": 1 } } }]);
-    assert_eq!(board.hand(rect).refused(), "node_has_no_rectangle");
-    let rect = json!([{ "set": { "node": "k", "rect": { "x": 1 } } }]);
-    assert_eq!(board.hand(rect).refused(), "node_has_no_rectangle");
+    for node in ["q", "k"] {
+        let rect = json!([{ "set": { "node": node, "rect": { "x": 1 } } }]);
+        assert_eq!(board.hand(rect).changed(), told(&[(node, "rect")]));
+    }
+    let own = json!([at(connector("l", "n", "q"), 1, 1)]);
+    assert_eq!(board.hand(own).refused(), "node_has_no_rectangle");
 }
 
 #[test]
@@ -154,7 +156,8 @@ fn a_connector_on_another_comes_after_it_and_none_comes_back() {
     );
     let back =
         json!([{ "set": { "node": "zz", "to": { "connector": { "to": { "node": "aa" } } } } }]);
-    assert_eq!(board.hand(back).refused(), "chain_comes_back");
+    let both = told(&[("aa", "from"), ("zz", "to")]);
+    assert_eq!(board.hand(back).changed(), both);
 }
 
 #[test]
@@ -179,11 +182,9 @@ fn two_that_were_moved_apart_are_each_where_they_were_written_to_be() {
 
 /// `[w, h]` as `node` is written to be, in the canvas `doc` as it is.
 fn sized(doc: &mut Doc, node: &str, w: u64) {
-    let mut node = doc.get(&id(node)).unwrap().clone();
-    node.changes(|held| {
-        held.props.insert("rect".to_owned(), json!({ "w": w }));
-    });
-    doc.put(node);
+    let id = id(node);
+    let mark = *doc.get(&id).unwrap().mark("place").unwrap();
+    doc.writes(&id, "rect", Some(json!({ "w": w })), mark, None);
 }
 
 /// A change goes up from one container to the next, and no further than the

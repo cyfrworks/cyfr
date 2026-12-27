@@ -12,7 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use prima::Refusal;
 use prima::canvas::NodeId;
 
 use crate::ops::canvas::{
@@ -21,7 +20,6 @@ use crate::ops::canvas::{
 };
 use crate::scene::doc::{Doc, Node};
 use crate::scene::kinds;
-use crate::scene::refusals as no;
 
 const PAD: i64 = 16;
 const GAP: i64 = 8;
@@ -532,40 +530,77 @@ fn beside_of(
     }
 }
 
-/// Fails for an alignment or a connector of the batch that comes back to
-/// itself: neither would be anywhere.
-pub(crate) fn check(doc: &Doc, touched: &BTreeSet<NodeId>) -> Result<(), Refusal> {
-    if touched.iter().any(|id| comes_back(doc, id)) {
-        return Err(no::COMES_BACK);
-    }
-    Ok(())
+/// How far a node was seen: when it was, the first it comes back to, and
+/// whether what it is placed by is still being gone through.
+struct Seen {
+    nth: usize,
+    first: usize,
+    is_open: bool,
 }
 
-/// Whether what `id` is placed by is placed by `id`.
-pub(crate) fn comes_back(doc: &Doc, id: &NodeId) -> bool {
-    let mut at = id.clone();
-    for _ in 0..doc.len() {
-        let Some(next) = aligned_to(doc, &at) else {
-            break;
-        };
-        if next == *id {
-            return true;
+/// Every ring of nodes, one of them of `touched`, where each is placed by the
+/// next: none of those would be anywhere. A node and a way from it are gone
+/// through once, however many of them were touched.
+pub(crate) fn rings(doc: &Doc, touched: &BTreeSet<NodeId>) -> Vec<BTreeSet<NodeId>> {
+    let placed_by = |id: &NodeId| -> Vec<NodeId> {
+        let beside = aligned_to(doc, id).into_iter();
+        beside.chain(connected(doc, id)).collect()
+    };
+    let (mut seen, mut open) = (BTreeMap::<NodeId, Seen>::new(), Vec::new());
+    let mut rings = Vec::new();
+    for start in touched {
+        let mut path: Vec<(NodeId, Vec<NodeId>)> = Vec::new();
+        let mut next = Some(start.clone());
+        loop {
+            if let Some(id) = next.take().filter(|id| !seen.contains_key(id)) {
+                let nth = seen.len();
+                let is_seen = Seen {
+                    nth,
+                    first: nth,
+                    is_open: true,
+                };
+                seen.insert(id.clone(), is_seen);
+                open.push(id.clone());
+                let ways = placed_by(&id);
+                path.push((id, ways));
+            }
+            let Some((id, ways)) = path.last_mut() else {
+                break;
+            };
+            if let Some(to) = ways.pop() {
+                let back = seen.get(&to).filter(|it| it.is_open).map(|it| it.nth);
+                if let Some(at) = seen.get_mut(id) {
+                    at.first = at.first.min(back.unwrap_or(at.first));
+                }
+                next = Some(to);
+                continue;
+            }
+            let id = id.clone();
+            path.pop();
+            let Some(Seen { nth, first, .. }) = seen.get(&id) else {
+                break;
+            };
+            let (nth, first) = (*nth, *first);
+            if let Some(before) = path.last().and_then(|(it, _)| seen.get_mut(it)) {
+                before.first = before.first.min(first);
+            }
+            if first < nth {
+                continue;
+            }
+            // Nothing it is placed by comes back to anything before it.
+            let from = open.iter().rposition(|it| *it == id).unwrap_or(open.len());
+            let ring: BTreeSet<NodeId> = open.drain(from..).collect();
+            for id in &ring {
+                if let Some(it) = seen.get_mut(id) {
+                    it.is_open = false;
+                }
+            }
+            if ring.len() > 1 && ring.iter().any(|id| touched.contains(id)) {
+                rings.push(ring);
+            }
         }
-        at = next;
     }
-    // A chain so long that never came back to this one goes round without it,
-    // and the one it goes round with was touched too.
-    let mut held: Vec<NodeId> = connected(doc, id);
-    let mut seen = BTreeSet::new();
-    while let Some(next) = held.pop() {
-        if next == *id {
-            return true;
-        }
-        if seen.insert(next.clone()) {
-            held.extend(connected(doc, &next));
-        }
-    }
-    false
+    rings
 }
 
 /// What `id` is aligned to, where it has an effect: beside it in the same
@@ -738,13 +773,10 @@ fn lays_board(doc: &mut Doc, moved: &mut BTreeSet<NodeId>) {
 }
 
 fn puts(doc: &mut Doc, id: &NodeId, placed: Option<Placed>, moved: &mut BTreeSet<NodeId>) {
-    let Some(node) = doc.get(id).filter(|node| node.placed != placed) else {
-        return;
-    };
-    let mut node = node.clone();
-    node.placed = placed;
-    moved.insert(id.clone());
-    doc.put(node);
+    if doc.get(id).is_some_and(|node| node.placed != placed) {
+        moved.insert(id.clone());
+        doc.change(id, |node| node.placed = placed);
+    }
 }
 
 /// Lays every connector whose ends, or whose own container, may be somewhere
@@ -769,26 +801,21 @@ fn connects(doc: &mut Doc, touched: &BTreeSet<NodeId>, moved: &mut BTreeSet<Node
         let holders = holders.filter(|it| it.kind == OutlinedKind::Connector);
         next.extend(holders.map(|it| it.id.clone()));
     }
-    // One that ends on another comes after it. None comes back to itself.
-    let mut done: BTreeSet<NodeId> = BTreeSet::new();
-    let mut waits: Vec<NodeId> = asked.into_iter().rev().collect();
-    let mut tries = 0;
-    while let Some(id) = waits.pop() {
-        let first: Vec<NodeId> = connected(doc, &id)
-            .into_iter()
-            .filter(|it| waits.contains(it) && !done.contains(it))
-            .collect();
-        if !first.is_empty() && tries < doc.len() {
-            tries += 1;
-            waits.retain(|it| !first.contains(it));
-            waits.push(id);
-            waits.extend(first);
-            continue;
+    // One that ends on another comes after it. None comes back to itself, and
+    // what was stored so ends where it was begun.
+    let mut begun: BTreeSet<NodeId> = BTreeSet::new();
+    let mut path: Vec<(NodeId, bool)> = asked.iter().map(|id| (id.clone(), false)).collect();
+    while let Some((id, are_placed)) = path.pop() {
+        if are_placed {
+            let placed = connector(doc, &id);
+            puts(doc, &id, placed, moved);
+        } else if begun.insert(id.clone()) {
+            let ends = connected(doc, &id).into_iter();
+            let ends = ends.filter(|it| asked.contains(it) && !begun.contains(it));
+            let ends: Vec<_> = ends.map(|it| (it, false)).collect();
+            path.push((id, true));
+            path.extend(ends);
         }
-        tries = 0;
-        let placed = connector(doc, &id);
-        puts(doc, &id, placed, moved);
-        done.insert(id);
     }
 }
 

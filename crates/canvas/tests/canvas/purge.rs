@@ -6,8 +6,6 @@
 //! table of Canvas's that says of which thread a row is, and no list of them.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use arca::testkit::{by_hand, read_by_hand};
 use arca::{Delivery, Lane, MAX_FAILURES, OutboxRecord, ScopedTx as _, StoreError};
@@ -31,17 +29,7 @@ const TABLES: [&str; 9] = [
     "canvas_told",
 ];
 
-/// A home's folder, which goes with it.
-struct Folder(PathBuf);
-
 impl Folder {
-    fn new() -> Self {
-        static MADE: AtomicUsize = AtomicUsize::new(0);
-        let (process, nth) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
-        let name = format!("cyfr-canvas-{process}-{nth}");
-        Self(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
-    }
-
     /// What `sql` answers, each row as its two columns `name` and `n`.
     fn counts(&self, sql: &str) -> BTreeMap<String, usize> {
         let rows = read_by_hand(&self.0, sql).into_iter();
@@ -67,12 +55,6 @@ impl Folder {
         };
         let counts: Vec<_> = tables.keys().map(count).collect();
         self.counts(&counts.join(" UNION ALL "))
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

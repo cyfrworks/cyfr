@@ -15,10 +15,10 @@ use sanctum::Admitted;
 
 use crate::Parts;
 use crate::apply::draws_on;
-use crate::open::{NOT_FOUND, look};
+use crate::open::look;
 use crate::ops::canvas::{Acted, Asset, Look, NodeView, Outlined};
 use crate::ops::{CanvasRead, CanvasReadAnswer};
-use crate::rows::{load, sound};
+use crate::rows::{load, load_names, sound};
 use crate::scene::doc::{Doc, Node};
 use crate::scene::{pointing, view};
 use crate::tables::{ACTS_AFTER, ActRow, integer};
@@ -58,13 +58,28 @@ pub(crate) async fn read(
     let read = store.read(move |tx| {
         let rows = look(&call, tx, &*parts.threads, call.args().thread)?;
         let thread = call.args().thread.to_string();
-        let doc = load(&rows, &thread, false)?;
+        let mut doc = load(&rows, &thread, false)?;
+        let asked = asks_names(&doc, call.args().of.as_ref());
+        load_names(&rows, &thread, &mut doc, asked)?;
         let acts = |of: ActsOf<'_>| kept_acts(&rows, &thread, of);
         let answer = answers(&call, &doc, &acts)?;
         sound(&doc)?;
         Ok(answer)
     });
     read.await
+}
+
+/// Every asset whose names an answer to `look` goes by.
+fn asks_names(doc: &Doc, look: Option<&Look>) -> Vec<String> {
+    match look {
+        Some(Look::Parts(blob)) => {
+            let blob = Digest::parse(blob).ok();
+            let held = doc.assets.values().filter(|it| Some(it.blob) == blob);
+            held.take(1).map(|it| it.id.clone()).collect()
+        }
+        Some(Look::Pointed(pointing)) => pointing::asks_names(doc, pointing),
+        _ => Vec::new(),
+    }
 }
 
 /// Some of what people did with one control: those after a person's id, and no
@@ -282,7 +297,8 @@ fn acts(
     })
 }
 
-/// What one model of the canvas is made of, by the places of its nodes.
+/// What one model of the canvas is made of, by the places of its nodes. Of
+/// bytes that no asset of it has, or that are no model's, that is nothing.
 fn parts(
     call: &Admitted<CanvasRead>,
     doc: &Doc,
@@ -291,16 +307,24 @@ fn parts(
 ) -> Result<CanvasReadAnswer, Refusal> {
     let digest = Digest::parse(blob).map_err(|_| crate::scene::refusals::DIGEST)?;
     let held: Vec<_> = doc.assets.values().filter(|it| it.blob == digest).collect();
-    let asset = held.first().ok_or(NOT_FOUND)?;
+    let Some(asset) = held.first() else {
+        return Ok(CanvasReadAnswer::Parts {
+            blob: blob.to_owned(),
+            next: None,
+            parts: Vec::new(),
+            plays: Vec::new(),
+        });
+    };
+    let named = &asset.names().plays;
     // Every movement comes before any part.
     let place = |it: &str| it.parse::<u64>().map_err(|_| NO_SUCH_PLACE);
     let (plays, after) = match call.args().after.as_deref() {
-        None => (&asset.plays[..], None),
+        None => (&named[..], None),
         Some(it) => match it.strip_prefix(OF_PLAYS) {
             None => (&[][..], Some(place(it)?)),
             Some(it) => {
                 let told = usize::try_from(place(it)?).ok();
-                let left = told.and_then(|told| asset.plays.get(told..));
+                let left = told.and_then(|told| named.get(told..));
                 (left.unwrap_or_default(), None)
             }
         },
@@ -320,7 +344,7 @@ fn parts(
         told.push(name.clone());
     }
     if told.len() < plays.len() {
-        let ahead = asset.plays.len() - plays.len() + told.len();
+        let ahead = named.len() - plays.len() + told.len();
         return Ok(CanvasReadAnswer::Parts {
             blob: blob.to_owned(),
             next: Some(format!("{OF_PLAYS}{ahead}")),
@@ -328,7 +352,7 @@ fn parts(
             plays: told,
         });
     }
-    let left = asset.parts.iter();
+    let left = asset.told();
     let left = left.filter(|it| after.is_none_or(|after| it.node_index > after));
     let mut left = left.peekable();
     let mut parts: Vec<crate::ops::canvas::Part> = Vec::new();
@@ -338,12 +362,11 @@ fn parts(
             break;
         }
         bytes += long;
-        parts.push((*part).clone());
-        left.next();
+        parts.extend(left.next());
     }
     // Where no part had room beside the movements, all of those were told.
     let last = parts.last().map(|it| it.node_index.to_string());
-    let last = last.unwrap_or_else(|| format!("{OF_PLAYS}{}", asset.plays.len()));
+    let last = last.unwrap_or_else(|| format!("{OF_PLAYS}{}", named.len()));
     Ok(CanvasReadAnswer::Parts {
         blob: blob.to_owned(),
         next: left.peek().map(|_| last),

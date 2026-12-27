@@ -20,6 +20,10 @@ use crate::scene::voxels::{self, Standing};
 const MIB: u64 = 1024 * 1024;
 
 pub(crate) const MAX_NODES: usize = 5_000;
+/// How much one batch changes: each node it adds, moves or removes, and each
+/// property and each entry of a list that it writes or takes out, with all
+/// that follows from that. Whoever else writes in the home waits for it.
+pub(crate) const MAX_WRITES: usize = 20_000;
 pub(crate) const MAX_BYTES: u64 = 4 * MIB;
 /// One node as it is read, with the facts of every asset it names.
 pub(crate) const MAX_NODE: usize = 24 * 1024;
@@ -61,22 +65,49 @@ const fn triangles(form: SolidForm) -> u64 {
 /// out before anything is written, since it takes longer than a write may.
 pub(crate) type Known = BTreeMap<String, Standing>;
 
-fn fills_of(node: &Node) -> String {
+pub(crate) fn fills_of(node: &Node) -> String {
     let fills = node.props().get("fills");
     fills.map_or_else(String::new, Json::to_string)
+}
+
+impl Weight {
+    /// What the shape of a node weighs that leaves `standing`, and is `bytes`
+    /// long.
+    pub(crate) fn of(standing: Standing, bytes: u64) -> Self {
+        Self {
+            bytes,
+            copies: 0,
+            triangles: standing.faces * 2,
+            memory: BLOCK_SHAPE_BYTES + standing.blocks * COPY_BYTES,
+        }
+    }
+}
+
+/// What the shape of `node` leaves standing, by what it weighed when that was
+/// last worked out.
+pub(crate) fn standing(node: &Node) -> Option<Standing> {
+    let is_weighed = node.kind == OutlinedKind::Voxels && node.weight.memory > 0;
+    is_weighed.then(|| Standing {
+        blocks: node.weight.memory.saturating_sub(BLOCK_SHAPE_BYTES) / COPY_BYTES,
+        faces: node.weight.triangles / 2,
+    })
 }
 
 /// What `node` comes to. `was` is the same node before, whose shape may be
 /// the same still.
 pub(crate) fn weigh(node: &Node, was: Option<&Node>, known: &Known) -> Result<Weight, Refusal> {
-    let (props, _) = node.bag.written();
     let inside = node.inside.as_ref().map_or(0, |it| it.as_str().len());
-    let bytes = (props.len() + node.id.as_str().len() + inside) as u64;
+    let bytes = (view::bytes(node.props()) + node.id.as_str().len() + inside) as u64;
     let own = Weight {
         bytes,
         ..Weight::default()
     };
-    match node.is() {
+    if node.kind == OutlinedKind::Voxels {
+        return blocks(node, was, known).map(|standing| Weight::of(standing, bytes));
+    }
+    // Nothing else has a shape of its own.
+    let solid = Some(node).filter(|it| it.kind == OutlinedKind::Solid);
+    match solid.and_then(Node::is) {
         Some(Kind::Solid(solid)) => {
             let copies = solid
                 .again
@@ -93,36 +124,43 @@ pub(crate) fn weigh(node: &Node, was: Option<&Node>, known: &Known) -> Result<We
                 ..own
             })
         }
-        Some(Kind::Voxels(shape)) => {
-            let fills = fills_of(node);
-            if let Some(was) = was.filter(|was| was.weight.memory > 0 && fills_of(was) == fills) {
-                return Ok(Weight {
-                    bytes,
-                    ..was.weight
-                });
-            }
-            let standing = known
-                .get(&fills)
-                .copied()
-                .unwrap_or_else(|| voxels::standing(shape.fills.as_deref().unwrap_or_default()));
-            if standing.blocks > MAX_BLOCKS {
-                return Err(no::VOXEL_BLOCKS);
-            }
-            Ok(Weight {
-                copies: 0,
-                triangles: standing.faces * 2,
-                memory: BLOCK_SHAPE_BYTES + standing.blocks * COPY_BYTES,
-                ..own
-            })
-        }
         _ => Ok(own),
     }
 }
+
+/// What the fills of `node` leave standing: as it was where they are the same,
+/// or as somebody worked out before.
+fn blocks(node: &Node, was: Option<&Node>, known: &Known) -> Result<Standing, Refusal> {
+    let fills = node.props().get("fills");
+    if fills.is_none() {
+        return Ok(Standing::default());
+    }
+    let is_same = |was: &&Node| was.props().get("fills") == fills;
+    let before = was.filter(is_same).and_then(standing);
+    let works_out = || match node.is() {
+        Some(Kind::Voxels(shape)) => voxels::standing(shape.fills.as_deref().unwrap_or_default()),
+        _ => Standing::default(),
+    };
+    let standing = before
+        .or_else(|| known.get(&fills_of(node)).copied())
+        .unwrap_or_else(works_out);
+    within(standing.blocks <= MAX_BLOCKS, no::VOXEL_BLOCKS)?;
+    Ok(standing)
+}
+
+/// How much longer a node is ever told than what is stored of it, without the
+/// assets it names: who wrote it last, where it is, and what the home works
+/// out of it.
+pub(crate) const TOLD_BESIDE: usize = 2 * 1024;
 
 /// Fails if a node is more than whoever reads one is ever told at once: with
 /// what the home works out of it at its longest, so that nothing that changes
 /// around it makes it so.
 pub(crate) fn fits(doc: &Doc, node: &Node) -> Result<(), Refusal> {
+    // Most are far from it, and need no telling.
+    if node.assets.is_empty() && node.weight.bytes as usize + TOLD_BESIDE <= MAX_NODE {
+        return Ok(());
+    }
     if view::longest(doc, node) > MAX_NODE {
         return Err(no::NODE);
     }

@@ -5,7 +5,8 @@
 //! and an Aqua that acts where a test says it was asked to.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use arca::testkit::{Clock, opening_in};
@@ -108,6 +109,24 @@ pub(crate) struct Home {
     /// All three sit in the first, and Alice and Bob in the second.
     pub(crate) shared: ThreadRef,
     pub(crate) pair: ThreadRef,
+}
+
+/// A home's folder, which goes with it.
+pub(crate) struct Folder(pub(crate) PathBuf);
+
+impl Folder {
+    pub(crate) fn new() -> Self {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let (process, nth) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
+        let name = format!("cyfr-canvas-{process}-{nth}");
+        Self(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// What a call came to.
@@ -505,6 +524,44 @@ fn holds<'a>(value: &'a Json, card: &Json) -> Option<&'a Json> {
         Json::Array(held) => held.iter().find_map(|it| holds(it, card)),
         _ => None,
     }
+}
+
+/// A file of `tests/fixtures/canvas_assets`.
+pub(crate) fn fixture(name: &str) -> Vec<u8> {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/canvas_assets/"
+    );
+    std::fs::read(format!("{folder}{name}")).unwrap()
+}
+
+/// The model `glb` with its description as `f` leaves it.
+pub(crate) fn described(glb: &[u8], f: impl FnOnce(&mut Json)) -> Vec<u8> {
+    let length = |at: usize| u32::from_le_bytes(glb[at..at + 4].try_into().unwrap()) as usize;
+    let end = 20 + length(12);
+    let mut described: Json = serde_json::from_slice(&glb[20..end]).unwrap();
+    f(&mut described);
+    let mut described = described.to_string().into_bytes();
+    described.resize(described.len().next_multiple_of(4), b' ');
+    let whole = 20 + described.len() + glb.len() - end;
+    let size = |size: usize| (size as u32).to_le_bytes();
+    let head = [
+        &glb[..8],
+        &size(whole),
+        &size(described.len()),
+        &glb[16..20],
+    ];
+    [&head.concat(), &described[..], &glb[end..]].concat()
+}
+
+/// A model of a part for each of `names`, which all draw the same plate.
+pub(crate) fn parts_named(names: impl Iterator<Item = String>) -> Vec<u8> {
+    described(&fixture("plate.glb"), |file| {
+        let nodes = names.map(|name| json!({ "name": name, "mesh": 0 }));
+        file["nodes"] = nodes.collect();
+        file["scenes"] = json!([]);
+        file.as_object_mut().unwrap().remove("scene");
+    })
 }
 
 /// The name an operation goes by, for what a test says of one.

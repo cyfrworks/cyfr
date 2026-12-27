@@ -222,12 +222,28 @@ fn a_batch_that_contradicts_itself_is_refused_with_its_place() {
             "holds_itself",
         ),
         (
-            json!([{ "set": { "node": "a", "without": ["title"] } }]),
+            json!([{ "set": { "node": "a", "without": ["nothing"] } }]),
             "property_unknown",
         ),
         (
-            json!([{ "set": { "node": "a", "without": ["text"] } }]),
+            json!([{ "set": { "node": "a", "to": { "note": {} }, "without": ["title"] } }]),
+            "property_unknown",
+        ),
+        (
+            json!([note("d"), { "set": { "node": "d", "without": ["title"] } }]),
+            "property_unknown",
+        ),
+        (
+            json!([note("d"), { "set": { "node": "d", "without": ["text"] } }]),
             "node_incomplete",
+        ),
+        (
+            json!([{ "set": { "node": "a", "to": { "slider": { "least": 5, "most": 1 } } } }]),
+            "node_inconsistent",
+        ),
+        (
+            json!([{ "set": { "node": "a", "rect": { "x": 1 }, "to": { "light": {} } } }]),
+            "node_has_no_rectangle",
         ),
         (
             json!([{ "add": { "node": "t", "is": { "table": {} } } }]),
@@ -257,6 +273,96 @@ fn a_batch_that_contradicts_itself_is_refused_with_its_place() {
     assert_eq!(board.revision(), 1);
 }
 
+/// Whatever depends on what somebody drew is told, with the node it depends
+/// on, and never refused: a refusal carries nobody's sources.
+#[test]
+fn what_does_not_go_with_what_is_there_is_told_and_not_refused() {
+    let group = |node: &str| json!({ "add": { "node": node, "is": { "group": {} } } });
+    let set = |node: &str, is: Json| json!({ "set": { "node": node, "to": is } });
+    let into = |node: &str, at: Json| json!({ "place": { "node": node, "at": at } });
+    let mut board = Board::default();
+    let slider = json!({ "label": "x", "least": 0, "most": 10, "value": 8 });
+    let table = json!({ "columns": [{ "key": "c" }, { "key": "d" }], "sort_by": "d" });
+    board
+        .hand(json!([
+            scene("yard"),
+            inside("yard", group("g")),
+            cube("q", "yard"),
+            group("board"),
+            inside("board", note("n")),
+            note("a"),
+            connector("k", "a", "n"),
+            json!({ "add": { "node": "s", "is": { "slider": slider } } }),
+            json!({ "add": { "node": "t", "is": { "table": table } } })
+        ]))
+        .applied();
+    let without = |node: &str, what: &str| json!({ "set": { "node": node, "without": [what] } });
+    let rect = json!({ "set": { "node": "g", "rect": { "x": 1 } } });
+    for (ops, news) in [
+        // It has nothing of that name, or cannot be without it.
+        (json!([without("a", "title")]), vec![("a", "kind")]),
+        (json!([without("a", "text")]), vec![("a", "text")]),
+        (json!([without("t", "columns.d")]), vec![("t", "columns.d")]),
+        // What is there says otherwise.
+        (
+            json!([set("s", json!({ "slider": { "most": 5, "label": "y" } }))]),
+            vec![("s", "most")],
+        ),
+        (
+            json!([set(
+                "g",
+                json!({ "group": { "layout": { "flow": "row" } } })
+            )]),
+            vec![("g", "layout")],
+        ),
+        (json!([rect]), vec![("g", "rect")]),
+        // It is of a kind that is not held there, or in what does not hold it.
+        (json!([into("q", json!({}))]), vec![("q", "kind")]),
+        (
+            json!([into("board", json!({ "inside": "g" }))]),
+            vec![("g", "kind")],
+        ),
+        (json!([into("g", json!({}))]), vec![("g", "kind")]),
+        (
+            json!([into("a", json!({ "inside": "g" }))]),
+            vec![("g", "kind")],
+        ),
+        (
+            json!([inside("g", group("h")), inside("h", note("m"))]),
+            vec![("g", "kind")],
+        ),
+        (
+            json!([group("h"), into("q", json!({ "inside": "h" }))]),
+            vec![("q", "kind")],
+        ),
+        (
+            json!([inside(
+                "g",
+                json!({ "add": { "node": "h", "is": { "group": {} }, "rect": { "x": 1 } } })
+            )]),
+            vec![("g", "kind")],
+        ),
+        // It went with what the batch removes, which the batch does not say.
+        (
+            json!([{ "remove": "board" }, connector("l", "n", "a")]),
+            vec![("n", "gone")],
+        ),
+        (
+            json!([{ "remove": "a" }, set("k", json!({ "connector": { "label": "x" } }))]),
+            vec![("k", "gone")],
+        ),
+    ] {
+        for by in [By::hand(person(1)), By::aqua(person(1))] {
+            assert_eq!(
+                board.does(by, 1, ops.clone()).changed(),
+                told(&news),
+                "{ops}"
+            );
+        }
+    }
+    assert_eq!(board.revision(), 1);
+}
+
 #[test]
 fn a_container_is_never_inside_itself_nor_a_chain_of_places_without_an_end() {
     let mut board = Board::default();
@@ -270,20 +376,40 @@ fn a_container_is_never_inside_itself_nor_a_chain_of_places_without_an_end() {
             note("c")
         ]))
         .applied();
-    for at in ["g", "h"] {
-        let into = json!([{ "place": { "node": "g", "at": { "inside": at } } }]);
-        assert_eq!(board.hand(into).refused(), "inside_itself");
-    }
+    let into = |node: &str, at: &str| json!({ "place": { "node": node, "at": { "inside": at } } });
+    assert_eq!(
+        board.hand(json!([into("g", "g")])).refused(),
+        "inside_itself"
+    );
+    // That one is in the other is what somebody drew, unless the batch did.
+    assert_eq!(
+        board.hand(json!([into("g", "h")])).changed(),
+        told(&[("h", "place")])
+    );
+    let own = json!([group("i"), inside("i", group("j")), into("i", "j")]);
+    assert_eq!(board.hand(own).refused(), "inside_itself");
     let align = |node: &str, to: &str| json!({ "set": { "node": node, "align_to": { "node": to, "side": "below" } } });
     board
         .hand(json!([align("a", "b"), align("b", "c")]))
         .applied();
     assert_eq!(
-        board.hand(json!([align("c", "a")])).refused(),
-        "chain_comes_back"
+        board.hand(json!([align("c", "a")])).changed(),
+        told(&[("a", "align_to"), ("b", "align_to"), ("c", "align_to")])
     );
+    let own = json!([note("d"), note("e"), align("d", "e"), align("e", "d")]);
+    assert_eq!(board.hand(own).refused(), "chain_comes_back");
     let elsewhere = json!([inside("g", note("d")), align("d", "a")]);
-    assert_eq!(board.hand(elsewhere).refused(), "not_side_by_side");
+    assert_eq!(
+        board.hand(elsewhere).changed(),
+        told(&[("g", "place"), ("a", "place")])
+    );
+    let own = json!([
+        group("i"),
+        inside("i", note("d")),
+        note("e"),
+        align("d", "e")
+    ]);
+    assert_eq!(board.hand(own).refused(), "not_side_by_side");
 }
 
 #[test]

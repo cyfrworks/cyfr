@@ -89,6 +89,16 @@ pub(crate) fn resolve<'d>(doc: &'d Doc, pointing: &Pointing) -> Result<Pointed<'
     })
 }
 
+/// Every asset whose names say what of `pointing` still holds: the one that
+/// was on the screen, and the one that is now.
+pub(crate) fn asks_names(doc: &Doc, pointing: &Pointing) -> Vec<String> {
+    let picked = pointing.pick.as_ref().and_then(|it| it.asset);
+    let picked = doc.assets.values().filter(|it| Some(it.blob) == picked);
+    let first = pointing.nodes.first().and_then(|id| doc.get(id));
+    let shown = first.and_then(|it| it.text("asset")).map(str::to_owned);
+    picked.map(|it| it.id.clone()).chain(shown).collect()
+}
+
 /// What shape a node is now, by what names it.
 struct Shape<'d> {
     /// Of a model: the file it shows.
@@ -130,7 +140,7 @@ impl<'d> Shape<'d> {
     /// from a place on the node.
     fn whole(&self, doc: &Doc, node: &Node, pick: &Picked, is_same: bool) -> Pick {
         let part = pick.node_index.map(u64::from);
-        let part = part.and_then(|at| self.asset?.part(at));
+        let part = part.filter(|at| self.asset.is_some_and(|it| it.parts.has(*at)));
         let point = pick.point.as_ref().map(vector);
         let world = if is_same {
             pick.world.as_ref().map(vector)
@@ -145,14 +155,14 @@ impl<'d> Shape<'d> {
         Pick {
             asset: self.asset.map(|it| it.blob.to_string()),
             geometry: self.geometry.map(|it| it.to_string()),
-            node_index: part.map(|it| it.node_index),
+            node_index: part,
             normal: pick.normal.map(|it| Direction {
                 x: it.x,
                 y: it.y,
                 z: it.z,
             }),
             // As the file has it, whatever the pick says it is called.
-            part_name: part.and_then(|it| it.part_name.clone()),
+            part_name: part.and_then(|at| Some(self.asset?.names().part(at)?.to_owned())),
             point,
             surface: surface.map(|it| Surface {
                 form: form(it.form),
@@ -169,15 +179,16 @@ impl<'d> Shape<'d> {
         let old = pick.asset?;
         // It may have been let go of, and then nothing says what it had.
         let old = doc.assets.values().find(|it| it.blob == old)?;
-        let name = old.part(pick.node_index?.into())?.part_name.as_deref()?;
+        let name = old.names().part(pick.node_index?.into())?;
+        old.names().only().get(name)?;
         let new = self.asset?;
-        let part = old.only(name).and(new.only(name))?;
+        let part = *new.names().only().get(name)?;
         Some(Pick {
             asset: Some(new.blob.to_string()),
             geometry: None,
-            node_index: Some(part.node_index),
+            node_index: Some(part),
             normal: None,
-            part_name: part.part_name.clone(),
+            part_name: Some(name.to_owned()),
             point: None,
             surface: None,
             world: None,

@@ -33,7 +33,9 @@ fn yard() -> Board {
 
 fn pointed(board: &Board, pointing: Json) -> (First, Json, bool) {
     let pointing = prima::op::read(&pointing.to_string()).unwrap();
-    let it = resolve(&board.doc, &pointing).unwrap();
+    let doc = board.read_for(&pointing);
+    let it = resolve(&doc, &pointing).unwrap();
+    assert!(!doc.is_corrupt());
     (
         it.first,
         serde_json::to_value(&it.still).unwrap(),

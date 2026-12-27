@@ -248,7 +248,8 @@ async fn a_file_that_is_brought_in_draws_on_whose_it_is() {
     assert_eq!(home.revision(&home.bob, home.shared).await, 0);
 }
 
-/// Every refusal of a canvas whose nodes hold marked text, with none of it.
+/// Every refusal of a canvas whose nodes hold marked text, with none of it:
+/// each is for what the batch alone says, or for a revision.
 #[tokio::test]
 async fn no_refusal_says_what_is_on_a_canvas() {
     const MARKED: &str = "marked-9f2c";
@@ -263,9 +264,9 @@ async fn no_refusal_says_what_is_on_a_canvas() {
         json!([{ "place": { "node": "g", "at": { "inside": "g" } } }]),
         json!([{ "add": { "node": "x", "is": { "light": { "form": "sun" } } } }]),
         json!([{ "add": { "node": "x", "is": { "card": {} } } }]),
-        json!([{ "set": { "node": "g", "to": { "group": { "pose": {} } } } }]),
+        json!([{ "set": { "node": "g", "to": { "group": { "pose": {}, "layout": {} } } } }]),
         json!([{ "set": { "node": "g", "align_to": { "node": "g", "side": "below" } } }]),
-        json!([{ "set": { "node": "s", "without": ["text"] } }]),
+        json!([{ "set": { "node": "s", "without": ["nothing"] } }]),
         json!([{ "undo": 1 }]),
         json!([{ "undo": 9 }]),
     ] {

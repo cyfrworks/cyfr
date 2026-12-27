@@ -59,7 +59,15 @@ struct Box {
     stands: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times that was worked out here.
+    pub(crate) static WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn standing(fills: &[VoxelsFillsItem]) -> Standing {
+    #[cfg(test)]
+    WORKED_OUT.with(|it| it.set(it.get() + 1));
     // Each corner is held to 0 to 255 by the catalog.
     let range = |one: u64, other: u64| {
         let of = |at: u64| usize::try_from(at).map_or(EDGE - 1, |at| at.min(EDGE - 1));

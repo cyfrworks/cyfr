@@ -86,7 +86,8 @@ operations:
             maxItems: 50
             items: { $ref: "#/$defs/Acted" }
           next: { $ref: "#/$defs/PlaceIn" }
-      # What one model is made of, by the places of its nodes.
+      # What one model is made of, by the places of its nodes: nothing, of
+      # bytes that no asset of the canvas has or that are no model's.
       parts:
         type: object
         additionalProperties: false
@@ -152,7 +153,9 @@ operations:
             items: { $ref: "#/$defs/Newer" }
           # How many of them are not told.
           more: { $ref: "#/$defs/Count" }
-      # Nothing was done: this is newer than `base`, or not there any more.
+      # Nothing was done: this is newer than `base`, not there any more, or not
+      # what the batch takes it for. Whatever depends on what is on the canvas
+      # is told here, and only what the batch alone says wrong is refused.
       changed:
         type: object
         additionalProperties: false
@@ -504,7 +507,9 @@ $defs:
     required: [node, what, revision, by]
     properties:
       node: { $ref: "#/$defs/NodeId" }
-      # The property, or that it is gone, already there, of another kind, moved or locked.
+      # The property, or that it is gone, already there, of another kind, moved
+      # or locked. A property is told that is newer than what its writer read,
+      # and one that the batch wrote and that does not go with what is there.
       what: { type: string, minLength: 1, maxLength: 97 }
       revision: { $ref: "#/$defs/Revision" }
       by: { $ref: "#/$defs/By" }

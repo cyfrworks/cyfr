@@ -12,8 +12,8 @@ use crate::ops::canvas::{
     self as wire, Kind, MeasureAlong, NodeView, NodeViewActed, Outlined, OutlinedKind, Placed,
     Pose, Vector,
 };
-use crate::scene::digests;
 use crate::scene::doc::{Doc, Node};
+use crate::scene::{digests, kinds};
 
 /// The longest a number of the wire is written.
 const LARGEST: u64 = 9_007_199_254_740_991;
@@ -25,13 +25,31 @@ fn common<T: serde::de::DeserializeOwned>(node: &Node, name: &str) -> Option<T> 
 /// `node` as it is told. None for one whose properties do not read as its
 /// kind, which nothing that was committed is.
 pub(crate) fn view(doc: &Doc, node: &Node) -> Option<NodeView> {
-    let source = digests::source(node);
+    let named = Named {
+        face: digests::face(doc, node).map(|it| it.to_string()),
+        geometry: digests::geometry(node).map(|it| it.to_string()),
+        source: digests::source(node).map(|it| it.to_string()),
+    };
+    named_by(doc, node, named)
+}
+
+/// What says of a node that it is still the one somebody saw.
+struct Named {
+    face: Option<String>,
+    geometry: Option<String>,
+    source: Option<String>,
+}
+
+fn named_by(doc: &Doc, node: &Node, named: Named) -> Option<NodeView> {
+    let Named {
+        face,
+        geometry,
+        source,
+    } = named;
     let shows = node.text("asset").is_some();
     let made_from = node.text("made_from");
-    let stale = source.filter(|_| shows).map(|source| {
-        let source = source.to_string();
-        made_from != Some(source.as_str())
-    });
+    let stale = source.as_deref().filter(|_| shows);
+    let stale = stale.map(|source| made_from != Some(source));
     Some(NodeView {
         acted: node.used.map(|used| NodeViewActed {
             last: used.last,
@@ -40,8 +58,8 @@ pub(crate) fn view(doc: &Doc, node: &Node) -> Option<NodeView> {
         align_to: common(node, "align_to"),
         by: node.by.wire(),
         changed: node.changed,
-        face: digests::face(doc, node).map(|it| it.to_string()),
-        geometry: digests::geometry(node).map(|it| it.to_string()),
+        face,
+        geometry,
         hidden: common(node, "hidden"),
         inside: node.inside.as_ref().map(NodeId::to_string),
         is: node.is()?,
@@ -52,7 +70,7 @@ pub(crate) fn view(doc: &Doc, node: &Node) -> Option<NodeView> {
         node: node.id.to_string(),
         order: node.order,
         rect: node.placed.clone(),
-        source: source.map(|it| it.to_string()),
+        source,
         stale,
     })
 }
@@ -77,11 +95,18 @@ pub(crate) fn bytes(value: &impl serde::Serialize) -> usize {
 /// it: with every member the home works out at its longest, and the facts of
 /// each asset it names.
 pub(crate) fn longest(doc: &Doc, node: &Node) -> usize {
-    let Some(mut view) = view(doc, node) else {
+    // Each is as long whatever it is of.
+    let digest = || "0".repeat("sha256:".len() + 64);
+    let is_control = kinds::is_control(node.kind);
+    let has_shape = matches!(node.kind, OutlinedKind::Solid | OutlinedKind::Voxels);
+    let named = Named {
+        face: is_control.then(digest),
+        geometry: has_shape.then(digest),
+        source: node.value("recipe").map(|_| digest()),
+    };
+    let Some(mut view) = named_by(doc, node, named) else {
         return usize::MAX;
     };
-    let digest = "sha256:".len() + 64;
-    let digest = |it: &mut Option<String>| *it = it.is_some().then(|| "0".repeat(digest));
     view.order = -(LARGEST as i64);
     (view.made, view.changed) = (LARGEST, LARGEST);
     view.rect = node.placed.is_some().then_some(Placed {
@@ -90,7 +115,7 @@ pub(crate) fn longest(doc: &Doc, node: &Node) -> usize {
         w: 20_000,
         h: 20_000,
     });
-    if crate::scene::kinds::is_control(node.kind) {
+    if is_control {
         view.acted = Some(NodeViewActed {
             last: LARGEST,
             people: 1_000,
@@ -98,9 +123,6 @@ pub(crate) fn longest(doc: &Doc, node: &Node) -> usize {
     }
     if node.kind == OutlinedKind::Measure {
         view.length = Some(LARGEST);
-    }
-    for it in [&mut view.face, &mut view.geometry, &mut view.source] {
-        digest(it);
     }
     // `false` is the longer word.
     view.stale = view.stale.map(|_| false);

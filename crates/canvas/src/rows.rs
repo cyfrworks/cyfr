@@ -11,13 +11,14 @@ use prima::canvas::NodeId;
 
 use crate::scene::batch::{Done, Kept};
 use crate::scene::bounds::{MAX_ASSET_BYTES, MAX_ASSETS};
-use crate::scene::doc::{Asset, Doc, Node};
+use crate::scene::doc::{Asset, Called, Doc, Node};
 use crate::scene::undo;
 use crate::tables::{
     ACTS_COME_BACK, ACTS_GO, ADD_ASSET, ADD_GONE, ADD_HISTORY, ADD_LOG, ADD_NODE, ADD_SCENE,
     ASSETS, AssetRow, DROP_ASSET, DROP_GONE, DROP_NODE, GONE, GoneRow, HISTORY, HISTORY_KEPT,
-    HistoryRow, KeptRow, ModelColumn, NODES, SCENE, SET_ASSET_SOURCES, SET_NODE, SET_SCENE,
-    SceneRow, TRIM_ACTS, TRIM_GONE, TRIM_HISTORY, TRIM_LOG, flag, integer, json as written,
+    HistoryRow, KeptRow, ModelColumn, NAMES, NODES, SCENE, SET_ASSET_SOURCES, SET_NODE, SET_SCENE,
+    SceneRow, TRIM_ACTS, TRIM_GONE, TRIM_HISTORY, TRIM_LOG, TextRow, flag, integer,
+    json as written,
 };
 
 /// Rises with every change of any canvas: whoever follows one looks again.
@@ -41,8 +42,9 @@ pub(crate) fn revision(rows: &impl ScopedRead, thread: &str) -> Result<u64, Stor
     Ok(scene.map_or(0, |it| it.0))
 }
 
-/// The whole canvas of `thread`. What was removed is read with it only for
-/// whoever may be told that something is gone.
+/// The whole canvas of `thread`, without what the files of its models call
+/// things. What was removed is read with it only for whoever may be told that
+/// something is gone.
 pub(crate) fn load(
     rows: &impl ScopedRead,
     thread: &str,
@@ -66,7 +68,27 @@ pub(crate) fn load(
     Ok(doc)
 }
 
-/// Fails if anything that was read of `doc` was not what was stored there.
+/// Reads what the files of `assets` call things into `doc`, for those of them
+/// that are models of it.
+pub(crate) fn load_names(
+    rows: &impl ScopedRead,
+    thread: &str,
+    doc: &mut Doc,
+    assets: impl IntoIterator<Item = String>,
+) -> Result<(), StoreError> {
+    for id in assets {
+        let of = [("thread", Value::Text(thread)), ("asset", Value::Text(&id))];
+        if let Some(asset) = doc.assets.get_mut(&id)
+            && let Some(TextRow(names)) = rows.one(NAMES, of)?
+        {
+            asset.called = Called::stored(names);
+        }
+    }
+    Ok(())
+}
+
+/// Fails if anything that was read of `doc` was not what was stored there, or
+/// if anything was asked of it that was not read.
 pub(crate) fn sound(doc: &Doc) -> Result<(), StoreError> {
     if doc.is_corrupt() {
         Err(CORRUPT)
@@ -391,9 +413,12 @@ fn add_asset(
     let model = asset.model.as_ref().map(|facts| ModelColumn {
         facts: facts.clone(),
         parts: asset.parts.clone(),
-        plays: asset.plays.clone(),
     });
-    let model = model.map(|it| written(&it)).transpose()?;
+    let names = asset.model.as_ref().map(|_| written(asset.names()));
+    let (model, names) = (
+        model.map(|it| written(&it)).transpose()?,
+        names.transpose()?,
+    );
     let sources = written(&asset.sources)?;
     let edge = |of: Option<u64>| of.map_or(Value::Null, integer);
     let row = [
@@ -410,6 +435,7 @@ fn add_asset(
         ("person_id", Value::Text(&person)),
         ("source_scopes", Value::Text(&sources)),
         ("at", integer(rows.now().0)),
+        ("names", names.as_deref().map_or(Value::Null, Value::Text)),
     ];
     Ok(rows.run(ADD_ASSET, row).map(drop)?)
 }

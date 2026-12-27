@@ -11,23 +11,25 @@ mod disclosure;
 mod layout;
 mod pointing;
 mod properties;
+mod speed;
 mod undo;
 mod vectors;
 
 use std::collections::BTreeMap;
 
-use prima::canvas::NodeId;
+use prima::canvas::{NodeId, Pointing};
 use prima::digest::Digest;
 use prima::{AthanorId, PersonId, ScopeId, ScopeSet};
 use serde_json::{Value as Json, json};
 
+use crate::inspect::Model;
 use crate::ops::canvas::{Media, ModelFacts, NodeView, Part, Vector};
 use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
 use crate::scene::check::{self, Checked};
-use crate::scene::doc::{Asset, By, Doc, Gone};
+use crate::scene::doc::{Asset, By, Called, Doc, Gone, Places};
 use crate::scene::draft::News;
 use crate::scene::undo::Piece;
-use crate::scene::view;
+use crate::scene::{pointing as pointed, view};
 
 const THREAD: &str = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 
@@ -51,6 +53,9 @@ pub(super) struct Board {
     /// The files a batch may bring in, by their paths.
     pub(super) files: BTreeMap<String, Asset>,
     pub(super) sources: ScopeSet,
+    /// What the file of each model of the canvas calls things, which a home
+    /// keeps beside it.
+    pub(super) names: BTreeMap<String, String>,
 }
 
 /// What a batch came to, for a test to look at.
@@ -72,6 +77,14 @@ impl Came {
     pub(super) fn changed(self) -> Vec<(String, String)> {
         match self {
             Self::Changed(newer) => named(&newer),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// What is told, whether or not anything was done.
+    pub(super) fn changed_or_applied(self) -> Vec<(String, String)> {
+        match self {
+            Self::Changed(news) | Self::Applied(news) => named(&news),
             other => panic!("{other:?}"),
         }
     }
@@ -126,7 +139,31 @@ impl Board {
             by,
             sources: self.sources.clone(),
         };
-        batch::apply(self.doc.clone(), &batch, writing, brought.collect(), kept)
+        let mut doc = self.doc.clone();
+        self.reads_names(&mut doc, batch::asks_names(&self.doc, &batch, &kept));
+        let came = batch::apply(doc, &batch, writing, brought.collect(), kept)?;
+        // It asked for no name that it did not say it would.
+        let after = match &came {
+            Outcome::Done(done) => &done.doc,
+            Outcome::Changed { doc, .. } => doc,
+        };
+        assert!(!after.is_corrupt(), "{ops}");
+        Ok(came)
+    }
+
+    fn reads_names(&self, doc: &mut Doc, asked: impl IntoIterator<Item = String>) {
+        for id in asked {
+            if let Some((asset, names)) = doc.assets.get_mut(&id).zip(self.names.get(&id)) {
+                asset.called = Called::stored(names.clone());
+            }
+        }
+    }
+
+    /// The canvas as it is read for `pointing`.
+    pub(super) fn read_for(&self, pointing: &Pointing) -> Doc {
+        let mut doc = self.doc.clone();
+        self.reads_names(&mut doc, pointed::asks_names(&self.doc, pointing));
+        doc
     }
 
     pub(super) fn does(&mut self, by: By, base: u64, ops: Json) -> Came {
@@ -162,7 +199,14 @@ impl Board {
         assert_eq!(pieces, done.pieces);
         self.kept.insert(done.revision, (done.by, pieces));
         let nodes: Vec<_> = done.doc.nodes().cloned().collect();
-        let assets: Vec<_> = done.doc.assets.values().cloned().collect();
+        for asset in done.doc.assets.values() {
+            let names = || serde_json::to_string(asset.names()).unwrap();
+            self.names.entry(asset.id.clone()).or_insert_with(names);
+        }
+        let assets = done.doc.assets.into_values().map(|asset| Asset {
+            called: Called::default(),
+            ..asset
+        });
         self.doc = Doc::new(done.revision, nodes, assets);
         self.doc.gone = gone;
         assert!(!self.doc.is_corrupt());
@@ -236,11 +280,16 @@ impl Board {
             size: 1_000,
             texture_bytes: 0,
             edges: None,
-            model: Some(model),
-            parts: parts.collect(),
-            plays: vec!["walk".to_owned()],
+            model: None,
+            parts: Places::default(),
+            called: Called::default(),
             sources: ScopeSet::new(),
         };
+        let asset = asset.inspected(Model {
+            facts: model,
+            parts: parts.collect(),
+            plays: vec!["walk".to_owned()],
+        });
         self.files.insert(path.to_owned(), asset);
     }
 
@@ -253,8 +302,8 @@ impl Board {
             texture_bytes: width * height * 16 / 3,
             edges: Some((width, height)),
             model: None,
-            parts: Vec::new(),
-            plays: Vec::new(),
+            parts: Places::default(),
+            called: Called::default(),
             sources: ScopeSet::new(),
         };
         self.files.insert(path.to_owned(), asset);

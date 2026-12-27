@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use prima::ThreadRef;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
+use prima::{Class, ThreadRef};
 use sanctum::Caller;
 use sanctum::testing::Inline;
 use serde_json::{Value as Json, json};
@@ -16,15 +16,6 @@ use tokio::time::timeout;
 use super::support::*;
 
 const PIECE: usize = 131_072;
-
-/// A file of `tests/fixtures/canvas_assets`.
-fn fixture(name: &str) -> Vec<u8> {
-    let folder = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/canvas_assets/"
-    );
-    std::fs::read(format!("{folder}{name}")).unwrap()
-}
 
 /// A picture that is `size` bytes long.
 fn long_png(size: usize) -> Vec<u8> {
@@ -232,27 +223,15 @@ async fn a_model_is_told_by_its_facts_its_parts_and_its_movements() {
 /// The model `glb` with a movement of each of these names, which all move as
 /// its first does.
 fn moving_as(glb: &[u8], names: &[String]) -> Vec<u8> {
-    let length = |at: usize| u32::from_le_bytes(glb[at..at + 4].try_into().unwrap()) as usize;
-    let end = 20 + length(12);
-    let mut described: Json = serde_json::from_slice(&glb[20..end]).unwrap();
-    let first = described["animations"][0].clone();
-    let moves = names.iter().map(|name| {
-        let mut moves = first.clone();
-        moves["name"] = json!(name);
-        moves
-    });
-    described["animations"] = moves.collect();
-    let mut described = described.to_string().into_bytes();
-    described.resize(described.len().next_multiple_of(4), b' ');
-    let whole = 20 + described.len() + glb.len() - end;
-    let size = |size: usize| (size as u32).to_le_bytes();
-    let head = [
-        &glb[..8],
-        &size(whole),
-        &size(described.len()),
-        &glb[16..20],
-    ];
-    [&head.concat(), &described[..], &glb[end..]].concat()
+    described(glb, |file| {
+        let first = file["animations"][0].clone();
+        let moves = names.iter().map(|name| {
+            let mut moves = first.clone();
+            moves["name"] = json!(name);
+            moves
+        });
+        file["animations"] = moves.collect();
+    })
 }
 
 /// Every page of what the model `blob` is made of: how many there are, its
@@ -304,6 +283,68 @@ async fn no_movement_of_a_model_is_left_untold() {
         let told = made_of(&home, &home.alice, &blob, 240 * 1024).await;
         assert_eq!(told, (1, json!(names), parts));
     }
+}
+
+/// What a file calls its parts may be longer than all the rest of a canvas,
+/// so nothing reads it that does not ask for it. Here nobody could: what is
+/// kept of the names is no text.
+#[tokio::test]
+async fn a_canvas_is_read_drawn_on_and_followed_without_the_names_of_its_models() {
+    let folder = Folder::new();
+    let home = Home::in_folder(&folder.0).await;
+    for (path, count) in [("data/one.glb", 3), ("data/two.glb", 2)] {
+        let glb = parts_named((0..count).map(|nth| format!("part {nth}")));
+        home.writes(&home.alice, path, glb).await;
+    }
+    let ops = json!([
+        { "add": { "node": "yard", "is": { "scene": {} } } },
+        { "add": { "node": "b", "is": { "button": { "label": "Go" } } } },
+        bring("one", "data/one.glb", 1),
+        bring("two", "data/two.glb", 1),
+        { "add": { "node": "m", "at": { "inside": "yard" },
+            "is": { "model": { "asset": "one", "parts": [{ "node_index": 1, "hidden": true }] } } } },
+    ]);
+    home.draws(&home.alice, home.own, ops).await;
+    let node = home.node(&home.alice, home.own, "b").await;
+    let read = home.read(&home.alice, json!({ "thread": home.own })).await;
+    let blob = read.is("canvas")["assets"][0]["blob"].clone();
+    let parts = json!({ "thread": home.own, "of": { "parts": blob } });
+    let told = home.read(&home.alice, parts.clone()).await.is("parts");
+    assert_eq!(
+        told["parts"][1],
+        json!({ "node_index": 1, "part_name": "part 1" })
+    );
+
+    let broken = "UPDATE canvas_assets SET names = CAST(x'ff' AS TEXT) WHERE names IS NOT NULL";
+    arca::testkit::by_hand(&folder.0, broken);
+    let mut follows = home.changes(&home.alice, home.own, None).await.unwrap();
+    let away = json!({ "node_index": 2, "hidden": true });
+    let more = json!([
+        note("n", "x"),
+        { "set": { "node": "m", "to": { "model": { "parts": [away] } } } },
+        { "add": { "node": "p", "at": { "inside": "yard" },
+            "is": { "annotation": { "about": { "node": "m", "node_index": 0 }, "text": "This" } } } },
+    ]);
+    let at = home.draws(&home.alice, home.own, more).await;
+    assert_eq!(follows.next().await.unwrap().seq.0, at);
+    let press =
+        json!({ "thread": home.own, "node": "b", "seen": node["face"], "did": { "pressed": {} } });
+    home.acts(&home.alice, raw(&press)).await.is("acted");
+    home.draws(&home.alice, home.own, json!([{ "undo": at }]))
+        .await;
+    for of in [json!({ "outline": {} }), json!({ "nodes": ["m"] })] {
+        let read = home
+            .read(&home.alice, json!({ "thread": home.own, "of": of }))
+            .await;
+        assert!(read.0.is_ok(), "{read:?}");
+    }
+    // Whoever goes by a name is not told that there is none.
+    let is_told = |came: Came| assert_eq!(came.0.unwrap_err().class, Class::Internal);
+    is_told(home.read(&home.alice, parts).await);
+    let base = home.revision(&home.alice, home.own).await;
+    let swap = json!([{ "set": { "node": "m", "to": { "model": { "asset": "two" } } } }]);
+    is_told(home.apply(&home.alice, batch(home.own, base, swap)).await);
+    assert_eq!(home.revision(&home.alice, home.own).await, base);
 }
 
 /// One file that a batch brings in twice is brought in once, and is there to

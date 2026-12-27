@@ -37,7 +37,7 @@ use crate::read::{ActsOf, answers};
 use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
 pub use crate::scene::check::Checked;
 use crate::scene::check::check;
-use crate::scene::doc::{Asset, By, Doc, Gone, Used};
+use crate::scene::doc::{Asset, By, Called, Doc, Gone, Places, Used};
 use crate::scene::draft::News;
 use crate::scene::undo::Piece;
 use crate::scene::{act, digests};
@@ -141,6 +141,7 @@ impl FakeFiles {
                 ("person_id", Value::Text("nobody")),
                 ("source_scopes", Value::Text("[]")),
                 ("at", integer(0)),
+                ("names", Value::Null),
             ];
             rows.run::<CanvasTables>(ADD_ASSET, row)?;
             Ok::<_, arca::StoreError>(blob)
@@ -276,20 +277,21 @@ impl FakeCanvas {
             let files = lock(&self.files);
             let bytes = files.get(&bring.file).ok_or(NOT_FOUND)?;
             let read = inspect(bytes)?;
-            let (model, parts, plays) = read
-                .model
-                .map_or_else(Default::default, |it| (Some(it.facts), it.parts, it.plays));
-            Ok(Asset {
+            let asset = Asset {
                 id: bring.asset.clone(),
                 blob: Digest::of(bytes),
                 media: read.media,
                 size: bytes.len() as u64,
                 texture_bytes: read.texture_bytes,
                 edges: read.edges.map(|(w, h)| (w.into(), h.into())),
-                model,
-                parts,
-                plays,
+                model: None,
+                parts: Places::default(),
+                called: Called::default(),
                 sources: ScopeSet::new(),
+            };
+            Ok(match read.model {
+                Some(model) => asset.inspected(model),
+                None => asset,
             })
         });
         let brought = brought.collect::<Result<Vec<_>, Refusal>>()?;

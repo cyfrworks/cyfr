@@ -23,7 +23,7 @@ use crate::ops::{CanvasApply, CanvasApplyAnswer};
 use crate::rows::{self, Brought, load};
 use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
 use crate::scene::check::{Checked, check};
-use crate::scene::doc::{Asset, By, Doc};
+use crate::scene::doc::{Asset, By, Called, Doc, Places};
 use crate::scene::draft::News;
 use crate::scene::{disclose, refusals, sources};
 use crate::{Parts, answers};
@@ -185,9 +185,6 @@ async fn copies(
     let charge = parts.blobs.charge(own, blob.size).await?;
     let staged = parts.blobs.stage(into, &charge, bytes).await?;
     drew_on.insert(ScopeId::Athanor(own));
-    let (model, parts_of, plays) = read
-        .model
-        .map_or_else(Default::default, |it| (Some(it.facts), it.parts, it.plays));
     let asset = Asset {
         id: bring.asset.clone(),
         blob: blob.digest,
@@ -195,10 +192,14 @@ async fn copies(
         size: blob.size,
         texture_bytes: read.texture_bytes,
         edges: read.edges.map(|(w, h)| (w.into(), h.into())),
-        model,
-        parts: parts_of,
-        plays,
+        model: None,
+        parts: Places::default(),
+        called: Called::default(),
         sources: ScopeSet::new(),
+    };
+    let asset = match read.model {
+        Some(model) => asset.inspected(model),
+        None => asset,
     };
     Ok(Copied {
         asset,
@@ -238,13 +239,11 @@ fn draws(
     are_still(parts, &tx.read_athanor(&grant), &copied)?;
     let answer = match &opened {
         Opened::Own(rows, ..) => {
-            let id = thread.to_string();
-            let held = (load(rows, &id, true)?, kept(rows, &id, batch)?);
+            let held = held(rows, thread, batch)?;
             drawn(parts, tx, call, batch, (&opened, held, copied))?
         }
         Opened::Shared(rows, ..) => {
-            let id = thread.to_string();
-            let held = (load(rows, &id, true)?, kept(rows, &id, batch)?);
+            let held = held(rows, thread, batch)?;
             drawn(parts, tx, call, batch, (&opened, held, copied))?
         }
     };
@@ -252,12 +251,22 @@ fn draws(
     Ok(answer)
 }
 
-/// What a batch that undoes is given to go by.
-fn kept(rows: &impl arca::ScopedRead, thread: &str, batch: &Checked) -> Result<Kept, Refusal> {
-    match batch.ops() {
-        [Op::Undo(undone)] => Ok(rows::kept(rows, thread, *undone)?),
-        _ => Ok(Kept::Unasked),
-    }
+/// The canvas of `thread` with all that `batch` goes by: what a batch that
+/// undoes puts back, and what the files are called by that it may ask of.
+fn held(
+    rows: &impl arca::ScopedRead,
+    thread: ThreadRef,
+    batch: &Checked,
+) -> Result<(Doc, Kept), Refusal> {
+    let thread = thread.to_string();
+    let mut doc = load(rows, &thread, true)?;
+    let kept = match batch.ops() {
+        [Op::Undo(undone)] => rows::kept(rows, &thread, *undone)?,
+        _ => Kept::Unasked,
+    };
+    let asked = batch::asks_names(&doc, batch, &kept);
+    rows::load_names(rows, &thread, &mut doc, asked)?;
+    Ok((doc, kept))
 }
 
 /// Does the batch to the canvas `opened` has, and writes it, or says what is

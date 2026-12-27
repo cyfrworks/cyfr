@@ -105,15 +105,20 @@ CREATE TABLE canvas_assets (
     texture_bytes INTEGER NOT NULL,
     width INTEGER,
     height INTEGER,
-    -- Of a model: its facts, its parts and its movements, as JSON.
+    -- Of a model: its facts, and which nodes of its file are parts, as JSON.
     model TEXT,
     -- Who brought it.
     person_id TEXT NOT NULL,
     source_scopes TEXT NOT NULL,
     at INTEGER NOT NULL,
+    -- Of a model: what its file calls its parts and its movements, as JSON. It
+    -- may be longer than all the rest, and is the last of a row, so that
+    -- nobody who does not ask for it reads past anything of it.
+    names TEXT,
     PRIMARY KEY (scope_id, thread_id, asset),
     UNIQUE (scope_id, holder),
-    CHECK ((width IS NULL) = (height IS NULL))
+    CHECK ((width IS NULL) = (height IS NULL)),
+    CHECK ((model IS NULL) = (names IS NULL))
 ) STRICT;
 
 CREATE INDEX canvas_assets_by_digest ON canvas_assets (scope_id, thread_id, digest);

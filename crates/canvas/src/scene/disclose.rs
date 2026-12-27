@@ -176,15 +176,11 @@ fn brings(bring: &Bring, whole: &Json, asset: Option<&Asset>) -> String {
         line.push_str(&format!(", {width} by {height} pixels"));
     }
     let names = |names: Vec<&str>| Json::from(names).to_string();
-    let parts = asset.parts.iter().filter_map(|it| it.part_name.as_deref());
-    let parts: Vec<&str> = parts.collect();
-    if asset.model.is_some() {
-        line.push_str(&format!(
-            ", {} parts called {}",
-            asset.parts.len(),
-            names(parts)
-        ));
-        let plays = asset.plays.iter().map(String::as_str).collect();
+    if let Some(model) = &asset.model {
+        let parts = asset.parts.iter();
+        let parts = parts.filter_map(|at| asset.names().part(at)).collect();
+        line.push_str(&format!(", {} parts called {}", model.parts, names(parts)));
+        let plays = asset.names().plays.iter().map(String::as_str).collect();
         line.push_str(&format!(", movements called {}", names(plays)));
     }
     line

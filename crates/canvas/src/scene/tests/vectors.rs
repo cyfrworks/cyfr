@@ -170,9 +170,12 @@ fn everything_is_where_the_vector_says() {
             });
             case["rects"] = rects.collect();
         });
-        each(file, "refused", |case| {
+        each(file, "not_done", |case| {
             let mut board = drawn(&Json::Null, &case["draws"]);
-            case["refused"] = json!(board.hand(case["ops"].clone()).refused());
+            case["came"] = match board.hand(case["ops"].clone()) {
+                Came::Refused(why) => json!({ "refused": why }),
+                other => json!({ "changed": other.changed() }),
+            };
         });
     });
 }
@@ -196,9 +199,14 @@ fn a_pointing_comes_to_what_the_vector_says() {
         each(file, "outcomes", |case| {
             let mut board = drawn(&case["files"], &case["draws"]);
             let pointing = prima::op::read(&case["pointing"].to_string()).unwrap();
-            let come = |board: &Board| match resolve(&board.doc, &pointing) {
-                Ok(it) => json!({ "pointed": { "first": it.first, "still": it.still } }),
-                Err(why) => json!({ "refused": why.reason.as_str() }),
+            let come = |board: &Board| {
+                let doc = board.read_for(&pointing);
+                match resolve(&doc, &pointing) {
+                    Ok(it) => {
+                        json!({ "pointed": { "first": it.first, "still": it.still } })
+                    }
+                    Err(why) => json!({ "refused": why.reason.as_str() }),
+                }
             };
             let came = come(&board);
             // It says the same once nothing of the past is kept.

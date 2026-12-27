@@ -334,10 +334,6 @@ async fn whoever_is_told_a_place_there_never_was_is_refused() {
         "name_unreadable"
     );
     assert_eq!(
-        read(json!({ "of": { "parts": format!("sha256:{}", "0".repeat(64)) } })).await,
-        "not_found"
-    );
-    assert_eq!(
         read(json!({ "of": { "parts": "0".repeat(71) } })).await,
         "digest_unreadable"
     );

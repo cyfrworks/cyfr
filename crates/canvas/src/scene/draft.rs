@@ -6,18 +6,20 @@
 //! it follows from: that set, and not the list of operations, is what is
 //! held against what was written since, and against locks.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use prima::canvas::NodeId;
+use prima::digest::Digest;
 use prima::{Refusal, ScopeSet};
 use serde_json::{Map, Value as Json};
 
 use crate::ops::canvas::{Newer, OutlinedKind, Spot};
-use crate::scene::bounds::Known;
-use crate::scene::doc::{Asset, Bag, By, Doc, Held, Mark, Node, Weight};
+use crate::scene::bounds::{self, Known};
+use crate::scene::doc::{Bag, By, Doc, Held, Mark, Node, Weight};
 use crate::scene::kinds::{self, Grip};
 use crate::scene::refusals as no;
-use crate::scene::undo::{Piece, Put, Snapshot, Was};
+use crate::scene::undo::{Grasp, Of, Piece, Put, Snapshot, Was};
+use crate::scene::voxels::Standing;
 
 /// How far apart two neighbours are put, so that much goes between them
 /// before anything beside them moves.
@@ -25,7 +27,7 @@ const APART: i64 = 1 << 32;
 /// The furthest an order is from the middle: every language here holds it.
 const FURTHEST: i64 = (1 << 53) - 1;
 /// How long the mark of a property that was taken out is kept.
-const MARKS_KEPT: u64 = 1_000;
+pub(crate) const MARKS_KEPT: u64 = 1_000;
 
 /// What is newer than a batch, or there no more, as its writer is told it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,31 @@ impl From<Refusal> for Stop {
 
 pub(crate) type Step<T> = Result<T, Stop>;
 
+/// What is told of nodes, each thing of each once, in the order it came.
+#[derive(Debug, Default)]
+pub(crate) struct Heard {
+    pub(crate) news: Vec<News>,
+    said: BTreeSet<(NodeId, String)>,
+}
+
+impl Heard {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.news.is_empty()
+    }
+
+    pub(crate) fn hears(&mut self, news: News) {
+        if self.said.insert((news.node.clone(), news.what.clone())) {
+            self.news.push(news);
+        }
+    }
+}
+
+impl Extend<News> for Heard {
+    fn extend<I: IntoIterator<Item = News>>(&mut self, all: I) {
+        all.into_iter().for_each(|news| self.hears(news));
+    }
+}
+
 /// What a touch is held against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Since {
@@ -85,22 +112,32 @@ pub(crate) struct Draft {
     pub(crate) sources: ScopeSet,
     /// The nodes this batch adds.
     pub(crate) fresh: BTreeSet<NodeId>,
+    /// Those it brings back, for one that undoes.
+    pub(crate) restored: BTreeSet<NodeId>,
     /// Those it was to add and did not.
     missing: BTreeSet<NodeId>,
-    /// Those it removes.
-    removed: BTreeSet<NodeId>,
+    /// Those it says it removes. What else goes with them it does not say.
+    pub(crate) removed: BTreeSet<NodeId>,
     /// What stops it, and what it wrote over or let fall.
-    pub(crate) stops: Vec<News>,
-    pub(crate) replaced: Vec<News>,
+    pub(crate) stops: Heard,
+    pub(crate) replaced: Heard,
     /// What undoes it, piece by piece in the order they were done.
     pub(crate) pieces: Vec<Piece>,
     /// What undoes the piece that is being done.
     puts: Vec<Put>,
+    /// How much it changed, as `bounds::MAX_WRITES` counts it.
+    writes: usize,
+    /// The file each model showed before that piece gave it another, which is
+    /// the one that what is written down of its parts is of.
+    showed: BTreeMap<NodeId, Option<Digest>>,
     /// The nodes it touched, whatever became of them.
     pub(crate) touched: BTreeSet<NodeId>,
-    /// The models it gave an asset.
+    /// The models it gave an asset, and the assets it brings in.
     pub(crate) results: BTreeSet<NodeId>,
+    pub(crate) brings: BTreeSet<String>,
     pub(crate) known: Known,
+    /// Whether what is there now was held to all of a canvas's rules.
+    pub(crate) is_held: bool,
 }
 
 impl Draft {
@@ -112,15 +149,20 @@ impl Draft {
             since,
             sources,
             fresh: BTreeSet::new(),
+            restored: BTreeSet::new(),
             missing: BTreeSet::new(),
             removed: BTreeSet::new(),
-            stops: Vec::new(),
-            replaced: Vec::new(),
+            stops: Heard::default(),
+            replaced: Heard::default(),
             pieces: Vec::new(),
             puts: Vec::new(),
+            writes: 0,
+            showed: BTreeMap::new(),
             touched: BTreeSet::new(),
             results: BTreeSet::new(),
+            brings: BTreeSet::new(),
             known: Known::new(),
+            is_held: false,
         }
     }
 
@@ -133,11 +175,13 @@ impl Draft {
     /// refusal is the whole batch's.
     pub(crate) fn settles(&mut self, step: Step<()>) -> Result<(), Refusal> {
         match step {
+            Ok(()) if self.writes > bounds::MAX_WRITES => return Err(no::WRITES),
             Ok(()) => self.seals(),
             Err(stop) => {
                 self.puts.clear();
+                self.showed.clear();
                 match stop {
-                    Stop::News(news) => self.tells(news),
+                    Stop::News(news) => self.stops.hears(news),
                     Stop::Follows => {}
                     Stop::Refused(why) => return Err(why),
                 }
@@ -146,15 +190,9 @@ impl Draft {
         Ok(())
     }
 
-    fn tells(&mut self, news: News) {
-        let same = |it: &News| it.node == news.node && it.what == news.what;
-        if !self.stops.iter().any(same) {
-            self.stops.push(news);
-        }
-    }
-
     /// What was done since the last of these is one piece of the batch.
     pub(crate) fn seals(&mut self) {
+        self.showed.clear();
         let puts = std::mem::take(&mut self.puts);
         if !puts.is_empty() {
             self.pieces.push(Piece { puts });
@@ -241,9 +279,7 @@ impl Draft {
         if matches!(self.since, Since::Undone(_)) || !self.by.is_hand() {
             return Err(Stop::News(news));
         }
-        if !self.replaced.contains(&news) {
-            self.replaced.push(news);
-        }
+        self.replaced.hears(news);
         Ok(())
     }
 
@@ -252,9 +288,7 @@ impl Draft {
     fn falls(&mut self, id: &NodeId, what: &str) {
         let mark = self.doc.get(id).and_then(|node| node.mark(what)).copied();
         let news = mark.map(|it| self.news(id, what, it.at, it.by));
-        if let Some(news) = news.filter(|it| !self.replaced.contains(it)) {
-            self.replaced.push(news);
-        }
+        self.replaced.extend(news);
     }
 
     /// The same for everything of the node `id`, and for what people did
@@ -277,100 +311,145 @@ impl Draft {
         self.is_told(used)
     }
 
-    /// Writes down how to undo something of `id`. A node the batch itself
-    /// adds is undone whole.
-    pub(crate) fn records(&mut self, id: &NodeId, put: Put) {
-        if !self.fresh.contains(id) {
-            self.puts.push(put);
-        }
-    }
-
-    /// The same whatever it is of: what puts back nodes that were there before
-    /// this batch.
+    /// Writes down what puts back nodes that were there before this batch, or
+    /// takes out those it adds. Whatever else is done to one it adds is undone
+    /// with that.
     pub(crate) fn records_alone(&mut self, put: Put) {
         self.puts.push(put);
     }
 
+    /// Whether the node `id` was not there before the batch. What is done to it
+    /// is undone with the whole of it, and is written down nowhere else.
+    fn is_new_here(&self, id: &NodeId) -> bool {
+        self.fresh.contains(id) || self.restored.contains(id)
+    }
+
     /// Has the node `id` hold `value` as `what`, or nothing.
-    pub(crate) fn puts(&mut self, id: &NodeId, what: &str, value: Option<Json>) -> Step<()> {
+    pub(crate) fn puts(&mut self, id: &NodeId, what: &str, value: Option<Json>) {
+        self.writes += 1;
         let Some(node) = self.doc.get(id) else {
-            return Ok(());
+            return;
         };
-        let mut node = node.clone();
-        let was = node.value(what).cloned();
         let mark = node.mark(what).copied();
-        let undoes = Put::Value {
-            node: Was::of(&node),
-            what: what.to_owned(),
-            since: was.as_ref().and(mark).map(|mark| mark.made),
-            holds: self.holds_of(what, was.as_ref()),
-            place: place_of(&node, what),
-            value: was.clone(),
-        };
-        self.records(id, undoes);
+        let was = node.value(what).cloned();
         let made = mark.filter(|_| was.is_some()).map(|mark| mark.made);
+        if !self.is_new_here(id) {
+            self.puts.push(Put::Value {
+                node: Was::of(node),
+                what: what.to_owned(),
+                since: made,
+                holds: was
+                    .iter()
+                    .filter_map(|it| self.grasp(id, what, it))
+                    .collect(),
+                place: node.place_of(what),
+                stands: (what == "fills").then(|| self.standing(node)).flatten(),
+                value: was,
+            });
+        }
+        if what == "asset" && !self.showed.contains_key(id) {
+            let shows = self.shows(id);
+            self.showed.insert(id.clone(), shows);
+        }
         let mark = Mark {
             at: self.revision,
             by: self.by,
             made: made.unwrap_or(self.revision),
         };
-        self.writes(&mut node, what, value, mark, None);
-        self.doc.put(node);
-        Ok(())
+        self.writes(id, what, value, mark, None);
     }
 
-    /// Puts `value` as `what` into `node`, at `mark` and, for an entry that is
-    /// new to its list, at `place` in it.
+    /// Puts `value` as `what` into the node `id`, at `mark` and, for an entry
+    /// that is new to its list, at `place` in it.
     pub(crate) fn writes(
-        &self,
-        node: &mut Node,
+        &mut self,
+        id: &NodeId,
         what: &str,
         value: Option<Json>,
         mark: Mark,
         place: Option<usize>,
     ) {
-        let forgotten = self.revision.saturating_sub(MARKS_KEPT);
-        node.changes(|held| {
-            write(&mut held.props, what, value, place);
-            held.marks.insert(what.to_owned(), mark);
-            let there: BTreeSet<String> = kinds::each(&held.props).map(|(it, _)| it).collect();
-            held.marks.retain(|what, mark| {
-                what == "place" || there.contains(what) || mark.at > forgotten
-            });
+        self.doc.writes(id, what, value, mark, place);
+        self.signs(id);
+    }
+
+    /// The node `id` was written by this batch.
+    fn signs(&mut self, id: &NodeId) {
+        let (revision, by, sources) = (self.revision, self.by, &self.sources);
+        self.doc.change(id, |node| {
+            (node.changed, node.by) = (revision, by);
+            node.sources.absorb(sources);
         });
-        self.signs(node);
     }
 
-    /// The node was written by this batch.
-    pub(crate) fn signs(&self, node: &mut Node) {
-        node.changed = self.revision;
-        node.by = self.by;
-        node.sources.absorb(&self.sources);
+    /// The file that the model `id` shows.
+    pub(crate) fn shows(&self, id: &NodeId) -> Option<Digest> {
+        let asset = self.doc.get(id).and_then(|node| node.text("asset"));
+        Some(self.doc.assets.get(asset?)?.blob)
     }
 
-    /// Each node that `value`, as the property `what`, holds on to, and since
-    /// when that one is there.
-    pub(crate) fn holds_of(&self, what: &str, value: Option<&Json>) -> Vec<Was> {
-        let held = value.and_then(|value| kinds::holding(what, value));
-        let held = held.and_then(|it| self.doc.get(&NodeId::parse(it.node).ok()?));
-        held.map(Was::of).into_iter().collect()
+    /// What the shape of `node` leaves standing, where that was worked out
+    /// before.
+    pub(crate) fn standing(&self, node: &Node) -> Option<Standing> {
+        let is_new = |mark: &Mark| mark.at == self.revision;
+        if node.mark("fills").is_some_and(is_new) {
+            return self.known.get(&bounds::fills_of(node)).copied();
+        }
+        bounds::standing(node)
     }
 
-    /// Fails unless everything the property `what` of `id` would name is
-    /// there and is of the kind it is taken for.
-    pub(crate) fn names(&self, id: &NodeId, what: &str, value: &Json) -> Step<()> {
+    /// What `value`, as the property `what` of `id`, names of the canvas: the
+    /// very node, and the very parameter or the very file whose part it is.
+    /// What is said of a part of a model is of the file it shows.
+    pub(crate) fn grasp(&self, id: &NodeId, what: &str, value: &Json) -> Option<Grasp> {
+        let part = |of: &NodeId, place: u64| {
+            let showed = self.showed.get(of).copied();
+            let blob = showed.unwrap_or_else(|| self.shows(of))?;
+            Some(Of::Part { place, blob })
+        };
+        if what.starts_with("parts.") {
+            let of = part(id, value.get("node_index")?.as_u64()?);
+            let node = Was::of(self.doc.get(id)?);
+            return Some(Grasp { node, of });
+        }
+        let holding = kinds::holding(what, value)?;
+        let held = self.doc.get(&NodeId::parse(holding.node).ok()?)?;
+        let param = holding.param.and_then(|key| {
+            let mark = held.mark(&format!("params.{key}"))?;
+            Some(Of::Param {
+                key: key.to_owned(),
+                made: mark.made,
+            })
+        });
+        let part = holding.part.and_then(|place| part(&held.id, place));
+        Some(Grasp {
+            node: Was::of(held),
+            of: param.or(part),
+        })
+    }
+
+    /// Fails unless everything that `value`, as the property `what` of `id`,
+    /// would name is there and is of the kind it is taken for.
+    pub(crate) fn names(
+        &self,
+        (id, kind): (&NodeId, OutlinedKind),
+        what: &str,
+        value: &Json,
+    ) -> Step<()> {
         for asset in kinds::assets(what, value) {
-            if !self.doc.assets.contains_key(asset) {
-                return Err(Stop::News(self.news(id, what, 0, self.by)));
+            let held = self.doc.assets.get(asset);
+            if held.is_some_and(|it| kinds::shows(kind, what != "asset", it.media)) {
+                continue;
             }
+            if held.is_some() && self.brings.contains(asset) {
+                return Err(no::NOT_ITS_KIND.into());
+            }
+            return Err(Stop::News(self.news(id, what, 0, self.by)));
         }
         let Some(holding) = kinds::holding(what, value) else {
             return Ok(());
         };
         let held = Self::id(holding.node)?;
-        if held == *id {
-            return Err(no::HOLDS_ITSELF.into());
-        }
         let node = self.named(&held)?;
         if let Some(param) = holding.param {
             if node.kind != OutlinedKind::Model {
@@ -385,7 +464,7 @@ impl Draft {
         }
         if let Some(part) = holding.part {
             let asset = node.text("asset").and_then(|it| self.doc.assets.get(it));
-            if asset.and_then(|it| it.part(part)).is_none() {
+            if asset.is_none_or(|it| !it.parts.has(part)) {
                 return Err(self.is_other(node, &format!("parts.{part}")));
             }
         }
@@ -405,7 +484,7 @@ impl Draft {
     ) -> Step<(Option<NodeId>, i64)> {
         let inside = at.and_then(|it| it.inside.as_deref());
         let inside = inside.map(Self::id).transpose()?;
-        self.holds_kind(inside.as_ref(), kind)?;
+        self.holds_kind(inside.as_ref(), (id, kind))?;
         let Some(spot) = at else {
             // Last, whatever that comes after: its writer names none of it.
             let last = self.doc.within(None).next_back();
@@ -415,45 +494,60 @@ impl Draft {
         // One that names nothing before it is first.
         let after = spot.after.as_deref().map(Self::id).transpose()?;
         if let Some(after) = &after {
-            if after == id {
-                return Err(no::HOLDS_ITSELF.into());
-            }
             let beside = self.named(after)?;
             if beside.inside != inside {
-                let mark = beside.mark("place").copied();
-                let (at, by) = mark.map_or((beside.changed, beside.by), |it| (it.at, it.by));
-                return Err(Stop::News(self.news(after, "place", at, by)));
+                return Err(Stop::News(self.is_elsewhere(beside)));
             }
         }
         let order = self.order_after(inside.as_ref(), after.as_ref(), id);
         Ok((inside, order))
     }
 
-    /// Fails unless `container`, or the board itself, holds things of `kind`.
-    pub(crate) fn holds_kind(&self, container: Option<&NodeId>, kind: OutlinedKind) -> Step<()> {
+    /// `node` as it is told for being where it is.
+    pub(crate) fn is_elsewhere(&self, node: &Node) -> News {
+        let mark = node.mark("place").copied();
+        let (at, by) = mark.map_or((node.changed, node.by), |it| (it.at, it.by));
+        self.news(&node.id, "place", at, by)
+    }
+
+    /// Whether the batch itself put the node `id` there.
+    pub(crate) fn is_own(&self, id: &NodeId) -> bool {
+        self.fresh.contains(id)
+    }
+
+    /// Fails unless `container`, or the board itself, holds things of `kind`,
+    /// which `id` is one of. It is refused where the batch alone says all that
+    /// this goes by. What somebody drew before is told.
+    pub(crate) fn holds_kind(
+        &self,
+        container: Option<&NodeId>,
+        (id, kind): (&NodeId, OutlinedKind),
+    ) -> Step<()> {
+        let stored = |node: &NodeId| self.doc.get(node).filter(|_| !self.is_own(node));
         let Some(container) = container else {
-            return if kinds::is_of_boards(kind) {
-                Ok(())
-            } else {
-                Err(no::NOT_HELD.into())
-            };
+            if kinds::is_of_boards(kind) {
+                return Ok(());
+            }
+            return Err(stored(id).map_or(no::NOT_HELD.into(), |it| self.is_other(it, "kind")));
         };
         let node = self.named(container)?;
         let in_scene = node.kind == OutlinedKind::Scene || self.doc.is_in_scene(container);
-        let holds = kinds::is_container(node.kind)
-            && if in_scene {
-                kinds::is_of_scenes(kind)
-            } else {
-                kinds::is_of_boards(kind)
-            };
-        if holds {
-            Ok(())
-        } else if self.fresh.contains(container) {
-            // Its writer made it so in this very batch.
-            Err(no::NOT_HELD.into())
+        let holds = if in_scene {
+            kinds::is_of_scenes(kind)
         } else {
-            Err(self.is_other(node, "kind"))
+            kinds::is_of_boards(kind)
+        };
+        if holds && kinds::is_container(node.kind) {
+            return Ok(());
         }
+        if self.is_own(container) && !kinds::is_container(node.kind) {
+            return Err(no::NOT_HELD.into());
+        }
+        // Whether it is in a scene is for what it is in to say.
+        let above = self.doc.above(container).map(|it| &it.id);
+        let mut says = [container].into_iter().chain(above);
+        let told = says.find_map(stored).or_else(|| stored(id));
+        Err(told.map_or(no::NOT_HELD.into(), |it| self.is_other(it, "kind")))
     }
 
     /// An order between `after` and what comes next in the container. Where
@@ -486,11 +580,11 @@ impl Draft {
             if let Some(order) = order {
                 return order;
             }
-            let beside: Vec<Node> = self.doc.within(inside).cloned().collect();
-            for (nth, mut node) in (0..).zip(beside) {
-                node.order = nth * APART;
-                node.changed = self.revision;
-                self.doc.put(node);
+            let beside = self.doc.within(inside).map(|it| it.id.clone());
+            let beside: Vec<NodeId> = beside.collect();
+            for (nth, id) in (0..).zip(beside) {
+                self.doc.moves(&id, inside.cloned(), nth * APART);
+                self.is_seen_anew(&id);
             }
         }
         // 500 beside each other are never as far as the last.
@@ -524,7 +618,7 @@ impl Draft {
         }
         let (inside, order) = self.spot(id, kind, at)?;
         for (what, value) in kinds::each(&props) {
-            self.names(id, &what, value)?;
+            self.names((id, kind), &what, value)?;
         }
         let mark = Mark {
             at: self.revision,
@@ -533,7 +627,7 @@ impl Draft {
         };
         let marks = kinds::each(&props).map(|(what, _)| (what, mark));
         let marks = marks.chain([("place".to_owned(), mark)]).collect();
-        let mut node = Node {
+        let node = Node {
             id: id.clone(),
             kind,
             inside,
@@ -549,7 +643,7 @@ impl Draft {
             weight: Weight::default(),
             sources: self.sources.clone(),
         };
-        node.changes(|_| {});
+        let node = node.naming();
         self.records_alone(Put::Remove {
             nodes: vec![Was::of(&node)],
         });
@@ -581,30 +675,27 @@ impl Draft {
     }
 
     /// Puts the node `id` inside `inside` at `order`.
-    pub(crate) fn moves(&mut self, id: &NodeId, inside: Option<NodeId>, order: i64) -> Step<()> {
+    pub(crate) fn moves(&mut self, id: &NodeId, inside: Option<NodeId>, order: i64) {
+        self.writes += 1;
         let Some(node) = self.doc.get(id) else {
-            return Ok(());
+            return;
         };
-        let mut node = node.clone();
-        let container = node.inside.as_ref().and_then(|it| self.doc.get(it));
-        let undoes = Put::Place {
-            node: Was::of(&node),
-            inside: container.map(Was::of),
-            order: node.order,
-        };
-        self.records(id, undoes);
-        (node.inside, node.order) = (inside, order);
+        if !self.is_new_here(id) {
+            let container = node.inside.as_ref().and_then(|it| self.doc.get(it));
+            self.puts.push(Put::Place {
+                node: Was::of(node),
+                inside: container.map(Was::of),
+                order: node.order,
+            });
+        }
         let mark = Mark {
             at: self.revision,
             by: self.by,
             made: node.made,
         };
-        node.changes(|held| {
-            held.marks.insert("place".to_owned(), mark);
-        });
-        self.signs(&mut node);
-        self.doc.put(node);
-        Ok(())
+        self.doc.moves(id, inside, order);
+        self.doc.change(id, |node| node.placed_at(mark));
+        self.signs(id);
     }
 
     /// Everything that goes when `ids` do, each after what it is inside, and
@@ -659,45 +750,53 @@ impl Draft {
         for (id, what) in cleared {
             let value = self.doc.get(&id).and_then(|node| node.value(&what));
             let left = value.and_then(|value| kinds::let_go(&what, value));
-            self.puts(&id, &what, left)?;
+            self.puts(&id, &what, left);
         }
         let snapshots: Vec<Snapshot> = goes
             .iter()
             .filter(|id| !self.fresh.contains(*id))
-            .filter_map(|id| Snapshot::of(&self.doc, id))
+            .filter_map(|id| Snapshot::of(self, id))
             .collect();
         if !snapshots.is_empty() {
             self.records_alone(Put::Restore { nodes: snapshots });
         }
+        self.writes += goes.len();
         for id in goes.iter().rev() {
             self.doc.take(id);
             self.fresh.remove(id);
             self.results.remove(id);
         }
-        self.removed.extend(goes);
         Ok(())
     }
 
-    /// Gives the model `id` another asset: each of its overrides and each hold
-    /// on a part of it goes to the part of the new file that has its name, if
-    /// that name is one part's alone in both, and is dropped otherwise, which
-    /// is told.
-    pub(crate) fn reassigns(&mut self, id: &NodeId, asset: &str) -> Step<()> {
-        let old = self.doc.get(id).and_then(|node| node.text("asset"));
-        let old = old.and_then(|old| self.doc.assets.get(old)).cloned();
-        let new = self.doc.assets.get(asset).cloned();
-        self.puts(id, "asset", Some(Json::from(asset)))?;
-        if old.as_ref().map(|it| it.blob) == new.as_ref().map(|it| it.blob) {
+    /// Gives the model `id` another asset, or none: each of its overrides and
+    /// each hold on a part of it goes to the part of the new file that has its
+    /// name, if that name is one part's alone in both, and is dropped
+    /// otherwise, which is told.
+    pub(crate) fn reassigns(&mut self, id: &NodeId, asset: Option<&str>) -> Step<()> {
+        let node = self.doc.get(id);
+        let has_parts = node.is_some_and(|node| node.props().contains_key("parts"));
+        let holds = self.holds_on_parts(id);
+        let old = node.and_then(|node| node.text("asset"));
+        let old = old.and_then(|old| self.doc.assets.get(old));
+        let new = asset.and_then(|new| self.doc.assets.get(new));
+        let is_same = old.map(|it| it.blob) == new.map(|it| it.blob);
+        let carries = !is_same && (has_parts || !holds.is_empty());
+        let mut goes_to = BTreeMap::new();
+        if let (Some(old), Some(new), true) = (old, new, carries) {
+            let there = new.names().only();
+            let only = old.names().only().into_iter();
+            goes_to = only
+                .filter_map(|(name, at)| Some((at, (*there.get(name)?, name.to_owned()))))
+                .collect();
+        }
+        self.puts(id, "asset", asset.map(Json::from));
+        if !carries {
             return Ok(());
         }
-        let goes_to = |part: u64| -> Option<(u64, String)> {
-            let (old, new): (&Asset, &Asset) = (old.as_ref()?, new.as_ref()?);
-            let name = old.part(part)?.part_name.as_deref()?;
-            let there = old.only(name).and(new.only(name))?;
-            Some((there.node_index, name.to_owned()))
-        };
+        let goes_to = |part: u64| goes_to.get(&part).cloned();
         self.carries_parts(id, &goes_to)?;
-        self.carries_holds(id, &goes_to)
+        self.carries_holds(holds, &goes_to)
     }
 
     fn carries_parts(
@@ -719,7 +818,7 @@ impl Draft {
                 if goes_to(at).is_none() {
                     self.falls(id, &format!("parts.{at}"));
                 }
-                self.puts(id, &format!("parts.{at}"), None)?;
+                self.puts(id, &format!("parts.{at}"), None);
             }
         }
         for mut part in parts {
@@ -730,7 +829,7 @@ impl Draft {
                 held.insert("node_index".to_owned(), to.into());
                 held.insert("part_name".to_owned(), name.into());
             }
-            self.puts(id, &format!("parts.{to}"), Some(part))?;
+            self.puts(id, &format!("parts.{to}"), Some(part));
         }
         Ok(())
     }
@@ -752,10 +851,10 @@ impl Draft {
 
     fn carries_holds(
         &mut self,
-        id: &NodeId,
+        holds: Vec<(NodeId, String, Json, u64)>,
         goes_to: &impl Fn(u64) -> Option<(u64, String)>,
     ) -> Step<()> {
-        for (holder, what, mut value, part) in self.holds_on_parts(id) {
+        for (holder, what, mut value, part) in holds {
             self.touches(&holder, &what)?;
             if goes_to(part).is_none() {
                 self.falls(&holder, &what);
@@ -774,51 +873,8 @@ impl Draft {
                     hold.insert("part_name".to_owned(), name.into());
                 }
             }
-            self.puts(&holder, &what, Some(value))?;
+            self.puts(&holder, &what, Some(value));
         }
         Ok(())
-    }
-}
-
-/// Where the entry `what` is in its list, for one that is an entry.
-fn place_of(node: &Node, what: &str) -> Option<usize> {
-    let (list, key) = what.split_once('.')?;
-    let entries = node.props().get(list)?.as_array()?;
-    entries
-        .iter()
-        .position(|entry| kinds::key_of(list, entry).as_deref() == Some(key))
-}
-
-/// Has `props` hold `value` as `what`, or nothing. An entry stays where it
-/// is in its list, and one that is new comes at `place`, or last.
-fn write(props: &mut Map<String, Json>, what: &str, value: Option<Json>, place: Option<usize>) {
-    let Some((list, key)) = what.split_once('.') else {
-        match value {
-            Some(value) => props.insert(what.to_owned(), value),
-            None => props.remove(what),
-        };
-        return;
-    };
-    let entries = props.entry(list).or_insert_with(|| Json::Array(Vec::new()));
-    let Some(entries) = entries.as_array_mut() else {
-        return;
-    };
-    let at = entries
-        .iter()
-        .position(|entry| kinds::key_of(list, entry).as_deref() == Some(key));
-    match (at, value) {
-        (Some(at), Some(value)) => entries[at] = value,
-        (Some(at), None) => {
-            entries.remove(at);
-        }
-        (None, Some(value)) => {
-            let place = place.unwrap_or(entries.len()).min(entries.len());
-            entries.insert(place, value);
-        }
-        (None, None) => {}
-    }
-    // A list of nothing is no list: it is as if nobody had written one.
-    if entries.is_empty() {
-        props.remove(list);
     }
 }

@@ -13,8 +13,8 @@ use prima::{PersonId, ScopeSet};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::ops::canvas::{Did, Media, ModelFacts, Part, Placed};
-use crate::scene::doc::{Asset, Bag, By, Gone, Node, Used, Weight};
+use crate::ops::canvas::{Did, Media, ModelFacts, Placed};
+use crate::scene::doc::{Asset, Bag, By, Called, Gone, Node, Places, Used, Weight};
 use crate::scene::kinds;
 
 /// Marks a statement as this crate's.
@@ -84,12 +84,18 @@ arca::statements! { CanvasTables;
         WHERE h.thread_id = :thread ORDER BY h.revision DESC";
     TRIM_HISTORY = delete canvas_history where "thread_id = :thread AND revision <= :through";
 
-    ASSETS = query "SELECT a.* FROM own_canvas_assets a WHERE a.thread_id = :thread";
-    ASSET_OF = query "SELECT a.* FROM own_canvas_assets a
+    ASSETS = query "SELECT a.asset, a.digest, a.holder, a.media, a.size, a.texture_bytes, a.width,
+            a.height, a.model, a.source_scopes
+        FROM own_canvas_assets a WHERE a.thread_id = :thread";
+    NAMES = query "SELECT a.names AS text FROM own_canvas_assets a
+        WHERE a.thread_id = :thread AND a.asset = :asset AND a.names IS NOT NULL";
+    ASSET_OF = query "SELECT a.asset, a.digest, a.holder, a.media, a.size, a.texture_bytes, a.width,
+            a.height, a.model, a.source_scopes
+        FROM own_canvas_assets a
         WHERE a.thread_id = :thread AND a.digest = :digest ORDER BY a.asset LIMIT 1";
     ADD_ASSET = insert canvas_assets (
         thread_id, asset, digest, holder, media, size, texture_bytes, width, height, model,
-        person_id, source_scopes, at
+        person_id, source_scopes, at, names
     );
     SET_ASSET_SOURCES = update canvas_assets set "source_scopes = :source_scopes"
         where "thread_id = :thread AND asset = :asset";
@@ -306,13 +312,13 @@ impl Record for KeptRow {
     }
 }
 
-/// What a model's file says of itself, as one column holds it.
+/// What a model's file says of itself, as one column holds it. What it calls
+/// things is in another, which is read by itself.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ModelColumn {
     pub(crate) facts: ModelFacts,
-    pub(crate) parts: Vec<Part>,
-    pub(crate) plays: Vec<String>,
+    pub(crate) parts: Places,
 }
 
 pub(crate) struct AssetRow {
@@ -328,8 +334,7 @@ impl Record for AssetRow {
             Ok((number(row, "width")?, number(row, "height")?))
         });
         let model: Option<ModelColumn> = unless_null(row, "model", || read_json(row, "model"))?;
-        let (facts, parts, plays) =
-            model.map_or_else(Default::default, |it| (Some(it.facts), it.parts, it.plays));
+        let (facts, parts) = model.map_or_else(Default::default, |it| (Some(it.facts), it.parts));
         let asset = Asset {
             id: row.text("asset")?.to_owned(),
             blob: Digest::parse(row.text("digest")?).map_err(|_| corrupt("digest"))?,
@@ -339,7 +344,7 @@ impl Record for AssetRow {
             edges: edges?,
             model: facts,
             parts,
-            plays,
+            called: Called::default(),
             sources: read_json(row, "source_scopes")?,
         };
         Ok(Self {

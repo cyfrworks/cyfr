@@ -17,6 +17,7 @@ use prima::digest::Digest;
 use prima::{PersonId, ScopeSet};
 use serde_json::{Map, Value as Json};
 
+use crate::inspect::Model;
 use crate::ops::canvas::{self as wire, ByThrough, Kind, ModelFacts, OutlinedKind, Part, Placed};
 use crate::scene::kinds;
 
@@ -117,6 +118,13 @@ impl Bag {
     pub(crate) fn held(&self) -> &Held {
         static NOTHING: LazyLock<Held> = LazyLock::new(Held::default);
         self.read().as_ref().unwrap_or(&NOTHING)
+    }
+
+    /// The same to change. None for what was stored and does not read, which
+    /// stays as it is and is told as that (`Doc::is_corrupt`).
+    fn held_mut(&mut self) -> Option<&mut Held> {
+        self.read();
+        self.read.get_mut()?.as_mut()
     }
 
     pub(crate) fn written(&self) -> (String, String) {
@@ -229,9 +237,13 @@ impl Node {
             return self.props().get(what);
         };
         let entries = self.props().get(list)?.as_array()?;
-        entries
-            .iter()
-            .find(|entry| kinds::key_of(list, entry).as_deref() == Some(key))
+        entries.get(kinds::place_of(list, entries, key)?)
+    }
+
+    /// Where the entry `what` is in its list, for one that is an entry.
+    pub(crate) fn place_of(&self, what: &str) -> Option<usize> {
+        let (list, key) = what.split_once('.')?;
+        kinds::place_of(list, self.props().get(list)?.as_array()?, key)
     }
 
     /// The text of the property `what`, for one that is a text.
@@ -251,24 +263,216 @@ impl Node {
         kinds::typed(self.kind, own.collect())
     }
 
-    /// Has `f` change what it holds, and works out again what follows from it.
-    pub(crate) fn changes(&mut self, f: impl FnOnce(&mut Held)) {
-        let mut held = self.bag.held().clone();
-        f(&mut held);
-        self.holds.clear();
-        self.assets.clear();
-        for (what, value) in kinds::each(&held.props) {
-            self.holds
-                .extend(kinds::holding(&what, value).and_then(|it| NodeId::parse(it.node).ok()));
-            self.assets
-                .extend(kinds::assets(&what, value).into_iter().map(str::to_owned));
+    /// It with every node and every asset that its properties name.
+    pub(crate) fn naming(mut self) -> Self {
+        let Bag { read, .. } = &self.bag;
+        let held = read.get().and_then(Option::as_ref);
+        for (what, value) in held.into_iter().flat_map(|it| kinds::values(&it.props)) {
+            self.holds.extend(held_by(what, value));
+            let assets = kinds::assets(what, value).into_iter();
+            self.assets.extend(assets.map(str::to_owned));
         }
-        self.bag = Bag::of(held);
+        self
+    }
+
+    /// Has it hold `value` as `what`, or nothing, written at `mark`. An entry
+    /// that is new to its list comes at `place` in it, or last. Answers the
+    /// node it no longer holds on to for that.
+    pub(crate) fn writes(
+        &mut self,
+        what: &str,
+        value: Option<Json>,
+        mark: Mark,
+        place: Option<usize>,
+    ) -> Option<NodeId> {
+        let held = self.bag.held_mut()?;
+        let now = value.as_ref().and_then(|it| held_by(what, it));
+        let assets = value.iter().flat_map(|it| kinds::assets(what, it));
+        self.assets.extend(assets.map(str::to_owned));
+        let was = write(&mut held.props, what, value, place);
+        held.marks.insert(what.to_owned(), mark);
+        for asset in was.iter().flat_map(|it| kinds::assets(what, it)) {
+            let mut values = kinds::values(&held.props);
+            if !values.any(|(what, value)| kinds::assets(what, value).contains(&asset)) {
+                self.assets.remove(asset);
+            }
+        }
+        let was = was.as_ref().and_then(|it| kinds::holding(what, it));
+        let is_let_go = was.filter(|was| {
+            let mut values = kinds::values(&held.props);
+            !values.any(|(what, value)| {
+                kinds::holding(what, value).is_some_and(|it| it.node == was.node)
+            })
+        });
+        let let_go = is_let_go.and_then(|it| NodeId::parse(it.node).ok());
+        if let Some(id) = &let_go {
+            self.holds.remove(id);
+        }
+        self.holds.extend(now);
+        let_go
+    }
+
+    /// Forgets when a property was taken out that is not there since
+    /// `through` or before.
+    pub(crate) fn forgets(&mut self, through: u64) {
+        let Some(held) = self.bag.held_mut() else {
+            return;
+        };
+        if held.marks.values().all(|mark| mark.at > through) {
+            return;
+        }
+        let there: BTreeSet<String> = kinds::each(&held.props).map(|(it, _)| it).collect();
+        let stays = |what: &String| what == "place" || there.contains(what);
+        held.marks
+            .retain(|what, mark| mark.at > through || stays(what));
+    }
+
+    /// Has it be in its container from `mark` on.
+    pub(crate) fn placed_at(&mut self, mark: Mark) {
+        if let Some(held) = self.bag.held_mut() {
+            held.marks.insert("place".to_owned(), mark);
+        }
+    }
+}
+
+fn held_by(what: &str, value: &Json) -> Option<NodeId> {
+    NodeId::parse(kinds::holding(what, value)?.node).ok()
+}
+
+/// Has `props` hold `value` as `what`, or nothing, and answers what was
+/// there. An entry stays where it is in its list, and one that is new comes at
+/// `place`, or last.
+fn write(
+    props: &mut Map<String, Json>,
+    what: &str,
+    value: Option<Json>,
+    place: Option<usize>,
+) -> Option<Json> {
+    let Some((list, key)) = what.split_once('.') else {
+        return match value {
+            Some(value) => props.insert(what.to_owned(), value),
+            None => props.remove(what),
+        };
+    };
+    if value.is_none() && !props.contains_key(list) {
+        return None;
+    }
+    let entries = props.entry(list).or_insert_with(|| Json::Array(Vec::new()));
+    let entries = entries.as_array_mut()?;
+    let was = match (kinds::place_of(list, entries, key), value) {
+        (Some(at), Some(value)) => Some(std::mem::replace(&mut entries[at], value)),
+        (Some(at), None) => Some(entries.remove(at)),
+        (None, Some(value)) => {
+            let place = place.unwrap_or(entries.len()).min(entries.len());
+            entries.insert(place, value);
+            None
+        }
+        (None, None) => None,
+    };
+    // A list of nothing is no list: it is as if nobody had written one.
+    if entries.is_empty() {
+        props.remove(list);
+    }
+    was
+}
+
+/// Which nodes of a model's file draw something, by their places in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Places(Vec<u64>);
+
+impl Places {
+    const WORD: u64 = u64::BITS as u64;
+
+    pub(crate) fn has(&self, place: u64) -> bool {
+        let word = usize::try_from(place / Self::WORD).ok();
+        let word = word.and_then(|at| self.0.get(at));
+        word.is_some_and(|word| word & (1 << (place % Self::WORD)) != 0)
+    }
+
+    /// Each of them, in their order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = u64> {
+        (0..self.0.len() as u64 * Self::WORD).filter(|place| self.has(*place))
+    }
+}
+
+impl FromIterator<u64> for Places {
+    /// A file has at most 4,096 nodes.
+    fn from_iter<I: IntoIterator<Item = u64>>(places: I) -> Self {
+        let mut words = Vec::new();
+        for place in places {
+            let at = (place / Self::WORD) as usize;
+            words.resize(words.len().max(at + 1), 0);
+            words[at] |= 1 << (place % Self::WORD);
+        }
+        Self(words)
+    }
+}
+
+/// What a model's file calls its parts and its movements.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Names {
+    parts: BTreeMap<u64, String>,
+    pub(crate) plays: Vec<String>,
+}
+
+impl Names {
+    pub(crate) fn part(&self, place: u64) -> Option<&str> {
+        self.parts.get(&place).map(String::as_str)
+    }
+
+    /// Each name that one part alone has, with that part.
+    pub(crate) fn only(&self) -> BTreeMap<&str, u64> {
+        let mut only: BTreeMap<&str, Option<u64>> = BTreeMap::new();
+        for (place, name) in &self.parts {
+            let beside = only.entry(name).or_insert(Some(*place));
+            *beside = beside.filter(|it| it == place);
+        }
+        let only = only.into_iter();
+        only.filter_map(|(name, place)| Some((name, place?)))
+            .collect()
+    }
+}
+
+/// The names of an asset, as far as they were read with the canvas. They may
+/// be as long as all the rest of it, and few batches go by one, so a canvas
+/// comes without them. Whoever asks for some that were not read finds none,
+/// and the canvas is told as one that does not read (`Doc::is_corrupt`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Called {
+    text: Option<String>,
+    read: OnceCell<Option<Names>>,
+}
+
+impl Called {
+    pub(crate) fn stored(text: String) -> Self {
+        Self {
+            text: Some(text),
+            read: OnceCell::new(),
+        }
+    }
+
+    fn of(names: Names) -> Self {
+        Self {
+            text: None,
+            read: OnceCell::from(Some(names)),
+        }
+    }
+
+    fn names(&self) -> &Names {
+        static NOTHING: LazyLock<Names> = LazyLock::new(Names::default);
+        let read = || serde_json::from_str(self.text.as_deref()?).ok();
+        self.read.get_or_init(read).as_ref().unwrap_or(&NOTHING)
+    }
+
+    fn is_corrupt(&self) -> bool {
+        self.read.get().is_some_and(Option::is_none)
     }
 }
 
 /// A file a canvas holds a copy of. It never changes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct Asset {
     pub(crate) id: String,
     pub(crate) blob: Digest,
@@ -277,9 +481,9 @@ pub(crate) struct Asset {
     pub(crate) texture_bytes: u64,
     pub(crate) edges: Option<(u64, u64)>,
     pub(crate) model: Option<ModelFacts>,
-    /// Of a model: what it is made of, by the places of its nodes.
-    pub(crate) parts: Vec<Part>,
-    pub(crate) plays: Vec<String>,
+    /// Of a model: what it is made of.
+    pub(crate) parts: Places,
+    pub(crate) called: Called,
     pub(crate) sources: ScopeSet,
 }
 
@@ -297,18 +501,33 @@ impl Asset {
         }
     }
 
-    pub(crate) fn part(&self, index: u64) -> Option<&Part> {
-        let at = self.parts.binary_search_by_key(&index, |it| it.node_index);
-        at.ok().map(|at| &self.parts[at])
+    /// What its file calls things.
+    pub(crate) fn names(&self) -> &Names {
+        self.called.names()
     }
 
-    /// The one part that is called `name`, if exactly one is.
-    pub(crate) fn only(&self, name: &str) -> Option<&Part> {
-        let mut called = self
-            .parts
-            .iter()
-            .filter(|it| it.part_name.as_deref() == Some(name));
-        called.next().filter(|_| called.next().is_none())
+    /// Each part of it as it is told.
+    pub(crate) fn told(&self) -> impl Iterator<Item = Part> {
+        self.parts.iter().map(|node_index| Part {
+            node_index,
+            part_name: self.names().part(node_index).map(str::to_owned),
+        })
+    }
+
+    /// It with all that `read` found in its file.
+    pub(crate) fn inspected(mut self, read: Model) -> Self {
+        let Model {
+            facts,
+            parts,
+            plays,
+        } = read;
+        self.model = Some(facts);
+        self.parts = parts.iter().map(|it| it.node_index).collect();
+        let parts = parts.into_iter();
+        let parts = parts.filter_map(|it| Some((it.node_index, it.part_name?)));
+        let parts = parts.collect();
+        self.called = Called::of(Names { parts, plays });
+        self
     }
 }
 
@@ -317,6 +536,12 @@ impl Asset {
 pub(crate) struct Gone {
     pub(crate) at: u64,
     pub(crate) by: By,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times all that was done to a canvas was gone over here.
+    pub(crate) static GONE_OVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// One canvas as it stands, or as a batch would leave it.
@@ -330,8 +555,11 @@ pub(crate) struct Doc {
     pub(crate) assets: BTreeMap<String, Asset>,
     /// As far as anyone asks of them.
     pub(crate) gone: BTreeMap<NodeId, Gone>,
-    /// What each change found, in the order they were made.
+    /// What a change found, in the order they were made: of each node, what
+    /// the first since the last mark did.
     log: Vec<(NodeId, Option<Node>)>,
+    /// The nodes it has something of since then.
+    logged: BTreeSet<NodeId>,
 }
 
 impl Doc {
@@ -440,6 +668,7 @@ impl Doc {
     /// Whether anything that was read of it was not what was stored.
     pub(crate) fn is_corrupt(&self) -> bool {
         self.nodes.values().any(|node| node.bag.is_corrupt())
+            || self.assets.values().any(|it| it.called.is_corrupt())
     }
 
     fn link(&mut self, node: Node) {
@@ -470,21 +699,79 @@ impl Doc {
         let id = node.id.clone();
         let was = self.unlink(&id);
         self.link(node);
-        self.log.push((id, was));
+        self.logs(id, was);
     }
 
     pub(crate) fn take(&mut self, id: &NodeId) {
         let was = self.unlink(id);
-        self.log.push((id.clone(), was));
+        self.logs(id.clone(), was);
     }
 
-    /// How far the log is, to come back to.
-    pub(crate) fn mark(&self) -> usize {
+    fn logs(&mut self, id: NodeId, was: Option<Node>) {
+        if self.logged.insert(id.clone()) {
+            self.log.push((id, was));
+        }
+    }
+
+    /// Has `f` change the node `id` where it is, but for where that is and
+    /// what it names.
+    pub(crate) fn change(&mut self, id: &NodeId, f: impl FnOnce(&mut Node)) {
+        let Some(node) = self.nodes.get_mut(id) else {
+            return;
+        };
+        if self.logged.insert(id.clone()) {
+            self.log.push((id.clone(), Some(node.clone())));
+        }
+        f(node);
+    }
+
+    /// Has the node `id` be inside `inside` at `order`.
+    pub(crate) fn moves(&mut self, id: &NodeId, inside: Option<NodeId>, order: i64) {
+        let (mut was, mut now) = (None, None);
+        self.change(id, |node| {
+            was = Some((std::mem::replace(&mut node.inside, inside), node.order));
+            node.order = order;
+            now = Some(node.inside.clone());
+        });
+        let (Some((left, at)), Some(inside)) = (was, now) else {
+            return;
+        };
+        if let Some(beside) = self.inside.get_mut(&left) {
+            beside.remove(&(at, id.clone()));
+        }
+        let beside = self.inside.entry(inside).or_default();
+        beside.insert((order, id.clone()));
+    }
+
+    /// Has the node `id` hold `value` as `what`, as `Node::writes` does.
+    pub(crate) fn writes(
+        &mut self,
+        id: &NodeId,
+        what: &str,
+        value: Option<Json>,
+        mark: Mark,
+        place: Option<usize>,
+    ) {
+        let now = value.as_ref().and_then(|it| held_by(what, it));
+        let mut let_go = None;
+        self.change(id, |node| let_go = node.writes(what, value, mark, place));
+        if let Some(held_by) = let_go.and_then(|it| self.held_by.get_mut(&it)) {
+            held_by.remove(id);
+        }
+        if let Some(now) = now {
+            self.held_by.entry(now).or_default().insert(id.clone());
+        }
+    }
+
+    /// A place to come back to.
+    pub(crate) fn mark(&mut self) -> usize {
+        self.logged.clear();
         self.log.len()
     }
 
     /// Takes back every change since `mark`.
     pub(crate) fn back_to(&mut self, mark: usize) {
+        self.logged.clear();
         while self.log.len() > mark {
             let Some((id, was)) = self.log.pop() else {
                 return;
@@ -496,8 +783,11 @@ impl Doc {
         }
     }
 
-    /// Every node that was put or taken, as it stood before the first of it.
+    /// Every node that was put, taken or changed, as it stood before the first
+    /// of it. It goes over all that was done.
     pub(crate) fn before(&self) -> BTreeMap<&NodeId, Option<&Node>> {
+        #[cfg(test)]
+        GONE_OVER.with(|it| it.set(it.get() + 1));
         let mut before = BTreeMap::new();
         for (id, was) in &self.log {
             before.entry(id).or_insert(was.as_ref());

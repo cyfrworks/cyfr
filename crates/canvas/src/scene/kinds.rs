@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value as Json, json};
 
-use crate::ops::canvas::{Kind, OutlinedKind};
+use crate::ops::canvas::{Kind, Media, OutlinedKind};
 
 /// What a node of any kind has beside what its kind has.
 pub(crate) const COMMON: [&str; 5] = ["align_to", "hidden", "locked", "name", "rect"];
@@ -30,6 +30,17 @@ pub(crate) fn key_of(list: &str, entry: &Json) -> Option<String> {
         return entry.get("node_index")?.as_u64().map(|at| at.to_string());
     }
     entry.get("key")?.as_str().map(str::to_owned)
+}
+
+/// Where in `entries`, which are of `list`, the one is that goes by `key`.
+pub(crate) fn place_of(list: &str, entries: &[Json], key: &str) -> Option<usize> {
+    if list == "parts" {
+        let index: u64 = key.parse().ok()?;
+        let is_it = |entry: &Json| entry.get("node_index").and_then(Json::as_u64) == Some(index);
+        return entries.iter().position(is_it);
+    }
+    let is_it = |entry: &Json| entry.get("key").and_then(Json::as_str) == Some(key);
+    entries.iter().position(is_it)
 }
 
 use OutlinedKind::{
@@ -150,6 +161,23 @@ pub(crate) const fn is_of_boards(kind: OutlinedKind) -> bool {
     !matches!(kind, Camera | Light | Measure | Model | Solid | Voxels)
 }
 
+/// Whether none of `kind` ever has a rectangle: a connector goes where its
+/// ends are, and a thing of a scene has a pose.
+pub(crate) const fn has_no_rect(kind: OutlinedKind) -> bool {
+    matches!(kind, Connector) || !is_of_boards(kind)
+}
+
+/// Whether one of `kind` may show an asset of `media`, as the picture of a
+/// material or as what it is itself.
+pub(crate) const fn shows(kind: OutlinedKind, is_texture: bool, media: Media) -> bool {
+    match (kind, media) {
+        (Model, Media::Glb | Media::Vrm) => !is_texture,
+        (_, Media::Glb | Media::Vrm) | (Image, Media::Ktx2) => false,
+        (Model, _) => is_texture,
+        _ => true,
+    }
+}
+
 /// How wide and high one is made where nobody wrote it and its content does
 /// not say.
 pub(crate) const fn made(kind: OutlinedKind) -> (i64, i64) {
@@ -225,7 +253,8 @@ pub(crate) struct Holding<'a> {
     pub(crate) grip: Grip,
 }
 
-/// What the property `what` holds on to, if it names a node.
+/// What the property `what` holds on to, if it names a node: one of a node's
+/// own, or an entry of one of its lists.
 pub(crate) fn holding<'a>(what: &str, value: &'a Json) -> Option<Holding<'a>> {
     let hold = |hold: &'a Json, grip| {
         Some(Holding {
@@ -241,20 +270,35 @@ pub(crate) fn holding<'a>(what: &str, value: &'a Json) -> Option<Holding<'a>> {
         param: None,
         grip,
     };
-    match what {
+    match list_of(what) {
         "from" | "to" | "about" | "moves" => hold(value, Grip::Firm),
         "of" => value.as_str().map(|node| named(node, Grip::Firm)),
         "align_to" => hold(value, Grip::Loose),
         "opens_at" => value.as_str().map(|node| named(node, Grip::Loose)),
-        _ if what.starts_with("rows.") => hold(value.get("about")?, Grip::Loose),
+        "rows" => hold(value.get("about")?, Grip::Loose),
         _ => None,
     }
+}
+
+/// The property `what` is, or the list it is an entry of.
+fn list_of(what: &str) -> &str {
+    what.split_once('.').map_or(what, |(list, _)| list)
+}
+
+/// Every value of `props` on its own, with the list it is of or its own name.
+pub(crate) fn values(props: &Map<String, Json>) -> impl Iterator<Item = (&str, &Json)> {
+    props.iter().flat_map(|(name, value)| {
+        let entries = value.as_array().filter(|_| is_keyed(name));
+        let alone = entries.is_none().then_some(value);
+        let all = alone.into_iter().chain(entries.into_iter().flatten());
+        all.map(move |value| (name.as_str(), value))
+    })
 }
 
 /// The value `what` without the node it held, and none where it was nothing
 /// else.
 pub(crate) fn let_go(what: &str, value: &Json) -> Option<Json> {
-    if !what.starts_with("rows.") {
+    if list_of(what) != "rows" {
         return None;
     }
     let mut row = value.clone();
@@ -265,12 +309,10 @@ pub(crate) fn let_go(what: &str, value: &Json) -> Option<Json> {
 /// The assets the property `what` names.
 pub(crate) fn assets<'a>(what: &str, value: &'a Json) -> Vec<&'a str> {
     let texture = |material: Option<&'a Json>| material?.get("texture")?.as_str();
-    let named = match what {
+    let named = match list_of(what) {
         "asset" => value.as_str(),
         "material" => texture(Some(value)),
-        _ if what.starts_with("blocks.") || what.starts_with("parts.") => {
-            texture(value.get("material"))
-        }
+        "blocks" | "parts" => texture(value.get("material")),
         _ => None,
     };
     named.into_iter().collect()

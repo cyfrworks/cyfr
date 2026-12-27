@@ -19,6 +19,7 @@ pub(crate) fn of<'a>(doc: &Doc, told: impl IntoIterator<Item = &'a NodeId>) -> S
         doc,
         nodes: BTreeSet::new(),
         placed: BTreeSet::new(),
+        gone_into: BTreeSet::new(),
     };
     for id in told {
         if let Some(node) = doc.get(id) {
@@ -38,13 +39,26 @@ pub(crate) fn of<'a>(doc: &Doc, told: impl IntoIterator<Item = &'a NodeId>) -> S
 struct Asked<'d> {
     doc: &'d Doc,
     nodes: BTreeSet<NodeId>,
-    /// Those whose place was followed already.
+    /// Those whose place was followed already, and those of which everything
+    /// inside was added.
     placed: BTreeSet<NodeId>,
+    gone_into: BTreeSet<NodeId>,
 }
 
 impl<'d> Asked<'d> {
     fn adds(&mut self, node: &Node) {
         self.nodes.insert(node.id.clone());
+    }
+
+    /// The same for everything inside `node`.
+    fn adds_below(&mut self, node: &'d Node) {
+        let mut next = vec![node];
+        while let Some(node) = next.pop() {
+            if self.gone_into.insert(node.id.clone()) {
+                next.extend(self.doc.within(Some(&node.id)));
+                self.adds(node);
+            }
+        }
     }
 
     /// Whatever `node` as it is told follows from.
@@ -77,12 +91,10 @@ impl<'d> Asked<'d> {
             if !self.placed.insert(node.id.clone()) {
                 continue;
             }
-            self.adds(node);
             if node.kind == OutlinedKind::Connector {
                 next.extend(node.holds.iter().filter_map(|it| self.doc.get(it)));
             }
-            let below = self.doc.below(&node.id);
-            below.into_iter().for_each(|it| self.adds(it));
+            self.adds_below(node);
             let align = node.value("align_to").and_then(|it| it.get("node"));
             let align = align.and_then(|it| NodeId::parse(it.as_str()?).ok());
             next.extend(align.and_then(|it| self.doc.get(&it)));
@@ -90,8 +102,7 @@ impl<'d> Asked<'d> {
                 continue;
             };
             if flows(container) {
-                let beside = self.doc.below(&container.id);
-                beside.into_iter().for_each(|it| self.adds(it));
+                self.adds_below(container);
             }
             next.push(container);
         }
