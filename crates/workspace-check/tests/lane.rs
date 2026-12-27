@@ -255,6 +255,49 @@ fn a_changed_authority_field_is_the_fortress_lanes() {
     }
 }
 
+/// Aqua's own stream, whose lane says whether it waits for its reader: the
+/// native host's table has it, and it is no fast change for all that.
+#[test]
+fn a_streams_lane_is_the_fortress_lanes() {
+    let repository = Repository::new("stream-lane");
+    let catalog = "contracts/catalog/message.yaml";
+    let stream = r##"streams:
+  message.typing:
+    summary: What is being typed.
+    subject: { type: object, additionalProperties: false }
+    item: { $ref: "#/$defs/Typed" }
+    lane: interactive
+    kind: delta
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+$defs:
+  Typed: { type: string, minLength: 1, maxLength: 60 }
+"##;
+    repository.write(catalog, &format!("{MESSAGE}{stream}"));
+    repository.generate();
+    repository.commit();
+    repository.git(&["branch", "-f", "main", "HEAD"]);
+
+    repository.edit(catalog, "lane: interactive", "lane: system");
+    repository.generate();
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fortress\n", "{why}");
+    let line = "fortress  contracts: changed  stream message.typing  lane: interactive -> system\n";
+    assert!(why.contains(line), "{why}");
+    // The table that has it is not why.
+    let table = format!("fast      {NATIVE}: generated, of every family\n");
+    assert!(why.contains(&table), "{why}");
+
+    repository.edit(catalog, "lane: system", "lane: interactive");
+    repository.edit(catalog, "What is being typed.", "What is typed.");
+    repository.generate();
+    let (lane, why) = repository.lane();
+    assert_eq!(lane, "fast\n", "{why}");
+}
+
 #[test]
 fn a_new_family_is_the_fortress_lanes() {
     let repository = Repository::new("new-family");

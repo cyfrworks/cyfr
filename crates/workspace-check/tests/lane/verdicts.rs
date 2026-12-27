@@ -98,36 +98,6 @@ fn the_fast_product_verdict_requires_every_selected_job() {
     );
 }
 
-/// The two workspaces of Prism are each selected by their own suites, and
-/// main's run is of the native one whatever changed.
-#[test]
-fn each_part_of_prism_is_selected_by_its_own_suites() {
-    let workflow: Value = serde_yaml_ng::from_str(include_str!(
-        "../../../../.github/workflows/v2-fast-product.yml"
-    ))
-    .unwrap();
-    let outputs = &workflow["jobs"]["classify"]["outputs"];
-    let is_one = |suite: &str| {
-        format!("contains(format(' {{0}} ', steps.change.outputs.suites), ' {suite} ')")
-    };
-    let web = ["prism-kernel", "prism-rings", "prism-app", "prism-sdk"].map(is_one);
-    let written = |output: &str| {
-        let text = outputs[output].as_str().unwrap();
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    };
-    assert_eq!(
-        written("run_prism"),
-        format!("${{{{ {} }}}}", web.join(" || "))
-    );
-    assert_eq!(
-        written("run_prism_native"),
-        format!(
-            "${{{{ github.event_name == 'push' || {} }}}}",
-            is_one("prism-native")
-        )
-    );
-}
-
 #[test]
 fn the_kernel_fortress_verdict_requires_every_selected_job() {
     verdict(

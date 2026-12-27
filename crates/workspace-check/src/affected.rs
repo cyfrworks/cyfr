@@ -329,7 +329,7 @@ const ROSTER: &str = "crates/cyfrd/src/gen/";
 const ALLOWED: &str = "web/prism/kernel/src/gen/";
 
 const PRISM: &str = "web/prism/";
-/// The suites of Prism's parts there.
+/// The suites of Prism's parts there, which one job runs.
 const PRISM_PARTS: [&str; 4] = ["prism-kernel", "prism-rings", "prism-app", "prism-sdk"];
 
 #[derive(Debug, Default)]
@@ -774,5 +774,39 @@ mod tests {
         assert_eq!(with(&["contracts/vectors/x.json"], true)[2], WIRED);
         let two = of(&["web/prism/sdk/x.ts", "web/prism/app/x.ts"]);
         assert_eq!(two[2], "prism-app prism-sdk");
+    }
+
+    /// Each suite of Prism's is of the native client or of one of the parts,
+    /// and the job that runs those is started by each of them by its whole
+    /// name: one that is added to `SUITES` alone is a suite no job runs.
+    /// main's run is of the native client whatever changed.
+    #[test]
+    fn a_job_runs_each_suite_of_prisms() {
+        let suites = SUITES.iter().map(|(name, ..)| *name);
+        let (native, parts): (Vec<&str>, Vec<&str>) = suites
+            .filter(|name| name.starts_with("prism"))
+            .partition(|name| *name == "prism-native");
+        assert_eq!(native, ["prism-native"]);
+        assert_eq!(parts, PRISM_PARTS);
+
+        let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
+            "../../../.github/workflows/v2-fast-product.yml"
+        ))
+        .unwrap();
+        let written = |output: &str| {
+            let text = workflow["jobs"]["classify"]["outputs"][output].as_str();
+            let words: Vec<&str> = text.unwrap().split_whitespace().collect();
+            words.join(" ")
+        };
+        let is_one = |suite: &str| {
+            format!("contains(format(' {{0}} ', steps.change.outputs.suites), ' {suite} ')")
+        };
+        let any = PRISM_PARTS.map(is_one).join(" || ");
+        assert_eq!(written("run_prism"), format!("${{{{ {any} }}}}"));
+        let native = is_one("prism-native");
+        assert_eq!(
+            written("run_prism_native"),
+            format!("${{{{ github.event_name == 'push' || {native} }}}}")
+        );
     }
 }

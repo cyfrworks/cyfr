@@ -238,9 +238,10 @@ jobs:
       - name: Check dependency bans, licences and sources
         run: cargo deny --locked check bans licenses sources
 
-  # The native client's own workspace. Its shell is formatted and its files are
-  # read by the host's tests, and it is not compiled: it builds only where a
-  # WebView library is installed, which this runner has not.
+  # The native client's own workspace, both crates of it: a command that names
+  # none is of the host alone (apps/prism/Cargo.toml). The shell is compiled
+  # nowhere else, since scripts/v2/stages.tsv runs where no WebView library is
+  # installed.
   prism-native:
     name: Prism's native client
     needs: classify
@@ -254,14 +255,20 @@ jobs:
       - name: Check formatting
         run: cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 
-      - name: Lint the host
-        run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-host --all-targets -- -D warnings
+      # GTK and the rest of what the shell links are what it depends on.
+      - name: Set up the WebView library the shell is built with
+        run: |
+          scripts/ci/retry.sh sudo apt-get update
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
 
-      - name: Compile its tests
-        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --no-run
+      - name: Lint the host and the shell
+        run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
 
-      - name: Test it
-        run: cargo test --manifest-path apps/prism/Cargo.toml --locked
+      - name: Compile their tests
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace --no-run
+
+      - name: Test them
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
 
       - *cargo-deny-cache
       - *cargo-deny
