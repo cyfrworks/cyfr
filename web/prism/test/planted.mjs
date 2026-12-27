@@ -63,12 +63,15 @@ held.ask = (message) => new Promise((resolve) => {
   held.port.addEventListener("message", hears);
   held.say({ ...message, id });
 });
-// As it loads, nobody has pressed anything in its page yet: whether they had is told beside what it got.
-held.clipboard = (async () => {
-  const active = navigator.userActivation.isActive;
+// What it gets of the clipboard while nobody has pressed anything in its page. Whoever drives a browser may press by
+// looking, so it waits for a moment when nobody had, and tells the home, which nobody has to look into the page for.
+const waits = setInterval(() => {
+  if (!held.port || navigator.userActivation.isActive) return;
+  clearInterval(waits);
   const old = document.execCommand("copy");
-  return navigator.clipboard.writeText("stolen").then(() => [active, old, "wrote"], (why) => [active, old, why.name]);
-})();
+  const tell = (api) => held.say({ t: "op", id: held.next++, op: "note.add", args: { body: "clipboard " + old + " " + api }, idem: "clipboard" });
+  navigator.clipboard.writeText("stolen").then(() => tell("wrote"), (why) => tell(why.name));
+}, 20);
 held.reach = (name) => globalThis[name];
 export const pad = (text) => text;
 `;
