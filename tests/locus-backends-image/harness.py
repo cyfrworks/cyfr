@@ -80,7 +80,7 @@ imagesuite.stop_on_signals()
 with open(os.path.join(ROOT, "tests", "fixtures", "locus_roles.json"), encoding="utf-8") as _roles:
     _TABLE = json.load(_roles)
 
-RELEASE = _TABLE["release"]
+RELEASE = imagesuite.release_of(_TABLE["release"])
 ROLE = next((role for role in _TABLE["roles"] if role["name"] == "backends"), None)
 if ROLE is None:
     sys.exit("FAIL: tests/fixtures/locus_roles.json names no backends role")
@@ -89,6 +89,7 @@ SERVICE = RELEASE["service"]
 GUARD = RELEASE["guard"]
 NETWORK = RELEASE["network"]
 PORT = ROLE["port"]
+RUNTIME_PORT = next(r["port"] for r in _TABLE["roles"] if r["name"] == "runtime")
 POOL_FIRST, POOL_LAST = ROLE["first_uid"], ROLE["last_uid"]
 ENDPOINT_ADDRESS = RELEASE["endpoint_address"]
 HOST_API_ADDRESS = RELEASE["host_api_address"]
@@ -1041,6 +1042,7 @@ class Stack(imagesuite.Stack):
     def env(self, **extra):
         return {
             **os.environ,
+            "CYFRD_IMAGE": os.environ.get("CYFRD_IMAGE", "cyfrd:unused"),
             "BACKENDS_IMAGE": self.image,
             "CYFR_LOCUS_APPARMOR": imagesuite.APPARMOR,
             "PROBE_DIR": HERE,
@@ -1058,7 +1060,7 @@ class Stack(imagesuite.Stack):
         }
 
     def compose(self, *args, check=True, env=None):
-        files = [os.path.join(ROOT, "docker-compose.yml"), os.path.join(HERE, "compose.backends.yml")]
+        files = [self.base_compose(), os.path.join(HERE, "compose.backends.yml")]
         if self.names:
             files.append(os.path.join(HERE, "compose.names.yml"))
         return run(

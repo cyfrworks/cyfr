@@ -79,16 +79,30 @@
 # whole, its volumes with it, with the run's containers and its directory,
 # however the run ends; a removal that fails three times fails the run.
 #
-# Usage: tests/link-proof/run.sh
-# LINK_PROOF_IMAGE names the app image (default cyfr:link-proof), which the
-# run does not build. Needs docker and go: the command line and the proof's
-# program are built here. test.yml's link-proof job runs it on the app
-# image its app-image job builds.
+# Usage: [RELEASE_BOOT_STACK=v2] tests/link-proof/run.sh
+# LINK_PROOF_IMAGE names the app image (default cyfrd:ci under
+# RELEASE_BOOT_STACK=v2, cyfr:link-proof otherwise), which the run does not
+# build. Needs docker and go (and node + python3 on V2): the command line and
+# the proof's program are built here.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-IMAGE="${LINK_PROOF_IMAGE:-cyfr:link-proof}"
+STACK="${RELEASE_BOOT_STACK:-v1}"
+case "$STACK" in
+  v1 | v2) ;;
+  *)
+    echo "::error::RELEASE_BOOT_STACK must be unset, 'v1', or 'v2' (got '$STACK')" >&2
+    exit 2
+    ;;
+esac
+if [ "$STACK" = v2 ]; then
+  IMAGE="${LINK_PROOF_IMAGE:-cyfrd:ci}"
+  LOCUS_IMAGE="${LINK_PROOF_LOCUS_IMAGE:-debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0}"
+else
+  IMAGE="${LINK_PROOF_IMAGE:-cyfr:link-proof}"
+  LOCUS_IMAGE=""
+fi
 # The run's compose calls read no COMPOSE_* setting of the caller's.
 for name in $(compgen -e); do
   case "$name" in COMPOSE_*) unset "$name" ;; esac
@@ -108,16 +122,34 @@ READY=/api/health/ready
 # Learned as the run goes: the endpoint's private address, the first
 # person, their session's token, the listed installation's row.
 HOSTPORT="" PERSON="" TOKEN="" INSTALL=""
+DIR_PID="" DIR_PORT="" GATEWAY="" SETUP_TOKEN=""
+
+redact_text() {
+  python3 -I -c '
+import re, sys
+text = sys.stdin.buffer.read().decode("utf-8", "replace")
+text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
+text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
+text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
+text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"\x27&,}]+", r"\1<redacted>", text)
+for secret in sys.argv[1:]:
+    if secret:
+        text = text.replace(secret, "<redacted>")
+lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
+sys.stdout.write("".join(lines))
+' "${TOKEN:-}" "${SETUP_TOKEN:-}"
+}
 
 step() { echo; echo "==> $*"; }
 ok() { echo "ok: $*"; }
 fail() {
-  echo "::error::$*" >&2
+  echo "::error::$(printf '%s' "$*" | redact_text)" >&2
   exit 1
 }
 
 compose() {
-  PROOF_APP_IMAGE="$IMAGE" docker compose --project-name "$RUN" --project-directory "$WORK" \
+  PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" \
+    docker compose --project-name "$RUN" --project-directory "$WORK" \
     -f "$WORK/docker-compose.yml" -f "$WORK/docker-compose.override.yml" --profile link "$@"
 }
 
@@ -133,7 +165,9 @@ cleanup_step() {
     fi
     [ "$attempt" = 3 ] || sleep 5
   done
-  echo "::error::link proof cleanup: $what failed three times, leaving the project $RUN on this host: ${err:0:600}" >&2
+  local shown="$err"
+  [ "$STACK" != v2 ] || shown="$(printf '%s' "$shown" | redact_text)"
+  echo "::error::link proof cleanup: $what failed three times, leaving the project $RUN on this host: ${shown:0:600}" >&2
   return 1
 }
 
@@ -146,12 +180,21 @@ container_gone() {
 # the run's directory go, however the run ends; a failed run prints the
 # containers' last lines first.
 cleanup() {
-  local code=$? failed="" c
+  local code=$? failed="" c helper
   set +e
   if [ "$code" -ne 0 ] && [ -f "$WORK/docker-compose.override.yml" ]; then
     echo "----- the last lines of the project's and the client's logs -----" >&2
-    compose logs --no-color --tail 80 cyfr link standin >&2 2>/dev/null
-    docker logs --tail 40 "$CLIENT" >&2 2>/dev/null
+    if [ "$STACK" = v2 ]; then
+      compose logs --no-color --tail 80 cyfrd teller link standin 2>/dev/null | redact_text >&2 || true
+      docker logs --tail 40 "$CLIENT" 2>/dev/null | redact_text >&2 || true
+    else
+      compose logs --no-color --tail 80 cyfr link standin >&2 2>/dev/null
+      docker logs --tail 40 "$CLIENT" >&2 2>/dev/null
+    fi
+  fi
+  if [ -n "$DIR_PID" ]; then
+    kill "$DIR_PID" 2>/dev/null || true
+    wait "$DIR_PID" 2>/dev/null || true
   fi
   for c in "$CLIENT" "$OTHER"; do
     cleanup_step "docker rm --force $c" container_gone "$c" || failed=1
@@ -161,10 +204,12 @@ cleanup() {
     cleanup_step "docker compose down --volumes" compose down --volumes --remove-orphans --timeout 30 || failed=1
   fi
   if [ -d "$WORK" ] && ! rm -rf "$WORK" 2>/dev/null; then
+    helper="$IMAGE"
+    [ "$STACK" != v2 ] || helper="$LOCUS_IMAGE"
     # The entrypoint gave data/ to the image's user, and the stand-in
     # wrote its authority as root: both are taken back first.
     cleanup_step "taking $WORK back from the containers' users" \
-      docker run --rm --name "$RUN-chown" --volume "$WORK:/work" --entrypoint chown "$IMAGE" -R "$(id -u):$(id -g)" /work || failed=1
+      docker run --rm --name "$RUN-chown" --volume "$WORK:/work" --entrypoint chown "$helper" -R "$(id -u):$(id -g)" /work || failed=1
     cleanup_step "removing $WORK" rm -rf "$WORK" || failed=1
   fi
   if [ -n "$failed" ] && [ "$code" -eq 0 ]; then
@@ -214,10 +259,30 @@ cyfr_cli() {
   (
     umask 022
     exec env -i CYFR_FOLDER="$WORK" HOME="$WORK/home" PATH="$PATH" LANG=C.UTF-8 TERM=dumb \
+      PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" \
       DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
       ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
       "$CYFR" "$@"
   )
+}
+
+# V2 helpers: reading the link text via `cyfrd admin`, probing the tunnel
+# socket through link-proof's static Go client, and inspecting the link-state
+# volume through the helper image (cyfrd and link are FROM scratch).
+v2_held_link() {
+  field CYFR_LINK_TEXT "$(compose exec -T cyfrd /usr/local/bin/cyfrd admin link-text --description /srv/cyfr/home/home.json </dev/null 2>/dev/null || true)"
+}
+
+v2_one_off_name() {
+  printf '%s-%s-%s\n' "$RUN" "$1" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+}
+
+v2_region_exec() {
+  docker run --rm --name "$(v2_one_off_name region)" --network none -v "${RUN}_link-state:/var/lib/cyfr-link:ro" "$LOCUS_IMAGE" "$@"
+}
+
+v2_person() {
+  node "$HERE/v2_person.mjs"
 }
 
 # `bin/cyfr rpc` of `$1` in the running cyfr, as the image's user.
@@ -247,8 +312,16 @@ print("" if v is None else v)' "$@"; }
 # socket inside cyfr as the image's user, as the link service asks it,
 # with one x-cyfr-link-peer header for each of `$2...`.
 through_socket() {
-  local path="$1" peer headers=()
+  local path="$1" peer headers=() peer_args=()
   shift
+  if [ "$STACK" = v2 ]; then
+    for peer in "$@"; do peer_args+=(--peer "$peer"); done
+    docker run --rm --name "$(v2_one_off_name probe)" --network none --user 10001:10001 \
+      -v "${RUN}_link-socket:/run/cyfr-link" -v "$WORK/bin/link-proof:/link-proof:ro" \
+      --entrypoint /link-proof "$IMAGE" probe --socket "$SOCKET" --host "$HOSTPORT" --path "$path" \
+      ${peer_args[@]+"${peer_args[@]}"}
+    return
+  fi
   for peer in "$@"; do headers+=(-H "x-cyfr-link-peer: $peer"); done
   compose exec -T -u app cyfr curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
     --unix-socket "$SOCKET" ${headers[@]+"${headers[@]}"} "http://$HOSTPORT$path" </dev/null
@@ -294,7 +367,12 @@ done
 step "the command line and the proof's program, built from this tree"
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/relay"
 chmod 755 "$WORK/relay"
-(cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -o "$CYFR" .) || fail "the command line did not build"
+if [ "$STACK" = v2 ]; then
+  docker image inspect "$LOCUS_IMAGE" >/dev/null 2>&1 || "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$LOCUS_IMAGE" >/dev/null
+  (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -tags cyfr_v2 -o "$CYFR" .) || fail "the V2 command line did not build"
+else
+  (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -o "$CYFR" .) || fail "the command line did not build"
+fi
 case "$(docker version --format '{{.Server.Arch}}')" in
   amd64 | x86_64) goarch=amd64 ;;
   arm64 | aarch64) goarch=arm64 ;;
@@ -309,6 +387,255 @@ chmod 755 "$WORK/bin/link-proof"
 ok "built $CYFR and $WORK/bin/link-proof"
 
 step "the project's directory: the .env cyfr up's first run writes, the shipped file and the overlay, the link on"
+if [ "$STACK" = v2 ]; then
+  PROOF_NET="$(python3 -I - <<'PY'
+import ipaddress, subprocess
+ids = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).split()
+used_nets = []
+if ids:
+    raw = subprocess.check_output(
+        ["docker", "network", "inspect", *ids, "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
+        text=True, stderr=subprocess.DEVNULL,
+    )
+    for token in raw.split():
+        try:
+            used_nets.append(ipaddress.ip_network(token, strict=False))
+        except ValueError:
+            pass
+for octet in range(241, 255):
+    cand = ipaddress.ip_network(f"172.16.{octet}.0/24")
+    if not any(net.version == 4 and net.overlaps(cand) for net in used_nets):
+        print(f"172.16.{octet}")
+        raise SystemExit(0)
+raise SystemExit("no free 172.16.241-254 subnet")
+PY
+)"
+  GATEWAY="${PROOF_NET}.129"
+  DIR_PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+  PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+  # Bind 0.0.0.0 so both the host helper (127.0.0.1, required by accounts.mjs)
+  # and cyfrd (via the compose network gateway ${PROOF_NET}.129) reach dir.test.
+  python3 -I "$ROOT/tests/registry-stand-in/standin.py" \
+    --address 0.0.0.0 --port "$DIR_PORT" --origin "http://dir.test:$DIR_PORT" \
+    --state "$WORK/dir.state.json" --ready-file "$WORK/dir.ready" >"$WORK/dir.log" 2>&1 &
+  DIR_PID=$!
+  dir_ready() { [ -s "$WORK/dir.ready" ]; }
+  await "the local directory stand-in to listen" 30 dir_ready
+
+  cp "$ROOT/apps/locus/keeper/seccomp/keeper.json" "$WORK/keeper.seccomp.json"
+  cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$WORK/container.seccomp.json"
+  cp "$ROOT/deploy/v2/.env.example" "$WORK/.env.example"
+  # The first run before the compose file is there writes .env with fresh keys.
+  cyfr_cli up --no-interactive --no-pull </dev/null >"$WORK/init.log" 2>&1 || fail "cyfr up's first run failed: $(tail -n 30 "$WORK/init.log")"
+  [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
+  # Materialize deploy/v2/docker-compose.yml as scaffold.sh does (seccomp paths,
+  # no dev-only project name, no locus profile gate).
+  python3 -I - "$ROOT/deploy/v2/docker-compose.yml" "$WORK/docker-compose.yml" "$PROOF_NET" <<'PY'
+import sys
+with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
+    for line in src:
+        if line in ("name: cyfr-v2\n", '    profiles: ["locus"]\n'):
+            continue
+        line = line.replace("seccomp=../../apps/locus/keeper/seccomp/container.json", "seccomp=./container.seccomp.json")
+        line = line.replace("seccomp=../../apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json")
+        line = line.replace("${CYFR_NET:-172.16.241}", sys.argv[3])
+        line = line.replace("${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}", "${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}")
+        dst.write(line)
+PY
+  cp "$HERE/compose.v2.yml" "$WORK/docker-compose.override.yml"
+  env_set CYFR_PORT "$PORT"
+  env_set CYFR_LINK on
+  env_set CYFR_DIRECTORY_URL "http://dir.test:$DIR_PORT"
+  env_set CYFR_PRIVATE_EGRESS_TARGETS "dir.test"
+  env_set CYFR_LOCUS_BUILDS_KEY ""
+  env_set CYFR_LOCUS_BACKENDS_KEY ""
+  env_set PROOF_APP_IMAGE "$IMAGE"
+  env_set PROOF_LOCUS_IMAGE "$LOCUS_IMAGE"
+  env_set PROOF_GATEWAY "$GATEWAY"
+  [ -n "$(env_value CYFR_LINK_KEY)" ] && [ -n "$(env_value CYFR_LINK_SECRET)" ] || fail "cyfr up's first run minted no tunnel key or control secret"
+  ok "wrote $WORK/.env (V2): CYFR_PORT=$PORT, CYFR_BROWSER=$(env_value CYFR_BROWSER), CYFR_LINK=on, the tunnel key and control secret minted"
+
+  step "the stand-in for tailcat.dev, then cyfrd, teller and link, started by cyfr up"
+  compose up -d standin >"$WORK/up.log" 2>&1 || fail "the stand-in did not start: $(tail -n 20 "$WORK/up.log")"
+  logged() { local logs; logs="$("$@" 2>/dev/null)" && grep -q "$LOGGED" <<<"$logs"; }
+  standin_serves() { LOGGED='^serving$' logged compose logs --no-log-prefix standin && [ -s "$WORK/relay/ca.pem" ]; }
+  await "the stand-in to serve" 60 standin_serves
+  cyfr_cli up --no-pull </dev/null >"$WORK/up.log" 2>&1 ||
+    fail "cyfr up failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' -e '/setup#' "$WORK/up.log" | tail -n 30)"
+  setup_line="$(grep -m1 -oE "http://localhost:${PORT}/setup#[0-9a-f]{64}" "$WORK/up.log" || true)"
+  [ -n "$setup_line" ] || fail "cyfr up printed no V2 setup link for http://localhost:${PORT}/setup#<64-hex>: $(grep -v -e 'cyfr://' -e '[█▀▄]' -e '/setup#' "$WORK/up.log" | tail -n 20)"
+  SETUP_TOKEN="${setup_line##*/setup#}"
+  [[ "$SETUP_TOKEN" =~ ^[0-9a-f]{64}$ ]] || fail "the setup link carried no 64-hex token"
+  link_held() { [ -n "$(v2_held_link)" ]; }
+  await "cyfrd to hold the link the link service sent" 90 link_held
+  ok "cyfr up started the V2 project and printed the setup link, the link serves, and its control channel is open"
+
+  step "region: the relay region the link chose is kept in the link service's own volume"
+  starts() { compose logs --no-log-prefix link 2>/dev/null | grep -c 'serving tunnel port [0-9]* on relay region ' || true; }
+  last_region() { compose logs --no-log-prefix link 2>/dev/null | sed -n 's/.*serving tunnel port [0-9]* on relay region \([0-9]*\)$/\1/p' | tail -1; }
+  [ "$(last_region)" = "$REGION" ] || fail "the link serves on relay region $(last_region), not the stand-in's $REGION"
+  kept="$(v2_region_exec cat /var/lib/cyfr-link/region)" || fail "the link service's region file does not read: $kept"
+  [ "$kept" = "$REGION" ] || fail "the link service keeps the relay region ${kept:-none}, not the one it serves on, $REGION"
+  ok "the link serves on the stand-in's relay region $REGION and keeps it in /var/lib/cyfr-link/region, its own volume"
+
+  step "relay: the link's map and relay are the stand-in's"
+  maps="$(compose logs --no-log-prefix standin | grep '^map ' || true)"
+  asked="$(printf '%s\n' "$maps" | grep -cx 'map GET tailcat.dev Tailcat-Mode="server"' || true)"
+  [ "$asked" -ge 1 ] || fail "the stand-in served no map to a GET of https://tailcat.dev/derpmap.json with Tailcat-Mode: server: ${maps:-none}"
+  [ "$(printf '%s\n' "$maps" | grep -c . || true)" = "$asked" ] || fail "the stand-in served a map asked otherwise: $maps"
+  ok "the stand-in served https://tailcat.dev/derpmap.json $asked time(s), each a GET with Tailcat-Mode: server"
+  link="$(v2_held_link)"
+  [[ $link == "cyfr://link/1/$PORT/tc"* ]] || fail "the link cyfrd holds is not a link to port $PORT"
+  tunnel_host="$(docker run --rm --name "$(v2_one_off_name home-json)" --network none -v "$WORK/data/home:/home:ro" "$LOCUS_IMAGE" sh -c 'cat /home/home.json' |
+    python3 -I -c 'import json, sys; print(json.load(sys.stdin)["listeners"]["tunnel"]["hosts"][0])')"
+  [ -n "$tunnel_host" ] || fail "home.json names no tunnel listener host"
+  HOSTPORT="$tunnel_host:$PORT"
+  (umask 077 && printf '%s\n' "$link" >"$WORK/link.txt")
+  docker create --name "$CLIENT" --user 0:0 --tmpfs /tmp:mode=1777 --network "${RUN}_default" -p 127.0.0.1::7001 \
+    -v "$WORK/bin/link-proof:/link-proof:ro" -v "$WORK/relay/ca.pem:/run/link-proof/ca.pem:ro" \
+    -v "$WORK/link.txt:/link.txt:ro" -e SSL_CERT_FILE=/run/link-proof/ca.pem -e SSL_CERT_DIR=/run/link-proof \
+    --entrypoint /link-proof "$IMAGE" hold --link /link.txt --host "$HOSTPORT" --live-path /device/websocket >/dev/null &&
+    docker network connect "${RUN}_link" "$CLIENT" &&
+    docker start "$CLIENT" >/dev/null ||
+    fail "the client did not start"
+  client_holds() { LOGGED='^holding$' logged docker logs "$CLIENT"; }
+  await "the client to hold" 30 client_holds
+  CLIENT_PROXY_PORT="$(docker port "$CLIENT" 7001/tcp | sed -n '1s/.*://p')"
+  [ -n "$CLIENT_PROXY_PORT" ] || fail "the client published no proxy port"
+  relay="$(docker exec "$CLIENT" /link-proof ask relay)" || fail "the client read no relay from the link: $relay"
+  [ "$relay" = "host=$RELAY_HOST port=443" ] || fail "the link's address names the relay $relay, not the stand-in's"
+  ok "the link names the stand-in's relay, $RELAY_HOST:443, as its address's one relay (tunnel host $HOSTPORT)"
+
+  step "socket: the tunnel listener's socket opens to cyfrd (10001) and link (10003) alone"
+  status="$(through_socket "$READY")" || fail "user 10001 could not ask the tunnel listener's socket: $status"
+  [ "$status" = 400 ] || fail "the tunnel listener answered a request naming no peer $status, not 400"
+  ok "user 10001 opens $SOCKET, and a request naming no peer answers 400"
+  docker volume inspect "${RUN}_link-socket" >/dev/null 2>&1 || fail "the project has no volume ${RUN}_link-socket"
+  other_uid=4242
+  status=0
+  out="$(docker run --rm --name "$OTHER" --network none --user "$other_uid:$other_uid" \
+    -v "${RUN}_link-socket:/run/cyfr-link" -v "$WORK/bin/link-proof:/link-proof:ro" \
+    --entrypoint /link-proof "$IMAGE" dial "$SOCKET" 2>&1)" || status=$?
+  [ "$status" = 3 ] || fail "a container of user $other_uid with the socket's volume mounted was not refused for permission (exit $status): $out"
+  ok "a container of user $other_uid, not 10001/10003, with the socket's volume mounted: $out"
+
+  step "provisional: while no person is set up, a new installation is served the setup surface and /device/websocket alone"
+  P="$(new_key provisional)"
+  ask provisional name=provisional
+  status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did not answer: $status"
+  served "$status" || fail "cyfrd answered the provisional key's GET /setup $status"
+  ok "cyfrd answers the provisional key's GET /setup $status on its socket"
+
+  step "setup: the first person set up under the setup token ends what was provisional"
+  ask open name=provisional
+  out="$(python3 -I -c 'import json, sys; print(json.dumps({
+    "action": "setup", "origin": sys.argv[1], "at": sys.argv[2], "directory": sys.argv[3],
+    "stand_in": sys.argv[4], "accounts_file": sys.argv[5], "setup_token": sys.argv[6],
+  }))' "http://localhost:$PORT" "http://127.0.0.1:$PORT" "http://dir.test:$DIR_PORT" "http://127.0.0.1:$DIR_PORT" "$WORK/accounts.json" "$SETUP_TOKEN" | v2_person)"
+  PERSON="$(json "$out" identifier)"
+  TOKEN="$(json "$out" cookie)"
+  [ -n "$PERSON" ] && [ -n "$TOKEN" ] || fail "setup made no person and session"
+  ok "the first person $PERSON is set up under the setup token, with a session of theirs"
+  ask ended name=provisional
+  status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did not answer: $status"
+  [ "$status" = 403 ] || fail "cyfrd answered the once provisional key's GET /setup $status after setup, not 403"
+  ok "cyfrd answers the once provisional key's GET /setup 403 on its socket"
+
+  step "unlisted: an installation on no list gets no connection"
+  U="$(new_key unlisted)"
+  ask unlisted name=unlisted
+  status="$(through_socket "$READY" "$U")" || fail "the tunnel listener's socket did not answer: $status"
+  [ "$status" = 403 ] || fail "cyfrd answered the unlisted key $status on its socket, not 403"
+  ok "the unlisted key gets no connection and cyfrd answers it 403 on its socket"
+
+  step "listed: a device admitted through the tunnel stands, and is served under exactly one peer header, its own"
+  L="$(new_key listed)"
+  # Open the tunnel proxy, then have v2_person open an invitation so peer L
+  # reaches Joining, complete Alice's real /device/websocket handshake through
+  # peer L's tunnel, settle via pairing.settle, and revoke the invitation.
+  ask proxy name=listed
+  out="$(python3 -I -c 'import json, sys; print(json.dumps({
+    "action": "admit", "origin": sys.argv[1], "at": sys.argv[2], "accounts_file": sys.argv[3],
+    "cookie": sys.argv[4], "tunnel_origin": sys.argv[5], "tunnel_at": sys.argv[6],
+  }))' "http://localhost:$PORT" "http://127.0.0.1:$PORT" "$WORK/accounts.json" "$TOKEN" "http://$HOSTPORT" "http://127.0.0.1:$CLIENT_PROXY_PORT" | v2_person)"
+  INSTALL="$(json "$out" device)"
+  [ -n "$INSTALL" ] || fail "the listed device was not admitted: $out"
+  ask unproxy
+  ok "the person admitted device $INSTALL through peer L's tunnel via pairing.settle"
+  ask listed name=listed "forged=$U"
+  for peers in "$L $L" "$U"; do
+    # shellcheck disable=SC2086 # each word is one header's key
+    status="$(through_socket "$READY" $peers)" || fail "the tunnel listener's socket did not answer: $status"
+    case "$peers" in
+      "$U") want=403 what="the unlisted key's one header" ;;
+      *) want=400 what="two headers of the listed key" ;;
+    esac
+    [ "$status" = "$want" ] || fail "cyfrd answered $what $status on its socket, not $want"
+    ok "cyfrd answers $what $want on its socket, so the link sent each request above exactly the listed key's"
+  done
+
+  step "removed: removing the device cuts off its link installation"
+  out="$(python3 -I -c 'import json, sys; print(json.dumps({
+    "action": "remove", "origin": sys.argv[1], "at": sys.argv[2], "accounts_file": sys.argv[3],
+    "cookie": sys.argv[4], "device": sys.argv[5],
+  }))' "http://localhost:$PORT" "http://127.0.0.1:$PORT" "$WORK/accounts.json" "$TOKEN" "$INSTALL" | v2_person)"
+  [ "$(json "$out" removed)" = "$INSTALL" ] || fail "the device $INSTALL was not removed: $out"
+  ok "the person removed device $INSTALL via pairing.remove"
+  ask removed name=listed
+  status="$(through_socket "$READY" "$L")" || fail "the tunnel listener's socket did not answer: $status"
+  [ "$status" = 403 ] || fail "cyfrd answered the removed key $status, not 403"
+  ok "cyfrd answers the removed key 403 on its socket"
+
+  step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
+  : >"$WORK/relay/next"
+  maps="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
+  same_link() {
+    await "cyfrd to hold a link again after $1" 90 link_held
+    [ "$(v2_held_link)" = "$link" ] || fail "after $1 cyfrd holds another link than the one it held before"
+    [ "$(last_region)" = "$REGION" ] || fail "after $1 the link serves on relay region $(last_region), not its kept $REGION"
+  }
+  before="$(starts)"
+  compose restart link >"$WORK/restart.log" 2>&1 || fail "the link service did not start again: $(tail -n 20 "$WORK/restart.log")"
+  started_again() { [ "$(starts)" -gt "$before" ]; }
+  await "the link service to serve again" 90 started_again
+  same_link "a restart of the link service"
+  ok "started again, the link service serves on relay region $REGION, and cyfrd holds the link it held before"
+  id="$(compose ps -q link)"
+  compose up -d --no-deps --force-recreate link >"$WORK/remade.log" 2>&1 || fail "the link service was not made again: $(tail -n 20 "$WORK/remade.log")"
+  [ "$(compose ps -q link)" != "$id" ] || fail "the link service's container was not made again"
+  serves_anew() { [ "$(starts)" -ge 1 ]; }
+  await "the new link container to serve" 90 serves_anew
+  same_link "a new container of the link service"
+  ok "made again with its volume kept, the link service serves on relay region $REGION, and cyfrd holds the link it held before"
+  offered="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
+  [ "$offered" -ge $((maps + 2)) ] || fail "the stand-in served its second map to $((offered - maps)) start(s) of the link, not both"
+  ok "both starts were served the map a start that chooses its region would have taken region $NEXT from"
+
+  step "restored: a snapshot carries the region, and a restore where the link's volume is gone keeps the link"
+  cyfr_cli backup </dev/null >"$WORK/backup.log" 2>&1 || fail "cyfr backup failed: $(tail -n 30 "$WORK/backup.log")"
+  snapshot="$(find "$WORK/backups" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+  [ -f "$snapshot/snapshot.json" ] || fail "cyfr backup left no complete snapshot: $(tail -n 30 "$WORK/backup.log")"
+  [ "$(cat "$snapshot/link-region" 2>/dev/null)" = "$REGION" ] ||
+    fail "the snapshot's link-region holds $(cat "$snapshot/link-region" 2>/dev/null || echo nothing), not the kept region $REGION"
+  same_link "cyfr backup"
+  ok "cyfr backup's snapshot holds the kept relay region $REGION, and the stack it started again holds the link it held before"
+  compose stop cyfrd teller link >"$WORK/stop.log" 2>&1 || fail "cyfrd, teller and link did not stop: $(tail -n 20 "$WORK/stop.log")"
+  compose rm --force link >>"$WORK/stop.log" 2>&1 || fail "the link's container was not removed: $(tail -n 20 "$WORK/stop.log")"
+  docker volume rm "${RUN}_link-state" >/dev/null || fail "the volume ${RUN}_link-state was not removed"
+  cyfr_cli restore "$snapshot" </dev/null >"$WORK/restore.log" 2>&1 || fail "cyfr restore failed: $(tail -n 40 "$WORK/restore.log")"
+  grep -q "Putting the link's relay region back" "$WORK/restore.log" || fail "cyfr restore put no region back: $(tail -n 40 "$WORK/restore.log")"
+  same_link "cyfr restore with the link's volume gone"
+  kept="$(v2_region_exec stat -c '%u:%g %a %s' /var/lib/cyfr-link/region)" || fail "the restored region file does not read: $kept"
+  [ "$kept" = "10003:10001 600 $((${#REGION} + 1))" ] || fail "the restored region file is '$kept' (owner, mode, size), not 10003:10001 600"
+  [ "$(v2_region_exec cat /var/lib/cyfr-link/region)" = "$REGION" ] || fail "the restored region file does not hold $REGION"
+  left="$(docker ps -a --filter "label=com.docker.compose.project=$RUN" --filter "label=com.docker.compose.oneoff=True" --format '{{.Names}}')"
+  [ -z "$left" ] || fail "the restore left a one-off container: $left"
+  ok "restored into a volume compose made anew, the region file is 10003:10001 600, the link serves on relay region $REGION, and cyfrd holds the link it held before"
+
+  step "every step held"
+  exit 0
+fi
+
 # The person's, as the scaffold's: a folder the compose file binds that is
 # not there is made by Docker as root at the first start.
 cp -R "$ROOT/seed/aqua" "$WORK/aqua"

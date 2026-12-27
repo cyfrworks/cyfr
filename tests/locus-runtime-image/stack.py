@@ -55,7 +55,7 @@ PROFILE = imagesuite.SECCOMP_PROFILES["keeper.seccomp.json"]
 with open(os.path.join(ROOT, "tests", "fixtures", "locus_roles.json"), encoding="utf-8") as _roles:
     _TABLE = json.load(_roles)
 
-RELEASE = _TABLE["release"]
+RELEASE = imagesuite.release_of(_TABLE["release"])
 ROLE = next((role for role in _TABLE["roles"] if role["name"] == "runtime"), None)
 if ROLE is None:
     sys.exit("FAIL: tests/fixtures/locus_roles.json names no runtime role")
@@ -118,6 +118,7 @@ class Stack(imagesuite.Stack):
     def env(self):
         return {
             **os.environ,
+            "CYFRD_IMAGE": os.environ.get("CYFRD_IMAGE", "cyfrd:unused"),
             "LOCUS_RUNTIME_IMAGE": self.image,
             "CYFR_LOCUS_APPARMOR": imagesuite.APPARMOR,
             "LOCUS_RUNTIME_SERVICE_ID": SERVICE,
@@ -131,7 +132,9 @@ class Stack(imagesuite.Stack):
         }
 
     def compose(self, *args, check=True):
-        files = [os.path.join(ROOT, "docker-compose.yml"), os.path.join(HERE, "compose.runtime.yml")]
+        files = [self.base_compose(), os.path.join(HERE, "compose.runtime.yml")]
+        if imagesuite.is_v2():
+            files.append(os.path.join(HERE, "compose.runtime.v2.yml"))
         if not self.writable_cgroups:
             files.append(os.path.join(HERE, "compose.no-writable-cgroups.yml"))
         return run(
