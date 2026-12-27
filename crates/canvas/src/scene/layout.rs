@@ -660,8 +660,10 @@ pub(crate) fn climbs(
     {
         is_board |= node.inside.is_none();
         let lays = node.inside.as_ref().unwrap_or(&node.id);
-        // Nothing in a scene has a rectangle.
-        let is_flat = doc.scene_of(lays).is_none_or(|scene| scene.id == node.id);
+        // A scene has a rectangle, and nothing in one has.
+        let is_flat = doc
+            .scene_of(lays)
+            .is_none_or(|scene| scene.id == *lays && node.id == *lays);
         if doc.has(lays) && is_flat {
             let deep = doc.above(lays).count();
             asked.entry(deep).or_default().insert(lays.clone());

@@ -138,6 +138,29 @@ fn nothing_in_a_scene_has_a_rectangle_and_a_connector_ends_at_the_scene() {
     assert_eq!(board.hand(own).refused(), "node_has_no_rectangle");
 }
 
+/// What held a scene goes, and something in that scene has its name after it.
+#[test]
+fn nothing_in_a_scene_has_the_rectangle_of_what_had_its_name() {
+    let stack = |node: &str| group(node, json!({ "flow": "stack" }));
+    let mut board = Board::default();
+    let first = json!([stack("g"), inside("g", scene("yard"))]);
+    board.hand(first).applied();
+    let out = json!({ "place": { "node": "yard", "at": {} } });
+    let ops = json!([out, { "remove": "g" }, cube("g", "yard")]);
+    board.hand(ops).applied();
+    assert_eq!(board.view("g").rect, None);
+    assert_eq!(as_it_is(&board), anew(&board));
+    // And the other way about.
+    let back = json!([
+        { "remove": "g" },
+        stack("g"),
+        { "place": { "node": "yard", "at": { "inside": "g" } } }
+    ]);
+    board.hand(back).applied();
+    assert!(board.view("g").rect.is_some());
+    assert_eq!(as_it_is(&board), anew(&board));
+}
+
 #[test]
 fn a_connector_on_another_comes_after_it_and_none_comes_back() {
     let mut board = Board::default();
