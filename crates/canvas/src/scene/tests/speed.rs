@@ -240,6 +240,64 @@ fn a_batch_is_gone_over_as_often_however_much_it_does() {
     assert_eq!(taken_out(1), taken_out(4));
 }
 
+/// Two models of as many parts as a file has, whose names come to as much as
+/// they may, and one thing that is tied to a part of the one that is shown.
+fn named_at_length() -> Board {
+    let names: Vec<String> = (0..4_096).map(|nth| format!("{nth:-<64}")).collect();
+    let parts = names
+        .iter()
+        .zip(0..)
+        .map(|(name, nth)| (nth, Some(name.as_str())));
+    let parts: Vec<(u64, Option<&str>)> = parts.collect();
+    let mut board = Board::default();
+    board.has_model("data/1.glb", &parts);
+    board.has_model("data/2.glb", &parts);
+    let bring =
+        |asset: &str, file: &str| json!({ "bring": { "asset": asset, "file": file, "seen": 1 } });
+    let model = json!({ "add": { "node": "m", "is": { "model": { "asset": "one" } } } });
+    let about = json!({ "about": { "node": "m", "node_index": 0 }, "text": "x" });
+    let first = json!([
+        bring("one", "data/1.glb"),
+        bring("two", "data/2.glb"),
+        scene("yard"),
+        inside("yard", model),
+        inside(
+            "yard",
+            json!({ "add": { "node": "x", "is": { "annotation": about } } })
+        )
+    ]);
+    board.hand(first).applied();
+    board
+}
+
+/// Tables whose every row is about one note, and a batch that writes each of
+/// those rows, the last first, and then removes the note, which clears them
+/// all: what undoes it finds each row twice, in the other order.
+fn cleared_backwards() -> (Board, Json) {
+    let key = |nth: usize| format!("r{nth:03}");
+    let mut board = Board::default();
+    board.hand(json!([note("about")])).applied();
+    let rows: Vec<Json> = (0..200)
+        .map(|nth| json!({ "key": key(nth), "about": { "node": "about" } }))
+        .collect();
+    let tables: Vec<String> = (0..36).map(|nth| format!("t{nth:02}")).collect();
+    for table in &tables {
+        let is = json!({ "table": { "columns": [{ "key": "c" }], "rows": rows } });
+        board
+            .hand(json!([{ "add": { "node": table, "is": is } }]))
+            .applied();
+    }
+    let rows: Vec<Json> = (0..200)
+        .rev()
+        .map(|nth| json!({ "key": key(nth) }))
+        .collect();
+    let writes = tables.iter().rev();
+    let writes = writes
+        .map(|table| json!({ "set": { "node": table, "to": { "table": { "rows": rows } } } }));
+    let ops = writes.chain([json!({ "remove": "about" })]).collect();
+    (board, ops)
+}
+
 /// It says nothing of a build that is not optimised, or of a machine that is
 /// busy, so it runs when asked: `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p
 /// canvas --lib speed -- --ignored --nocapture`.
@@ -294,9 +352,16 @@ fn the_longest_batches_are_done_in_time() {
     let refused = board.hand(ops).refused();
     took.push((format!("the same 256 times, {refused}"), began.elapsed()));
 
+    let mut board = named_at_length();
+    let ops = (0..256).map(|nth| shows(["two", "one"][nth % 2])).collect();
+    took.extend(both("4,096 names carried over 256 times", &mut board, ops));
+    let (mut board, ops) = cleared_backwards();
+    took.extend(both("7,200 rows written and cleared", &mut board, ops));
+
     for (what, took) in &took {
         println!("took {:>8.1} ms: {what}", took.as_secs_f64() * 1e3);
     }
-    let most = Duration::from_millis(500);
+    // What one write of the home's rows has, whatever else it does.
+    let most = Duration::from_millis(250);
     assert!(took.iter().all(|(_, it)| *it < most));
 }

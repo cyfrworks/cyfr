@@ -819,19 +819,24 @@ impl Draft {
         let new = asset.and_then(|new| self.doc.assets.get(new));
         let is_same = old.map(|it| it.blob) == new.map(|it| it.blob);
         let carries = !is_same && (has_parts || !holds.is_empty());
+        // Where each part that anything is said of goes.
         let mut goes_to = BTreeMap::new();
         if let (Some(old), Some(new), true) = (old, new, carries) {
-            let there = new.names().only();
-            let only = old.names().only().into_iter();
-            goes_to = only
-                .filter_map(|(name, at)| Some((at, (*there.get(name)?, name.to_owned()))))
-                .collect();
+            let parts = node.and_then(|node| node.props().get("parts"));
+            let parts = parts.and_then(Json::as_array).into_iter().flatten();
+            let said = parts.filter_map(|part| part.get("node_index")?.as_u64());
+            for part in said.chain(holds.iter().map(|(.., part)| *part)) {
+                goes_to.entry(part).or_insert_with(|| {
+                    let to = old.carries(part, new);
+                    to.map(|(to, name)| (to, name.to_owned()))
+                });
+            }
         }
         self.puts(id, "asset", asset.map(Json::from));
         if !carries {
             return Ok(());
         }
-        let goes_to = |part: u64| goes_to.get(&part).cloned();
+        let goes_to = |part: u64| goes_to.get(&part).cloned().flatten();
         self.carries_parts(id, &goes_to)?;
         self.carries_holds(holds, &goes_to)
     }

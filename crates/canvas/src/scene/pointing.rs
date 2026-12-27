@@ -179,10 +179,8 @@ impl<'d> Shape<'d> {
         let old = pick.asset?;
         // It may have been let go of, and then nothing says what it had.
         let old = doc.assets.values().find(|it| it.blob == old)?;
-        let name = old.names().part(pick.node_index?.into())?;
-        old.names().only().get(name)?;
         let new = self.asset?;
-        let part = *new.names().only().get(name)?;
+        let (part, name) = old.carries(pick.node_index?.into(), new)?;
         Some(Pick {
             asset: Some(new.blob.to_string()),
             geometry: None,

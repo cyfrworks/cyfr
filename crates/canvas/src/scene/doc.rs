@@ -418,16 +418,16 @@ impl Names {
         self.parts.get(&place).map(String::as_str)
     }
 
-    /// Each name that one part alone has, with that part.
-    pub(crate) fn only(&self) -> BTreeMap<&str, u64> {
-        let mut only: BTreeMap<&str, Option<u64>> = BTreeMap::new();
-        for (place, name) in &self.parts {
-            let beside = only.entry(name).or_insert(Some(*place));
-            *beside = beside.filter(|it| it == place);
-        }
-        let only = only.into_iter();
-        only.filter_map(|(name, place)| Some((name, place?)))
-            .collect()
+    /// The parts that alone have their name, by those names.
+    fn alone(&self) -> Vec<u64> {
+        let mut parts: Vec<(&String, &u64)> = self.parts.iter().map(|(at, it)| (it, at)).collect();
+        parts.sort_unstable();
+        let same = parts.chunk_by(|(one, _), (other, _)| one == other);
+        let alone = same.filter_map(|same| match same {
+            [(_, at)] => Some(**at),
+            _ => None,
+        });
+        alone.collect()
     }
 }
 
@@ -439,20 +439,23 @@ impl Names {
 pub(crate) struct Called {
     text: Option<String>,
     read: OnceCell<Option<Names>>,
+    /// The parts that alone have their name, by those names: worked out once,
+    /// however often a batch goes by it.
+    alone: OnceCell<Vec<u64>>,
 }
 
 impl Called {
     pub(crate) fn stored(text: String) -> Self {
         Self {
             text: Some(text),
-            read: OnceCell::new(),
+            ..Self::default()
         }
     }
 
     fn of(names: Names) -> Self {
         Self {
-            text: None,
             read: OnceCell::from(Some(names)),
+            ..Self::default()
         }
     }
 
@@ -460,6 +463,14 @@ impl Called {
         static NOTHING: LazyLock<Names> = LazyLock::new(Names::default);
         let read = || serde_json::from_str(self.text.as_deref()?).ok();
         self.read.get_or_init(read).as_ref().unwrap_or(&NOTHING)
+    }
+
+    /// The one part that is called `name`, if exactly one is.
+    fn only(&self, name: &str) -> Option<u64> {
+        let names = self.names();
+        let alone = self.alone.get_or_init(|| names.alone());
+        let at = alone.binary_search_by(|at| names.part(*at).cmp(&Some(name)));
+        at.ok().map(|at| alone[at])
     }
 
     fn is_corrupt(&self) -> bool {
@@ -500,6 +511,14 @@ impl Asset {
     /// What its file calls things.
     pub(crate) fn names(&self) -> &Names {
         self.called.names()
+    }
+
+    /// The part of `next` that has the name of the part `place` of this, if
+    /// that name is one part's alone in both, and that name.
+    pub(crate) fn carries(&self, place: u64, next: &Self) -> Option<(u64, &str)> {
+        let name = self.names().part(place)?;
+        self.called.only(name)?;
+        Some((next.called.only(name)?, name))
     }
 
     /// Each part of it as it is told.
