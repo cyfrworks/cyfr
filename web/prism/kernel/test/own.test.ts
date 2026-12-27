@@ -17,6 +17,18 @@ const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
   "pairing.waiting": { waiting: { devices: [{ at: 1, device: "k1", name: "<b>Phone" }] } },
   "session.list": { listed: { devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }], sessions: [] } },
+  "vault.list": { entries: { entries: [{ entry: "ent_1", name: "OpenAI", state: "suspended" }, { entry: "ent_2", name: "Live key", state: "live" }], more: false } },
+  "channel.list": {
+    channels: {
+      channels: [
+        { channel: "std_1", platform: "telegram", state: "suspended", reason: "restore" },
+        { channel: "std_2", platform: "external", label: "Matrix", state: "suspended", reason: "restore" },
+        { channel: "std_3", platform: "slack", state: "suspended", reason: "paused" },
+        { channel: "std_4", platform: "discord", state: "active" },
+      ],
+      more: false,
+    },
+  },
   "athanor.get": { athanor: { administrator: true } },
 };
 /** Standing answers, a page at a time. */
@@ -80,6 +92,9 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Old laptop removed", ["Let back in"]],
       ["r:local.http always allowed: https://wttr.in", ["Forget", "Allow for any reagent"]],
       ["Your Aqua always denied: OpenAI", ["Forget"]],
+      ["OpenAI a credential", ["Use again"]],
+      ["telegram a chat", ["Use again"]],
+      ["Matrix a chat", ["Use again"]],
     ],
   );
 });
@@ -91,6 +106,8 @@ test("each thing is done by the one operation it says, on that thing", async () 
     ["Old laptop", "Let back in", ["pairing.readmit", { device: "k2" }]],
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
+    ["OpenAI", "Use again", ["system.reenable", { item: "ent_1" }]],
+    ["Matrix", "Use again", ["system.reenable", { item: "std_2" }]],
   ];
   for (const [row, label, asked] of cases) assert.deepEqual(await (await shown()).press(row, label), [asked], label);
 });
@@ -118,7 +135,7 @@ test("what was done is said, what was refused says why, and what waits for a sig
 test("what could not be read is said, and is not shown as nothing", async () => {
   const refusal = { class: "unavailable", reason: "busy", message: "Busy.", stage: "handler" };
   assert.equal((await shown()).status(), "");
-  for (const op of ["system.answers", "pairing.waiting", "session.list", "athanor.get"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Not all of this could be read. Open this page again.", op);
+  for (const op of ["system.answers", "pairing.waiting", "session.list", "vault.list", "channel.list", "athanor.get"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Not all of this could be read. Open this page again.", op);
 });
 
 test("the page is not shown over what came while it was read", async () => {

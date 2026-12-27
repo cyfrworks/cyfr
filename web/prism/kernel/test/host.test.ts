@@ -123,6 +123,18 @@ test("text of more than its person sees at once says how much there is, before a
   }
 });
 
+test("letters so wide that the box holds few of them are said to go on, whatever their number", () => {
+  const wide = "\ufdfd".repeat(80);
+  for (const [scrollHeight, says] of [[900, "Copy all of it? Scroll to read it. "], [144, "Copy "]] as const) {
+    const { bridge, bar } = bridged();
+    // The box shows 144 pixels of what is in it.
+    const { createElement } = document;
+    document.createElement = ((tag: string) => Object.assign(createElement(tag), tag === "q" ? { clientHeight: 144, scrollHeight } : {})) as typeof createElement;
+    bridge.heard({ t: "host", id: 1, act: "copy", arg: wide });
+    assert.equal(bar.querySelectorAll("p")[0]?.textContent, `${says}${wide}`);
+  }
+});
+
 test("a click on its way to a card or a form that closes is no answer to what the bar asks", async (t) => {
   t.after(() => mock.restoreAll());
   const { bridge, bar, copied, forms, guard, card } = bridged();
@@ -177,6 +189,24 @@ test("a file is saved once its person says so, read of the home whole and of one
   assert.deepEqual([name, bytes.type, Buffer.from(await bytes.arrayBuffer())], ["page.html", "application/octet-stream", Buffer.concat([Buffer.from("<h1>é"), Buffer.from([0, 255, 1])])]);
 });
 
+test("a file of a message's is saved as one of the person's own is: read of the home, under the name the home says", async (t) => {
+  t.after(() => mock.restoreAll());
+  const { bridge, told, sent, answer, saved, bar } = bridged();
+  const of = { thread: "sth_01a09fee-045b-770b-b745-a62792bb8798", message: "msg_01a09fee-045b-770b-b745-a62792bb8798", index: 1 };
+  bridge.heard({ t: "host", id: 1, act: "download", arg: { kind: "attachment", ...of } });
+  const piece = (bytes: number[], more: Json) => ({ ok: { piece: { name: "../in/\u202eplan.pdf", media_type: "text/html", size: 5, base64: Buffer.from(bytes).toString("base64"), ...more } } });
+  await answer(piece([1, 2, 3], { next: 3 }));
+  assert.deepEqual([bar.querySelectorAll("p")[0]?.textContent, saved], ["Save _plan.pdf, 1 kB?", []]);
+  pass();
+  yes(bar, "button").click();
+  await settle();
+  await answer(piece([4, 5], {}));
+  assert.deepEqual(sent().map(({ op, args }) => [op, args]), [["message.attachment", of], ["message.attachment", { ...of, from: 3 }]]);
+  assert.deepEqual(rets(told), [[1, { saved: {} }]]);
+  const [[name, bytes]] = saved as [[string, Blob]];
+  assert.deepEqual([name, bytes.type, [...new Uint8Array(await bytes.arrayBuffer())]], ["_plan.pdf", "application/octet-stream", [1, 2, 3, 4, 5]]);
+});
+
 test("a file is saved under a name that is letters alone, and one its person says no to is not read on", async (t) => {
   t.after(() => mock.restoreAll());
   for (const [path, name] of [["data/a b.txt", "a b.txt"], ["data/\u202egnp.exe", "_gnp.exe"], ["data/.bashrc", "_bashrc"], ["data/a\\b:c.", "a_b_c_"], ["data/x\n<b>", "x__b_"]] as const) {
@@ -227,7 +257,7 @@ test("what is no address of a page, no path and no text is refused before anyone
   const { bridge, told, sent, bar, copied } = bridged();
   const none: [string, unknown][] = [
     ...["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "blob:https://a/b", "//a.example", "https://user:pass@a.example/", " https://a.example", "https://", "", 1, null, { url: "https://a.example" }].map((arg) => ["open_link", arg] as [string, unknown]),
-    ...["data/a", 1, { kind: "file", path: "" }, { kind: "file", path: "x".repeat(1025) }, { kind: "url", path: "https://a.example" }, { path: "data/a" }, { kind: "file", path: "data/a", name: "x.exe" }, { kind: "attachment", thread: "t", message: "m", index: 0 }].map((arg) => ["download", arg] as [string, unknown]),
+    ...["data/a", 1, { kind: "file", path: "" }, { kind: "file", path: "x".repeat(1025) }, { kind: "url", path: "https://a.example" }, { path: "data/a" }, { kind: "file", path: "data/a", name: "x.exe" }, { kind: "attachment", thread: "t", message: "m", index: 0 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "../m", index: 0 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "m", index: -1 }, { kind: "attachment", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", message: "m", index: 0, name: "x.exe" }].map((arg) => ["download", arg] as [string, unknown]),
     ...["", 1, "x".repeat(64 * 1024 + 1), undefined].map((arg) => ["copy", arg] as [string, unknown]),
     ["paste", "x"],
   ];

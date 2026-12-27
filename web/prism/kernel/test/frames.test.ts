@@ -392,10 +392,12 @@ test("a frame is told of its place as it changes, once each, and of its thread b
 test("a frame's page is told with its port what the home opened it on", () => {
   const { frames, stage } = managed();
   const thread = { kind: "daily", id: "daily", title: "Today" };
+  const appearance = { mode: "dark", accent: "rgb(141, 179, 255)", locale: "pt-PT", time_zone: "Europe/Lisbon", safe_areas: { top: 0, right: 0, bottom: 0, left: 0 } } as const;
+  frames.look(appearance);
   assert.equal(frames.open(FRAME, PAGE, { frame: "frm_other", path: PAGE, canvas: { person: { name: null } }, thread }), true);
   const frame = stage.elements[0] as FakeElement;
   frame.dispatch("load");
-  assert.deepEqual(frame.posted[0]?.data, { cyfr: "port", frame: FRAME, canvas: { person: { name: null } }, thread, subject: null });
+  assert.deepEqual(frame.posted[0]?.data, { cyfr: "port", frame: FRAME, canvas: { person: { name: null }, appearance }, thread, subject: null });
   frames.closeAll();
 });
 

@@ -4,7 +4,7 @@
 // A person's own files, under `data/`: what is in a folder, one of them on
 // the screen, and copies offered to someone in a shared thread.
 
-import { Pictures, fromBase64, pictureType, toBase64 } from "./blobs.ts";
+import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { drawn } from "./markdown.ts";
@@ -36,7 +36,7 @@ function folder(ground: Ground, at: string): View {
       if ("folder" in listed) return row(`${listed.folder}/`, "folder", button("Open", () => go({ page: "files", path: `${at}${listed.folder}/` })), page.act("file.delete", { path: `${at}${listed.folder}/` }, again));
       const { name, size, revision, written_at } = listed.file;
       const path = `${at}${name}`;
-      return row(name, `${bytes(size)}, ${when(written_at)}`, button("Show", () => go({ page: "files", path })), button("Download", () => page.does(() => kernel.download(path))), page.act("file.delete", { path, seen: revision }, again));
+      return row(name, `${bytes(size)}, ${when(written_at)}`, button("Show", () => go({ page: "files", path })), button("Download", () => page.does(() => kernel.download({ kind: "file", path }))), page.act("file.delete", { path, seen: revision }, again));
     },
     "This folder is empty.",
   );
@@ -93,27 +93,17 @@ function file(ground: Ground, path: string): View {
       parts.push("text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64));
       from = next;
     }
-    const whole = new Uint8Array(parts.reduce((sum, { length }) => sum + length, 0));
-    let at = 0;
-    for (const piece of parts) {
-      whole.set(piece, at);
-      at += piece.length;
-    }
-    shown.replaceChildren(...draw(whole));
+    shown.replaceChildren(...draw(joined(parts)));
   };
   function draw(whole: Uint8Array<ArrayBuffer>): HTMLElement[] {
     const type = pictureType(path);
     if (type) return [pictures.show(whole, type, nameOf(path))];
-    let text: string;
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(whole);
-    } catch {
-      return [el("p", {}, "It is no text and no picture this page shows. Download it to open it elsewhere.")];
-    }
+    const text = textOf(whole);
+    if (text === undefined) return [el("p", {}, "It is no text and no picture this page shows. Download it to open it elsewhere.")];
     if (/\.(?:md|markdown)$/i.test(path)) return [el("div", { class: "markdown" }, ...drawn(text, ground.asks))];
     return [el("pre", {}, text)];
   }
-  page.add(el("div", { class: "acts" }, button("Its folder", () => go({ page: "files", path: parentOf(path) })), button("Download", () => page.does(() => kernel.download(path)))), shown);
+  page.add(el("div", { class: "acts" }, button("Its folder", () => go({ page: "files", path: parentOf(path) })), button("Download", () => page.does(() => kernel.download({ kind: "file", path })))), shown);
   void read();
   return {
     element: page.element,

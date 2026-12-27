@@ -20,16 +20,10 @@ export interface Intake {
   public_key: string;
 }
 
-export interface Destination {
-  hosts: string[];
-  scheme: "https";
-  port: number;
-  methods: string[];
-  paths: string[];
-}
+export type Destination = ReturnType<typeof destinationOf>;
 
 /** What the person typed beside the secret. */
-export type Credential = { name: string; kind: "api_key" | "chat"; destination: Destination };
+export type Credential = { name: string; kind: "api_key" | "chat" | "signing"; destination: Destination };
 
 const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
 
@@ -39,7 +33,7 @@ const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
  * upper case, and a path without the slash it ends in, unless it is `/`.
  * The form shows this, the seal is bound to it, and the call carries it.
  */
-export function destinationOf(hosts: string, paths: string, methods: string): Destination {
+export function destinationOf(hosts: string, paths: string, methods: string) {
   return {
     hosts: list(hosts.toLowerCase()),
     scheme: "https",

@@ -5,7 +5,7 @@
 // as a test says, keeps the streams that are read, and holds what was asked
 // of it.
 
-import type { Follower, FrameBinding, Kernel, Placing } from "../src/kernel.ts";
+import type { Follower, FrameBinding, Kernel, Placing, Saved, Subject } from "../src/kernel.ts";
 import { Refused } from "../src/kernel.ts";
 
 type Json = Record<string, any>;
@@ -65,8 +65,8 @@ export class FakeKernel {
     this.hosted.push(["copy", text]);
     return true;
   }
-  async download(path: string): Promise<boolean> {
-    this.hosted.push(["download", path]);
+  async download(file: Saved): Promise<boolean> {
+    this.hosted.push(["download", file.kind === "file" ? file.path : `${file.thread} ${file.message} ${file.index}`]);
     return true;
   }
   async form(act: string): Promise<Json> {
@@ -74,8 +74,8 @@ export class FakeKernel {
     return this.comes;
   }
 
-  async openFrame(entry: string, binding: FrameBinding): Promise<Json> {
-    this.frames.push(["open", entry, binding]);
+  async openFrame(entry: string, binding: FrameBinding, subject?: Subject): Promise<Json> {
+    this.frames.push(["open", entry, binding, ...(subject ? [subject] : [])]);
     if (this.answers["frame.open"] instanceof Error) throw this.answers["frame.open"];
     return { frame_id: `frm_${++this.#frame}`, entry, title: `Title of ${entry}` };
   }

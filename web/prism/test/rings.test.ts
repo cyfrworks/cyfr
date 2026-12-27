@@ -156,7 +156,7 @@ test("the application may not reach what is the kernel's alone, over a real port
 });
 
 /** Stores a credential through the kernel's form and its signature, as a person does across the two pages. */
-async function stored(kind: "api_key" | "chat", named: string, host: string, typed: string) {
+async function stored(kind: "api_key" | "chat" | "signing", named: string, host: string, typed: string) {
   const first = rings();
   const filled = first.app.form("secret_form");
   const form = first.forms.dialog as unknown as FakeElement;
@@ -230,7 +230,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   const filled = first.app.form("pair_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Telegram bot"]);
+  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Telegram bot"]);
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Pair a chat", "Sign");
@@ -251,6 +251,36 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   const again = await second.sync.call("channel.pair", done.asked?.args as object, done.asked?.idem as string, card, true);
   assert.equal("refusal" in again && again.refusal.reason, "already_answered");
   assert.equal(home.heard.map((text) => JSON.parse(text)).filter(({ op, confirmation }) => op === "channel.pair" && confirmation).length, 2);
+  second.end();
+});
+
+test("a chat app that posts what is written to it is paired with what it signs with, and its address and word are the kernel's alone to say", async () => {
+  await stored("chat", "Shop bot", "graph.facebook.com", "wa-token-1");
+  const signing = await stored("signing", "Shop secret", "graph.facebook.com", "wa-secret-1");
+  assert.equal(home.opened.at(-1)?.binding.kind, "signing");
+  const first = rings(signing.store);
+  const filled = first.app.form("pair_form");
+  const form = first.forms.dialog as unknown as FakeElement;
+  await until(() => form.open);
+  const [platform, bot] = form.querySelectorAll("select") as [FakeElement, FakeElement];
+  platform.value = "whatsapp";
+  platform.dispatch("change");
+  bot.value = bot.querySelectorAll("option").find((option) => option.textContent === "Shop bot")?.getAttribute("value") ?? "";
+  assert.deepEqual(form.querySelectorAll("select")[2]?.querySelectorAll("option").map((option) => option.textContent), ["Shop secret"]);
+  form.querySelectorAll("form")[0]?.dispatch("submit");
+  assert.deepEqual(await filled, { state: "signing" });
+  await first.answer("Pair a chat", "Sign");
+  await until(() => first.left.length === 1);
+  first.end();
+
+  const second = rings(signing.store);
+  const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
+  const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
+  assert.deepEqual([asked?.args.platform, asked?.args.signed_with], ["whatsapp", signing.asked?.args.entry]);
+  second.forms.done(asked, outcome);
+  const { channel, verify_token } = (outcome as { ok: Json }).ok.unpaired;
+  const said = second.forms.dialog as unknown as FakeElement;
+  assert.deepEqual(said.querySelectorAll("dd").map((made) => made.textContent), [`${location.origin}/chat/whatsapp/${channel}`, verify_token]);
   second.end();
 });
 

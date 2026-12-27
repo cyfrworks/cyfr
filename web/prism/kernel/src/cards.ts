@@ -6,13 +6,10 @@
 // shown as the home stored it, in plain text, with the answers it offers
 // and no others, and what its person chose goes back to the home.
 
-import { el, trapFocus } from "./dom.ts";
+import { button, el, trapFocus } from "./dom.ts";
 import { isObject } from "./wire/port.ts";
 import { isCardId } from "./wire/rejection.ts";
 import type { Outcome } from "./sync.ts";
-
-export const verdicts = ["deny", "allow_once", "allow_always", "cancel", "sign", "approve", "dismiss"] as const;
-export type Verdict = (typeof verdicts)[number];
 
 /** The five kinds of card, and what this screen may answer each (`sanctum::cards`). A card offers some of these and no other. */
 export const kinds = {
@@ -21,8 +18,9 @@ export const kinds = {
   frame_request: ["deny", "approve"],
   fresh_confirmation: ["cancel", "sign"],
   restore_checklist: ["dismiss"],
-} as const satisfies Record<string, readonly Verdict[]>;
+} as const;
 export type Kind = keyof typeof kinds;
+export type Verdict = (typeof kinds)[Kind][number];
 
 export interface Fact {
   label: string;
@@ -179,11 +177,7 @@ export class SystemLayer {
 
     const status = el("p", { class: "status", role: "status" });
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
-    const buttons = offered.map((verdict) => {
-      const button = el("button", { type: "button", class: safe(verdict) ? "safe" : "approve" }, words[verdict]);
-      button.addEventListener("click", () => void this.#answer(first, verdict, status));
-      return button;
-    });
+    const buttons = offered.map((verdict) => button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     // Each part is text and nothing else: who asks, the question, what would be done, and its facts.
     const part = (tag: "p" | "code" | "pre", cls: string, text?: string) => (text ? [el(tag, { class: cls }, text)] : []);
@@ -200,7 +194,7 @@ export class SystemLayer {
     );
     if (!this.dialog.open) this.dialog.showModal();
     this.#answers.guard.arm();
-    (buttons.find((button, at) => safe(offered[at] as Verdict)) ?? this.dialog).focus();
+    (buttons.find((_, at) => safe(offered[at] as Verdict)) ?? this.dialog).focus();
   }
 
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {
@@ -214,10 +208,7 @@ export class SystemLayer {
     const outcome = await this.#answers.settle(card, verdict);
     if (this.#shown !== card) return;
     this.#busy = false;
-    if ("refusal" in outcome) {
-      status.textContent = outcome.refusal.message;
-      return;
-    }
+    if ("refusal" in outcome) return void (status.textContent = outcome.refusal.message);
     if (this.#waiting.get(card.card) === card) this.#waiting.delete(card.card);
     this.#draw();
   }

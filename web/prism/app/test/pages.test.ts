@@ -313,10 +313,52 @@ test("what is attached is read here, no more and no larger than a message carrie
   assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "", attachments: [{ name: "cat.png", media_type: "image/png", base64: "aGk=" }] }]);
   kernel.says(THREAD, { message: { id: "m1", body: "", at: 1, author: { person: ME }, attachments: [{ name: "cat.png", media_type: "image/png", size: 2 }] } }, 1);
   assert.deepEqual(made.tagged("img").map(({ src }) => src), ["blob:null/1"]);
-  // One that somebody else sent is named, and no more: a home says nothing of its bytes.
+  // One that somebody else sent is named, and its bytes are read once they are asked for.
   kernel.says(THREAD, { message: { id: "m2", body: "", at: 1, author: { aqua: ME }, attachments: [{ name: "dog.png", media_type: "image/png", size: 2000 }] } }, 2);
   assert.ok((made.classed("said")[0] as Page).textContent.includes("dog.png, 2.0 kB"));
   assert.equal(made.tagged("img").length, 1);
+  assert.deepEqual(kernel.asked("message.attachment"), []);
+});
+
+test("a file of a message's is shown once it is asked for, as a picture or as its letters, and saved by the kernel", async (t) => {
+  const drawn: Blob[] = [];
+  t.mock.method(URL, "createObjectURL", (blob: Blob) => (drawn.push(blob), "blob:null/1"));
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const files: Json = { m1: [["dog.png", "image/png", "dog"], ["a.html", "text/html", "<script>alert(1)</script>"]], m2: [["a.bin", "application/octet-stream", Buffer.from([255, 254])]] };
+  const piece = ({ message, index }: Json) => {
+    const [name, media_type, held] = files[message]?.[index] ?? [];
+    const whole = Buffer.from(held ?? "");
+    return name ? { piece: { name, media_type, size: whole.length, base64: whole.toString("base64") } } : refusal("no_such_attachment", "There is no such file there.", "not_found");
+  };
+  const { ground: on, kernel } = await ground({ "message.attachment": piece });
+  const view = threadView(on, { known() {}, changed() {} }, SHARED);
+  const made = await shown(view);
+  const says = (id: string, seq: number, listed: [string, string][]) => kernel.says(SHARED, { message: { id, body: "", at: 1, author: { person: OTHER_PERSON }, attachments: listed.map(([name, media_type]) => ({ name, media_type, size: 3 })) } }, seq);
+  says("m1", 1, files.m1);
+  says("m2", 2, files.m2);
+  says("m3", 3, [["gone.txt", "text/plain"]]);
+  const figure = (nth: number) => made.tagged("figure")[nth] as Page;
+  const press = async (nth: number, label: string) => (figure(nth).button(label).click(), shown(view));
+  assert.deepEqual([kernel.asked("message.attachment"), made.tagged("img", "pre")], [[], []]);
+  for (const nth of [0, 1, 2, 3]) await press(nth, "Show");
+  assert.deepEqual(kernel.asked("message.attachment").map(({ thread, message, index }) => [thread, message, index]), [[SHARED, "m1", 0], [SHARED, "m1", 1], [SHARED, "m2", 0], [SHARED, "m3", 0]]);
+  assert.deepEqual([figure(0).tagged("img").map(({ src }) => src), drawn.map(({ type }) => type)], [["blob:null/1"], ["image/png"]]);
+  assert.deepEqual([figure(1).tagged("pre")[0]?.children, made.tagged("script")], [["<script>alert(1)</script>"], []]);
+  assert.match(figure(2).textContent, /no text and no picture/);
+  assert.equal((made.classed("trouble")[0] as Page).textContent, "There is no such file there.");
+  // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
+  assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
+  await press(1, "Save");
+  assert.deepEqual(kernel.hosted, [["download", `${SHARED} m1 1`]]);
+  view.end?.();
+});
+
+test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
+  const chat = (platform: string, more: Json = {}) => ({ channel: `std_${platform}`, platform, state: "active", allow_once: false, made_at: 1, ...more });
+  const channels = [...["telegram", "slack", "discord", "whatsapp"].map((platform) => chat(platform)), chat("external", { label: "Matrix" })];
+  const { ground: on } = await ground({ "channel.list": { channels: { channels, more: false } } });
+  const made = await shown(settings(on, "chats"));
+  assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Matrix"]);
 });
 
 test("a tincture that asks for a page by name is taken to one there is", () => {

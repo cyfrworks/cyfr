@@ -30,7 +30,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}) {
     if (t === "open_frame") return says({ t: "ret", id, ok: { frame_id: `frm_${++frames}`, entry, title: "Title" } });
     if (t === "host") return says({ t: "ret", id, ok: { state: "closed" } });
     if (t !== "op") return;
-    const held = op in answers ? answers[op] : { "thread.list": { threads: { threads } }, "layout.put": { written: { revision: 1 } }, "shared_thread.create": { created: { thread: SHARED } } }[op as string] ?? reads(op, args);
+    const held = op in answers ? answers[op] : { "thread.list": { threads: { threads } }, "layout.put": { written: { revision: 1 } }, "shared_thread.create": { created: { thread: SHARED } }, "shared_thread.list": { threads: { threads: [], more: false } } }[op as string] ?? reads(op, args);
     says(held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } });
   }
   workspace(port as unknown as MessagePort);
@@ -84,15 +84,18 @@ test("what a tincture asks for leads where it says: another tincture, a thread's
   const { says, press, heading, posted, turns, body } = await opened();
   await press("Open Weather Lookup");
   const verb = async (name: string, args: Json) => (says({ t: "frame_verb", frame_id: "frm_1", verb: name, args }), turns());
-  const frames = () => posted.filter(({ t }) => t === "open_frame").map(({ entry, binding }) => [entry, binding]);
-  assert.deepEqual(frames(), [["t:local.weather-lookup", "tincture"]]);
+  const frames = () => posted.filter(({ t }) => t === "open_frame").map(({ entry, binding, subject }) => [entry, binding, subject]);
+  assert.deepEqual(frames(), [["t:local.weather-lookup", "tincture", undefined]]);
   await verb("open", { ref: "t:local.board:1.0.0" });
-  await verb("open", { ref: "t:local.canvas", subject: { kind: "thread", id: SHARED } });
-  assert.deepEqual(frames().slice(1), [["t:local.board", "tincture"], ["t:local.canvas", { shared: SHARED }]]);
+  const run = { kind: "run", id: SHARED.replace("sth_", "run_") };
+  await verb("open", { ref: "t:local.board:1.0.0", subject: run });
+  const shared = { kind: "thread", id: SHARED };
+  await verb("open", { ref: "t:local.canvas", subject: shared });
+  assert.deepEqual(frames().slice(1), [["t:local.board", "tincture", undefined], ["t:local.board", "tincture", run], ["t:local.canvas", { shared: SHARED }, shared]]);
   await verb("settings", { page: "vault" });
   assert.equal(heading(), "Credentials");
-  // The canvas ended with its page. The tinctures beside it did not.
-  assert.deepEqual(posted.filter(({ t }) => t === "close_frame").map(({ frame_id }) => frame_id), ["frm_3"]);
+  // The board was opened anew on its subject, and the canvas ended with its page. The tinctures beside it did not.
+  assert.deepEqual(posted.filter(({ t }) => t === "close_frame").map(({ frame_id }) => frame_id), ["frm_2", "frm_4"]);
   await verb("show", { file: "notes.md" });
   assert.equal(heading(), "notes.md");
   assert.deepEqual(body.classed("app").length, 2);
@@ -119,6 +122,27 @@ test("a shared thread that is begun here stands in the one list, beside a person
   assert.deepEqual([asked("shared_thread.create"), heading()], [[{ title: "Plans" }], "Plans"]);
   assert.ok(list.button("Plans").getAttribute("aria-current"));
   assert.ok(list.button("Move the blog"));
+});
+
+test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {
+  const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", archived: false, aqua_listens: true, ...more });
+  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", with: { person: "usr_01a09fee-045b-770b-b745-a62792bb8790", account: "bob.example" } }), sits(3, { title: "Attic", archived: true })];
+  const { body, press, heading, asked } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } } });
+  const list = body.classed("threads")[0] as Page;
+  const labels = () => list.tagged("button").map(({ textContent }) => textContent);
+  assert.deepEqual(["Garden", "bob.example", "Attic"].map((label) => labels().includes(label)), [true, true, false]);
+  assert.ok(asked("shared_thread.list").every((args) => Object.keys(args).length === 0));
+  await press("Garden", list);
+  assert.equal(heading(), "Garden");
+  await press("Show those put away", list);
+  assert.deepEqual(["bob.example", "Attic"].map((label) => labels().includes(label)), [false, true]);
+});
+
+test("a person's own threads are listed though those they share cannot be read", async () => {
+  const { body } = await opened(1200, { "shared_thread.list": undefined });
+  const list = body.classed("threads")[0] as Page;
+  assert.ok(list.button("Move the blog"));
+  assert.equal(list.classed("trouble")[0]?.textContent, "No shared_thread.list.");
 });
 
 test("in a hand the list of threads lies over the page while it is wanted, and hides the frame it covers", async () => {

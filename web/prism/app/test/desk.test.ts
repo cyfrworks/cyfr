@@ -62,6 +62,29 @@ test("a tincture opens once in a frame of the kernel's, is put where its slot is
   assert.deepEqual(placedIn(made.layout.document, "desk"), []);
 });
 
+test("a tincture asked for on a subject opens on it, and anew on another", async () => {
+  const { kernel, made, pane } = desk();
+  const [lisbon, porto] = [{ kind: "file", id: "lisbon.png" }, { kind: "file", id: "porto.png" }] as const;
+  const opens = () => kernel.frames.filter(([what]) => what !== "place").splice(0);
+  made.open(A, lisbon);
+  await settle();
+  // Asked for on the same, or on nothing, it is brought back as it is.
+  made.open(`${A}:0.5.0`, { ...lisbon });
+  made.open(A);
+  await settle();
+  assert.deepEqual(opens(), [["open", A, "tincture", lisbon]]);
+  made.open(A, porto);
+  await settle();
+  assert.deepEqual(opens().slice(1), [["close", "frm_1"], ["open", A, "tincture", porto]]);
+  assert.equal(pane.classed("app").length, 1);
+  // Closed, it has no subject left.
+  made.close(A);
+  await settle();
+  made.open(A);
+  await settle();
+  assert.deepEqual(opens().slice(3), [["close", "frm_2"], ["open", A, "tincture"]]);
+});
+
 test("a frame's verbs do what they say, each to its own frame", async () => {
   const { made, pane, wanted } = desk();
   made.open(A);

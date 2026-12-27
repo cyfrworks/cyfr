@@ -39,6 +39,8 @@ export function settings(ground: Ground, section: Section): View {
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
+/** What each chat app is called. */
+const CHATS = { telegram: "Telegram", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp", external: "Another chat app" };
 const DAY_MS = 86_400_000;
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
@@ -125,7 +127,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void> = {
         return { items: channels.channels, next: channels.more ? channels.channels.at(-1)?.channel : undefined };
       },
       ({ channel, platform, label, chat, state, reason, allow_once, made_at }, again) =>
-        row(label ?? (platform === "telegram" ? "Telegram" : "Another chat app"), [chat, reason ?? state, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · "), state !== "revoked" && page.act("channel.revoke", { channel }, again)),
+        row(label ?? CHATS[platform], [chat, reason ?? state, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · "), state !== "revoked" && page.act("channel.revoke", { channel }, again)),
       "No chat reaches your Aqua.",
     );
     page.add(el("p", { class: "quiet" }, "Whoever writes from a chat here talks to your Aqua as you."), el("div", { class: "acts" }, asks(ground, page, "Pair a chat", "pair_form", list)), list.element);

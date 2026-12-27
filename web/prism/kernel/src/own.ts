@@ -3,11 +3,11 @@
 
 // The kernel's own page: what lets something act for its person, and only
 // the kernel may change. Which devices sign in as them, what they answered
-// for good, and who is invited. It is opened from the kernel's bar alone,
-// and no lower ring can ask for it.
+// for good, what a restore suspended, and who is invited. It is opened
+// from the kernel's bar alone, and no lower ring can ask for it.
 
 import type { Confirmations } from "./confirm.ts";
-import { el } from "./dom.ts";
+import { button, el } from "./dom.ts";
 import type { Forms } from "./forms.ts";
 import { isObject } from "./wire/port.ts";
 
@@ -18,16 +18,12 @@ const part = (title: string, rows: HTMLElement[], none = ""): HTMLElement[] => [
 /** Reads how all of it stands and shows it, if `may` still says so by then. */
 export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean): Promise<void> {
   /** A button that gives something to somebody: a click that was on its way before the page was there gives nobody anything. */
-  const button = (label: string, run: () => unknown) => {
-    const made = el("button", { type: "button" }, label);
-    made.addEventListener("click", () => void (forms.guard.holds || run()));
-    return made;
-  };
+  const gives = (label: string, run: () => unknown) => button(label, () => void (forms.guard.holds || run()));
   /** One thing, how it stands, and what its person can do about it. */
   const row = (what: unknown, stands: string, ...acts: Act[]): HTMLElement => {
     const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, String(what)), ` ${stands}`));
     for (const [label, op, args] of acts) {
-      const does = button(label, async () => {
+      const does = gives(label, async () => {
         does.disabled = true;
         const outcome = await calls.call(op, args);
         does.disabled = false;
@@ -42,10 +38,12 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     return made;
   };
 
-  const [waiting, known, answers, me] = await Promise.all([
+  const [waiting, known, answers, entries, chats, me] = await Promise.all([
     calls.list("pairing.waiting", "waiting", "device", "devices"),
     calls.list("session.list", "listed", "device", "devices"),
     calls.list("system.answers", "answers", "answer"),
+    calls.list("vault.list", "entries", "entry"),
+    calls.list("channel.list", "channels", "channel"),
     calls.call("athanor.get", {}),
   ]);
   if (!may()) return;
@@ -57,12 +55,17 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     const broaden: Act[] = verdict === "allow" && String(caller).startsWith("r:") ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, ["Forget", "system.forget", { answer }], ...broaden);
   });
+  const suspended = [
+    ...(entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(name, "a credential", ["Use again", "system.reenable", { item: entry }])),
+    ...(chats ?? []).filter(({ state, reason }) => state === "suspended" && reason === "restore").map(({ channel, label, platform }) => row(label ?? platform, "a chat", ["Use again", "system.reenable", { item: channel }])),
+  ];
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   void forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
     ...part("Devices", devices, "None waits."),
     ...part("Answered for good", answered, "Nothing: you are asked each time."),
-    ...(isAdministrator ? part("People", [button("Invite someone", () => forms.invite())]) : []),
+    ...part("Suspended by a restore", suspended, "Nothing."),
+    ...(isAdministrator ? part("People", [gives("Invite someone", () => forms.invite())]) : []),
   ]);
   // What could not be read is said, and never shown as nothing.
-  if (!waiting || !known || !answers || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+  if (!waiting || !known || !answers || !entries || !chats || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
 }

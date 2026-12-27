@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { Guard } from "../src/cards.ts";
-import { boot } from "../src/shell.ts";
+import { type Browser, boot } from "../src/shell.ts";
 import { FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
 import { curve } from "./teller.ts";
 
@@ -28,6 +28,8 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
   const posts: [path: string, type: string, body: string][] = [];
   const doors = () => posts.filter(([path]) => path === "/auth/sign-in").map(([, , body]) => JSON.parse(body));
   let arrivals = 0;
+  /** Who hears how the screen looks. */
+  const looks: Parameters<Browser["looks"]>[0][] = [];
   const { page = "/" } = with_;
   /** What the address bar shows, and what it showed at each post, with what the tab kept by then. */
   let address = `${page}${with_.query ? `?${with_.query}` : ""}${with_.fragment ? `#${with_.fragment}` : ""}`;
@@ -43,6 +45,7 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
       if (read) address = page;
       return read;
     },
+    looks: (hears) => void looks.push(hears),
     query: () => {
       const read = new URL(address, "https://home.example").searchParams;
       address = "/";
@@ -64,7 +67,7 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
   const end = () => home.say({ t: "revoke", reason: "done" });
   /** The page of every frame the kernel ever made, mounted or not: what it would have fetched. */
   const fetched = () => document.made.filter(({ tagName }) => tagName === "iframe").map((frame) => frame.getAttribute("src"));
-  return { home, clock, store, left, copied, header, doors, posts, shown, address: () => address, layer, arrivals: () => arrivals, stage, form, system, status, signIn, own, frames, fetched, reading, end };
+  return { home, clock, store, left, copied, header, doors, posts, shown, address: () => address, layer, arrivals: () => arrivals, stage, form, system, status, signIn, own, frames, fetched, reading, end, looks };
 }
 
 /** Opens Weather Lookup as the application would, and loads its page. */
@@ -158,6 +161,43 @@ test("an open frame outlasts a reconnect of the same activation, and ends with a
   assert.deepEqual(kernel.frames(), [["app", "/_app/app1/index.html"]]);
   assert.deepEqual(told.at(-1), { t: "frame_verb", frame_id: FRAME, verb: "close", args: {} });
   assert.equal(kernel.home.sent.some(({ t, frame_id }) => t === "frame" && frame_id === FRAME), false);
+  kernel.end();
+});
+
+const LIGHT = { mode: "light", accent: "rgb(31, 95, 209)", locale: "en-GB", time_zone: "Europe/Lisbon", safe_areas: { top: 0, right: 0, bottom: 0, left: 0 } } as const;
+
+test("a canvas is told how this screen looks with its port and as it turns, which the home is never asked or told", async () => {
+  const kernel = await document_();
+  kernel.looks[0]?.(LIGHT);
+  kernel.home.greet("app1");
+  const app = kernel.stage.elements[0] as FakeElement;
+  app.dispatch("load");
+  const port = app.posted[0]?.ports[0] as MessagePort;
+  const heard: Json[][] = [];
+  const shown: Json[] = [];
+  const canvas = { prefs: { revision: 3, document: { rows: 2 } }, person: { name: "Ada" } };
+  for (const [at, held] of [canvas, undefined].entries()) {
+    port.postMessage({ t: "open_frame", id: at + 1, entry: "t:local.canvas", binding: "tincture" });
+    await settle();
+    const asked = kernel.home.sent.findLast(({ op }) => op === "frame.open") as Json;
+    const id = FRAME.replace("8798", `879${at}`);
+    kernel.home.say({ t: "ret", id: asked.id, ok: { opened: { frame: id, entry: "t:local.canvas:0.5.0", path: `/_t/${id}/index.html`, title: "Canvas", canvas: held } } });
+    await settle();
+    const frame = kernel.stage.elements[at + 1] as FakeElement;
+    frame.dispatch("load");
+    shown.push((frame.posted[0]?.data as Json).canvas);
+    const said: Json[] = (heard[at] = []);
+    (frame.posted[0]?.ports[0] as MessagePort).onmessage = (event) => void said.push(event.data);
+  }
+  assert.deepEqual(shown, [{ ...canvas, appearance: LIGHT }, null]);
+
+  // The screen turns dark: the canvas alone hears it, and keeps what else it was told.
+  const [dark, before] = [{ ...LIGHT, mode: "dark", accent: "rgb(141, 179, 255)" } as const, kernel.home.sent.length];
+  kernel.looks[0]?.(dark);
+  await settle();
+  const told = heard.map((said) => said.filter(({ on }) => on === "canvas"));
+  assert.deepEqual(told, [[{ t: "told", on: "canvas", value: { appearance: dark } }], []]);
+  assert.equal(kernel.home.sent.length, before);
   kernel.end();
 });
 
