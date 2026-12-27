@@ -324,6 +324,16 @@ fn stop(end: &str) -> Option<Stop> {
             OpenError::ChangedMigration { domain, name }.into()
         }
         "full" => OpenError::Full { needs_bytes: 1 }.into(),
+        "release_unfollowed" => Unfollowed::GaveUp {
+            consumer: "compendium.fill",
+            athanor: sanctum::testing::athanor_of(sanctum::testing::people().seated[0]),
+            why: None,
+        }
+        .into(),
+        "release_changed" => {
+            let version = prima::EntryRef::parse("t:local.canvas:0.15.6").unwrap();
+            Unfollowed::Changed(version).into()
+        }
         "unfit_release" => OpenError::Refused {
             statement: "one",
             why: because(),
@@ -390,29 +400,33 @@ fn a_bar_that_says_anything_keeps_the_home_shut() {
     assert!(unbarred(Some(OsStr::from_bytes(b"\xff"))).is_err());
 }
 
-/// The seed folder of a release: this checkout's own, as a copy, with `more`
-/// written after the file at each path.
-fn releases(at: &Folder, more: &[(&str, &str)]) -> PathBuf {
+/// The seed folder of a release at `at`: this checkout's own, as a copy, each
+/// part where a release has it, with `more` written after the file at each
+/// path.
+pub(crate) fn releases(at: &std::path::Path, more: &[(&str, &str)]) -> PathBuf {
     let from = compendium::testkit::seed_folder();
-    let mut folders = vec![PathBuf::from("aqua"), PathBuf::from("entries")];
-    while let Some(folder) = folders.pop() {
-        std::fs::create_dir_all(at.0.join(&folder)).unwrap();
-        for item in std::fs::read_dir(from.join(&folder)).unwrap() {
+    let parts = [("aqua-v2", "aqua"), ("entries", "entries")];
+    let mut folders = parts
+        .map(|(from, to)| (PathBuf::from(from), PathBuf::from(to)))
+        .to_vec();
+    while let Some((there, folder)) = folders.pop() {
+        std::fs::create_dir_all(at.join(&folder)).unwrap();
+        for item in std::fs::read_dir(from.join(&there)).unwrap() {
             let item = item.unwrap();
             let path = folder.join(item.file_name());
             if item.file_type().unwrap().is_dir() {
-                folders.push(path);
+                folders.push((there.join(item.file_name()), path));
             } else {
-                std::fs::copy(item.path(), at.0.join(path)).unwrap();
+                std::fs::copy(item.path(), at.join(path)).unwrap();
             }
         }
     }
     for (path, more) in more {
-        let file = at.0.join(path);
+        let file = at.join(path);
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(file, text + more).unwrap();
     }
-    std::fs::canonicalize(&at.0).unwrap()
+    std::fs::canonicalize(at).unwrap()
 }
 
 fn a_folder(of: &str) -> Folder {
@@ -495,7 +509,7 @@ fn rows(folder: &Folder, of: &str) -> usize {
 async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_changed() {
     let (folder, seed) = (a_folder("home"), a_folder("seed"));
     peopled(&folder).await;
-    let shipped = releases(&seed, &[]);
+    let shipped = releases(&seed.0, &[]);
     let written = |folder: &Folder| {
         ["compendium_versions", "aqua_crew_revisions", "blobs"].map(|of| rows(folder, of))
     };
@@ -521,7 +535,7 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
         ),
     ] {
         let other = a_folder("other");
-        let changed = releases(&other, &[(path, more)]);
+        let changed = releases(&other.0, &[(path, more)]);
         let owed = rows(&folder, "outbox");
         let (opened, begun) = opens(&folder, &changed).await;
         let stop = opened.unwrap_err();
@@ -543,7 +557,7 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
 async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can() {
     let (folder, seed) = (a_folder("stuck"), a_folder("stuck-seed"));
     let [one, other] = peopled(&folder).await;
-    let shipped = releases(&seed, &[]);
+    let shipped = releases(&seed.0, &[]);
     for (consumer, table, theirs) in [
         ("compendium.fill", "compendium_versions", one),
         ("aqua.fill", "aqua_crew", other),
@@ -554,7 +568,11 @@ async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can
         );
         arca::testkit::by_hand(&folder.0, &stuck);
         let (opened, begun) = opens(&folder, &shipped).await;
-        let said = format!("{consumer} could not bring this release to {theirs}");
+        // Who, whose, and what it failed by.
+        let said = format!(
+            "{consumer} could not bring this release to {theirs}: store_conflict: Something else \
+             changed this first."
+        );
         assert_eq!(opened, Err(Stop::Faulted(said)));
         assert!(!begun.iter().any(|name| name.starts_with("listeners.")));
         arca::testkit::by_hand(&folder.0, "DROP TRIGGER stuck");
@@ -577,7 +595,7 @@ async fn a_release_that_cannot_be_brought_to_somebody_opens_nothing_until_it_can
 async fn a_home_opens_though_everybody_in_it_is_full() {
     let (folder, seed) = (a_folder("full"), a_folder("full-seed"));
     peopled(&folder).await;
-    let shipped = releases(&seed, &[]);
+    let shipped = releases(&seed.0, &[]);
     let caps = r#"INSERT INTO sanctum_settings (id, settings, revision)
         VALUES (1, '{"athanor_bytes":1}', 1)"#;
     arca::testkit::by_hand(&folder.0, caps);

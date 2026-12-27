@@ -12,7 +12,7 @@ mod wire;
 
 use prima::chat::{
     Base, BridgeCx, BridgeError, BridgeRequest, ChatBridge, Credential, Delivered, InboundSink,
-    InvalidBase, Outbound, Platform, Pushed, RawPush, Transport, pieces,
+    Need, Outbound, Platform, Pushed, RawPush, Transport, pieces,
 };
 use prima::dest::Method;
 use prima::json::{self, Value, object};
@@ -32,8 +32,8 @@ pub struct Telegram {
 impl Telegram {
     /// The Bot API at `base`: `https://api.telegram.org/`, or a server of
     /// one's own that speaks it.
-    pub fn new(base: String) -> Result<Self, InvalidBase> {
-        Base::parse(base).map(|base| Self { base })
+    pub const fn new(base: Base) -> Self {
+        Self { base }
     }
 
     /// Calls `method` of the Bot API with `body`, and answers its result.
@@ -69,6 +69,15 @@ impl ChatBridge for Telegram {
 
     fn transport(&self) -> Transport {
         Transport::Poll
+    }
+
+    /// The token is in the path, so one that is held to some paths goes to
+    /// none of the bot's.
+    fn needs(&self) -> Vec<Need> {
+        vec![Need {
+            with: Credential::Bot,
+            to: self.base.takes(Method::Post, None),
+        }]
     }
 
     /// Asks for messages, one batch after another, and hands each on in

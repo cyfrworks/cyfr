@@ -9,13 +9,13 @@ use std::time::Duration;
 use arca::testkit::delivered;
 use arca::{
     Consumer, ConsumerSpec, Delivered, Domain, Migration, OutboxRecord, Reaction, RecordKind,
-    SearchIndex, Statement, Statements, Table, TableScope, WriteTx,
+    SearchIndex, Statement, Statements, StoreError, Table, TableScope, WriteTx,
 };
-use prima::{AthanorId, Revision, ScopeId, Seq, SharedThreadId};
+use prima::{AthanorId, Reason, Revision, ScopeId, Seq, SharedThreadId};
 use sanctum::testing::{archive, deny, stop};
 use sanctum::{
-    ATHANOR_FOLLOW, ATHANOR_MADE, AthanorMade, CARD_SETTLED, CHANNELS, CardSettled, Entered,
-    Unfollowed,
+    ATHANOR_FOLLOW, ATHANOR_MADE, AthanorMade, Bringing, CARD_SETTLED, CHANNELS, CardSettled,
+    Entered, Followed, Following, Unfollowed,
 };
 
 use super::*;
@@ -371,16 +371,26 @@ async fn every_live_athanor_is_owed_a_record_of_its_own_at_each_opening() {
     owed(&sanctum, None).await;
 }
 
+/// What `owed` comes to for a consumer that is handed what `delivered` says,
+/// and how many of those it asked for.
+async fn passed(
+    owed: &Following,
+    delivered: Vec<Result<Delivery, StoreError>>,
+) -> (Result<Followed, Unfollowed>, usize) {
+    let (all, mut left) = (delivered.len(), delivered.into_iter());
+    let next = || std::future::ready(left.next().expect("it asks for no more"));
+    let came = owed.passed_by("one", &Arc::default(), next).await;
+    (came, all - left.len())
+}
+
 /// What each record of a consumer comes to for the opening that waits for it.
 #[tokio::test(start_paused = true)]
 async fn an_opening_waits_for_its_own_records_and_ends_with_one_that_is_given_up_on() {
-    use arca::StoreError;
     let (folder, clock) = (Folder::new(), arca::testkit::clock());
     let (sanctum, _lease) = opens(&folder, &clock);
     // Nobody is here yet, and nobody is waited for.
     let owed = sanctum.owes_follow().await.unwrap();
-    let passed = Ok(Delivery::Passed(Seq(1)));
-    assert_eq!(owed.goes_on("one", passed).await, Ok(false));
+    assert_eq!(passed(&owed, vec![]).await, (Ok(Followed::default()), 0));
 
     for number in [1, 2] {
         testing::resident(&sanctum, numbered(number)).await;
@@ -389,23 +399,46 @@ async fn an_opening_waits_for_its_own_records_and_ends_with_one_that_is_given_up
     let records = follows(&folder);
     let [first, last] = [0, 1].map(|at| Seq(records[at][0].parse().unwrap()));
     let earlier = Seq(first.0 - 1);
+    let nothing = Followed::default();
+    // Whoever nobody came to before the disk was full waits for the next.
+    let unstored = |unstored| Followed {
+        unstored,
+        ..nothing
+    };
     let began = tokio::time::Instant::now();
-    for (delivered, goes_on) in [
-        (Ok(Delivery::Passed(earlier)), true),
-        (Ok(Delivery::Passed(first)), true),
-        (Ok(Delivery::More(last)), true),
-        (Ok(Delivery::Passed(last)), false),
-        // It is of something else, or of an opening before this.
-        (Ok(Delivery::Parked(earlier)), true),
-        (Ok(Delivery::Idle), false),
+    for (delivered, asked, came) in [
+        // What is of something else, or of an opening before this, ends
+        // nothing.
+        (
+            vec![
+                Ok(Delivery::Passed(earlier)),
+                Ok(Delivery::Parked(earlier)),
+                Ok(Delivery::Passed(first)),
+                Ok(Delivery::More(last)),
+                Ok(Delivery::Passed(last)),
+                Ok(Delivery::Idle),
+            ],
+            5,
+            nothing,
+        ),
+        (
+            vec![Ok(Delivery::Idle), Ok(Delivery::Passed(last))],
+            1,
+            nothing,
+        ),
         // Whoever frees room has to be let in.
-        (Err(StoreError::Depleted), false),
+        (
+            vec![Err(StoreError::Depleted), Ok(Delivery::Passed(last))],
+            1,
+            unstored(2),
+        ),
+        (
+            vec![Ok(Delivery::Passed(first)), Err(StoreError::Depleted)],
+            2,
+            unstored(1),
+        ),
     ] {
-        assert_eq!(
-            owed.goes_on("one", delivered.clone()).await,
-            Ok(goes_on),
-            "{delivered:?}"
-        );
+        assert_eq!(passed(&owed, delivered).await, (Ok(came), asked));
     }
     assert_eq!(began.elapsed(), Duration::ZERO);
     // One that failed is tried again a while later, and later each time.
@@ -413,17 +446,21 @@ async fn an_opening_waits_for_its_own_records_and_ends_with_one_that_is_given_up
     for times in [1, 5] {
         let began = tokio::time::Instant::now();
         let failed = Ok(Delivery::Failed(first, times));
-        assert_eq!(owed.goes_on("one", failed).await, Ok(true));
+        let (came, asked) = passed(&owed, vec![failed, Ok(Delivery::Idle)]).await;
+        assert_eq!((came, asked), (Ok(nothing), 2));
         assert!(began.elapsed() > waited);
         waited = began.elapsed();
     }
     for (seq, [_, scope, ..]) in [first, last].into_iter().zip(&records) {
-        let gave_up = owed.goes_on("one", Ok(Delivery::Parked(seq))).await;
-        let athanor = AthanorId::parse(scope).unwrap();
-        let consumer = "one";
-        assert_eq!(gave_up, Err(Unfollowed::GaveUp { consumer, athanor }));
+        let (gave_up, _) = passed(&owed, vec![Ok(Delivery::Parked(seq))]).await;
+        let gone = Unfollowed::GaveUp {
+            consumer: "one",
+            athanor: AthanorId::parse(scope).unwrap(),
+            why: None,
+        };
+        assert_eq!(gave_up, Err(gone));
     }
-    let lost = owed.goes_on("one", Err(StoreError::NotOwner)).await;
+    let (lost, _) = passed(&owed, vec![Err(StoreError::NotOwner)]).await;
     let not_owned = Refusal::from(StoreError::NotOwner);
     assert_eq!(lost, Err(Unfollowed::Failed(not_owned)));
 }
@@ -438,8 +475,12 @@ async fn a_home_whose_disk_is_full_owes_nobody_a_release() {
     clock.leave_free(0);
     let (sanctum, lease) = opens(&folder, &clock);
     let owed = sanctum.owes_follow().await.unwrap();
-    let full = Err(arca::StoreError::Depleted);
-    assert_eq!(owed.goes_on("one", full).await, Ok(false));
+    let (came, asked) = passed(&owed, vec![Err(StoreError::Depleted)]).await;
+    let waits = Followed {
+        unstored: 1,
+        ..Followed::default()
+    };
+    assert_eq!((came, asked), (Ok(waits), 0));
     assert!(follows(&folder).is_empty());
     drop(sanctum);
     lease.release().await.unwrap();
@@ -448,4 +489,162 @@ async fn a_home_whose_disk_is_full_owes_nobody_a_release() {
     let (sanctum, _lease) = opens(&folder, &clock);
     sanctum.owes_follow().await.unwrap();
     assert_eq!(follows(&folder).len(), 1);
+}
+
+/// What the home of `sanctum` owes where its disk is full once a page of its
+/// people is owed, and before the next is.
+async fn owes_one_page(sanctum: &Sanctum, clock: &Clock) -> Following {
+    use std::sync::mpsc;
+    let store = sanctum.store();
+    // The writer takes each in its turn: the first page, and then one that
+    // holds the second back until the home knows.
+    let (begins, begun) = mpsc::channel::<()>();
+    let (held, holds) = mpsc::channel::<()>();
+    let (goes_on, waits) = mpsc::channel::<()>();
+    let before = store.write(Lane::Normal, move |_| {
+        begun.recv().unwrap();
+        Ok::<_, StoreError>(())
+    });
+    let between = store.write(Lane::Normal, move |_| {
+        held.send(()).unwrap();
+        waits.recv().unwrap();
+        Ok::<_, StoreError>(())
+    });
+    let looks = async {
+        begins.send(()).unwrap();
+        let (clock, looked) = (clock.clone(), store.clone());
+        let looks = tokio::task::spawn_blocking(move || {
+            holds.recv().unwrap();
+            clock.leave_free(0);
+            arca::testkit::look_at_disk(&looked);
+        });
+        while store.reserve() != arca::ReserveState::Depleted {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        goes_on.send(()).unwrap();
+        looks.await.unwrap();
+    };
+    let (_, owed, ..) = tokio::join!(before, sanctum.owes_follow(), between, looks);
+    owed.unwrap()
+}
+
+/// The disk is full by the second page of them. Who the first owes is brought
+/// it, and everybody else is counted as waiting: nobody who may not come in is,
+/// nor whoever an earlier opening's record brings it to all the same.
+#[tokio::test]
+async fn whoever_the_disk_had_no_room_to_owe_is_known_to_wait() {
+    const MANY: u64 = 103;
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (sanctum, _lease) = opens(&folder, &clock);
+    for number in 0..MANY {
+        testing::resident(&sanctum, numbered(number)).await;
+    }
+    archive(&sanctum, numbered(MANY - 1)).await;
+    let page = owes_one_page(&sanctum, &clock).await;
+    let records = follows(&folder);
+    let owed: BTreeSet<_> = records.iter().map(|it| it[1].clone()).collect();
+    let live = (0..MANY - 1).map(|number| testing::athanor_of(numbered(number)));
+    let unowed: Vec<_> = live.filter(|it| !owed.contains(&it.to_string())).collect();
+    assert!(!owed.is_empty() && !unowed.is_empty(), "{}", owed.len());
+
+    let last = Seq(records.last().unwrap()[0].parse().unwrap());
+    let waits = |unstored, brought| Followed {
+        brought,
+        unstored,
+        ..Followed::default()
+    };
+    let (came, _) = passed(&page, vec![Ok(Delivery::Passed(last))]).await;
+    assert_eq!(came, Ok(waits(unowed.len(), 0)));
+    assert!(came.unwrap().is_short());
+    let all = format!("0 of {} athanors", MANY - 1);
+    assert!(page.progress().contains(&all), "{}", page.progress());
+
+    let came = Arc::new(Bringing::default());
+    let (brings, first) = (came.clone(), unowed[0]);
+    // The disk is full still, and this takes no room.
+    let brought = sanctum.store().write(Lane::Control, move |tx| {
+        brings.brings(tx, first);
+        Ok::<_, StoreError>(())
+    });
+    brought.await.unwrap();
+    let next = || std::future::ready(Ok(Delivery::Passed(last)));
+    let came = page.passed_by("one", &came, next).await;
+    assert_eq!(came, Ok(waits(unowed.len() - 1, 1)));
+}
+
+/// What a consumer failed by at one record is said of that one alone, however
+/// late it is given up on, and of one that it did not say it of, nothing is.
+#[tokio::test(start_paused = true)]
+async fn one_that_is_given_up_on_is_told_of_by_what_it_failed_by_itself() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (sanctum, _lease) = opens(&folder, &clock);
+    for number in [1, 2] {
+        testing::resident(&sanctum, numbered(number)).await;
+    }
+    let owed = sanctum.owes_follow().await.unwrap();
+    let records = follows(&folder);
+    let [first, last] = [0, 1].map(|at| Seq(records[at][0].parse().unwrap()));
+    let earlier = Seq(first.0 - 1);
+    let no = |reason| Refusal::new(Class::Unavailable, Reason::new(reason), "No.");
+    let failed = |at| Ok(Delivery::Failed(at, 1));
+    for (fails, delivered, athanor, why) in [
+        // The first failed, and passed after all.
+        (
+            vec![(first, no("one")), (last, no("other"))],
+            vec![
+                failed(first),
+                Ok(Delivery::Passed(first)),
+                Ok(Delivery::Parked(last)),
+            ],
+            last,
+            Some(no("other")),
+        ),
+        (
+            vec![(first, no("one"))],
+            vec![Ok(Delivery::Passed(first)), Ok(Delivery::Parked(last))],
+            last,
+            None,
+        ),
+        // One of an earlier opening was given up on just before.
+        (
+            vec![(earlier, no("one")), (first, no("other"))],
+            vec![Ok(Delivery::Parked(earlier)), Ok(Delivery::Parked(first))],
+            first,
+            Some(no("other")),
+        ),
+        (
+            vec![(earlier, no("one"))],
+            vec![Ok(Delivery::Parked(earlier)), Ok(Delivery::Parked(first))],
+            first,
+            None,
+        ),
+        // Another failed, and is not through with it.
+        (
+            vec![(last, no("one"))],
+            vec![failed(first), Ok(Delivery::Parked(first))],
+            first,
+            None,
+        ),
+        // The last it failed by is the one that is said.
+        (
+            vec![(first, no("one")), (first, no("other"))],
+            vec![failed(first), failed(first), Ok(Delivery::Parked(first))],
+            first,
+            Some(no("other")),
+        ),
+    ] {
+        let came = Arc::new(Bringing::default());
+        for (at, why) in &fails {
+            came.fails(*at, why);
+        }
+        let mut left = delivered.into_iter();
+        let next = || std::future::ready(left.next().expect("it asks for no more"));
+        let nth = usize::from(athanor == last);
+        let gave_up = Unfollowed::GaveUp {
+            consumer: "one",
+            athanor: AthanorId::parse(&records[nth][1]).unwrap(),
+            why,
+        };
+        assert_eq!(owed.passed_by("one", &came, next).await, Err(gave_up));
+    }
 }

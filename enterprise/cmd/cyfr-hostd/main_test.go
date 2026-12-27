@@ -720,10 +720,18 @@ func TestWhatWasToldOfWhenAHomeIsDueIsSo(t *testing.T) {
 	var told []struct {
 		NextWake int64 `json:"next_wake"`
 	}
-	err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &told)
+	// A home rests once nobody is connected to it, and says when it is due
+	// then: its answer may be here before that is.
+	eventually(t, "it is listed as due", func() bool {
+		told = nil
+		if err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &told); err != nil || len(told) != 1 {
+			t.Fatalf("it is listed as %+v, %v", told, err)
+		}
+		return told[0].NextWake != 0
+	})
 	d.kill()
-	if err != nil || len(told) != 1 || told[0].NextWake < began {
-		t.Fatalf("it is listed as %+v, %v", told, err)
+	if told[0].NextWake < began {
+		t.Fatalf("it is listed as %+v", told)
 	}
 	if is := rows(t, root)["home.example"].NextWake; is.V < told[0].NextWake {
 		t.Errorf("it is due at %d, and whoever asked was told %d", is.V, told[0].NextWake)

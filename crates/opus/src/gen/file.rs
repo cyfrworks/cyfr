@@ -60,6 +60,8 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("folder", "Into"), ("offer", "Offer"), ("thread", "In")],
+            summary: "Take the files someone offered you into your own.",
+            args_schema: None,
             title: "Take these files",
             sentence: None,
         };
@@ -123,6 +125,8 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("offer", "Offer"), ("thread", "In")],
+            summary: "Turn down files someone offered you.",
+            args_schema: None,
             title: "Turn these down",
             sentence: None,
         };
@@ -200,6 +204,10 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("path", "File"), ("seen", "Changed from")],
+            summary: "Delete a file or a folder of yours.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"path\"],\"type\":\"object\"}",
+            ),
             title: "Delete this",
             sentence: None,
         };
@@ -275,6 +283,10 @@ pub mod file {
             recorded: false,
             resource: None,
             labels: &[("after", "After"), ("folder", "Folder")],
+            summary: "What is in a folder of your files.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":255,\"minLength\":1,\"type\":\"string\"},\"folder\":{\"description\":\"Folder\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"folder\"],\"type\":\"object\"}",
+            ),
             title: "Files",
             sentence: None,
         };
@@ -340,6 +352,10 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("path", "From"), ("to", "To")],
+            summary: "Move or rename a file or a folder of yours.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"From\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"to\":{\"description\":\"To\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"path\",\"to\"],\"type\":\"object\"}",
+            ),
             title: "Move this",
             sentence: None,
         };
@@ -407,6 +423,10 @@ pub mod file {
             recorded: true,
             resource: None,
             labels: &[("files", "Files"), ("thread", "In"), ("to", "To")],
+            summary: "Offer copies of files of yours to someone in a shared thread.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"files\":{\"description\":\"Files\",\"items\":{\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"maxItems\":32,\"minItems\":1,\"type\":\"array\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"to\":{\"description\":\"To\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"files\",\"thread\",\"to\"],\"type\":\"object\"}",
+            ),
             title: "Offer these files",
             sentence: Some(
                 "They get a copy once they accept. Until then you can take it back.",
@@ -485,6 +505,10 @@ pub mod file {
             recorded: false,
             resource: None,
             labels: &[("before", "Before"), ("thread", "In")],
+            summary: "The files offered to you and by you in a shared thread.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"thread\"],\"type\":\"object\"}",
+            ),
             title: "Offered files",
             sentence: None,
         };
@@ -570,6 +594,10 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("from", "From"), ("path", "File")],
+            summary: "A file of yours, a piece at a time.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"from\":{\"description\":\"From\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}",
+            ),
             title: "File",
             sentence: None,
         };
@@ -633,6 +661,10 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("offer", "Offer"), ("thread", "In")],
+            summary: "Take back files you offered.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"offer\":{\"description\":\"Offer\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"offer\",\"thread\"],\"type\":\"object\"}",
+            ),
             title: "Take these back",
             sentence: None,
         };
@@ -733,6 +765,10 @@ pub mod file {
                 ("path", "File"),
                 ("seen", "Changed from"),
             ],
+            summary: "Write a file of yours.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"behind\":{\"description\":\"Behind\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"content\":{\"description\":\"Content\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"text\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"text\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"base64\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"base64\"],\"type\":\"object\"}]},\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"content\",\"path\"],\"type\":\"object\"}",
+            ),
             title: "Write this file",
             sentence: None,
         };

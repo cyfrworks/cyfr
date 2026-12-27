@@ -412,6 +412,12 @@ impl Writer<'_> {
             .map(|(arg, label)| format!("({arg:?}, {label:?})"))
             .collect();
         let labels = labels.join(", ");
+        let args_schema = if op.planes.iter().any(|plane| plane == "turn") {
+            let schema = super::schema::arguments(self.family, op).to_string();
+            format!("Some({schema:?})")
+        } else {
+            "None".to_owned()
+        };
         let reduces = match op.reduces_authority.as_str() {
             "false" => "No",
             "true" => "Yes",
@@ -437,6 +443,8 @@ impl Writer<'_> {
                      recorded: {recorded},\n\
                      resource: {resource},\n\
                      labels: &[{labels}],\n\
+                     summary: {summary:?},\n\
+                     args_schema: {args_schema},\n\
                      title: {title:?},\n\
                      sentence: {sentence},\n\
                  }};\n\
@@ -454,6 +462,7 @@ impl Writer<'_> {
             requestable = op.requestable,
             replay = pascal(&op.replay),
             recorded = op.recorded,
+            summary = op.summary,
             title = op.words.title,
             sentence = match &op.words.sentence {
                 None => "None".to_owned(),

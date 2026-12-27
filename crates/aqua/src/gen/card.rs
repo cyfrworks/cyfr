@@ -84,6 +84,8 @@ pub mod card {
             recorded: true,
             resource: None,
             labels: &[("acts", "What to do"), ("frame", "Page"), ("thread", "Thread")],
+            summary: "Answer, dismiss or change cards of a thread.",
+            args_schema: None,
             title: "Use these cards",
             sentence: None,
         };
@@ -186,6 +188,10 @@ pub mod card {
                 ("closed", "Closed ones"),
                 ("thread", "Thread"),
             ],
+            summary: "The cards of a thread, in the order they were put there.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"card\":{\"description\":\"Card\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"closed\":{\"description\":\"Closed ones\",\"type\":\"boolean\"},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+            ),
             title: "Cards",
             sentence: None,
         };
@@ -279,6 +285,8 @@ pub mod card {
                 ("thread", "Thread"),
                 ("url", "Address"),
             ],
+            summary: "Whether a card holds a link, before you are sent to it.",
+            args_schema: None,
             title: "Open this link",
             sentence: None,
         };

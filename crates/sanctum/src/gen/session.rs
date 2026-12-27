@@ -50,6 +50,8 @@ pub mod session {
             recorded: true,
             resource: None,
             labels: &[],
+            summary: "Sign out of this CYFR here.",
+            args_schema: None,
             title: "Sign out",
             sentence: None,
         };
@@ -105,6 +107,8 @@ pub mod session {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "Where you are signed in, and your devices here.",
+            args_schema: None,
             title: "Where you are signed in",
             sentence: None,
         };
@@ -163,6 +167,8 @@ pub mod session {
             recorded: true,
             resource: None,
             labels: &[],
+            summary: "Lock the session a device of yours unlocked.",
+            args_schema: None,
             title: "Lock",
             sentence: None,
         };
@@ -230,6 +236,8 @@ pub mod session {
             recorded: true,
             resource: None,
             labels: &[],
+            summary: "Open a session in the browser beside a device of yours.",
+            args_schema: None,
             title: "Unlock",
             sentence: None,
         };

@@ -58,6 +58,8 @@ pub mod share {
                 kind: "share",
             }),
             labels: &[("audience", "Shared with"), ("share", "Share")],
+            summary: "Change who something of yours is shared with.",
+            args_schema: None,
             title: "Change who this is shared with",
             sentence: Some(
                 "They can use it. It stays yours, and you can stop sharing at any time.",
@@ -137,6 +139,8 @@ pub mod share {
                 ("caps", "Uses a day"),
                 ("subject", "What"),
             ],
+            summary: "Let someone else use something of yours.",
+            args_schema: None,
             title: "Share this",
             sentence: Some(
                 "They can use it. It stays yours, and you can stop sharing at any time.",
@@ -240,6 +244,8 @@ pub mod share {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "What you share, and what is shared with you.",
+            args_schema: None,
             title: "Shares",
             sentence: None,
         };
@@ -301,6 +307,8 @@ pub mod share {
                 kind: "share",
             }),
             labels: &[("share", "Share")],
+            summary: "Stop sharing something of yours.",
+            args_schema: None,
             title: "Stop sharing",
             sentence: None,
         };

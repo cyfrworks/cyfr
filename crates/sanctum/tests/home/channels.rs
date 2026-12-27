@@ -6,9 +6,11 @@
 
 use std::net::IpAddr;
 
+use prima::chat::{Base, Credential, Need};
+use prima::dest::{HostPattern, Method};
 use prima::teller::CredentialKind;
 use sanctum::ops::ChannelUpdate;
-use sanctum::{Channels, Client, MacScheme, Posted, PresentedMac, VaultEntry};
+use sanctum::{Channels, Chats, Client, MacScheme, Posted, PresentedMac, VaultEntry};
 
 use super::shares::lendable;
 use super::*;
@@ -234,47 +236,334 @@ async fn a_credential_beside_the_bot_is_live_its_persons_own_and_of_its_kind() {
     assert_eq!(home.carried().await, []);
 }
 
-/// Slack is asked for the address of its socket at slack.com. A token that
-/// may not go there would pair a chat that never hears anything.
-#[tokio::test]
-async fn an_opener_that_may_not_go_to_slack_pairs_nothing() {
-    let home = home();
-    let me = home.with_every_token().await;
-    let elsewhere = |stage| at(Class::InvalidArgument, "opener_destination_mismatch", stage);
-    for (n, (host, method, path)) in [
-        ("api.example.com", "POST", "/api"),
-        // Below it, and what only ends alike.
-        ("*.slack.com", "POST", "/api"),
-        ("notslack.com", "POST", "/api"),
-        ("slack.com", "GET", "/api"),
-        ("slack.com", "POST", "/services"),
+/// Where each platform's bridge sends a chat's tokens, as the bridges say it.
+fn chats() -> Chats {
+    let base = |at: &str| Base::parse(format!("https://{at}/")).unwrap();
+    let need = |with, to| Need { with, to };
+    let post = |at: &str, path: Option<&str>| base(at).takes(Method::Post, path);
+    let mut gateway = base("gateway.discord.gg").takes(Method::Get, Some(""));
+    let below = HostPattern::parse("*.discord.gg").unwrap();
+    gateway.hosts.push(below);
+    let (bot, opener) = (Credential::Bot, Credential::Opener);
+    let slack = |method| post("slack.com", Some(method));
+    let discord = post("discord.com", Some("api/v10"));
+    let whatsapp = post("graph.facebook.com:8443", Some("v27.0"));
+    [
+        (
+            Platform::Telegram,
+            vec![need(bot, post("api.telegram.org", None))],
+        ),
+        (
+            Platform::Slack,
+            vec![
+                need(bot, slack("api/chat.postMessage")),
+                need(opener, slack("api/apps.connections.open")),
+            ],
+        ),
+        (
+            Platform::Discord,
+            vec![need(bot, discord), need(bot, gateway)],
+        ),
+        (Platform::WhatsApp, vec![need(bot, whatsapp)]),
     ]
-    .into_iter()
-    .enumerate()
-    {
-        let entry = EntryId::mint(1, [u8::try_from(n).unwrap(); 10]).to_string();
-        let kept = opener(&entry, going_to(host, method, path));
-        testing::store(&home.sanctum, person_of(&me), CredentialKind::Chat, kept).await;
-        let mut args = pairing(Platform::Slack);
-        args["opened_with"] = entry.into();
-        assert_eq!(
-            why(home.pair(&me, raw(args)).await),
-            elsewhere(Stage::Fresh),
-            "{method} {host}{path}"
-        );
-    }
-    assert!(home.waiting(&me).await.is_empty());
+    .into()
+}
 
-    // Its person has it go to less between signing for it and the pairing.
-    let card = asked(home.pair(&me, raw(pairing(Platform::Slack))).await);
-    answer(home.signs(&me, &alice(), card).await);
-    let narrower = going_to("slack.com", "POST", "/api/chat.postMessage");
-    home.seals();
-    let args = json!({ "entry": OPENER, "destination": narrower });
-    answer(home.update(&me, args).await);
-    let signed = with(card, pairing(Platform::Slack));
-    assert_eq!(why(home.pair(&me, signed).await), elsewhere(Stage::Handler));
-    assert_eq!(home.carried().await, []);
+/// What a credential may be sent to, by its hosts, its methods and its paths.
+fn sent_to(hosts: &[&str], methods: &[&str], paths: &[&str]) -> Value {
+    json!({
+        "hosts": hosts, "scheme": "https", "port": 443, "methods": methods, "paths": paths,
+    })
+}
+
+/// A credential that a chat is paired with, and what is wrong with it.
+struct Misbound {
+    platform: Platform,
+    /// Which of the arguments it is.
+    named: &'static str,
+    to: Value,
+    /// What its person is told is lacking.
+    says: &'static [&'static str],
+}
+
+fn misbound() -> Vec<Misbound> {
+    let of = |platform, named, to, says| Misbound {
+        platform,
+        named,
+        to,
+        says,
+    };
+    let telegram = |hosts, methods, paths, says| {
+        let to = sent_to(hosts, methods, paths);
+        of(Platform::Telegram, "bot", to, says)
+    };
+    let slack = |named, hosts, methods, paths, says| {
+        let to = sent_to(hosts, methods, paths);
+        of(Platform::Slack, named, to, says)
+    };
+    let discord = |hosts, methods, paths, says| {
+        let to = sent_to(hosts, methods, paths);
+        of(Platform::Discord, "bot", to, says)
+    };
+    let mut plain = sent_to(&["slack.com"], &["POST"], &[]);
+    plain["scheme"] = "http".into();
+    vec![
+        telegram(&["api.example.com"], &["POST"], &[], &["api.telegram.org"]),
+        telegram(&["api.telegram.org"], &["GET"], &[], &["POST"]),
+        // The token is in the path, so no path of its own is one of the
+        // bot's.
+        telegram(&["api.telegram.org"], &["POST"], &["/bot"], &["any path"]),
+        slack("bot", &["api.example.com"], &["POST"], &[], &["slack.com"]),
+        slack(
+            "bot",
+            &["slack.com"],
+            &["POST"],
+            &["/api/apps.connections.open"],
+            &["bot's token", "/api/chat.postMessage"],
+        ),
+        of(Platform::Slack, "bot", plain, &["slack.com"]),
+        // Below it, and what only ends alike.
+        slack(
+            "opened_with",
+            &["*.slack.com"],
+            &["POST"],
+            &[],
+            &["slack.com"],
+        ),
+        slack(
+            "opened_with",
+            &["notslack.com"],
+            &["POST"],
+            &[],
+            &["slack.com"],
+        ),
+        slack(
+            "opened_with",
+            &["slack.com"],
+            &["GET"],
+            &["/api"],
+            &["POST"],
+        ),
+        slack(
+            "opened_with",
+            &["slack.com"],
+            &["POST"],
+            &["/api/chat.postMessage"],
+            &["token to connect with", "/api/apps.connections.open"],
+        ),
+        discord(
+            &["gateway.discord.gg", "*.discord.gg"],
+            &["GET", "POST"],
+            &[],
+            &["POST", "to discord.com at"],
+        ),
+        // It would be paired, and lose what is written whenever its socket
+        // ends.
+        discord(
+            &["discord.com", "gateway.discord.gg"],
+            &["GET", "POST"],
+            &[],
+            &["GET", "to *.discord.gg at"],
+        ),
+        discord(
+            &["discord.com", "*.discord.gg"],
+            &["POST"],
+            &[],
+            &["GET", "gateway.discord.gg and *.discord.gg"],
+        ),
+        discord(
+            &["discord.com", "*.discord.gg"],
+            &["GET", "POST"],
+            &["/api"],
+            &["GET", "the path /,"],
+        ),
+        // Which channel it speaks in is not known before it is paired, and no
+        // one of them is the others.
+        discord(
+            &["discord.com", "*.discord.gg"],
+            &["GET", "POST"],
+            &["/api/v10/channels/0/messages"],
+            &["POST", "to discord.com at the path /api/v10,"],
+        ),
+        of(
+            Platform::WhatsApp,
+            "bot",
+            sent_to(&["graph.facebook.com"], &["POST"], &[]),
+            &["graph.facebook.com:8443", "the path /v27.0,"],
+        ),
+        // And so for the number it writes from.
+        of(
+            Platform::WhatsApp,
+            "bot",
+            whatsapp(&["/v27.0/0/messages"]),
+            &["graph.facebook.com:8443", "the path /v27.0,"],
+        ),
+    ]
+}
+
+/// What a token of WhatsApp's may be sent to, where its API is another's.
+fn whatsapp(paths: &[&str]) -> Value {
+    let mut to = sent_to(&["graph.facebook.com"], &["POST"], paths);
+    to["port"] = 8443.into();
+    to
+}
+
+/// Those that may go everywhere the platform's bridge sends them.
+fn bound(platform: Platform) -> [Value; 2] {
+    let bot = match platform {
+        Platform::Telegram => sent_to(&["api.telegram.org"], &["POST"], &[]),
+        Platform::Slack => sent_to(&["slack.com"], &["POST"], &["/api"]),
+        // The one below covers the gateway too.
+        Platform::Discord => sent_to(&["discord.com", "*.discord.gg"], &["GET", "POST"], &[]),
+        Platform::WhatsApp => whatsapp(&["/v27.0"]),
+    };
+    [bot, sent_to(&["slack.com"], &["POST"], &["/api"])]
+}
+
+impl Home {
+    /// Alice, with a credential for each thing `platform` takes, each bound
+    /// as it has to be: they are of the entries `pairing` names.
+    async fn bound_for(&self, platform: Platform) -> Caller {
+        let me = self.alice().await;
+        let [bot, open] = bound(platform);
+        let chat = CredentialKind::Chat;
+        for (entry, kind, to) in [
+            (BOT, chat, bot),
+            (OPENER, chat, open),
+            // What a platform signs with goes nowhere, wherever it may.
+            (
+                SIGNER,
+                CredentialKind::Signing,
+                sent_to(&["nowhere.example"], &["GET"], &[]),
+            ),
+        ] {
+            testing::store(&self.sanctum, person_of(&me), kind, opener(entry, to)).await;
+        }
+        me
+    }
+}
+
+/// Whoever pairs a chat is told what its credential lacks before they are
+/// asked to sign for it. It would be paired otherwise, and never carried.
+#[tokio::test]
+async fn a_chat_is_paired_by_a_credential_that_may_go_where_its_bridge_sends_it() {
+    for platform in Platform::ALL {
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let paired = home.asks_to_pair(&me, platform).await;
+        let carried: Vec<_> = home.carried().await.into_iter().map(|it| it.0).collect();
+        assert_eq!(carried, [paired.channel], "{platform:?}");
+    }
+    // The Gateway is at the root of its own name, so that a path of the API's
+    // goes with that one.
+    for (platform, to) in [
+        (Platform::WhatsApp, whatsapp(&[])),
+        (
+            Platform::Discord,
+            sent_to(
+                &["discord.com", "*.discord.gg"],
+                &["GET", "POST"],
+                &["/api/v10", "/"],
+            ),
+        ),
+    ] {
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let entry = EntryId::mint(1, [77; 10]).to_string();
+        let kept = opener(&entry, to);
+        testing::store(&home.sanctum, person_of(&me), CredentialKind::Chat, kept).await;
+        let mut args = pairing(platform);
+        args["bot"] = entry.into();
+        // It is asked to sign for it, and nothing is lacking.
+        asked(home.pair(&me, raw(args)).await);
+    }
+    for (nth, misbound) in misbound().into_iter().enumerate() {
+        let Misbound {
+            platform,
+            named,
+            to,
+            says,
+        } = misbound;
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let entry = EntryId::mint(1, [u8::try_from(nth).unwrap(); 10]).to_string();
+        let kept = opener(&entry, to.clone());
+        testing::store(&home.sanctum, person_of(&me), CredentialKind::Chat, kept).await;
+        let mut args = pairing(platform);
+        args[named] = entry.into();
+        let Err(rejected) = home.pair(&me, raw(args)).await else {
+            panic!("{platform:?} is paired by {to}")
+        };
+        let refusal = rejected.refusal();
+        let reason = match named {
+            "bot" => "bot_destination_mismatch",
+            _ => "opener_destination_mismatch",
+        };
+        assert_eq!(
+            (refusal.class, refusal.reason.as_str(), refusal.stage),
+            (Class::InvalidArgument, reason, Stage::Fresh),
+            "{to}"
+        );
+        let begins = format!("{} needs the ", platform.name());
+        let told = &*refusal.message;
+        assert!(told.starts_with(&begins), "{told}");
+        assert!(
+            told.ends_with("add the token again, with that allowed."),
+            "{told}"
+        );
+        for part in says {
+            assert!(told.contains(part), "{to}: {told}");
+        }
+        assert!(home.waiting(&me).await.is_empty());
+        assert_eq!(home.carried().await, []);
+    }
+}
+
+/// Its person has it go to less between signing for the pairing and that.
+#[tokio::test]
+async fn a_credential_that_was_narrowed_since_it_was_signed_for_pairs_nothing() {
+    for (platform, narrowed, to, reason) in [
+        (
+            Platform::Discord,
+            BOT,
+            sent_to(&["discord.com"], &["POST"], &[]),
+            "bot_destination_mismatch",
+        ),
+        (
+            Platform::Slack,
+            OPENER,
+            going_to("slack.com", "POST", "/api/chat.postMessage"),
+            "opener_destination_mismatch",
+        ),
+    ] {
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let card = asked(home.pair(&me, raw(pairing(platform))).await);
+        answer(home.signs(&me, &alice(), card).await);
+        home.seals();
+        let args = json!({ "entry": narrowed, "destination": to });
+        answer(home.update(&me, args).await);
+        let refused = why(home.pair(&me, with(card, pairing(platform))).await);
+        let elsewhere = at(Class::InvalidArgument, reason, Stage::Handler);
+        assert_eq!(refused, elsewhere, "{platform:?}");
+        assert_eq!(home.carried().await, []);
+    }
+}
+
+#[tokio::test]
+async fn a_chat_app_the_home_has_no_bridge_to_is_paired_with_nobody() {
+    for platform in Platform::ALL {
+        let mut chats = chats();
+        chats.remove(&platform);
+        let home = home_that_carries(chats);
+        let me = home.bound_for(platform).await;
+        assert_eq!(
+            why(home.pair(&me, raw(pairing(platform))).await),
+            at(Class::InvalidArgument, "chat_app_not_carried", Stage::Fresh),
+            "{platform:?}"
+        );
+        assert!(home.waiting(&me).await.is_empty());
+    }
 }
 
 /// What its person signs names the app, the bot and what goes with it.

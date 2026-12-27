@@ -20,7 +20,10 @@ import { until } from "../../../web/prism/test/browser.mjs";
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const IMAGE = "node:22-slim";
 export const USERS = { cyfrd: 10001, teller: 10002, locus: 10003, world: 10004 };
-const NAMES = ["home.test", "dir.test", "api.openai.com", "api.telegram.org", "wttr.in"];
+/** Where a credential may go: the model, and what each chat app is reached at. */
+const KEYED = ["api.openai.com", "api.telegram.org", "discord.com", "gateway.discord.gg", "gateway-slice.discord.gg", "graph.facebook.com"];
+/** What the world answers as. */
+const OUTSIDE = ["dir.test", "wttr.in", ...KEYED];
 export const HOME = "abcdefghijklmnop";
 const SERVICE = "wrk_slice";
 /** Every part, by the name its log goes by. */
@@ -80,7 +83,7 @@ async function certificates(folder) {
   const key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
   await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
   await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", "/CN=home.test");
-  await writeFile(join(folder, "names"), `subjectAltName=${NAMES.map((name) => `DNS:${name}`).join(",")}\n`);
+  await writeFile(join(folder, "names"), `subjectAltName=${["home.test", ...OUTSIDE].map((name) => `DNS:${name}`).join(",")}\n`);
   await openssl("x509", "-req", "-in", "tls.csr", "-CA", "root.crt", "-CAkey", "root.key", "-CAcreateserial", "-days", 2, "-extfile", "names", "-out", "tls.crt");
   const { publicKey } = new X509Certificate(await readFile(join(folder, "tls.crt")));
   return {
@@ -113,7 +116,7 @@ export async function stack({ kept = false } = {}) {
     // Copies every user may read, whatever this one's umask is.
     const files = {
       built: Object.entries(built),
-      proof: ["world.mjs", "edge.mjs"].map((file) => [file, fileURLToPath(new URL(file, import.meta.url))]),
+      proof: ["edge.mjs", "world.mjs", "asked.mjs", "chats.mjs", "model.mjs", "websocket.mjs"].map((file) => [file, fileURLToPath(new URL(file, import.meta.url))]),
     };
     files.proof.push(["scan.mjs", join(ROOT, "crates/teller/tests/custody-proof/scan.mjs")]);
     files.proof.push(["directory_wire.json", join(ROOT, "tests/fixtures/directory_wire.json")]);
@@ -125,7 +128,8 @@ export async function stack({ kept = false } = {}) {
       }
     }
     await cp(join(ROOT, "web/prism/dist"), join(scratch, "prism"), { recursive: true });
-    await cp(join(ROOT, "seed"), join(scratch, "seed"), { recursive: true });
+    // The seed as a release lays it out.
+    for (const [laid, from] of [["entries", "entries"], ["aqua", "aqua-v2"]]) await cp(join(ROOT, "seed", from), join(scratch, "seed", laid), { recursive: true });
     const { root, spki } = await certificates(join(scratch, "tls"));
     await run("chmod", ["-R", "a+rX", scratch]);
     const given = (...folders) => folders.flatMap((folder) => ["-v", `${join(scratch, folder)}:/${folder}:ro`]);
@@ -153,11 +157,11 @@ export async function stack({ kept = false } = {}) {
       listeners: { home: { socket: "/run/home/http.sock", hosts: ["home.test"] } },
       prism: "/prism",
       seed: "/seed",
-      private_hosts: ["api.openai.com", "api.telegram.org", "wttr.in"],
+      private_hosts: ["wttr.in", ...KEYED],
       status_fd: 5,
       locus: { worker: "http://127.0.0.1:4200", service: SERVICE, host_api: "http://127.0.0.1:4300", host_bind: "127.0.0.1:4300", secret: secret.toString("hex") },
     };
-    const policy = { private_hosts: ["api.openai.com", "api.telegram.org"], certificate_roots: [root] };
+    const policy = { private_hosts: KEYED, certificate_roots: [root] };
 
     // What an operator does before anything starts. The folder of the
     // teller's socket hands its group, the home's, to the socket in it.
@@ -199,15 +203,15 @@ export async function stack({ kept = false } = {}) {
     // own settings and nothing of this container's.
     await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner");
     await every([
-      start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...NAMES.slice(1).flatMap((alias) => ["--network-alias", alias])], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
+      start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...OUTSIDE.flatMap((name) => ["--network-alias", name]), "-e", "NODE_EXTRA_CA_CERTS=/tls/root.crt"], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
       start("teller", `${teller}:${teller}`, [...own(4), "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd),
       // Its status goes where its log does, on a descriptor of its own.
       start("cyfrd", `${cyfrd}:${cyfrd}`, ["--network", `container:${name}-locus`, ...given("built", "prism", "seed"), ...volume("home", "/home/cyfr"), ...volume("run-teller", "/run/teller"), ...volume("run-home", "/run/home")], "sh", "-c", "exec /built/cyfrd serve --description /run/home/description.json 5>&1"),
       // The daemon's own user, let in by the socket's group.
-      start("edge", `0:${cyfrd}`, [...own(3), ...low, ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
+      start("edge", `0:${cyfrd}`, [...own(3), ...low, "--network-alias", "home.test", ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
     ]);
 
-    const steer = async (path, body = "") => (await fetch(`http://${world}:8080${path}`, { method: "POST", body })).json();
+    const steer = async (path, body = {}) => (await fetch(`http://${world}:8080${path}`, { method: "POST", body: JSON.stringify(body) })).json();
     const whole = {
       name,
       setup,
@@ -230,7 +234,12 @@ export async function stack({ kept = false } = {}) {
       /** The world's requests so far, and what is done to it. */
       asked: () => steer("/asked"),
       release: () => steer("/release"),
-      telegram: (text) => steer("/telegram", JSON.stringify({ text })),
+      /** Its person writes to the bot of each chat app. To Discord's, `closing` closes the bot's socket first, with that code; to WhatsApp's, `forged` has it signed by somebody else. */
+      telegram: (text) => steer("/telegram", { text }),
+      discord: (text, { closing } = {}) => steer("/discord", { text, closing }),
+      whatsapp: (text, { forged } = {}) => steer("/whatsapp", { text, forged }),
+      /** Its person sets the app up with Meta: the address and the word they were shown, and the secret Meta signs with. Answers what the address said when Meta asked it. */
+      subscribes: (app) => steer("/subscribes", app),
       /** Who the first process of a part runs as: its real, effective, saved and file system users. */
       async users(role) {
         const status = await text(docker("exec", `${name}-${role}`, "cat", "/proc/1/status"));

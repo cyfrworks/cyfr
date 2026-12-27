@@ -13,6 +13,8 @@
 #   teller        a home whose teller does not start
 #   home          a home whose own program does not start
 #   shared-home   the same, of a home that asks the run's shared directory
+#   locus         a home with a Locus and a world outside, told of both
+#   no-locus      a home whose Locus does not start
 #   refused       a home that is started to refuse (cell_refused)
 #   fixture       cyfr-fixture asked for beside a home that is open
 #   sign-in       a sign-in in a browser that fails, whose passkey is in no file
@@ -61,6 +63,7 @@ done
 case "$what:$all" in
   setup-link:*'admin setup-link'*) exit 1 ;;
   teller:'run --detach'*'-teller --restart'*) mkdir "$containers/$name"; exit 125 ;;
+  no-locus:'run --detach'*'role runtime'*) mkdir "$containers/$name"; exit 125 ;;
   home:'run --detach'*'cyfrd serve'* | shared-home:'run --detach'*'cyfrd serve'*) mkdir "$containers/$name"; exit 125 ;;
 esac
 case "$all" in
@@ -68,6 +71,7 @@ case "$all" in
   *'admin setup-link'*) printf 'http://localhost:1/setup#%064d\n' 0 ;;
   'run --detach'*) mkdir "$containers/$name" ;;
   'rm --force'*) shift 2; for word in "$@"; do rm -rf "${containers:?}/${word:?}"; done ;;
+  logs*-locus) echo 'runtime ready' ;;
   inspect*Running*) echo true ;;
   inspect*ExitCode*) echo 0 ;;
   'run --rm'*'cyfrd serve'*) exit 78 ;;
@@ -98,6 +102,8 @@ curl() {
   case "$*" in *health/ready*) return 0 ;; esac
   return 7
 }
+# Locus's programs are nobody's here to run.
+v2_locus_build() { mkdir -p "$V2_LOCUS_BINS"; }
 directories() { pgrep -f -- "standin.py .*--state $WORK/" || true; }
 
 cell() {
@@ -123,6 +129,28 @@ case "$what" in
     directory_shared dir.test "$scratch/cert.pem" "$scratch/key.pem"
     cell one shared
     server_start "$WORK/one"
+    ;;
+  locus)
+    cell one
+    cell_outside "$WORK/one" "$scratch/cert.pem" world.test=172.17.0.1
+    cell_locus "$WORK/one"
+    cell_hostname "$WORK/one" one.test
+    server_start "$WORK/one"
+    [ -n "$(ls "$containers" | grep -- '-locus$')" ] || fail "the control: no Locus runs beside its home"
+    python3 -I - "$WORK/one" <<'PY' || fail "the cell was not told of its Locus and the world outside"
+import hashlib, hmac, json, os, sys
+cell = sys.argv[1]
+said, policy = json.load(open(f"{cell}/home.json")), json.load(open(f"{cell}/teller/policy.json"))
+env = dict(line.rstrip("\n").split("=", 1) for line in open(f"{cell}/locus/env"))
+locus = said["locus"]
+assert said["private_hosts"] == policy["private_hosts"] == ["world.test"] and len(policy["certificate_roots"]) == 1 and "proxy" in said["listeners"]
+assert locus["worker"].endswith(":" + env["LOCUS_RUNTIME_PORT"]) and locus["host_api"] == env["LOCUS_RUNTIME_HOST_API_URL"]
+key = hmac.new(bytes.fromhex(locus["secret"]), f"cyfr-locus/v1/runtime\n{locus['service']}".encode(), hashlib.sha256)
+assert env["LOCUS_RUNTIME_KEY"] == key.hexdigest() and os.stat(f"{cell}/locus/env").st_mode & 0o777 == 0o600
+PY
+    # Whoever is outside is there for every part of the home, and the Locus has nothing of the home's.
+    [ "$(grep -c -- '--add-host world.test:172.17.0.1' "$calls")" -ge 3 ] || fail "a part of the home does not find the world outside"
+    ! grep 'role runtime' "$calls" | grep -qE "$WORK/one/(home|teller|run)|LOCUS_RUNTIME_KEY=" || fail "a Locus is given what is the home's, or its key where every user reads it"
     ;;
   refused)
     cell one
@@ -152,6 +180,7 @@ case "$what" in
     ;;
   *)
     cell one
+    [ "$what" != no-locus ] || cell_locus "$WORK/one"
     server_start "$WORK/one"
     ;;
 esac
@@ -179,6 +208,8 @@ one setup-link 1 'gave its operator no setup link'
 one teller 1 'did not start'
 one home 1 'did not start'
 one shared-home 1 'did not start'
+one locus 0 ''
+one no-locus 1 'did not start'
 one refused 0 ''
 grep -q '^run --rm --name [^ ]*-once .*cyfrd serve' "$scratch/refused/calls" ||
   wrong "the control: the home that refuses was run by another docker than this test's"

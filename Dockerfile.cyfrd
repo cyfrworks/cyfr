@@ -88,7 +88,8 @@ COPY --from=link /out/ /usr/local/bin/
 # teller have theirs in them.
 COPY --from=link /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=prism /src/dist/ /usr/share/cyfr/prism/
-COPY seed/ /usr/share/cyfr/seed/
+COPY seed/entries/ /usr/share/cyfr/seed/entries/
+COPY seed/aqua-v2/ /usr/share/cyfr/seed/aqua/
 ENV PATH=/usr/local/bin
 USER 10001:10001
 STOPSIGNAL SIGTERM

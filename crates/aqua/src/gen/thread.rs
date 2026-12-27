@@ -62,6 +62,8 @@ pub mod thread {
             recorded: true,
             resource: None,
             labels: &[("member", "With"), ("title", "Title")],
+            summary: "Begin a thread of your own, for some work or with one of your crew.",
+            args_schema: None,
             title: "New thread",
             sentence: None,
         };
@@ -142,6 +144,10 @@ pub mod thread {
             recorded: false,
             resource: None,
             labels: &[("archived", "Put away"), ("before", "Before")],
+            summary: "The threads that are yours, the newest first.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"archived\":{\"description\":\"Put away\",\"type\":\"boolean\"},\"before\":{\"description\":\"Before\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+            ),
             title: "Threads",
             sentence: None,
         };
@@ -205,6 +211,8 @@ pub mod thread {
                 kind: "thread",
             }),
             labels: &[("thread", "Thread")],
+            summary: "Stop what your Aqua is doing in a thread of yours.",
+            args_schema: None,
             title: "Stop",
             sentence: None,
         };
@@ -285,6 +293,8 @@ pub mod thread {
                 ("thread", "Thread"),
                 ("title", "Title"),
             ],
+            summary: "Rename a thread of yours, or put it away.",
+            args_schema: None,
             title: "Change this thread",
             sentence: None,
         };

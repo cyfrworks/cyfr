@@ -50,6 +50,8 @@ pub mod settings {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "How this CYFR is set up, and the most it lets anyone have.",
+            args_schema: None,
             title: "Settings",
             sentence: None,
         };
@@ -115,6 +117,8 @@ pub mod settings {
             recorded: true,
             resource: None,
             labels: &[("caps", "The most anyone may have")],
+            summary: "Change the most this CYFR lets anyone have.",
+            args_schema: None,
             title: "Change settings",
             sentence: None,
         };

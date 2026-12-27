@@ -64,6 +64,8 @@ pub mod door {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            summary: "Let an account into this CYFR.",
+            args_schema: None,
             title: "Let into this CYFR",
             sentence: Some("They can sign in here and have an athanor of their own."),
         };
@@ -125,6 +127,8 @@ pub mod door {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            summary: "Make someone an administrator of this CYFR no more.",
+            args_schema: None,
             title: "Remove as administrator",
             sentence: None,
         };
@@ -194,6 +198,8 @@ pub mod door {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            summary: "Let an account into this CYFR no more.",
+            args_schema: None,
             title: "Remove from this CYFR",
             sentence: Some(
                 "They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.",
@@ -285,6 +291,8 @@ pub mod door {
             recorded: true,
             resource: None,
             labels: &[],
+            summary: "Who may come into this CYFR, and who is in it.",
+            args_schema: None,
             title: "People",
             sentence: None,
         };
@@ -346,6 +354,8 @@ pub mod door {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            summary: "Make someone an administrator of this CYFR.",
+            args_schema: None,
             title: "Make an administrator",
             sentence: Some(
                 "They can let people in and remove them, invite, and change this CYFR's settings. They cannot open anyone's athanor.",

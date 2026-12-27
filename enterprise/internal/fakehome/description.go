@@ -386,6 +386,9 @@ func reads(contract *controltest.Contract, top members, cameBy int) (d descripti
 	may(top, "prism", path)
 	may(top, "seed", path)
 	may(top, "telegram_api", text)
+	may(top, "discord_api", text)
+	may(top, "discord_gateway", text)
+	may(top, "whatsapp_api", text)
 	top.end()
 	for i, one := range places {
 		if slices.ContainsFunc(places[:i], func(other place) bool { return other.at == one.at }) {

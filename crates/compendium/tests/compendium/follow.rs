@@ -24,7 +24,7 @@ use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal};
 use sanctum::testing::{
     Directory, Parts, alice, archive, athanor_kept, athanor_of, deny, people, resident,
 };
-use sanctum::{Admitted, Caller, Foundation, Sanctum, Unfollowed};
+use sanctum::{Admitted, Caller, Followed, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
 
 use crate::seed::{holding, release, signs_in, tincture};
@@ -59,6 +59,12 @@ impl Drop for Place {
     fn drop(&mut self) {
         drop(std::fs::remove_dir_all(&self.0));
     }
+}
+
+/// How many a release waits for the next opening in: whose person has no
+/// room, and which the disk has none for.
+fn waiting(followed: Followed) -> (usize, usize) {
+    (followed.full, followed.unstored)
 }
 
 /// One opening of the home there.
@@ -109,7 +115,7 @@ impl Place {
     /// `alice` at it.
     async fn followed(&self, shipped: &[Shipped]) -> (Open, Caller) {
         let open = self.opens(shipped);
-        assert_eq!(open.follows().await, Ok(0));
+        assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
         let alice = open.alice().await;
         (open, alice)
     }
@@ -119,7 +125,7 @@ impl Place {
         let place = Self::new();
         let open = place.opens(shipped);
         open.alice().await;
-        assert_eq!(open.follows().await, Ok(0));
+        assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
         open.closes().await;
         place
     }
@@ -149,8 +155,8 @@ impl Place {
 }
 
 impl Open {
-    /// What a home does of it as it opens: how many had no room.
-    async fn follows(&self) -> Result<usize, Unfollowed> {
+    /// What a home does of it as it opens.
+    async fn follows(&self) -> Result<Followed, Unfollowed> {
         let owed = self.compendium.seed().owes().await?;
         self.compendium.seed().brings(&owed).await
     }
@@ -399,7 +405,7 @@ async fn an_opening_that_ships_nothing_new_writes_a_record_and_nothing_else() {
     let (owed, records) = (place.count(follows), place.count(all));
     for nth in 1..=3 {
         let open = place.opens(&shipped);
-        assert_eq!(open.follows().await, Ok(0));
+        assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
         assert_eq!(open.ceiling.asked.load(Ordering::Relaxed), 0);
         open.closes().await;
         assert_eq!(place.count(follows), owed + nth);
@@ -426,11 +432,12 @@ async fn an_athanor_that_was_given_up_on_shuts_that_opening_and_catches_up_at_th
     let gave_up = Unfollowed::GaveUp {
         consumer: "compendium.fill",
         athanor: hers,
+        why: Some(UNAVAILABLE),
     };
     assert_eq!(open.follows().await, Err(gave_up.clone()));
     assert_eq!(
         gave_up.to_string(),
-        format!("compendium.fill could not bring this release to {hers}")
+        format!("compendium.fill could not bring this release to {hers}: why: No.")
     );
     // What she was owed as her athanor was made, and what this opening owed.
     let parked = open.sanctum.store().parked().await.unwrap();
@@ -441,7 +448,7 @@ async fn an_athanor_that_was_given_up_on_shuts_that_opening_and_catches_up_at_th
 
     for _ in 0..2 {
         let open = place.opens(&shipped);
-        assert_eq!(open.follows().await, Ok(0));
+        assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
         assert_eq!(open.sanctum.store().parked().await.unwrap(), parked);
         for athanor in [hers, theirs] {
             for named in ["r:local.a", "r:local.b"] {
@@ -450,6 +457,52 @@ async fn an_athanor_that_was_given_up_on_shuts_that_opening_and_catches_up_at_th
         }
         open.closes().await;
     }
+}
+
+/// What an athanor lacks is read before anything is staged for it, and why that
+/// cannot be told is why it is given up on. Whoever was tried before it, and
+/// failed otherwise, has nothing to do with that.
+#[tokio::test(start_paused = true)]
+async fn an_athanor_whose_versions_do_not_tell_what_it_lacks_is_given_up_on_for_that() {
+    let first = ships(&["r:local.a:1.0.0"]);
+    let place = Place::made(&first).await;
+    let open = place.opens(&first);
+    let hers = open.athanor(&open.alice().await).await;
+    resident(&open.sanctum, someone()).await;
+    let theirs = athanor_of(someone());
+    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
+    open.closes().await;
+    let other = prima::digest::Digest::of(b"other bytes");
+    let sql = format!(
+        "UPDATE compendium_versions SET manifest_digest = '{other}' WHERE athanor_id = '{hers}'"
+    );
+    arca::testkit::by_hand(&place.0, &sql);
+
+    let next = ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"]);
+    let open = place.opens(&next);
+    // They are tried first, and fail for as long as nobody says how much they
+    // may store.
+    open.ceiling_of(theirs, Err(UNAVAILABLE));
+    let told = |why: &Unfollowed| match why {
+        Unfollowed::GaveUp { athanor, why, .. } => (*athanor, why.clone()),
+        why => panic!("{why}"),
+    };
+    let gave_up = open.follows().await.unwrap_err();
+    assert_eq!(told(&gave_up), (theirs, Some(UNAVAILABLE)));
+    open.closes().await;
+
+    let open = place.opens(&next);
+    let gave_up = open.follows().await.unwrap_err();
+    let (of_hers, why) = told(&gave_up);
+    let why = why.as_ref().map(|why| (why.class, why.reason.as_str()));
+    let immutable = Some((Class::Conflict, "version_immutable"));
+    assert_eq!((of_hers, why), (hers, immutable));
+    assert!(
+        gave_up.to_string().contains(": version_immutable: "),
+        "{gave_up}"
+    );
+    assert_eq!(open.runs(theirs, "r:local.b").await, version("1.0.0"));
+    open.closes().await;
 }
 
 /// Theirs is left whole, nobody waits for them, and they are brought it once
@@ -463,7 +516,7 @@ async fn a_person_who_is_full_keeps_what_runs_and_shuts_the_home_to_nobody() {
     let hers = open.athanor(&open.alice().await).await;
     resident(&open.sanctum, someone()).await;
     let theirs = athanor_of(someone());
-    assert_eq!(open.follows().await, Ok(0));
+    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
     open.closes().await;
 
     let sizes =
@@ -482,7 +535,8 @@ async fn a_person_who_is_full_keeps_what_runs_and_shuts_the_home_to_nobody() {
     )
     .unwrap();
     open.ceiling_of(hers, Ok(has + a));
-    assert_eq!(open.follows().await, Ok(1));
+    let followed = open.follows().await.unwrap();
+    assert_eq!((followed.brought, waiting(followed)), (1, (1, 0)));
     assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
     assert_eq!(open.runs(hers, "r:local.b").await, None);
@@ -518,7 +572,7 @@ async fn an_athanor_that_was_passed_over_or_put_back_catches_up_at_the_next_open
     // Put back, and nobody is let in: it is as it was.
     let open = place.opens(&next);
     deny(&open.sanctum, caller.person().unwrap()).await;
-    assert_eq!(open.follows().await, Ok(0));
+    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
     open.closes().await;
     let admits = "UPDATE sanctum_people SET state = 'admitted'";
@@ -540,7 +594,7 @@ async fn an_athanor_that_is_archived_is_left_as_it_was() {
     let follows = "SELECT count(*) FROM outbox WHERE kind = 'sanctum.athanor.follow'";
     let owed = place.count(follows);
     let open = place.opens(&next);
-    assert_eq!(open.follows().await, Ok(0));
+    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
     open.closes().await;
     assert_eq!((place.count(follows), place.written()), (owed, before));
@@ -635,15 +689,15 @@ async fn a_shipped_reagent_that_says_something_else_of_itself_opens_no_home_that
 async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
     let place = Place::made(&ships(&["r:local.a:1.0.0"])).await;
     let next = ships(&["r:local.a:1.1.0", "r:local.b:1.0.0"]);
-    for (free, runs, has) in [
-        (MARK + 1, "1.0.0", None),
-        (MARK + 1, "1.0.0", None),
-        (1 << 40, "1.1.0", version("1.0.0")),
+    for (free, unstored, runs, has) in [
+        (MARK + 1, 1, "1.0.0", None),
+        (MARK + 1, 1, "1.0.0", None),
+        (1 << 40, 0, "1.1.0", version("1.0.0")),
     ] {
         let open = place.opens(&next);
         let hers = open.athanor(&open.alice().await).await;
         place.1.leave_free(free);
-        assert_eq!(open.follows().await, Ok(0));
+        assert_eq!(open.follows().await.map(waiting), Ok((0, unstored)));
         assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
         assert_eq!(open.runs(hers, "r:local.a").await, version(runs));
         assert_eq!(open.runs(hers, "r:local.b").await, has);

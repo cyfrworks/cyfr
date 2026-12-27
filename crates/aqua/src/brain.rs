@@ -9,11 +9,11 @@ use aqua_core::{
     BrainEnd, BrainRequest, CallId, Delta, Message, ToolCall, ToolList, ToolOutcome, TurnBudget,
     TurnEvent,
 };
-use opus::ops::{RunStart, RunStartArgs};
+use opus::ops::RunStartArgs;
 use opus::{BrainBlock, BrainFailure, BrainSaid, BrainStop, BrainTool};
-use prima::json::{self, Document, Members, Value};
+use prima::json::{self, Document, Value};
 use prima::model::{CHAT, ChatArgs, Tool};
-use prima::{Catalog, Class, EntryRef, OpName, Operation as _, Plane, Reason, Refusal};
+use prima::{Catalog, Class, EntryRef, OpName, Plane, Reason, Refusal};
 
 use crate::crew::Crewed;
 use crate::ops::crew::Model;
@@ -23,11 +23,6 @@ pub(crate) const BUDGET: TurnBudget = TurnBudget {
     brain_calls: 16,
     tool_calls: 32,
 };
-
-const RUN_START: &str = "Run a reagent and wait for what it answers. `r:local.http:2.0.4` reads \
-    the web: its function `api#read` takes {\"url\": \"https://…\"} and answers the page as \
-    Markdown, and `api#links` takes the same and answers the page's links.";
-const RUN_START_ARGS: &str = r#"{"type":"object","additionalProperties":false,"required":["entry","function","input"],"properties":{"entry":{"type":"string","description":"The reagent, with its version"},"function":{"type":"string"},"input":{"type":"object","description":"The function's arguments by name"}}}"#;
 
 /// The operation of `name`, if a turn may call it at all.
 fn of_turns(catalog: &Catalog, name: &str) -> Option<&'static prima::OpDecl> {
@@ -52,43 +47,21 @@ pub(crate) fn offered(catalog: &Catalog, tools: &[String], beside: bool) -> Tool
 /// Each tool of `offered` as a brain is told it, under its own name.
 pub(crate) fn told(catalog: &Catalog, offered: &ToolList, beside: bool) -> Vec<Tool> {
     let own = aqua_core::tools(beside);
-    let mut tools = Vec::new();
-    for name in &offered.0 {
-        if let Some(tool) = own.iter().find(|tool| tool.name == *name) {
-            tools.push(tool.clone());
-        } else if *name == RunStart::NAME.as_str() {
-            tools.push(Tool {
-                name: name.clone(),
-                description: RUN_START.to_owned(),
-                parameters: RUN_START_ARGS.to_owned(),
-            });
-        } else if let Some(decl) = of_turns(catalog, name) {
-            tools.push(declared(decl));
-        }
-    }
-    tools
+    let tools = offered.0.iter().filter_map(|name| {
+        let own = own.iter().find(|tool| tool.name == *name).cloned();
+        own.or_else(|| declared(of_turns(catalog, name)?))
+    });
+    tools.collect()
 }
 
-/// An operation as its catalog entry words it: its title, and each argument
-/// by the label its person reads.
-fn declared(decl: &prima::OpDecl) -> Tool {
-    let mut properties = Members::new();
-    for (argument, label) in decl.labels {
-        let mut said = Members::new();
-        said.insert("description".to_owned(), Value::from(*label));
-        properties.insert((*argument).to_owned(), Value::Object(said));
-    }
-    let mut schema = Members::new();
-    schema.insert("type".to_owned(), Value::from("object"));
-    schema.insert("properties".to_owned(), Value::Object(properties));
-    let sentence = decl
-        .sentence
-        .map_or_else(String::new, |it| format!(" {it}"));
-    Tool {
+/// An operation as its catalog file has it: what it does, and what it takes.
+/// None of one that says nothing of that, which no turn calls.
+fn declared(decl: &prima::OpDecl) -> Option<Tool> {
+    Some(Tool {
         name: decl.name.to_string(),
-        description: format!("{}.{sentence}", decl.title),
-        parameters: json::write(&Value::Object(schema)),
-    }
+        description: decl.summary.to_owned(),
+        parameters: decl.args_schema?.to_owned(),
+    })
 }
 
 /// The most bytes a run takes in, as its catalog entry says.
@@ -533,6 +506,37 @@ mod tests {
             assert!(Document::parse(&tool.parameters).is_ok(), "{}", tool.name);
             assert!(!tool.description.is_empty(), "{}", tool.name);
         }
+    }
+
+    /// Whatever it thinks with is told what the catalog says of each: a model
+    /// in the run that asks it, and a program as its session begins.
+    #[test]
+    fn what_a_tool_takes_is_told_as_the_catalog_has_it() {
+        let ((who, _), catalog) = (aqua(), catalog());
+        let offered = offered(&catalog, &who.tools, false);
+        let tools = told(&catalog, &offered, false);
+        assert_eq!(tools.len(), offered.0.len());
+        let programs = for_program(&tools).unwrap();
+        let mut of_the_catalog = 0;
+        for (tool, program) in tools.iter().zip(&programs) {
+            let parameters = json::read(tool.parameters.as_bytes()).unwrap();
+            assert_eq!(parameters.as_object(), Some(&program.parameters));
+            assert_eq!(tool.description, program.description);
+            if let Some(decl) = of_turns(&catalog, &tool.name) {
+                of_the_catalog += 1;
+                assert_eq!(Some(&*tool.parameters), decl.args_schema);
+                assert_eq!(tool.description, decl.summary);
+            }
+        }
+        // Each that this crate and those below it declare.
+        assert!(of_the_catalog > 5, "{of_the_catalog}");
+        let run = tools.iter().find(|tool| tool.name == "run.start").unwrap();
+        let takes: serde_json::Value = serde_json::from_str(&run.parameters).unwrap();
+        assert_eq!(
+            takes["required"],
+            serde_json::json!(["entry", "function", "input"])
+        );
+        assert_eq!(takes["properties"]["input"]["type"], "object");
     }
 
     #[test]

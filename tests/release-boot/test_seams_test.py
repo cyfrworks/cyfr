@@ -37,8 +37,9 @@ class Release(unittest.TestCase):
             (prism / name).parent.mkdir(parents=True, exist_ok=True)
             (prism / name).write_text("")
         (prism / "manifest.json").write_text(MANIFEST)
-        shutil.copytree(seams.ROOT / "seed", self.rel / "share/cyfr/seed",
-                        ignore=shutil.ignore_patterns("node_modules", "target"))
+        for tree, release in seams.SEED.items():
+            shutil.copytree(seams.ROOT / tree, self.rel / "share/cyfr" / release,
+                            ignore=shutil.ignore_patterns("node_modules", "target"))
         (self.rel / "bin").mkdir()
         for name, (crate, usage) in seams.PROGRAMS.items():
             (self.rel / "bin" / name).write_bytes(b"\x7fELF\0_RNv" + crate + b"4main\0" + usage + b"\0")
@@ -65,6 +66,20 @@ class Release(unittest.TestCase):
         (self.rel / "bin/cyfr-fixture").write_text("")
         (self.rel / "share/cyfr/prism/_app/cc/probe.js").write_text("")
         self.refused("it has bin/cyfr-fixture", "it has share/cyfr/prism/_app/cc/probe.js")
+
+    def test_what_is_told_of_aqua_is_this_release_s_and_no_other(self):
+        soul = self.rel / "share/cyfr/seed/aqua/aqua.md"
+        shutil.copyfile(seams.ROOT / "seed/aqua/aqua.md", soul)
+        self.refused("its seed/aqua/aqua.md is not the tree's seed/aqua-v2/aqua.md")
+        shutil.copyfile(seams.ROOT / "seed/aqua-v2/aqua.md", soul)
+        shutil.copytree(seams.ROOT / "seed/aqua-v2/scrolls/cyfr/skills/web", self.rel / "share/cyfr/seed/aqua-v2/web")
+        self.refused("it has share/cyfr/seed/aqua-v2/web/SKILL.md")
+
+    def test_an_entry_that_is_not_there_is_missed(self):
+        entry = self.rel / "share/cyfr/seed/entries/local/r/http"
+        gone = sorted(str(path.relative_to(self.rel)) for path in entry.rglob("*") if path.is_file())
+        shutil.rmtree(entry)
+        self.refused(*(f"it has no {name}" for name in gone))
 
     def test_a_program_that_is_not_there_is_missed(self):
         (self.rel / "bin/cyfr-teller").unlink()

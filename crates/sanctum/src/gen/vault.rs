@@ -86,6 +86,8 @@ pub mod vault {
                 ("provider", "Provider"),
                 ("scopes", "What it asks the provider for"),
             ],
+            summary: "Connect an account that you sign in to at its provider.",
+            args_schema: None,
             title: "Connect this account",
             sentence: Some(
                 "What it lets CYFR do is sent only to the addresses below, and nobody can read it back.",
@@ -148,6 +150,8 @@ pub mod vault {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "The key a new secret is sealed to, and whose vault it goes in.",
+            args_schema: None,
             title: "Add a credential",
             sentence: None,
         };
@@ -224,6 +228,8 @@ pub mod vault {
             recorded: false,
             resource: None,
             labels: &[],
+            summary: "Your credentials, and where each may be sent.",
+            args_schema: None,
             title: "Credentials",
             sentence: None,
         };
@@ -325,6 +331,8 @@ pub mod vault {
                 ("name", "Name"),
                 ("provider", "Provider"),
             ],
+            summary: "Store a credential, or replace what one holds.",
+            args_schema: None,
             title: "Store this credential",
             sentence: Some(
                 "It is sent only to the addresses below, and nobody can read it back.",
@@ -389,6 +397,8 @@ pub mod vault {
                 kind: "vault_entry",
             }),
             labels: &[("entry", "Credential")],
+            summary: "End a credential for good.",
+            args_schema: None,
             title: "End this credential",
             sentence: None,
         };
@@ -479,6 +489,8 @@ pub mod vault {
                 ("entry", "Credential"),
                 ("name", "Name"),
             ],
+            summary: "Rename a credential, make it the one used first, or narrow where it may be sent.",
+            args_schema: None,
             title: "Change this credential",
             sentence: None,
         };

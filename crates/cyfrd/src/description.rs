@@ -136,8 +136,13 @@ pub(crate) struct Description {
     pub(crate) prism: Option<PathBuf>,
     /// The release's seed folder. None for a home whose athanors begin empty.
     pub(crate) seed: Option<PathBuf>,
-    /// Where Telegram's Bot API is, when it is not where Telegram has it.
+    /// Where Telegram's Bot API, Discord's API and its Gateway, and
+    /// WhatsApp's Graph API are, each when it is not where its platform has
+    /// it.
     pub(crate) telegram_api: Option<String>,
+    pub(crate) discord_api: Option<String>,
+    pub(crate) discord_gateway: Option<String>,
+    pub(crate) whatsapp_api: Option<String>,
     /// Where the home's requests may go.
     pub(crate) egress: EgressPolicy,
     /// The descriptor its supervisor hears it on.
@@ -510,6 +515,9 @@ impl Description {
             prism: fields.may("prism", PATH, path)?,
             seed: fields.may("seed", PATH, path)?,
             telegram_api: fields.may("telegram_api", "is no address", text)?,
+            discord_api: fields.may("discord_api", "is no address", text)?,
+            discord_gateway: fields.may("discord_gateway", "is no address", text)?,
+            whatsapp_api: fields.may("whatsapp_api", "is no address", text)?,
             egress,
             status_fd,
             locus,
