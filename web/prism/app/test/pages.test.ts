@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The pages, over a kernel that answers as a test says: what each shows,
+// what each button asks the home for, and what is never on a screen.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { automation, plain, run } from "../src/automation.ts";
+import { threadView } from "../src/thread-view.ts";
+import type { View } from "../src/dom.ts";
+import { el } from "../src/dom.ts";
+import { entries, entry } from "../src/entries.ts";
+import { files } from "../src/files.ts";
+import type { Ground } from "../src/parts.ts";
+import { People } from "../src/people.ts";
+import { type Place, SECTIONS, asked } from "../src/places.ts";
+import { settings } from "../src/settings.ts";
+import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
+import { FakeKernel, refusal } from "./home.ts";
+import { Page, page, settle } from "./page.ts";
+
+type Json = Record<string, any>;
+const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+const SHARED = THREAD.replace("thr_", "sth_");
+
+/** What a page stands on, over the stub's roster and `answers`. */
+async function ground(with_: Record<string, unknown> = {}) {
+  page();
+  const answers: Record<string, unknown> = { "vault.list": { entries: { entries: [], more: false } }, ...with_ };
+  const roster = new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) });
+  const kernel = new FakeKernel(roster);
+  const people = new People(kernel.as);
+  await people.read();
+  kernel.calls.length = 0;
+  const gone: Place[] = [];
+  const opened: string[] = [];
+  const made: Ground = { kernel: kernel.as, people, asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), open: (tincture) => void opened.push(tincture) };
+  return { ground: made, kernel, gone, opened };
+}
+async function shown(view: View): Promise<Page> {
+  for (let turn = 0; turn < 5; turn++) await settle();
+  return view.element as unknown as Page;
+}
+const form = (on: Page, title: string) => on.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === title) as Page;
+/** Fills a form in by its labels, and sends it. */
+async function fill(on: Page, title: string, values: Record<string, string | boolean>): Promise<void> {
+  const made = form(on, title);
+  for (const [label, value] of Object.entries(values)) {
+    const field = made.tagged("label").find((held) => held.tagged("span")[0]?.textContent === label);
+    assert.ok(field, `${label} in ${title}`);
+    const control = field.tagged("input", "select", "textarea")[0] as Page;
+    if (typeof value === "boolean") control.checked = value;
+    else control.value = value;
+  }
+  made.button(title).click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+}
+/** Presses a button that asks to be pressed again. */
+async function twice(on: Page, label: string): Promise<void> {
+  on.button(label).click();
+  on.button(`${label}: press again`).click();
+  await settle();
+}
+
+test("every page shows what the home holds, and none of what an outsider wrote is more than its letters", async () => {
+  const { ground: on } = await ground();
+  const views: [string, () => View][] = [
+    ["entries", () => entries(on)],
+    ["an entry", () => entry(on, "t:local.weather-lookup")],
+    ["automation", () => automation(on)],
+    ["a run", () => run(on, "run_01a09fee-045b-770b-b745-a62792bb8798")],
+    ["files", () => files(on)],
+    ["a file", () => files(on, "data/notes.md")],
+    ...SECTIONS.map((section) => [section, () => settings(on, section)] as [string, () => View]),
+  ];
+  for (const [name, make] of views) {
+    const view = make();
+    const made = await shown(view);
+    assert.equal(made.tagged("h1").length, 1, name);
+    const troubles = made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
+    assert.deepEqual(troubles, [], name);
+    assert.deepEqual(made.tagged("img", "script", "iframe", "svg", "a", "form"), [], name);
+    for (const part of made.all) for (const [attribute] of part.attributes) assert.equal(/^on|^href|^src|^style/.test(attribute), false, `${attribute} on ${name}`);
+    view.end?.();
+  }
+});
+
+test("a page whose home answers nothing says so in a sentence, and is there all the same", async () => {
+  const { ground: on, kernel } = await ground();
+  kernel.answers = {};
+  for (const section of SECTIONS) {
+    const made = await shown(settings(on, section));
+    assert.ok(made.textContent.includes("There is no ") || made.textContent.includes("could not be read"), section);
+  }
+});
+
+test("an element is never given what could run or load something", () => {
+  page();
+  for (const name of ["onclick", "ONERROR", "href", "src", "srcdoc", "srcset", "style", "action", "formaction", "data", "xlink:href"]) assert.throws(() => el("div", { [name]: "x" }), TypeError, name);
+});
+
+test("a credential is shown by its name and where it goes; a new one is the kernel's to ask for, and the page learns how that ended", async () => {
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const destination = { hosts: ["api.openai.com", "b.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
+  const { ground: on, kernel } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
+    "vault.update": { updated: { entry: "ent_1", revision: 2 } },
+    "vault.revoke": { revoked: { entry: "ent_1" } },
+  });
+  const made = await shown(settings(on, "credentials"));
+  assert.ok(made.classed("row")[0]?.textContent.includes("sent to api.openai.com · used first"));
+  assert.deepEqual(made.tagged("input"), [], "there is no field to type a secret in");
+  kernel.comes = { state: "signing" };
+  made.button("Add a credential").click();
+  await settle();
+  assert.deepEqual([kernel.hosted, made.classed("trouble")[0]?.textContent], [[["secret_form"]], "Your CYFR asks you to sign for this. It is done once you do."]);
+
+  made.button("Change").click();
+  await settle();
+  // Only what was changed is asked for: a narrower destination alone takes authority away.
+  await fill(made, "Change OpenAI", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
+  assert.deepEqual(kernel.asked("vault.update"), [{ entry: "ent_1", destination: { ...destination, hosts: ["api.openai.com"] } }]);
+  made.button("End this credential").click();
+  assert.deepEqual(kernel.asked("vault.revoke"), []);
+  made.button("End this credential: press again").click();
+  await settle();
+  assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: "ent_1" }]);
+});
+
+test("what waits for a signature says so, and what is refused says why", async () => {
+  const { ground: on, kernel } = await ground({ "pairing.remove": refusal("confirmation_required", "Confirm this change first.", "confirmation_required") });
+  const made = await shown(settings(on, "devices"));
+  await twice(made, "Remove this device");
+  assert.deepEqual([kernel.asked("pairing.remove"), made.classed("trouble")[0]?.textContent], [[{ device: "k1" }], "Your CYFR asks you to sign for this. It is done once you do."]);
+});
+
+test("what is remembered is read a page at a time, found by what it is about, and forgotten when asked twice", async () => {
+  const { ground: on, kernel } = await ground({ "memory.forget": { forgotten: {} } });
+  const made = await shown(settings(on, "aqua"));
+  const memory = made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Memory") as Page;
+  assert.equal(memory.classed("row").length, 1);
+  memory.button("More").click();
+  await settle();
+  assert.deepEqual([kernel.asked("memory.list"), memory.classed("row").length, memory.button("More").hidden], [[{}, { before: 7 }], 2, true]);
+  const about = memory.tagged("input")[0] as Page;
+  about.value = "the blog";
+  about.dispatch("change");
+  await settle();
+  assert.deepEqual([kernel.asked("memory.recall"), memory.classed("row").map((row) => row.tagged("strong")[0]?.textContent)], [[{ about: "the blog" }], ["About the blog"]]);
+  await twice(memory, "Forget this");
+  assert.deepEqual(kernel.asked("memory.forget"), [{ memory: "m1" }]);
+});
+
+test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
+  const { ground: on } = await ground();
+  assert.ok((await shown(settings(on, "home"))).button("Change settings"));
+  assert.ok((await shown(settings(on, "home"))).button("People"));
+  (on.people.me as Json).administrator = false;
+  const made = await shown(settings(on, "home"));
+  assert.throws(() => made.button("Change settings"));
+  assert.throws(() => made.button("People"));
+});
+
+test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
+  const { ground: on, kernel } = await ground({ "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
+  const view = automation(on);
+  const made = await shown(view);
+  await fill(made, "New schedule", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * 1-5", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
+  assert.deepEqual(kernel.asked("schedule.set"), [{ title: "Morning", when: { cron: { expression: "0 8 * * 1-5", zone: -new Date().getTimezoneOffset() } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: { url: "https://a.example" } } } }]);
+  await fill(made, "New schedule", { Called: "Once", "At (minute hour day month weekday)": "", "Or once, at": "2027-01-31 08:00", Reagent: "", "Or a note in this thread of yours": THREAD, "Which says": "Wake up" });
+  assert.deepEqual(kernel.asked("schedule.set").at(-1), { title: "Once", when: { at: Date.parse("2027-01-31 08:00") }, starts: { thread: { thread: THREAD, note: "Wake up" } } });
+  // What is missing, or does not read, is said and not sent.
+  await fill(made, "New schedule", { Called: "Never" });
+  await fill(made, "New feed", { Called: "w", With: "{not json" });
+  assert.deepEqual([kernel.asked("schedule.set").length, kernel.asked("feed.set").length], [2, 0]);
+  assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
+
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.http", Function: "api#fetch" });
+  assert.deepEqual(kernel.asked("webhook.create")[0]?.sent, { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" });
+  const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+  await fill(made, "Add this program", { Called: "shell", Command: "bash", Environment: `A=b=c\nKEY=${credential}\nnothing`, "Megabytes of a folder it keeps, or 0": "50", "May reach": "a.example, b.example" });
+  assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
+  view.end?.();
+  assert.equal(kernel.reading.size, 0);
+});
+
+test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
+  const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { done: { session: "s1" } }) });
+  const view = automation(on);
+  const made = await shown(view);
+  made.button("Open a terminal").click();
+  await settle();
+  const base64 = (text: string) => Buffer.from(text).toString("base64");
+  // Its bytes come in pieces, which part a letter and what moves the cursor alike.
+  const bytes = Buffer.from("\u001b[31mred\u001b[0m é\u001b]0;title\u0007!\r\nb");
+  for (const [at, byte] of bytes.entries()) kernel.says("program.output", { base64: Buffer.from([byte]).toString("base64") }, at + 1);
+  kernel.says("program.output", { missed: 5 }, 99);
+  const output = made.classed("terminal")[0]?.tagged("pre")[0] as Page;
+  assert.match(output.textContent, /^red é!\nb\n\[/);
+  assert.match(output.textContent, /\[5 bytes were written too fast to show\]/);
+  const typed = made.classed("terminal")[0]?.tagged("input")[0] as Page;
+  typed.value = "ls";
+  typed.dispatch("keydown", { key: "Enter" });
+  assert.deepEqual(kernel.asked("program.session").at(-1), { program: "shell", act: { write: { session: "s1", base64: base64("ls\r") } } });
+  view.end?.();
+  assert.equal(kernel.reading.size, 0);
+  assert.equal(plain("\u001b]0;title\u0007a\r\nb\rc\u0008\u0000"), "a\nb\nc");
+});
+
+test("files are read, put here in pieces and downloaded by the kernel, and a picture's bytes are let go with its page", async (t) => {
+  const { ground: on, kernel, gone } = await ground({ "file.write": ({ behind = 0, content }: Json) => ({ written: { revision: 9, size: behind + Buffer.from(content.base64 ?? "", "base64").length } }), "file.delete": { deleted: { files: 1 } } });
+  const made = await shown(files(on));
+  assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["reports/", "notes.md", "pixel.png"]);
+  made.button("Download").click();
+  await settle();
+  assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
+  const picker = made.tagged("input").find((input) => input.getAttribute("type") === "file") as Page;
+  picker.files = [new File([new Uint8Array(400_000).fill(7)], "big.bin")];
+  picker.dispatch("change");
+  for (let turn = 0; turn < 20; turn++) await settle();
+  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, undefined, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
+
+  const [held, revoked]: [Blob[], string[]] = [[], []];
+  t.mock.method(URL, "createObjectURL", (blob: Blob) => (held.push(blob), `blob:null/${held.length}`));
+  t.mock.method(URL, "revokeObjectURL", (address: string) => void revoked.push(address));
+  const view = files(on, "data/pixel.png");
+  const picture = (await shown(view)).tagged("img")[0] as Page;
+  assert.deepEqual([picture.src, picture.getAttribute("alt"), held[0]?.type, revoked], ["blob:null/1", "pixel.png", "image/png", []]);
+  view.end?.();
+  assert.deepEqual(revoked, ["blob:null/1"]);
+
+  // Markdown is drawn, and its links ask the kernel.
+  const notes = await shown(files(on, "data/notes.md"));
+  notes.classed("link")[0]?.click();
+  assert.deepEqual(kernel.hosted.at(-1), ["open_link", "https://docs.example/a"]);
+  const long = await shown(files(on, "data/reports/long.txt"));
+  assert.equal(long.tagged("pre")[0]?.textContent.length, 50_000);
+  long.button("Its folder").click();
+  assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
+});
+
+test("a thread is said in, its cards acted on, its text copied by the kernel, and what was not said is not lost", async () => {
+  const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "card.act": { acted: { revision: 2 } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
+  const { ground: on, kernel } = await ground(sent);
+  const changes: Json[] = [];
+  const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED);
+  const made = await shown(view);
+  kernel.says(SHARED, { message: { id: "m1", body: "**hello** from bob", at: 1, author: { person: OTHER_PERSON } } }, 1);
+  kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
+  kernel.says(SHARED, { card: { card: 3, revision: 1, kind: "task", acts: ["done"], author: { aqua: ME }, content: { title: "Move", text: "*now*", due: "Friday" } } }, 3);
+  const items = () => (made.classed("said")[0] as Page).children as Page[];
+  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["theirs", "bob**hello** from bob"], ["theirs", "bob’s Aquahi"], ["card", "Your Aqua: taskMovenowdueFridaydone"]]);
+  const first = items()[0];
+  (items()[2] as Page).button("done").click();
+  (items()[1] as Page).button("Copy").click();
+  await settle();
+  assert.deepEqual([kernel.asked("card.act"), kernel.hosted], [[{ thread: SHARED, card: 3, act: "done", seen: 1 }], [["copy", "**hi**"]]]);
+
+  const body = made.tagged("textarea")[0] as Page;
+  body.value = "hello all";
+  body.dispatch("keydown", { key: "Enter", shiftKey: true });
+  assert.deepEqual(kernel.asked("message.send"), []);
+  body.dispatch("keydown", { key: "Enter" });
+  await settle();
+  assert.deepEqual([kernel.asked("message.send"), body.value], [[{ thread: SHARED, body: "hello all" }], ""]);
+  // What did not change is the element it was.
+  assert.equal(items()[0], first);
+  assert.equal(items().at(-1)?.getAttribute("class"), "mine");
+  kernel.answers["message.send"] = refusal("slow_down", "Wait a moment.");
+  body.value = "again";
+  made.button("Send").click();
+  await settle();
+  assert.deepEqual([body.value, made.classed("trouble")[0]?.textContent], ["again", "Wait a moment."]);
+
+  // Whoever sits here is equal, and each may rename it or leave.
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  manage.open = true;
+  manage.dispatch("toggle");
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual(manage.classed("row").map((row) => row.textContent), ["YouLeave", "bobRemove"]);
+  (manage.tagged("input")[0] as Page).value = "New plans";
+  manage.button("Rename").click();
+  await settle();
+  await twice(manage, "Leave");
+  await settle();
+  assert.deepEqual([kernel.asked("shared_thread.update"), kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, title: "New plans" }], [{ thread: SHARED, person: ME }], [{ title: "New plans" }, { gone: true }]]);
+  view.end?.();
+  assert.equal(kernel.reading.size, 0);
+});
+
+test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
+  t.mock.method(URL, "createObjectURL", () => "blob:null/1");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const picker = made.tagged("input").find((input) => input.getAttribute("type") === "file") as Page;
+  const pick = async (...files: File[]) => {
+    picker.files = files;
+    picker.dispatch("change");
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  const trouble = () => (made.classed("trouble")[0] as Page).textContent;
+  await pick(new File([new Uint8Array(344_065)], "big.bin"));
+  assert.match(trouble(), /big\.bin is over 344\.1 kB/);
+  await pick(new File(["a"], "a"), new File(["b"], "b"), new File(["c"], "c"));
+  assert.match(trouble(), /2 files at most/);
+  await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
+  made.button("Take x.svg off").click();
+  made.button("Send").click();
+  await settle();
+  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "", attachments: [{ name: "cat.png", media_type: "image/png", base64: "aGk=" }] }]);
+  kernel.says(THREAD, { message: { id: "m1", body: "", at: 1, author: { person: ME }, attachments: [{ name: "cat.png", media_type: "image/png", size: 2 }] } }, 1);
+  assert.deepEqual(made.tagged("img").map(({ src }) => src), ["blob:null/1"]);
+  // One that somebody else sent is named, and no more: a home says nothing of its bytes.
+  kernel.says(THREAD, { message: { id: "m2", body: "", at: 1, author: { aqua: ME }, attachments: [{ name: "dog.png", media_type: "image/png", size: 2000 }] } }, 2);
+  assert.ok((made.classed("said")[0] as Page).textContent.includes("dog.png, 2.0 kB"));
+  assert.equal(made.tagged("img").length, 1);
+});
+
+test("a tincture that asks for a page by name is taken to one there is", () => {
+  assert.deepEqual(asked("executions", "run_1"), { page: "automation", run: "run_1" });
+  assert.deepEqual(asked("aqua"), { page: "settings", section: "aqua" });
+  assert.deepEqual(asked("aqua", THREAD), { page: "thread", thread: THREAD });
+  assert.deepEqual(asked("vault"), { page: "settings", section: "credentials" });
+  assert.deepEqual(asked("entries", "t:local.a"), { page: "entries", entry: "t:local.a" });
+  for (const name of ["nothing", "constructor", "__proto__"]) assert.deepEqual(asked(name), { page: "settings", section: "credentials" }, name);
+});

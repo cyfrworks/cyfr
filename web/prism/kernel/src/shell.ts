@@ -6,13 +6,15 @@
 // tincture in sandboxed frames that reach the home only by asking it.
 
 import { Bridge, mount } from "./app.ts";
+import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { SystemLayer, readCard } from "./cards.ts";
+import { type Guard, SystemLayer, readCard } from "./cards.ts";
 import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { Frames } from "./frames.ts";
-import { type Clock, type Dial, type Ready, Sync } from "./sync.ts";
+import { showOwn } from "./own.ts";
+import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { type ToApp, isObject } from "./wire/port.ts";
 
 /** What the kernel document has of its browser. */
@@ -25,15 +27,20 @@ export interface Browser {
   leave(url: string): void;
   /** What was put in this page's fragment, by the account's pages or a device's shell, read once and cleared. */
   fragment(): string;
-  /** Posts `body`, of the media type `type`, to one of the home's own doors, which set the session's cookie. Nothing when it was not reached. */
-  post(path: string, type: string, body: string): Promise<{ ok: boolean; json(): Promise<unknown> } | undefined>;
+  /** Posts `body`, of the media type `type`, to one of the home's own doors. Nothing when it was not reached. */
+  post(path: string, type: string, body: string, headers?: Record<string, string>): Promise<Posted | undefined>;
+  /** Writes plain text to the clipboard, within the click that allowed it. */
+  copy(text: string): Promise<void>;
+  /** Saves `bytes` as a file called `name`. */
+  save(name: string, bytes: Blob): void;
   /** What was put in this page's query, read once and cleared: its address becomes the home's own, `/`. */
   query(): URLSearchParams;
   /** The path this page was opened at. */
   page: string;
   /** The session is this page's: its address becomes the home's own, `/`. */
   arrived(): void;
-  now(): number;
+  /** What holds back every answer that gives something to somebody. */
+  guard: Guard;
 }
 
 /** The path each door is posted to. */
@@ -46,6 +53,9 @@ const isKey = (text: string) => text.length === 43 && fromBase64Url(text)?.lengt
 export async function boot(browser: Browser): Promise<SystemLayer> {
   const status = el("p", { role: "status" });
   const signIn = el("button", { type: "button", hidden: "" }, "Sign in");
+  const signOut = el("button", { type: "button" }, "Sign out");
+  const security = el("button", { type: "button" }, "Security");
+  const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
   const stage = el("main");
 
   let shown: { hash: string; bridge: Bridge; tell(message: ToApp): void; unmount(): void } | undefined;
@@ -54,7 +64,6 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let activation: string | undefined;
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 0;
-  let live = false;
   let signed = "";
   /** The door its button asks. */
   let door: Door = { kind: "sign_in" };
@@ -67,11 +76,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       ready,
       revoke() {
         // The session is over first: nothing it began may load a frame or open a form from here on.
-        live = false;
+        signedIn.hidden = true;
         session++;
         wanted = undefined;
         unload();
-        forms.clear();
+        forms.end();
         confirmations.clear();
         layer.clear();
         stand(notice || undefined);
@@ -84,11 +93,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         else frames.lost();
       },
       frame: (frameId, msg) => frames.deliver(frameId, msg),
+      post: (path, body, headers) => browser.post(path, "application/json", body, headers),
     },
     browser.clock,
   );
   const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave);
-  const forms = new Forms(confirmations, browser.store);
+  const { guard } = browser;
+  const forms = new Forms(confirmations, () => layer.open, guard);
   const frames = new Frames(stage, {
     send: (frameId, msg) => sync.frame(frameId, msg),
     tell: (message) => shown?.tell(message),
@@ -101,7 +112,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       if (began === session) layer.raise();
       return saved;
     },
-  });
+  }, new Bar(guard, () => layer.open || forms.dialog.open));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
@@ -113,9 +124,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     },
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
-      if (!open) load();
+      if (open) return;
+      // What a card stood over is uncovered: a click meant for the card is none of its.
+      guard.arm();
+      load();
     },
-    now: browser.now,
+    guard,
   });
 
   /** Sign-in stands alone, where there is an account to sign in with, beside `said` or what there is to do. */
@@ -126,8 +140,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   }
 
   function ready(told: Ready): void {
-    live = true;
     signIn.hidden = true;
+    signedIn.hidden = false;
     browser.arrived();
     // Another activation is another run of the home: the frames of the last one have no row in it.
     if (activation !== undefined && activation !== told.activation) frames.closeAll(true);
@@ -169,9 +183,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Loads the application the home names, unless a card is open over the one shown. */
   function load(): void {
-    if (!live || !wanted || wanted === shown?.hash || layer.open) return;
+    if (signedIn.hidden || !wanted || wanted === shown?.hash || layer.open) return;
     unload();
-    const bridge = new Bridge(sync, confirmations, frames, forms, (message) => shown?.tell(message), () => layer.open);
+    const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host: browser, tell: (message) => shown?.tell(message) });
     shown = { hash: wanted, bridge, ...mount(stage, wanted, (data) => bridge.heard(data)) };
   }
 
@@ -191,7 +205,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : "Your CYFR could not be reached.";
   });
 
-  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, frames.bar), stage, forms.dialog, layer.dialog);
+  security.addEventListener("click", () => {
+    const began = session;
+    void showOwn(confirmations, forms, () => began === session && !layer.open && !forms.dialog.open);
+  });
+  // Asked at a door, and not over the socket: the answer takes the session's cookie away, and the socket is told the session is over.
+  signOut.addEventListener("click", async () => {
+    if (!(await post("/api/v2/call/session.end", {}))?.ok) status.textContent = "You are still signed in: your CYFR could not be reached.";
+  });
+
+  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, frames.bar.element), stage, forms.dialog, layer.dialog);
   // Back from the account's pages: what they signed is in the fragment, and
   // only this page reads it, and only when it left for them.
   let handoff: Handoff | undefined = confirmations.returned();
@@ -204,7 +227,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     const word = browser.fragment();
     const isOne = page === "/setup" ? /^[0-9a-f]{64}$/.test(word) : isKey(word);
     if (isOne || page === "/auth/device/complete") {
-      forms.clear();
+      forms.end();
       confirmations.clear();
     }
     if (page === "/auth/device/complete") {

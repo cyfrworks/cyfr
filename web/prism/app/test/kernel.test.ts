@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { type Operation, families, words } from "../src/catalog.ts";
 import { CREDIT, Kernel, Refused } from "../src/kernel.ts";
-import { type State, Thread } from "../src/thread.ts";
 
 type Json = Record<string, any>;
 
@@ -21,7 +21,7 @@ function ported() {
 }
 
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
-const said = (id: string, body: string, author: Json = { aqua: "per_1" }) => ({ message: { at: 1, author, body, id } });
+const said = (id: string, body: string) => ({ message: { at: 1, author: { aqua: "per_1" }, body, id } });
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test("a call is asked once with a key of its own, and answered or refused", async () => {
@@ -74,12 +74,14 @@ test("the application is told that a card is open, and of its frames, and asks f
 
   const opened = kernel.openFrame("t:local.weather-lookup", "tincture");
   const form = kernel.form("secret_form");
-  kernel.placeFrame("frm_1", { x: 1, y: 2, width: 3, height: 4 }, true);
+  kernel.placeFrame("frm_1", { rect: { x: 1, y: 2, width: 3, height: 4 }, visible: true });
+  kernel.placeFrame("frm_1", { rect: { x: 1, y: 2, width: 3, height: 4 }, visible: false, posture: "hand", covered: [{ x: 0, y: 0, width: 1, height: 4 }] });
   kernel.closeFrame("frm_1");
   assert.deepEqual(posted, [
     { t: "open_frame", id: 1, entry: "t:local.weather-lookup", binding: "tincture" },
     { t: "host", id: 2, act: "secret_form" },
     { t: "place_frame", frame_id: "frm_1", rect: { x: 1, y: 2, width: 3, height: 4 }, visible: true },
+    { t: "place_frame", frame_id: "frm_1", rect: { x: 1, y: 2, width: 3, height: 4 }, visible: false, posture: "hand", covered: [{ x: 0, y: 0, width: 1, height: 4 }] },
     { t: "close_frame", frame_id: "frm_1" },
   ]);
   kernel.heard({ t: "ret", id: 1, ok: { frame_id: "frm_1", entry: "t:local.weather-lookup:0.5.0", title: "Weather Lookup" } });
@@ -88,68 +90,51 @@ test("the application is told that a card is open, and of its frames, and asks f
   assert.deepEqual(await form, { state: "signing" });
 });
 
-test("a message is said, its thread read from the message on, and the turn followed", async () => {
+test("what the browser is asked for goes to the kernel as it is, and what its person said comes back", async () => {
   const { kernel, posted } = ported();
-  const states: State[] = [];
-  const thread = new Thread(kernel, (state) => void states.push(state));
-
-  void thread.send("  ");
-  assert.equal(posted.length, 0);
-  void thread.send("What is the weather?");
-  void thread.send("twice");
-  assert.deepEqual(posted.map(({ op, args }) => [op, args]), [["message.send", { body: "What is the weather?" }]]);
-  assert.equal(thread.state.sending, true);
-
-  kernel.heard({ t: "ret", id: 1, ok: { sent: { message: "msg_1", seq: 4, thread: THREAD } } });
-  await settle();
-  assert.deepEqual(thread.state, { said: [{ id: "msg_1", mine: true, body: "What is the weather?" }], sending: false, thread: THREAD });
-  assert.deepEqual(posted[1], { t: "sub", id: 2, stream: "thread.events", args: { thread: THREAD }, credit: CREDIT, cursor: "4" });
-
-  // The stream says the message again, the turn, and the answer.
-  kernel.heard({ t: "ev", id: 2, seq: 4, data: said("msg_1", "What is the weather?", { person: "per_1" }) });
-  kernel.heard({ t: "ev", id: 2, seq: 5, data: { turn: { id: "turn_1", state: "working" } } });
-  assert.equal(thread.working, true);
-  kernel.heard({ t: "ev", id: 2, seq: 6, data: said("msg_2", "Sunny.") });
-  kernel.heard({ t: "ev", id: 2, seq: 7, data: { turn: { id: "turn_1", state: "answered" } } });
-  assert.equal(thread.working, false);
-  assert.deepEqual(thread.state.said, [
-    { id: "msg_1", mine: true, body: "What is the weather?" },
-    { id: "msg_2", mine: false, body: "Sunny." },
+  const asked = [kernel.openLink("https://a.example/"), kernel.openLink("https://b.example/"), kernel.copy("text"), kernel.download("data/a"), kernel.form("share_form"), kernel.form("pair_form")];
+  assert.deepEqual(posted, [
+    { t: "host", id: 1, act: "open_link", arg: "https://a.example/" },
+    { t: "host", id: 2, act: "open_link", arg: "https://b.example/" },
+    { t: "host", id: 3, act: "copy", arg: "text" },
+    { t: "host", id: 4, act: "download", arg: { kind: "file", path: "data/a" } },
+    { t: "host", id: 5, act: "share_form" },
+    { t: "host", id: 6, act: "pair_form" },
   ]);
-
-  // The next message goes to the thread now known, and opens no second stream.
-  void thread.send("And tomorrow?");
-  assert.deepEqual(posted.at(-1)?.args, { body: "And tomorrow?", thread: THREAD });
-  kernel.heard({ t: "ret", id: posted.at(-1)?.id, ok: { sent: { message: "msg_3", seq: 8, thread: THREAD } } });
-  await settle();
-  assert.equal(posted.filter(({ t }) => t === "sub").length, 1);
-  assert.ok(states.length > 5);
+  for (const [at, ok] of [{ opened: {} }, { cancelled: {} }, { copied: {} }, { saved: {} }, { state: "done" }, { state: "closed" }].entries()) kernel.heard({ t: "ret", id: at + 1, ok });
+  assert.deepEqual(await Promise.all(asked), [true, false, true, true, { state: "done" }, { state: "closed" }]);
 });
 
-test("a turn is stopped, a refusal is said, and a gap is read on from now", async () => {
+test("a stream that fell behind is read again from what the home still holds, and one that is over is not", () => {
   const { kernel, posted } = ported();
-  const thread = new Thread(kernel, () => {});
-  await thread.stop();
-  assert.equal(posted.length, 0);
+  const heard: unknown[] = [];
+  const stop = kernel.follow("thread.events", { thread: THREAD }, { item: (item, seq) => heard.push([seq, "message" in item && item.message.id]), reread: () => heard.push("reread"), end: (reason) => heard.push(reason) });
+  kernel.heard({ t: "ev", id: 1, seq: "7", data: said("m7", "x") });
+  kernel.heard({ t: "end", id: 1, reason: "gap" });
+  // From the start: no cursor, and what was read is dropped first.
+  assert.deepEqual(posted.at(-1), { t: "sub", id: 2, stream: "thread.events", args: { thread: THREAD }, credit: CREDIT });
+  kernel.heard({ t: "ev", id: 1, seq: "8", data: said("late", "x") });
+  kernel.heard({ t: "ev", id: 2, seq: "6", data: said("m6", "x") });
+  assert.deepEqual(heard, [["7", "m7"], "reread", ["6", "m6"]]);
+  // Whoever stops reading stops the reading there is now.
+  stop();
+  assert.deepEqual(posted.at(-1), { t: "unsub", id: 2 });
+  kernel.follow("thread.events", { thread: THREAD }, { item() {}, reread: () => heard.push("again"), end: (reason) => heard.push(reason) });
+  kernel.heard({ t: "end", id: 3, reason: "revoked" });
+  assert.deepEqual([heard.at(-1), posted.length], ["revoked", 4]);
+});
 
-  void thread.send("hi");
-  kernel.heard({ t: "ret", id: 1, refusal: { class: "rate_limited", reason: "slow_down", message: "Wait a moment.", stage: "room" } });
-  await settle();
-  assert.deepEqual(thread.state, { said: [], sending: false, trouble: "Wait a moment." });
-
-  void thread.send("hi");
-  kernel.heard({ t: "ret", id: 2, ok: { sent: { message: "msg_1", seq: 1, thread: THREAD } } });
-  await settle();
-  assert.equal(thread.state.trouble, undefined);
-  kernel.heard({ t: "ev", id: 3, seq: 2, data: { turn: { id: "turn_1", state: "waiting" } } });
-  assert.equal(thread.working, true);
-
-  void thread.stop();
-  assert.deepEqual([posted.at(-1)?.op, posted.at(-1)?.args], ["thread.stop", { thread: THREAD }]);
-  kernel.heard({ t: "ret", id: posted.at(-1)?.id, ok: { stopped: { turn: "turn_1" } } });
-  kernel.heard({ t: "ev", id: 3, seq: 3, data: { turn: { id: "turn_1", state: "stopped" } } });
-  assert.equal(thread.working, false);
-
-  kernel.heard({ t: "end", id: 3, reason: "gap" });
-  assert.deepEqual(posted.at(-1), { t: "sub", id: 5, stream: "thread.events", args: { thread: THREAD }, credit: CREDIT });
+test("the catalog has words for every operation the application may name", () => {
+  let count = 0;
+  for (const [name, family] of Object.entries(families)) {
+    for (const op of Object.keys(family.operations)) {
+      count++;
+      assert.equal(op.split(".")[0], name);
+      const { title, labels } = words(op as Operation);
+      assert.ok(title.length > 0 && typeof labels === "object", op);
+    }
+  }
+  assert.ok(count > 80, `${count}`);
+  // What only the kernel may call is in none of them.
+  for (const op of ["system.settle", "vault.put", "vault.intake", "session.end", "share.create"]) assert.equal(words(op as Operation), undefined, op);
 });

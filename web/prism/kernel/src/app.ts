@@ -6,35 +6,44 @@
 // keeps to the kernel is refused here, before the home hears of it.
 
 import { mayCall, mayRead } from "./allow.ts";
+import { fromBase64 } from "./bytes.ts";
 import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
-import type { Filled, Forms } from "./forms.ts";
+import type { Forms } from "./forms.ts";
 import type { Frames } from "./frames.ts";
+import type { Browser } from "./shell.ts";
 import { type Outcome, type Sync, refused } from "./sync.ts";
 import { type FrameBinding, type ToApp, type ToKernel, count, isObject, readToKernel } from "./wire/port.ts";
+import type { Rejection } from "./wire/rejection.ts";
+
+const unreadable = (): Outcome => ({ refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") });
 
 const kept = () => refused("forbidden", "kernel_only", "Only your CYFR's own screen may do that.");
+
+/** What a bridge stands between. */
+export interface Between {
+  sync: Sync;
+  /** Makes the application's calls as it makes the kernel's own: one the home answers once is sent once, and one answered with a card is kept until the card is settled. */
+  calls: Confirmations;
+  frames: Frames;
+  forms: Forms;
+  /** What of the browser the kernel uses for the application, and never hands it. */
+  host: Pick<Browser, "copy" | "save">;
+  tell(message: ToApp): void;
+}
 
 /** What the application asked, decided: carried to the home, or refused here. */
 export class Bridge {
   /** The application's numbers for its streams, and the socket's. */
   readonly #streams = new Map<number, number>();
-  readonly #sync: Sync;
-  readonly #calls: Confirmations;
-  readonly #frames: Frames;
-  readonly #forms: Forms;
-  readonly #tell: (message: ToApp) => void;
-  readonly #asked: () => boolean;
+  readonly #on: Between;
+  /** Takes back what the bar asks for this application. */
+  #drop: (() => void) | undefined;
   #ended = false;
 
-  /**
-   * `calls` makes the application's calls as it makes the kernel's own: one the home answers once is sent once, and one
-   * answered with a card is kept until the card is settled. `asked` says whether a card waits for its person: no form is opened over one.
-   */
-  constructor(sync: Sync, calls: Confirmations, frames: Frames, forms: Forms, tell: (message: ToApp) => void, asked: () => boolean) {
-    [this.#sync, this.#calls, this.#frames, this.#forms, this.#asked] = [sync, calls, frames, forms, asked];
+  constructor(between: Between) {
     // What an application asked is answered to it alone, and never to the one loaded after it.
-    this.#tell = (message) => void (this.#ended || tell(message));
+    this.#on = { ...between, tell: (message) => void (this.#ended || between.tell(message)) };
   }
 
   /** One message of the application's. One that is none is dropped, and where it names a call or a stream, that is refused or ended. */
@@ -43,37 +52,34 @@ export class Bridge {
     if (!message) {
       // `unsub` and `credit` number a stream and wait for no answer.
       if (!isObject(data) || !count(data.id) || data.t === "unsub" || data.t === "credit") return;
-      if (data.t === "sub") return this.#tell({ t: "end", id: data.id, reason: "refused" });
+      if (data.t === "sub") return this.#on.tell({ t: "end", id: data.id, reason: "refused" });
       return this.#answer(data.id, { refusal: refused("invalid_argument", "malformed", "That is no message of an application's.") });
     }
     switch (message.t) {
       case "op":
-        return this.#answer(message.id, mayCall(message.op) ? this.#calls.call(message.op, { ...message.args }, message.idem) : { refusal: kept() });
+        return this.#answer(message.id, mayCall(message.op) ? this.#on.calls.call(message.op, { ...message.args }, message.idem) : { refusal: kept() });
       case "sub":
         return this.#sub(message);
       case "unsub": {
         const held = this.#streams.get(message.id);
         this.#streams.delete(message.id);
-        if (held !== undefined) this.#sync.unsub(held);
+        if (held !== undefined) this.#on.sync.unsub(held);
         return;
       }
       case "credit": {
         const held = this.#streams.get(message.id);
-        if (held !== undefined) this.#sync.credit(held, message.n);
+        if (held !== undefined) this.#on.sync.credit(held, message.n);
         return;
       }
       case "open_frame":
         return this.#answer(message.id, this.#open(message.entry, message.binding));
       case "close_frame":
-        return this.#frames.close(message.frame_id);
+        return this.#on.frames.close(message.frame_id);
       case "place_frame":
-        return this.#frames.place(message.frame_id, message.rect, message.visible, message.posture, message.covered);
+        return this.#on.frames.place(message.frame_id, message.rect, message.visible, message.posture, message.covered);
       case "host": {
-        // A form over a card would hide it, and once it closed, a click meant for the form would be the card's.
-        if (this.#asked()) return this.#answer(message.id, { refusal: refused("conflict", "card_open", "Answer what your CYFR asks you first.") });
-        const forms = this.#forms;
-        const opened = message.act === "secret_form" ? forms.secret() : message.act === "pair_form" ? forms.pair() : forms.share();
-        return this.#answer(message.id, this.#form(opened));
+        const refusal = this.#busy();
+        return this.#answer(message.id, refusal ? { refusal } : this.#does(message));
       }
     }
   }
@@ -81,52 +87,109 @@ export class Bridge {
   /** The application is gone: its streams end with it. */
   end(): void {
     this.#ended = true;
-    for (const held of this.#streams.values()) this.#sync.unsub(held);
+    this.#drop?.();
+    for (const held of this.#streams.values()) this.#on.sync.unsub(held);
     this.#streams.clear();
   }
 
   #answer(id: number, outcome: Outcome | Promise<Outcome>): void {
-    void Promise.resolve(outcome).then((settled) => this.#tell({ t: "ret", id, ...settled }));
+    void Promise.resolve(outcome).then((settled) => this.#on.tell({ t: "ret", id, ...settled }));
   }
 
   #sub({ id, stream, args, credit, cursor }: ToKernel & { t: "sub" }): void {
-    if (!mayRead(stream) || this.#streams.has(id)) return this.#tell({ t: "end", id, reason: "refused" });
-    const held = this.#sync.sub(
+    if (!mayRead(stream) || this.#streams.has(id)) return this.#on.tell({ t: "end", id, reason: "refused" });
+    const held = this.#on.sync.sub(
       stream,
       args,
       {
-        ev: (seq, data) => this.#tell({ t: "ev", id, seq: String(seq), data }),
+        ev: (seq, data) => this.#on.tell({ t: "ev", id, seq: String(seq), data }),
         end: (reason) => {
           this.#streams.delete(id);
-          this.#tell({ t: "end", id, reason });
+          this.#on.tell({ t: "end", id, reason });
         },
       },
       credit,
       cursor,
     );
-    if (held === undefined) return this.#tell({ t: "end", id, reason: "refused" });
+    if (held === undefined) return this.#on.tell({ t: "end", id, reason: "refused" });
     this.#streams.set(id, held);
   }
 
   /** Opens a tincture: the home makes its frame's row, and the kernel its frame. */
   async #open(entry: string, binding: FrameBinding): Promise<Outcome> {
-    // `frame.open` opens a tincture on its own data, and nothing bound to a thread.
-    if (binding !== "tincture") return { refusal: refused("unavailable", "binding_not_offered", "That cannot be opened here yet.") };
-    const outcome = await this.#sync.call("frame.open", { entry }, crypto.randomUUID());
+    const thread = binding === "tincture" ? {} : { thread: "thread" in binding ? binding.thread : binding.shared };
+    const outcome = await this.#on.sync.call("frame.open", { entry, ...thread }, crypto.randomUUID());
     if ("refusal" in outcome) return outcome;
     const opened = isObject(outcome.ok) && isObject(outcome.ok.opened) ? outcome.ok.opened : {};
     const { frame, path, title } = opened;
     // The application that asked is gone: the frame the home made for it is ended there, and never shown here.
-    if (this.#ended) return { ok: this.#sync.frame(String(frame), { t: "close" }) };
-    if (typeof frame !== "string" || typeof path !== "string" || !this.#frames.open(frame, path, opened)) {
-      return { refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") };
+    if (this.#ended) return { ok: this.#on.sync.frame(String(frame), { t: "close" }) };
+    if (typeof frame !== "string" || typeof path !== "string" || !this.#on.frames.open(frame, path, opened)) {
+      return unreadable();
     }
     return { ok: { frame_id: frame, entry: opened.entry, title } };
   }
 
-  /** A form's end, and never what was typed in it. */
-  async #form(filled: Promise<Filled>): Promise<Outcome> {
-    return { ok: await filled };
+  /** Why nothing is asked of its person now: something else is. What came over it would hide it, and what took its place would be answered as it. */
+  #busy(): Rejection | undefined {
+    const { forms, frames } = this.#on;
+    if (forms.asked()) return refused("conflict", "card_open", "Answer what your CYFR asks you first.");
+    if (forms.dialog.open) return refused("conflict", "form_open", "Finish what is open first.");
+    return frames.bar.asks ? refused("conflict", "question_open", "Answer what the bar at the top asks you first.") : undefined;
+  }
+
+  /** What of the browser the application asked for: by its person's click, or in the kernel's own form, of which it learns the end and never what was typed. */
+  async #does(message: ToKernel & { t: "host" }): Promise<Outcome> {
+    const forms = this.#on.forms;
+    switch (message.act) {
+      case "download":
+        return this.#download(message.arg);
+      case "open_link":
+        return new Promise((resolve) => void (this.#drop = this.#on.frames.bar.link(message.arg, (yes) => resolve({ ok: { [yes ? "opened" : "cancelled"]: {} } }))));
+      case "copy": {
+        // How much there is stands before it: what is past the box it is shown in is not copied unseen.
+        const lines = message.arg.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).length;
+        const long = lines > 1 ? `${lines} lines` : message.arg.length > 120 ? `${message.arg.length} characters` : "";
+        if (!(await this.#asks([long ? `Copy all of it, ${long}? Scroll to read it. ` : "Copy ", el("q", {}, message.arg)], "Copy"))) return { ok: { cancelled: {} } };
+        return this.#on.host.copy(message.arg).then(() => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", "not_copied", "This browser did not let that be copied.") }));
+      }
+      default:
+        return { ok: await { secret_form: () => forms.secret(), pair_form: () => forms.pair(), share_form: () => forms.share() }[message.act]() };
+    }
+  }
+
+  /** Saves a file of the person's, once they said so in the bar. It is read of the home, whole and of one revision: its bytes are never the application's word. */
+  async #download({ path }: { path: string }): Promise<Outcome> {
+    // Its own name, with nothing in it that a screen or a disk reads as more than letters.
+    const name = path.slice(path.lastIndexOf("/") + 1).replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
+    const pieces: (string | Uint8Array<ArrayBuffer>)[] = [];
+    let first: unknown;
+    for (let from: unknown = 0; from !== undefined; ) {
+      const outcome = await this.#on.sync.call("file.read", from === 0 ? { path } : { path, from }, crypto.randomUUID());
+      if ("refusal" in outcome || this.#ended) return outcome;
+      const { content, revision, next, size } = isObject(outcome.ok) && isObject(outcome.ok.piece) ? outcome.ok.piece : {};
+      const { text, base64 } = isObject(content) ? content : {};
+      const bytes = typeof base64 === "string" ? fromBase64(base64) : text;
+      if ((typeof bytes !== "string" && !(bytes instanceof Uint8Array)) || !count(size) || !count(revision) || !(next === undefined || (count(next) && next > Number(from) && next <= size))) return unreadable();
+      // This page holds all of it until it is saved.
+      if (size > 64_000_000) return { refusal: refused("invalid_argument", "too_large", "That file is over 64 MB, more than this page saves.") };
+      // A card or a form may have come while it was read.
+      const refusal = from === 0 ? this.#busy() : undefined;
+      if (refusal) return { refusal };
+      if (from === 0 && !(await this.#asks(["Save ", el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save"))) return { ok: { cancelled: {} } };
+      first ??= revision;
+      if (revision !== first) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
+      pieces.push(bytes as string);
+      from = next;
+    }
+    // Bytes of no type: a browser saves them, and shows them as no page of the home's.
+    this.#on.host.save(name, new Blob(pieces, { type: "application/octet-stream" }));
+    return { ok: { saved: {} } };
+  }
+
+  /** Asks its person `question` in the bar, and resolves within the click that answers it. */
+  #asks(question: (Node | string)[], yes: string): Promise<boolean> {
+    return new Promise((resolve) => void (this.#drop = this.#on.frames.bar.ask(question, el("button", { type: "button", class: "approve" }, yes), resolve)));
   }
 }
 

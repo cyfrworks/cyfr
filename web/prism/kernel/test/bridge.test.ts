@@ -5,34 +5,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { gather } from "../src/allow.ts";
-import { Bridge } from "../src/app.ts";
-import { Confirmations } from "../src/confirm.ts";
-import { Forms } from "../src/forms.ts";
-import { Frames } from "../src/frames.ts";
 import { CREDIT } from "../src/sync.ts";
-import type { ToApp } from "../src/wire/port.ts";
-import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
-import "./gathered.ts";
+import { bridged } from "./bridged.ts";
+import { type FakeElement, type Json, settle } from "./fakes.ts";
 
 const FRAME = "frm_01a09fee-045b-770b-b745-a62792bb8798";
-
-/** The application's bridge over a fake home, with everything the application was told. */
-function bridged() {
-  const document: FakeDocument = fakeDocument();
-  const { sync, home, clock } = wired();
-  sync.start();
-  home.greet();
-  const told: ToApp[] = [];
-  const stage = document.createElement("main");
-  const store = new FakeStore();
-  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
-  const forms = new Forms(confirmations, store);
-  const frames = new Frames(stage as unknown as HTMLElement, { send: (frameId, msg) => sync.frame(frameId, msg), tell: (message) => void told.push(message), credential: async () => false });
-  const card = { waits: false };
-  const bridge = new Bridge(sync, confirmations, frames, forms, (message) => void told.push(message), () => card.waits);
-  const sent = () => home.sent.slice(1);
-  return { bridge, home, told, sent, stage, forms, card, confirmations, store, clock };
-}
 
 test("what only the kernel may call or read is refused here, and the home hears nothing", async () => {
   const { bridge, told, sent } = bridged();
@@ -114,7 +91,7 @@ test("a message that is none of the application's is never carried, and one that
     { t: "unsub", id: 9, why: "x" },
     { t: "place_frame", frame_id: FRAME, rect: { x: 0, y: 0, width: "9", height: 9 }, visible: true },
     { t: "close_frame", frame_id: "../" },
-    { t: "host", id: 1, act: "open_link", arg: "https://evil.example" },
+    { t: "host", id: 1, act: "read_clipboard" },
     { t: "settle", card: "card_1", verdict: "allow_always" },
     { t: "toString" },
   ]) {
@@ -193,15 +170,24 @@ test("a tincture opens in a frame of the kernel's, at the page the home named", 
   assert.equal((told.at(-1) as Json).refusal.class, "corrupt");
   assert.equal((stage as unknown as FakeElement).elements.length, 1);
 
-  // A frame is bound as the port's contract says. One bound to a thread is not opened by `frame.open`.
+  // One bound to a thread, the person's own or a shared one, is asked of the home, which says whether it opens. A binding that is none is not.
   const asked = sent().length;
   bridge.heard({ t: "open_frame", id: 5, entry: "t:local.canvas", binding: { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" } });
+  bridge.heard({ t: "open_frame", id: 9, entry: "t:local.canvas", binding: { shared: "sth_01a09fee-045b-770b-b745-a62792bb8798" } });
   bridge.heard({ t: "open_frame", id: 6, entry: "t:local.canvas" });
-  bridge.heard({ t: "open_frame", id: 7, entry: "t:local.canvas", binding: { thread: "t", shared: "s" } });
+  bridge.heard({ t: "open_frame", id: 7, entry: "t:local.canvas", binding: { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798", shared: "sth_01a09fee-045b-770b-b745-a62792bb8798" } });
+  // A thread is named as the kind it is, whole.
+  bridge.heard({ t: "open_frame", id: 10, entry: "t:local.canvas", binding: { thread: "sth_01a09fee-045b-770b-b745-a62792bb8798" } });
+  bridge.heard({ t: "open_frame", id: 11, entry: "t:local.canvas", binding: { shared: "thr_01a09fee-045b-770b-b745-a62792bb8798" } });
+  bridge.heard({ t: "open_frame", id: 12, entry: "t:local.canvas", binding: { thread: "thr_1" } });
   bridge.heard({ t: "open_frame", id: 8, entry: "t:local.canvas", binding: "thread" });
+  assert.deepEqual(sent().slice(asked).map(({ op, args }) => [op, args]), [
+    ["frame.open", { entry: "t:local.canvas", thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" }],
+    ["frame.open", { entry: "t:local.canvas", thread: "sth_01a09fee-045b-770b-b745-a62792bb8798" }],
+  ]);
+  for (const { id } of sent().slice(asked)) home.say({ t: "ret", id, refusal: { class: "unavailable", reason: "not_offered", message: "Not here yet.", stage: "handler" } });
   await settle();
-  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]).sort(), [[5, "binding_not_offered"], [6, "malformed"], [7, "malformed"], [8, "malformed"]]);
-  assert.equal(sent().length, asked);
+  assert.deepEqual(told.slice(2).map((message) => [(message as Json).id, (message as Json).refusal.reason]).sort(), [[10, "malformed"], [11, "malformed"], [12, "malformed"], [5, "not_offered"], [6, "malformed"], [7, "malformed"], [8, "malformed"], [9, "not_offered"]]);
 
   bridge.heard({ t: "place_frame", frame_id: FRAME, rect: { x: 10, y: 20, width: 300, height: 200 }, visible: true });
   bridge.heard({ t: "close_frame", frame_id: FRAME });
@@ -210,7 +196,7 @@ test("a tincture opens in a frame of the kernel's, at the page the home named", 
 });
 
 test("the application asks for a form, and learns only how it ended", async () => {
-  const { bridge, told, forms } = bridged();
+  const { bridge, told, forms, answer } = bridged();
   bridge.heard({ t: "host", id: 5, act: "secret_form" });
   const dialog = forms.dialog as unknown as FakeElement;
   assert.equal(dialog.open, true);
@@ -223,6 +209,7 @@ test("the application asks for a form, and learns only how it ended", async () =
 
   // A browser tells of a close later: a form opened in between is not the one that closed.
   bridge.heard({ t: "host", id: 9, act: "pair_form" });
+  await answer({ ok: { entries: { entries: [], more: false } } });
   dialog.dispatch("close");
   await settle();
   assert.deepEqual([told.length, dialog.querySelectorAll("h2")[0]?.textContent], [1, "Pair a chat"]);

@@ -44,7 +44,7 @@ function opened(seed: Seed, empty = false) {
     post({ source: parent, data: handed?.data, ports: handed?.ports } as unknown as MessageEvent);
   };
   const card = (kind: string, asks: string | null = null) => about.streams["cards.changes"]?.find((item) => item.card_kind === kind && item.asks === asks) as Json;
-  return { home, cyfr, load, card, bar: home.frames.bar as unknown as FakeElement };
+  return { home, cyfr, load, card, bar: home.frames.bar.element as unknown as FakeElement };
 }
 
 /** `cyfr`, and each member of it that was used. */
