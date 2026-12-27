@@ -2,28 +2,57 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `aqua.fill`: gives each athanor what the release ships of Aqua, as it is
-//! made. The rows and this consumer's place are one commit.
+//! made and, where any of it is new, at each opening of the home. The rows and
+//! this consumer's place are one commit.
 //!
 //! A reaction writes rows and waits for nothing, and bytes are staged before
-//! a row can take them. So one that finds none staged asks for them and has
-//! its record come again: `run` stops handing records out, stages them, and
-//! goes on.
+//! a row can take them. So one that finds none staged asks for them and
+//! refuses its record, which comes again: `run` stops handing records out,
+//! stages them, and goes on. A record that is refused so often for want of
+//! bytes that cannot be staged is given up on as any other is.
 
-use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Consumer, ConsumerSpec, Delivered, Reaction, Store, WriteTx};
+use arca::{Consumer, ConsumerSpec, Delivered, Delivery, Reaction, Store, StoreError, WriteTx};
 use prima::task::{BoxFuture, Canceller, Exit, Token};
-use prima::{AthanorId, Refusal};
-use sanctum::{ATHANOR_MADE, Entered, Sanctum};
+use prima::{AthanorId, Class, Reason, Refusal};
+use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Entered, Following, Sanctum, Unfollowed, has_no_room};
 
 use super::seed_hook::AthanorSeeder;
+use crate::Aqua;
 use crate::crew::{Crew, Seeding};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
+
+/// Rows were to take bytes that nobody had staged for them.
+const NOT_STAGED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("aqua_seed_not_staged"),
+    "What is to be stored is not there yet.",
+);
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+impl Aqua {
+    /// Has every athanor that is owed one of `owed` follow what the release
+    /// ships of Aqua, each in a commit of its own, and answers once
+    /// `aqua.fill` has passed them all: how many of them had no room for what
+    /// is new. It runs before the consumer itself is started, which goes on
+    /// from there. With nobody to bring anything there is nothing to follow.
+    pub async fn brings(&self, owed: &Following) -> Result<usize, Unfollowed> {
+        let Some(seeder) = &self.seeder else {
+            return Ok(0);
+        };
+        let fill = Fill::new(&self.engine.sanctum, seeder.clone());
+        while owed.goes_on(Fill::SPEC.name, fill.next().await).await? {}
+        Ok(fill.full.load(Ordering::Relaxed))
+    }
+}
+
+/// What came of staging for an athanor.
+type Staged = (AthanorId, Result<Option<Seeding>, Refusal>);
 
 pub(crate) struct Fill {
     sanctum: Arc<Sanctum>,
@@ -31,9 +60,12 @@ pub(crate) struct Fill {
     seeder: Arc<dyn AthanorSeeder>,
     /// The athanor whose bytes are asked for.
     wanted: Mutex<Option<AthanorId>>,
-    ready: Mutex<BTreeMap<AthanorId, Result<Option<Seeding>, Refusal>>>,
+    /// What is there for the next reaction, and for no later one.
+    ready: Mutex<Option<Staged>>,
     /// Stops the handing out of records.
     stop: Mutex<Option<Canceller>>,
+    /// How many athanors were left as they are, with no room for what is new.
+    full: Arc<AtomicUsize>,
 }
 
 impl Fill {
@@ -44,6 +76,7 @@ impl Fill {
             wanted: Mutex::default(),
             ready: Mutex::default(),
             stop: Mutex::default(),
+            full: Arc::default(),
         })
     }
 
@@ -69,37 +102,42 @@ impl Fill {
             *lock(&self.stop) = Some(stop);
             let either = token.or(&stopped);
             self.store().consume(self.clone(), either).await;
-            let wanted = lock(&self.wanted).take();
-            // It ended by itself: the home is closing.
-            let Some(athanor) = wanted.filter(|_| !token.is_cancelled()) else {
+            // It ended by itself where nothing is asked for: the home is
+            // closing.
+            if token.is_cancelled() || !self.stages().await {
                 return;
-            };
-            self.stages(athanor).await;
+            }
         }
     }
 
-    /// Has what `athanor` is to be given staged, for the reaction that
-    /// asked for it.
-    async fn stages(&self, athanor: AthanorId) {
-        let staged = self.seeder.stage(athanor).await;
-        lock(&self.ready).insert(athanor, staged);
+    /// Hands it the next record it is owed, with whatever that asks to have
+    /// staged.
+    async fn next(self: &Arc<Self>) -> Result<Delivery, StoreError> {
+        loop {
+            match self.store().deliver(self).await? {
+                Delivery::Failed(..) if self.stages().await => {}
+                delivery => return Ok(delivery),
+            }
+        }
     }
 
-    /// Hands it the next record it is owed, with whatever that asks to have
-    /// staged, for a test.
+    /// Has what a reaction asked for staged, and says whether one did.
+    async fn stages(&self) -> bool {
+        let Some(athanor) = lock(&self.wanted).take() else {
+            return false;
+        };
+        let staged = self.seeder.stage(athanor).await;
+        *lock(&self.ready) = Some((athanor, staged));
+        true
+    }
+
+    /// Hands it the next record it is owed, for a test.
     #[cfg(feature = "testkit")]
     pub(crate) async fn deliver(
         sanctum: &Arc<Sanctum>,
         seeder: Arc<dyn AthanorSeeder>,
-    ) -> Result<arca::Delivery, arca::StoreError> {
-        let fill = Self::new(sanctum, seeder);
-        loop {
-            let delivery = fill.store().deliver(&fill).await?;
-            let Some(athanor) = lock(&fill.wanted).take() else {
-                return Ok(delivery);
-            };
-            fill.stages(athanor).await;
-        }
+    ) -> Result<Delivery, StoreError> {
+        Self::new(sanctum, seeder).next().await
     }
 }
 
@@ -107,7 +145,7 @@ impl Consumer for Fill {
     type Domain = AquaTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "aqua.fill",
-        subscribes: &[ATHANOR_MADE],
+        subscribes: &[ATHANOR_MADE, ATHANOR_FOLLOW],
         cursors: CURSORS,
         parked: GIVEN_UP,
     };
@@ -117,17 +155,31 @@ impl Consumer for Fill {
         let Entered::Athanor(grant) = entered else {
             return Ok(Reaction::Done);
         };
-        let ready = lock(&self.ready).remove(&grant.athanor());
-        let Some(staged) = ready else {
-            *lock(&self.wanted) = Some(grant.athanor());
-            if let Some(stop) = lock(&self.stop).take() {
-                stop.cancel();
+        let rows = tx.athanor(&grant);
+        let follows = record.is(ATHANOR_FOLLOW);
+        let ready = lock(&self.ready).take();
+        let ready = ready.filter(|(athanor, _)| *athanor == grant.athanor());
+        match ready.map(|(_, staged)| staged) {
+            // Whoever is full keeps what they have, and nobody waits for them.
+            Some(Err(why)) if follows && has_no_room(&why) => {
+                let full = self.full.clone();
+                tx.after_commit(move || {
+                    full.fetch_add(1, Ordering::Relaxed);
+                });
             }
-            return Ok(Reaction::More);
-        };
-        // What could not be staged fails the record, which is owed again.
-        if let Some(seeding) = staged? {
-            Crew::seed(&tx.athanor(&grant), seeding)?;
+            Some(staged) => {
+                if let Some(seeding) = staged? {
+                    Crew::seed(&rows, seeding)?;
+                }
+            }
+            None if follows && self.seeder.is_held(&rows)? => {}
+            None => {
+                *lock(&self.wanted) = Some(grant.athanor());
+                if let Some(stop) = lock(&self.stop).take() {
+                    stop.cancel();
+                }
+                return Err(NOT_STAGED);
+            }
         }
         Ok(Reaction::Done)
     }

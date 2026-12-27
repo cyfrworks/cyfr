@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use aqua::consumers::AthanorSeeder;
@@ -15,13 +15,16 @@ use aqua::ports::Packs;
 use aqua::seed::{Seeder, Shipped};
 use aqua::testkit::{Stands, changes_file, changes_rules, retires_file, stands, written};
 use aqua::{Crew, RULES, SOUL, SeedFile, Seeding};
-use arca::{AthanorTx, Lane};
+use arca::testkit::{Clock, clock, opening_in, read_by_hand};
+use arca::{AthanorTx, Lane, LeaseKeeper, Quota};
 use opus::PackSource as _;
 use opus::testkit::Scripted;
 use prima::digest::Digest;
+use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
-use prima::{AthanorId, Refusal, ScopeId};
+use prima::{AthanorId, Class, Reason, Refusal, ScopeId};
 use sanctum::testing::{self, AllowGate, NoQuota, Parts, athanor_of, people, person};
+use sanctum::{Foundation, Unfollowed};
 use serde_json::json;
 
 use super::assistant::{hears, owes};
@@ -327,13 +330,19 @@ fn nothing_outside_of_the_release_is_read() {
     }
 }
 
-/// Brings the release that is shipped to a home that is made after it.
+/// Brings the release that is shipped to a home that is made after it, and
+/// counts how often it was asked to stage any.
 #[derive(Default)]
-struct Ships(OnceLock<Seeder>);
+struct Ships(OnceLock<Seeder>, AtomicUsize);
 
 impl AthanorSeeder for Ships {
     fn stage(&self, athanor: AthanorId) -> BoxFuture<'_, Result<Option<Seeding>, Refusal>> {
+        self.1.fetch_add(1, Ordering::Relaxed);
         self.0.get().expect("the home is made").stage(athanor)
+    }
+
+    fn is_held(&self, rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
+        self.0.get().expect("the home is made").is_held(rows)
     }
 }
 
@@ -635,4 +644,153 @@ async fn a_release_whose_transaction_does_not_commit_brings_nothing() {
     assert!(undone.await.is_err());
     let left = writes(&home, |rows| Ok(stands(rows, SOUL)?.is_some())).await;
     assert!(!left && packs(&home).await.is_empty());
+}
+
+/// The folder of a home that one release after another opens, gone when its
+/// test is.
+struct Place(PathBuf, Clock);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+/// What `me` may store: so much, or as this refuses.
+struct Ceiling(Result<u64, Refusal>);
+
+impl Quota for Ceiling {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        let ceiling = self.0.clone().map(CapacityCeiling::At);
+        let is_mine = payer == athanor_of(me());
+        let ceiling = if is_mine {
+            ceiling
+        } else {
+            Ok(CapacityCeiling::Unlimited)
+        };
+        Box::pin(async { ceiling })
+    }
+}
+
+impl Place {
+    fn new() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        Self(
+            folder.join(format!("aqua-follow-{process}-{made}")),
+            clock(),
+        )
+    }
+
+    /// The home as `release` opens it, where each may store as `quota` says.
+    fn opens(&self, release: &Release, quota: Arc<dyn Quota>) -> (Home, Arc<Ships>, LeaseKeeper) {
+        let (ships, mut lease) = (Arc::new(Ships::default()), None);
+        let given = Some(ships.clone() as Arc<dyn AthanorSeeder>);
+        let open = |parts: Parts| {
+            let opening = opening_in(&self.0, None, &parts.domains(), &self.1);
+            let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
+            lease = Some(opening.lease);
+            Foundation::new(opening.store, opening.cap).open(parts.ports())
+        };
+        let home = home_seeded(Scripted::default(), Parts::default(), open, given);
+        let blobs = home.sanctum.store().blobs(quota);
+        let seeder = Seeder::new(blobs, release.read().unwrap());
+        assert!(ships.0.set(seeder).is_ok());
+        (home, ships, lease.unwrap())
+    }
+
+    /// Every row that a follow could write, and every blob there is.
+    fn written(&self) -> Vec<Vec<Vec<(String, String)>>> {
+        let sorted = |table| {
+            let mut rows = read_by_hand(&self.0, &format!("SELECT * FROM {table}"));
+            rows.sort();
+            rows
+        };
+        ["aqua_crew", "aqua_crew_revisions", "blobs"]
+            .map(sorted)
+            .to_vec()
+    }
+}
+
+/// What a home does as it opens.
+async fn follows(home: &Home) -> Result<usize, Unfollowed> {
+    let owed = home.sanctum.owes_follow().await?;
+    home.aqua.brings(&owed).await
+}
+
+#[tokio::test]
+async fn a_second_start_writes_no_blob_and_no_revision_and_a_newer_release_is_followed() {
+    let (place, first) = (Place::new(), Release::of("v1"));
+    let (home, ships, lease) = place.opens(&first, Arc::new(NoQuota));
+    testing::resident(&home.sanctum, me()).await;
+    // It was never given anything, and catches up.
+    assert_eq!(follows(&home).await, Ok(0));
+    assert_eq!(ships.1.load(Ordering::Relaxed), 1);
+    assert_eq!(packs(&home).await[WEB], b"v1");
+    drop(home);
+    lease.release().await.unwrap();
+
+    let before = place.written();
+    assert!(before.iter().all(|rows| !rows.is_empty()));
+    for _ in 0..2 {
+        let (home, ships, lease) = place.opens(&first, Arc::new(NoQuota));
+        assert_eq!(follows(&home).await, Ok(0));
+        assert_eq!(ships.1.load(Ordering::Relaxed), 0);
+        drop(home);
+        lease.release().await.unwrap();
+        assert_eq!(place.written(), before);
+    }
+
+    let (home, _, _lease) = place.opens(&Release::of("v2"), Arc::new(NoQuota));
+    assert_eq!(follows(&home).await, Ok(0));
+    assert_eq!(packs(&home).await[WEB], b"v2");
+    assert_eq!(stands_at(&home, SOUL).await.content, "The soul, v2.");
+}
+
+/// Whoever it cannot be brought to ends that opening, and catches up at the
+/// next. Whoever is full keeps what they have and ends none.
+#[tokio::test(start_paused = true)]
+async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_does_not() {
+    let (place, first, next) = (Place::new(), Release::of("v1"), Release::of("v2"));
+    let (home, _, lease) = place.opens(&first, Arc::new(NoQuota));
+    let theirs = people().seated[1];
+    for person in [me(), theirs] {
+        testing::resident(&home.sanctum, person).await;
+    }
+    assert_eq!(follows(&home).await, Ok(0));
+    drop(home);
+    lease.release().await.unwrap();
+
+    let before = |place: &Place| {
+        let mine = athanor_of(me());
+        let sql = format!("SELECT * FROM aqua_crew_revisions WHERE athanor_id = '{mine}'");
+        read_by_hand(&place.0, &sql)
+    };
+    let mine = before(&place);
+    let (home, _, lease) = place.opens(&next, Arc::new(Ceiling(Ok(1))));
+    assert_eq!(follows(&home).await, Ok(1));
+    assert_eq!(home.sanctum.store().parked().await, Ok(Vec::new()));
+    assert_eq!(packs(&home).await[WEB], b"v1");
+    drop(home);
+    lease.release().await.unwrap();
+    assert_eq!(before(&place), mine);
+
+    let why = Refusal::new(Class::Unavailable, Reason::new("why"), "No.");
+    let (home, _, lease) = place.opens(&next, Arc::new(Ceiling(Err(why))));
+    let gave_up = Unfollowed::GaveUp {
+        consumer: "aqua.fill",
+        athanor: athanor_of(me()),
+    };
+    assert_eq!(follows(&home).await, Err(gave_up));
+    let parked = home.sanctum.store().parked().await.unwrap();
+    assert_eq!(parked.len(), 1);
+    drop(home);
+    lease.release().await.unwrap();
+
+    // What was given up on then is not this opening's.
+    let (home, _, _lease) = place.opens(&next, Arc::new(NoQuota));
+    assert_eq!(follows(&home).await, Ok(0));
+    assert_eq!(home.sanctum.store().parked().await, Ok(parked));
+    assert_eq!(packs(&home).await[WEB], b"v2");
 }

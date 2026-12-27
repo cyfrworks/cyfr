@@ -4,18 +4,20 @@
 //! What a release ships of Aqua, read from its seed folder: the soul, the
 //! rules and the files of its scrolls. `aqua.fill` gives them to each new
 //! athanor, and `Crew::seed` has an athanor that was given an earlier
-//! release's follow this one.
+//! release's follow this one. One that has all of it already is told by the
+//! digests, and nothing is staged for it.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
-use arca::Blobs;
+use arca::{AthanorTx, Blobs};
+use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeId};
 
 use crate::consumers::AthanorSeeder;
-use crate::crew::{SeedFile, Seeding};
+use crate::crew::{Crew, SeedFile, Seeding};
 
 /// The longest a member of the crew is told, as `crew.set` takes it: a
 /// person changes what was shipped by the same operation.
@@ -194,11 +196,19 @@ fn scrolls(folder: &Path) -> Result<BTreeMap<String, Vec<u8>>, Refusal> {
 pub struct Seeder {
     blobs: Blobs,
     shipped: Shipped,
+    /// Of each of its files, by its path.
+    digests: BTreeMap<String, Digest>,
 }
 
 impl Seeder {
     pub fn new(blobs: Blobs, shipped: Shipped) -> Self {
-        Self { blobs, shipped }
+        let files = shipped.files.iter();
+        let digests = files.map(|(path, bytes)| (path.clone(), Digest::of(bytes)));
+        Self {
+            blobs,
+            digests: digests.collect(),
+            shipped,
+        }
     }
 }
 
@@ -226,5 +236,11 @@ impl AthanorSeeder for Seeder {
                 files: staged,
             }))
         })
+    }
+
+    fn is_held(&self, rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
+        let digests = self.digests.iter();
+        let files: Vec<_> = digests.map(|(path, digest)| (&**path, *digest)).collect();
+        Crew::is_held(rows, &self.shipped.soul, &self.shipped.rules, &files)
     }
 }
