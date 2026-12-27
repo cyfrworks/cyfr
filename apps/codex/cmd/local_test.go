@@ -124,9 +124,9 @@ func (a *localApp) remembers(list shell.Homes, project string) {
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	home := l.Shell.Address
+	home, id := l.Shell.Address, l.Home
 	l.Work.End()
-	sel, err := list.SelectLocal(home, project, shell.Typed)
+	sel, err := list.SelectLocal(home, project, id, shell.Typed)
 	if err == nil {
 		err = sel.Commit()
 	}
@@ -972,7 +972,7 @@ func TestAFirstPersonIsAdmittedAtABoxInTailnetAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	device := t.TempDir()
-	clients, err := shell.Homes(filepath.Join(device, "homes.json")).SelectLocal(local.Shell.Address, s.project, shell.Typed)
+	clients, err := shell.Homes(filepath.Join(device, "homes.json")).SelectLocal(local.Shell.Address, s.project, local.Home, shell.Typed)
 	if err == nil {
 		err = clients.Commit()
 	}

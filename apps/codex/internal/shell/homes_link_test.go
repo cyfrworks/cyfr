@@ -97,7 +97,7 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 		t.Fatalf("a link given anew left the list %+v", l)
 	}
 	folder := Homes(filepath.Join(t.TempDir(), "homes.json"))
-	sel, _ := folder.SelectLocal(home, "/srv/cyfr", Typed)
+	sel, _ := folder.SelectLocal(home, "/srv/cyfr", "", Typed)
 	if err := sel.Commit(); err != nil {
 		t.Fatal(err)
 	}

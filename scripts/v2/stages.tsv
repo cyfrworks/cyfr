@@ -43,4 +43,5 @@ handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
 handoff	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
 handoff	account	node	300	web/account/*,scripts/v2/account.sh	scripts/v2/account.sh
 handoff	hostd	go	600	hostd	scripts/v2/hostd.sh
+handoff	harness	-	120	harness	scripts/v2/harness.sh
 handoff	scripts-test	-	300	scripts/v2/*,scripts/lib/*,scripts/heavy-check.sh,deploy/v2/*	scripts/v2/scripts-test.sh

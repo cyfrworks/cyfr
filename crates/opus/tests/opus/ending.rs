@@ -9,8 +9,14 @@
 //! folder it is given is a copy, so that each place is come to from the same
 //! home. It writes down each change it makes of the folder. Those of one that
 //! came to its own end are the places there are to end the others at.
+//!
+//! What writes beside the process's own work does so now earlier and now
+//! later, and moves every place after it. So a process may be in parts, each
+//! begun when nothing is left beside it that writes, and a place is one of
+//! its part.
 
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::io::Write as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -22,8 +28,8 @@ use arca::testkit::{self, Point};
 use crate::support::Folder;
 
 /// What the process is told by its environment: the home's folder, and the
-/// place among `Point::ALL` with how often it goes past, unless it comes to
-/// its own end.
+/// part, the place among `Point::ALL` and how often it goes past, unless it
+/// comes to its own end.
 const FOLDER: &str = "CYFR_TEST_FOLDER";
 const ENDS: &str = "CYFR_TEST_ENDS_AT";
 /// How long the process has, which is many times what it needs.
@@ -120,21 +126,43 @@ pub fn started_for() -> Option<PathBuf> {
     std::env::var_os(FOLDER).map(PathBuf::from)
 }
 
-/// Has this process end where it was told to, from here on, and write down
-/// what it changes until then.
+/// What is written down where a part of the process begins.
+const PART: &str = "part";
+
+/// Begins a part of this process, the first or the next: from here on it ends
+/// where it was told to, if that is in this one, and writes down what it
+/// changes until then. Nothing changes the folder meanwhile.
 pub fn ends_there() {
+    static BEGUN: AtomicUsize = AtomicUsize::new(0);
+    let part = BEGUN.fetch_add(1, Ordering::Relaxed);
     let changes = changes(&started_for().unwrap());
-    testkit::note_changes(File::create(changes).unwrap());
+    let changes = OpenOptions::new().create(true).append(true).open(changes);
+    let mut changes = changes.unwrap();
+    writeln!(changes, "{PART}").unwrap();
+    testkit::note_changes(changes);
     if let Ok(ends) = std::env::var(ENDS) {
-        let (place, passes) = ends.split_once(' ').unwrap();
-        let place: usize = place.parse().unwrap();
-        testkit::die_at(Point::ALL[place], true, passes.parse().unwrap());
+        let [of, point, passes] = ends.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{ends} is no place")
+        };
+        // One of another part is not come to in this.
+        let is_here = of.parse() == Ok(part);
+        let passes = if is_here {
+            passes.parse().unwrap()
+        } else {
+            u32::MAX
+        };
+        testkit::die_at(Point::ALL[point.parse::<usize>().unwrap()], true, passes);
     }
 }
 
 /// A place for a process to end at: right after this change of its folder,
-/// once it made so many of the kind before.
-pub type Place = (Point, u32);
+/// once it made so many of the kind before in the same part.
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    part: usize,
+    pub point: Point,
+    pub passes: u32,
+}
 
 /// What one process came to.
 pub struct Ended {
@@ -147,19 +175,30 @@ impl Ended {
     /// Every place there was to end it at, in the order it came to them.
     pub fn places(&self) -> Vec<Place> {
         let made = fs::read_to_string(changes(&self.case.0)).unwrap();
-        let mut passed = vec![0; Point::ALL.len()];
-        let places = made.lines().map(|line| {
-            let place: usize = line.parse().unwrap();
-            passed[place] += 1;
-            (Point::ALL[place], passed[place] - 1)
-        });
-        places.collect()
+        let mut places = Vec::new();
+        for (part, made) in made.split(PART).skip(1).enumerate() {
+            let mut passed = vec![0; Point::ALL.len()];
+            for line in made.split_whitespace() {
+                let place: usize = line.parse().unwrap();
+                places.push(Place {
+                    part,
+                    point: Point::ALL[place],
+                    passes: passed[place],
+                });
+                passed[place] += 1;
+            }
+        }
+        places
     }
 
     /// How that is called in what a failed test says.
     pub fn how(&self) -> String {
         match self.at {
-            Some((point, passes)) => format!("after {point:?}, past {passes}"),
+            Some(Place {
+                part,
+                point,
+                passes,
+            }) => format!("after {point:?}, past {passes} in part {part}"),
             None => "once it was done".to_owned(),
         }
     }
@@ -176,9 +215,9 @@ pub fn ended_at(made: &Path, named: &str, telling: &str, place: Option<Place>) -
     says(folder, telling);
     let mut process = Command::new(std::env::current_exe().unwrap());
     process.args(["--exact", named]).env(FOLDER, &**folder);
-    if let Some((point, passes)) = place {
-        let place = Point::ALL.iter().position(|it| *it == point).unwrap();
-        process.env(ENDS, format!("{place} {passes}"));
+    if let Some(at) = place {
+        let point = Point::ALL.iter().position(|it| *it == at.point).unwrap();
+        process.env(ENDS, format!("{} {point} {}", at.part, at.passes));
     }
     process.stdout(File::create(log(folder)).unwrap());
     let mut process = process.stderr(Stdio::null()).spawn().unwrap();

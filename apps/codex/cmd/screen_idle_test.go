@@ -71,6 +71,14 @@ const swayidleNeverAnswers = swayidleSays + `trap '' USR1
 said "Got sleep lock: 12"
 while :; do /bin/sleep 0.1; done`
 
+// swayidleGoesOnAsking is a swayidle that takes its sleep lock again and
+// again and never answers. The watches ask it anew at each, and its time to
+// answer begins anew with that, so it neither works nor is ever the one lost:
+// whatever else ends is what the watches lose.
+// sleep-ok: the stand-in runs on until its watch stops it.
+const swayidleGoesOnAsking = swayidleSays + `trap '' USR1
+while :; do said "Got sleep lock: 12"; /bin/sleep 0.1; done`
+
 // swayidleAnswersThen is a swayidle that subscribed, answered once, and
 // then does as the rest of the script says, answering no more.
 // sleep-ok: the stand-in waits for its question.
@@ -229,7 +237,7 @@ func TestScreenWatch_ATryThatFailsAsTheLastLocksNothing(t *testing.T) {
 		swayidle, keyboard, want string
 	}{
 		"swayidle exiting":     {"exit 42", "", sleepUnwatched},
-		"a keyboard that ends": {swayidleHears, "exit 3", keyboardGone},
+		"a keyboard that ends": {swayidleGoesOnAsking, "exit 3", keyboardGone},
 	} {
 		t.Run(name, func(t *testing.T) {
 			screenCompositor(t, idletest.Options{})
@@ -633,7 +641,7 @@ func TestScreenShell_AWatchThatCannotStartShowsWhy(t *testing.T) {
 		"swayidle exiting":                           {idletest.Options{}, "exit 42", sleepUnwatched},
 		"no swayidle":                                {idletest.Options{}, "", sleepUnwatched},
 		"no keyboard":                                {idletest.Options{}, swayidleHears, keyboardGone},
-		"a keyboard that ends":                       {idletest.Options{}, swayidleHears, keyboardGone},
+		"a keyboard that ends":                       {idletest.Options{}, swayidleGoesOnAsking, keyboardGone},
 	} {
 		t.Run(name, func(t *testing.T) {
 			screenProject(t)

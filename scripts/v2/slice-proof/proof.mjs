@@ -35,7 +35,7 @@ const KERNEL = /^https:\/\/home\.test\/(login|setup)?(#.*)?$/;
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 const TOKEN = `${randomBytes(5).readUIntBE(0, 5)}:AA${randomBytes(25).toString("base64url")}`;
 /** The chat the world's person writes in, as Telegram's ids are sent. */
-const CHAT = "4729";
+const CHAT = 4729;
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

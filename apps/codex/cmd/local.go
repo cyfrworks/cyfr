@@ -178,7 +178,7 @@ func readLocal(work *shell.Work, dir, holder string) (desktop.Local, error) {
 		return desktop.Local{}, err
 	}
 	client := &http.Client{Transport: f.transport(nil)}
-	l := desktop.Local{Work: work}
+	l := desktop.Local{Home: read.Home, Work: work}
 	l.Shell = shell.Config{
 		Address:    read.Address,
 		Client:     client,

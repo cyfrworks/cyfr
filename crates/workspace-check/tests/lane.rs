@@ -482,7 +482,7 @@ fn a_change_is_from_where_the_branch_left() {
 
 #[test]
 fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
-    const READERS: &str = "suites=codex keeper prism-kernel runner";
+    const READERS: &str = "suites=codex harness keeper prism-kernel runner";
     let generator = contracts_gen().to_str().unwrap();
     let suites = |repository: &Repository, more: &[&str]| {
         let mut args = vec!["affected", "--base", "main", "--contracts-gen", generator];
@@ -519,7 +519,7 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
     repository.generate();
     assert_eq!(
         suites(&repository, &[]),
-        "suites=codex keeper prism-app prism-kernel runner"
+        "suites=codex harness keeper prism-app prism-kernel runner"
     );
 }
 

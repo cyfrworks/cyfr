@@ -313,7 +313,22 @@ func (n *names) is(host string, state store.State) {
 
 // certifies is an ACME for these homes, by the CA of the test.
 func (a *authority) certifies(homes *names) *ACME {
-	return &ACME{Folder: filepath.Join(a.TempDir(), "certs"), Directory: a.URL + "/directory", Names: homes, Log: slog.New(slog.DiscardHandler)}
+	certificates := &ACME{Folder: filepath.Join(a.TempDir(), "certs"), Directory: a.URL + "/directory", Names: homes, Log: slog.New(slog.DiscardHandler)}
+	// A certificate that ends soon is made anew by a clock of its own, which
+	// nobody waits for. With no home left none is kept, and whoever has the
+	// lock that keeping one takes knows that none is being kept either: from
+	// then on nothing is put in the folder, which goes after this.
+	a.Cleanup(func() {
+		homes.mu.Lock()
+		clear(homes.all)
+		homes.mu.Unlock()
+		certificates.mu.Lock()
+		defer certificates.mu.Unlock()
+		if certificates.retire != nil {
+			certificates.retire()
+		}
+	})
+	return certificates
 }
 
 func TestACertificateIsMadeForAHomeAndForNoOtherName(t *testing.T) {

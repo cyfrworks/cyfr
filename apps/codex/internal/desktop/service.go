@@ -45,6 +45,9 @@ type Local struct {
 	// there: its address, the client that reaches it, the account service
 	// it names, its data directory and its setup capability.
 	Shell shell.Config
+	// Home is that CYFR's id, where the address does not tell it from
+	// another that was set up there before it (shell.ClientRecord.Home).
+	Home string
 	// Answers is nil when that CYFR itself answers now, and otherwise why
 	// it is not opened, in a sentence for the person. Asking starts
 	// nothing.
@@ -1061,7 +1064,7 @@ func (s *Service) openLocal(run context.Context, epoch uint64, project string, l
 			return answer{Error: err.Error(), Retry: true}
 		}
 	}
-	sel, err := s.pressed().SelectLocal(home, project, from)
+	sel, err := s.pressed().SelectLocal(home, project, l.Home, from)
 	if err != nil {
 		return answer{Error: "This computer cannot open the CYFR in " + project + ": " + err.Error() + "."}
 	}
@@ -1737,7 +1740,7 @@ func (s *Service) remember(folder string) error {
 	defer l.end()
 	var sel *shell.Selection
 	if err == nil {
-		sel, err = s.homes().SelectLocal(l.Shell.Address, folder, shell.Typed)
+		sel, err = s.homes().SelectLocal(l.Shell.Address, folder, l.Home, shell.Typed)
 	}
 	if err == nil {
 		err = sel.Commit()

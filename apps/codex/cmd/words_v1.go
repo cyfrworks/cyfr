@@ -120,3 +120,28 @@ const (
   cyfr up --enterprise
   cyfr up --force`
 )
+
+// What `cyfr access link` says of its show and its rotate.
+const (
+	linkShowHow = `  show    prints the link, with its QR code at a terminal, or while no one is set up on CYFR its setup link, the link with /setup#<token>, which sets up its first person from the CYFR app
+`
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its private address and its link change, so every installation of the CYFR app must be given the new link, and everyone signed in at the old address signs in again, as the change lists first; a running CYFR starts again with it
+`
+)
+
+// rotateMovesAddress is whether a new tunnel key gives CYFR another private
+// address: the key names it.
+const rotateMovesAddress = true
+
+// linkTakers are who is given a new link.
+const linkTakers = "every installation of the CYFR app"
+
+// rotateShown is what a new tunnel key changes, the private address from to
+// the one to, and rotateMade what it changed, that address now next.
+func rotateShown(from, to string) string {
+	return "This gives CYFR a new tunnel key. Its private address changes from " + from + " to " + to + ", and its link changes, so " + linkTakers + " must be given the new link; each stays on the device list."
+}
+
+func rotateMade(next string) string {
+	return "CYFR's private address is " + next + " now, and its link is new"
+}
