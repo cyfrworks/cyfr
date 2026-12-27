@@ -438,6 +438,16 @@ async fn a_turn_is_said_to_have_ended_once_and_only_when_it_has_for_good() {
     assert_eq!(said(&home, thread).await.last().unwrap(), "Waiting");
     let owed = async || testing::work_ended(&home.sanctum).await.unwrap();
     assert_eq!(owed().await, Delivery::Idle);
+    // Whoever remembers it is told that it waits, and may end again.
+    let captured = async || {
+        let kept = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, sanctum::testing::athanor_of(me()));
+            aqua::ports::Capture::turn(tx, &grant, id)
+        });
+        let kept = kept.await.unwrap().expect("it goes on no more");
+        (kept.waits, kept.revision)
+    };
+    assert_eq!(captured().await, (true, prima::Revision(1)));
 
     // Her first yes, and the call that is made for it asks her again.
     home.tool_says(&json!({ "added": { "note": "1" } }), ScopeSet::new());
@@ -455,6 +465,9 @@ async fn a_turn_is_said_to_have_ended_once_and_only_when_it_has_for_good() {
     assert_eq!(said(&home, thread).await.last().unwrap(), "Answered");
     assert!(matches!(owed().await, Delivery::Passed(_)));
     assert_eq!(owed().await, Delivery::Idle);
+    // It has ended for good, at the fence of whoever carried it last: the
+    // revision its end is said under.
+    assert_eq!(captured().await, (false, prima::Revision(2)));
 }
 
 /// What the home's own cards do with a turn that waits: Alice's Aqua writes
