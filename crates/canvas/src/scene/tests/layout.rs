@@ -4,6 +4,8 @@
 //! Where things are. `canvas_layout.json` has the numbers of each table; here
 //! is what is worked out again, and that it comes out as if all were.
 
+use std::collections::BTreeSet;
+
 use serde_json::json;
 
 use super::*;
@@ -173,4 +175,75 @@ fn two_that_were_moved_apart_are_each_where_they_were_written_to_be() {
         .applied();
     assert_eq!(board.rect("b")[..2], [7, 9]);
     assert_eq!(as_it_is(&board), anew(&board));
+}
+
+/// `[w, h]` as `node` is written to be, in the canvas `doc` as it is.
+fn sized(doc: &mut Doc, node: &str, w: u64) {
+    let mut node = doc.get(&id(node)).unwrap().clone();
+    node.changes(|held| {
+        held.props.insert("rect".to_owned(), json!({ "w": w }));
+    });
+    doc.put(node);
+}
+
+/// A change goes up from one container to the next, and no further than the
+/// first that comes out as large as it was.
+#[test]
+fn a_change_is_laid_out_as_far_up_as_it_makes_a_difference() {
+    let put = |container: &str, op: Json| {
+        let mut op = inside(container, op);
+        op["add"]["at"] = json!({ "inside": container });
+        op
+    };
+    let stack = |node: &str| group(node, json!({ "flow": "stack" }));
+    let mut fixed = stack("fixed");
+    fixed["add"]["rect"] = json!({ "w": 600, "h": 600 });
+    let wide = group("wide", json!({ "flow": "stack", "line_up": "stretch" }));
+    let mut board = Board::default();
+    board
+        .hand(json!([
+            stack("out"),
+            put("out", fixed),
+            put("fixed", stack("in")),
+            put("in", note("n")),
+            put("in", note("m")),
+            put("out", wide),
+            put("wide", stack("held")),
+            put("held", note("k"))
+        ]))
+        .applied();
+    let climbs = |node: &str, w: u64| {
+        let mut doc = board.doc.clone();
+        sized(&mut doc, node, w);
+        let none = BTreeSet::new();
+        let laid = layout::climbs(&mut doc, &none, &mut BTreeSet::new());
+        let laid = laid.into_iter().map(|it| it.map(|it| it.to_string()));
+        laid.collect::<Vec<_>>()
+    };
+    let named = |all: &[&str]| -> Vec<Option<String>> {
+        all.iter().map(|it| Some((*it).to_owned())).collect()
+    };
+    // As wide as `m` beside it still is, and then wider than that, which one
+    // that is as large as it is written to be keeps to itself.
+    assert_eq!(climbs("n", 150), named(&["in"]));
+    assert_eq!(climbs("n", 300), named(&["in", "fixed"]));
+    // `held` is as wide as `wide` has it, and that as `k` makes it, which is
+    // as far as it goes while `fixed` is wider. The last is the board itself.
+    assert_eq!(climbs("k", 150), named(&["wide", "out"]));
+    let mut all = named(&["wide", "out"]);
+    all.push(None);
+    assert_eq!(climbs("k", 900), all);
+    // And everything is where it is when all of it is laid out anew.
+    for (node, w) in [
+        ("n", 150),
+        ("n", 300),
+        ("k", 150),
+        ("k", 900),
+        ("fixed", 90),
+        ("out", 80),
+    ] {
+        let ops = json!([{ "set": { "node": node, "rect": { "w": w } } }]);
+        board.hand(ops).applied();
+        assert_eq!(as_it_is(&board), anew(&board), "{node} {w}");
+    }
 }

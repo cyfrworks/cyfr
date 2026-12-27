@@ -92,7 +92,10 @@ struct Flow {
 }
 
 impl Flow {
-    fn of(layout: Option<&Layout>) -> Self {
+    fn of(container: &Node) -> Self {
+        let layout = container.value("layout").cloned();
+        let layout = layout.and_then(|it| serde_json::from_value(it).ok());
+        let layout: Option<&Layout> = layout.as_ref();
         let or = |given: Option<u64>, otherwise: i64| {
             given.map_or(otherwise, |it| i64::try_from(it).unwrap_or(LARGEST_SIDE))
         };
@@ -143,11 +146,7 @@ impl Tree {
             let within = doc.within(Some(&node.id));
             let common = |name: &str| node.props().get(name).cloned();
             let is = node.is()?;
-            let flow = Flow::of(match &is {
-                Kind::Card(it) => it.layout.as_ref(),
-                Kind::Group(it) => it.layout.as_ref(),
-                _ => None,
-            });
+            let flow = Flow::of(node);
             let asset = node.text("asset").and_then(|it| doc.assets.get(it));
             let edges = asset.and_then(|it| it.edges);
             let edge = |it: u64| i64::try_from(it).unwrap_or(LARGEST_SIDE);
@@ -536,31 +535,37 @@ fn beside_of(
 /// Fails for an alignment or a connector of the batch that comes back to
 /// itself: neither would be anywhere.
 pub(crate) fn check(doc: &Doc, touched: &BTreeSet<NodeId>) -> Result<(), Refusal> {
-    for id in touched {
-        let mut at = id.clone();
-        for _ in 0..doc.len() {
-            let Some(next) = aligned_to(doc, &at) else {
-                break;
-            };
-            if next == *id {
-                return Err(no::COMES_BACK);
-            }
-            at = next;
-        }
-        // A chain so long that never came back to this one goes round
-        // without it, and the one it goes round with was touched too.
-        let mut held: Vec<NodeId> = connected(doc, id);
-        let mut seen = BTreeSet::new();
-        while let Some(next) = held.pop() {
-            if next == *id {
-                return Err(no::COMES_BACK);
-            }
-            if seen.insert(next.clone()) {
-                held.extend(connected(doc, &next));
-            }
-        }
+    if touched.iter().any(|id| comes_back(doc, id)) {
+        return Err(no::COMES_BACK);
     }
     Ok(())
+}
+
+/// Whether what `id` is placed by is placed by `id`.
+pub(crate) fn comes_back(doc: &Doc, id: &NodeId) -> bool {
+    let mut at = id.clone();
+    for _ in 0..doc.len() {
+        let Some(next) = aligned_to(doc, &at) else {
+            break;
+        };
+        if next == *id {
+            return true;
+        }
+        at = next;
+    }
+    // A chain so long that never came back to this one goes round without it,
+    // and the one it goes round with was touched too.
+    let mut held: Vec<NodeId> = connected(doc, id);
+    let mut seen = BTreeSet::new();
+    while let Some(next) = held.pop() {
+        if next == *id {
+            return true;
+        }
+        if seen.insert(next.clone()) {
+            held.extend(connected(doc, &next));
+        }
+    }
+    false
 }
 
 /// What `id` is aligned to, where it has an effect: beside it in the same
@@ -581,50 +586,111 @@ fn connected(doc: &Doc, id: &NodeId) -> Vec<NodeId> {
     held.map(|it| it.id.clone()).collect()
 }
 
+/// Whether how wide or how high `node` is, is for its container to say.
+fn is_stretched(doc: &Doc, node: &Node) -> bool {
+    let container = node.inside.as_ref().and_then(|it| doc.get(it));
+    let Some(Flow { flow, line_up, .. }) = container.map(Flow::of) else {
+        return false;
+    };
+    let is_written = |side: &str| node.value("rect").is_some_and(|it| it.get(side).is_some());
+    line_up == LayoutLineUp::Stretch
+        && match flow {
+            LayoutFlow::Stack | LayoutFlow::Grid => !is_written("w"),
+            LayoutFlow::Row => !is_written("h"),
+            LayoutFlow::Free => false,
+        }
+}
+
+/// Lays out the container of each node that was touched, put or taken, then
+/// the one above that, and goes no further than the first that is as large as
+/// it was: nothing above it has anything to go by but that. How large one is
+/// that its container stretches, that container is laid out for. Answers what
+/// was laid out, the innermost first, and none for the board itself.
+pub(crate) fn climbs(
+    doc: &mut Doc,
+    touched: &BTreeSet<NodeId>,
+    moved: &mut BTreeSet<NodeId>,
+) -> Vec<Option<NodeId>> {
+    // By how deep each is. The board is no container, and what is on it is
+    // laid out by itself.
+    let mut asked: BTreeMap<usize, BTreeSet<NodeId>> = BTreeMap::new();
+    let mut is_board = false;
+    let before = doc.before();
+    let was = before.values().flatten().copied();
+    let now = before.keys().copied().chain(touched);
+    let now = now.filter_map(|id| doc.get(id));
+    for node in was
+        .chain(now)
+        .filter(|it| it.kind != OutlinedKind::Connector)
+    {
+        is_board |= node.inside.is_none();
+        let lays = node.inside.as_ref().unwrap_or(&node.id);
+        // Nothing in a scene has a rectangle.
+        let is_flat = doc.scene_of(lays).is_none_or(|scene| scene.id == node.id);
+        if doc.has(lays) && is_flat {
+            let deep = doc.above(lays).count();
+            asked.entry(deep).or_default().insert(lays.clone());
+        }
+    }
+    let mut laid = Vec::new();
+    while let Some((deep, ids)) = asked.pop_last() {
+        for id in ids {
+            let Some(node) = doc.get(&id) else {
+                continue;
+            };
+            let container = node.inside.clone();
+            let size = |placed: &Placed| (placed.w, placed.h);
+            let was = node.placed.as_ref().map(size);
+            if !is_stretched(doc, node) {
+                let mut tree = Tree::of(doc, node);
+                tree.lay();
+                let at = node.placed.as_ref().map_or((0, 0), |it| (it.x, it.y));
+                for (nth, laid) in tree.boxes.iter().enumerate() {
+                    // Where it is itself, what is above it says.
+                    let (x, y) = if nth == 0 { at } else { laid.at };
+                    let placed = Placed {
+                        h: laid.height as u64,
+                        w: laid.width as u64,
+                        x,
+                        y,
+                    };
+                    puts(doc, &laid.id, Some(placed), moved);
+                }
+                laid.push(Some(id.clone()));
+                let now = doc.get(&id).and_then(|it| it.placed.as_ref()).map(size);
+                if was == now {
+                    continue;
+                }
+            }
+            match container {
+                Some(above) => {
+                    let above_it = asked.entry(deep.saturating_sub(1)).or_default();
+                    above_it.insert(above);
+                }
+                None => is_board = true,
+            }
+        }
+    }
+    if is_board {
+        laid.push(None);
+    }
+    laid
+}
+
 /// Lays out again whatever the change of `touched` moves, and answers each
 /// node that is somewhere else than it was, or of another size.
 pub(crate) fn lay(doc: &mut Doc, touched: &BTreeSet<NodeId>) -> BTreeSet<NodeId> {
     let mut moved = BTreeSet::new();
-    // The nodes on the board that are, or hold, any of these.
-    let mut tops: BTreeSet<NodeId> = BTreeSet::new();
-    for id in touched {
-        if doc.has(id) {
-            let above = doc.above(id).last().map(|it| it.id.clone());
-            tops.insert(above.unwrap_or_else(|| id.clone()));
-        }
+    if climbs(doc, touched, &mut moved).last() == Some(&None) {
+        lays_board(doc, &mut moved);
     }
-    // A node may have left another, which is laid out without it.
-    let left: Vec<NodeId> = doc
-        .before()
-        .into_values()
-        .flatten()
-        .filter_map(|was| was.inside.clone())
-        .collect();
-    for id in left.iter().filter(|it| doc.has(it)) {
-        let above = doc.above(id).last().map(|it| it.id.clone());
-        tops.insert(above.unwrap_or_else(|| id.clone()));
-    }
-    for top in &tops {
-        let Some(node) = doc.get(top) else {
-            continue;
-        };
-        let mut tree = Tree::of(doc, node);
-        tree.lay();
-        let at = node.placed.as_ref().map_or((0, 0), |it| (it.x, it.y));
-        for (nth, laid) in tree.boxes.iter().enumerate() {
-            // The board itself is laid out below.
-            let (x, y) = if nth == 0 { at } else { laid.at };
-            let placed = Placed {
-                h: laid.height as u64,
-                w: laid.width as u64,
-                x,
-                y,
-            };
-            puts(doc, &laid.id, Some(placed), &mut moved);
-        }
-    }
-    // Once it is on the board, a node that is nowhere yet is laid with all of
-    // it.
+    connects(doc, touched, &mut moved);
+    moved
+}
+
+/// Puts everything on the board itself where it is written to be, or beside
+/// what it is aligned to.
+fn lays_board(doc: &mut Doc, moved: &mut BTreeSet<NodeId>) {
     let board: Vec<Free<'_>> = doc
         .within(None)
         .filter(|node| node.kind != OutlinedKind::Connector)
@@ -667,10 +733,8 @@ pub(crate) fn lay(doc: &mut Doc, touched: &BTreeSet<NodeId>) -> BTreeSet<NodeId>
             y: place(y),
             ..placed
         };
-        puts(doc, &id, Some(placed), &mut moved);
+        puts(doc, &id, Some(placed), moved);
     }
-    connects(doc, touched, &mut moved);
-    moved
 }
 
 fn puts(doc: &mut Doc, id: &NodeId, placed: Option<Placed>, moved: &mut BTreeSet<NodeId>) {
