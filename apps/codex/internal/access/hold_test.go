@@ -127,7 +127,7 @@ func TestAFailedStartOfTheHolderClosesTheHold(t *testing.T) {
 	h.fake.mu.Lock()
 	h.fake.st.Health = "unhealthy"
 	h.fake.mu.Unlock()
-	if _, err := h.e.StartWithin(bg, "backup", HealthDeadline); err == nil || !strings.Contains(err.Error(), "health check failed") {
+	if _, err := h.e.StartWithin(bg, "backup", HealthDeadline); err == nil || !strings.Contains(err.Error(), unhealthyWords) {
 		t.Fatalf("the unhealthy start answered %v", err)
 	}
 	if j, err := h.e.readJournal(); j != nil || err != nil {
@@ -183,7 +183,7 @@ func TestRecoveryOfAHoldWhoseStartFailsFinishesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Receipt{RequestID: j.RequestID, RequestDigest: j.RequestDigest, Op: "hold", Cause: "backup", State: "completed", Outcome: "failed",
-		Payload: map[string]string{"reason": "cyfr's health check failed"}}
+		Payload: map[string]string{"reason": unhealthyWords}}
 	if len(receipts) != 1 {
 		t.Fatalf("recovery answered %+v", receipts)
 	}

@@ -9,6 +9,10 @@
 !contracts/
 !crates/
 !wit/
+!apps/codex/go.mod
+!apps/codex/go.sum
+!apps/codex/cmd/cyfr-link/
+!apps/codex/internal/link/
 !web/prism/
 !seed/
 !LICENSE

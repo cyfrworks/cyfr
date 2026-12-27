@@ -31,11 +31,10 @@ func TestUpdateSaysNoEnvSecretDockerPrints(t *testing.T) {
 		return "planted" + hex.EncodeToString(b)
 	}
 	password, apiToken := token(), token()
-	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.edit(".env", scenarioEnv+"DB_ADMIN_PASSWORD="+password+"\nAPI_TOKEN='it\\'s "+apiToken+"'\n")
+	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_SECRET_KEY_BASE": keyBase})
+	s.edit(".env", scenarioEnv+composedSecret+"DB_ADMIN_PASSWORD="+password+"\nAPI_TOKEN='it\\'s "+apiToken+"'\n")
 	secrets := []string{password, apiToken, keyBase, "keyring-secret-value"}
-	// The key base reaches cyfr through the compose file alone, and
-	// Compose's own warning about the read quotes it.
+	// Compose's own warning about the read quotes a secret of the stack's.
 	s.answer("config.err", "warning: the value "+password+" is not used beside "+keyBase+"\n")
 	s.answer("pull.out", "Pulling it's "+apiToken+"\rDownloading 50%\rDownloading 100%\n")
 	s.answer("pull.err", "Error response from daemon: "+password+" denied for "+keyBase+"\n")
@@ -62,7 +61,7 @@ func TestUpdateSaysNoEnvSecretDockerPrints(t *testing.T) {
 // STREAM_SECRET=value.
 func liveDockerSays(t *testing.T, value, line string) string {
 	t.Helper()
-	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_SECRET_KEY_BASE": keyBase})
 	if err := os.WriteFile(filepath.Join(s.project, ".env"), []byte(scenarioEnv+"STREAM_SECRET='"+value+"'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}

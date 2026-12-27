@@ -12,7 +12,7 @@
 #   data/home     user 10001's, 0700, with the home's description, 0400
 #   data/teller   user 10002's, 0700
 #   data/run      the machine's, 1770 and group 10001's
-#   data/tailscale-serve   what Tailscale forwards, from the name it has
+#   .cyfr/tailscale-serve   what Tailscale forwards, from the name it has
 #   .env          what the compose file reads, 0600: the image, the name and
 #                 the key its Locus is known by
 #
@@ -43,7 +43,7 @@ net=${CYFR_NET:-172.16.241}
 [[ $net =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || refuse 64 "CYFR_NET is three numbers of an address"
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-for made in data .env; do
+for made in data .cyfr .env; do
   [ ! -e "$here/$made" ] || refuse 1 "$here/$made is there: a home that was made is not made again"
 done
 apparmor=$(cat "$here/../../apps/codex/internal/apparmor/name")
@@ -87,6 +87,11 @@ PY
 # Only root gives a folder to another user, and Docker has one. The parent is
 # the machine's, and each program goes through it to its own.
 description=$(make)
+(
+  umask 022
+  mkdir -p "$here/.cyfr/tailscale-serve"
+  printf %s '{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"unix:/run/cyfr-edge/http.sock"}}}}}' >"$here/.cyfr/tailscale-serve/serve.json"
+)
 mkdir "$here/data"
 docker run --rm --interactive --network none --user 0:0 --cap-drop ALL \
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID \
@@ -97,12 +102,9 @@ docker run --rm --interactive --network none --user 0:0 --cap-drop ALL \
     install -d -m 0700 -o 10001 -g 10001 /data/home
     install -d -m 0700 -o 10002 -g 10001 /data/teller
     install -d -m 1770 -o 0 -g 10001 /data/run
-    install -d -m 0755 -o 0 -g 0 /data/tailscale-serve
     cat >/data/home/home.json
     chown 10001:10001 /data/home/home.json
     chmod 0400 /data/home/home.json
-    printf %s "{\"TCP\":{\"443\":{\"HTTPS\":true}},\"Web\":{\"\${TS_CERT_DOMAIN}:443\":{\"Handlers\":{\"/\":{\"Proxy\":\"unix:/run/cyfr-edge/http.sock\"}}}}}" >/data/tailscale-serve/serve.json
-    chmod 0644 /data/tailscale-serve/serve.json
     chown 0:0 /data
     chmod 0711 /data' <<<"$description"
 echo "a home is made in $here/data; its settings are in $here/.env"

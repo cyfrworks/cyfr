@@ -1,0 +1,106 @@
+cyfr [--context] [--json] [--no-interactive] [--token] [--url]
+cyfr access --resume
+cyfr access browser --acme-email --domain --hostname --new-node --no-open --proxy-cidrs --proxy-hops --publish --tailscale-auth-key-file --yes
+cyfr access link --yes
+cyfr access screen
+cyfr access status
+cyfr apparmor-profile
+cyfr aqua
+cyfr aqua get
+cyfr aqua list
+cyfr aqua skills
+cyfr aqua skills get
+cyfr aqua skills list
+cyfr aqua status
+cyfr athanor
+cyfr athanor get
+cyfr backup
+cyfr build
+cyfr build compile --resolve
+cyfr build toolchains
+cyfr build validate
+cyfr call
+cyfr connections
+cyfr connections disable
+cyfr connections enable
+cyfr connections get
+cyfr connections list
+cyfr connections refresh
+cyfr connections remove
+cyfr connections test
+cyfr context
+cyfr context add
+cyfr context list
+cyfr context set
+cyfr decision
+cyfr decision correlate
+cyfr decision get
+cyfr decision list --admission --limit --refusal-class --request --since --tool
+cyfr desktop-serve (hidden)
+cyfr down
+cyfr fork --name --version
+cyfr inspect --readme
+cyfr internal (hidden)
+cyfr internal docker-run (hidden)
+cyfr internal folder-holds-cyfr (hidden)
+cyfr internal screen-app (hidden)
+cyfr internal screen-shell (hidden)
+cyfr internal setup-project (hidden)
+cyfr key
+cyfr key create --ip-allowlist --name --scope --tool
+cyfr key get
+cyfr key list
+cyfr key revoke
+cyfr key rotate
+cyfr list --embeddable --kind
+cyfr log
+cyfr log correlate
+cyfr log get
+cyfr log list --limit --request --since --status --tool
+cyfr new --template --version
+cyfr notify
+cyfr programs
+cyfr programs disable
+cyfr programs enable
+cyfr programs get
+cyfr programs list
+cyfr programs refresh
+cyfr programs remove
+cyfr programs restart
+cyfr programs test
+cyfr pull
+cyfr registry
+cyfr registry discover
+cyfr registry get-namespace
+cyfr registry members
+cyfr registry members list
+cyfr registry tokens
+cyfr registry tokens list
+cyfr registry whoami
+cyfr remove
+cyfr restore --no-start
+cyfr retention
+cyfr retention cleanup --dry-run --type
+cyfr retention set --builds --executions --set
+cyfr retention show
+cyfr run --args --cancel --connection --list --logs
+cyfr schedule
+cyfr schedule delete
+cyfr schedule get
+cyfr schedule list --offset
+cyfr schedule pause
+cyfr schedule resume
+cyfr schedule update --catch-up-limit --cron --input --missed-runs --name
+cyfr search --embeddable --kind --versions
+cyfr setup
+cyfr status --scope
+cyfr uninstall --yes
+cyfr up --enterprise --force --no-pull
+cyfr update --confirmed --continue-as --goes-on --offer --version --yes
+cyfr webhook
+cyfr webhook get
+cyfr webhook list
+cyfr webhook revoke
+cyfr webhook rotate
+cyfr webhook update --args --args-file --description --function --rate-limit --signature-header --target
+cyfr whoami

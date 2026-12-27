@@ -14,10 +14,6 @@ import (
 	"github.com/cyfr/codex/internal/link"
 )
 
-// testRegionWrite is the restore's one-off run of the link service that
-// writes the region.
-const testRegionWrite = "run --rm --no-deps -T --entrypoint sh link -c "
-
 // machineRegion is the region file of the scenario's machine, in its
 // link-state volume.
 func (s *updateScenario) machineRegion() string {
@@ -62,10 +58,10 @@ func TestRestorePutsTheLinksRegionBack(t *testing.T) {
 				t.Errorf("the write left %d entries in the volume, want the region alone", len(entries))
 			}
 			log := r.log()
-			wrote := at(log, profiles+testRegionWrite)
+			wrote := slices.IndexFunc(log, writesRegion)
 			last := -1
 			for i, line := range log {
-				if strings.Contains(line, "cyfr-restore-write-") {
+				if strings.Contains(line, "cyfr-restore-write-") && !writesRegion(line) {
 					last = i
 				}
 			}
@@ -94,7 +90,7 @@ func TestRestoreOfASnapshotWithNoRegionRestoresNone(t *testing.T) {
 	if got := read(t, r.machineRegion()); got != "3\n" {
 		t.Errorf("the machine's region is %q, want it left as it was", got)
 	}
-	if r.hasCall(profiles + testRegionWrite) {
+	if slices.ContainsFunc(r.log(), writesRegion) {
 		t.Errorf("the restore ran the link service:\n%s", strings.Join(r.log(), "\n"))
 	}
 }
@@ -161,7 +157,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		r.stoppedUndeclared()
-		if got := read(t, r.machineRegion()); got != "3\n" || r.hasCall(profiles+testRegionWrite) {
+		if got := read(t, r.machineRegion()); got != "3\n" || slices.ContainsFunc(r.log(), writesRegion) {
 			t.Errorf("the machine's region is %q, want it as it was and no write run:\n%s", got, strings.Join(r.log(), "\n"))
 		}
 	})
@@ -170,7 +166,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 		r.linkRegion("3\n")
 		r.answer("link-write.exit", "1")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "Putting the snapshot back failed: the link's relay region could not be written through the link service") || !strings.Contains(err.Error(), "run 'cyfr restore "+r.dir+"' again") {
+		if err == nil || !strings.Contains(err.Error(), "Putting the snapshot back failed: the link's relay region could not be written"+regionUnwritten+"") || !strings.Contains(err.Error(), "run 'cyfr restore "+r.dir+"' again") {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		if got := read(t, r.machineRegion()); got != "3\n" {
@@ -178,7 +174,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 		}
 		log := r.log()
 		if slices.ContainsFunc(log, func(line string) bool {
-			return strings.Contains(line, "mark_restore") || strings.HasPrefix(line, "ENGINE start")
+			return strings.Contains(line, testMark) || strings.HasPrefix(line, "ENGINE start")
 		}) {
 			t.Errorf("the restore went on past the failed write:\n%s", strings.Join(log, "\n"))
 		}

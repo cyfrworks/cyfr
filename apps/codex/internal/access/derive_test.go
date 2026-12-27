@@ -30,6 +30,13 @@ func TestDeriveVectors(t *testing.T) {
 			}
 			continue
 		}
+		if stated, _ := statedTrust(target); (target.Hops != "" || target.CIDRs != "") && checkTrust(stated) != nil {
+			// A trust this build's CYFR cannot hold to is refused.
+			if err == nil || err.Error() != checkTrust(stated).Error() {
+				t.Errorf("%s: %v, want the trust refused", v.Name, err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Errorf("%s: %v", v.Name, err)
 			continue

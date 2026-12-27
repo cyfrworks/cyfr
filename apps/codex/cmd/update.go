@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"iter"
 	"maps"
 	"os"
@@ -66,22 +65,9 @@ var updateCmd = &cobra.Command{
 	Use:         "update",
 	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderMay},
 	Short:       "Update this cyfr to the newest release, then CYFR to it",
-	Long: `Update this program to the newest release, then CYFR, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, to the program's release, in one command.
-
-The program: when the newest release is newer than this one, cyfr update installs it. The newest is the newest published release that is not a pre-release and, while none is published, the newest pre-release. A Homebrew cask install is updated through brew. Where the CYFR app is installed, whichever cyfr runs this, the app is updated by its own installer: its installer for this machine is downloaded and verified against the release's checksums.txt signed by the release workflow for that tag, then the elevation it needs is asked for, then the system's installer replaces it (apt for the DEB, which waits up to 15 minutes for another program that is installing software, the whole signed app for macOS, Windows Installer for the MSI), the running app closed as late as that installer allows, then the release its own cyfr answers is checked, and the app is opened again as it was (the box's own screen restarts on it). A cyfr installed any other way replaces its own file, once the release's archive for this platform verifies the same way; both downloads verify before anything changes. A refusal at any step leaves the app working at its release and CYFR untouched. It then goes on as the new program, which, where this machine's screen shows the CYFR in its folder ('cyfr access screen on'), writes the folder's files that show it again as this release writes them, with no sudo, and says so; the screen takes them at its next start. --version names the exact release to install instead, a pre-release or an older release included; a Homebrew install takes only its tap's release. A development build is not replaced. Where no CYFR is set up on this computer the update stops here. Where one is, the update first asks whether that CYFR can go on to the release, as step 2 below reads it: where its database was built by another schema, or its schema cannot be read, nothing is replaced, neither the program, the app nor CYFR. And with no terminal to confirm its update on and no --yes, nothing is replaced either, neither the program, the app nor the screen's files, wherever the update of that CYFR would have to ask: nothing changes, and the update says so.
-
-CYFR: first, at a terminal or with --yes, where .env names at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN a device this machine does not have, cyfr update empties both and says so, before anything else and whatever it is then answered or refused, since every start of the stack refuses such a line; taking the devices away removes nothing. Then, after steps 1 and 2 below, cyfr update shows what changes and asks to make the change (--yes makes it without asking; with no terminal and no --yes it shows the change and makes none; answered no, it changes nothing more than the program step did, which it names, and exits 0). A CYFR whose docker-compose.yml names this release already is not switched again, with no stop and no snapshot: its devices are written to .env as step 6 writes them, said first as step 2 says them, and where that first gives the Locus services both devices the update shows it and asks first, as it asks of a change; its stack is started as 'cyfr up' starts it and waited for whole, as step 6 waits, so an update run again after one whose services did not come up waits again; and a CYFR on a newer release than this cyfr, by its compose file's tags or by the release its cyfr reports (steps 3 and 4), is refused before the snapshot, since its database may not run under older code. A CYFR whose database another schema built is refused before the question and before the stack's lock, so the refusal changes nothing (step 2): a release runs only on a database its own schema built, the schema fingerprint its manifest carries, and there is no upgrade path between schemas. The change is one ceremony that changes nothing until the old stack is stopped and a snapshot of it is taken:
-
-1. Fetch the release's signed manifest (release.json) and verify it; a manifest that does not verify, one without a schema fingerprint (any release's before the fingerprint was carried), or no network access to it, refuses.
-2. Read docker-compose.yml, which the release's own replaces at the switch (step 6). It must hold the bundled stack: a service named cyfr and a service, under any name, whose image is ghcr.io/cyfrworks/cyfr-locus; one without either refuses, naming 'cyfr up --force', which lays it down again and starts CYFR. The offer names each managed image that changes, by its repository, and each image line that names no managed image (ghcr.io/cyfrworks/cyfr, ghcr.io/cyfrworks/cyfr-locus, the bundled Caddy or the bundled Tailscale), which the release's file does not keep, and, where this machine has both devices and .env does not name both (step 6), that the first start that runs each person's programs in a computer of their own removes the folder each program keeps, with its sign-in, or, where .env names both and this machine no longer has them, that a program whose folder was made in a person's own computer does not start until it has them again. Then read the schema fingerprint and the release of the cyfr that runs this CYFR, through the running cyfr or, when cyfr is stopped, offline in a one-off container of its image that mounts nothing, skips its entrypoint, has no network and never pulls, and refuse a fingerprint other than the manifest's, saying how to keep this CYFR and how to start over, a release newer than this one or an answer that does not read. Then compare docker-compose.yml with the one that release shipped, read from its verified scaffold, the image lines aside: a file you changed is said before anything stops, its differing lines (at most 12, no value of an environment line), that going on writes the release's file and the snapshot keeps yours, and, in a sentence of its own, each managed service whose volumes differ, since the stack would start without the data the folders you mount there hold. The update then asks 'Replace docker-compose.yml with release <version>'s and update this CYFR?' (on a hosting machine, 'update this machine?', adding that every CYFR it serves stops until the update ends, as its question does where nothing of the file is yours), the answer defaulting to no; --yes does not answer it, and with no terminal to ask on the update refuses with the same words. Nothing of your file is merged into the release's.
-3. While the stack still runs: read its configuration, naming the storage root it snapshots, fetch and verify the release's scaffold files (guides, WIT definitions, the seccomp profiles, the shipped Aqua prompts, its .env.example and its docker-compose.yml) without writing them, pull every image the release's docker-compose.yml manages by the manifest's digest, then read the database's live slots through the running cyfr, refusing a running cyfr on a newer release than this one and refusing while a server outside this stack holds a live slot, whatever its release. A restore that has not finished (CYFR_RESTORE_INCOMPLETE in .env) refuses, and so does a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. Then, on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the AppArmor profile built into this cyfr, by its name, which carries its content, offer it as 'cyfr up' does, before anything is changed: refused, or interrupted at sudo's password prompt, the stack runs on as it was.
-4. Cancel a tailnet join that waits for approval, then stop every service, timing each, and re-read the roster offline until no slot is live (at most one lease); one still live, or an image on a newer release than this one, restarts the old stack and refuses.
-5. Snapshot the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), every scaffold file the release manages as it stands, the keyring, .env and docker-compose.yml as it stands into backups/<UTC timestamp>/, snapshot.json last.
-6. Write the release's scaffold files and change .env by the .env.example the release this CYFR ran shipped and this release's, both read from the releases' verified scaffolds (the install's own .env.example is the one the first run (cyfr up) laid down, which no update replaces): remove each setting the old one shipped that the new one no longer declares, the names said (a setting the old .env.example never shipped is yours and stays); set each line that holds the old one's shipped value, where the new one ships another, to the new value, the names and values said; and name, leaving them as you set them, the lines that name as a host a service of the old release's docker-compose.yml that this release's does not run, in any form (a URL, a host and port, a list of them or of id=URL items), by key, line in .env as the update leaves it and the service named, never the value, with the edit that puts in that service's place the host this release's shipped value for the name names (set or commented in its .env.example), in the line or in its URL, keeping the rest of the line, or the advice to name a service it runs, and that CYFR cannot reach that host until each such line is changed and 'cyfr up' is run. A setting assigned more than once is yours: none of its lines changes, and it is named with its lines. No other value you set changes, and a CYFR on no release version changes none. Then write the release's docker-compose.yml in place of the project's, its managed image lines pinned to <image>:<version>@<digest> (Caddy and Tailscale keep their tags), and say once that the file it replaced, with any edits of yours, is the snapshot's compose part; a failure of any puts the scaffold files and .env back from the snapshot and starts the old stack again under its own file. Then name the release's AppArmor profile in .env (CYFR_LOCUS_APPARMOR) and write there the devices a person's computer of their own runs through as this machine had them when the update began, the ones its offer showed (CYFR_LOCUS_KVM and CYFR_LOCUS_TUN: /dev/kvm and /dev/net/tun where it has both, both empty where it lacks either), which the snapshot holds as it stood, and start the stack as every cyfr start runs, waiting for cyfr's health, then, under the head that start read, for every service of the stack it started, within one deadline 150 s on: healthy where it has a health check, running where it has none. A failure from here leaves the stack stopped and prints the services that did not come up with 'docker compose logs <service>', the refusal a service's boot logged, its '[Name] FATAL:' line, the snapshot and the restore command; old code never starts over migrated data. Once the stack is up, the profile .env named before is taken off the machine, through the sudo login the offer asked for, or its removal command is printed. The last lines say how to go back, and how many copies backups/ holds and how much room they take: an update removes none of them, nor any image.
-
-The update holds the stack's lock from before its first docker call to its end, after finishing a change an interrupted command left; every docker call it makes runs under that lock. Exit status 3: the update is done and the new release started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env names, not joined, or HTTPS off); the message says what to do. An interrupt before the stop changes nothing. From the stop until the switch, the running step finishes and the update ends as that step's failure would; an update killed in that time leaves the start of the old stack to the next cyfr command that takes the lock, which says so. Once the switch begins, the switch and the start run to their end, so the stack is never left half-switched; an interrupt then is reported, not acted on.`,
-	GroupID: "server",
-	Example: "  cyfr update\n  cyfr update --yes\n  cyfr update --version 0.6.0-alpha.1",
+	Long:        updateLong,
+	GroupID:     "server",
+	Example:     "  cyfr update\n  cyfr update --yes\n  cyfr update --version 0.6.0-alpha.1",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var o updateOptions
 		o.version, _ = cmd.Flags().GetString("version")
@@ -122,38 +108,12 @@ var (
 )
 
 const (
-	// rosterExpr reads who holds each file's lease through the running
-	// cyfr (Cyfr.Release.holders/0), beside the activations of the CYFRs it
-	// has open, so a holder that is none of them is a server outside this
-	// stack, a successor that took an opening's own row over included.
-	rosterExpr = `IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{owners: Enum.map(Cyfr.Instances.open_instances(), & &1.activation), release: Prima.Version.current(), slots: Cyfr.Release.holders()}))`
-	// liveSlotsExpr reads the same offline, in a container of the old image
-	// with nothing of the stack running; Cyfr.Release.holders/0 raises on
-	// any error, so an answer is a read.
-	liveSlotsExpr = `IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.holders()}))`
-	// schemaExpr reads the schema fingerprint of the cyfr code that runs
-	// this CYFR's database, through the running node or offline in a
-	// container of its image, and that code's release; a cyfr boots only on
-	// a database its own fingerprint built, so the code's answer is the
-	// database's.
-	schemaExpr = `IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current()); IO.puts("CYFR_RELEASE=" <> Prima.Version.current())`
-
 	pullTimeout       = 30 * time.Minute
 	composeRunTimeout = 2 * time.Minute
 	stopTimeout       = 10 * time.Minute
 	// startHealth bounds the wait for cyfr's health in an update's and a
 	// restore's start: a release's migrations run in that start.
 	startHealth = 900 * time.Second
-
-	// callsDetailDeleted is the release whose first opening of a database
-	// deletes every call stored before it and rebuilds the file
-	// (Arca.CallLog.retire/1), so an update of a CYFR on an older one says
-	// so before it asks.
-	callsDetailDeleted = "0.6.0-alpha.23"
-
-	// appWorkdir is the cyfr image's WORKDIR, against which the server
-	// expands a relative path setting.
-	appWorkdir = "/app"
 )
 
 // fetchVerifiedScaffold is the release's scaffold verified against its
@@ -165,12 +125,6 @@ func fetchVerifiedScaffold(version string) (scaffoldRelease, error) {
 	}
 	return r, nil
 }
-
-// stopOrder is the order the stop step stops services in: the proxies
-// first, then cyfr, then locus before the guard whose network namespace it
-// shares. A running service it does not name is stopped with the rest
-// after them, so a stack of other names stops whole.
-var stopOrder = []string{"caddy", "tailscale", "cyfr", "locus", "locus-guard"}
 
 // managedRepositories are the repositories the release's manifest carries a
 // digest for, normalized as Docker normalizes a reference.
@@ -209,8 +163,10 @@ var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // names are the release's own file's to choose.
 func stackLacks(services *yaml.Node) []string {
 	var lacks []string
-	if mapValue(services, "cyfr") == nil {
-		lacks = append(lacks, "a service named cyfr")
+	for _, name := range requiredServices {
+		if mapValue(services, name) == nil {
+			lacks = append(lacks, "a service named "+name)
+		}
 	}
 	for i := 1; i < len(services.Content); i += 2 {
 		node := serviceImage(services.Content[i], 0)
@@ -822,7 +778,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 			return "", "", "", engineFailure(err)
 		}
 	}
-	if err := u.readSchema(u.compose.serviceImage("cyfr")); err != nil {
+	if err := u.readSchema(u.compose.serviceImage(access.CyfrService)); err != nil {
 		return "", "", "", err
 	}
 	if err := u.refuseNewer(u.leaving, "runs"); err != nil {
@@ -954,10 +910,6 @@ func (u *updater) mustKnow(edited bool) []string {
 	}
 	return says
 }
-
-// deletesCallDetail is whether the new release's first opening of the
-// database deletes the stored detail of earlier calls (callsDetailDeleted).
-func (u *updater) deletesCallDetail() bool { return release.IsNewer(callsDetailDeleted, u.leaving) }
 
 // changedSinceOffer refuses a change the CYFR app confirmed that is not the
 // one its offer read.
@@ -1470,7 +1422,7 @@ func (p *composePlan) serviceImage(service string) string {
 
 func (p *composePlan) cyfrImage() string {
 	for _, line := range p.managed {
-		if line.service == "cyfr" {
+		if line.service == access.CyfrService {
 			return line.value
 		}
 	}
@@ -1631,15 +1583,15 @@ func checkRewrite(data []byte, managed []imageLine) error {
 
 // ---- docker ------------------------------------------------------------------
 
-// offlineEval answers the compose arguments that run expr through
-// `bin/cyfr eval` in a one-off cyfr container with nothing of the stack
+// offlineEval answers the compose arguments that ask expr (offlineCommand)
+// in a one-off container of CYFR's service with nothing of the stack
 // running, each of offlineEnv set in it.
 func (u *updater) offlineEval(ctx context.Context, expr string) ([]string, error) {
 	args := []string{"run", "--rm", "--no-deps", "-T"}
 	for _, setting := range u.offlineEnv {
 		args = append(args, "-e", setting)
 	}
-	return u.composeArgs(ctx, append(args, "cyfr", "bin/cyfr", "eval", expr)...)
+	return u.composeArgs(ctx, append(args, offlineCommand(expr)...)...)
 }
 
 // composeArgs answers the arguments of the compose command args under the
@@ -1723,8 +1675,8 @@ func (u *updater) configOutput(ctx context.Context, full ...string) (string, err
 	res, err := u.engine.Docker().Run(ctx, access.Call{Args: full, Deadline: callDeadline(ctx)})
 	var config composeConfig
 	if json.Unmarshal(res.Stdout, &config) == nil {
-		for _, name := range []string{keyringVar, "CYFR_SECRET_KEY_BASE"} {
-			if v := config.Services["cyfr"].Environment[name]; v != nil && strings.TrimSpace(*v) != "" {
+		for _, name := range serviceSecrets {
+			if v := config.Services[access.CyfrService].Environment[name]; v != nil && strings.TrimSpace(*v) != "" {
 				u.redactor().Hold(*v)
 			}
 		}
@@ -1954,164 +1906,9 @@ func (svc composeService) mounts() ([]composeMount, error) {
 	return mounts, nil
 }
 
-// readConfig reads cyfr's effective environment and mounts from compose and
-// derives what the snapshot copies, refusing a setting it cannot snapshot
-// and, for an update, one without the CYFR's id, which the release it
-// starts refuses.
-func (u *updater) readConfig() error {
-	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
-	defer cancel()
-	args, err := u.composeArgs(ctx, "config", "--format", "json")
-	if err != nil {
-		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
-	}
-	raw, err := u.configOutput(ctx, args...)
-	if err != nil {
-		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
-	}
-	var config composeConfig
-	if err := json.Unmarshal([]byte(raw), &config); err != nil {
-		return fmt.Errorf("docker compose's configuration did not read as JSON; %s", u.unchanged(nothingWasChanged))
-	}
-	cyfr, ok := config.Services["cyfr"]
-	if !ok {
-		return fmt.Errorf("the stack's configuration has no cyfr service; %s", u.unchanged(nothingWasChanged))
-	}
-	if len(cyfr.VolumesFrom) > 0 {
-		return fmt.Errorf("the cyfr service mounts the volumes of %s (volumes_from), which cyfr %s cannot place, so it cannot snapshot the storage root; %s", strings.Join(cyfr.VolumesFrom, ", "), u.command, u.unchanged(nothingWasChanged))
-	}
-	mounts, err := cyfr.mounts()
-	if err != nil {
-		return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasChanged))
-	}
-	env := func(name string) string { return serviceSetting(cyfr.Environment, name) }
-	if snapshot := env(restoreBarrier); snapshot != "" {
-		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in .env), so CYFR may hold the snapshot's data undeclared; run 'cyfr restore %s' again before cyfr %s; %s", snapshot, restoreBarrier, snapshot, u.command, u.unchanged(nothingWasChanged))
-	}
-	containerToHost := func(p string) (string, bool) { return mountedHost(mounts, p) }
-	c := &stackConfig{image: cyfr.Image, mounts: config.resolve(mounts)}
-	kept, problem := keptIn(config)
-	if problem != "" {
-		return fmt.Errorf("%s, so cyfr %s cannot snapshot them; %s", strings.ToUpper(problem[:1])+problem[1:], u.command, u.unchanged(nothingWasChanged))
-	}
-	c.kept = kept
-	// nestedMounts answers every mount whose target lies strictly under the
-	// container path root, shallower first, refusing one that is not a bind:
-	// its bytes are no host directory the snapshot can copy.
-	nestedMounts := func(root string) ([]storageMount, error) {
-		var nested []storageMount
-		for _, n := range mountsUnder(mounts, root) {
-			v, target := n.mount, path.Clean(n.mount.Target)
-			if v.Type != "bind" || v.Source == "" {
-				return nil, fmt.Errorf("The storage root %s has a %s mount at %s, which cyfr %s cannot snapshot; %s", root, v.Type, target, u.command, u.unchanged(nothingWasChanged))
-			}
-			nested = append(nested, storageMount{rel: n.rel, host: resolvedOr(v.Source)})
-		}
-		sortByDepth(nested)
-		return nested, nil
-	}
-	settingPath := func(name, fallback string) (string, error) {
-		value, ok := settingPathIn(cyfr.Environment, name, fallback)
-		if !ok {
-			return "", fmt.Errorf("%s is set but blank; %s", name, u.unchanged(nothingWasChanged))
-		}
-		return value, nil
-	}
-
-	dataPath, err := settingPath("CYFR_DATA_PATH", "data")
-	if err != nil {
-		return err
-	}
-	if c.enterprise, err = enterpriseMachine(".env", u.unchanged(nothingWasChanged)); err != nil {
-		return err
-	}
-	if !c.enterprise {
-		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
-		if err != nil {
-			return err
-		}
-		if _, ok := containerToHost(dbPath); !ok {
-			return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", dbPath, u.command, u.unchanged(nothingWasChanged))
-		}
-		c.dbPath = dbPath
-	}
-	switch storage := strings.ToLower(env("CYFR_STORAGE")); storage {
-	case "", "local":
-		c.storage = "local"
-		host, ok := containerToHost(dataPath)
-		if !ok {
-			return fmt.Errorf("The storage root %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", dataPath, u.command, u.unchanged(nothingWasChanged))
-		}
-		c.dataPath = dataPath
-		nested, err := nestedMounts(dataPath)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(u.out, "Storage root %s is %s on the host.\n", dataPath, resolvedOr(host))
-		for _, n := range nested {
-			fmt.Fprintf(u.out, "  %s is %s on the host.\n", path.Join(dataPath, n.rel), n.host)
-		}
-	case "s3":
-		c.storage, c.hostState = "s3", path.Join(dataPath, hostPart)
-		if _, ok := containerToHost(c.hostState); !ok {
-			return fmt.Errorf("The host's state %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", c.hostState, u.command, u.unchanged(nothingWasChanged))
-		}
-		if c.enterprise {
-			c.cyfrs = path.Join(dataPath, cyfrsPart)
-			if _, ok := containerToHost(c.cyfrs); !ok {
-				return fmt.Errorf("The CYFRs' folder %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", c.cyfrs, u.command, u.unchanged(nothingWasChanged))
-			}
-		}
-	default:
-		return fmt.Errorf("CYFR_STORAGE=%s is neither local nor s3; %s", storage, u.unchanged(nothingWasChanged))
-	}
-
-	// The keyring file is a dotenv file written by the engine's editor, so
-	// access.ReadEnvValues reads the value back exactly. The keyring is
-	// the one key to a CYFR's data: nothing derives it, and no other
-	// setting stands in for it.
-	// An enterprise machine's CYFRs each keep their keyring in their own
-	// secrets folder, under the storage root, and have their own ids.
-	if !c.enterprise {
-		ring := cyfr.Environment[keyringVar]
-		if ring == nil || strings.TrimSpace(*ring) == "" {
-			return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; %s. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, u.unchanged(nothingWasChanged), keyringVar, u.command)
-		}
-		keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
-		if err != nil {
-			return engineFailure(err)
-		}
-		c.keyring = string(keyringText)
-	}
-	// The CYFR's id, which init mints into a new .env alone: the release
-	// an update starts refuses its boot without it, so the update refuses
-	// before anything stops. A backup starts no other release.
-	if u.command == "update" && !c.enterprise && env(instanceIDVar) == "" {
-		return fmt.Errorf("%s is not set for cyfr, and release %s does not start without it; %s. Set %s to this CYFR's id, the one its database records, or a new one (`openssl rand 10 | base32 | tr A-Z a-z`) where it records none, and run 'cyfr update' again", instanceIDVar, u.version, u.unchanged(nothingWasChanged), instanceIDVar)
-	}
-	if f, err := os.Open(".env"); err != nil {
-		return fmt.Errorf("cyfr %s cannot read .env (%v), which the snapshot copies; %s", u.command, err, u.unchanged(nothingWasChanged))
-	} else {
-		f.Close()
-	}
-	if c.image == "" {
-		return fmt.Errorf("the cyfr service names no image, through which cyfr %s reads its storage; %s", u.command, u.unchanged(nothingWasChanged))
-	}
-	if project, err := os.Getwd(); err == nil {
-		c.state = stateIn(c.mounts, resolvedOr(filepath.Join(project, ".cyfr")))
-	}
-	u.config = c
-	return nil
-}
-
 // keyringVar is the setting holding the keys to a CYFR's data, which the
 // snapshot's keyring file carries.
 const keyringVar = "CYFR_CRYPTO_KEYRING"
-
-// cyfrsPart is an enterprise machine's CYFRs' folder under the storage
-// root, cyfrs/<id>/ each, and on S3 storage the snapshot's part that
-// copies it (stackConfig.cyfrs).
-const cyfrsPart = "cyfrs"
 
 // s3OutsideSnapshot is the stated limit of a snapshot of a cell whose store
 // is S3.
@@ -2124,22 +1921,6 @@ func serviceSetting(environment map[string]*string, name string) string {
 		return strings.TrimSpace(*value)
 	}
 	return ""
-}
-
-// settingPathIn answers the container path a path setting names, fallback
-// when it is unset, a relative one against the image's WORKDIR; ok is false
-// for a setting that is set but blank.
-func settingPathIn(environment map[string]*string, name, fallback string) (string, bool) {
-	value := fallback
-	if raw := environment[name]; raw != nil {
-		if value = strings.TrimSpace(*raw); value == "" {
-			return "", false
-		}
-	}
-	if !path.IsAbs(value) {
-		value = path.Join(appWorkdir, value)
-	}
-	return path.Clean(value), true
 }
 
 // mountedHost maps a container path through the mount whose target is its
@@ -2264,7 +2045,11 @@ func (u *updater) writeScaffold() error {
 	if err := u.scaffold.Write(true); err != nil {
 		return fmt.Errorf("Writing the scaffold files failed (%v)", err)
 	}
-	fmt.Fprintf(u.out, "Scaffold files updated (%s, wit/, aqua/).\n", strings.Join(scaffold.Guides, ", "))
+	shipped := slices.Clone(scaffold.Guides)
+	for _, folder := range scaffold.Folders {
+		shipped = append(shipped, folder+"/")
+	}
+	fmt.Fprintf(u.out, "Scaffold files updated (%s).\n", strings.Join(shipped, ", "))
 	// The release's compose file names its profile through .env, which the
 	// snapshot holds as it stood, for a revert to put back.
 	held, err := access.ReadEnvValues(".env")
@@ -2863,83 +2648,9 @@ func startOver(rel string) string {
 	return fmt.Sprintf("To start over on release %s, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release %s with: %s | CYFR_VERSION=%s sh", rel, rel, installScript, rel)
 }
 
-// noDatabase is whether CYFR's folder, the working directory, is seen to hold
-// no database: none where its first boot makes one (neverBooted), nor a
-// hosting machine's CYFRs. It is false where the compose files may put it
-// elsewhere, or it cannot be looked for.
-func noDatabase() bool {
-	_, override, err := access.DefaultFiles(".")
-	compose, _ := os.ReadFile("docker-compose.yml")
-	if err != nil || override != "" || !dataMount.Match(compose) ||
-		bytes.Contains(compose, []byte("CYFR_DATA_PATH")) || bytes.Contains(compose, []byte("CYFR_DATABASE_PATH")) {
-		return false
-	}
-	_, err = os.Lstat(filepath.Join("data", cyfrsPart))
-	return errors.Is(err, fs.ErrNotExist) && neverBooted()
-}
-
-// dataMount is the shipped compose file's mount of data/, the whole entry on
-// a line of its own: ../data is another folder.
-var dataMount = regexp.MustCompile(`(?m)^ *- \./data:/app/data$`)
-
 // errNothingToAsk is readRunningSchema's answer where no cyfr runs and
 // nothing stopped is to be asked.
 var errNothingToAsk = errors.New("no cyfr is there to ask its schema")
-
-// readRunningSchema answers schemaExpr's output from this directory's
-// cyfr: through its running container, found by the compose project's
-// labels, or, with none running, offline from image, the image its compose
-// file names, unless it is own, this cyfr's release's, there is none, or there
-// is no database (errNothingToAsk). An own cyfr that runs and does not answer
-// has nothing to say against its release either.
-func readRunningSchema(ctx context.Context, image string, own bool) (string, error) {
-	project := access.ProjectName(".")
-	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service=cyfr", "--filter", "status=running")
-	if err != nil {
-		return "", err
-	}
-	var output string
-	switch running := strings.Fields(ids); {
-	case len(running) > 1:
-		return "", fmt.Errorf("%d cyfr containers of CYFR's folder run", len(running))
-	case len(running) == 1:
-		output, err = schemaDocker(ctx, nil, "exec", running[0], "bin/cyfr", "rpc", schemaExpr)
-		if err != nil && own && ctx.Err() == nil {
-			err = errNothingToAsk
-		}
-	case own || image == "" || noDatabase():
-		return "", errNothingToAsk
-	default:
-		// The release's runtime configuration needs a browser address, a
-		// key base, a keyring and a tunnel key's public half to load; the
-		// key base and the keyring are throwaways, given through the
-		// environment so they are on no argv, and the public half one too,
-		// which names no address this read serves. The read opens no data.
-		key := make([]byte, 48+32)
-		if _, err := rand.Read(key); err != nil {
-			return "", err
-		}
-		ring, keyErr := generateKeyring()
-		if keyErr != nil {
-			return "", keyErr
-		}
-		// The container is named, so it is removed by its name however the
-		// read ends: a cancelled or timed-out docker client leaves the
-		// container running. Its own timeout bounds it when cyfr dies
-		// before it can remove it.
-		name := schemaContainerName()
-		defer removeSchemaContainer(name)
-		output, err = schemaDocker(ctx, []string{"CYFR_SECRET_KEY_BASE=" + hex.EncodeToString(key[:48]), keyringVar + "=" + ring, "CYFR_LINK_PUBLIC=" + hex.EncodeToString(key[48:])},
-			access.ContainerRun("--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only", "--user", "app",
-				"--entrypoint", "/usr/bin/timeout", "-e", "CYFR_BROWSER=none", "-e", "CYFR_SECRET_KEY_BASE", "-e", keyringVar, "-e", "CYFR_LINK_PUBLIC",
-				image, schemaReadLife, "/app/bin/cyfr", "eval", schemaExpr)...)
-	}
-	return output, err
-}
-
-// schemaReadLife bounds the offline read's container from inside, in
-// seconds, within composeRunTimeout, the read's own bound.
-const schemaReadLife = "90"
 
 // schemaContainerName names one offline read's container; a variable so
 // a test names it.
@@ -3021,10 +2732,10 @@ func (u *updater) readRoster() error {
 	if err := u.listRunning(ctx); err != nil {
 		return err
 	}
-	if !slices.Contains(u.running, "cyfr") {
+	if !slices.Contains(u.running, access.CyfrService) {
 		return nil
 	}
-	output, err := u.composeOutput(ctx, "exec", "-T", "cyfr", "bin/cyfr", "rpc", rosterExpr)
+	output, err := u.composeOutput(ctx, append([]string{"exec", "-T"}, runningCommand(rosterExpr)...)...)
 	if err != nil {
 		return fmt.Errorf("cyfr update could not read the roster of live slots through the running cyfr (%v); %s", err, u.unchanged(nothingWasChanged))
 	}

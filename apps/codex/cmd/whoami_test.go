@@ -1,49 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+//go:build !cyfr_v2
+
 package cmd
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/cyfr/codex/internal/ops"
 )
-
-// captureStdout redirects os.Stdout+os.Stderr for the duration of fn and
-// returns their combined output. Simplest way to snapshot renderWhoami
-// since it writes to fmt.Println (stdout) and fmt.Fprintln(os.Stderr, ...).
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-
-	origStdout := os.Stdout
-	origStderr := os.Stderr
-
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	fn()
-
-	wOut.Close()
-	wErr.Close()
-	os.Stdout = origStdout
-	os.Stderr = origStderr
-
-	var outBuf, errBuf bytes.Buffer
-	_, _ = io.Copy(&outBuf, rOut)
-	_, _ = io.Copy(&errBuf, rErr)
-
-	return outBuf.String() + errBuf.String()
-}
 
 // whoamiSession reads a session.whoami answer as the command reads one.
 func whoamiSession(t *testing.T, answer string) ops.SessionWhoamiAnswer {

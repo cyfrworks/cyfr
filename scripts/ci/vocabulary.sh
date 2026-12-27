@@ -288,8 +288,8 @@ assert_spelling docker-compose.yml './aqua:/app/seed/aqua'
 assert_spelling Dockerfile 'CYFR_SEED_PATH=/app/seed'
 assert_spelling Dockerfile 'COPY seed/entries/'
 assert_spelling docker-entrypoint.sh '/app/seed/aqua'
-assert_spelling apps/codex/cmd/lifecycle.go '"data"'
-assert_spelling apps/codex/cmd/lifecycle.go '"aqua"'
+assert_spelling apps/codex/cmd/first_run_v1.go '"data"'
+assert_spelling apps/codex/cmd/first_run_v1.go '"aqua"'
 assert_spelling scripts/scaffold-tarball.sh '-C seed aqua'
 # The prose surfaces (README.md, the six guides, the CYFR app's chooser
 # and the access vector's words and refusal templates, which `cyfr`

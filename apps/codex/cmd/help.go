@@ -6,7 +6,6 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/cyfr/codex/internal/ops"
 	"github.com/spf13/cobra"
 )
 
@@ -17,29 +16,6 @@ import (
 // listed only when it can happen to someone. The facts stay and the
 // mechanism goes, in plain words: CYFR and Aqua, never home, hub, cell,
 // node, door or glass. A refusal over a security condition keeps its fix.
-
-// groupCommandOrder defines the display order within each help group.
-// Every registered command must appear in its group.
-var groupCommandOrder = map[string][]string{
-	"server":   {"setup", "up", "access", "down", "update", "backup", "restore", "uninstall", "apparmor-profile"},
-	"identity": {"whoami", "status", "athanor"},
-	"entries": {
-		"new", "build", "search", "list", "inspect", "pull",
-		"run", "fork", "remove", "schedule",
-	},
-	"security": {"key", "webhook"},
-	"admin": {
-		"log", "decision", "retention", "aqua", "programs", "connections", "registry",
-		"notify", "context", "call",
-	},
-}
-
-// groupWords are the words a help group says first, each a sentence of
-// Prima.Glossary's (ops.Glossary): a person meets them here before any
-// command that uses them.
-var groupWords = map[string][]string{
-	"entries": {"compendium", "entry", "reagent", "tincture"},
-}
 
 // customUsage renders the help output with commands ordered by workflow
 // within each group, rather than Cobra's default alphabetical sorting.
@@ -77,10 +53,11 @@ func customUsage(cmd *cobra.Command) error {
 		}
 		ordered := orderCommands(cmds, g.ID)
 		fmt.Fprintf(out, "%s\n", g.Title)
-		for _, word := range groupWords[g.ID] {
-			fmt.Fprintf(out, "  %s\n", ops.Glossary[word])
+		words := groupWords(g.ID)
+		for _, word := range words {
+			fmt.Fprintf(out, "  %s\n", word)
 		}
-		if len(groupWords[g.ID]) > 0 {
+		if len(words) > 0 {
 			fmt.Fprintln(out)
 		}
 		for _, c := range ordered {

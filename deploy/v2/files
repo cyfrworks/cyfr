@@ -11,4 +11,3 @@ apps/locus/keeper/seccomp/keeper.json
 deploy/v2/Caddyfile
 deploy/v2/docker-compose.yml
 deploy/v2/prepare.sh
-docker-compose.yml

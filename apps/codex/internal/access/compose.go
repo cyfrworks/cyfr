@@ -13,19 +13,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-// The services the engine names: cyfr itself, and the tailnet proxy
-// whose Serve configuration it writes. Every other access service comes
-// from the head's profiles.
-const (
-	cyfrService  = "cyfr"
-	serveService = "tailscale"
-)
+// serveService is the tailnet proxy whose Serve configuration the engine
+// writes. It names no service beside it but CYFR's own (CyfrService): every
+// other access service comes from the head's profiles.
+const serveService = "tailscale"
 
 // selection is the explicit compose selection of head h over files: the
 // project, the files, the project directory and every profile of h.
@@ -43,59 +39,22 @@ func (e *Engine) selection(files []string, h Head) []string {
 
 // flatten is `docker compose config` of h over the default file set: the
 // configuration compose would run for h's selection, .env's values
-// inlined. With proxy it is read again with proxyOverlay over the set.
+// inlined. Where the head's own compose file goes over the set (overlaid),
+// it is read again with that file last.
 func (e *Engine) flatten(ctx context.Context, h Head) ([]byte, error) {
 	content, err := e.readConfig(ctx, h, nil, "config")
-	if err != nil || h.Browser != BrowserProxy {
+	if err != nil || !overlaid(h) {
 		return content, err
 	}
 	c, err := parseConfig(content)
 	if err != nil {
 		return nil, err
 	}
-	overlay, err := proxyOverlay(h, cyfrEnv(c)["CYFR_BIND_ADDRESS"])
+	overlay, err := e.overlay(h, c)
 	if err != nil {
 		return nil, err
 	}
 	return e.readConfig(ctx, h, overlay, "config")
-}
-
-// proxyOverlay is the compose file, read last, that publishes the proxy
-// listener for proxy, the one kind whose proxy is outside the stack. No
-// other kind publishes it, so only proxy lets anything outside the stack
-// send the proxy listener forwarded headers it trusts.
-//
-//   - It publishes the proxy listener's port at the head's CYFR_PROXY_PUBLISH,
-//     an IPv4 loopback address of this machine.
-//   - The listener binds the loopback listener's own address, bind, on
-//     the stack's default network: Docker publishes a port at the
-//     container's address on that network, and the edge network's,
-//     which the listener binds for Caddy and Tailscale, receives nothing
-//     published. No other container joins the default network. A stack
-//     whose cyfr service names no such address is refused: the
-//     publication would reach no listener.
-//   - CYFR_TRUSTED_PROXY_CIDRS is .env's alone: the stack's default names
-//     Caddy's and Tailscale's addresses, which do not run with proxy, and
-//     would stand in for the trust proxy requires .env to state.
-func proxyOverlay(h Head, bind string) ([]byte, error) {
-	published, err := publishOf(h.Publish, h.Port)
-	if err != nil {
-		return nil, err
-	}
-	if bind == "" {
-		return nil, fmt.Errorf("access: the stack's %s service names no CYFR_BIND_ADDRESS, the address its proxy listener is published at with proxy, so CYFR cannot be reached through your proxy. Nothing started. Give the %s service the shipped docker-compose.yml's CYFR_BIND_ADDRESS", cyfrService, cyfrService)
-	}
-	overlay := map[string]any{"services": map[string]any{cyfrService: map[string]any{
-		"ports": []map[string]any{{
-			"host_ip": published.Address, "published": strconv.Itoa(published.Port),
-			"target": "${CYFR_PROXY_PORT:-4001}", "protocol": "tcp",
-		}},
-		"environment": map[string]string{
-			"CYFR_PROXY_BIND_ADDRESS":  bind,
-			"CYFR_TRUSTED_PROXY_CIDRS": "${CYFR_TRUSTED_PROXY_CIDRS:-}",
-		},
-	}}}
-	return yaml.Marshal(overlay)
 }
 
 // declaredProfiles is DeclaredProfiles: `docker compose config --profiles`
@@ -260,17 +219,21 @@ type config struct {
 		Environment map[string]*string `yaml:"environment"`
 		Ports       []publication      `yaml:"ports"`
 		NetworkMode string             `yaml:"network_mode"`
+		Networks    map[string]struct {
+			IPv4Address string `yaml:"ipv4_address"`
+		} `yaml:"networks"`
 	} `yaml:"services"`
 	// Networks are the subnets the stack fixes (heldBy).
 	Networks networks `yaml:"networks"`
 }
 
 // networks are a compose file's networks, by name, with the subnets each
-// fixes.
+// fixes and the gateways.
 type networks map[string]struct {
 	Ipam struct {
 		Config []struct {
-			Subnet string `yaml:"subnet"`
+			Subnet  string `yaml:"subnet"`
+			Gateway string `yaml:"gateway"`
 		} `yaml:"config"`
 	} `yaml:"ipam"`
 }
@@ -295,74 +258,6 @@ func (p publication) String() string {
 		published = "a port Docker picks"
 	}
 	return fmt.Sprintf("%d/%s on %s at %s", p.Target, cmp.Or(p.Protocol, "tcp"), host, published)
-}
-
-// checkPublished holds cyfr's final published ports, whatever file put
-// them there, to what b's kind allows, judged by the listener each
-// binding reaches: a binding reaches the listener on its target port. The
-// loopback listener is every kind's; the proxy listener, the one whose
-// forwarded headers are trusted, exists with a browser address alone.
-//
-//   - With proxy, cyfr publishes exactly two bindings: the loopback
-//     listener once on this machine's 127.0.0.1, and the proxy listener
-//     once at CYFR_PROXY_PUBLISH. Nothing else, and neither is missing.
-//     Its two listeners bind one address (proxyOverlay), so they cannot
-//     share a port; if they did, no binding could be told apart, and it
-//     is refused.
-//   - With tailnet and domain, no binding reaches the proxy listener alone.
-//     Where the two listeners share a port number at different addresses,
-//     which the boot allows, the configuration cannot tell which a binding
-//     of that port reaches (Docker publishes at the address of the
-//     container's gateway network, which the flattened file does not
-//     settle): such a binding stands.
-//   - With none there is no proxy listener, and every binding stands.
-//
-// A cyfr service in the host's network is refused whatever the kind:
-// there Docker publishes nothing and every listener is on the host's own
-// addresses, so no publication holds.
-func checkPublished(c config, b Boot) error {
-	if mode := c.Services[cyfrService].NetworkMode; mode == "host" {
-		return fmt.Errorf("access: the stack's cyfr service runs in the host's network (network_mode: host), where Docker publishes no port and CYFR's listeners are on the host's own addresses, so neither is held to its publication. Nothing started. Remove network_mode from the cyfr service")
-	}
-	refused := func(p publication, why string) error {
-		return fmt.Errorf("access: the stack's configuration publishes cyfr's port %s, and %s. Nothing started. Remove that publication from the compose file that adds it", p, why)
-	}
-	loopback := func(p publication) bool { return p.Target == b.Loopback.Port }
-	proxy := func(p publication) bool { return b.Proxy != nil && p.Target == b.Proxy.Port }
-	tcp := func(p publication) bool { return cmp.Or(p.Protocol, "tcp") == "tcp" }
-	ports := c.Services[cyfrService].Ports
-	if b.Published == nil {
-		for _, p := range ports {
-			if proxy(p) && !loopback(p) && tcp(p) {
-				return refused(p, "the proxy listener, whose forwarded headers are trusted, is published only with CYFR_BROWSER=proxy, at CYFR_PROXY_PUBLISH")
-			}
-		}
-		return nil
-	}
-	if b.Proxy.Port == b.Loopback.Port {
-		return fmt.Errorf("access: cyfr's loopback listener and proxy listener both take port %d, so no publication of that port can be told to reach the one and not the other. Nothing started. Give CYFR_PORT and CYFR_PROXY_PORT different ports", b.Loopback.Port)
-	}
-	only := "with proxy cyfr publishes its loopback listener once on 127.0.0.1 and its proxy listener once at CYFR_PROXY_PUBLISH, " + b.Published.Address + ":" + strconv.Itoa(b.Published.Port) + ", and nothing else"
-	var loopbacks, proxies int
-	for _, p := range ports {
-		switch {
-		case !tcp(p):
-			return refused(p, only)
-		case loopback(p) && p.HostIP == "127.0.0.1" && loopbacks == 0:
-			loopbacks++
-		case proxy(p) && p.HostIP == b.Published.Address && p.Published == strconv.Itoa(b.Published.Port) && proxies == 0:
-			proxies++
-		default:
-			return refused(p, only)
-		}
-	}
-	switch {
-	case loopbacks == 0:
-		return fmt.Errorf("access: the stack's configuration does not publish cyfr's loopback listener on this machine's 127.0.0.1, which %s. Nothing started", only)
-	case proxies == 0:
-		return fmt.Errorf("access: the stack's configuration does not publish cyfr's proxy listener at CYFR_PROXY_PUBLISH, %s:%d, so your proxy cannot reach it. Nothing started", b.Published.Address, b.Published.Port)
-	}
-	return nil
 }
 
 var yamlLine = regexp.MustCompile(`line ([0-9]+)`)
@@ -467,7 +362,7 @@ func (e *Engine) checkEffective(h Head, content []byte) error {
 	if env != nil {
 		file = env.values()
 	}
-	b, err := ResolveBoot(BootInput{File: file, Process: cyfrEnv(c), Release: true})
+	b, err := ResolveBoot(BootInput{File: file, Process: bootEnv(file, c), Release: true})
 	if err != nil {
 		return err
 	}
@@ -517,7 +412,7 @@ func (e *Engine) checkProvenance() ([]string, error) {
 			return nil, err
 		}
 	}
-	if !p.envFile {
+	if readsEnvFile && !p.envFile {
 		// The file to fix is the first that defines cyfr, where the
 		// shipped stack gives it .env.
 		file := files[0]

@@ -6,6 +6,7 @@ package cmd
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -41,92 +42,22 @@ func (s *updateScenario) stackReads() []string {
 	return reads
 }
 
-// stackRun is the start of the scenario's read through the stack that
-// runs program, its name NAME: every mount of the cyfr service, read only.
-func (s *updateScenario) stackRun(stdin bool, program string) string {
-	line := "run --ulimit core=1:1 --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
-	if stdin {
-		line += " -i"
-	}
-	return line + " --entrypoint " + program +
-		" --mount type=bind,source=" + filepath.Join(s.project, "data") + ",target=/app/data,readonly" +
-		" --mount type=bind,source=" + filepath.Join(s.project, "aqua") + ",target=/app/seed/aqua,readonly " + stackImage
-}
-
-// placeReads are the scenario's reads through the stack before the stop,
-// which place the database.
-func (s *updateScenario) placeReads() []string {
-	return []string{
-		s.stackRun(false, "realpath") + " -e -- /app/data/cyfr.db",
-		s.stackRun(false, "find") + ` /app/data -maxdepth 1 -printf %D %i %y %s %p\0`,
-	}
-}
-
-// roomRead is the scenario's read through the stack, before the stop,
-// that measures what the snapshot will take of the storage root.
-func (s *updateScenario) roomRead() string {
-	return s.stackRun(false, "du") + " -s -c -B1 -- /app/data"
-}
-
-// snapshotReads are the scenario's reads through the stack for the
-// snapshot: the storage root's listing, the database's archive and the
-// storage's.
-func (s *updateScenario) snapshotReads() []string {
-	return []string{
-		s.stackRun(false, "find") + ` /app/data -printf %D %i %y %s %p\0`,
-		s.stackRun(false, "tar") + " --dereference --hard-dereference -C / -cf - -- app/data/cyfr.db app/data/cyfr.db-wal",
-		s.stackRun(true, "tar") + " --hard-dereference --no-recursion --null --verbatim-files-from -C / -cf - -T -",
-	}
-}
-
-// The snapshot reads the storage through one-off containers of the image
-// the cyfr service runs, each mount of the service read only, never
-// pulling, with no network or log, as the container's root holding no
-// capability but reading past permissions, its entrypoint skipped: before
-// the stop it resolves the database's links (realpath) and looks at it;
-// after it, it lists the storage root, archives the database and its log,
-// and archives the storage root by the list it made.
-func TestTheSnapshotReadsTheStorageThroughTheStack(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.backupScaffold()
-	if out, err := s.backup(); err != nil {
-		t.Fatalf("cyfr backup answered %v\n%s", err, out)
-	}
-	want := append(append(s.placeReads(), s.roomRead()), s.snapshotReads()...)
-	if got := s.stackReads(); !slices.Equal(got, want) {
-		t.Errorf("the snapshot read the storage with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	log := s.log()
-	if placed, stopped := slices.IndexFunc(log, func(l string) bool { return strings.Contains(l, "--entrypoint realpath") }), at(log, profiles+"stop"); placed < 0 || stopped < placed {
-		t.Errorf("the database was not placed before the stop:\n%s", strings.Join(log, "\n"))
-	}
-	// Each read asks that its container not outlive it, by the name it
-	// runs under; no other call of the backup asks it.
-	for _, c := range s.engine.calls {
-		name := ""
-		if i := slices.Index(c.Args, "--name"); i >= 0 && stackReadCall(c.Args) {
-			name = c.Args[i+1]
-		}
-		if c.RemoveOnEnd != name {
-			t.Errorf("docker %s asks to remove %q, want %q", strings.Join(c.Args, " "), c.RemoveOnEnd, name)
-		}
-	}
-}
-
-// archive is a tar stream of entries, each written as given.
+// archive is a tar stream of entries, each written as given, a file holding
+// what storageFiles has by its name.
 func archive(t *testing.T, entries ...*tar.Header) string {
 	t.Helper()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for _, h := range entries {
+		content := cmp.Or(storageFiles[h.Name], "bytes")
 		if h.Typeflag == tar.TypeReg && h.Size == 0 {
-			h.Size = int64(len("bytes"))
+			h.Size = int64(len(content))
 		}
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
 		}
 		if h.Typeflag == tar.TypeReg {
-			tw.Write([]byte("bytes"))
+			tw.Write([]byte(content))
 		}
 	}
 	if err := tw.Close(); err != nil {
@@ -141,7 +72,7 @@ func archive(t *testing.T, entries ...*tar.Header) string {
 // stream made before it each fail the snapshot, writing nothing outside
 // the snapshot's folder; a device or a pipe is skipped and said.
 func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
-	root := &tar.Header{Name: "app/data/", Typeflag: tar.TypeDir, Mode: 0o755}
+	root := &tar.Header{Name: storageAt + "/", Typeflag: tar.TypeDir, Mode: 0o755}
 	for _, c := range []struct {
 		name    string
 		entries []*tar.Header
@@ -149,10 +80,10 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 	}{
 		{"an absolute name", []*tar.Header{root, {Name: "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "/escaped", which lies outside what it was asked for`},
 		{"a name that climbs", []*tar.Header{root, {Name: "../escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "../escaped", which lies outside what it was asked for`},
-		{"a name outside the storage", []*tar.Header{root, {Name: "app/data/../../escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /escaped, which is no part of a snapshot"},
-		{"an entry under a link", []*tar.Header{root, {Name: "app/data/out", Typeflag: tar.TypeSymlink, Linkname: "%s"}, {Name: "app/data/out/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /app/data/out/escaped in no directory it holds before it"},
-		{"an entry in no directory before it", []*tar.Header{root, {Name: "app/data/later/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /app/data/later/escaped in no directory it holds before it"},
-		{"a hard link", []*tar.Header{root, {Name: "app/data/hard", Typeflag: tar.TypeLink, Linkname: "app/data/x"}}, "holds /app/data/hard as a hard link"},
+		{"a name outside the storage", []*tar.Header{root, {Name: storageAt + storageOut + "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /escaped, which is no part of a snapshot"},
+		{"an entry under a link", []*tar.Header{root, {Name: storageAt + "/out", Typeflag: tar.TypeSymlink, Linkname: "%s"}, {Name: storageAt + "/out/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/out/escaped in no directory it holds before it"},
+		{"an entry in no directory before it", []*tar.Header{root, {Name: storageAt + "/later/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/later/escaped in no directory it holds before it"},
+		{"a hard link", []*tar.Header{root, {Name: storageAt + "/hard", Typeflag: tar.TypeLink, Linkname: storageAt + "/x"}}, "holds /" + storageAt + "/hard as a hard link"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -177,12 +108,16 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 	t.Run("a pipe", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.backupScaffold()
-		s.answer("tar.out", archive(t, root, &tar.Header{Name: "app/data/pipe", Typeflag: tar.TypeFifo, Mode: 0o644}))
+		entries := []*tar.Header{root, {Name: storageAt + "/pipe", Typeflag: tar.TypeFifo, Mode: 0o644}}
+		for name := range storageFiles {
+			entries = append(entries, &tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o600})
+		}
+		s.answer("tar.out", archive(t, entries...))
 		out, err := s.backup()
-		if err != nil || !strings.Contains(out, "Skipped /app/data/pipe, neither a file, a directory nor a link.\n") {
+		if err != nil || !strings.Contains(out, "Skipped /"+storageAt+"/pipe, neither a file, a directory nor a link.\n") {
 			t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 		}
-		if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "storage", "pipe")); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(s.snapshotDir(), storagePart, "pipe")); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("the snapshot holds the pipe (%v)", err)
 		}
 	})
@@ -195,9 +130,9 @@ func TestAFailedStackReadNamesWhatToRun(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.backupScaffold()
 	s.answer("tar.exit", "125")
-	s.answer("tar.err", "docker: Error response from daemon: No such image: "+stackImage+".\n")
+	s.answer("tar.err", "docker: Error response from daemon: No such image: "+snapshotImage+".\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull cyfr' first") || !strings.Contains(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull "+readerService+"' first") || !strings.Contains(err.Error(), "The stack was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 	}
 	s.removedTheStorageRead(t)
@@ -211,7 +146,7 @@ func (s *updateScenario) removedTheStorageRead(t *testing.T) {
 	name := regexp.MustCompile(`--name (cyfr-snapshot-read-[0-9a-f]{12})`)
 	read, last := -1, ""
 	for i, line := range log {
-		if m := name.FindStringSubmatch(line); m != nil && strings.Contains(line, "-T -") {
+		if m := name.FindStringSubmatch(line); m != nil && (strings.Contains(line, "-T -") || strings.HasSuffix(line, " "+storageAt)) {
 			read, last = i, m[1]
 		}
 	}
@@ -251,8 +186,8 @@ func TestAnInterruptLetsTheStackReadFinish(t *testing.T) {
 	reads := 0
 	standInAsRoot = func() func() {
 		// The interrupt arrives during the snapshot's first read, after
-		// the two that place the database and the room's measure.
-		if reads++; reads == 4 {
+		// those that place the database and the room's measure.
+		if reads++; reads == readsBeforeStop+1 {
 			interrupt()
 		}
 		return func() {}

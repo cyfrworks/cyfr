@@ -85,6 +85,9 @@ func (d *stateDocker) Run(ctx context.Context, c access.Call) (access.Result, er
 	}
 	project := access.ProjectName(".")
 	cs := d.load()
+	if res, ok := homeAnswers(c); ok {
+		return res, nil
+	}
 	switch {
 	case c.Args[0] == "compose" && slices.Contains(c.Args, "config"):
 		process := exec.CommandContext(ctx, "docker", c.Args...)
@@ -94,7 +97,7 @@ func (d *stateDocker) Run(ctx context.Context, c access.Call) (access.Result, er
 			}
 		}
 		var stdout, stderr bytes.Buffer
-		process.Stdout, process.Stderr = &stdout, &stderr
+		process.Stdin, process.Stdout, process.Stderr = c.Stdin, &stdout, &stderr
 		err := process.Run()
 		res := access.Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 		var exit *exec.ExitError
@@ -111,7 +114,7 @@ func (d *stateDocker) Run(ctx context.Context, c access.Call) (access.Result, er
 		services := c.Args[slices.Index(c.Args, "up")+1:]
 		services = slices.DeleteFunc(slices.Clone(services), func(s string) bool { return strings.HasPrefix(s, "-") })
 		if len(services) == 0 {
-			services = []string{"cyfr"}
+			services = []string{access.CyfrService}
 		}
 		for _, s := range services {
 			cs[project+"-"+s+"-1"] = stateContainer{Service: s, State: "running"}
@@ -163,7 +166,7 @@ func interruptedSwitch(t *testing.T) (*stateDocker, string, string) {
 		}
 	}
 	project := access.ProjectName(".")
-	docker.save(map[string]stateContainer{project + "-cyfr-1": {Service: "cyfr", State: "running"}})
+	docker.save(map[string]stateContainer{project + "-cyfr-1": {Service: access.CyfrService, State: "running"}})
 
 	stdout, stderr, status := runAsCyfr(t, "real-state-kill", dir, "access", "browser", "domain", "--domain", "cyfr.example.com", "--yes")
 	if status != -1 {
@@ -186,7 +189,7 @@ func interruptedSwitch(t *testing.T) (*stateDocker, string, string) {
 	if running := docker.running(); len(running) != 0 {
 		t.Fatalf("the killed switch left %v running; it stopped the stack before its commit", running)
 	}
-	docker.save(map[string]stateContainer{project + "-cyfr-1": {Service: "cyfr", State: "running"}})
+	docker.save(map[string]stateContainer{project + "-cyfr-1": {Service: access.CyfrService, State: "running"}})
 	if err := os.WriteFile(filepath.Join(docker.dir, "calls.log"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +241,7 @@ func recoveredUp(t *testing.T, docker *stateDocker, id, out string) {
 	if err != nil || !ok || rec.State != "completed" || rec.Outcome != "ok" || rec.FinalHead == nil || rec.FinalHead.Digest() != head.Digest() {
 		t.Errorf("the interrupted request's receipt is %+v (found %v, %v), want completed ok with .env's head", rec, ok, err)
 	}
-	if running := docker.running(); !slices.Contains(running, "cyfr") || !slices.Contains(running, "caddy") {
+	if running := docker.running(); !slices.Contains(running, access.CyfrService) || !slices.Contains(running, "caddy") {
 		t.Errorf("%v run, want cyfr and the public head's caddy", running)
 	}
 	for _, pattern := range []string{"journal.json", "compose.resolved.*"} {

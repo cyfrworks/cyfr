@@ -44,7 +44,7 @@ func TestNodeMismatchLeavesServeClosedAndCyfrRunning(t *testing.T) {
 			if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
 				t.Errorf("Serve's configuration is %s", got)
 			}
-			if !slices.Contains(h.fake.runningServices(), "cyfr") {
+			if !slices.Contains(h.fake.runningServices(), cyfrService) {
 				t.Error("cyfr does not run")
 			}
 		})
@@ -133,7 +133,7 @@ func TestRestoreOfAnotherMachinesEnv(t *testing.T) {
 	if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
 		t.Errorf("Serve's configuration is %s", got)
 	}
-	if !slices.Contains(h.fake.runningServices(), "cyfr") {
+	if !slices.Contains(h.fake.runningServices(), cyfrService) {
 		t.Error("cyfr does not run")
 	}
 
@@ -197,7 +197,7 @@ func TestEveryStartPathStartsLocalOnAMismatch(t *testing.T) {
 			t.Errorf("Serve's configuration is %s", got)
 		}
 		h.fake.mu.Lock()
-		cyfr := h.fake.st.Containers["cyfr"]
+		cyfr := h.fake.st.Containers[cyfrName]
 		h.fake.mu.Unlock()
 		if cyfr == nil || cyfr.State != "running" || cyfr.Health != "healthy" {
 			t.Errorf("cyfr is %+v", cyfr)
@@ -294,7 +294,7 @@ func TestTailnetPreviewTakesTheMachineTheHomeHas(t *testing.T) {
 
 // rolledBackLocal is the sentence of a rollback whose old tailnet head
 // answers on this machine only, its machine another than .env's.
-const rolledBackLocalSentence = "CYFR could not start as anyone on the internet, who still has to sign in, at https://home.example.com (cyfr's health check failed). What it started was stopped and checked stopped, and CYFR was put back as before, your devices on Tailscale, and people you share this machine with, at https://cyfr.tail1234.ts.net, but it answers on this machine only, because this machine's tailnet identity is not the one .env names. Fix what the reason names, then run the command again; run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."
+const rolledBackLocalSentence = "CYFR could not start as anyone on the internet, who still has to sign in, at https://home.example.com (" + unhealthyWords + "). What it started was stopped and checked stopped, and CYFR was put back as before, your devices on Tailscale, and people you share this machine with, at https://cyfr.tail1234.ts.net, but it answers on this machine only, because this machine's tailnet identity is not the one .env names. Fix what the reason names, then run the command again; run `cyfr access browser tailnet`, which offers to move CYFR to the machine's tailnet name."
 
 // A switch that fails and rolls back to a head that answers on this
 // machine only is still a rollback: Outcome rolled_back, the change, its
@@ -324,7 +324,7 @@ func TestRollbackToAHeadServedLocallyIsARollback(t *testing.T) {
 				}
 				rc, err = receipts[0], receipts[0].Refusal()
 			}
-			if refusalCode(err) != "access_rolled_back" || rc.State != "completed" || rc.Outcome != "rolled_back" || rc.Payload["local"] != "tailnet_node_mismatch" || rc.Payload["reason"] != "cyfr's health check failed" {
+			if refusalCode(err) != "access_rolled_back" || rc.State != "completed" || rc.Outcome != "rolled_back" || rc.Payload["local"] != "tailnet_node_mismatch" || rc.Payload["reason"] != unhealthyWords {
 				t.Fatalf("answered %+v, %v", rc, err)
 			}
 			if got := rc.Refusal().Message(); got != rolledBackLocalSentence {
@@ -336,7 +336,7 @@ func TestRollbackToAHeadServedLocallyIsARollback(t *testing.T) {
 			if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
 				t.Errorf("Serve's configuration is %s", got)
 			}
-			if !slices.Contains(h.fake.runningServices(), "cyfr") {
+			if !slices.Contains(h.fake.runningServices(), cyfrService) {
 				t.Error("cyfr does not run")
 			}
 		})
@@ -484,7 +484,7 @@ func TestReopenRefusesAHomeThatStopsBeforeItIsAccepted(t *testing.T) {
 			// would accept.
 			if reads == 3 {
 				h.fake.mu.Lock()
-				h.fake.st.Containers["cyfr"].State = "exited"
+				h.fake.st.Containers[cyfrName].State = "exited"
 				h.fake.mu.Unlock()
 			}
 		}
@@ -507,7 +507,7 @@ func TestReopenRefusesAHomeThatStopsBeforeItIsAccepted(t *testing.T) {
 			t.Errorf("the refused reopen ran %s", c)
 		}
 	}
-	if slices.Contains(h.fake.runningServices(), "cyfr") {
+	if slices.Contains(h.fake.runningServices(), cyfrService) {
 		t.Error("the refused reopen started cyfr")
 	}
 	if j, _ := h.e.readJournal(); j != nil {
@@ -528,7 +528,7 @@ func TestReopenClosesServeUnlessTheHomeStillRunsAsTheHeadSays(t *testing.T) {
 	}{
 		{"home stopped", func(h *testHome) {
 			h.fake.mu.Lock()
-			h.fake.st.Containers["cyfr"].State = "exited"
+			h.fake.st.Containers[cyfrName].State = "exited"
 			h.fake.mu.Unlock()
 		}, false},
 		{"Serve rewritten", func(h *testHome) {
@@ -559,7 +559,7 @@ func TestReopenClosesServeUnlessTheHomeStillRunsAsTheHeadSays(t *testing.T) {
 			if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
 				t.Errorf("Serve's configuration is %s", got)
 			}
-			if slices.Contains(h.fake.runningServices(), "cyfr") != c.cyfr {
+			if slices.Contains(h.fake.runningServices(), cyfrService) != c.cyfr {
 				t.Errorf("running %v", h.fake.runningServices())
 			}
 			if h.env() != env {

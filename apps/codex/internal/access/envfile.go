@@ -470,9 +470,9 @@ func ReadProjectAlone(dir string) (map[string]string, Head, string, error) {
 	if hosting, _ := release.Enterprise(values); hosting {
 		return values, head, "", nil
 	}
-	private, err := ResolveLink(values[link.PublicVar], head.Port)
-	if err != nil {
-		return nil, Head{}, "", refused.err(err)
+	public, ref := linkOf(values[link.PublicVar])
+	if ref != nil {
+		return nil, Head{}, "", refused.err(ref)
 	}
-	return values, head, private, nil
+	return values, head, privateAddress(public, head.Port), nil
 }
