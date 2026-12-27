@@ -72,6 +72,9 @@ const SUITES: [(&str, bool, &[&str]); 10] = [
             "tests/release-boot/",
             "scripts/lib/run-names.sh",
             "scripts/v2/harness.sh",
+            // What tests/lib/home.mjs seals by.
+            "web/prism/kernel/src/bytes.ts",
+            "web/prism/kernel/src/hpke.ts",
         ],
     ),
     (
@@ -294,6 +297,14 @@ mod tests {
             ("crates/primary/src/lib.rs", ""),
             ("web/prism/kernel/src/frames.ts", "prism-kernel prism-rings"),
             ("web/prism/kernel/src/gen/allow/thread.ts", "prism-kernel"),
+            (
+                "web/prism/kernel/src/bytes.ts",
+                "harness prism-kernel prism-rings",
+            ),
+            (
+                "web/prism/kernel/src/hpke.ts",
+                "harness prism-kernel prism-rings",
+            ),
             ("scripts/v2/rings.sh", "prism-rings"),
             ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
             ("scripts/v2/measure/measure.py", ""),

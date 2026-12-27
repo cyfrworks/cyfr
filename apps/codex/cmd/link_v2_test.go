@@ -13,9 +13,10 @@ import (
 )
 
 // rotateSays is what a rotate prints before it is made: that the link
-// changes, and no address a browser opens.
+// changes, that whoever comes by the new one is let in anew, and that no
+// address a browser opens changes.
 func rotateSays(string) string {
-	return "This gives CYFR a new tunnel key, and with it a new link, so every installation of the CYFR app that reaches it by its link must be given the new link; each stays on the device list. The addresses a browser opens CYFR at stay as they are, " + testPrivate + " on this computer among them.\n"
+	return "This gives CYFR a new tunnel key, and with it a new link, so every installation of the CYFR app that reaches it by its link must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + testPrivate + " on this computer among them.\n"
 }
 
 // rotateEnds is what it prints once made, before the new link.
@@ -44,12 +45,14 @@ func TestARotateIsOfTheLinkAlone(t *testing.T) {
 	if now := private(); now != before || now != testPrivate {
 		t.Errorf("a rotate moved CYFR from %s to %s", before, now)
 	}
-	for _, wrong := range []string{"private address", "signs in again", "/setup#"} {
+	for _, wrong := range []string{"private address", "signs in again", "stays on the device list", "/setup#"} {
 		if strings.Contains(accessLinkCmd.Long, wrong) {
 			t.Errorf("cyfr access link says %q of itself", wrong)
 		}
 	}
-	if !strings.Contains(accessLinkCmd.Long, "rotate  gives CYFR a new tunnel key") {
-		t.Error("cyfr access link says nothing of its rotate")
+	for _, says := range []string{"rotate  gives CYFR a new tunnel key", "has to let in again before it opens"} {
+		if !strings.Contains(accessLinkCmd.Long, says) {
+			t.Errorf("cyfr access link does not say %q of its rotate", says)
+		}
 	}
 }

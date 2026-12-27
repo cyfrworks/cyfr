@@ -93,7 +93,7 @@ const (
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
-	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation of the CYFR app that reaches it by its link must be given the new link; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation of the CYFR app that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
 `
 )
 
@@ -106,9 +106,11 @@ const rotateMovesAddress = false
 const linkTakers = "every installation of the CYFR app that reaches it by its link"
 
 // rotateShown is what a new tunnel key changes and leaves, private among it,
-// the address on this computer. rotateMade is what it changed.
+// the address on this computer. The key an installation is on the device list
+// by is of the address its link names (shell.Homes.Join), so by a new link it
+// has another, which is on no list yet. rotateMade is what it changed.
 func rotateShown(private, _ string) string {
-	return "This gives CYFR a new tunnel key, and with it a new link, so " + linkTakers + " must be given the new link; each stays on the device list. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
+	return "This gives CYFR a new tunnel key, and with it a new link, so " + linkTakers + " must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
 }
 
 func rotateMade(string) string { return "CYFR's link is new" }
