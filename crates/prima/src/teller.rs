@@ -102,7 +102,7 @@ pub struct OauthBinding {
 /// The canonical form of what `value` serializes to, or none when it has
 /// none.
 fn canonical(value: &impl Serialize) -> Option<String> {
-    let text = serde_json::to_string(value).ok()?;
+    let text = json::text(value)?;
     let value = json::read(text.as_bytes()).ok()?;
     jcs::canonical(&value).ok()
 }

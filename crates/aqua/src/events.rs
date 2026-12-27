@@ -174,6 +174,7 @@ fn message(row: MessageRow, attached: Vec<AttachmentRow>) -> Event<ThreadEvent> 
             author: author(row.author, row.person),
             body: row.body,
             id: row.id,
+            pointing: row.pointing,
         }),
     }
 }

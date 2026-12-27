@@ -791,6 +791,12 @@ pub fn write(value: &Value) -> String {
     out
 }
 
+/// `value` as the text it is stored and sent as. None of one that JSON has
+/// no form for: a number that is none, or a map named by no texts.
+pub fn text(value: &(impl Serialize + ?Sized)) -> Option<String> {
+    serde_json::to_string(value).ok()
+}
+
 fn write_into(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),

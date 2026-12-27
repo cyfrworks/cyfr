@@ -25,6 +25,13 @@ use crate::threads::{self, NO_THREAD, Threads};
 /// A message was committed, in the scope the record is of.
 pub const POSTED: RecordKind = RecordKind::new(MESSAGE_POSTED);
 
+/// A chat has no canvas, so whoever speaks through one points at nothing.
+const CHAT_POINTS: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("chat_points_at_nothing"),
+    "A chat has no canvas to point at. Say it in words.",
+);
+
 /// What whoever asks for an attached file is told of one that is not there,
 /// whichever of its thread, its message and its place is wrong.
 pub(crate) const NO_ATTACHMENT: Refusal = Refusal::new(
@@ -122,6 +129,14 @@ fn standing(call: &Admitted<MessageSend>) -> Option<StandingId> {
     }
 }
 
+/// Fails where `call` points at something and came in through a chat.
+pub(crate) fn may_point(call: &Admitted<MessageSend>) -> Result<(), Refusal> {
+    match (&call.args().pointing, standing(call)) {
+        (Some(_), Some(_)) => Err(CHAT_POINTS),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn add(
     rows: &impl ScopedTx,
     thread: ThreadRef,
@@ -155,6 +170,10 @@ pub(crate) fn add(
             ..
         } => (Some(*key), *standing, *surface, None, None, None),
     };
+    let pointing = match by {
+        By::Caller(call, _) => call.args().pointing.as_ref().map(json).transpose()?,
+        By::Aqua { .. } | By::Home { .. } => None,
+    };
     let (thread_id, message_id) = (thread.to_string(), id.to_string());
     let (person, sources) = (person.to_string(), json(sources)?);
     let standing = standing.map(|id| id.to_string());
@@ -175,6 +194,7 @@ pub(crate) fn add(
         ("source_scopes", Value::Text(&sources)),
         ("surface", Value::Text(surface)),
         ("beside", maybe(beside.as_deref())),
+        ("pointing", maybe(pointing.as_deref())),
         ("idem", maybe(key)),
         ("at", integer(at.0)),
     ];
@@ -238,6 +258,7 @@ pub(crate) fn say(
     beside: Option<SharedThreadId>,
     message: &NewMessage,
 ) -> Result<(MessageId, bool), Refusal> {
+    may_point(op)?;
     if let Some(key) = op.key()
         && let Some(said) = sent(rows, key.person(), key.key())?
     {

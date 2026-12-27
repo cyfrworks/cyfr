@@ -4,20 +4,32 @@
 //! A turn and a model reagent, each in the other's words
 //! (`prima::model`).
 
-use prima::json;
+use prima::b64;
 use prima::model::{
-    AnswerBlock, Block, DeclineKind, Message as Told, Request, Response, Role, Tool,
+    AnswerBlock, Block, DeclineKind, Image, Message as Told, Request, Response, Role, Tool,
     ToolCall as ModelCall, ToolResult, Unanswerable, read_chat,
 };
 use prima::{Class, Reason, Refusal};
 
 use crate::turn::{
-    BrainEnd, BrainRequest, CallId, Delta, Message, ToolCall, ToolOutcome, Transcript, TurnEvent,
+    BrainEnd, BrainRequest, CallId, Delta, Message, ToolCall, Transcript, TurnEvent,
 };
+use crate::words::Sight;
+
+/// The picture a turn looked at last, as its brain is asked: its bytes, or
+/// how the brain sees it in their place.
+pub type Seen<'a> = Result<&'a [u8], Sight>;
 
 /// What `model` is asked, told `system` first and offered `tools`, each
-/// under its operation's name.
-pub fn asked(request: &BrainRequest, model: &str, system: &str, tools: &[Tool]) -> Request {
+/// under its operation's name. `seen` is of the newest picture the request
+/// has, and of nothing where it has none.
+pub fn asked(
+    request: &BrainRequest,
+    model: &str,
+    system: &str,
+    tools: &[Tool],
+    seen: Seen<'_>,
+) -> Request {
     let offered: Vec<Tool> = tools
         .iter()
         .filter(|tool| request.tools.0.contains(&tool.name))
@@ -29,7 +41,7 @@ pub fn asked(request: &BrainRequest, model: &str, system: &str, tools: &[Tool]) 
     Request {
         model: model.to_owned(),
         system: Some(system.to_owned()),
-        messages: told(&request.transcript),
+        messages: told(&request.transcript, seen),
         tools: (!offered.is_empty()).then_some(offered),
         provider_tools: None,
         max_tokens: None,
@@ -49,26 +61,59 @@ pub fn from_model(tool: &str) -> String {
     tool.replacen('-', ".", 1)
 }
 
-fn told(transcript: &Transcript) -> Vec<Told> {
-    let mut messages = Vec::new();
-    for message in &transcript.0 {
+/// Each message in the model's words. The newest picture goes behind
+/// everything its answer's calls came to: a provider takes nothing between
+/// the calls of an answer and their results.
+fn told(transcript: &Transcript, seen: Seen<'_>) -> Vec<Told> {
+    let newest = transcript.newest_picture();
+    let sight = seen.err().unwrap_or(Sight::Beside);
+    let (mut messages, mut shown) = (Vec::new(), None);
+    for (at, message) in transcript.0.iter().enumerate() {
+        if !matches!(message, Message::Tool { .. }) {
+            messages.extend(shown.take());
+        }
         let (role, content) = match message {
-            Message::Person { body, .. } | Message::Note { body } => {
-                (Role::User, vec![Block::Text(body.clone())])
+            Message::Person { body, points, .. } => {
+                let points = points.iter().map(|it| Block::Text(it.told()));
+                let said = std::iter::once(Block::Text(body.clone()));
+                (Role::User, said.chain(points).collect())
             }
+            Message::Note { body } => (Role::User, vec![Block::Text(body.clone())]),
             Message::Aqua { body, calls } => {
                 let said = (!body.is_empty()).then(|| Block::Text(body.clone()));
                 let calls = calls.iter().map(call);
                 (Role::Assistant, said.into_iter().chain(calls).collect())
             }
             Message::Tool { call, outcome } => {
-                (Role::Tool, vec![result(transcript, call, outcome)])
+                let name = named(transcript, call);
+                let picture = newest.filter(|(newest, ..)| *newest == at);
+                if let (Some((_, _, picture)), Ok(bytes)) = (picture, seen) {
+                    let image = Image {
+                        media_type: picture.media_type.clone(),
+                        data: b64::encode(bytes),
+                    };
+                    let of = Block::Text(picture.shown(call, &name));
+                    shown = Some(Told {
+                        role: Role::User,
+                        content: vec![of, Block::Image(image)],
+                    });
+                }
+                let sight = picture.map_or(Sight::Older, |_| sight);
+                let (content, failed) = outcome.told(sight);
+                let result = Block::ToolResult(ToolResult {
+                    tool_call_id: call.0.clone(),
+                    name,
+                    content,
+                    is_error: Some(failed),
+                });
+                (Role::Tool, vec![result])
             }
         };
         if !content.is_empty() {
             messages.push(Told { role, content });
         }
     }
+    messages.extend(shown);
     messages
 }
 
@@ -84,29 +129,14 @@ fn call(call: &ToolCall) -> Block {
     })
 }
 
-fn result(transcript: &Transcript, id: &CallId, outcome: &ToolOutcome) -> Block {
+/// The tool the call `id` is of, by the name a provider knows it by.
+fn named(transcript: &Transcript, id: &CallId) -> String {
     let mut calls = transcript.0.iter().flat_map(|message| match message {
         Message::Aqua { calls, .. } => calls.as_slice(),
         Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
     });
-    let name = calls
-        .find(|call| call.id == *id)
-        .map(|call| to_model(&call.operation));
-    let (content, failed) = match outcome {
-        ToolOutcome::Done(answer) => (json::write(answer.value()), false),
-        ToolOutcome::Refused(why) => (why.message.clone().into_owned(), true),
-        ToolOutcome::Uncertain => (
-            "It is not known whether this happened. Say so, and do not repeat it by yourself."
-                .to_owned(),
-            true,
-        ),
-    };
-    Block::ToolResult(ToolResult {
-        tool_call_id: id.0.clone(),
-        name: name.unwrap_or_default(),
-        content,
-        is_error: Some(failed),
-    })
+    let called = calls.find(|call| call.id == *id);
+    called.map_or_else(String::new, |call| to_model(&call.operation))
 }
 
 const NO_ANSWER: Refusal = Refusal::new(
@@ -198,11 +228,15 @@ fn declined_as(kind: DeclineKind) -> Refusal {
 
 #[cfg(test)]
 mod tests {
-    use prima::MessageId;
+    use prima::canvas::Pointing;
+    use prima::digest::Digest;
+    use prima::json::{Document, Value};
     use prima::testkit::vectors;
+    use prima::{MessageId, Revision};
 
     use super::*;
-    use crate::turn::ToolList;
+    use crate::turn::{ToolList, ToolOutcome};
+    use crate::words::{Board, Picture, Pointed};
 
     fn request(messages: Vec<Message>) -> BrainRequest {
         BrainRequest {
@@ -293,6 +327,7 @@ mod tests {
         let question = Message::Person {
             id: MessageId::mint(1, [1; 10]),
             body: "Hi".to_owned(),
+            points: None,
         };
         let messages = vec![
             question,
@@ -300,11 +335,12 @@ mod tests {
                 body: String::new(),
                 calls: vec![call("c1", r#"{"a":1}"#), call("c2", "{")],
             },
-            came("c1", ToolOutcome::of(json::Value::from("a page"))),
+            came("c1", ToolOutcome::of(Value::from("a page"))),
             came("c2", ToolOutcome::Uncertain),
         ];
         let tools = [tool("run.start"), tool("file.read")];
-        let asked = asked(&request(messages), "m", "You are Aqua.", &tools);
+        let nothing = Err(Sight::Older);
+        let asked = asked(&request(messages), "m", "You are Aqua.", &tools, nothing);
         let names: Vec<_> = asked.tools.iter().flatten().map(|it| &it.name).collect();
         assert_eq!(names, ["run-start"]);
         let written = prima::testkit::stored(&asked.messages);
@@ -319,5 +355,144 @@ mod tests {
                 r#"{"role":"tool","content":[{"tool-result":{"tool-call-id":"c2","name":"run-start","content":"It is not known whether this happened. Say so, and do not repeat it by yourself.","is-error":true}}]}]"#,
             )
         );
+    }
+    fn looked(path: &str, revision: u64) -> ToolOutcome {
+        ToolOutcome::Looked {
+            answer: Document::parse(r#"{"picture":{}}"#).unwrap(),
+            picture: Picture {
+                path: path.to_owned(),
+                revision: Revision(revision),
+                hash: Digest::of(path.as_bytes()),
+                media_type: "image/png".to_owned(),
+            },
+        }
+    }
+
+    /// Everything a model is told of a turn that looked at two pictures in
+    /// one answer and called for something else beside them.
+    fn sees(seen: Seen<'_>) -> Vec<Told> {
+        let call = |id: &str| ToolCall {
+            id: CallId(id.to_owned()),
+            operation: "file.look".to_owned(),
+            args: "{}".to_owned(),
+            provider: None,
+        };
+        let came = |id: &str, outcome| Message::Tool {
+            call: CallId(id.to_owned()),
+            outcome,
+        };
+        let messages = vec![
+            Message::Note {
+                body: "Look".to_owned(),
+            },
+            Message::Aqua {
+                body: String::new(),
+                calls: ["c1", "c2", "c3"].map(call).to_vec(),
+            },
+            came("c1", looked("data/a.png", 4)),
+            came("c2", looked("data/b \"c\".png", 7)),
+            came("c3", ToolOutcome::of(Value::from("a page"))),
+        ];
+        asked(&request(messages), "m", "You are Aqua.", &[], seen).messages
+    }
+
+    fn result(message: &Told) -> &str {
+        let [Block::ToolResult(result)] = &message.content[..] else {
+            panic!("a result")
+        };
+        assert_eq!(result.is_error, Some(false));
+        &result.content
+    }
+
+    /// The newest picture alone is shown, in a message of its person's side
+    /// behind all that its answer's calls came to: a provider takes nothing
+    /// between the two. The older one is named.
+    #[test]
+    fn a_model_is_shown_the_newest_picture_behind_what_its_calls_came_to() {
+        let told = sees(Ok(b"\x89PNG"));
+        let roles: Vec<_> = told.iter().map(|it| it.role).collect();
+        let expected = [
+            Role::User,
+            Role::Assistant,
+            Role::Tool,
+            Role::Tool,
+            Role::Tool,
+            Role::User,
+        ];
+        assert_eq!(roles, expected);
+        let older = result(&told[2]);
+        assert!(older.starts_with(r#"{"picture":{}}"#), "{older}");
+        assert!(older.contains(r#""data/a.png" at revision 4"#), "{older}");
+        assert!(older.contains("is not shown here"), "{older}");
+        assert!(result(&told[3]).contains("shown the picture itself beside this"));
+        assert_eq!(result(&told[4]), r#""a page""#);
+        let [Block::Text(words), Block::Image(image)] = &told[5].content[..] else {
+            panic!("a picture")
+        };
+        assert!(words.contains("your call c2 (file-look)"), "{words}");
+        assert!(words.contains(r#""data/b \"c\".png" at revision 7"#));
+        assert_eq!(image.media_type, "image/png");
+        assert_eq!(image.data, b64::encode(b"\x89PNG"));
+    }
+
+    /// Whatever keeps the picture from being shown is in the result, and
+    /// nothing stands in its place.
+    #[test]
+    fn a_picture_that_is_not_shown_is_said_in_its_result_and_nothing_is_in_its_place() {
+        for (sight, says) in [
+            (Sight::NotTaken, "takes image/png"),
+            (Sight::Gone, "another by now, or is gone"),
+            (Sight::NoRoom, "no room"),
+        ] {
+            let told = sees(Err(sight));
+            assert_eq!(told.len(), 5, "{sight:?}");
+            assert!(told.iter().all(|it| {
+                !it.content
+                    .iter()
+                    .any(|block| matches!(block, Block::Image(_)))
+            }));
+            let said = result(&told[3]);
+            assert!(said.starts_with(r#"{"picture":{}}"#), "{said}");
+            assert!(said.contains("You do not see this picture"), "{said}");
+            assert!(said.contains(says), "{sight:?}: {said}");
+            // The other is said to be the older one, as it is.
+            assert!(result(&told[2]).contains("is not shown here"));
+        }
+    }
+
+    /// What a person points at is data beside their words, and says which
+    /// canvas it is on as the turn reaches that.
+    #[test]
+    fn a_model_is_told_what_its_person_points_at_beside_their_words() {
+        let at = Pointing {
+            revision: Revision(57),
+            nodes: vec![prima::canvas::NodeId::parse("bracket").unwrap()],
+            spot: None,
+            row: None,
+            pick: None,
+        };
+        for (on, says) in [
+            (Board::Own, "on this thread's canvas"),
+            (Board::Beside, "which you read with beside: true"),
+            (Board::Elsewhere, "which you do not reach"),
+        ] {
+            let points = Some(Pointed { at: at.clone(), on });
+            let message = |points| Message::Person {
+                id: MessageId::mint(1, [1; 10]),
+                body: "Move this".to_owned(),
+                points,
+            };
+            let nothing = Err(Sight::Older);
+            let said = request(vec![message(None), message(points)]);
+            let said = asked(&said, "m", "You are Aqua.", &[], nothing).messages;
+            assert_eq!(said[0].content, [Block::Text("Move this".to_owned())]);
+            let [Block::Text(words), Block::Text(data)] = &said[1].content[..] else {
+                panic!("words, and what they point at")
+            };
+            assert_eq!(words, "Move this");
+            assert!(data.contains("your person points at"), "{data}");
+            assert!(data.contains(says), "{on:?}: {data}");
+            assert!(data.ends_with("\n{\"revision\":57,\"nodes\":[\"bracket\"]}"));
+        }
     }
 }

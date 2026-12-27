@@ -164,7 +164,7 @@ impl Aqua {
             Ok::<_, Refusal>((scope, own))
         });
         let (scope, payer) = placed.await?;
-        let blobs = self.engine.store().blobs(self.quota.clone());
+        let blobs = &self.engine.blobs;
         let total = files.iter().map(|(_, _, bytes)| bytes.len() as u64).sum();
         let mut charge = blobs.charge(payer, total).await?;
         let mut staged = Vec::new();
@@ -208,8 +208,7 @@ impl MessageHandlers for Aqua {
             if from > 0 && from >= file.size {
                 return Err(NO_PIECE);
             }
-            let blobs = self.engine.store().blobs(self.quota.clone());
-            let bytes = blobs.read(&blob).await?;
+            let bytes = self.engine.blobs.read(&blob).await?;
             let from = usize::try_from(from).map_err(|_| NO_PIECE)?;
             let end = bytes.len().min(from + PIECE_BYTES);
             let piece = bytes.get(from..end).ok_or(NO_PIECE)?;
@@ -843,6 +842,7 @@ mod tests {
             let args = MessageSendArgs {
                 aside: None,
                 attachments: None,
+                pointing: None,
                 body: "Hi".to_owned(),
                 thread: None,
             };
@@ -951,6 +951,7 @@ mod tests {
         let args = MessageSendArgs {
             aside: None,
             attachments: None,
+            pointing: None,
             body: "Keep a note".to_owned(),
             thread: None,
         };
@@ -987,6 +988,7 @@ mod tests {
                 let raised = TurnEvent::CardRaised {
                     call: asked(),
                     card,
+                    read: ScopeSet::new(),
                 };
                 turns.land(&open, vec![raised])?;
                 assert!(turns::open(&rows, turn.id)?.is_none());
@@ -997,6 +999,7 @@ mod tests {
                     standing: None,
                     fence: turn.fence,
                     landed: std::sync::atomic::AtomicU64::new(0),
+                    takes: std::sync::OnceLock::new(),
                 })
             });
             let turn = Arc::new(waits.await.unwrap());
@@ -1084,6 +1087,7 @@ mod tests {
             let args = MessageSendArgs {
                 aside: None,
                 attachments: None,
+                pointing: None,
                 body: body.to_owned(),
                 thread: None,
             };
@@ -1122,7 +1126,7 @@ mod tests {
             let thread = says("One.").await;
             let answered = owed!(thread, |turns, open| {
                 turns.note_session(open, "s1", Vec::new(), true)?;
-                turns.note_post(open)?;
+                turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
                 turns.land(open, vec![said]).map(drop)
@@ -1149,7 +1153,7 @@ mod tests {
             assert_eq!(owed!(thread, |_, _| Ok(())), Some(Some(0)));
             // A post it did not take told it nothing, and one it took all.
             assert_eq!(
-                owed!(thread, |turns, open| turns.note_post(open)),
+                owed!(thread, |turns, open| turns.note_post(open, &open.idem)),
                 Some(Some(0))
             );
             assert_eq!(
@@ -1170,7 +1174,9 @@ mod tests {
     /// person said to the model, and what the model answered.
     #[test]
     fn a_program_that_thinks_again_after_a_model_is_told_all_that_was_said_meanwhile() {
-        use crate::brain::{Next, telling};
+        use aqua_core::Sight;
+
+        use crate::brain::{Next, Past, telling};
 
         let parts = Parts {
             tasks: Arc::new(Nobody),
@@ -1184,6 +1190,7 @@ mod tests {
             let args = MessageSendArgs {
                 aside: None,
                 attachments: None,
+                pointing: None,
                 body: body.to_owned(),
                 thread: None,
             };
@@ -1220,7 +1227,8 @@ mod tests {
                         });
                         texts.collect()
                     };
-                    let before = (texts(told.context(false)), texts(told.context(true)));
+                    let before = |past| texts(told.context(past, 0, Sight::Older));
+                    let before = (before(Past::Unheard), before(Past::Whole));
                     let does: fn(&turns::Turns<'_, '_, '_>, &turns::Open) -> Result<(), Refusal> =
                         $does;
                     does(&turns, &open)?;
@@ -1234,7 +1242,7 @@ mod tests {
             let thread = says("One.").await;
             let (session, ..) = begun!(thread, |turns, open| {
                 turns.note_session(open, "s1", Vec::new(), true)?;
-                turns.note_post(open)?;
+                turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
                 turns.land(open, vec![said]).map(drop)

@@ -241,13 +241,14 @@ pub struct Pointing {
         skip_serializing_if = "Option::is_none"
     )]
     pub row: Option<Key>,
-    /// A place on the first node, when it is in a scene.
+    /// A place on the first node, when it is in a scene. It is several times
+    /// the rest, and most messages point at none.
     #[serde(
         default,
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub pick: Option<Pick>,
+    pub pick: Option<Box<Pick>>,
 }
 
 object_only!(Point, Vector, Direction, Surface, Pick, Pointing);
@@ -309,7 +310,7 @@ impl Bounded for Pointing {
         check_integer("revision", revision.into(), 0, MAX_SAFE_INTEGER.into())?;
         check_len("nodes", self.nodes.len(), 0, MAX_NODES)?;
         self.spot.iter().try_for_each(Bounded::check)?;
-        self.pick.iter().try_for_each(Bounded::check)
+        self.pick.iter().try_for_each(|pick| pick.check())
     }
 }
 

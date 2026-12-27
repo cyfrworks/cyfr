@@ -58,12 +58,21 @@ export interface PlacedCard {
   title: Title;
 }
 
+export interface Pointing {
+  nodes: Array<string>;
+  pick?: { asset?: string; geometry?: string; node_index?: number; normal?: { x: number; y: number; z: number }; part_name?: string; point?: { x: number; y: number; z: number }; surface?: { form: "plane" | "cylinder" | "cone" | "sphere" | "torus"; index: number }; world?: { x: number; y: number; z: number } };
+  revision: number;
+  row?: string;
+  spot?: { x: number; y: number };
+}
+
 export interface PostedMessage {
   at: Time;
   attachments?: Array<Attached>;
   author: Author;
   body: string;
   id: MessageId;
+  pointing?: Pointing;
 }
 
 export interface Thread {

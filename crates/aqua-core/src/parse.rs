@@ -22,6 +22,17 @@ pub const PUT_CARDS: &str = "put_cards";
 /// Writes one key of the state of the thread's page, its own or beside.
 pub const WRITE_FRAME_STATE: &str = "write_frame_state";
 
+/// Reads a thread's canvas, and draws on it. Both are operations of the
+/// catalog that name the thread, which a brain does not: it says `beside` or
+/// leaves it out, and the turn names the thread that is (`form`).
+pub const CANVAS_READ: &str = "canvas.read";
+pub const CANVAS_APPLY: &str = "canvas.apply";
+/// What names the thread of either, and what a brain writes in its place.
+pub(crate) const THREAD: &str = "thread";
+const BESIDE: &str = "beside";
+/// What a brain is told of that.
+const BESIDE_FORM: &str = r#"{"type":"boolean","description":"true: in the shared thread this was asked beside, where everyone seated there reads it"}"#;
+
 /// The most bytes a call's name, and the arguments of a call, may be.
 pub const MAX_CALL_ID_BYTES: usize = 256;
 pub const MAX_ARGS_BYTES: usize = 262_144;
@@ -56,6 +67,11 @@ const ASKS_ALOUD: Refusal = Refusal::new(
 pub enum Parsed {
     /// An operation of the catalog, by its name. The Gate decides it.
     Operation,
+    /// One of a canvas's, without the thread it is of.
+    Canvas {
+        beside: bool,
+        args: Members,
+    },
     Say {
         line: NewMessage,
     },
@@ -90,6 +106,7 @@ pub fn parse(call: &ToolCall) -> Result<Parsed, Refusal> {
         SAY_ALOUD => say(args),
         PUT_CARDS => put(args),
         WRITE_FRAME_STATE => write(args),
+        CANVAS_READ | CANVAS_APPLY => canvas(args),
         name => OpName::parse(name)
             .map(|_| Parsed::Operation)
             .ok_or(NO_SUCH_TOOL),
@@ -108,9 +125,48 @@ fn text<'a>(args: &'a Members, name: &str) -> Result<&'a str, Refusal> {
 
 /// Whether the turn writes beside its thread. Left out, it does not.
 fn beside(args: &Members) -> Result<bool, Refusal> {
-    args.get("beside")
+    args.get(BESIDE)
         .map_or(Some(false), Value::as_bool)
         .ok_or(MALFORMED)
+}
+
+/// A call of a canvas's. What else it takes is its owner's to read.
+fn canvas(args: &Members) -> Result<Parsed, Refusal> {
+    if args.contains_key(THREAD) {
+        return Err(MALFORMED);
+    }
+    let beside = beside(args)?;
+    let mut args = args.clone();
+    args.remove(BESIDE);
+    Ok(Parsed::Canvas { beside, args })
+}
+
+/// What a brain is told that `operation` takes, where the catalog says that
+/// it takes `schema`. A brain names no thread to a canvas: it is told of
+/// `beside` in its place, and only where its turn was asked beside one. Any
+/// other operation it is told as the catalog has it.
+///
+/// None where the catalog's own cannot be read as one that names a thread.
+pub fn form(operation: &str, schema: &str, beside: bool) -> Option<String> {
+    if !matches!(operation, CANVAS_READ | CANVAS_APPLY) {
+        return Some(schema.to_owned());
+    }
+    let read = |text: &str| json::read(text.as_bytes()).ok();
+    let mut schema = read(schema)?.as_object()?.clone();
+    let mut takes = schema.get("properties")?.as_object()?.clone();
+    takes.remove(THREAD)?;
+    if beside {
+        takes.insert(BESIDE.to_owned(), read(BESIDE_FORM)?);
+    }
+    schema.insert("properties".to_owned(), Value::Object(takes));
+    let needs = schema.remove("required");
+    let needs = needs.as_ref().and_then(Value::as_list).unwrap_or_default();
+    let is_left = |name: &&Value| name.as_text() != Some(THREAD);
+    let needs: Vec<_> = needs.iter().filter(is_left).cloned().collect();
+    if !needs.is_empty() {
+        schema.insert("required".to_owned(), Value::List(needs));
+    }
+    Some(json::write(&Value::Object(schema)))
 }
 
 /// A value of the arguments as a document of its own, of at most `most`
@@ -146,7 +202,7 @@ fn say(args: &Members) -> Result<Parsed, Refusal> {
 }
 
 fn put(args: &Members) -> Result<Parsed, Refusal> {
-    closed(args, &["cards", "beside"])?;
+    closed(args, &["cards", BESIDE])?;
     let beside = beside(args)?;
     let entries = args.get("cards").and_then(Value::as_list);
     let entries = entries.ok_or(MALFORMED)?;
@@ -305,7 +361,7 @@ fn link(value: &Value) -> Option<CardLink> {
 }
 
 fn write(args: &Members) -> Result<Parsed, Refusal> {
-    closed(args, &["key", "value", "at_revision", "beside"])?;
+    closed(args, &["key", "value", "at_revision", BESIDE])?;
     let key = text(args, "key")?;
     let plain = |b: u8| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b);
     if !(1..=MAX_KEY_BYTES).contains(&key.len()) || !key.bytes().all(plain) {
@@ -329,9 +385,9 @@ pub fn tools(beside: bool) -> Vec<Tool> {
         parameters: parameters.to_owned(),
     };
     let there = if beside {
-        r#","beside":{"type":"boolean","description":"true: in the shared thread this was asked beside, where everyone seated there reads it"}"#
+        format!(r#","{BESIDE}":{BESIDE_FORM}"#)
     } else {
-        ""
+        String::new()
     };
     let put = format!(
         r#"{{"type":"object","additionalProperties":false,"required":["cards"],"properties":{{"cards":{{"type":"array","minItems":1,"maxItems":20,"items":{{"type":"object","additionalProperties":false,"properties":{{"card":{{"type":"string","description":"The id of the card to change. Left out, a new one is put, which needs card_kind and title"}},"base":{{"type":"integer","description":"The revision of the card as you read it, with card"}},"as":{{"type":"string","description":"What the rest of this call names the new card by, in inside and after: a short name like move-1"}},"card_kind":{{"type":"string","description":"task, question, note, group, or a short name of your own"}},"title":{{"type":"string","description":"One line of at most 120 characters"}},"text":{{"type":"string","description":"Plain text of at most 4096 characters, shown as it is written: no Markdown, and each link as its bare address. An empty one clears it"}},"mark":{{"type":"string","enum":["open","done","dropped"]}},"asks":{{"type":"string","enum":["none","one","many","words"],"description":"How it is answered: by one of its choices, by several, or in words"}},"choices":{{"type":"array","maxItems":8,"items":{{"type":"string"}},"description":"What may be picked, with asks one or many"}},"inside":{{"type":"string","description":"The card it is inside: an id, or an as of this call; an empty one takes it out"}},"after":{{"type":"array","maxItems":16,"items":{{"type":"string"}},"description":"The cards it comes after, each an id or an as of this call"}},"params":{{"description":"Any JSON but null that this thread's page keeps on the card"}}}}}}}}{there}}}}}"#
@@ -531,6 +587,44 @@ mod tests {
                 // None is a name of the catalog, so none is taken for one.
                 assert!(OpName::parse(&tool.name).is_none(), "{}", tool.name);
             }
+        }
+    }
+    /// A schema of the shape the catalog's of a canvas has: a thread it needs,
+    /// spelled out, and more that is its owner's.
+    const TAKES: &str = r#"{"type":"object","additionalProperties":false,"required":["thread","base"],"properties":{"thread":{"type":"string","minLength":40,"maxLength":40},"base":{"type":"integer","minimum":0}}}"#;
+
+    /// What a brain is told of a canvas is worked out from what the catalog
+    /// says: the thread is not its to name, and `beside` is there where there
+    /// is one beside.
+    #[test]
+    fn a_brain_is_told_of_beside_in_place_of_a_canvas_s_thread() {
+        let taken = |beside: bool| {
+            let told = form(CANVAS_APPLY, TAKES, beside).unwrap();
+            let told = Document::parse(&told).unwrap();
+            let names = |value: &Value| -> Vec<String> {
+                let names = value.as_object().unwrap().names();
+                names.map(str::to_owned).collect()
+            };
+            let needs = told.value().get("required").unwrap().as_list().unwrap();
+            assert_eq!(needs, [Value::from("base")]);
+            let closed = told.value().get("additionalProperties").unwrap();
+            assert_eq!(closed.as_bool(), Some(false));
+            let takes = told.value().get("properties").unwrap();
+            let base = takes.get("base").unwrap();
+            assert_eq!(json::write(base), r#"{"minimum":0,"type":"integer"}"#);
+            names(takes)
+        };
+        assert_eq!(taken(false), ["base"]);
+        assert_eq!(taken(true), ["base", "beside"]);
+        // One that needs nothing else says nothing of what it needs.
+        let alone = r#"{"type":"object","required":["thread"],"properties":{"thread":{}}}"#;
+        let told = form(CANVAS_READ, alone, false).unwrap();
+        assert_eq!(told, r#"{"properties":{},"type":"object"}"#);
+        // Any other operation is told as it is declared, to the letter, and a
+        // canvas's that names no thread is none a turn could fill in.
+        assert_eq!(form("run.start", TAKES, true).as_deref(), Some(TAKES));
+        for bad in ["{", "[]", "{}", r#"{"properties":{"base":{}}}"#] {
+            assert_eq!(form(CANVAS_READ, bad, true), None, "{bad}");
         }
     }
 }

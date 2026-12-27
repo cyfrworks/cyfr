@@ -12,12 +12,16 @@
 mod aloud;
 #[path = "aqua/assistant.rs"]
 mod assistant;
+#[path = "aqua/canvas.rs"]
+mod canvas;
 #[path = "aqua/cards.rs"]
 mod cards;
 #[path = "aqua/conformance.rs"]
 mod conformance;
 #[path = "aqua/live.rs"]
 mod live;
+#[path = "aqua/pictures.rs"]
+mod pictures;
 #[path = "aqua/program.rs"]
 mod program;
 #[path = "aqua/seed.rs"]

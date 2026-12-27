@@ -15,8 +15,9 @@ mod links;
 mod parse;
 mod records;
 mod turn;
+mod words;
 
-pub use brain::{asked, from_model, heard, to_model};
+pub use brain::{Seen, asked, from_model, heard, to_model};
 pub use capture::{CapturedMessage, CapturedTurn, MessageKind};
 pub use cards::{
     Asks, CardEdit, CardLink, CardOf, Inside, MAX_AFTER, MAX_CARDS, MAX_CHOICES, MAX_KIND_CHARS,
@@ -24,8 +25,8 @@ pub use cards::{
 };
 pub use links::links;
 pub use parse::{
-    MAX_ARGS_BYTES, MAX_CALL_ID_BYTES, MAX_STATE_BYTES, PUT_CARDS, Parsed, SAY_ALOUD,
-    WRITE_FRAME_STATE, parse, tools,
+    CANVAS_APPLY, CANVAS_READ, MAX_ARGS_BYTES, MAX_CALL_ID_BYTES, MAX_STATE_BYTES, PUT_CARDS,
+    Parsed, SAY_ALOUD, WRITE_FRAME_STATE, form, parse, tools,
 };
 /// Whose rows something is in: a person's athanor or a shared thread.
 pub use prima::ScopeId as Scope;
@@ -37,3 +38,4 @@ pub use turn::{
     Place, ScheduleNote, Settlement, StateKey, StepRecord, StopReason, TimerId, ToolCall, ToolList,
     ToolOutcome, Transcript, TurnBudget, TurnEvent, TurnState, WaitFor, step,
 };
+pub use words::{Board, Picture, Pointed, Sight};

@@ -360,6 +360,47 @@
                 32768
               ]
             },
+            "pointing": {
+              "nodes": {
+                "$repeat": [
+                  [
+                    "bracket"
+                  ],
+                  32
+                ]
+              },
+              "pick": {
+                "asset": "sha256:9f2c1b7e0d4a6385c9e1f0a7b3d25846e7c8091a2b3c4d5e6f708192a3b4c5d6",
+                "geometry": "sha256:41d7a90c5be2f6381c07d9e4ab52f8036e1d9c7b84a05f3e2d6c1b0a9f8e7d65",
+                "node_index": 4095,
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 1000000
+                },
+                "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "point": {
+                  "x": 10000000000,
+                  "y": 10000000000,
+                  "z": 10000000000
+                },
+                "surface": {
+                  "form": "torus",
+                  "index": 65535
+                },
+                "world": {
+                  "x": 10000000000,
+                  "y": 10000000000,
+                  "z": 10000000000
+                }
+              },
+              "revision": 9007199254740991,
+              "row": "r7",
+              "spot": {
+                "x": 1000000,
+                "y": 1000000
+              }
+            },
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
@@ -398,6 +439,47 @@
                 "a",
                 32768
               ]
+            },
+            {
+              "nodes": {
+                "$repeat": [
+                  [
+                    "bracket"
+                  ],
+                  32
+                ]
+              },
+              "pick": {
+                "asset": "sha256:9f2c1b7e0d4a6385c9e1f0a7b3d25846e7c8091a2b3c4d5e6f708192a3b4c5d6",
+                "geometry": "sha256:41d7a90c5be2f6381c07d9e4ab52f8036e1d9c7b84a05f3e2d6c1b0a9f8e7d65",
+                "node_index": 4095,
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 1000000
+                },
+                "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "point": {
+                  "x": 10000000000,
+                  "y": 10000000000,
+                  "z": 10000000000
+                },
+                "surface": {
+                  "form": "torus",
+                  "index": 65535
+                },
+                "world": {
+                  "x": 10000000000,
+                  "y": 10000000000,
+                  "z": 10000000000
+                }
+              },
+              "revision": 9007199254740991,
+              "row": "r7",
+              "spot": {
+                "x": 1000000,
+                "y": 1000000
+              }
             },
             "thr_01a09fee-045b-770b-b745-a62792bb8798"
           ],
@@ -835,6 +917,2451 @@
             "body": "a"
           },
           "expect": "accepted",
+          "why": "pointing left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": null
+          },
+          "expect": "refused",
+          "why": "pointing null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "x_unknown": 1
+            }
+          },
+          "expect": "refused",
+          "why": "pointing with a member it does not have"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": [
+              {
+                "$repeat": [
+                  [
+                    "bracket"
+                  ],
+                  32
+                ]
+              },
+              {
+                "asset": "sha256:9f2c1b7e0d4a6385c9e1f0a7b3d25846e7c8091a2b3c4d5e6f708192a3b4c5d6",
+                "geometry": "sha256:41d7a90c5be2f6381c07d9e4ab52f8036e1d9c7b84a05f3e2d6c1b0a9f8e7d65",
+                "node_index": 4095,
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 1000000
+                },
+                "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "point": {
+                  "x": 10000000000,
+                  "y": 10000000000,
+                  "z": 10000000000
+                },
+                "surface": {
+                  "form": "torus",
+                  "index": 65535
+                },
+                "world": {
+                  "x": 10000000000,
+                  "y": 10000000000,
+                  "z": 10000000000
+                }
+              },
+              9007199254740991,
+              "r7",
+              {
+                "x": 1000000,
+                "y": 1000000
+              }
+            ]
+          },
+          "expect": "refused",
+          "why": "pointing as a list of its members"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing nodes left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": null,
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing nodes null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing nodes empty"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": {
+                "$repeat": [
+                  [
+                    "bracket"
+                  ],
+                  33
+                ]
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing nodes one item past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": {},
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing nodes an object"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [
+                ""
+              ],
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing nodes with an item empty"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ],
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing nodes with an item one character past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [
+                "bracketaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ],
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing nodes with an item its example drawn out past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [
+                1
+              ],
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing nodes with an item a number"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": null,
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "x_unknown": 1
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick with a member it does not have"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": [
+                "sha256:9f2c1b7e0d4a6385c9e1f0a7b3d25846e7c8091a2b3c4d5e6f708192a3b4c5d6",
+                "sha256:41d7a90c5be2f6381c07d9e4ab52f8036e1d9c7b84a05f3e2d6c1b0a9f8e7d65",
+                4095,
+                {
+                  "x": 0,
+                  "y": 0,
+                  "z": 1000000
+                },
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                {
+                  "x": 10000000000,
+                  "y": 10000000000,
+                  "z": 10000000000
+                },
+                {
+                  "form": "torus",
+                  "index": 65535
+                },
+                {
+                  "x": 10000000000,
+                  "y": 10000000000,
+                  "z": 10000000000
+                }
+              ],
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick as a list of its members"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {},
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick asset left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "asset": null
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick asset null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "asset": ""
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick asset empty"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick asset one character past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "asset": "sha256:9f2c1b7e0d4a6385c9e1f0a7b3d25846e7c8091a2b3c4d5e6f708192a3b4c5d6a"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick asset its example drawn out past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "asset": 1
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick asset a number"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {},
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick geometry left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "geometry": null
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick geometry null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "geometry": ""
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick geometry empty"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "geometry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick geometry one character past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "geometry": "sha256:41d7a90c5be2f6381c07d9e4ab52f8036e1d9c7b84a05f3e2d6c1b0a9f8e7d65a"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick geometry its example drawn out past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "geometry": 1
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick geometry a number"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {},
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick node_index left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "node_index": null
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick node_index null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "node_index": -1
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick node_index one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "node_index": 4096
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick node_index one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "node_index": 0.5
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick node_index a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "node_index": "0"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick node_index a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {},
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick normal left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": null
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "x_unknown": 1,
+                  "y": 0,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal with a member it does not have"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": [
+                  0,
+                  0,
+                  1000000
+                ]
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal as a list of its members"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "y": 0,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal x left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": null,
+                  "y": 0,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal x null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": -1000001,
+                  "y": 0,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal x one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 1000001,
+                  "y": 0,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal x one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": -999999.5,
+                  "y": 0,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal x a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": "-1000000",
+                  "y": 0,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal x a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal y left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": null,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal y null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": -1000001,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal y one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": 1000001,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal y one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": -999999.5,
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal y a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": "-1000000",
+                  "z": 1000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal y a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": 0
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal z left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": null
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal z null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": -1000001
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal z one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 1000001
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal z one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": -999999.5
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal z a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": "-1000000"
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal z a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "normal": "x"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick normal a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {},
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick part_name left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "part_name": null
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick part_name null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "part_name": ""
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick part_name empty"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick part_name one character past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "part_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick part_name at its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "part_name": 1
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick part_name a number"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {},
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick point left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": null
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "x_unknown": 1,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point with a member it does not have"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": [
+                  10000000000,
+                  10000000000,
+                  10000000000
+                ]
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point as a list of its members"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point x left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": null,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point x null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000001,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point x one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": 10000000001,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point x one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -9999999999.5,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point x a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": "-10000000000",
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point x a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point y left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": null,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point y null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": -10000000001,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point y one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": 10000000001,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point y one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": -9999999999.5,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point y a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": "-10000000000",
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point y a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point z left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": null
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point z null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": -10000000001
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point z one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": 10000000001
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point z one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": -9999999999.5
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point z a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": "-10000000000"
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point z a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "point": "x"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick point a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {},
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick surface left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": null
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "plane",
+                  "index": 1,
+                  "x_unknown": 1
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface with a member it does not have"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": [
+                  "torus",
+                  65535
+                ]
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface as a list of its members"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "index": 1
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface form left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": null,
+                  "index": 1
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface form null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "",
+                  "index": 1
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface form empty"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "x_other",
+                  "index": 1
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface form none of its words"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": {
+                    "plane": null
+                  },
+                  "index": 1
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface form an object of its word"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "plane"
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface index left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "plane",
+                  "index": null
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface index null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "plane",
+                  "index": 0
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface index one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "plane",
+                  "index": 65536
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface index one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "plane",
+                  "index": 1.5
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface index a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": {
+                  "form": "plane",
+                  "index": "1"
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface index a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "surface": "x"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick surface a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {},
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing pick world left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": null
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "x_unknown": 1,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world with a member it does not have"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": [
+                  10000000000,
+                  10000000000,
+                  10000000000
+                ]
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world as a list of its members"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world x left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": null,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world x null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000001,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world x one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": 10000000001,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world x one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -9999999999.5,
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world x a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": "-10000000000",
+                  "y": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world x a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world y left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": null,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world y null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": -10000000001,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world y one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": 10000000001,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world y one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": -9999999999.5,
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world y a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": "-10000000000",
+                  "z": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world y a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": -10000000000
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world z left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": null
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world z null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": -10000000001
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world z one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": 10000000001
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world z one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": -9999999999.5
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world z a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": {
+                  "x": -10000000000,
+                  "y": -10000000000,
+                  "z": "-10000000000"
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world z a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": {
+                "world": "x"
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick world a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "pick": "x",
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing pick a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": []
+            }
+          },
+          "expect": "refused",
+          "why": "pointing revision left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": null
+            }
+          },
+          "expect": "refused",
+          "why": "pointing revision null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": -1
+            }
+          },
+          "expect": "refused",
+          "why": "pointing revision one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 9007199254740992
+            }
+          },
+          "expect": "refused",
+          "why": "pointing revision one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0.5
+            }
+          },
+          "expect": "refused",
+          "why": "pointing revision a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": "0"
+            }
+          },
+          "expect": "refused",
+          "why": "pointing revision a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing row left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "row": null
+            }
+          },
+          "expect": "refused",
+          "why": "pointing row null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "row": ""
+            }
+          },
+          "expect": "refused",
+          "why": "pointing row empty"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "row": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "expect": "refused",
+          "why": "pointing row one character past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "row": "r7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "expect": "refused",
+          "why": "pointing row its example drawn out past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "row": 1
+            }
+          },
+          "expect": "refused",
+          "why": "pointing row a number"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0
+            }
+          },
+          "expect": "accepted",
+          "why": "pointing spot left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": null
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -1000000,
+                "x_unknown": 1,
+                "y": -1000000
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot with a member it does not have"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": [
+                1000000,
+                1000000
+              ]
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot as a list of its members"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "y": -1000000
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot x left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": null,
+                "y": -1000000
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot x null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -1000001,
+                "y": -1000000
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot x one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": 1000001,
+                "y": -1000000
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot x one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -999999.5,
+                "y": -1000000
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot x a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": "-1000000",
+                "y": -1000000
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot x a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -1000000
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot y left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -1000000,
+                "y": null
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot y null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -1000000,
+                "y": -1000001
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot y one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -1000000,
+                "y": 1000001
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot y one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -1000000,
+                "y": -999999.5
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot y a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": {
+                "x": -1000000,
+                "y": "-1000000"
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot y a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [],
+              "revision": 0,
+              "spot": "x"
+            }
+          },
+          "expect": "refused",
+          "why": "pointing spot a text"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": "x"
+          },
+          "expect": "refused",
+          "why": "pointing a text"
+        },
+        {
+          "args": {
+            "body": "a"
+          },
+          "expect": "accepted",
           "why": "thread left out"
         },
         {
@@ -884,6 +3411,39 @@
           },
           "expect": "refused",
           "why": "thread a number"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [
+                "Hut"
+              ],
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing at a node by no name a node has"
+        },
+        {
+          "args": {
+            "body": "a",
+            "pointing": {
+              "nodes": [
+                "hut"
+              ],
+              "pick": {
+                "normal": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                }
+              },
+              "revision": 0
+            }
+          },
+          "expect": "refused",
+          "why": "pointing at a face that looks no way"
         }
       ]
     }

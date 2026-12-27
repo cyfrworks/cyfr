@@ -17,6 +17,7 @@ export interface MessageSendArgs {
   aside?: boolean;
   attachments?: Array<Attachment>;
   body: string;
+  pointing?: Pointing;
   thread?: ThreadRef;
 }
 export type MessageSendAnswer = { sent: { message: MessageId; seq: number; thread: ThreadRef } };
@@ -30,6 +31,14 @@ export interface Attachment {
 export type Bytes = number;
 
 export type MessageId = string;
+
+export interface Pointing {
+  nodes: Array<string>;
+  pick?: { asset?: string; geometry?: string; node_index?: number; normal?: { x: number; y: number; z: number }; part_name?: string; point?: { x: number; y: number; z: number }; surface?: { form: "plane" | "cylinder" | "cone" | "sphere" | "torus"; index: number }; world?: { x: number; y: number; z: number } };
+  revision: number;
+  row?: string;
+  spot?: { x: number; y: number };
+}
 
 export type ThreadRef = string;
 
@@ -61,6 +70,7 @@ export const operations = {
         "aside": "To your Aqua alone",
         "attachments": "Attached",
         "body": "Message",
+        "pointing": "Pointing at",
         "thread": "Thread"
       },
       "title": "Send a message"
