@@ -360,6 +360,13 @@ impl<'x> WriteTx<'x> {
         self.now
     }
 
+    /// The fence of the lease the home is held by, as this transaction read
+    /// it. It says which writing of the lease a row was written under, and is
+    /// no right: this transaction is one because that lease still held.
+    pub fn fence(&self) -> u64 {
+        self.engine.fence.get()
+    }
+
     /// Has the writer run `tell` once this has committed: before it begins
     /// another, before the heads this raised rise and before its caller is
     /// answered, even if nobody waits for that any more. One that comes to

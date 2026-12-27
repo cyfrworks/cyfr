@@ -102,6 +102,7 @@ arca::statements! { NoteTables;
     TAG = insert note_tags (seq, tag);
     MARK = insert note_marks (seq, mark);
     FIND = search note_fts for ":words" in "own_note_items n" limit 50;
+    FIND_BUT = search note_fts for ":words" in "own_note_items n" where "n.seq <> :but" limit 1;
     BOOK = insert note_books (book, title);
     BOOKS = query "SELECT b.book, b.title FROM own_note_books b ORDER BY b.book";
     OFFER = insert note_offers (offer, sender, recipient);
@@ -306,7 +307,7 @@ fn a_domain_declares_its_tables_and_statements() {
         .iter()
         .map(|statement| statement.name)
         .collect();
-    assert_eq!((names.len(), names[0], names[4]), (25, "PAGE", "ADD"));
+    assert_eq!((names.len(), names[0], names[4]), (26, "PAGE", "ADD"));
     assert_eq!(
         ADD.statement().shape,
         Shape::Insert {
@@ -315,7 +316,7 @@ fn a_domain_declares_its_tables_and_statements() {
         }
     );
     assert_eq!(PAGE.statement().name, "PAGE");
-    assert_eq!(NOTES.statements.len(), 25);
+    assert_eq!(NOTES.statements.len(), 26);
 }
 
 #[tokio::test]

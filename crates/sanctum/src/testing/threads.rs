@@ -147,6 +147,17 @@ impl Seats for Allow {
         room.map(Room::standing).ok_or(NOT_SEATED)
     }
 
+    fn sits_in(
+        &self,
+        _rows: &Rows<'_, '_>,
+        person: PersonId,
+    ) -> Result<Vec<(SharedThreadId, StandingRev)>, Refusal> {
+        let taken = lock(&self.rights.0);
+        let rooms = taken.threads.0.iter();
+        let rooms = rooms.filter(|(_, room)| room.seats.contains_key(&person));
+        Ok(rooms.map(|(id, room)| (*id, room.standing())).collect())
+    }
+
     fn sitting(
         &self,
         _rows: &Rows<'_, '_>,
@@ -311,6 +322,14 @@ impl Seats for Refuse {
         _person: PersonId,
         _thread: SharedThreadId,
     ) -> Result<StandingRev, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn sits_in(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+    ) -> Result<Vec<(SharedThreadId, StandingRev)>, Refusal> {
         Err(self.why.clone())
     }
 
