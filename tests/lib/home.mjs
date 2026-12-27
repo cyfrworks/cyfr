@@ -278,7 +278,8 @@ class Socket {
       late = setTimeout(() => open.destroy(new Error(`/sync did not say it within ${home.within} ms`)), home.within);
       asks.on("error", reject);
       asks.on("response", (answer) => {
-        answer.resume();
+        // Nothing of it is waited for: it may never end.
+        answer.destroy();
         reject(new Error(`/sync answered ${answer.statusCode}`));
       });
       asks.on("upgrade", (_, socket, first) => {

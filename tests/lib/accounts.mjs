@@ -99,7 +99,8 @@ export async function published(url, account) {
   if (protocol !== "http:" || !/^127(\.\d{1,3}){3}$/.test(hostname)) throw new Error(`the stand-in ${url} is not on this machine`);
   for (const [seq, entry] of account.log.entries()) {
     const path = seq === 0 ? "register" : `${account.identifier}/append`;
-    const asked = { method: "POST", headers: { "content-type": "application/json" }, body: entry, signal: AbortSignal.timeout(WITHIN_MS) };
+    // What was looked at above is all that is written to, wherever it points.
+    const asked = { method: "POST", redirect: "error", headers: { "content-type": "application/json" }, body: entry, signal: AbortSignal.timeout(WITHIN_MS) };
     const answer = await fetch(`${origin}/directory/v1/${path}`, asked);
     const said = await answer.text();
     if (answer.status !== 200) throw new Error(`the stand-in did not take entry ${seq} of ${account.identifier}: ${answer.status} ${said}`);

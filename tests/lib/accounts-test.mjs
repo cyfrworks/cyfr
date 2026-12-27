@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,4 +62,31 @@ test("its directory holds its log, entry by entry, and nowhere but on this machi
   for (const elsewhere of ["https://cyfr.run", "http://192.0.2.1:80", "http://localhost:1"]) {
     await assert.rejects(published(elsewhere, alice), /not on this machine/);
   }
+});
+
+test("a stand-in that sends it on to somebody else is refused, and nobody else is written to", async (t) => {
+  const asked = [];
+  const serves = async (answers) => {
+    const server = createServer((request, response) => {
+      request.resume();
+      answers(request, response);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => {
+      server.close();
+      server.closeAllConnections();
+    });
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  const elsewhere = await serves(({ url }, response) => {
+    asked.push(url);
+    response.end("{}");
+  });
+  const sends = await serves(({ url }, response) => response.writeHead(307, { location: `${elsewhere}${url}` }).end());
+  const [alice] = accountsOf(join(place(t), "accounts.json"), DIRECTORY, ["alice"]);
+  await assert.rejects(published(sends, alice));
+  assert.deepEqual(asked, []);
+  // The control: the other one takes what it is asked itself.
+  await published(elsewhere, alice);
+  assert.equal(asked.length, alice.log.length);
 });

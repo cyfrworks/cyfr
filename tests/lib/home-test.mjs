@@ -80,22 +80,41 @@ test("a home is asked by its own name, and a refusal is told as it was written",
   }
 });
 
-test("a home that never upgrades, or upgrades and says nothing, is given up in time", async () => {
+/** The port of a listener that does `meets` with each socket, and is gone with all of them however the test `t` ends. */
+async function stalling(t, meets) {
+  const sockets = new Set();
+  const stalls = listener((socket) => {
+    sockets.add(socket);
+    meets(socket.on("error", () => {}));
+  });
+  t.after(() => {
+    stalls.close();
+    for (const socket of sockets) socket.destroy();
+  });
+  await new Promise((resolve) => stalls.listen(0, "127.0.0.1", resolve));
+  return stalls.address().port;
+}
+const somebody = (port) => new Home({ origin: `http://localhost:${port}`, port, within: 200 }).session("cookie", account);
+
+test("a home that never upgrades, or upgrades and says nothing, is given up in time", async (t) => {
   const upgraded = "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n";
   for (const [how, answers] of [["accepts and says nothing", ""], ["upgrades and says nothing", upgraded]]) {
-    const sockets = new Set();
-    const stalls = listener((socket) => {
-      sockets.add(socket);
-      socket.on("error", () => {}).once("data", () => answers && socket.write(answers));
-    });
-    await new Promise((resolve) => stalls.listen(0, "127.0.0.1", resolve));
-    const { port } = stalls.address();
-    const session = new Home({ origin: `http://localhost:${port}`, port, within: 200 }).session("cookie", account);
+    const port = await stalling(t, (socket) => socket.once("data", () => answers && socket.write(answers)));
     const began = performance.now();
-    await assert.rejects(session.first("system.cards", {}, () => undefined), /did not say it within 200 ms/, how);
+    await assert.rejects(somebody(port).first("system.cards", {}, () => undefined), /did not say it within 200 ms/, how);
     const took = performance.now() - began;
     assert.ok(took >= 190 && took < 5_000, `${how}: given up after ${took} ms`);
-    for (const socket of sockets) socket.destroy();
-    await new Promise((resolve) => stalls.close(resolve));
   }
+});
+
+test("a home that begins to refuse a socket and never ends is let go of at once", async (t) => {
+  const partial = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 100\r\n\r\nnot all of it";
+  let closed;
+  const port = await stalling(t, (socket) => {
+    closed = new Promise((resolve) => socket.once("close", () => resolve("closed")));
+    socket.once("data", () => socket.write(partial));
+  });
+  await assert.rejects(somebody(port).first("system.cards", {}, () => undefined), /\/sync answered 503/);
+  const kept = new Promise((resolve) => setTimeout(resolve, 1_000, "still open").unref());
+  assert.equal(await Promise.race([closed, kept]), "closed");
 });

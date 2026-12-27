@@ -5,7 +5,7 @@
 # What release-v2.sh starts it stops, however a run ends: each case is a run of
 # its own that sources the real release.sh under RELEASE_BOOT_STACK=v2, starts
 # homes and leaves by a proof's own cleanup. The account directories are the
-# real stand-in, and `docker` is a stand-in that keeps which containers there
+# real stand-in, and `docker` is a program of this test that keeps which containers there
 # are and whose each teller's folder is. Nothing is built.
 #
 #   two-homes     two homes of one shared directory, stopped together
@@ -47,6 +47,33 @@ for folder in ("home", "teller", "run"): os.makedirs(os.path.join(asked["cell"],
 json.dump(asked["description"], open(os.path.join(asked["cell"], "home.json"), "w"))
 PY
 chmod +x "$scratch/bin/fixture"
+# Docker, as a program: release-v2.sh has other programs run it (`timeout`), which
+# know no function of a shell. The driver says which case it is of.
+cat >"$scratch/bin/docker" <<'E1'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$calls"
+name="" before="" all="$*"
+for word in "$@"; do
+  [ "$before" != --name ] || name="$word"
+  before="$word"
+done
+case "$what:$all" in
+  setup-link:*'admin setup-link'*) exit 1 ;;
+  teller:'run --detach'*'-teller --restart'*) mkdir "$containers/$name"; exit 125 ;;
+  home:'run --detach'*'cyfrd serve'* | shared-home:'run --detach'*'cyfrd serve'*) mkdir "$containers/$name"; exit 125 ;;
+esac
+case "$all" in
+  *'chown -R '*) printf '%s\n' "${all#*chown -R }" >"$owners" ;;
+  *'admin setup-link'*) printf 'http://localhost:1/setup#%064d\n' 0 ;;
+  'run --detach'*) mkdir "$containers/$name" ;;
+  'rm --force'*) shift 2; for word in "$@"; do rm -rf "${containers:?}/${word:?}"; done ;;
+  inspect*Running*) echo true ;;
+  inspect*ExitCode*) echo 0 ;;
+  'run --rm'*'cyfrd serve'*) exit 78 ;;
+esac
+E1
+chmod +x "$scratch/bin/docker"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=dir.test \
   -addext subjectAltName=DNS:dir.test -keyout "$scratch/key.pem" -out "$scratch/cert.pem" 2>/dev/null
 
@@ -65,27 +92,7 @@ cleanup() {
 trap cleanup EXIT
 
 containers="$scratch/$what/containers" owners="$scratch/$what/owners"
-docker() {
-  local name="" word before="" all="$*"
-  for word in "$@"; do
-    [ "$before" != --name ] || name="$word"
-    before="$word"
-  done
-  case "$what:$all" in
-    setup-link:*'admin setup-link'*) return 1 ;;
-    teller:'run --detach'*'-teller --restart'*) mkdir "$containers/$name"; return 125 ;;
-    home:'run --detach'*'cyfrd serve'* | shared-home:'run --detach'*'cyfrd serve'*) mkdir "$containers/$name"; return 125 ;;
-  esac
-  case "$all" in
-    *'chown -R '*) printf '%s\n' "${all#*chown -R }" >"$owners" ;;
-    *'admin setup-link'*) printf 'http://localhost:1/setup#%064d\n' 0 ;;
-    'run --detach'*) mkdir "$containers/$name" ;;
-    'rm --force'*) shift 2; for word in "$@"; do rm -rf "${containers:?}/${word:?}"; done ;;
-    inspect*Running*) echo true ;;
-    inspect*ExitCode*) echo 0 ;;
-    'run --rm'*'cyfrd serve'*) return 78 ;;
-  esac
-}
+export PATH="$scratch/bin:$PATH" what containers owners calls="$scratch/$what/calls"
 # A home that was started answers its readiness.
 curl() {
   case "$*" in *health/ready*) return 0 ;; esac
@@ -173,6 +180,8 @@ one teller 1 'did not start'
 one home 1 'did not start'
 one shared-home 1 'did not start'
 one refused 0 ''
+grep -q '^run --rm --name [^ ]*-once .*cyfrd serve' "$scratch/refused/calls" ||
+  wrong "the control: the home that refuses was run by another docker than this test's"
 one fixture 1 'cyfr-fixture runs before'
 one sign-in 1 'was not signed in'
 [ "$(cat "$scratch/sign-in/there")" = sign-in.json ] || wrong "the control: the browser was given no passkey"
