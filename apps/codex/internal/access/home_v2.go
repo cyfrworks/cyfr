@@ -475,7 +475,7 @@ func privateHosts(text string) ([]string, error) {
 	for host := range strings.SplitSeq(text, ",") {
 		host = strings.ToLower(strings.TrimSpace(host))
 		if strings.Contains(host, "/") {
-			return nil, fmt.Errorf("access: %s in .env lists %s, a range of addresses, and CYFR allows a private host by its name or its one address. Nothing started. List each host", privateVar, host)
+			return nil, fmt.Errorf("access: %s in .env lists a range of addresses, and CYFR allows a private host by its name or its one address. Nothing started. List each host", privateVar)
 		}
 		if host != "" && !slices.Contains(hosts, host) {
 			hosts = append(hosts, host)

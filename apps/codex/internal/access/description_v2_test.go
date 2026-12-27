@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//go:build cyfr_v2
+
+package access
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// described is the description the last start of h wrote.
+func (h *testHome) described() Description {
+	h.t.Helper()
+	var d Description
+	decoder := json.NewDecoder(strings.NewReader(h.fake.st.Description))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&d); err != nil {
+		h.t.Fatalf("the description %q: %v", h.fake.st.Description, err)
+	}
+	return d
+}
+
+// set gives .env the values, each over the line that is there or as a new
+// one; an empty one takes the line out.
+func (h *testHome) set(values map[string]string) {
+	h.t.Helper()
+	var gone []string
+	write := map[string]string{}
+	for name, value := range values {
+		if value == "" {
+			gone = append(gone, name)
+		} else {
+			write[name] = value
+		}
+	}
+	if err := EditEnvFile(h.e.envPath(), write, gone); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *testHome) start() {
+	h.t.Helper()
+	if rc, err := h.e.Start(bg, "up"); err != nil || rc.Outcome != "ok" {
+		h.t.Fatalf("the start answered %+v, %v", rc, err)
+	}
+}
+
+// heads are .env's settings for each way a CYFR is reached.
+var heads = map[string]map[string]string{
+	"none, linked": {"CYFR_LINK": "on"},
+	"none":         {},
+	"domain":       {"CYFR_BROWSER": "domain", "CYFR_HOST": "home.example.com", "CYFR_PUBLIC_URL": "https://home.example.com", "CYFR_LINK": "on"},
+	"proxy": {"CYFR_BROWSER": "proxy", "CYFR_HOST": "home.example.com:8443", "CYFR_PUBLIC_URL": "https://home.example.com:8443",
+		"CYFR_PROXY_PUBLISH": "127.0.0.1:4001", "CYFR_TRUSTED_PROXY_HOPS": "1"},
+	"an operator's own network": {"CYFR_PRIVATE_EGRESS_TARGETS": "models.lan, 10.0.0.7 ,models.lan", "CYFR_DIRECTORY_URL": "https://accounts.example", "CYFR_CERTIFICATE_ROOTS": "roots.pem"},
+}
+
+// Every member a description of this cyfr's has is one that
+// host_control.json's accepted ones have, of the same kind, so cyfrd knows
+// it; and what it must have is there.
+func TestDescriptionsAreOnesCyfrdOpensBy(t *testing.T) {
+	var vector struct {
+		Descriptions []struct {
+			Opens       bool           `json:"opens"`
+			Description map[string]any `json:"description"`
+		} `json:"descriptions"`
+	}
+	if err := json.Unmarshal(repoFile(t, "contracts/vectors/host_control.json"), &vector); err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]string{}
+	var members func(at string, v any, each func(at, kind string))
+	members = func(at string, v any, each func(at, kind string)) {
+		each(at, fmt.Sprintf("%T", v))
+		switch v := v.(type) {
+		case map[string]any:
+			for name, held := range v {
+				members(at+"."+name, held, each)
+			}
+		case []any:
+			for _, held := range v {
+				members(at+"[]", held, each)
+			}
+		}
+	}
+	required := map[string]bool{}
+	for i, d := range vector.Descriptions {
+		if !d.Opens {
+			continue
+		}
+		has := map[string]bool{}
+		members("", d.Description, func(at, kind string) { known[at], has[at] = kind, true })
+		if i == 0 {
+			required = has
+		}
+		for at := range required {
+			if !has[at] && !strings.HasPrefix(at, ".listeners.") {
+				t.Fatalf("the least description has %s, and another does not", at)
+			}
+		}
+	}
+	for name, values := range heads {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			writeFile(t, filepath.Join(h.dir, "roots.pem"), []byte("-----BEGIN CERTIFICATE-----\n"))
+			h.set(values)
+			h.start()
+			var written map[string]any
+			if err := json.Unmarshal([]byte(h.fake.st.Description), &written); err != nil {
+				t.Fatal(err)
+			}
+			has := map[string]bool{}
+			members("", written, func(at, kind string) {
+				has[at] = true
+				// The tunnel's secret and a role's are members of P2.4's
+				// vector (TestSecretsOfTheDescription holds them).
+				if known[at] != kind && !newMembers.MatchString(at) {
+					t.Errorf("%s is a %s, and cyfrd knows it as %q", at, kind, known[at])
+				}
+			})
+			for at := range required {
+				if !has[at] && !strings.HasPrefix(at, ".listeners.") {
+					t.Errorf("it lacks %s", at)
+				}
+			}
+		})
+	}
+}
+
+// newMembers are the members the composition of the platform gave a
+// description, which the vector of a tree from before it does not have.
+var newMembers = regexp.MustCompile(`^\.listeners\.tunnel\.secret$|^\.locus\.(builds|backends)(\.|$)`)
+
+// Each way in answers to its own names, and no name is served by two: this
+// computer's at the port it is published at, whoever ends TLS at the home's
+// socket, and the link service at its own, with the secret it opens its
+// channel by.
+func TestTheWaysInOfEachHead(t *testing.T) {
+	here := AddressListener{Bind: "172.16.241.130:4000", Hosts: []string{"localhost", "127.0.0.1"}}
+	tunnel := &SocketListener{Socket: "/run/cyfr-link/endpoint.sock", Hosts: []string{"h-xeypbemm44chehc5.localhost"}, Secret: testSecret}
+	for name, want := range map[string]HomeListeners{
+		"none":         {Proxy: here},
+		"none, linked": {Proxy: here, Tunnel: tunnel},
+		"domain":       {Proxy: here, Tunnel: tunnel, Home: &SocketListener{Socket: "/run/cyfr-edge/http.sock", Hosts: []string{"home.example.com"}}},
+		"proxy":        {Proxy: AddressListener{Bind: here.Bind, Hosts: []string{"localhost", "127.0.0.1", "home.example.com"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			h.set(heads[name])
+			h.start()
+			got, _ := json.Marshal(h.described().Listeners)
+			if want, _ := json.Marshal(want); string(got) != string(want) {
+				t.Errorf("the listeners are\n%s, want\n%s", got, want)
+			}
+			if trusted := h.described().TrustedProxies; !slices.Equal(trusted, []string{"172.16.241.129"}) {
+				t.Errorf("it trusts %v, not the gateway this machine comes by", trusted)
+			}
+			served := map[string]bool{}
+			d := h.described().Listeners
+			for _, hosts := range [][]string{d.Proxy.Hosts, hostsOf(d.Home), hostsOf(d.Tunnel)} {
+				for _, host := range hosts {
+					if served[host] {
+						t.Errorf("%s is served by two listeners, which cyfrd refuses", host)
+					}
+					served[host] = true
+				}
+			}
+		})
+	}
+}
+
+func hostsOf(l *SocketListener) []string {
+	if l == nil {
+		return nil
+	}
+	return l.Hosts
+}
+
+// The home and its Locus are told the same keys, a role with no key is off
+// for both, and the teller allows the private hosts and the authorities the
+// home does.
+func TestWhatTheHomeAndItsNeighboursHoldAlike(t *testing.T) {
+	h := newHome(t)
+	writeFile(t, filepath.Join(h.dir, "roots.pem"), []byte("a certificate\n"))
+	h.set(heads["an operator's own network"])
+	h.start()
+	d := h.described()
+	locus, _ := json.Marshal(d.Locus)
+	if want, _ := json.Marshal(HomeLocus{
+		Worker: "http://locus:4200", Service: "wrk_locus", HostAPI: "http://172.16.241.2:4300", HostBind: "172.16.241.2:4300", Secret: testRoot,
+		Builds: &LocusRole{"http://locus:4100", testBuilds}, Backends: &LocusRole{"http://locus:4101", testBackends},
+	}); string(locus) != string(want) {
+		t.Errorf("Locus is %s, want %s", locus, want)
+	}
+	if d.HomeID != testInstance || d.Directory != "https://accounts.example" || !slices.Equal(d.DirectoryRoots, []string{"a certificate\n"}) {
+		t.Errorf("the home is %+v", d)
+	}
+	if want := `{"private_hosts":["models.lan","10.0.0.7"],"certificate_roots":["a certificate\n"]}`; h.fake.st.Policy != want || !slices.Equal(d.PrivateHosts, []string{"models.lan", "10.0.0.7"}) {
+		t.Errorf("the policy is %s, and the home allows %v", h.fake.st.Policy, d.PrivateHosts)
+	}
+	h.set(map[string]string{buildsVar: "", backendsVar: "", "LOCUS_RUNTIME_SERVICE_ID": "wrk_mine", rootsVar: "", privateVar: "", directoryVar: ""})
+	h.start()
+	if d := h.described(); d.Locus.Builds != nil || d.Locus.Backends != nil || d.Locus.Service != "wrk_mine" || d.Directory != DefaultDirectory || d.PrivateHosts != nil {
+		t.Errorf("with neither key the home is %+v", d)
+	}
+	if h.fake.st.Policy != `{"private_hosts":[],"certificate_roots":[]}` {
+		t.Errorf("what was allowed is still: %s", h.fake.st.Policy)
+	}
+}
+
+// What cannot be told to a home is refused before anything is written or
+// started, by the setting that says it.
+func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
+	proxy := func(trust map[string]string) map[string]string {
+		values := maps.Clone(heads["proxy"])
+		maps.Copy(values, trust)
+		return values
+	}
+	for name, c := range map[string]struct {
+		values map[string]string
+		says   string
+	}{
+		"a keyring":                      {map[string]string{"CYFR_CRYPTO_KEYRING": "{}"}, "CYFR_CRYPTO_KEYRING is set in .env, and a keyring is never kept there"},
+		"what nothing reads":             {map[string]string{"CYFR_DATA_PATH": "data", "CYFR_STORAGE": "s3"}, "nothing of CYFR reads CYFR_DATA_PATH, CYFR_STORAGE, which .env sets"},
+		"no id":                          {map[string]string{InstanceVar: ""}, ".env sets no CYFR_INSTANCE_ID"},
+		"no root":                        {map[string]string{runtimeVar: ""}, ".env sets no CYFR_LOCUS_RUNTIME_ROOT"},
+		"a link and no secret":           {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": ""}, ".env sets no CYFR_LINK_SECRET"},
+		"a link's secret in capitals":    {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": strings.ToUpper(testSecret)}, "CYFR_LINK_SECRET in .env is not 64 lowercase hexadecimal digits"},
+		"a range of private hosts":       {map[string]string{privateVar: "10.0.0.0/8"}, "lists a range of addresses"},
+		"authorities that are not there": {map[string]string{rootsVar: "nowhere.pem"}, "CYFR_CERTIFICATE_ROOTS names a file that does not read"},
+		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "CYFR believes the one proxy that calls it"},
+		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "CYFR believes the one proxy that calls it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			h.set(c.values)
+			_, err := h.e.Start(bg, "up")
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("the start answered %v, want %q", err, c.says)
+			}
+			for _, secret := range []string{testSecret, testRoot, testBuilds} {
+				if strings.Contains(strings.ToLower(err.Error()), secret) {
+					t.Errorf("it says a key: %v", err)
+				}
+			}
+			for _, call := range h.fake.calls() {
+				if call.Args[0] == "run" || slices.Contains(call.Args, "up") {
+					t.Errorf("it ran %s", call)
+				}
+			}
+		})
+	}
+}
+
+// .env.example has every setting there is and no other, and each keeps its
+// place in a first run's .env.
+func TestEverySettingIsInTheExample(t *testing.T) {
+	example := string(repoFile(t, "deploy/v2/.env.example"))
+	named := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^#? ?([A-Z][A-Z0-9_]+)=`).FindAllStringSubmatch(example, -1) {
+		named[m[1]] = true
+	}
+	written := map[string]bool{"CYFR_RESTORE_INCOMPLETE": true} // cyfr restore's own, for as long as it runs
+	for _, h := range []Head{{Browser: BrowserTailnet, Host: "h", NodeID: "n", PublicURL: "u"}, {Browser: BrowserProxy, Publish: "p"}} {
+		for _, k := range envKeys {
+			if k.value(h) != "" && !named[k.name] {
+				written[k.name] = true // written by cyfr access, with the kind it is of
+			}
+		}
+	}
+	written["CYFR_TRUSTED_PROXY_CIDRS"] = true // refused wherever it says anything
+	for _, name := range Settings() {
+		if !named[name] && !written[name] {
+			t.Errorf(".env.example does not have %s", name)
+		}
+	}
+	for name := range named {
+		if strings.HasPrefix(name, "CYFR_") && !slices.Contains(Settings(), name) {
+			t.Errorf(".env.example has %s, which nothing reads", name)
+		}
+	}
+}
+
+// The configuration a start runs publishes the home on this machine's
+// loopback alone, and is another as soon as what the home or its teller is
+// started with is, so that compose makes that container again and no other.
+func TestTheStackIsPublishedHereAndFollowsItsDescription(t *testing.T) {
+	h := newHome(t)
+	read := func() fakeConfig {
+		t.Helper()
+		if _, err := h.e.ComposeArgs(bg, h.head(), "ps"); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(h.dir, resolvedName(h.head().Digest())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c fakeConfig
+		if err := yaml.Unmarshal(data, &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	label := func(c fakeConfig, service string) any { return c.Services[service].Labels[digestLabel] }
+	first := read()
+	if want := []fakePort{{Target: 4000, HostIP: "127.0.0.1", Published: "4000", Protocol: "tcp"}}; !slices.Equal(first.Services["cyfrd"].Ports, want) {
+		t.Errorf("it is published at %+v", first.Services["cyfrd"].Ports)
+	}
+	if again := read(); label(again, "cyfrd") != label(first, "cyfrd") || label(first, "cyfrd") == nil {
+		t.Error("the same home is described as another")
+	}
+	h.set(map[string]string{privateVar: "models.lan"})
+	allowed := read()
+	if label(allowed, "cyfrd") == label(first, "cyfrd") || label(allowed, "teller") == label(first, "teller") {
+		t.Error("a host the operator allows makes neither again")
+	}
+	h.set(map[string]string{buildsVar: ""})
+	if built := read(); label(built, "cyfrd") == label(allowed, "cyfrd") || label(built, "teller") != label(allowed, "teller") {
+		t.Error("a role of Locus's that is off makes the teller again, or the home not")
+	}
+	h.set(map[string]string{"CYFR_PORT": "4100", "CYFR_BROWSER": "proxy", "CYFR_HOST": "home.example.com", "CYFR_PUBLIC_URL": "https://home.example.com", "CYFR_PROXY_PUBLISH": "127.0.0.2:4001", "CYFR_TRUSTED_PROXY_HOPS": "1"})
+	if want := []fakePort{{4100, "127.0.0.1", "4100", "tcp"}, {4100, "127.0.0.2", "4001", "tcp"}}; !slices.Equal(read().Services["cyfrd"].Ports, want) {
+		t.Errorf("with proxy it is published at %+v", read().Services["cyfrd"].Ports)
+	}
+}
+
+// A compose file of the person's own may publish the home nowhere else: a
+// network it is let in from there is believed about who it forwards for.
+func TestNoOtherPublicationStands(t *testing.T) {
+	for name, override := range map[string]string{
+		"every address":   "services:\n  cyfrd:\n    ports:\n      - \"4000:4000\"\n",
+		"another port":    "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:5000:4000\"\n",
+		"Locus's way in":  "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:4300:4300\"\n",
+		"over UDP as TCP": "services:\n  cyfrd:\n    ports:\n      - \"127.0.0.1:4000:4000/udp\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte(override))
+			if err := h.e.CheckStack(bg); err == nil || !strings.Contains(err.Error(), "published on this machine's own loopback alone") {
+				t.Errorf("CheckStack answered %v", err)
+			}
+		})
+	}
+	c := config{}
+	if err := yaml.Unmarshal([]byte("services:\n  cyfrd:\n    network_mode: host\n"), &c); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublished(c, Boot{Head: Head{Browser: BrowserNone, Port: 4000}}); err == nil || !strings.Contains(err.Error(), "network_mode: host") {
+		t.Errorf("a cyfrd in the host's network answered %v", err)
+	}
+}
+
+// A stack without a fixed address, a gateway or a Locus's network cannot be
+// described, and says which.
+func TestAStackThatFixesNoAddressIsRefused(t *testing.T) {
+	for name, c := range map[string]struct{ from, to, says string }{
+		"its own":  {"        ipv4_address: ${CYFR_NET:-172.16.241}.130\n", "", "no address of cyfrd on its default network"},
+		"the way":  {"          gateway: ${CYFR_NET:-172.16.241}.129\n", "", "no gateway of its default network"},
+		"Locus's":  {"        ipv4_address: ${CYFR_NET:-172.16.241}.2\n", "        aliases: [home]\n", "no address of cyfrd on the locus network"},
+		"no cyfrd": {"  cyfrd:\n    <<", "  other:\n    <<", "has no cyfrd service"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			stack := string(shippedStack(t))
+			changed := strings.Replace(stack, c.from, c.to, 1)
+			if changed == stack {
+				t.Fatalf("the stack has no %q", c.from)
+			}
+			writeFile(t, filepath.Join(h.dir, "docker-compose.yml"), []byte(changed))
+			if err := h.e.CheckStack(bg); err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("CheckStack answered %v, want %q", err, c.says)
+			}
+		})
+	}
+}
+
+// A start writes what CYFR is started with before CYFR starts, by a
+// container that is on no network and reads the keys on its standard input
+// alone, and answers once whether the home is new.
+func TestAStartPlacesTheHomeFirst(t *testing.T) {
+	h := newHome(t)
+	if fresh, err := h.e.PlaceHome(bg); err != nil || !fresh {
+		t.Fatalf("a new home answered %v, %v", fresh, err)
+	}
+	h.start()
+	calls := h.fake.calls()
+	placed := slices.IndexFunc(calls, func(c fakeCall) bool { return c.Args[0] == "run" })
+	up := slices.IndexFunc(calls, func(c fakeCall) bool { return slices.Contains(c.Args, "up") })
+	if placed < 0 || up < placed {
+		t.Fatalf("CYFR started before its description was written: %v", calls)
+	}
+	args := strings.Join(calls[placed].Args, " ")
+	for _, want := range []string{"--ulimit core=1:1", "--network none", "--read-only", "--cap-drop ALL", "source=" + filepath.Join(h.dir, "data") + ",target=/place"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("it ran without %s: %s", want, args)
+		}
+	}
+	if strings.Contains(args, testRoot) || strings.Contains(args, testSecret) {
+		t.Error("a key is on its command line")
+	}
+	if fresh, err := h.e.PlaceHome(bg); err != nil || fresh {
+		t.Errorf("a home that ran answered %v, %v", fresh, err)
+	}
+	h.unlock()
+	if _, err := h.e.PlaceHome(bg); err == nil {
+		t.Error("it wrote without the lock")
+	}
+}
+
+// A home that says it is open is ready. One that ends is waited for while
+// Docker starts it again, and one that refuses its home never opens: it is
+// stopped, and the wait ends at once.
+func TestWaitingForTheHomeToOpen(t *testing.T) {
+	for _, c := range []struct {
+		name, state string
+		exit        int
+		says        string
+		stopped     bool
+	}{
+		{"refused, and started again", "restarting", 78, "cyfrd refused to open this CYFR, and was stopped", true},
+		{"refused, and left", "exited", 78, "cyfrd refused to open this CYFR, and was stopped", true},
+		{"its teller silent", "restarting", 75, "cyfrd was not open within 3m0s (it ended with status 75 and is started again)", false},
+		{"left", "exited", 1, "cyfrd exited with status 1 before it was open", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHome(t)
+			stopped := false
+			h.fake.hook = func(_ context.Context, call *fakeCall) *fakeAnswer {
+				switch call.Args[0] {
+				case "inspect":
+					return &fakeAnswer{Stdout: fmt.Sprintf(`{"Status":%q,"ExitCode":%d}`, c.state, c.exit)}
+				case "stop":
+					stopped = stopped || slices.Contains(call.Args, cyfrName)
+				}
+				return nil
+			}
+			before := h.clock.Now()
+			_, err := h.e.Start(bg, "up")
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("the start answered %v, want %q", err, c.says)
+			}
+			if stopped != c.stopped {
+				t.Errorf("stopped %v, want %v", stopped, c.stopped)
+			}
+			if waited := h.clock.Now().Sub(before); (c.exit == 78) != (waited < HealthDeadline) && c.exit != 1 {
+				t.Errorf("it waited %s", waited)
+			}
+		})
+	}
+}

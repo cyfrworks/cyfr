@@ -71,7 +71,7 @@ func TestKillAtEveryPhaseRecovers(t *testing.T) {
 			if rc.State != "completed" || rc.Outcome != c.outcome {
 				t.Errorf("the receipt is %+v, want %s (resume answered %+v)", rc, c.outcome, receipts)
 			}
-			if c.outcome == "rolled_back" && (rc.Code != "access_rolled_back" || !strings.Contains(rc.Payload["reason"], "health check failed")) {
+			if c.outcome == "rolled_back" && (rc.Code != "access_rolled_back" || !strings.Contains(rc.Payload["reason"], unhealthyWords)) {
 				t.Errorf("the rollback's receipt is %+v", rc)
 			}
 			h.assertConverged(c.running...)
@@ -118,7 +118,7 @@ func envEdited(then, env string) string {
 // started, the stack not running; the start as .env says failed, all
 // stopped; or .env no longer coherent, nothing started.
 func TestRecoveryOfAnEnvEditedMidSwitch(t *testing.T) {
-	const edited = "only this computer, at http://h-xeypbemm44chehc5.localhost:4100"
+	const edited = "only this computer, at " + testPrivateAt + "4100"
 	for _, c := range []struct {
 		then, env string
 		running   bool

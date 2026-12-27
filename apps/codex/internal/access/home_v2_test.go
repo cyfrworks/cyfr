@@ -115,3 +115,24 @@ const (
 // fixedNetworks are the networks of the stack whose subnets its compose file
 // fixes, by name and subnet.
 var fixedNetworks = [][2]string{{"default", "172.16.241.128/25"}, {"locus", "172.16.241.0/25"}}
+
+// testPrivateAt is the address a test's server has on this computer at port,
+// and testPrivate the one at 4000.
+const (
+	testPrivateAt = "http://localhost:"
+	testPrivate   = testPrivateAt + "4000"
+)
+
+// unhealthyWords is why a start fails of a CYFR that never opens, and
+// unreadyWithin begins it.
+const (
+	unhealthyWords = unreadyWithin + "3m0s (it is opening)"
+	unreadyWithin  = "cyfrd was not open within "
+)
+
+// overrides are the services beside CYFR's and the link's that run its image,
+// as a compose file gives each image, and locusBuilds whether the stack says
+// how Locus's is built.
+func overrides(image string) string { return "  teller:\n    image: " + image + "\n" }
+
+const locusBuilds = false

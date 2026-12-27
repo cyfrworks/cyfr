@@ -299,7 +299,7 @@ func TestStartWithinWaitsItsOwnHealth(t *testing.T) {
 		before := h.clock.Now()
 		rc, err := c.start()
 		waited := h.clock.Now().Sub(before)
-		if err == nil || rc.Outcome != "failed" || !strings.Contains(err.Error(), "not healthy within "+c.wait.String()) || waited < c.wait || waited > c.wait+time.Minute {
+		if err == nil || rc.Outcome != "failed" || !strings.Contains(err.Error(), unreadyWithin+c.wait.String()) || waited < c.wait || waited > c.wait+time.Minute {
 			t.Errorf("a %s wait answered %+v, %v after %s", c.wait, rc, err, waited)
 		}
 		h.e.Stop(bg, "down", true)

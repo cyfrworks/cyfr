@@ -130,11 +130,10 @@ func (h *testHome) killAt(point string, op func(e *Engine)) bool {
 }
 
 // testLink is a tunnel key's public half, the private name vectors' first
-// row's, and testPrivate the private address it gives on port 4000.
+// row's.
 const (
-	testLink    = "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
-	testPrivate = "http://h-xeypbemm44chehc5.localhost:4000"
-	linkLine    = "CYFR_LINK_PUBLIC=" + testLink + "\n"
+	testLink = "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+	linkLine = "CYFR_LINK_PUBLIC=" + testLink + "\n"
 )
 
 // withLink is the shipped template with the tunnel key's public half

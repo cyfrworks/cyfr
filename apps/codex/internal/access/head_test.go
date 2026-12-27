@@ -265,6 +265,14 @@ func TestHeadsVectors(t *testing.T) {
 			ordinary++
 		}
 		h, err := headOf(v.Env)
+		if unread := checkSettings(v.Env); unread != nil {
+			// A setting nothing of this build's CYFR reads, a hosting
+			// machine's among them.
+			if err == nil || err.Error() != unread.Error() {
+				t.Errorf("%s: %v, want %v", v.Name, err, unread)
+			}
+			continue
+		}
 		if v.Refusal != nil {
 			refused++
 			var r *Refusal

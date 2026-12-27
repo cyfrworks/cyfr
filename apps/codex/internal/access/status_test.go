@@ -312,7 +312,7 @@ func TestStatusNamesNodeIDsOnlyForTheSameName(t *testing.T) {
 func TestStartImagesAreTheConfigurationsOverrideIncluded(t *testing.T) {
 	h := newHome(t)
 	const local = "proof/cyfr:local"
-	writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte("services:\n  cyfr:\n    image: "+local+"\n    build: .\n  link:\n    image: "+local+"\n"))
+	writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte("services:\n"+overrides(local)+"  "+cyfrService+":\n    image: "+local+"\n    build: .\n  link:\n    image: "+local+"\n"))
 	head, err := h.e.Head()
 	if err != nil {
 		t.Fatal(err)
@@ -328,8 +328,8 @@ func TestStartImagesAreTheConfigurationsOverrideIncluded(t *testing.T) {
 		t.Errorf("the start's images %+v hold the base file's cyfr image, which no service runs", images)
 	}
 	if !slices.ContainsFunc(images, func(i StartImage) bool {
-		return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr-locus:") && i.Buildable
+		return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr-locus:") && i.Buildable == locusBuilds
 	}) {
-		t.Errorf("the start's images %+v do not hold Locus's, which the base file builds", images)
+		t.Errorf("the start's images %+v do not hold Locus's as the base file has it", images)
 	}
 }
