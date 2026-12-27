@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, btree_map};
 use std::future::poll_fn;
+use std::ops::RangeInclusive;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
@@ -55,12 +56,6 @@ use crate::tables::{Rows, RowsMut};
 
 /// How long a session lasts.
 const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
-/// How long an account's keys are believed while its directory cannot be
-/// read.
-const FRESHNESS_MS: u64 = 24 * 60 * 60 * 1_000;
-/// How often the log of an account is read while a session or a device of its
-/// person goes on.
-const READ_EVERY: Duration = Duration::from_secs(5 * 60);
 /// The most sign-ins that wait for their answer at once.
 const MAX_WAITING: usize = 1_024;
 /// The most pages of one log a reading follows, and the most entries.
@@ -71,6 +66,56 @@ const MAX_ENTRIES: usize = 4_096;
 pub(crate) const RETURN_PATH: &str = "/login";
 /// What a person's athanor is called until they name it.
 const ATHANOR: &str = "Athanor";
+
+/// How often the log of an account is read while a session or a device of its
+/// person goes on, and how long its keys are believed while its directory
+/// cannot be read. The usual is the longest there is of each: a home may be
+/// told to go by less, and by more it goes nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Freshness {
+    poll_ms: u64,
+    lasts_ms: u64,
+}
+
+impl Freshness {
+    /// What the one may be, and the other.
+    pub const POLL_MS: RangeInclusive<u64> = 2_000..=5 * 60 * 1_000;
+    pub const LASTS_MS: RangeInclusive<u64> = 10_000..=24 * 60 * 60 * 1_000;
+    /// How many times at the least a log is asked for before the keys it left
+    /// are believed no more: one answer that is lost pauses nobody.
+    pub const READINGS: u64 = 3;
+
+    /// None for what is out of bounds, and for keys that would be believed no
+    /// longer than a few readings take to come.
+    pub fn of(poll_ms: u64, lasts_ms: u64) -> Option<Self> {
+        let bounded = Self::POLL_MS.contains(&poll_ms) && Self::LASTS_MS.contains(&lasts_ms);
+        let holds = bounded && lasts_ms >= Self::READINGS * poll_ms;
+        holds.then_some(Self { poll_ms, lasts_ms })
+    }
+
+    pub fn poll_ms(&self) -> u64 {
+        self.poll_ms
+    }
+
+    pub fn lasts_ms(&self) -> u64 {
+        self.lasts_ms
+    }
+
+    /// Whether what the home read of `person`'s account is older at `now`
+    /// than it is believed for.
+    fn is_over(&self, person: &PersonRow, now: u64) -> bool {
+        now.saturating_sub(person.read_at) >= self.lasts_ms
+    }
+}
+
+impl Default for Freshness {
+    fn default() -> Self {
+        Self {
+            poll_ms: *Self::POLL_MS.end(),
+            lasts_ms: *Self::LASTS_MS.end(),
+        }
+    }
+}
 
 /// Owed when an athanor is made, in its own scope: whoever puts something in
 /// every one of them does so now.
@@ -478,12 +523,6 @@ async fn read_now(core: &Core, person: &PersonRow) -> Result<Reading, Refusal> {
     Ok(Reading { state, at, more })
 }
 
-/// Whether what the home read of `person`'s account is older at `now` than
-/// it is believed for.
-fn is_stale(person: &PersonRow, now: u64) -> bool {
-    now.saturating_sub(person.read_at) >= FRESHNESS_MS
-}
-
 /// `person`'s account by its log, as a home reached at `home` goes by it.
 ///
 /// While the directory cannot be read, what the home read within the
@@ -494,7 +533,7 @@ async fn read_again(core: &Core, person: &PersonRow, home: &Home) -> Result<Read
     let now = core.store.now().0;
     match read_now(core, person).await {
         Err(why) if why.class == Class::Unavailable => {
-            if is_stale(person, now) && !local(home) {
+            if core.freshness.is_over(person, now) && !local(home) {
                 return Err(DIRECTORY_UNREAD);
             }
             Ok(Reading {
@@ -577,7 +616,7 @@ pub(crate) fn keep(
     // One that came slower and says the same was not the last to be read.
     row.read_at = row.read_at.max(reading.at);
     row.log = json::write(&state.to_json());
-    if !is_stale(&row, tx.now().0) {
+    if !core.freshness.is_over(&row, tx.now().0) {
         row.paused = Paused::No;
     }
     rows.set_person(&row)?;
@@ -711,7 +750,7 @@ async fn pause(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
     let held = core.clone();
     let paused = core.store.write(Lane::Control, move |tx| {
         let (rows, now) = (held.rows_mut(tx), tx.now().0);
-        let stale = |row: &PersonRow| row.admitted && is_stale(row, now);
+        let stale = |row: &PersonRow| row.admitted && held.freshness.is_over(row, now);
         let Some(mut row) = rows.person(person)?.filter(stale) else {
             return Ok(());
         };
@@ -726,7 +765,9 @@ async fn pause(core: &Arc<Core>, person: PersonId) -> Result<(), Refusal> {
 async fn follow(core: &Arc<Core>, person: &PersonRow) -> Result<(), Refusal> {
     match read_now(core, person).await {
         Ok(reading) => kept(core, person.id, reading).await.map(drop),
-        Err(_) if is_stale(person, core.store.now().0) => pause(core, person.id).await,
+        Err(_) if core.freshness.is_over(person, core.store.now().0) => {
+            pause(core, person.id).await
+        }
         Err(_) => Ok(()),
     }
 }
@@ -764,6 +805,7 @@ async fn unless<T>(token: &Token, work: impl Future<Output = T>) -> Option<T> {
 /// after, for as long as it is open: a key that was taken from an account
 /// ends what it had opened here though nobody signs in.
 pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
+    let every = Duration::from_millis(core.freshness.poll_ms);
     loop {
         // A home that closes waits for no directory, and one that is no
         // longer this process's has another that reads.
@@ -771,7 +813,7 @@ pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
         if followed.is_none_or(|it| it == Err(StoreError::NotOwner.into())) {
             return Exit::Done;
         }
-        if timeout(READ_EVERY, token.cancelled()).await.is_ok() {
+        if timeout(every, token.cancelled()).await.is_ok() {
             return Exit::Done;
         }
     }

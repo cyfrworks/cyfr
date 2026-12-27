@@ -5,12 +5,17 @@
 // with no home there: node --test tests/lib/home-test.mjs
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, verify, webcrypto } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createFront } from "node:https";
 import { createServer as listener } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
+import { channel, newDevice, readCard } from "../browser/device.mjs";
 import { Home, Refused, canonical, passkeySigns, sealed, virtualCredential } from "./home.mjs";
 
 const vectors = (path) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"));
@@ -117,4 +122,166 @@ test("a home that begins to refuse a socket and never ends is let go of at once"
   await assert.rejects(somebody(port).first("system.cards", {}, () => undefined), /\/sync answered 503/);
   const kept = new Promise((resolve) => setTimeout(resolve, 1_000, "still open").unref());
   assert.equal(await Promise.race([closed, kept]), "closed");
+});
+
+test("a home behind a front is asked at the front, by its own name and under the authority that vouches for it", async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "cyfr-home-front-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const [key, cert] = [join(folder, "key.pem"), join(folder, "cert.pem")];
+  execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=cyfr.test", "-addext", "subjectAltName=DNS:cyfr.test", "-keyout", key, "-out", cert], { stdio: "ignore" });
+  const heard = [];
+  const front = createFront({ key: readFileSync(key), cert: readFileSync(cert) }, ({ headers, socket }, answer) => {
+    heard.push([socket.servername, headers.host, headers["x-forwarded-proto"], headers["x-proof"]]);
+    answer.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise((resolve) => front.listen(0, "127.0.0.1", resolve));
+  t.after(() => (front.closeAllConnections(), front.close()));
+  const at = `https://127.0.0.1:${front.address().port}`;
+  const authority = readFileSync(cert, "utf8");
+  await new Home({ origin: "https://cyfr.test", at, authority, headers: { "x-proof": "yes" } }).post("/x", {});
+  // A front says what it passes on by itself, and nothing is said for it.
+  assert.deepEqual(heard, [["cyfr.test", "cyfr.test", undefined, "yes"]]);
+  await assert.rejects(new Home({ origin: "https://cyfr.test", at }).post("/x", {}), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" });
+  await assert.rejects(new Home({ origin: "https://other.test", at, authority }).post("/x", {}), { code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+  assert.throws(() => new Home({ origin: "https://cyfr.test", at: "ftp://127.0.0.1" }), /is not asked at/);
+});
+
+test("a listener elsewhere is asked where it is, with what a proof has said of the request", () => {
+  const home = new Home({ origin: "https://cyfr.test", at: "http://[::1]:4000", headers: { "x-forwarded-for": "203.0.113.7", "x-forwarded-proto": null } });
+  assert.deepEqual([home.port, home.headers, home.cookieName], [4000, { host: "cyfr.test", "x-forwarded-for": "203.0.113.7" }, "__Host-cyfr_session"]);
+  assert.equal(new Home({ origin: "http://localhost:4000", port: 4000 }).cookieName, "cyfr_session");
+});
+
+/** One frame of a server's, as text or a close with its code. */
+const framed = (kind, payload) => Buffer.concat([Buffer.from([0x80 | kind]), payload.length < 126 ? Buffer.from([payload.length]) : Buffer.from([126, payload.length >> 8, payload.length & 255]), payload]);
+const READY = { t: "ready", activation: "act_1", session_id: "ses_1", session_expires: 1, app: "" };
+
+/** A home's /sync that is `ready` at a hello and does as the test says: what it heard, and what it says. */
+async function opened(t) {
+  const heard = [];
+  let to;
+  const said = [];
+  const port = await stalling(t, (socket) => {
+    to = socket;
+    let held = Buffer.alloc(0);
+    socket.once("data", () => {
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n");
+      socket.on("data", (chunk) => {
+        held = Buffer.concat([held, chunk]);
+        while (held.length >= 6) {
+          const long = (held[1] & 0x7f) === 126;
+          const [length, from] = [long ? held.readUInt16BE(2) : held[1] & 0x7f, long ? 4 : 2];
+          if (held.length < from + 4 + length) return;
+          const mask = held.subarray(from, from + 4);
+          const frame = JSON.parse(Buffer.from(held.subarray(from + 4, from + 4 + length).map((byte, at) => byte ^ mask[at % 4])));
+          held = held.subarray(from + 4 + length);
+          heard.push(frame);
+          said.splice(0).forEach((wakes) => wakes());
+          if (frame.t === "hello") says(READY);
+        }
+      });
+    });
+  });
+  const says = (...frames) => to.write(Buffer.concat(frames.map((frame) => framed(1, Buffer.from(JSON.stringify(frame))))));
+  const hears = async (kind, nth = 1) => {
+    for (;;) {
+      const found = heard.filter(({ t }) => t === kind);
+      if (found.length >= nth) return found[nth - 1];
+      await new Promise((resolve) => said.push(resolve));
+    }
+  };
+  const sync = await somebody(port).sync({ resume: "act_0" });
+  t.after(() => sync.close());
+  const item = (id, seq, data) => ({ t: "ev", id, seq, data });
+  return { sync, heard, says, hears, item, closes: (code) => to.end(framed(8, Buffer.from([code >> 8, code & 255]))) };
+}
+
+test("one socket carries every stream and call of a proof, and each hears its own", async (t) => {
+  const { sync, heard, says, hears, item } = await opened(t);
+  assert.deepEqual([heard[0], sync.ready.activation], [{ t: "hello", v: 1, resume: "act_0" }, "act_1"]);
+  const cards = sync.sub("system.cards");
+  const events = sync.sub("thread.events", { thread: "thr_1" }, { cursor: 7 });
+  assert.deepEqual([await hears("sub", 1), await hears("sub", 2)], [{ t: "sub", id: 1, stream: "system.cards", args: {} }, { t: "sub", id: 2, stream: "thread.events", args: { thread: "thr_1" }, cursor: 7, credit: 1024 }]);
+
+  const waits = events.until(({ n }) => (n === 3 ? "three" : undefined));
+  says({ t: "ping" }, item(2, 8, { n: 1 }), item(1, 1, { card: "a" }), item(2, 9, { n: 2 }), item(2, 10, { n: 3 }));
+  assert.equal(await waits, "three");
+  await hears("pong");
+  assert.deepEqual([cards.items, events.items.map(({ seq }) => seq)], [[{ seq: 1, data: { card: "a" } }], [8, 9, 10]]);
+  // What was heard is found again, and what came before it; from here on, only what comes.
+  assert.equal(await events.until((_, seq) => (seq === 9 ? seq : undefined)), 9);
+  assert.deepEqual((await events.before(({ n }) => n === 3 || undefined, { from: 1 })).map(({ data }) => data.n), [2]);
+  const { here } = events;
+  const next = events.until(({ n }) => n, { from: here });
+  says(item(2, 11, { n: 4 }));
+  assert.equal(await next, 4);
+
+  const [done, refused] = [sync.call("note.add", { body: "x" }, { idem: "k1" }), sync.call("system.settle", {}, { idem: "k2", confirmation: "card_1" })];
+  assert.deepEqual(await hears("call", 2), { t: "call", id: 4, op: "system.settle", args: {}, idem: "k2", confirmation: "card_1" });
+  says({ t: "ret", id: 4, refusal: { class: "conflict", reason: "card_settled" } }, { t: "ret", id: 3, ok: { added: {} } });
+  assert.deepEqual(await done, { added: {} });
+  await assert.rejects(refused, (why) => why instanceof Refused && why.rejection.reason === "card_settled");
+
+  says({ t: "end", id: 2, reason: "revoked" });
+  assert.equal(await events.ended, "revoked");
+  await assert.rejects(events.until(() => undefined), /the stream thread\.events ended: revoked/);
+  cards.unsub();
+  assert.deepEqual([await hears("unsub"), await cards.ended], [{ t: "unsub", id: 1 }, "closed"]);
+});
+
+test("a stream is asked for more as it is read, and one that is given credit has that and no more", async (t) => {
+  const { sync, heard, says, hears, item } = await opened(t);
+  const [read, held] = [sync.sub("a.b"), sync.sub("c.d", {}, { credit: 2 })];
+  assert.equal((await hears("sub", 2)).credit, 2);
+  says(item(2, 1, 1), item(2, 2, 2), ...Array.from({ length: 512 }, (_, at) => item(1, at, at)));
+  assert.deepEqual(await hears("credit"), { t: "credit", id: 1, n: 512 });
+  assert.deepEqual([read.here, held.here], [512, 2]);
+  held.credit(1);
+  assert.deepEqual(await hears("credit", 2), { t: "credit", id: 2, n: 1 });
+  // Whoever is told of the item that would have had more sent may read no more by then.
+  const last = read.until((_, seq) => (seq === 1023 ? read.unsub() : undefined));
+  says(...Array.from({ length: 512 }, (_, at) => item(1, at + 512, at)));
+  await assert.rejects(last, /ended: closed/);
+  await hears("unsub");
+  held.credit(1);
+  await hears("credit", 3);
+  assert.deepEqual(heard.filter(({ t }) => t === "credit").map(({ id }) => id), [1, 2, 2]);
+});
+
+test("what a device asked over a channel that ends is answered so, and what it asks after", async (t) => {
+  const port = await stalling(t, (socket) => {
+    socket.once("data", () => {
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n");
+      // It stands at the device's first word, and is closed at the call that follows its capabilities.
+      let heard = 0;
+      socket.on("data", () => {
+        if (++heard === 1) socket.write(framed(1, Buffer.from('{"type":"standing"}')));
+        else setTimeout(() => socket.end(framed(8, Buffer.from([4403 >> 8, 4403 & 255]))), 20);
+      });
+    });
+  });
+  const home = new Home({ origin: `http://localhost:${port}`, port });
+  const ch = channel(newDevice(), { base: home.origin, upgrades: () => home.upgrade("/device/websocket") });
+  await ch.opened;
+  const told = [await readCard(ch, "cnr_x"), await readCard(ch, "cnr_x")].map(({ error }) => [error.class, error.message]);
+  assert.deepEqual(told, Array(2).fill(["closed", "the channel is over: 4403"]));
+});
+
+test("whoever waits is told when the session or the socket is over, and nobody waits after", async (t) => {
+  for (const [ends, over, why] of [
+    [({ says, closes }) => (says({ t: "revoke", reason: "ended" }), closes(1000)), { revoked: "ended", code: 1000 }, /the session is over: ended/],
+    [({ closes }) => closes(1001), { revoked: undefined, code: 1001 }, /the home closed its socket/],
+  ]) {
+    const here = await opened(t);
+    const cards = here.sync.sub("system.cards");
+    const waits = [cards.until(() => undefined), here.sync.call("note.add", {})].map((it) => assert.rejects(it, why));
+    ends(here);
+    const { revoked, code } = await here.sync.over;
+    assert.deepEqual([{ revoked, code }, await cards.ended], [over, "closed"]);
+    await Promise.all(waits);
+    await assert.rejects(here.sync.sub("system.cards").until(() => undefined), why);
+    await assert.rejects(here.sync.call("note.add", {}), why);
+  }
+  const { sync } = await opened(t);
+  await assert.rejects(sync.sub("system.cards").until(() => undefined, { within: 20 }), /system\.cards did not say it within 20 ms/);
 });

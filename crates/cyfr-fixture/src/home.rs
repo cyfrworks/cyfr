@@ -15,8 +15,9 @@ use prima::secret::Secret;
 use prima::task::{BoxFuture, Tasks, Work};
 use prima::{Catalog, Class, Operation, Reason, Refusal};
 use sanctum::{
-    Admitted, Caller, Chats, Custody, DirectoryTransport, Dispatch, Foundation, Handlers, Outcome,
-    Ports, RawCall, Sanctum, Subscribe, Subscription, ToolFacts, ToolProxy, unrepeatable,
+    Admitted, Caller, Chats, Custody, DirectoryTransport, Dispatch, Foundation, Freshness,
+    Handlers, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription, ToolFacts, ToolProxy,
+    unrepeatable,
 };
 use serde_json::Value;
 
@@ -160,6 +161,7 @@ impl Open {
             tools: Arc::new(Nobody),
             handlers: Arc::new(Nobody),
             directory: Arc::new(Logs(accounts)),
+            freshness: Freshness::default(),
             custody: Custody::new(&described.teller),
             // It carries no chat, and pairs none.
             chats: Chats::default(),

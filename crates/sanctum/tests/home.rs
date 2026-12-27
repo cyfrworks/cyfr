@@ -47,7 +47,8 @@ use sanctum::testing::{
 };
 use sanctum::{
     Admitted, Attach, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences, FRAMES,
-    Foundation, FrameBinding, FrameFacts, Gate, Handlers, NewFrame, Outcome, Paired, Place,
+    Foundation, FrameBinding, FrameFacts, Freshness, Gate, Handlers, NewFrame, Outcome, Paired,
+    Place,
     RawCall, RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source,
     Subscribe, Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
 };

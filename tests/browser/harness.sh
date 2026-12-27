@@ -388,7 +388,8 @@ browser_node_modules() {
 # image, with `$3...` as its arguments; OUT is mounted at /out, and the
 # console's assets (apps/cyfr/assets) read-only at /assets. The
 # experiment's directory is copied beside tests/browser, so it imports the
-# harness's library as ../browser/lib.mjs, and Playwright through it from
+# harness's library as ../browser/lib.mjs (and, on V2, a person's client as
+# ../lib/home.mjs), and Playwright through it from
 # /node_modules, where Playwright's library is mounted read-only
 # (`browser_node_modules`), so no run changes it. Once the run has an
 # authority, it is mounted at /authority and every browser of the
@@ -427,6 +428,7 @@ playwright_run() {
            mkdir -p /tmp/tests
            cp -R /tests/browser /tmp/tests/browser
            rm -rf /tmp/tests/browser/node_modules
+           [ "${RELEASE_BOOT_STACK:-v1}" != v2 ] || cp -R /tests/lib /tmp/tests/lib
            [ "$0" = browser ] || cp -R "/tests/$0" "/tmp/tests/$0"
            cd "/tmp/tests/$0"
            exec node "$@"' \

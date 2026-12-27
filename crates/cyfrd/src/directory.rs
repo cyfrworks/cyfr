@@ -52,7 +52,7 @@ impl PinnedDirectory {
         let secure = url.scheme_str() == Some("https");
         // Read whether or not they are needed: a root that is none is a
         // mistake somebody has to hear of.
-        let tls = trusts(roots)?;
+        let tls = trusts("directory_roots", roots)?;
         let tls = secure.then(|| {
             let name = ServerName::try_from(host.clone()).map_err(|_| wrong())?;
             Ok::<_, Stop>((tls, name))

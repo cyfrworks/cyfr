@@ -279,7 +279,8 @@ func TestARequestAndItsAnswerGoThroughAsTheyAre(t *testing.T) {
 		_, _ = io.WriteString(conn, said)
 	})
 	answer := says(t, address, "POST /path-secret?query-secret HTTP/1.1\r\nHost: "+host+"\r\nX-Own: header-secret\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody")
-	if want := "HTTP/1.1 299 status code 299\r\nContent-Length: 6\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nX-Own: 1\r\nConnection: close\r\n\r\n<html>"; answer != want {
+	if want := "HTTP/1.1 299 status code 299\r\nContent-Length: 6\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n" +
+		"Strict-Transport-Security: max-age=63072000; includeSubDomains\r\nX-Own: 1\r\nConnection: close\r\n\r\n<html>"; answer != want {
 		t.Errorf("it was answered\n%s", answer)
 	}
 	want := "POST /path-secret?query-secret HTTP/1.1\r\nHost: " + host + "\r\nContent-Length: 4\r\nX-Forwarded-For: 127.0.0.1\r\n" +
@@ -304,6 +305,87 @@ func TestARequestAndItsAnswerGoThroughAsTheyAre(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"bytes_in", "bytes_out", "home", "level", "ms", "msg", "status", "time"}) || strings.Contains(log, "secret") {
 		t.Errorf("it is written down as %s", log)
+	}
+}
+
+// contract is what contracts/vectors/transport_security.json has.
+type contract struct {
+	Value   string
+	Hosts   []string
+	Refused []string `json:"hosts_refused"`
+}
+
+func transportSecurity(t *testing.T) (c contract) {
+	t.Helper()
+	text, err := os.ReadFile("../../../contracts/vectors/transport_security.json")
+	if err == nil {
+		err = json.Unmarshal(text, &c)
+	}
+	if err != nil || c.Value == "" || len(c.Hosts) == 0 || len(c.Refused) == 0 {
+		t.Fatalf("it reads as %v: %v", c, err)
+	}
+	return c
+}
+
+func TestABrowserIsKeptToTLSAtAHomeAndNeverAtThisMachine(t *testing.T) {
+	c := transportSecurity(t)
+	for _, hosts := range []struct {
+		of   []string
+		want []string
+	}{{c.Refused, nil}, {c.Hosts, []string{c.Value}}} {
+		for _, host := range hosts.of {
+			for _, host := range []string{host, strings.ToUpper(host)} {
+				// Whatever the home said, and however often.
+				for _, said := range [][]string{nil, {c.Value}, {"max-age=1", c.Value}} {
+					answer := http.Header{"Strict-Transport-Security": slices.Clone(said)}
+					if keeps(answer, host); !slices.Equal(answer.Values("Strict-Transport-Security"), hosts.want) {
+						t.Errorf("at %s, where the home says %q: %q", host, said, answer)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestEachAnswerAtAHomesNameKeepsTheBrowserToTLSOnce(t *testing.T) {
+	c := transportSecurity(t)
+	const field = "Strict-Transport-Security: "
+	for _, one := range []struct {
+		what, says string
+		status     string
+	}{
+		{"says nothing of it", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", "200"},
+		{"says it too", "HTTP/1.1 200 OK\r\n" + field + c.Value + "\r\nContent-Length: 0\r\n\r\n", "200"},
+		{"says another", "HTTP/1.1 404 No\r\nstrict-transport-security: max-age=0\r\nContent-Length: 0\r\n\r\n", "404"},
+		{"says two", "HTTP/1.1 200 OK\r\n" + field + "max-age=1\r\n" + field + c.Value + "\r\nContent-Length: 0\r\n\r\n", "200"},
+		{"says nothing at all", "", "502"},
+	} {
+		_, address, _ := serves(t, func(conn net.Conn, from *bufio.Reader) {
+			head(from)
+			_, _ = io.WriteString(conn, one.says)
+		})
+		answer := says(t, address, "GET / HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n")
+		once := strings.Count(strings.ToLower(answer), strings.ToLower(field)) == 1
+		if !strings.HasPrefix(answer, "HTTP/1.1 "+one.status+" ") || !once || !strings.Contains(answer, field+c.Value+"\r\n") {
+			t.Errorf("of a home that %s it was answered\n%s", one.what, answer)
+		}
+	}
+}
+
+// A home that has no such name says nothing for it, and nothing is said in its
+// place.
+func TestAHomeThatHasNoSuchNameKeepsNoBrowserToTLS(t *testing.T) {
+	const field = "Strict-Transport-Security: "
+	for _, said := range []string{"", field + transportSecurity(t).Value + "\r\n", field + "max-age=1\r\n" + field + "max-age=2\r\n"} {
+		_, address, _ := serves(t, func(conn net.Conn, from *bufio.Reader) {
+			head(from)
+			_, _ = io.WriteString(conn, "HTTP/1.1 421 Misdirected Request\r\nX-Own: 1\r\n"+said+"Content-Length: 4\r\n\r\nnone")
+		})
+		answer := says(t, address, "GET / HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n")
+		whole := strings.HasPrefix(answer, "HTTP/1.1 421 ") && strings.Contains(answer, "X-Own: 1\r\n") && strings.HasSuffix(answer, "\r\n\r\nnone")
+		if !whole || strings.Contains(strings.ToLower(answer), strings.ToLower(field)) {
+			t.Errorf("of a home that says %q it was answered\n%s", said, answer)
+		}
 	}
 }
 
@@ -359,15 +441,17 @@ func TestWhatNoHomeAnswersIsRefusedAndLeadsToNoOther(t *testing.T) {
 		text, _ := io.ReadAll(answer.Body)
 		return answer, string(text)
 	}
+	const tls = "Strict-Transport-Security"
+	value := transportSecurity(t).Value
 	for _, name := range []string{"other.example", "x." + host, host + ".", host + ":x", "127.0.0.1", "[::1]"} {
-		if answer, _ := ask(name); answer.StatusCode != http.StatusMisdirectedRequest || answer.Header.Get("Retry-After") != "" {
+		if answer, _ := ask(name); answer.StatusCode != http.StatusMisdirectedRequest || answer.Header.Get("Retry-After") != "" || answer.Header.Values(tls) != nil {
 			t.Errorf("%s: %d, %v", name, answer.StatusCode, answer.Header)
 		}
 	}
 	for after, seconds := range map[time.Duration]string{0: "1", time.Millisecond: "1", time.Second: "1", 1001 * time.Millisecond: "2", time.Minute: "60"} {
 		home.err = &homes.Refused{Why: "why-secret", After: after}
 		answer, text := ask(host)
-		if answer.StatusCode != http.StatusServiceUnavailable || answer.Header.Get("Retry-After") != seconds || strings.Contains(text, "secret") {
+		if answer.StatusCode != http.StatusServiceUnavailable || answer.Header.Get("Retry-After") != seconds || !slices.Equal(answer.Header.Values(tls), []string{value}) || strings.Contains(text, "secret") {
 			t.Errorf("after %s: %d, %v, %s", after, answer.StatusCode, answer.Header, text)
 		}
 	}
