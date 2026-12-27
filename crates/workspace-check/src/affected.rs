@@ -414,7 +414,10 @@ mod tests {
             ("tests/browser/lib.mjs", "card harness"),
             ("contracts/authority.json", "card chat"),
             ("tests/teller-proof/registry.mjs", "card teller"),
-            ("crates/sanctum/src/live.rs", "card chat shared-thread teller"),
+            (
+                "crates/sanctum/src/live.rs",
+                "card chat shared-thread teller",
+            ),
             (
                 "crates/sanctum/src/custody.rs",
                 "card chat shared-thread teller",
