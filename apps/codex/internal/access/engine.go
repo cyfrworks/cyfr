@@ -336,13 +336,14 @@ type StartImage struct {
 }
 
 // StartImages are the images a start of h runs, each once, by reference:
-// every image of a service in compose's configuration of h's selection
-// (flatten), the default file set's override included, so an image an
-// override names is the one, and the base file's is not. It reads without
-// the lock, and of a head .env does not hold yet too, as a change of how
-// CYFR is reached pulls before it writes .env.
+// every image of a service in compose's configuration of h's selection, the
+// default file set's override included, so an image an override names is the
+// one, and the base file's is not. What a start of h adds to it (overlay)
+// names no image, and is made of .env's values. So this reads without it: a
+// change of how CYFR is reached pulls before it writes .env, which holds the
+// head it leaves until then. It reads without the lock.
 func (e *Engine) StartImages(ctx context.Context, h Head) ([]StartImage, error) {
-	content, err := e.flatten(ctx, h)
+	content, err := e.readConfig(ctx, h, nil, "config")
 	if err != nil {
 		return nil, e.redactor().err(err)
 	}
