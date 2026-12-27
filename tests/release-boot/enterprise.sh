@@ -87,13 +87,13 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
     LOG_SECRETS+=("$TOKEN")
     [ "$(field "$answer" administrator)" = true ] || fail "whoever set https://$(cell_value "$1" CYFR_HOST) up does not administer it"
   }
-  # answers CELL COOKIE STATUS WHAT: a call at the home by the cookie. One that
-  # is let in is told to keep to TLS.
+  # answers CELL COOKIE STATUS WHAT: a call at the home by the cookie. Whoever
+  # asks at a home's name is told to keep to TLS, let in or not.
   answers() {
     local status
     status="$(hosted_call "$1" "$2")" || fail "$4: no answer"
     [ "$status" = "$3" ] || fail "$4: $status, not $3"
-    [ "$status" != 200 ] || [ "$(hosted_keeps_to_tls)" = "$HOSTED_KEEPS_TO_TLS" ] ||
+    [ "$(hosted_keeps_to_tls)" = "$HOSTED_KEEPS_TO_TLS" ] ||
       fail "$4: its Strict-Transport-Security is '$(hosted_keeps_to_tls)', not '$HOSTED_KEEPS_TO_TLS' once"
   }
   # traces CELL: whatever the daemon's machine has by the home's id: folders,

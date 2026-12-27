@@ -78,11 +78,13 @@
 # Python, and takes about a quarter of a minute.
 set -euo pipefail
 
-# The hosting machine's image where this run makes it, and no other.
-MADE=""
+# The name this run makes the hosting machine's image under, where it makes
+# one, and that image once it has begun to: nothing else is this run's to
+# remove.
+MAKES="" MADE=""
 if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ] && [ "$#" -eq 0 ] && [ -n "${RELEASE_BOOT_IMAGE:-}" ]; then
-  MADE="${PROOF_RUN_PREFIX:-}cyfr-hosting-image-$$:made"
-  set -- "$MADE" "$RELEASE_BOOT_IMAGE"
+  MAKES="${PROOF_RUN_PREFIX:-}cyfr-hosting-image-$$:made"
+  set -- "$MAKES" "$RELEASE_BOOT_IMAGE"
 fi
 if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
   echo "usage: $0 ENTERPRISE_IMAGE ORDINARY_IMAGE" >&2
@@ -132,8 +134,9 @@ if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
   LICENCES='{{index .Config.Labels "org.opencontainers.image.licenses"}}'
   RUNS='{{json .Config.Entrypoint}} {{.Config.User}}'
   docker image inspect "$ORDINARY" >/dev/null 2>&1 || fail "no local image $ORDINARY"
-  if [ -n "$MADE" ]; then
-    ! docker image inspect "$MADE" >/dev/null 2>&1 || fail "there is an image $MADE already, which this run did not make"
+  if [ -n "$MAKES" ]; then
+    ! docker image inspect "$MAKES" >/dev/null 2>&1 || fail "there is an image $MAKES already, which this run did not make"
+    MADE="$MAKES"
     step "the hosting machine's image, made on $ORDINARY as a release makes it"
     docker buildx build --builder default --quiet --load --tag "$MADE" --build-arg "CYFR=$ORDINARY" \
       --build-context hosting=enterprise --file scripts/v2/release/enterprise.Dockerfile . >/dev/null ||

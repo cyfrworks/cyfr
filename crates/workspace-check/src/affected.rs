@@ -120,6 +120,8 @@ const SUITES: [(&str, bool, &[&str]); 14] = [
             "apps/codex/internal/apparmor/name",
             "apps/locus/keeper/seccomp/container.json",
             "apps/locus/keeper/seccomp/keeper.json",
+            // What a home's name is told of TLS.
+            "contracts/vectors/transport_security.json",
             "crates/cyfrd/",
             "crates/teller/",
             "enterprise/",
@@ -144,6 +146,7 @@ const SUITES: [(&str, bool, &[&str]); 14] = [
         "homes",
         false,
         &[
+            "contracts/vectors/transport_security.json",
             "crates/emissary/",
             "enterprise/",
             "scripts/lib/run-names.sh",
@@ -190,6 +193,8 @@ const SUITES: [(&str, bool, &[&str]); 14] = [
             "tests/lib/home.mjs",
             "tests/registry-stand-in/",
             "tests/update-proof/",
+            // What tests/lib/home.mjs seals a credential by.
+            "web/prism/kernel/",
         ],
     ),
 ];
@@ -400,19 +405,20 @@ mod tests {
             ("crates/primary/src/lib.rs", ""),
             (
                 "web/prism/kernel/src/frames.ts",
-                "homes prism-kernel prism-rings",
+                "homes prism-kernel prism-rings update",
             ),
             (
                 "web/prism/kernel/src/gen/allow/thread.ts",
-                "homes prism-kernel",
+                "homes prism-kernel update",
             ),
+            ("contracts/vectors/transport_security.json", "homes hosting"),
             (
                 "web/prism/kernel/src/bytes.ts",
-                "harness homes prism-kernel prism-rings",
+                "harness homes prism-kernel prism-rings update",
             ),
             (
                 "web/prism/kernel/src/hpke.ts",
-                "harness homes prism-kernel prism-rings",
+                "harness homes prism-kernel prism-rings update",
             ),
             ("scripts/v2/rings.sh", "prism-rings"),
             ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
