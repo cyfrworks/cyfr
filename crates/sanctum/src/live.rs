@@ -23,15 +23,15 @@ use crate::deck;
 use crate::devices::{self, Connection};
 use crate::frames::{self, FrameBinding, names};
 use crate::gate::{
-    Basis, Caller, Decided, ENDED, Ended, Found, Judge, KEY_TAKEN, Met, NOBODY, NOT_KNOWN, NOWHERE,
-    Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    Basis, Caller, Decided, ENDED, Ended, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met,
+    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
 use crate::people;
 use crate::rates::{Counting, Tried};
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
 use crate::shared_threads::Seats;
 use crate::standings::{self, Acting};
-use crate::tables::{Rows, SanctumTables};
+use crate::tables::{Rows, RowsMut, SanctumTables};
 
 pub(crate) struct Live;
 
@@ -417,11 +417,36 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
         None => {
             let read = earlier.read_scopes.as_deref();
             let read = read.and_then(|text| serde_json::from_str(text).ok());
-            Ok(Recorded::Again(read.ok_or(NOT_KNOWN)?))
+            let read = read.ok_or(NOT_KNOWN)?;
+            Ok(Recorded::Again(RecordId(earlier.id), read))
         }
         // Its owner refused it, and refuses it so again.
         Some(why) => Err(serde_json::from_str(why).unwrap_or(NOT_KNOWN)),
     }
+}
+
+/// The call that holds `person`'s key `idem` at `now`, if one does. One that
+/// was admitted `IDEMPOTENCY_RETENTION_MS` ago holds it no more: that is
+/// written here, in the write that decides the next call under it, and what
+/// was decided of it stays written. While it is still being answered it holds
+/// its key however long that takes.
+fn holder(
+    core: &Core,
+    rows: &RowsMut<'_, '_>,
+    person: PersonId,
+    idem: &str,
+    now: u64,
+) -> Result<Option<DecisionRow>, Refusal> {
+    let Some(mut earlier) = rows.decision_of(person, idem)? else {
+        return Ok(None);
+    };
+    let is_over = now.saturating_sub(earlier.at) >= IDEMPOTENCY_RETENTION_MS;
+    if !is_over || core.at_work.has(RecordId(earlier.id)) {
+        return Ok(Some(earlier));
+    }
+    earlier.keyed = false;
+    rows.set_decision(&earlier)?;
+    Ok(None)
 }
 
 /// Whether a call that is `refused` or not came as far as to be counted:
@@ -448,7 +473,7 @@ fn record(
     };
     let refused = refused.or(counted.err());
     let held = match (&refused, &row.idem) {
-        (None, Some(idem)) if once => rows.decision_of(row.person, idem)?,
+        (None, Some(idem)) if once => holder(core, &rows, row.person, idem, now)?,
         _ => None,
     };
     let decided = match (refused, held) {

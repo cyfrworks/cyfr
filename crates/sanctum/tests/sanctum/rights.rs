@@ -274,7 +274,7 @@ async fn a_repeat_reads_its_callers_own_rows_while_the_right_stands() {
         let store = store.clone();
         move |call: Repeat<Note>| -> Answer {
             assert_eq!(call.args().text, "one");
-            assert_eq!(call.key().key(), "k1");
+            assert_eq!(call.key().given(), "k1");
             // Lost between the decision and the reading.
             if let Some(rights) = lost {
                 rights.deny(me);

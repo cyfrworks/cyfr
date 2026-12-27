@@ -7,7 +7,6 @@
 
 use arca::EitherRead;
 use prima::{Reason, SharedThreadId, ThreadId};
-use sanctum::IDEMPOTENCY_RETENTION_MS;
 use sanctum::ops::{SharedThreadHandlers, SharedThreadRemove};
 
 use super::*;
@@ -344,22 +343,6 @@ async fn a_repeat_is_let_in_as_the_first_call_was() {
     );
     assert_eq!(
         said(home.draws(&along, mine(), nothing()).await),
-        "drawn before"
-    );
-}
-
-/// The Gate knows a key for as long as an owner keeps what it answered.
-#[tokio::test]
-async fn a_key_is_known_for_as_long_as_its_answer_is_kept() {
-    assert_eq!(IDEMPOTENCY_RETENTION_MS, 30 * 86_400_000);
-    let home = home();
-    let person = person_of(&home.alice().await);
-    let (_, step) = home.turn(person, 1, Place::new(own(1), None));
-    let call = || keyed("mine", in_thread(own(1)));
-    assert_eq!(said(home.draws(&step, call(), nothing()).await), "drawn");
-    home.clock.advance_ms(IDEMPOTENCY_RETENTION_MS);
-    assert_eq!(
-        said(home.draws(&step, call(), nothing()).await),
         "drawn before"
     );
 }

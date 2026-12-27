@@ -139,6 +139,10 @@ arca::statements! { OpusTables;
     OPEN_RUNS = query "SELECT r.run_id FROM own_opus_runs r WHERE r.ended IS NULL ORDER BY r.run_id";
     READS = update opus_runs set "read_scopes = :read_scopes" where "run_id = :run_id";
     BY_KEY = query "SELECT r.run_id FROM own_opus_runs r WHERE r.call_key = :call_key";
+    LAST_GIVEN = query "SELECT r.run_id FROM own_opus_runs r
+        WHERE r.call_key > :begins AND r.call_key < :ends
+        AND substr(r.call_key, length(:begins) + 1) NOT GLOB '*[^0-9]*'
+        ORDER BY r.run_id DESC LIMIT 1";
     CALLED = query "SELECT r.run_id, r.call_digest, r.connection, r.ended
         FROM own_opus_runs r WHERE r.call_key = :call_key";
     // Whether an attempt of a run of this athanor is open and still held at

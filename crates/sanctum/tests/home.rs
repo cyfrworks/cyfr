@@ -77,6 +77,8 @@ mod frames;
 mod grants_of;
 #[path = "home/heard.rs"]
 mod heard;
+#[path = "home/kept.rs"]
+mod kept;
 #[path = "home/places.rs"]
 mod places;
 #[path = "home/rates.rs"]

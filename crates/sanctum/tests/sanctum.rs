@@ -421,7 +421,10 @@ async fn every_decision_is_written_by_one_path_and_a_key_is_one_call() {
         }))
         .unwrap();
         let key = call.key().unwrap();
-        assert_eq!((key.person(), key.key()), (people().seated[0], "k1"));
+        assert_eq!(key.person(), people().seated[0]);
+        // The caller's own word for it, and the claim the Gate gave it.
+        assert_eq!(key.given(), "k1");
+        assert!(key.key().starts_with("k1/"), "{key:?}");
         Box::pin(async move { Ok(answer) })
     };
     // Admitted and answered.

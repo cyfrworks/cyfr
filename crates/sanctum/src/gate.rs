@@ -613,9 +613,9 @@ pub(crate) enum Recorded {
     /// It is the first of its key, or has none. A read that is not recorded
     /// has no row.
     First(Option<Working>),
-    /// The same call under the same key was answered before, and well, from
-    /// what was read in these scopes.
-    Again(ScopeSet),
+    /// The same call under the same key was answered before, and well: by the
+    /// row that holds the key, from what was read in these scopes.
+    Again(RecordId, ScopeSet),
 }
 
 /// The same call is still being answered.
@@ -755,22 +755,42 @@ pub(crate) struct Admission {
     pub(crate) confirmation: Option<CardId>,
 }
 
-/// A caller's own key for one call, with the person it is a key of. Two
-/// people's calls under one text are two calls, so an owner keeps and finds
-/// what it did by both.
+/// What an owner keeps and finds a call's answer by: the person the caller's
+/// key is of, since two people's calls under one text are two calls, and the
+/// claim the Gate gave that key.
+///
+/// A claim is good for `IDEMPOTENCY_RETENTION_MS`. Every repeat within it is
+/// handed the same `key`. A call that comes under the same text later has a
+/// claim of its own, and so another `key`: it meets nothing an owner still
+/// keeps of the last one, whatever that kept it unique by.
+///
+/// The `key` is the caller's own text, `/` and the claim's number, so that an
+/// owner can be asked for what was done under the text alone, by whoever
+/// called and was never answered.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CallKey {
     person: PersonId,
-    key: IdempotencyKey,
+    key: String,
 }
 
 impl CallKey {
+    fn of(person: PersonId, given: &IdempotencyKey, claim: RecordId) -> Self {
+        let key = format!("{}/{}", given.as_str(), claim.0);
+        Self { person, key }
+    }
+
     pub fn person(&self) -> PersonId {
         self.person
     }
 
     pub fn key(&self) -> &str {
-        self.key.as_str()
+        &self.key
+    }
+
+    /// The caller's own text for it, which other claims may have too.
+    pub fn given(&self) -> &str {
+        let given = self.key.rsplit_once('/');
+        given.map_or("", |(given, _)| given)
     }
 }
 
@@ -1133,13 +1153,16 @@ impl Gate {
         let (args, reach, basis, actor) = self.refuse_recorded(&met, decided).await?;
         let judge = &self.core.judge;
         let recorded = judge.record(&self.core, &met, Decided::Admitted).await?;
-        let key = met.idem.clone().map(|key| CallKey {
-            person: basis.found.person,
-            key,
-        });
+        let claim = match &recorded {
+            Recorded::First(working) => working.as_ref().map(|it| it.record),
+            Recorded::Again(record, _) => Some(*record),
+        };
+        // Whatever holds no key is asked again as it is, and has none.
+        let key = met.idem.as_ref().filter(|_| met.once).zip(claim);
+        let key = key.map(|(given, claim)| CallKey::of(basis.found.person, given, claim));
         let core = self.core.clone();
         Ok(match (recorded, key) {
-            (Recorded::Again(read), Some(key)) => {
+            (Recorded::Again(_, read), Some(key)) => {
                 let call = Repeat {
                     args,
                     basis,
@@ -1150,7 +1173,7 @@ impl Gate {
                 Passed::Repeat(call, read)
             }
             // Without a key there is nothing it repeats.
-            (Recorded::Again(_), None) => {
+            (Recorded::Again(..), None) => {
                 return self.refuse_recorded(&met, Err(ANSWERED.into())).await;
             }
             (Recorded::First(working), key) => Passed::First(Admitted {
@@ -1605,9 +1628,11 @@ const NO_ROWS: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
-/// How long an owner keeps what it answered a call of `replay: keyed`, under
-/// that call's key. The Gate knows the key for as long at least. A repeat
-/// that comes later finds no answer, and is `unanswerable`.
+/// How long a call of `replay: keyed` is answered again under its key. The
+/// Gate holds the key for as long from when it admitted the call, and an owner
+/// keeps its answer for as long from when it gave it. Whichever goes first, no
+/// call is done twice under one claim: a key whose answer is gone is
+/// `unanswerable`, and one the Gate holds no more is another call's to have.
 pub const IDEMPOTENCY_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
 /// A call that was answered before, made again under its key. Its owner says
