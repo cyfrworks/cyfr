@@ -631,7 +631,7 @@ def main(argv):
         over_tls(server, *args.tls)
     port = server.server_address[1]
     origin = args.origin or "%s://%s:%d" % ("https" if args.tls else "http", args.address, port)
-    registry = urllib.parse.urlsplit(origin).netloc if args.origin else args.address
+    registry = urllib.parse.urlsplit(origin).hostname if args.origin else args.address
     directory = args.directory or origin
     state = State(args.state, directory)
     server.stand_in = StandIn(state, registry, directory, origin, pages)
