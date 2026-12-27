@@ -85,7 +85,7 @@ pub fn allow(family: &Family) -> String {
         list("requestable", asked.to_owned(), &requestable),
     ]
     .concat();
-    let header = super::header(family);
+    let header = super::family_header(family);
     if lists.is_empty() {
         // A module all the same.
         return format!("{header}\nexport {{}};\n");
@@ -94,7 +94,7 @@ pub fn allow(family: &Family) -> String {
 }
 
 pub fn app(family: &Family) -> String {
-    let mut out = super::header(family);
+    let mut out = super::family_header(family);
     let operations: Vec<_> = family
         .operations
         .iter()

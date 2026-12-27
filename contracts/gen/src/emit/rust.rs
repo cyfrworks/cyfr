@@ -33,7 +33,7 @@ pub fn formatted(family: &Family, code: &str) -> Result<String, String> {
         .map_err(|why| format!("{}.yaml does not make Rust: {why}\n{code}", family.name))?;
     Ok(format!(
         "{}\n{}",
-        super::header(family),
+        super::family_header(family),
         prettyplease::unparse(&file)
     ))
 }

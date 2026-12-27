@@ -29,6 +29,9 @@ save	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
 save	clippy	cargo	900	crates	cargo clippy --locked $STAGE_CHANGED --all-targets -- -D warnings
 save	tests	cargo	900	crates	cargo test --locked $STAGE_CHANGED
 save	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
+save	native-format	-	120	apps/prism/*	cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
+save	native-clippy	native	900	apps/prism/*	cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-host --all-targets -- -D warnings
+save	native-tests	native	900	apps/prism/*	cargo test --manifest-path apps/prism/Cargo.toml --locked
 save	account	node	300	web/account/*,scripts/v2/account.sh	scripts/v2/account.sh
 
 handoff	format	-	120	crates	cargo fmt --all -- --check
@@ -41,6 +44,9 @@ handoff	seed-guard	-	120	seed/*	scripts/ci/seed-guard.sh "$STAGE_BASE"
 handoff	clippy	cargo	1200	crates	cargo clippy --locked $STAGE_PACKAGES --all-targets -- -D warnings
 handoff	tests	cargo	1200	crates	cargo test --locked $STAGE_PACKAGES
 handoff	prism	node	600	prism-kernel,prism-app,prism-sdk	scripts/v2/prism.sh
+handoff	native-format	-	120	prism-native	cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
+handoff	native-clippy	native	1200	prism-native	cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism-host --all-targets -- -D warnings
+handoff	native-tests	native	1200	prism-native	cargo test --manifest-path apps/prism/Cargo.toml --locked
 handoff	account	node	300	web/account/*,scripts/v2/account.sh	scripts/v2/account.sh
 handoff	hostd	go	600	hostd	scripts/v2/hostd.sh
 handoff	harness	-	120	harness	scripts/v2/harness.sh

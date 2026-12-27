@@ -78,10 +78,12 @@ const FAST: [&str; 8] = [
     "seed/",
 ];
 
-/// The digest of all the families, in each program that compares it. It is
-/// what `contracts-gen check` found it to be, so it changes with a family
-/// or with the schema, and each of those is judged as itself.
-const DIGEST: [&str; 3] = [
+/// What is generated of all the families together: their digest, in each
+/// program that compares it, and the native host's table, which holds it too.
+/// Each is what `contracts-gen check` found it to be, so it changes with a
+/// family or with the schema, and each of those is judged as itself.
+const OF_EVERY_FAMILY: [&str; 4] = [
+    "apps/prism/host/src/gen/catalog.rs",
     "crates/cyfrd/src/gen/catalog_digest.rs",
     "web/prism/app/src/gen/catalog_digest.ts",
     "web/prism/kernel/src/gen/catalog_digest.ts",
@@ -122,7 +124,7 @@ impl Tree {
         Ok(Self { families })
     }
 
-    /// `path` as one of the generator's five outputs. A file in one of
+    /// `path` as one of the generator's five outputs of a family. A file in one of
     /// their folders that the generator would not write there is none.
     fn fragment<'a>(path: &'a str) -> Option<Fragment<'a>> {
         let shared = [
@@ -155,7 +157,7 @@ impl Tree {
 
     /// The lane of `path` for where it is.
     fn place(&self, path: &str) -> (Lane, String) {
-        if DIGEST.contains(&path) {
+        if OF_EVERY_FAMILY.contains(&path) {
             return (Lane::Fast, "generated, of every family".to_owned());
         }
         if path.starts_with(PRISM) {
@@ -255,7 +257,11 @@ pub fn judge(
             by_content(changes, path, &mut verdict)?;
         }
     }
-    let contracts = |path: &String| path.starts_with(CONTRACTS) || Tree::fragment(path).is_some();
+    let contracts = |path: &String| {
+        path.starts_with(CONTRACTS)
+            || OF_EVERY_FAMILY.contains(&&**path)
+            || Tree::fragment(path).is_some()
+    };
     match &changes.base {
         Some(base) => authority(&generator.run(&["diff", base])?, &mut verdict)?,
         None if changes.paths.iter().any(contracts) => verdict.add(
@@ -510,9 +516,14 @@ mod tests {
             "crates/cyfrd/src/gen/roster/message.rs.bak",
             "crates/cyfrd/src/gen/roster/deeper/message.rs",
             "web/prism/kernel/src/gen/message.ts",
-            // The generator writes nothing into the native client.
+            // The generator writes one file into the native client, and none
+            // of a family's.
             "apps/prism/host/src/gen/message.rs",
             "apps/prism/host/src/gen/catalog_digest.rs",
+            "apps/prism/host/src/gen/mod.rs",
+            "apps/prism/host/src/catalog.rs",
+            "apps/prism/host/src/gen/catalog.rs.bak",
+            "apps/prism/shell/src/gen/catalog.rs",
             "crates/aqua/src/gen/catalog_digest.rs",
             "web/prism/kernel/src/gen/allow/catalog_digest.ts",
             "web/prism/kernel/src/gen/allow/Message.ts",
@@ -530,8 +541,8 @@ mod tests {
     /// It says nothing of its own: the family whose change moved it is in the
     /// same change, and has its lane.
     #[test]
-    fn the_catalogs_digest_adds_no_lane() {
-        for path in DIGEST {
+    fn what_is_of_every_family_adds_no_lane() {
+        for path in OF_EVERY_FAMILY {
             assert_eq!(tree().place(path).0, Lane::Fast, "{path}");
         }
     }

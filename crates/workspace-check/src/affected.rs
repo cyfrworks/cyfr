@@ -41,12 +41,12 @@ const READ_BY: [(&str, &[&str]); 4] = [
 /// one too, and `lane::of_a_contract` says which are.
 const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
-/// The suites that run a part of Prism, each carried part, the stand-in for
-/// the hosting daemon, what the release proofs stand on, a home's two programs
-/// as they are deployed, the slice through them all, and the proofs of the
-/// hosting daemon with real homes and of an update: whether it reads the
-/// wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 19] = [
+/// The suites that run a part of Prism, the native client's own workspace,
+/// each carried part, the stand-in for the hosting daemon, what the release
+/// proofs stand on, a home's two programs as they are deployed, the slice
+/// through them all, and the proofs of the hosting daemon with real homes and
+/// of an update: whether it reads the wires, and its own files.
+const SUITES: [(&str, bool, &[&str]); 20] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -60,6 +60,22 @@ const SUITES: [(&str, bool, &[&str]); 19] = [
     ),
     ("prism-app", false, &["web/prism/app/"]),
     ("prism-sdk", false, &["web/prism/sdk/"]),
+    // The native client, of a workspace apart. Its host is built of Prima and
+    // reads the vectors; the rest is what its own table is written from, and
+    // what its workspace is held to the home's in.
+    (
+        "prism-native",
+        true,
+        &[
+            "Cargo.toml",
+            "apps/prism/",
+            "clippy.toml",
+            "contracts/catalog/",
+            "deny.toml",
+            "mix.exs",
+            "rust-toolchain.toml",
+        ],
+    ),
     ("keeper", true, &["apps/locus/"]),
     ("runner", true, &["apps/locus/", "rust-toolchain.toml"]),
     ("codex", true, &["apps/codex/"]),
@@ -313,6 +329,8 @@ const ROSTER: &str = "crates/cyfrd/src/gen/";
 const ALLOWED: &str = "web/prism/kernel/src/gen/";
 
 const PRISM: &str = "web/prism/";
+/// The suites of Prism's parts there.
+const PRISM_PARTS: [&str; 4] = ["prism-kernel", "prism-rings", "prism-app", "prism-sdk"];
 
 #[derive(Debug, Default)]
 pub struct Affected {
@@ -405,7 +423,7 @@ fn suites(path: &str) -> impl Iterator<Item = &'static str> {
                 return false;
             }
             (cell && matches!(*name, "teller" | "shared-thread" | "chat" | "card"))
-                || (shared && name.starts_with("prism-"))
+                || (shared && PRISM_PARTS.contains(name))
                 || (*reads_wires && is_in(&WIRES))
                 || is_in(places)
         })
@@ -457,8 +475,8 @@ mod tests {
         [(); 3].map(|()| values.next().unwrap())
     }
 
-    const WIRED: &str = "codex harness keeper prism-kernel runner";
-    const WIRED_AND_STACK: &str = "codex harness keeper prism-kernel runner stack";
+    const WIRED: &str = "codex harness keeper prism-kernel prism-native runner";
+    const WIRED_AND_STACK: &str = "codex harness keeper prism-kernel prism-native runner stack";
     const ALL: &str = "aqua aqua-core contracts-gen cyfrd prima sanctum workspace-check";
 
     #[test]
@@ -544,7 +562,10 @@ mod tests {
             ("crates/sanctum/src/standings.rs", "card chat consent"),
             ("crates/sanctum/src/flow.rs", "consent shared-thread"),
             ("crates/aqua/src/cards.rs", "shared-thread"),
-            ("contracts/catalog/card.yaml", "card shared-thread"),
+            (
+                "contracts/catalog/card.yaml",
+                "card prism-native shared-thread",
+            ),
             (
                 "tests/release-boot/release.sh",
                 "card chat consent harness homes hosting shared-thread teller",
@@ -572,7 +593,7 @@ mod tests {
     fn a_suite_runs_for_its_own_part_and_for_what_it_reads() {
         for (path, suites) in [
             ("crates/aqua-core/src/turn.rs", ""),
-            ("contracts/catalog/thread.yaml", "card"),
+            ("contracts/catalog/thread.yaml", "card prism-native"),
             ("apps/codex/cmd/up.go", "codex update"),
             ("apps/codex/internal/ops/field.go", "codex update"),
             ("apps/locus/keeper/main.go", "keeper runner"),
@@ -691,7 +712,7 @@ mod tests {
             ("crates/teller/src/process.rs", "hosting stack teller"),
             (
                 "crates/prima/src/teller.rs",
-                "codex harness keeper prism-kernel runner stack teller",
+                "codex harness keeper prism-kernel prism-native runner stack teller",
             ),
             (
                 "crates/cyfrd/src/listen.rs",
@@ -724,8 +745,17 @@ mod tests {
             ("FAIR_SOURCE.md", "hosting"),
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
-            // The Tauri client is no part of what these proofs run.
-            ("apps/prism/host/src/realm.rs", ""),
+            // The native client is a part of no proof here, and has a suite.
+            ("apps/prism/host/src/realm.rs", "prism-native"),
+            ("apps/prism/host/src/gen/catalog.rs", "prism-native"),
+            ("apps/prism/shell/capabilities/main.json", "prism-native"),
+            ("apps/prism/Cargo.lock", "prism-native"),
+            ("apps/prisma/src/lib.rs", ""),
+            // What the client's workspace is held to the home's in.
+            ("Cargo.toml", "prism-native"),
+            ("Cargo.lock", ""),
+            ("deny.toml", "prism-native"),
+            ("rust-toolchain.toml", "prism-native runner"),
             ("deploy/v2/prepare.sh", "stack update"),
             ("web/prism/app/src/gen/thread.ts", "prism-app"),
             (

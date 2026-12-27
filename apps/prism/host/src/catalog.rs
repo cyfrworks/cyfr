@@ -2,9 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What the host knows of the wire catalog: which operations and streams
-//! there are, whose each is, and by which door it goes. The tables are
-//! generated (`gen/catalog.rs`), and a name they do not list is nobody's to
-//! call.
+//! there are, whose each is, and by which door it goes. The tables are what
+//! `contracts-gen` writes (`gen/catalog.rs`), and a name they do not list is
+//! nobody's to call.
 
 use prima::digest::Digest;
 use prima::op::{Lane, Replay};
@@ -40,25 +40,24 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// The one every shipped host has.
-    pub const GENERATED: Self =
-        Self::of(generated::DIGEST, generated::OPERATIONS, generated::STREAMS);
-
-    pub(crate) const fn of(
-        digest: &'static str,
-        operations: &'static [Operation],
-        streams: &'static [Stream],
-    ) -> Self {
-        Self {
-            digest,
-            operations,
-            streams,
-        }
-    }
+    /// The one there is.
+    pub const GENERATED: Self = Self {
+        digest: generated::CATALOG_DIGEST,
+        operations: generated::OPERATIONS,
+        streams: generated::STREAMS,
+    };
 
     /// Whether a home that says `said` is on this very catalog.
     pub fn agrees(&self, said: Option<Digest>) -> bool {
         said.is_some_and(|said| said.to_string() == self.digest)
+    }
+
+    pub const fn operations(&self) -> &'static [Operation] {
+        self.operations
+    }
+
+    pub const fn streams(&self) -> &'static [Stream] {
+        self.streams
     }
 
     pub fn operation(&self, name: &str) -> Option<&'static Operation> {
