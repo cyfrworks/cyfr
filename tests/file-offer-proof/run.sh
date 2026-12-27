@@ -30,7 +30,13 @@
 # the one a previous build left (RELEASE_BOOT_SKIP_BUILD=1, which this
 # proof requires): build it as release.sh's `release_build` does, without
 # fetching dependencies.
+#
+# With RELEASE_BOOT_STACK=v2 it is run-v2.sh, whose header says what it shows.
 set -euo pipefail
+
+if [ "${RELEASE_BOOT_STACK:-v1}" = v2 ]; then
+  exec bash "$(cd "$(dirname "$0")" && pwd)/run-v2.sh" "$@"
+fi
 
 VIEWPORT="${VAULT_PROOF_VIEWPORT:-desktop}"
 case "$VIEWPORT" in

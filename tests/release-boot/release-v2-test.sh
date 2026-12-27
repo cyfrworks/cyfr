@@ -15,6 +15,8 @@
 #   shared-home   the same, of a home that asks the run's shared directory
 #   locus         a home with a Locus and a world outside, told of both
 #   no-locus      a home whose Locus does not start
+#   locus-bins    Locus's programs, put where its user reads them though this
+#                 one's umask keeps everyone else out
 #   refused       a home that is started to refuse (cell_refused)
 #   fixture       cyfr-fixture asked for beside a home that is open
 #   sign-in       a sign-in in a browser that fails, whose passkey is in no file
@@ -102,7 +104,9 @@ curl() {
   case "$*" in *health/ready*) return 0 ;; esac
   return 7
 }
-# Locus's programs are nobody's here to run.
+# Locus's programs are nobody's here to run. What puts them there is kept
+# under another name, for the case that is of it.
+eval "locus_build_as_released() $(declare -f v2_locus_build | tail -n +2)"
 v2_locus_build() { mkdir -p "$V2_LOCUS_BINS"; }
 directories() { pgrep -f -- "standin.py .*--state $WORK/" || true; }
 
@@ -151,6 +155,22 @@ PY
     # Whoever is outside is there for every part of the home, and the Locus has nothing of the home's.
     [ "$(grep -c -- '--add-host world.test:172.17.0.1' "$calls")" -ge 3 ] || fail "a part of the home does not find the world outside"
     ! grep 'role runtime' "$calls" | grep -qE "$WORK/one/(home|teller|run)|LOCUS_RUNTIME_KEY=" || fail "a Locus is given what is the home's, or its key where every user reads it"
+    ;;
+  locus-bins)
+    umask 077
+    mkdir -p "$WORK/tree/scripts"
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s" "%s"\n' "$WORK/runner" "$WORK/role" >"$WORK/tree/scripts/locus-bins.sh"
+    chmod +x "$WORK/tree/scripts/locus-bins.sh"
+    echo runner >"$WORK/runner"
+    echo role >"$WORK/role"
+    # Where another run left them, and where none did.
+    for there in no yes; do
+      V2_LOCUS_BINS="$WORK/tools-$there/locus"
+      [ "$there" = no ] || mkdir -p "$V2_LOCUS_BINS"
+      ROOT="$WORK/tree" locus_build_as_released
+      modes="$(stat -c '%a %n' "$V2_LOCUS_BINS" "$V2_LOCUS_BINS/runner" "$V2_LOCUS_BINS/role" | sed "s#$V2_LOCUS_BINS#bins#" | paste -sd ' ')"
+      [ "$modes" = '755 bins 755 bins/runner 755 bins/role' ] || fail "another user than this one reads: $modes"
+    done
     ;;
   refused)
     cell one
@@ -210,6 +230,7 @@ one home 1 'did not start'
 one shared-home 1 'did not start'
 one locus 0 ''
 one no-locus 1 'did not start'
+one locus-bins 0 ''
 one refused 0 ''
 grep -q '^run --rm --name [^ ]*-once .*cyfrd serve' "$scratch/refused/calls" ||
   wrong "the control: the home that refuses was run by another docker than this test's"

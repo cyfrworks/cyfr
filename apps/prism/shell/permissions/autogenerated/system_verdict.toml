@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-system-verdict"
+description = "Enables the system_verdict command without any pre-configured scope."
+commands.allow = ["system_verdict"]
+
+[[permission]]
+identifier = "deny-system-verdict"
+description = "Denies the system_verdict command without any pre-configured scope."
+commands.deny = ["system_verdict"]

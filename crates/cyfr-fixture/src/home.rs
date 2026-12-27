@@ -16,8 +16,8 @@ use prima::task::{BoxFuture, Computing, Tasks, Work};
 use prima::{Catalog, Class, Operation, Reason, Refusal};
 use sanctum::{
     Admitted, Caller, Chats, Custody, DirectoryTransport, Dispatch, Foundation, Freshness,
-    Handlers, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription, ToolFacts, ToolProxy,
-    unrepeatable,
+    Handlers, Logged, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription, ToolFacts,
+    ToolProxy, unrepeatable,
 };
 use serde_json::Value;
 
@@ -85,7 +85,7 @@ impl BuildRunner for Nobody {
 struct Logs(Arc<Accounts>);
 
 impl DirectoryTransport for Logs {
-    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Vec<u8>, Refusal>> {
+    fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
         let page = self.0.log_of(account).and_then(|log| {
             let from = usize::try_from(from).ok()?;
             // Entries are JSON as they are, and go in as they came.
@@ -102,7 +102,7 @@ impl DirectoryTransport for Logs {
                 "length": log.len(),
                 "entries": entries,
             });
-            Some(page.to_string().into_bytes())
+            Some(Logged::Page(page.to_string().into_bytes()))
         });
         Box::pin(async { page.ok_or(ABSENT) })
     }

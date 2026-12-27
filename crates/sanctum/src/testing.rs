@@ -52,8 +52,8 @@ use crate::gate::{
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Place,
-    Ports, Subscribe, ToolFacts, ToolProxy,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Logged,
+    Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -1206,6 +1206,23 @@ pub async fn reading_of(sanctum: &Sanctum, person: PersonId, log: &[String], at:
     arrived.expect("the log is one of the account's")
 }
 
+/// Reads `account`, `person`'s, for whoever is at `origin`, and keeps what
+/// that comes to.
+pub async fn reads(
+    sanctum: &Sanctum,
+    person: PersonId,
+    account: &str,
+    origin: &str,
+) -> Result<(), Refusal> {
+    let home = Home::parse(origin).expect("the address of a home");
+    crate::people::reads(&sanctum.core, person, account, &home).await
+}
+
+/// Closes `account` in `tx`, as its directory says it is.
+pub fn closes_account(sanctum: &Sanctum, tx: &WriteTx<'_>, account: &str) -> Result<(), Refusal> {
+    crate::people::close(&sanctum.core, tx, account)
+}
+
 /// When the home last read `person`'s account.
 pub async fn read_at(sanctum: &Sanctum, person: PersonId) -> WallTime {
     let core = sanctum.core.clone();
@@ -1374,7 +1391,7 @@ impl ToolProxy for Nothing {
 }
 
 impl DirectoryTransport for Nothing {
-    fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Vec<u8>, Refusal>> {
+    fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }

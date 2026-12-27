@@ -512,7 +512,18 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
         "contracts/gen/src/main.rs",
         "contracts/admission.json",
     ] {
-        assert_eq!(suites(&repository, &["--files", path]), READERS, "{path}");
+        // The card proof checks requestability across every catalog family,
+        // and the teller proof also exercises vault operations directly.
+        let expected = match path {
+            "contracts/catalog/vault.yaml" => {
+                "suites=card codex harness keeper prism-kernel runner teller"
+            }
+            "contracts/catalog/unknown.yaml" => {
+                "suites=card codex harness keeper prism-kernel runner"
+            }
+            _ => READERS,
+        };
+        assert_eq!(suites(&repository, &["--files", path]), expected, "{path}");
     }
 
     // Aqua's own, until it changes who may do what.
@@ -520,12 +531,12 @@ fn a_contract_of_the_fortress_lane_runs_every_reader_of_the_wires() {
     let catalog = "contracts/catalog/message.yaml";
     repository.edit(catalog, "Say something.", "Say something else.");
     repository.generate();
-    assert_eq!(suites(&repository, &[]), "suites=prism-app");
+    assert_eq!(suites(&repository, &[]), "suites=card prism-app");
     repository.edit(catalog, "replay: keyed", "replay: never");
     repository.generate();
     assert_eq!(
         suites(&repository, &[]),
-        "suites=codex harness keeper prism-app prism-kernel runner"
+        "suites=card codex harness homes keeper prism-app prism-kernel runner update"
     );
 }
 

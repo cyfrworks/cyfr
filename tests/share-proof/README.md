@@ -273,3 +273,28 @@ sends no request to a provider. No live provider account or credentials,
 TLS bypass, endpoint parameter or new resolver/transport override is used.
 This is an explicit test-coverage limitation, not a claim that the
 composition passed.
+
+## On V2
+
+With `RELEASE_BOOT_STACK=v2`, `run.sh` is `run-v2.sh`: a home of `cyfrd` with a
+Locus beside it, and the world outside and the runs of the approval proof
+(`tests/approval-proof/`, "On V2"). A use is a run that sent the key, told by
+what the world outside was sent and by what `share.list` counts. None of the
+home's rows is read. A cap is of one UTC day, so a run that would cross midnight
+waits for the next one first.
+
+A home has no link that lets anyone in: Ana comes by an invitation, and Bea
+because the administrator allows her account.
+
+| Step | What holds |
+|---|---|
+| `people` | each is let in by that, and Bea by nothing before |
+| `stored` | a key with no bound on its paths, and one that code may be shown, are refused as shares |
+| `shared` | sharing is signed for; with everyone, at two uses a day each and three in all, both are offered it and told whose it is, have nothing of it in their own vault, and can neither end it nor see its use |
+| `used` | each is asked whether their own run uses it; Ana's use is counted as hers, and Bea's no sends and counts nothing |
+| `capped` | Ana's third use and the fourth of all are sent nowhere and counted nowhere, however often they are tried, and each run is told that the key was used as often as its owner allows in a day |
+| `own_first` | a key of Bea's own is named before the one she is offered |
+| `audience` | shared with a thread, a key is offered to who sits in it; moved to one person by `share.audience`, which is signed for, it is out of Ana's reach though she always allowed it |
+| `seat` | leaving the thread ends her use |
+| `revoked` | ended by its owner while a card that names it waits, it is not sent when the card is allowed |
+| `denied` | Bea, denied at the door, is signed out at once, is let in no more, and her waiting run sends nothing |

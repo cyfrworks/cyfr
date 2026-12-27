@@ -239,6 +239,14 @@ def registry_checks():
                     protocol="cyfr-handle/v1"))
     check(status == 200 and text == want,
           "a stand-in started with --origin names the origin's host as the registry in its name answers", (status, text))
+    ported = StandIn("registry-origin-port", "--origin", "https://dir.test:8443")
+    ported.request("POST", "/v1/legal/accept", request_of("policy_accept", policy_version=version))
+    ported.request("POST", "/v1/namespaces/personal/claim", claim)
+    status, text, _ = ported.request("GET", "/v1/handles/alice")
+    named = json.loads(text)
+    check(status == 200 and (named.get("registry"), named.get("directory")) == ("dir.test", "https://dir.test:8443"),
+          "an origin at a port of its own is named by its host alone as the registry, and whole as the directory", (status, text))
+    ported.stop()
     genesis = json.loads(DIRECTORY["entries"]["genesis-alice"])
     status, text, _ = served.request("POST", "/directory/v1/register", genesis)
     check(status == 200 and json.loads(text).get("result") == "created",

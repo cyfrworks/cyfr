@@ -61,3 +61,27 @@ A certificate racing a refresh is refused by the issuance fence
 head that is no longer the cached one. Two requests at one CYFR cannot be
 timed against each other from outside it, so that race is the Elixir
 suites' to prove, not this proof's.
+
+## On V2
+
+With `RELEASE_BOOT_STACK=v2`, `run.sh` is `run-v2.sh`, and X and Y are homes of
+`cyfrd` that read the account every 15 seconds (`account_poll_ms`). The device
+speaks to `/device/websocket` as above (`tests/browser/device.mjs`), and its
+person answers for it in the session their browser has. Nothing of the screen is
+pressed, and none of a home's rows is read.
+
+A home lets no device in by the account alone. One whose key the account lists
+says hello and waits for its person to let it in there (`pairing.settle`). One
+that was removed is let in again only once they sign for it
+(`pairing.readmit`), whatever the account lists by then.
+
+| Step | What holds |
+|---|---|
+| `account` | one account sets up both homes |
+| `page` | a device the account does not list is refused; once its key is added at `/account/add` it waits at each home, and each lets it in on its person's word there and on no other home's |
+| `device_confirm` | a change asked for in the browser is signed for on the device, by the card's reference; another key's signature is refused, and Y knows nothing of X's card |
+| `renewal` | the device's certificate is renewed on its open channel, which goes on |
+| `remove_key` | the key removed at the devices page, both homes close its channel, `4403`, within one poll and the time a reading takes, and list the device as removed |
+| `readmit` | the key added again, the device is refused until its person signs for it, at X alone; Y goes on refusing it |
+| `readd` | the key removed and added again between two of X's readings, X closes the device's channel all the same, `4403`, within the bound of `remove_key`, and refuses the device until its person signs for it again; let back in, it goes on through X's next reading |
+| `restore` | X closed, its restore declared by `cyfrd admin restore-declare` and opened again: the device's certificate and the browser's session are refused, the account's log and Y are as they were, and the device is let in once its person has signed in and signs for it |

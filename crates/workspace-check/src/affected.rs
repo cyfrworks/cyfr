@@ -43,9 +43,10 @@ const WIRES: [&str; 3] = ["crates/prima/", "tests/fixtures/", "wit/"];
 
 /// The suites that run a part of Prism, each carried part, the stand-in for
 /// the hosting daemon, what the release proofs stand on, a home's two programs
-/// as they are deployed and the slice through them all: whether it reads the
+/// as they are deployed, the slice through them all, and the proofs of the
+/// hosting daemon with real homes and of an update: whether it reads the
 /// wires, and its own files.
-const SUITES: [(&str, bool, &[&str]); 11] = [
+const SUITES: [(&str, bool, &[&str]); 19] = [
     ("prism-kernel", true, &["web/prism/kernel/"]),
     (
         "prism-rings",
@@ -97,12 +98,209 @@ const SUITES: [(&str, bool, &[&str]); 11] = [
             "wit/",
         ],
     ),
+    (
+        "teller",
+        false,
+        &[
+            "tests/teller-proof/",
+            "tests/wasm/probe/",
+            "crates/teller/",
+            "crates/prima/src/teller.rs",
+            "crates/prima/src/mask.rs",
+            "crates/compendium/src/registry/",
+            "crates/opus/src/host/",
+            "contracts/catalog/vault.yaml",
+        ],
+    ),
+    (
+        "shared-thread",
+        false,
+        &[
+            "tests/shared-thread-proof/",
+            "crates/aqua-memory/",
+            "crates/aqua/src/aloud.rs",
+            "crates/aqua/src/cards.rs",
+            "crates/aqua/src/messages.rs",
+            "crates/aqua/src/threads.rs",
+            "crates/aqua/src/turns.rs",
+            "crates/aqua/src/engine.rs",
+            "crates/aqua/src/consumers/",
+            "crates/sanctum/src/shared_threads.rs",
+            "crates/sanctum/src/flow.rs",
+            "contracts/catalog/shared_thread.yaml",
+            "contracts/catalog/card.yaml",
+            "scripts/v2/slice-proof/model.mjs",
+            "scripts/v2/slice-proof/asked.mjs",
+        ],
+    ),
+    (
+        "chat",
+        false,
+        &[
+            "tests/chat-proof/",
+            "crates/bridges/",
+            "crates/emissary/src/chat/",
+            "crates/sanctum/src/channels.rs",
+            "crates/sanctum/src/standings.rs",
+            "crates/prima/src/chat.rs",
+            "crates/sanctum/src/door.rs",
+            "contracts/catalog/channel.yaml",
+            "contracts/authority.json",
+            "scripts/v2/slice-proof/model.mjs",
+            "scripts/v2/slice-proof/asked.mjs",
+            "scripts/v2/slice-proof/websocket.mjs",
+        ],
+    ),
+    (
+        "card",
+        false,
+        &[
+            "tests/card-proof/",
+            "tests/chat-proof/bridges.mjs",
+            "tests/teller-proof/registry.mjs",
+            "tests/teller-proof/probe.json",
+            "tests/teller-proof/question_probe.json",
+            "tests/wasm/probe/",
+            "tests/wasm/question_probe/",
+            "tests/browser/account.mjs",
+            "tests/browser/lib.mjs",
+            "tests/browser/device.mjs",
+            "crates/sanctum/src/cards",
+            "crates/sanctum/src/deck",
+            "crates/sanctum/src/restore.rs",
+            "crates/sanctum/src/standings.rs",
+            "crates/emissary/src/router.rs",
+            "crates/emissary/src/chat/",
+            "crates/bridges/telegram/",
+            "contracts/catalog/",
+            "contracts/authority.json",
+            "scripts/v2/slice-proof/asked.mjs",
+            "scripts/v2/slice-proof/websocket.mjs",
+        ],
+    ),
     // Of all it is a proof of, what puts the parts together. Each part has
     // suites of its own, and the whole of it runs at each full check.
     (
         "slice",
         false,
         &["crates/cyfrd/", "scripts/v2/slice-proof/"],
+    ),
+    // The proofs of what a person consents to, what decides it, and what they
+    // stand on: the runs of two of them are of a shipped reagent, in Locus's
+    // own programs. tests/handle-proof is none of these: only the host's
+    // nightly can run it.
+    (
+        "consent",
+        false,
+        &[
+            "crates/cyfr-fixture/",
+            "crates/sanctum/",
+            "scripts/locus-bins.sh",
+            "seed/entries/",
+            "tests/approval-proof/",
+            "tests/browser/",
+            "tests/file-offer-proof/",
+            "tests/identity-proof/",
+            "tests/join-proof/",
+            "tests/lib/",
+            "tests/pairing-proof/",
+            "tests/registry-stand-in/",
+            "tests/release-boot/",
+            "tests/share-proof/",
+            "web/account/",
+        ],
+    ),
+    // The hosting daemon with real homes under it, and the image it ships in:
+    // the daemon, the two programs every home of it is, and what its proof
+    // stands on.
+    (
+        "hosting",
+        false,
+        &[
+            "Dockerfile.cyfrd",
+            "FAIR_SOURCE.md",
+            "LICENSE",
+            "LICENSES/",
+            // What the hosting machine's image carries for a home's Locus.
+            "apps/codex/internal/apparmor/name",
+            "apps/locus/keeper/seccomp/container.json",
+            "apps/locus/keeper/seccomp/keeper.json",
+            // What a home's name is told of TLS.
+            "contracts/vectors/transport_security.json",
+            "crates/cyfrd/",
+            "crates/teller/",
+            "enterprise/",
+            "scripts/lib/run-names.sh",
+            "scripts/v2/release/enterprise.Dockerfile",
+            "tests/lib/accounts.mjs",
+            "tests/lib/home.mjs",
+            "tests/multi-home-smoke/hosted.sh",
+            "tests/registry-stand-in/",
+            "tests/release-boot/enterprise-image.sh",
+            "tests/release-boot/enterprise.sh",
+            "tests/release-boot/fixture.mjs",
+            "tests/release-boot/release-v2.sh",
+            "tests/release-boot/release.sh",
+            "tests/release-boot/test_seams.py",
+        ],
+    ),
+    // Two homes under one daemon, kept apart in a browser: the daemon's
+    // router, what a home answers by its name and its cookie, and what the
+    // proof stands on.
+    (
+        "homes",
+        false,
+        &[
+            "contracts/vectors/transport_security.json",
+            "crates/emissary/",
+            "enterprise/",
+            "scripts/lib/run-names.sh",
+            "tests/browser/",
+            "tests/lib/accounts.mjs",
+            "tests/lib/home.mjs",
+            "tests/multi-home-smoke/",
+            "tests/registry-stand-in/",
+            "tests/release-boot/fixture.mjs",
+            "tests/release-boot/release-v2.sh",
+            "tests/release-boot/release.sh",
+            // What tests/lib/home.mjs seals by.
+            "web/prism/kernel/",
+        ],
+    ),
+    // A home of an older release, updated to this one: the command line that
+    // updates it, what a release is packed from, and every migration a home is
+    // opened with (tests/update-proof/choose-v2.sh).
+    (
+        "update",
+        false,
+        &[
+            ".env.locus.example",
+            "Dockerfile.cyfrd",
+            "Dockerfile.locus",
+            "apps/codex/",
+            "crates/aqua-memory/migrations/",
+            "crates/aqua/migrations/",
+            "crates/arca/src/schema/",
+            "crates/compendium/migrations/",
+            // Which domains a home is opened with.
+            "crates/cyfrd/src/opening.rs",
+            "crates/emissary/migrations/",
+            "crates/opus/migrations/",
+            "crates/sanctum/migrations/",
+            "deploy/v2/",
+            "scripts/ci/apparmor-profile.sh",
+            "scripts/ci/containerd-image-store.sh",
+            "scripts/image.sh",
+            "scripts/lib/run-names.sh",
+            "scripts/v2/release/",
+            "tests/lib/accounts.mjs",
+            "tests/lib/candidate-release.sh",
+            "tests/lib/home.mjs",
+            "tests/registry-stand-in/",
+            "tests/update-proof/",
+            // What tests/lib/home.mjs seals a credential by.
+            "web/prism/kernel/",
+        ],
     ),
 ];
 
@@ -177,6 +375,25 @@ pub fn by(workspace: &Workspace, paths: &[String], contract: bool) -> Affected {
 
 fn suites(path: &str) -> impl Iterator<Item = &'static str> {
     let is_in = move |places: &[&str]| places.iter().any(|place| path.starts_with(place));
+    // These four proofs start the same release cell and its outside world.
+    let cell = is_in(&[
+        "tests/teller-proof/cell.sh",
+        "tests/teller-proof/home.mjs",
+        "tests/lib/home.mjs",
+        "tests/lib/accounts.mjs",
+        "tests/release-boot/fixture.mjs",
+        "tests/release-boot/release.sh",
+        "tests/release-boot/release-v2.sh",
+        "tests/registry-stand-in/standin.py",
+        "crates/cyfr-fixture/",
+        "crates/cyfrd/",
+        "crates/emissary/src/sync.rs",
+        "crates/sanctum/src/gate.rs",
+        "crates/sanctum/src/authority.rs",
+        "crates/sanctum/src/live.rs",
+        "crates/sanctum/src/custody.rs",
+        "scripts/locus-bins.sh",
+    ]);
     // What is of no one part of Prism is of them all: its build, its types
     // and the tests of the three together.
     let shared = path.starts_with(PRISM) && !SUITES.iter().any(|(.., places)| is_in(places));
@@ -186,7 +403,8 @@ fn suites(path: &str) -> impl Iterator<Item = &'static str> {
             if path.starts_with(ROSTER) || path.starts_with(ALLOWED) && *name == "prism-rings" {
                 return false;
             }
-            (shared && name.starts_with("prism-"))
+            (cell && matches!(*name, "teller" | "shared-thread" | "chat" | "card"))
+                || (shared && name.starts_with("prism-"))
                 || (*reads_wires && is_in(&WIRES))
                 || is_in(places)
         })
@@ -295,12 +513,67 @@ mod tests {
     }
 
     #[test]
+    fn release_proofs_follow_their_shared_drivers_and_only_their_own_cases() {
+        for (path, expected) in [
+            ("tests/teller-proof/proof.mjs", "teller"),
+            ("tests/shared-thread-proof/run.sh", "shared-thread"),
+            ("tests/chat-proof/proof.mjs", "chat"),
+            ("tests/card-proof/frame.mjs", "card"),
+            (
+                "tests/teller-proof/cell.sh",
+                "card chat shared-thread teller",
+            ),
+            (
+                "tests/teller-proof/home.mjs",
+                "card chat shared-thread teller",
+            ),
+            ("tests/chat-proof/bridges.mjs", "card chat"),
+            ("tests/browser/account.mjs", "card consent harness homes"),
+            ("tests/browser/lib.mjs", "card consent harness homes"),
+            ("contracts/authority.json", "card chat"),
+            ("tests/teller-proof/registry.mjs", "card teller"),
+            (
+                "crates/sanctum/src/live.rs",
+                "card chat consent shared-thread teller",
+            ),
+            (
+                "crates/sanctum/src/custody.rs",
+                "card chat consent shared-thread teller",
+            ),
+            ("crates/sanctum/src/standings.rs", "card chat consent"),
+            ("crates/sanctum/src/flow.rs", "consent shared-thread"),
+            ("crates/aqua/src/cards.rs", "shared-thread"),
+            ("contracts/catalog/card.yaml", "card shared-thread"),
+            (
+                "tests/release-boot/release.sh",
+                "card chat consent harness homes hosting shared-thread teller",
+            ),
+            (
+                "tests/release-boot/release-v2.sh",
+                "card chat consent harness homes hosting shared-thread teller",
+            ),
+            ("tests/release-boot/release-v2-test.sh", "consent harness"),
+            ("crates/bridges/slack/src/lib.rs", "chat"),
+            (
+                "scripts/v2/slice-proof/model.mjs",
+                "chat shared-thread slice",
+            ),
+            ("tests/card-proof-extra/run.sh", ""),
+            ("tests/chat-proof.sh", ""),
+            ("tests/shared-thread/README.md", ""),
+            ("tests/teller-proofing/proof.mjs", ""),
+        ] {
+            assert_eq!(of(&[path])[2], expected, "{path}");
+        }
+    }
+
+    #[test]
     fn a_suite_runs_for_its_own_part_and_for_what_it_reads() {
         for (path, suites) in [
             ("crates/aqua-core/src/turn.rs", ""),
-            ("contracts/catalog/thread.yaml", ""),
-            ("apps/codex/cmd/up.go", "codex"),
-            ("apps/codex/internal/ops/field.go", "codex"),
+            ("contracts/catalog/thread.yaml", "card"),
+            ("apps/codex/cmd/up.go", "codex update"),
+            ("apps/codex/internal/ops/field.go", "codex update"),
             ("apps/locus/keeper/main.go", "keeper runner"),
             ("apps/locus/runner/src/main.rs", "keeper runner"),
             ("apps/locus/health.sh", "keeper runner"),
@@ -310,37 +583,148 @@ mod tests {
             // An operation's own files are no wire.
             ("contracts/generated/conformance/message.json", ""),
             ("crates/primary/src/lib.rs", ""),
-            ("web/prism/kernel/src/frames.ts", "prism-kernel prism-rings"),
-            ("web/prism/kernel/src/gen/allow/thread.ts", "prism-kernel"),
+            (
+                "web/prism/kernel/src/frames.ts",
+                "homes prism-kernel prism-rings update",
+            ),
+            (
+                "web/prism/kernel/src/gen/allow/thread.ts",
+                "homes prism-kernel update",
+            ),
+            ("contracts/vectors/transport_security.json", "homes hosting"),
             (
                 "web/prism/kernel/src/bytes.ts",
-                "harness prism-kernel prism-rings",
+                "harness homes prism-kernel prism-rings update",
             ),
             (
                 "web/prism/kernel/src/hpke.ts",
-                "harness prism-kernel prism-rings",
+                "harness homes prism-kernel prism-rings update",
             ),
             ("scripts/v2/rings.sh", "prism-rings"),
             ("scripts/v2/measure/hosting/hostd/main.go", "hostd"),
             ("scripts/v2/measure/measure.py", ""),
             ("scripts/v2/slice-proof/proof.mjs", "slice"),
             ("scripts/v2/harness.sh", "harness"),
-            ("tests/browser/harness-v2.sh", "harness"),
-            ("tests/lib/home.mjs", "harness"),
-            ("tests/registry-stand-in/standin.py", "harness"),
-            ("tests/release-boot/fixture-test.mjs", "harness"),
-            ("tests/release-boot/test_seams.py", "harness stack"),
+            ("tests/browser/harness-v2.sh", "consent harness homes"),
+            (
+                "tests/lib/home.mjs",
+                "card chat consent harness homes hosting shared-thread teller update",
+            ),
+            (
+                "tests/lib/accounts.mjs",
+                "card chat consent harness homes hosting shared-thread teller update",
+            ),
+            ("scripts/lib/run-names.sh", "harness homes hosting update"),
+            ("tests/lib/candidate-release.sh", "consent harness update"),
+            (
+                "tests/registry-stand-in/standin.py",
+                "card chat consent harness homes hosting shared-thread teller update",
+            ),
+            ("tests/release-boot/fixture-test.mjs", "consent harness"),
+            (
+                "tests/release-boot/test_seams.py",
+                "consent harness hosting stack",
+            ),
+            (
+                "tests/release-boot/release-v2.sh",
+                "card chat consent harness homes hosting shared-thread teller",
+            ),
+            (
+                "tests/release-boot/enterprise.sh",
+                "consent harness hosting",
+            ),
+            (
+                "tests/release-boot/enterprise-image.sh",
+                "consent harness hosting",
+            ),
+            ("tests/multi-home-smoke/hosted.sh", "homes hosting"),
+            ("tests/multi-home-smoke/smoke.mjs", "homes"),
+            ("tests/update-proof/run-v2.sh", "update"),
+            ("tests/install-screen-proof/run-v2.sh", ""),
+            ("enterprise/internal/route/route.go", "homes hosting"),
+            ("scripts/v2/release/enterprise.Dockerfile", "hosting update"),
+            ("scripts/v2/release/scaffold.sh", "update"),
+            ("crates/emissary/src/site.rs", "homes"),
+            (
+                "crates/emissary/migrations/0001_bridge_cursors.sql",
+                "homes update",
+            ),
+            ("crates/arca/src/schema/0003_outbox_age.sql", "update"),
+            (
+                "crates/sanctum/migrations/0002_setup_and_link.sql",
+                "consent update",
+            ),
+            // What no home has.
+            ("crates/arca/migrations/0001_notes.sql", ""),
+            (
+                "crates/cyfr-fixture/src/seed.rs",
+                "card chat consent shared-thread teller",
+            ),
+            ("tests/identity-proof/run-v2-lib.sh", "consent"),
+            ("tests/approval-proof/proof-v2.mjs", "consent"),
+            ("tests/handle-proof/run-v2.sh", ""),
+            ("tests/canvas-proof/proof.mjs", ""),
+            ("web/account/dist/new.html", "consent"),
             ("seed/aqua-v2/aqua.md", "stack"),
-            ("seed/entries/local/t/canvas/0.15.6/index.html", "stack"),
+            (
+                "seed/entries/local/t/canvas/0.15.6/index.html",
+                "consent stack",
+            ),
+            (
+                "seed/entries/local/r/openai/2.0.3/reagent.wasm",
+                "consent stack",
+            ),
+            ("crates/sanctum/src/people.rs", "consent"),
+            ("crates/sanctum/src/shares.rs", "consent"),
+            (
+                "crates/sanctum/migrations/0001_authority.sql",
+                "consent update",
+            ),
+            (
+                "scripts/locus-bins.sh",
+                "card chat consent shared-thread teller",
+            ),
             ("seed/aqua/aqua.md", ""),
             ("tests/release-boot-test.sh", ""),
-            ("crates/teller/src/process.rs", "stack"),
-            ("crates/prima/src/teller.rs", WIRED_AND_STACK),
-            ("crates/cyfrd/src/listen.rs", "slice stack"),
-            ("crates/cyfrd/Cargo.toml", "slice stack"),
+            ("crates/teller/src/process.rs", "hosting stack teller"),
+            (
+                "crates/prima/src/teller.rs",
+                "codex harness keeper prism-kernel runner stack teller",
+            ),
+            (
+                "crates/cyfrd/src/listen.rs",
+                "card chat hosting shared-thread slice stack teller",
+            ),
+            (
+                "crates/cyfrd/src/opening.rs",
+                "card chat hosting shared-thread slice stack teller update",
+            ),
+            (
+                "crates/cyfrd/Cargo.toml",
+                "card chat hosting shared-thread slice stack teller",
+            ),
             ("crates/cyfrd/src/gen/roster/thread.rs", ""),
-            ("Dockerfile.cyfrd.dockerignore", "stack"),
-            ("deploy/v2/prepare.sh", "stack"),
+            ("Dockerfile.cyfrd.dockerignore", "hosting stack update"),
+            ("Dockerfile.locus", "update"),
+            (".env.locus.example", "update"),
+            ("scripts/image.sh", "update"),
+            ("scripts/ci/apparmor-profile.sh", "update"),
+            ("scripts/ci/containerd-image-store.sh", "update"),
+            (
+                "apps/locus/keeper/seccomp/keeper.json",
+                "hosting keeper runner",
+            ),
+            (
+                "apps/locus/keeper/seccomp/container.json",
+                "hosting keeper runner",
+            ),
+            ("apps/codex/internal/apparmor/name", "codex hosting update"),
+            ("FAIR_SOURCE.md", "hosting"),
+            ("LICENSE", "hosting"),
+            ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
+            // The Tauri client is no part of what these proofs run.
+            ("apps/prism/host/src/realm.rs", ""),
+            ("deploy/v2/prepare.sh", "stack update"),
             ("web/prism/app/src/gen/thread.ts", "prism-app"),
             (
                 "web/prism/package.json",

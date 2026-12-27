@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -303,6 +304,53 @@ func TestStatusNamesNodeIDsOnlyForTheSameName(t *testing.T) {
 		if !slices.Contains(s.Health, c.want) {
 			t.Errorf("with .env naming %s (%s), health is %v, want %q", c.host, c.node, s.Health, c.want)
 		}
+	}
+}
+
+// The images a change to proxy pulls are read before .env holds the trust the
+// change states: they are those the start of its head runs, and .env stays as
+// it is.
+func TestStartImagesOfAHeadEnvDoesNotHoldYet(t *testing.T) {
+	h := newHome(t)
+	h.fake.startStack(t, h.head())
+	target := Target{Browser: BrowserProxy, Domain: "cyfr.example.com", Hops: "1"}
+	before := h.env()
+	if strings.Contains(before, "\nCYFR_TRUSTED_PROXY_HOPS=1") {
+		t.Fatal("the control: .env holds the trust already")
+	}
+	p, err := h.e.Preview(bg, target, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulled, err := h.e.StartImages(bg, p.New)
+	if err != nil {
+		t.Fatalf("the images of the head the change makes: %v", err)
+	}
+	if h.env() != before {
+		t.Errorf("reading the images wrote .env:\n%s", h.env())
+	}
+	rc, err := h.e.Switch(bg, h.request(id(1), target, ""))
+	if err != nil || rc.Outcome != "ok" {
+		t.Fatalf("switch answered %+v, %v", rc, err)
+	}
+	run, err := h.e.flatten(bg, h.head())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := parseConfig(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := map[string]bool{}
+	for _, svc := range c.Services {
+		started[svc.Image] = true
+	}
+	refs := []string{}
+	for _, i := range pulled {
+		refs = append(refs, i.Ref)
+	}
+	if want := slices.Sorted(maps.Keys(started)); !slices.Equal(refs, want) {
+		t.Errorf("the change pulls %v, and its start runs %v", refs, want)
 	}
 }
 

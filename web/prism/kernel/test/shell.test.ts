@@ -128,7 +128,11 @@ test("a page that opening anew did not change says which is the older of it and 
     for (const before of ["1.9.9", "2.0.0-0", "2.0.0-alpha.12", "2.0.0-zz", "2.0.0-zzz", "2.0.0-zz.1"]) await says("2.0.0", before, homes);
     for (const after of ["2.0.1", "2.0.1-zz", "2.10.0", "10.0.0"]) await says("2.0.0", after, pages);
     // What a release is and how two order is the release's own rule, which has one list for all who hold it.
-    const { versions } = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/release_manifest.json", import.meta.url), "utf8")) as { versions: { ascending: string[]; refused: string[] } };
+    const versions = (
+      JSON.parse(readFileSync(new URL("../../../../tests/fixtures/release_manifest.json", import.meta.url), "utf8")) as {
+        versions: { ascending: string[]; refused: string[] };
+      }
+    ).versions;
     for (const [at, release] of versions.ascending.entries()) {
       await says(release, release, neither);
       const next = versions.ascending[at + 1];

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-system-answer"
+description = "Enables the system_answer command without any pre-configured scope."
+commands.allow = ["system_answer"]
+
+[[permission]]
+identifier = "deny-system-answer"
+description = "Denies the system_answer command without any pre-configured scope."
+commands.deny = ["system_answer"]
