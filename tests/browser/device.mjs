@@ -188,7 +188,8 @@ function frame(opcode, payload) {
 // none) the connection opens
 // with the device's hello instead, answers the sign-in request, keeps the
 // client and certificate `admitted` names, and connects under them.
-// `intent` sends one and answers `{ok, result, error, ms}`; `asleep` stops
+// `intent` sends one and answers `{ok, result, error, ms}`, the error of the
+// class `closed` for one the channel ended before; `asleep` stops
 // reading frames, so nothing is answered, until `wake`. `log` holds every
 // frame by direction and type, and each close and wake. `upgrades` makes the
 // connection itself, as `{socket, head}`, for a proof that reaches the home
@@ -213,6 +214,14 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
   let closedWith;
   const closed = new Promise((resolve) => { closedWith = resolve; });
   const at = () => Date.now();
+  // What was asked and is not answered by the time the channel is over never
+  // is: each is told so, and so is whatever is asked after.
+  let over = null;
+  void closed.then((code) => {
+    over = { class: "closed", message: `the channel is over: ${code}` };
+    for (const w of waiting.values()) w({ ok: false, error: over, ms: at() - w.sent });
+    waiting.clear();
+  });
 
   const send = (message) => {
     const m = { protocol: DEVICE_PROTOCOL, ...message };
@@ -333,6 +342,7 @@ export function channel(device, { proxyPort, base, purpose = "connect", home = b
     // `confirmation` names the card its person signed for this very call.
     intent(operation, args = {}, { confirmation } = {}) {
       const id = `int_${++next}`;
+      if (over) return Promise.resolve({ ok: false, error: over, ms: 0 });
       return new Promise((resolve) => {
         const w = (answer) => resolve(answer);
         w.sent = at();

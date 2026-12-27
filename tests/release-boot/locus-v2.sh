@@ -8,8 +8,8 @@
 #   tests/release-boot/locus-v2.sh
 #
 # A person signs in and runs a shipped reagent, which Locus runs. It is let to
-# one host outside by a card its person answers, and is answered there; a host
-# the run has nowhere is reached by nobody; and what it says of itself comes
+# one host outside by a card its person answers, and is answered there; another,
+# which would answer as well, is not asked once they say no; and what it says of itself comes
 # over the one socket the proof holds. Then the home closes and opens again with
 # its Locus, and nothing of either is left when it ends (locus-v2.mjs).
 #
@@ -50,9 +50,14 @@ ADDRESS="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gate
 [[ "$ADDRESS" =~ ^[0-9.]+$ ]] || fail "Docker's bridge has no address"
 cell_pick_port WORLD_PORT
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=world.test \
-  -addext subjectAltName=DNS:world.test -keyout "$WORK/world.key" -out "$WORK/world.pem" 2>/dev/null
-node "$ROOT/tests/release-boot/locus-v2.mjs" world "$ADDRESS" "$WORLD_PORT" "$WORK/world.key" "$WORK/world.pem" >"$WORK/world.log" &
+  -addext subjectAltName=DNS:world.test,DNS:nowhere.test -keyout "$WORK/world.key" -out "$WORK/world.pem" 2>/dev/null
+node "$ROOT/tests/release-boot/locus-v2.mjs" world "$ADDRESS" "$WORLD_PORT" "$WORK/world.key" "$WORK/world.pem" "$WORK/world.ready" >"$WORK/world.log" &
 WORLD_PID=$!
+closes=$((SECONDS + 15))
+until [ -e "$WORK/world.ready" ]; do
+  kill -0 "$WORLD_PID" 2>/dev/null && [ "$SECONDS" -lt "$closes" ] || fail "the world outside did not begin at $ADDRESS:$WORLD_PORT"
+  sleep 0.1
+done
 
 step "a home with a Locus beside it"
 CELL="$WORK/cell"
@@ -73,7 +78,8 @@ server_stop "$CELL"
 server_start "$CELL"
 runs
 server_stop "$CELL"
-[ "$(grep -c '"path"' "$WORK/world.log")" = 2 ] || fail "the world outside was asked $(grep -c '"path"' "$WORK/world.log") times, not once for each run that was let there"
+asked="$(sort "$WORK/world.log" | uniq -c | xargs)"
+[ "$asked" = '2 {path:/let-in}' ] || fail "the world outside was not asked once by each run that was let there, and by no other: $asked"
 for secret in "${LOG_SECRETS[@]}"; do
   ! grep -qF -- "$secret" "$CELL/boot.log" "$CELL/locus.log" || fail "a log of the cell has a secret of the run's"
 done

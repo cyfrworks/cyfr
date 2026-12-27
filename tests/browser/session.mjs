@@ -20,7 +20,19 @@ import { pathToFileURL } from "node:url";
 import { join, passkeys, sessionCookie, setUp, signIn } from "./account.mjs";
 import { homeOf, launchBrowser, readHomes, redact, startProxy } from "./lib.mjs";
 
-const DOORS = { sign_in: signIn, setup: setUp, invite: join };
+/** Has the browser come in at `home` by `door`, with the `word` its link has. */
+function comesBy(door, page, keys, home, word) {
+  switch (door) {
+    case "sign_in":
+      return signIn(page, keys, home);
+    case "setup":
+      return setUp(page, keys, home, word);
+    case "invite":
+      return join(page, keys, home, word);
+    default:
+      throw new Error(`a home has no door ${door}`);
+  }
+}
 
 async function main([host, file, cookie], secrets) {
   const { credential, door, word } = JSON.parse(readFileSync(file, "utf8"));
@@ -32,8 +44,7 @@ async function main([host, file, cookie], secrets) {
   const browser = await launchBrowser("chromium", proxy);
   try {
     const page = await (await browser.newContext()).newPage();
-    const keys = passkeys([credential]);
-    const { what, landed, error } = await DOORS[door](page, keys, home, ...(word ? [word] : []));
+    const { what, landed, error } = await comesBy(door, page, passkeys([credential]), home, word);
     if (!landed) throw new Error(`${home.host} did not let its person in: ${error}`);
     const value = await sessionCookie(page, home);
     if (!value) throw new Error(`${home.host} let its person in and set no cookie`);

@@ -38,7 +38,8 @@
 #             (tests/browser/device.mjs): one whose person has a session here
 #             waits until they answer it there; it signs for a change they asked
 #             for, by the card's reference, and no other key does; one they
-#             refuse is let in no more until they sign for it.
+#             refuse, and one they remove, is let in no more until they sign for
+#             it.
 #   refuses   a home is not opened, exit 78 and by the reason's name, for a
 #             description with a member it does not have, for a folder others
 #             may read, while a restore was begun and is not declared, and by a
@@ -149,7 +150,7 @@ SEEDED="$WORK/seeded"
 cell_new "$SEEDED"
 seeded="$(cell_seed "$SEEDED" "$(python3 -I -c '
 import json, sys
-print(json.dumps({"administrator": "alice", "people": ["bob", "carol"], "allowed": ["dave"],
+print(json.dumps({"administrator": "alice", "people": ["bob", "carol"], "allowed": ["dave", "frank"],
   "shared_threads": [{"title": "Plans", "by": "alice", "with": ["bob"]}], "pairs": [["bob", "carol"]],
   "entries": [{"person": "alice", "entry": "t:local.frame-probe", "from": sys.argv[1]}]}))' "$ROOT/tests/browser/tinctures/frame-probe")")"
 [ -n "$seeded" ] || fail "no home was written"
@@ -343,9 +344,11 @@ say "each athanor is filled with what ships, and a tincture is served byte for b
 # --- devices ---------------------------------------------------------------
 
 step "a person's devices, over their own channel"
-CELL_ACCOUNTS="$(cell_accounts_file "$SEEDED")" node "$ROOT/tests/release-boot/devices-v2.mjs" "$SEEDED" dave <<<"${session[dave]}" ||
-  fail "dave's device is not let in, or signs, as his devices do"
-say "one waits for its person, signs for what they and it ask for, is let in no more once it is removed, and is once they sign for it"
+session[frank]="$(field "$(asks "$SEEDED" person frank)" token)"
+LOG_SECRETS+=("${session[frank]}")
+CELL_ACCOUNTS="$(cell_accounts_file "$SEEDED")" node "$ROOT/tests/release-boot/devices-v2.mjs" "$SEEDED" dave frank <<<"${session[dave]} ${session[frank]}" ||
+  fail "a device is not let in, does not sign, or is not kept out, as its person says"
+say "one their person refuses is kept out until they sign for it; one for its person, signs for what they and it ask for, is let in no more once it is removed, and is once they sign for it"
 stops "$SEEDED"
 for kept in keyring.json floor; do [ -s "$SEEDED/teller/$kept" ] || fail "the teller made no $kept of its own"; done
 say "the teller made its own keys and its own floor"

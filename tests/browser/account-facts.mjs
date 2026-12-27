@@ -75,8 +75,8 @@ try {
   await closeAccount(ask, identifier);
   assert.equal((await readLog(directory, identifier)).status, 410);
   const gone = await fresh();
-  assert.equal(gone.landed, false);
-  step(`an account that was closed is let in no more: ${gone.reason ?? gone.error}`);
+  assert.deepEqual([gone.landed, gone.reason], [false, "account_unknown"], gone.error);
+  step("an account that was closed is let in no more");
 } catch (why) {
   console.error(redact(why.stack, secrets));
   process.exitCode = 1;

@@ -354,8 +354,8 @@ export class Stream {
   hears({ seq, data }) {
     const at = this.items.push({ seq, data }) - 1;
     for (const wait of [...this.#waits]) wait(at);
-    // By half at a time, as a kernel does.
-    if (this.#ahead && (at + 1) % (this.#ahead / 2) === 0) this.credit(this.#ahead / 2);
+    // By half at a time, as a kernel does, unless whoever waited for this one reads no more.
+    if (!this.#why && this.#ahead && (at + 1) % (this.#ahead / 2) === 0) this.credit(this.#ahead / 2);
   }
 
   /** It has ended, for `reason`: whoever waits is told `why`. */

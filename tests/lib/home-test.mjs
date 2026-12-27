@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { channel, newDevice, readCard } from "../browser/device.mjs";
 import { Home, Refused, canonical, passkeySigns, sealed, virtualCredential } from "./home.mjs";
 
 const vectors = (path) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"));
@@ -237,7 +238,33 @@ test("a stream is asked for more as it is read, and one that is given credit has
   assert.deepEqual([read.here, held.here], [512, 2]);
   held.credit(1);
   assert.deepEqual(await hears("credit", 2), { t: "credit", id: 2, n: 1 });
-  assert.equal(heard.filter(({ t }) => t === "credit").length, 2);
+  // Whoever is told of the item that would have had more sent may read no more by then.
+  const last = read.until((_, seq) => (seq === 1023 ? read.unsub() : undefined));
+  says(...Array.from({ length: 512 }, (_, at) => item(1, at + 512, at)));
+  await assert.rejects(last, /ended: closed/);
+  await hears("unsub");
+  held.credit(1);
+  await hears("credit", 3);
+  assert.deepEqual(heard.filter(({ t }) => t === "credit").map(({ id }) => id), [1, 2, 2]);
+});
+
+test("what a device asked over a channel that ends is answered so, and what it asks after", async (t) => {
+  const port = await stalling(t, (socket) => {
+    socket.once("data", () => {
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n");
+      // It stands at the device's first word, and is closed at the call that follows its capabilities.
+      let heard = 0;
+      socket.on("data", () => {
+        if (++heard === 1) socket.write(framed(1, Buffer.from('{"type":"standing"}')));
+        else setTimeout(() => socket.end(framed(8, Buffer.from([4403 >> 8, 4403 & 255]))), 20);
+      });
+    });
+  });
+  const home = new Home({ origin: `http://localhost:${port}`, port });
+  const ch = channel(newDevice(), { base: home.origin, upgrades: () => home.upgrade("/device/websocket") });
+  await ch.opened;
+  const told = [await readCard(ch, "cnr_x"), await readCard(ch, "cnr_x")].map(({ error }) => [error.class, error.message]);
+  assert.deepEqual(told, Array(2).fill(["closed", "the channel is over: 4403"]));
 });
 
 test("whoever waits is told when the session or the socket is over, and nobody waits after", async (t) => {
