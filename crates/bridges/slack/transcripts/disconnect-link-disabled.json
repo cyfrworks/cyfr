@@ -1,0 +1,23 @@
+{
+  "about": "Socket Mode has been turned off in the app's settings, so there is nothing to reconnect to until it is turned on again.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "What apps.connections.open answers while Socket Mode is off.",
+    "Whether Slack closes the connection itself after this, and with what code."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "type": "disconnect",
+        "reason": "link_disabled",
+        "debug_info": {
+          "host": "wss-111.slack.com"
+        }
+      }
+    }
+  ]
+}

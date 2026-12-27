@@ -21,7 +21,7 @@ use compendium::ops::{
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use emissary::testkit::{Folder, prism};
-use emissary::{Emissary, ShellBundle, Site};
+use emissary::{AsyncConn, Dials, Emissary, ShellBundle, Site};
 use opus::ops::{
     FeedList, FeedValues, FileList, FileWrite, ProgramCreate, ProgramList, ProgramOutput,
     RunEvents, RunHandlers, RunList, RunStart, ScheduleList, ScheduleSet, ToolserverList,
@@ -59,7 +59,7 @@ use sanctum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
 /// Where the test's home is reached, as its browser says it.
@@ -401,7 +401,17 @@ impl Handlers for Roster {
                 }};
             }
             match name.as_str() {
-                "system.settle" => answers!(SystemSettle, of.sanctum, SystemHandlers::settle),
+                "system.settle" => {
+                    let (owner, again) = (of.sanctum.clone(), of.sanctum.clone());
+                    let first = move |call: Admitted<SystemSettle>| -> Answered<_> {
+                        Box::pin(async move { SystemHandlers::settle(&*owner, call).await })
+                    };
+                    let again = move |call: Repeat<SystemSettle>| -> Answered<_> {
+                        Box::pin(async move { SystemHandlers::settle_repeat(&*again, call).await })
+                    };
+                    gate.answer::<SystemSettle>(&caller, raw, first, again)
+                        .await
+                }
                 "vault.intake" => answers!(VaultIntake, of.sanctum, VaultHandlers::intake),
                 "vault.put" => answers!(VaultPut, of.sanctum, VaultHandlers::put),
                 "channel.pair" => answers!(ChannelPair, of.sanctum, ChannelHandlers::pair),
@@ -564,6 +574,54 @@ impl Addresses for Pinned {
     }
 }
 
+/// Whoever a home dials is at the other end of a connection in memory.
+#[derive(Clone)]
+pub struct Dialed(Arc<DialedAt>);
+
+struct DialedAt {
+    dials: mpsc::UnboundedSender<Dial>,
+    dialed: tokio::sync::Mutex<mpsc::UnboundedReceiver<Dial>>,
+}
+
+/// Whom it was, at which address, and what they have of it.
+pub type Dial = (String, std::net::SocketAddr, DuplexStream);
+
+impl Default for Dialed {
+    fn default() -> Self {
+        let (dials, dialed) = mpsc::unbounded_channel();
+        let dialed = tokio::sync::Mutex::new(dialed);
+        Self(Arc::new(DialedAt { dials, dialed }))
+    }
+}
+
+impl Dialed {
+    /// The next connection that is made.
+    pub async fn next(&self) -> Dial {
+        let next = async { self.0.dialed.lock().await.recv().await };
+        timeout(WITHIN, next).await.expect("it is dialed").unwrap()
+    }
+
+    /// Whether nobody was dialed that no test asked for.
+    pub async fn is_quiet(&self) -> bool {
+        self.0.dialed.lock().await.try_recv().is_err()
+    }
+}
+
+impl Dials for Dialed {
+    fn dial<'a>(
+        &'a self,
+        host: &'a str,
+        address: std::net::SocketAddr,
+    ) -> BoxFuture<'a, Result<Box<dyn AsyncConn>, Refusal>> {
+        let (ours, theirs) = duplex(64 * 1024);
+        self.0
+            .dials
+            .send((host.to_owned(), address, theirs))
+            .unwrap();
+        Box::pin(async { Ok(Box::new(ours) as Box<dyn AsyncConn>) })
+    }
+}
+
 /// What a home is told that nobody reaches, and that has only its chats.
 pub fn unreached() -> Site {
     Site {
@@ -572,6 +630,7 @@ pub fn unreached() -> Site {
         directory: String::new(),
         shell: None,
         addresses: Arc::new(Pinned::default()),
+        dials: Arc::new(Dialed::default()),
     }
 }
 
@@ -586,6 +645,7 @@ pub struct House {
     pub clock: Clock,
     pub emissary: Arc<Emissary>,
     pub pinned: Pinned,
+    pub dialed: Dialed,
     /// What Emissary started to finish by itself.
     effects: Spawned,
     _parted: Arc<Parted>,
@@ -615,7 +675,8 @@ impl House {
             handlers: roster.clone(),
             entries: Arc::new(compendium::ports::Facts),
             directory: directory.clone(),
-            custody: custody.custody(),
+            // The home's own rows say whose secret signs what.
+            custody: custody.unkept(),
             fences: Arc::new(AtWork),
             tasks: Arc::new(Spawned::default()),
             ..Parts::default()
@@ -645,7 +706,7 @@ impl House {
             reached: AtomicBool::new(false),
         });
         roster.0.set(Arc::downgrade(&parted)).unwrap();
-        let (prism, pinned) = (prism(), Pinned::default());
+        let (prism, pinned, dialed) = (prism(), Pinned::default(), Dialed::default());
         let site = Site {
             hosts: vec![
                 (Ingress::Loopback, vec!["localhost".to_owned()]),
@@ -660,6 +721,7 @@ impl House {
             shell: Some(ShellBundle::read(prism.path()).unwrap()),
             link_secret: LinkSecret::parse(LINK_SECRET),
             addresses: Arc::new(pinned.clone()),
+            dials: Arc::new(dialed.clone()),
         };
         let emissary = Emissary::new(
             sanctum.clone(),
@@ -680,6 +742,7 @@ impl House {
             clock,
             emissary: Arc::new(emissary),
             pinned,
+            dialed,
             effects,
             _parted: parted,
             _prism: prism,
@@ -832,8 +895,19 @@ impl House {
         self.page(ask.header("cookie", cookie)).await
     }
 
-    /// Makes a call that whoever `cookie` is of has to sign for, signed.
+    /// Makes a call Alice has to sign for, signed.
     pub async fn signed(&self, cookie: &str, op: &str, args: &Value) -> Value {
+        self.signed_by(&alice(), cookie, op, args).await
+    }
+
+    /// The same of `account`, whose cookie `cookie` is.
+    pub async fn signed_by(
+        &self,
+        account: &Account,
+        cookie: &str,
+        op: &str,
+        args: &Value,
+    ) -> Value {
         let mut kernel = Kernel::ready(self, cookie).await;
         let asked = kernel.calls(1, op, args.clone()).await;
         let card = asked["refusal"]["card"].as_str();
@@ -847,7 +921,7 @@ impl House {
             }
         };
         kernel.says(&json!({ "t": "unsub", "id": 2 })).await;
-        let signed = alice().passkey_signs(shown["signing"].as_str().unwrap());
+        let signed = account.passkey_signs(shown["signing"].as_str().unwrap());
         let settle = json!({
             "card": card, "revision": shown["revision"], "verdict": "sign", "signed": signed,
         });

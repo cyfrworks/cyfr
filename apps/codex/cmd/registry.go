@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+//go:build !cyfr_v2
+
 // Registry namespace and push-token management commands.
 // Each command delegates to the MCP registry tool, which resolves the push
 // tokens CYFR stores for the person. They read; every change the registry

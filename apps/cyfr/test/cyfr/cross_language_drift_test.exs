@@ -243,7 +243,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     execution_mcp = read!("apps/cyfr/lib/opus/provider.ex")
     signal = read!("apps/prima/lib/prima/consent_signal.ex")
     message = read!("apps/prima/lib/prima/mcp/message.ex")
-    root_go = read!("apps/codex/cmd/root.go")
+    root_go = read!("apps/codex/cmd/root_v1.go")
     client_go = read!("apps/codex/internal/mcp/client.go")
 
     # The roster is Prima.Refusal's, read from Prima.ConsentSignal; every
@@ -759,6 +759,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/release/release_test.go", ~w(selection)},
       {"apps/codex/internal/scaffold/scaffold_test.go", ~w(signature)},
       {"apps/cyfr/test/cyfr/release_channel_test.exs", ~w(versions selection)},
+      {"scripts/v2/release/release_test.py", ~w(versions)},
       {"tests/ci-release-graph.py", ~w(valid valid_prerelease refused versions signature)},
       {"tests/install-verify-test.sh", ~w(selection)},
       {"tests/release-boot-test.sh", ~w(versions)}

@@ -12,9 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,7 +32,6 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
-	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
@@ -64,31 +61,6 @@ func scaffoldDownloadFailure(rel string, err error, again string) error {
 	return fmt.Errorf("CYFR's files for release %s could not be downloaded (%v), so nothing was started. This is most often the network: check that this computer reaches github.com, then run `%s` again", rel, err, again)
 }
 
-// generateSecretKey returns a 64-byte cryptographically random key, base64url-encoded.
-func generateSecretKey() (string, error) {
-	b := make([]byte, 64)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.URLEncoding.EncodeToString(b), nil
-}
-
-// generateKeyring returns a new CYFR_CRYPTO_KEYRING, the CYFR's own key
-// to its data at rest, as cyfr reads it (Cyfr.RuntimeConfig.crypto_keyring/2):
-// JSON naming one key of 32 random bytes, base64, under its own label,
-// which is the primary.
-func generateKeyring() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	ring, err := json.Marshal(map[string]any{
-		"primary": keyringLabel,
-		"keys":    map[string]string{keyringLabel: base64.StdEncoding.EncodeToString(b)},
-	})
-	return string(ring), err
-}
-
 // generateInstanceID returns a new CYFR_INSTANCE_ID, the CYFR's id as cyfr
 // reads it (Prima.Instance.valid_id?/1): 10 random bytes in base32,
 // lowercase and unpadded, 16 characters of [a-z2-7]. It names the CYFR
@@ -104,11 +76,6 @@ func generateInstanceID() (string, error) {
 
 // instanceIDVar is the setting naming the CYFR this installation serves.
 const instanceIDVar = "CYFR_INSTANCE_ID"
-
-// keyringLabel is the label of the key the first run mints: a rotation adds the
-// next under a label of its own and keeps this one until every row is
-// sealed again.
-const keyringLabel = "k1"
 
 // generateHexKey returns 32 cryptographically random bytes as 64
 // lowercase hexadecimal digits: the one form of CYFR_LOCUS_BACKENDS_KEY,
@@ -172,107 +139,68 @@ func refuseEnv(format string, args ...any) error {
 	return fmt.Errorf(format+" .env is unchanged.", args...)
 }
 
-// stackKeys answers the assignments that give a .env whose values are
-// values the keys the stack needs and it lacks, and nothing else; the
-// caller writes them through the engine's editor (access.EditEnv). A key that is
-// present is never rewritten, but the AppArmor profile's name, cyfr's own; a malformed root or service id, and a
-// service key that does not derive from the root beside it, are refused,
-// since writing around them would leave cyfr and Locus's runtime role
-// unable to authenticate each other. Each key reads as its last
-// assignment, as compose, the engine and every read of the CLI read it,
-// and the editor writes over that one.
-//
-// The keyring, CYFR_CRYPTO_KEYRING, and the CYFR's id, CYFR_INSTANCE_ID,
-// are minted for a fresh .env alone.
-// The runtime root and the runtime role's key are one pair: with neither, both
-// are minted; with the root alone, the key is derived from it for
-// LOCUS_RUNTIME_SERVICE_ID (wrk_locus when .env names none). The builds
-// key is minted for a fresh .env alone, so a new home builds; in a .env
-// that exists, an empty or absent builds key is builds turned off, and is
-// left so. The tunnel key is minted for a fresh .env alone too: a server
-// keeps its private address for good, and a .env from an earlier build is
-// not carried across.
-func stackKeys(values map[string]string, fresh bool) (map[string]string, []envChange, error) {
-	add := map[string]string{}
-	var changes []envChange
-	set := func(key, value string) {
-		add[key] = value
-		changes = append(changes, envChange{key})
-	}
-	mint := func(key string, generate func() (string, error)) error {
-		v, err := generate()
-		if err != nil {
-			return fmt.Errorf("generate %s: %w", key, err)
-		}
-		set(key, v)
-		return nil
-	}
+// envKeys are the assignments that give .env what the stack needs and it
+// lacks (stackKeys), with the names in the order they were added.
+type envKeys struct {
+	add     map[string]string
+	changes []envChange
+}
 
-	// A hosting machine's .env holds the machine's keys and none of one
-	// CYFR's: each CYFR's keyring, id, setup token and tunnel key are made
-	// by its create (Enterprise.Hosting.Operator.create/1).
-	hosting, err := release.Enterprise(values)
+func newKeys() *envKeys { return &envKeys{add: map[string]string{}} }
+
+func (k *envKeys) set(key, value string) {
+	k.add[key] = value
+	k.changes = append(k.changes, envChange{key})
+}
+
+func (k *envKeys) mint(key string, generate func() (string, error)) error {
+	v, err := generate()
 	if err != nil {
-		return nil, nil, err
+		return fmt.Errorf("generate %s: %w", key, err)
 	}
+	k.set(key, v)
+	return nil
+}
 
-	if values[secretKeyBaseVar] == "" {
-		if err := mint(secretKeyBaseVar, generateSecretKey); err != nil {
-			return nil, nil, err
-		}
-	}
-	if values[backendsKeyVar] == "" {
-		if err := mint(backendsKeyVar, generateHexKey); err != nil {
-			return nil, nil, err
-		}
-	}
-	if !hosting && values[setupTokenVar] == "" {
-		if err := mint(setupTokenVar, generateHexKey); err != nil {
-			return nil, nil, err
-		}
-	}
-
+// runtimePair adds the runtime root and the runtime role's key: both where
+// .env has neither, the key derived from the root where it has the root
+// alone. A malformed root or service id, and a service key that does not
+// derive from the root beside it, are refused.
+func (k *envKeys) runtimePair(values map[string]string) error {
 	serviceID := values[serviceIDVar]
 	if serviceID == "" {
 		serviceID = defaultServiceID
 	} else if !serviceIDPattern.MatchString(serviceID) {
-		return nil, nil, refuseEnv("%s in .env is %q, which is not `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, so no key can be derived for it: fix the id (and the matching entry of CYFR_LOCUS_RUNTIME_WORKERS) and run cyfr up again.", serviceIDVar, serviceID)
+		return refuseEnv("%s in .env is %q, which is not `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, so no key can be derived for it: fix the id (and the matching entry of CYFR_LOCUS_RUNTIME_WORKERS) and run cyfr up again.", serviceIDVar, serviceID)
 	}
 	rootText, serviceKeyText := values[workerRootVar], values[serviceKeyVar]
 	root, rootOK := decodeHexKey(rootText)
 	switch {
 	case rootText != "" && !rootOK:
-		return nil, nil, refuseEnv("%s in .env is not 64 hexadecimal digits, so no service key can be derived from it: replace it with `openssl rand -hex 32` and remove %s, or remove both, and run cyfr up again.", workerRootVar, serviceKeyVar)
+		return refuseEnv("%s in .env is not 64 hexadecimal digits, so no service key can be derived from it: replace it with `openssl rand -hex 32` and remove %s, or remove both, and run cyfr up again.", workerRootVar, serviceKeyVar)
 	case rootText == "" && serviceKeyText != "":
-		return nil, nil, refuseEnv("%s is set in .env but %s, the root it is derived from, is not: set %s to the root that key was derived from, or remove %s so cyfr up mints both.", serviceKeyVar, workerRootVar, workerRootVar, serviceKeyVar)
+		return refuseEnv("%s is set in .env but %s, the root it is derived from, is not: set %s to the root that key was derived from, or remove %s so cyfr up mints both.", serviceKeyVar, workerRootVar, workerRootVar, serviceKeyVar)
 	case rootText == "":
 		minted, err := generateHexKey()
 		if err != nil {
-			return nil, nil, fmt.Errorf("generate %s: %w", workerRootVar, err)
+			return fmt.Errorf("generate %s: %w", workerRootVar, err)
 		}
-		set(workerRootVar, minted)
+		k.set(workerRootVar, minted)
 		root, _ = decodeHexKey(minted)
 		fallthrough
 	case serviceKeyText == "":
-		set(serviceKeyVar, hex.EncodeToString(workerKey(root, serviceID)))
+		k.set(serviceKeyVar, hex.EncodeToString(workerKey(root, serviceID)))
 	default:
 		key, keyOK := decodeHexKey(serviceKeyText)
 		if !keyOK || !hmac.Equal(key, workerKey(root, serviceID)) {
-			return nil, nil, refuseEnv("%s in .env is not the key %s derives for %s %s, so cyfr and Locus's runtime role could not authenticate each other: remove %s and run cyfr up again to derive it, or set %s to the root it was derived from.", serviceKeyVar, workerRootVar, serviceIDVar, serviceID, serviceKeyVar, workerRootVar)
+			return refuseEnv("%s in .env is not the key %s derives for %s %s, so cyfr and Locus's runtime role could not authenticate each other: remove %s and run cyfr up again to derive it, or set %s to the root it was derived from.", serviceKeyVar, workerRootVar, serviceIDVar, serviceID, serviceKeyVar, workerRootVar)
 		}
 	}
+	return nil
+}
 
-	// The browser CORS allowlist: assigned, whatever it says stands, and
-	// assigned empty it is the empty allowlist. Unassigned, the list the
-	// application's own configuration sets stands, so cyfr up assigns the
-	// empty allowlist itself — cyfr serves Prism, the API, /mcp and the
-	// tinctures from its own origin, and behind the proxy of a browser
-	// address they are still that one origin, so no browser client of
-	// this stack is cross-origin. Never a wildcard.
-	if _, assigned := values[corsOriginsVar]; !assigned {
-		set(corsOriginsVar, "")
-	}
-
+// profile names the AppArmor profile the Locus services run under.
+func (k *envKeys) profile(values map[string]string, fresh bool) {
 	// The AppArmor profile the Locus services run under is cyfr's to name,
 	// so a new .env, or one that names none, names the one built into this
 	// cyfr. A name a .env holds is cyfr update's to change, with the
@@ -280,31 +208,17 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 	// up after the program alone was updated, would leave the keeper
 	// refusing its boot.
 	if (fresh && values[appArmorEnv] != apparmor.ProfileName) || values[appArmorEnv] == "" {
-		set(appArmorEnv, apparmor.ProfileName)
+		k.set(appArmorEnv, apparmor.ProfileName)
 	}
+}
 
-	// The keyring, minted once for a new .env: the one key to the CYFR's
-	// data, which nothing derives. A .env from an earlier build is not
-	// given one, since its data was sealed under another key; the boot
-	// refuses it, naming the setting.
-	if fresh && !hosting && values[keyringVar] == "" {
-		if err := mint(keyringVar, generateKeyring); err != nil {
-			return nil, nil, err
-		}
-	}
-
-	// The CYFR's id, minted once, when the CYFR is made: with a new .env.
-	// A .env from an earlier build is not given one; the boot refuses it,
-	// naming the setting.
-	if fresh && !hosting && values[instanceIDVar] == "" {
-		if err := mint(instanceIDVar, generateInstanceID); err != nil {
-			return nil, nil, err
-		}
-	}
-
+// freshAlone adds what a new .env alone is given: the builds key, so a new
+// home builds, and, but on a hosting machine, the tunnel key and the link
+// service's.
+func (k *envKeys) freshAlone(values map[string]string, fresh, hosting bool) error {
 	if fresh && values[buildsKeyVar] == "" {
-		if err := mint(buildsKeyVar, generateHexKey); err != nil {
-			return nil, nil, err
+		if err := k.mint(buildsKeyVar, generateHexKey); err != nil {
+			return err
 		}
 	}
 
@@ -314,20 +228,19 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 	if fresh && !hosting && values[link.KeyVar] == "" && values[link.PublicVar] == "" {
 		key, public, err := link.Mint()
 		if err != nil {
-			return nil, nil, fmt.Errorf("generate %s: %w", link.KeyVar, err)
+			return fmt.Errorf("generate %s: %w", link.KeyVar, err)
 		}
-		set(link.KeyVar, key)
-		set(link.PublicVar, public.String())
+		k.set(link.KeyVar, key)
+		k.set(link.PublicVar, public.String())
 	}
 	// The link service's key to cyfr's control channel, which the two
 	// alone read.
 	if fresh && !hosting && values[link.SecretVar] == "" {
-		if err := mint(link.SecretVar, generateHexKey); err != nil {
-			return nil, nil, err
+		if err := k.mint(link.SecretVar, generateHexKey); err != nil {
+			return err
 		}
 	}
-
-	return add, changes, nil
+	return nil
 }
 
 // ensureEnvFileKeys adds the stack keys the dotenv file at path lacks
@@ -538,7 +451,7 @@ func refuseUndeclaredRestore() error {
 
 func init() {
 	upCmd.Flags().Bool("no-pull", false, "Do not pull the stack's images: on a first run, every one; on a later start, the ones this machine lacks")
-	upCmd.Flags().Bool("enterprise", false, "On a first run, set up a hosting machine instead: many CYFRs, each at an address of its own behind your proxy, run by the enterprise image")
+	upCmd.Flags().Bool("enterprise", false, enterpriseUse)
 	upCmd.Flags().Bool("force", false, "Where CYFR is set up, lay docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release before the start (never .env or .env.example)")
 	rootCmd.AddCommand(upCmd)
 	rootCmd.AddCommand(downCmd)
@@ -637,15 +550,6 @@ func recordLocal() error {
 		return fmt.Errorf("write .env: %w", engineFailure(err))
 	}
 	return nil
-}
-
-// hostingCreate is the operator's command that makes a CYFR on a hosting
-// machine whose folder is dir, in the running cyfr container; its answer
-// holds the CYFR's setup link. Docker Compose finds the stack from the
-// folder it runs in, so the command enters dir first and runs as printed
-// from wherever the person stands, a new login's home included.
-func hostingCreate(dir string) string {
-	return "cd " + shellWord(dir) + ` && docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://<its address>"}))'`
 }
 
 // hostingEnding is a hosting machine's last word after each start, in its
@@ -834,11 +738,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	}
 
 	if !releaseBuild {
-		fmt.Fprintln(out, "")
-		fmt.Fprintln(out, "⚠  dev build — docker-compose.yml, Caddyfile, .env.example and the bundled")
-		fmt.Fprintln(out, "   scaffold (guides, wit/, aqua/) are only fetched for released")
-		fmt.Fprintln(out, "   versions. Copy those files from a repo checkout, or run the server from")
-		fmt.Fprintln(out, "   the checkout itself as CONTRIBUTING.md's \"Running from source\" says.")
+		fmt.Fprint(out, devBuildNotice)
 	}
 	return nil
 }
@@ -863,41 +763,6 @@ func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 		return nil
 	}
 	return fmt.Errorf("CYFR was not set up in %s: %s", dir, held)
-}
-
-// enterpriseInPlace is --enterprise's refusal where CYFR's folder dir
-// holds an ordinary CYFR, and the way that works: uninstall takes the
-// stack, its networks (which one computer's one CYFR is told by, oneCYFR)
-// and this program off, and prints the commands that remove what it
-// leaves; with the folder and the volumes removed too (a snapshot of
-// cyfr backup is in the folder, so one kept is moved out first), the install line
-// with --enterprise sets a hosting machine up on a clean machine, which
-// meets nothing of the old CYFR and whose commands need no CYFR_FOLDER.
-func enterpriseInPlace(dir string) string {
-	return "CYFR's folder " + dir + " holds an ordinary CYFR, and a CYFR does not become a hosting machine in place, so nothing was changed. To make a hosting machine of this computer, take this CYFR off with cyfr uninstall (to keep its data, run cyfr backup first and move the snapshot it writes in " + filepath.Join(dir, "backups") + " out of that folder), remove what it leaves, its folder " + dir + " and its volumes, by the commands it prints, then install again with --enterprise: " + installScript + " | sh -s -- --enterprise"
-}
-
-// hostingInit is whether cyfr up sets up a hosting machine: asked, in a new
-// folder; or a folder whose .env says it is one (CYFR_ENTERPRISE=on). A
-// CYFR that exists does not become one in place, so asked over an ordinary
-// CYFR's .env it is refused before anything is written.
-func hostingInit(asked, envExisted bool) (bool, error) {
-	if !envExisted {
-		return asked, nil
-	}
-	values, err := access.ReadEnvValues(".env")
-	if err != nil {
-		return false, fmt.Errorf("read .env: %w", engineFailure(err))
-	}
-	hosting, err := release.Enterprise(values)
-	if err != nil {
-		return false, err
-	}
-	if asked && !hosting {
-		dir, _ := os.Getwd()
-		return false, errors.New(enterpriseInPlace(dir))
-	}
-	return hosting, nil
 }
 
 // pinHosting writes the cyfr and link services of the compose file at
@@ -953,18 +818,6 @@ func projectNamed(dir string) error {
 	return fmt.Errorf("CYFR cannot be set up in %s: Docker names it after the folder, whose name needs a letter a to z or a digit. Nothing was changed. Use a folder with another name", dir)
 }
 
-// setupLink is the link that sets up the first person of the CYFR at
-// address with the setup token .env's values hold: its setup page, the
-// token in the fragment, which no request carries and so no server log
-// records. With no token in .env there is no such link, and ok is false.
-func setupLink(address string, values map[string]string) (link string, ok bool) {
-	token := strings.TrimSpace(values[setupTokenVar])
-	if token == "" {
-		return "", false
-	}
-	return address + "/setup#" + token, true
-}
-
 // envRefused refuses the existing .env at path where every command that
 // runs compose refuses it: one naming a COMPOSE_* setting
 // (compose_env_refused), or one that does not read.
@@ -978,10 +831,6 @@ func envRefused(path string) error {
 	}
 	return nil
 }
-
-// cyfrKeys are the settings of one CYFR's own keys, which a hosting
-// machine's .env never holds (stackKeys).
-var cyfrKeys = []string{keyringVar, instanceIDVar, setupTokenVar, link.KeyVar, link.PublicVar, link.SecretVar}
 
 // localHead is the head a new server's .env starts from, with no browser
 // address and the link on, its port the one values hold. A hosting
@@ -1064,25 +913,7 @@ func layFolder(port int, errOut io.Writer) error {
 			return fmt.Errorf("Failed to write .gitignore: %w", err)
 		}
 	}
-	_ = os.MkdirAll("data", 0755)
-	_ = scaffold.MakeDir("aqua")
-	cfg, err := config.Load()
-	if err != nil {
-		fmt.Fprintf(errOut, "warning: could not read CLI config: %v\n", err)
-		return nil
-	}
-	url := "http://127.0.0.1:" + strconv.Itoa(port)
-	_, current := cfg.Contexts[cfg.CurrentContext]
-	if local := cfg.Contexts["local"]; local != nil && local.URL == url && current {
-		return nil
-	}
-	cfg.Contexts["local"] = &config.Context{URL: url}
-	if !current {
-		cfg.CurrentContext = "local"
-	}
-	if err := cfg.Save(); err != nil {
-		fmt.Fprintf(errOut, "warning: could not save CLI config: %v\n", err)
-	}
+	layRest(port, errOut)
 	return nil
 }
 
@@ -1224,7 +1055,7 @@ func imagesFromCompose(path string, profiles []string) []string {
 		if svc.Kind != yaml.MappingNode || !startsWith(svc, profiles) {
 			continue
 		}
-		if img := mapValue(svc, "image"); img != nil && img.Value != "" && !slices.Contains(images, img.Value) {
+		if img := serviceImage(svc, 0); img != nil && img.Value != "" && !slices.Contains(images, img.Value) {
 			images = append(images, img.Value)
 		}
 	}
@@ -1312,39 +1143,10 @@ func readAnswer(r *bufio.Reader, def string) string {
 var upCmd = &cobra.Command{
 	Use:         "up",
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderFirst},
-	Short:       "Set CYFR up on this computer the first time, or start it (cyfr, locus, locus-guard; the proxy of a tailnet or domain address)",
+	Short:       upShort,
 	GroupID:     "server",
-	Long: `Start CYFR with Docker Compose in detached mode, as .env says CYFR is reached, from its folder, ~/cyfr or the absolute path CYFR_FOLDER names. Where that folder holds no CYFR yet, cyfr up is the first run: it sets CYFR up there and starts it.
-
-THE FIRST RUN. It makes CYFR's folder when it first writes to it, so a first run refused before it writes, interrupted at sudo's password prompt or while it waits for Docker, or answered no where it offers Docker's installer page leaves no folder behind. One computer holds one CYFR: where Docker holds another CYFR's stack, running or stopped, by the networks the release's docker-compose.yml fixes, the first run is refused before it writes anything or offers the AppArmor profile, naming that CYFR's folder, or where no container is left to name it the name Docker gives that stopped CYFR after its folder, and how a cyfr command acts on that CYFR (CYFR_FOLDER). It downloads docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json (the seccomp profiles Locus and every other service run under), .env.example, the services' own env examples and the bundled scaffold (` + strings.Join(scaffold.Guides, ", ") + `, wit/ definitions, the aqua/ soul, roles and scrolls) for this CLI's version; generates .gitignore and the data/aqua directories; writes .env from .env.example; and pulls the images the stack starts (--no-pull skips the pulls).
-
-On Ubuntu 26.04 LTS at a terminal, when this account cannot reach Docker, the first run first says CYFR needs Docker, and where the kernel has not loaded the AppArmor profile built into this cyfr, that too; it shows the commands that install what is missing (docker.io, docker-compose-v2 and apparmor, the running service and this account's membership of the docker group, then the profile's two) and runs them under one sudo login, one password: Docker's with the terminal as their input, then the profile's two with the profile from cyfr itself as theirs, asking nothing (sudo's own prompt comes again only where Docker's install outlasts the login sudo keeps, 15 minutes by default): CYFR does not run without them, and an interrupt at sudo's password prompt (Ctrl-C) installs and writes nothing, names the command to run again and exits 130. A failure part way says which of Docker and the profile is in place. Without a terminal, or on a Linux other than Ubuntu 26.04, a first run whose Docker does not answer ends before it asks Docker anything more or writes anything, saying CYFR needs Docker, why, and what mends that: where Docker is not installed, on Ubuntu 26.04 the same command at a terminal, which installs it, or the commands as root, and elsewhere Docker's install page; where it is installed and does not answer, on Ubuntu 26.04 the commands it lacks, and elsewhere the cause alone; on Ubuntu 26.04 those commands are followed by the one command that loads the profile where it is missing. CYFR never asks for, reads or keeps a password: when sudo will ask, it first says it asks for the password you log in to this machine with, and sudo asks in its own prompt before any command runs, so a refused password changes nothing. An account outside the sudo and admin groups is told so before sudo is asked, with the commands as one sudo line for whoever administers the machine, and nothing is changed. The rest then runs in a process that has the group, and every later cyfr command gets the group the same way. On macOS and Windows at a terminal, while Docker does not answer, it offers to open Docker's installer page for Docker Desktop and says what the system's prompt will be (a Mac's login password or Touch ID; Windows asking to allow the app to make changes), or, with Docker Desktop installed, says to start it; then it waits, writing nothing, until Docker answers, and goes on. Answered no, it opens and writes nothing and exits 0.
-
-On Ubuntu 26.04 with AppArmor on, before it writes anything, it offers the AppArmor profile built into this cyfr where the kernel has not loaded it by its name, which carries its content (cyfr-locus- and 12 hex digits), and the Docker step above did not load it: at a terminal it shows the two commands that install and load it and runs them through one sudo, giving root the profile from cyfr itself, asking nothing: CYFR does not start without it, and an interrupt at sudo's password prompt writes nothing; without a terminal it refuses, naming the one command. .env's CYFR_LOCUS_APPARMOR, which docker-compose.yml's security_opt reads, names it; the keeper proves at its boot that it runs under it.
-
-.env's CYFR_LOCUS_KVM and CYFR_LOCUS_TUN name the devices a person's computer of their own runs through: the first run writes /dev/kvm and /dev/net/tun where this machine has both (KVM's device read and written by its group, which is not root's, and the tun device read and written by everyone), and both empty where it lacks either or where Docker still holds volumes of the project's name, which an earlier CYFR in this folder left. 'cyfr up', 'cyfr backup' and 'cyfr access' refuse any other value, and a device this machine does not have.
-
-.env gets the stack's keys: CYFR_SECRET_KEY_BASE, CYFR_LOCUS_BACKENDS_KEY, CYFR_SETUP_TOKEN, the runtime root CYFR_LOCUS_RUNTIME_ROOT with the LOCUS_RUNTIME_KEY derived from it for LOCUS_RUNTIME_SERVICE_ID (wrk_locus unless .env names another), CYFR_LOCUS_BUILDS_KEY, so builds are on, CYFR_CRYPTO_KEYRING, the keyring CYFR seals its data at rest with, which cyfr does not start without and nothing derives, CYFR_INSTANCE_ID, the id that names this CYFR and that its database records, and the tunnel key: CYFR_LINK_KEY, its private half and pre-shared key, and CYFR_LINK_PUBLIC, its public half, which names CYFR's private address, http://h-<16 letters and digits>.localhost:<CYFR_PORT>, the address this computer reaches it at whatever its browser address. CYFR_SETUP_TOKEN is the key of the setup link, <CYFR address>/setup#<token>: opened once CYFR is up, it sets up CYFR's first person, who administers it, with their account, and once someone is set up it opens nothing. It also assigns CYFR_CORS_ALLOWED_ORIGINS the empty allowlist, since cyfr serves Prism, the API, /mcp and the tinctures from its own origin and no browser client of this stack is cross-origin.
-
-The first run asks nothing of how CYFR is reached: CYFR is reached from this computer only, with the link on, and once it runs, cyfr up asks whether you want another way in. An interrupt (Ctrl-C) before CYFR begins to start ends the first run: it says so, and that CYFR's setup in its folder is not finished (or, once .env is written, that CYFR is set up there and has not started), starts nothing and exits 130; cyfr up run again goes on from what is there, keeping the files and keys. Once CYFR has begun to start, an interrupt does not stop the start: it runs to its end, and the run ends saying so and exits 1, naming, while no one is set up on CYFR, cyfr up, which prints the setup link again.
-
-The first run then starts CYFR as below, ending on its next step: the CYFR app and its setup link.
-
-With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall (to keep the CYFR's data, cyfr backup first, its snapshot moved out of the folder, which is removed), the folder and the volumes it leaves removed by the commands it prints, then the install line with --enterprise ('| sh -s -- --enterprise').
-
-WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example), and before it writes or stops anything it refuses a CYFR whose database another schema built, as 'cyfr update' does, saying how to keep that CYFR. Then it starts the stack.
-
-The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
-
-cyfr, locus and locus-guard always start; Locus starts its builds role when .env sets CYFR_LOCUS_BUILDS_KEY, which the first run writes. CYFR_BROWSER in .env chooses the proxy: tailscale for tailnet and caddy for domain; none starts with none, where Prism is at the private address alone, nor with proxy, where cyfr's proxy listener is published on this machine's loopback at CYFR_PROXY_PUBLISH for your own proxy. On Linux with AppArmor on, before anything starts, cyfr up on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the profile built into this cyfr by its name, at a terminal it shows the two commands that install and load it and runs them through one sudo, giving root the profile from cyfr itself, and without one it refuses, naming the one command to run; elsewhere it leaves that to the keeper, which proves at its boot that it runs under its release's profile. cyfr up then takes the stack's lock and finishes a change an interrupted command left, then refuses a .env whose settings contradict how CYFR is reached, with the sentence the server would refuse it with, before anything starts. Then, every start alike, the first run's among them, it pulls the images the stack starts that this machine lacks, each said as the first run's pulls are, with Docker's progress at a terminal (--no-pull skips this); where every one is there it says nothing more and reaches no network. The images are the ones the stack's configuration starts, docker-compose.override.yml's included. A pull that fails, of an image this machine lacks, ends the start there, before the start, naming the image in Docker's words and saying to check the network and run cyfr up again (in the CYFR app, to press Try again); of an image a service builds (build:), it is warned of, and the start builds it. The first run's own pull only warns, since the start pulls what is still lacking. With a tailnet address, CYFR is served on the tailnet only once the machine's tailnet identity is the one .env names. A start that fails says why, with the server's own refusal from its log when it gave one, and exits 1. A start says CYFR is running. With the link on (CYFR_LINK=on, as the first run writes it), cyfr up waits up to a minute for the link service to serve, saying so when it is not ready at once (at a terminal, Ctrl-C ends the wait, the stack left running, and the line is erased once the link is ready), and prints the link the CYFR app reaches this server at, with its QR code at a terminal: while no one is set up on it, as the next step, the setup link, the link with /setup#<token>, which the CYFR app's Connect takes. A link that is not ready by then is said, with 'cyfr access link show' to print it later, and the start still succeeds. Then CYFR's addresses: Prism's on this computer, the private address, except over SSH (SSH_CONNECTION or SSH_TTY set), where it opens nothing, and its browser address when it has one; while no one is set up on it, how else its first person is set up: on this machine's screen when it shows CYFR (the cyfr-screen service, Ctrl+Alt+F1), by a reboot when the screen has not started yet, or by opening the setup link at that address, from a phone or laptop with Tailscale on for a tailnet address. At a terminal, while no one is set up on it and it has neither a browser address nor its own screen showing it, cyfr up last asks whether you want another way in: Tailscale, a domain, your own proxy or, where a monitor is connected to a machine that can show CYFR, this computer's own screen. It starts the one you choose as 'cyfr access browser' or 'cyfr access screen on' does, asking before it changes anything, and Enter changes nothing; 'cyfr access' asks again, any time. CYFR has started by then, so a way that fails, or an interrupt there, is said and cyfr up still exits 0.
-
-A .env that names, at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN, a device this machine does not have for a person's computer of their own is refused before anything starts, naming 'cyfr update', which writes what this machine has: Docker would refuse to start Locus with it.
-
-Exit status 3: cyfr started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env names, not joined, or HTTPS off); Serve stays closed, and the message says what to do.`,
-	Example: `  cyfr up
-  cyfr up --no-interactive --no-pull
-  cyfr up --enterprise
-  cyfr up --force`,
+	Long:        upLong,
+	Example:     upExample,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
@@ -1528,6 +1330,9 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 	if hosting {
 		fmt.Fprintln(out, "Starting the hosting machine...")
 	}
+	if err := beforeStart(ctx, e, head, out); err != nil {
+		return err
+	}
 	startErr := answerFailure(e.Start(context.WithoutCancel(ctx), "up"))
 	if local := (startedLocally{}); startErr != nil && !errors.As(startErr, &local) {
 		startErr = withBootFatal(ctx, e, head, startErr)
@@ -1539,12 +1344,13 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		if firstStart {
 			// What a person needs next on a CYFR no one is set up on is
 			// its setup link, which the interrupt kept from being said.
-			return errors.New("cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `cyfr up` again to print its setup link")
+			return errors.New("cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `" + setupLinkAgain + "` " + setupLinkHow)
 		}
 		return errors.New("cyfr up was interrupted; the start ran to its end and the lock is released. Run `cyfr access status` to see what runs")
 	default:
 	}
 	if startErr != nil {
+		sayUnusedSetup(out, words, startErr)
 		return startErr
 	}
 	if hosting {
@@ -1562,7 +1368,7 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 	if withLink && head.Link() {
 		token := ""
 		if firstStart {
-			token = setupToken()
+			token = startedToken()
 		}
 		l, err := readyLink(ctx, e, head, linkWait, out)
 		release()
@@ -1638,12 +1444,6 @@ func setupNext(out io.Writer, head access.Head, words access.Words, private bool
 	return "Open " + opens + " to set up its first person."
 }
 
-// bootFatalMarker matches the start of the line a refused boot prints,
-// whichever service and part refused (`[Cyfr] FATAL:`, `[Arca] FATAL:` for
-// a database another schema built, `[Locus] FATAL:`), its sentence after
-// it.
-var bootFatalMarker = regexp.MustCompile(`\[[A-Z][A-Za-z.]*\] FATAL:`)
-
 // withBootFatal is a failed start with the refusal a boot of the stack
 // last logged (bootFatal).
 func withBootFatal(ctx context.Context, e stackEngine, head access.Head, startErr error) error {
@@ -1678,33 +1478,6 @@ func bootFatal(ctx context.Context, e stackEngine, head access.Head) string {
 	return "A service refused to boot, and its log says why:\n  " + e.Redactor().Text(fatal)
 }
 
-// schemaRefused and schemaWanted read the two schemas Arca names when a boot
-// refuses a database (Arca.SchemaFingerprint), in the words of every release.
-var (
-	schemaRefused = regexp.MustCompile(`^\[Arca\] FATAL: .*was built from a different schema \(([^)]*)\)`)
-	schemaWanted  = regexp.MustCompile(`this release's schema is ([0-9A-Za-z]+)`)
-)
-
-// schemaFatal is a boot's refusal of a database its release's schema did not
-// build, in this cyfr's own words, "" for any other line: an older release's
-// tells the person to delete the database. The way back is the cyfr that made
-// it, whose release no line names. A database that records no schema is
-// promised to none.
-func schemaFatal(fatal string) string {
-	rel, over := "the release docker-compose.yml names", ""
-	if _, tag, _ := splitImageReference(composeCyfrImage("docker-compose.yml")); release.IsVersion(tag) {
-		rel, over = "release "+tag, "\n"+startOver(tag)
-	}
-	if strings.HasPrefix(fatal, "[Arca] FATAL:") && strings.Contains(fatal, "records no schema fingerprint") {
-		return "[Arca] FATAL: This CYFR's database records no schema, so " + rel + " cannot tell which version of CYFR made it and does not open it. Nothing in it was changed." + over
-	}
-	built, wants := schemaRefused.FindStringSubmatch(fatal), schemaWanted.FindStringSubmatch(fatal)
-	if built == nil || wants == nil {
-		return ""
-	}
-	return "[Arca] FATAL: " + schemasDiffer(built[1], rel, wants[1]) + ". Nothing in it was changed.\nTo keep it, put the cyfr that made it back: run 'cyfr update --version' with the release it ran, then 'cyfr up --force'." + over
-}
-
 // composeCyfrImage is the image the compose file at path names for its cyfr
 // service, "" where the file or the image is missing or does not read.
 func composeCyfrImage(path string) string {
@@ -1713,7 +1486,7 @@ func composeCyfrImage(path string) string {
 	if yaml.Unmarshal(data, &root) != nil || len(root.Content) == 0 {
 		return ""
 	}
-	if node := serviceImage(mapValue(mapValue(root.Content[0], "services"), "cyfr"), 0); node != nil {
+	if node := serviceImage(mapValue(mapValue(root.Content[0], "services"), access.CyfrService), 0); node != nil {
 		return node.Value
 	}
 	return ""
@@ -1746,19 +1519,6 @@ const (
 	setUpDone
 )
 
-// readSetUp reads setUp for the CYFR at head from the cyfr service's log
-// since its current start, under the lock.
-func readSetUp(ctx context.Context, e stackEngine, head access.Head) setUp {
-	res, err := cyfrLogSinceStart(ctx, e, head)
-	switch {
-	case errors.Is(err, errNoCyfrRunning):
-		return setUpStopped
-	case err != nil || res.ExitCode != 0:
-		return setUpUnknown
-	}
-	return setUpIn(res)
-}
-
 // setUpIn is what a cyfr log since its start, res, says of setup.
 func setUpIn(res access.Result) setUp {
 	log := string(res.Stdout) + "\n" + string(res.Stderr)
@@ -1766,30 +1526,6 @@ func setUpIn(res access.Result) setUp {
 		return setUpNone
 	}
 	return setUpDone
-}
-
-// upThenSetup is the next step of a CYFR that never booted: cyfr up, then
-// its first person set up at the setup link link.
-func upThenSetup(link string) string {
-	return "Next: cyfr up. Then open " + link + " to set up its first person."
-}
-
-// neverBooted reports whether the CYFR in the working directory has never
-// booted: .env leaves its database where the compose file puts it, the
-// SQLite file data/cyfr.db (CYFR_DATA_PATH and CYFR_DATABASE_PATH
-// unassigned), and its first boot has not made that file. A container is no witness, since cyfr down removes them all.
-func neverBooted() bool {
-	values, err := access.ReadEnvValues(".env")
-	if err != nil {
-		return false
-	}
-	for _, name := range []string{"CYFR_DATA_PATH", "CYFR_DATABASE_PATH"} {
-		if _, assigned := values[name]; assigned {
-			return false
-		}
-	}
-	_, err = os.Lstat(filepath.Join("data", "cyfr.db"))
-	return errors.Is(err, fs.ErrNotExist)
 }
 
 // errNoCyfrRunning is cyfrLogSinceStart's answer when no cyfr container
@@ -1809,7 +1545,7 @@ func cyfrLogSinceStart(ctx context.Context, e stackEngine, head access.Head) (ac
 		}
 		return strings.TrimSpace(string(res.Stdout)), err
 	}
-	args, err := e.ComposeArgs(ctx, head, "ps", "-q", "cyfr")
+	args, err := e.ComposeArgs(ctx, head, "ps", "-q", access.CyfrService)
 	if err != nil {
 		return access.Result{}, err
 	}
@@ -1824,7 +1560,7 @@ func cyfrLogSinceStart(ctx context.Context, e stackEngine, head access.Head) (ac
 	if err != nil || started == "" {
 		return access.Result{}, errors.New("the cyfr container's start is not known")
 	}
-	if args, err = e.ComposeArgs(ctx, head, "logs", "--no-color", "--no-log-prefix", "--since", started, "cyfr"); err != nil {
+	if args, err = e.ComposeArgs(ctx, head, "logs", "--no-color", "--no-log-prefix", "--since", started, access.CyfrService); err != nil {
 		return access.Result{}, err
 	}
 	return e.Docker().Run(ctx, access.Call{Args: args, Deadline: composeRunTimeout})

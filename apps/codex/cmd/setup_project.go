@@ -41,8 +41,6 @@ import (
 //	probe             whether a Docker on this computer answers
 //	run DIR           set CYFR up in DIR and start it (setupProject)
 //	look DIR          one reading of DIR and Docker's word of it (lookInFolder)
-//	token DIR HOLDER  that, and the setup token while no one is set up
-//	                  (lookForToken), HOLDER named in the stack's lock
 //	access DIR STEP [WAY]
 //	                  how the CYFR in DIR is reached and its link
 //	                  (look), the change to WAY shown (preview) or made
@@ -56,7 +54,6 @@ const (
 	workProbe = "probe"
 	workRun   = "run"
 	workLook  = "look"
-	workToken = "token"
 	// workAccess's change is no reading: like a run, once begun it is
 	// waited for to its end.
 	workAccess = "access"
@@ -95,18 +92,18 @@ const (
 )
 
 var setupProjectCmd = &cobra.Command{
-	Use:    "setup-project probe | run DIR | look DIR | token DIR HOLDER | access DIR look|preview|change [WAY]",
+	Use:    workUse,
 	Short:  "Do setup's work in a folder",
 	Hidden: true,
 	Args: func(_ *cobra.Command, args []string) error {
 		switch {
 		case len(args) == 1 && args[0] == workProbe:
 		case len(args) == 2 && (args[0] == workRun || args[0] == workLook) && filepath.IsAbs(args[1]):
-		case len(args) == 3 && args[0] == workToken && filepath.IsAbs(args[1]) && args[2] != "":
+		case len(args) == 3 && workOfItsOwn[args[0]] != nil && filepath.IsAbs(args[1]) && args[2] != "":
 		case len(args) == 3 && args[0] == workAccess && filepath.IsAbs(args[1]) && args[2] == desktop.WaysLook:
 		case len(args) == 4 && args[0] == workAccess && filepath.IsAbs(args[1]) && (args[2] == desktop.WaysPreview || args[2] == desktop.WaysChange):
 		default:
-			return errors.New("setup-project takes probe, run or look and a folder's whole path, token, that path and who asks, or access, that path, look, preview or change, and the way asked")
+			return errors.New(workUsage)
 		}
 		return nil
 	},
@@ -149,15 +146,16 @@ func runSetupWork(ctx context.Context, in io.Reader, out io.Writer, args []strin
 		}
 	case workLook:
 		end.Look, err = lookInFolder(ctx, args[1])
-	case workToken:
-		end.Look, err = lookForToken(ctx, args[1], args[2])
 	case workRun:
 		err = setupProject(ctx, args[1], func(step string) { say(workMessage{Type: workStep, Step: step}) })
+		end.Look = setUpLook(args[1])
 	case workAccess:
 		end.Ways, err = waysInFolder(ctx, args[1], args[2], args[3:])
+	default:
+		end.Look, err = workOfItsOwn[args[0]](ctx, args[1], args[2])
 	}
 	if err != nil {
-		say(workMessage{Type: workFailed, Sentence: err.Error()})
+		say(workMessage{Type: workFailed, Sentence: err.Error(), Look: end.Look})
 		return err
 	}
 	say(end)
@@ -196,10 +194,12 @@ func dockerRemedy() (commands []string, page string) {
 }
 
 // setUpHere is the app's Set up and start: setup's work's run in folder
-// under work, which ends with it, each step it begins said to step.
+// under work, which ends with it, each step it begins said to step. The setup
+// token a run had a new CYFR make is kept for its first hello (keepSetup).
 func setUpHere(ctx context.Context, work *shell.Work, folder string, step func(string)) error {
 	defer work.End()
-	_, err := setupWork(ctx, work, step, workRun, folder)
+	m, err := setupWork(ctx, work, step, workRun, folder)
+	keepSetup(m)
 	return err
 }
 
@@ -649,7 +649,7 @@ func (w *workProcess) watch(step func(string), reading bool) workEnding {
 		}
 		return workEnding{err: errors.New(why)}
 	case end.Type == workFailed:
-		return workEnding{err: workFailure{end.Sentence}}
+		return workEnding{m: *end, err: workFailure{end.Sentence}}
 	case err != nil:
 		return workEnding{m: *end, err: fmt.Errorf("setup's work said it was done, then ended so: %v", err)}
 	}

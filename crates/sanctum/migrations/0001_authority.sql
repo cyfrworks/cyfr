@@ -122,12 +122,17 @@ CREATE INDEX sanctum_standings_by_athanor ON sanctum_standings (athanor_id);
 
 -- A chat is carried by a bridge of this home's, through a bot of its person's
 -- and paired by a code, or by whoever holds its token. What its person calls
--- the second is its label, and of the token there is the hash alone.
+-- the second is its label, and of the token there is the hash alone. Slack is
+-- connected to with another token than its bot's, the opener. WhatsApp posts
+-- what is written, once it was shown the token there is this hash of: what it
+-- posts is signed with the standing's signing credential.
 CREATE TABLE sanctum_channels (
     standing_id TEXT PRIMARY KEY REFERENCES sanctum_standings (standing_id),
     athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
     platform TEXT,
     bot TEXT,
+    opener TEXT,
+    verify_hash TEXT,
     chat TEXT,
     external_user TEXT,
     paired_by TEXT,
@@ -138,6 +143,8 @@ CREATE TABLE sanctum_channels (
     label TEXT,
     token_hash TEXT UNIQUE,
     CHECK ((platform IS NULL) = (bot IS NULL)),
+    CHECK ((platform IS 'slack') = (opener IS NOT NULL)),
+    CHECK ((platform IS 'whatsapp') = (verify_hash IS NOT NULL)),
     CHECK ((label IS NULL) = (token_hash IS NULL)),
     CHECK ((platform IS NULL) <> (token_hash IS NULL)),
     CHECK (token_hash IS NULL OR (chat IS NULL AND code_hash IS NULL))

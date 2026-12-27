@@ -1,0 +1,716 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//go:build cyfr_v2
+
+package access
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cyfr/codex/internal/link"
+	"gopkg.in/yaml.v3"
+)
+
+// CyfrService is the stack's service that is CYFR itself: cyfrd.
+const CyfrService = "cyfrd"
+
+// cyfrService is CyfrService, as the engine names it.
+const cyfrService = CyfrService
+
+// readsEnvFile is whether CYFR reads .env itself. cyfrd reads its
+// description (Description), which the engine writes from .env.
+const readsEnvFile = false
+
+// Where cyfrd's container has what it reads, as docker-compose.yml mounts it
+// and Dockerfile.cyfrd places it.
+const (
+	// Cyfrd is the program, which cyfr asks through `admin` too.
+	Cyfrd = "/usr/local/bin/cyfrd"
+	// HomeFolder and TellerFolder are the home's own folder and its
+	// teller's, each at its place under the project's data/.
+	HomeFolder   = "/srv/cyfr/home"
+	TellerFolder = "/srv/cyfr/teller"
+	// HomeDescription is the home's description.
+	HomeDescription = HomeFolder + "/home.json"
+
+	tellerSocket = "/run/cyfr/teller.sock"
+	edgeSocket   = "/run/cyfr-edge/http.sock"
+	linkSocket   = DefaultSocket
+	prismFolder  = "/usr/share/cyfr/prism"
+	seedFolder   = "/usr/share/cyfr/seed"
+)
+
+// The ports of the stack's own networks: where cyfrd's Locus's runners call it
+// back, and Locus's roles. cyfrd listens for this machine at the port it is
+// published at.
+const (
+	hostAPIPort  = 4300
+	runtimePort  = 4200
+	buildsPort   = 4100
+	backendsPort = 4101
+)
+
+const (
+	locusService  = "locus"
+	tellerService = "teller"
+	defaultLocus  = "wrk_locus"
+
+	// DefaultDirectory is the account service people sign in through when
+	// .env names none.
+	DefaultDirectory = "https://cyfr.run"
+)
+
+// homeLabel is the label that says which home cyfrd's container was made for:
+// every one of this machine's is at an address of the same form, so that the
+// address does not tell one from another (PublishedBy).
+const homeLabel = "run.cyfr.home"
+
+// publishedHome is what more is read of a published container: the home it was
+// made for.
+const publishedHome = `,"home":{{json (index .Config.Labels "` + homeLabel + `")}}`
+
+// HomeNamed is the home .env's values name, by its id.
+func HomeNamed(values map[string]string) (string, error) {
+	id := strings.TrimSpace(values[InstanceVar])
+	if id == "" {
+		return "", fmt.Errorf("its .env names no CYFR (%s)", InstanceVar)
+	}
+	return id, nil
+}
+
+// digestLabel is the label by which compose makes a container again whose
+// file (a description, a policy) is not the one it was started with.
+const digestLabel = "run.cyfr.started-with"
+
+// The settings a home is described by beside the head's.
+const (
+	InstanceVar  = "CYFR_INSTANCE_ID"
+	directoryVar = "CYFR_DIRECTORY_URL"
+	rootsVar     = "CYFR_CERTIFICATE_ROOTS"
+	privateVar   = "CYFR_PRIVATE_EGRESS_TARGETS"
+	runtimeVar   = "CYFR_LOCUS_RUNTIME_ROOT"
+	buildsVar    = "CYFR_LOCUS_BUILDS_KEY"
+	backendsVar  = "CYFR_LOCUS_BACKENDS_KEY"
+	serviceIDVar = "LOCUS_RUNTIME_SERVICE_ID"
+
+	// KeyringVar is the setting a keyring is never in: it is in the
+	// teller's folder, which the teller alone reads.
+	KeyringVar = "CYFR_CRYPTO_KEYRING"
+)
+
+// settings are every CYFR_* name .env may assign: the head's, those above,
+// and those docker-compose.yml alone reads. Any other is refused by name
+// (checkSettings), so none is taken for one that holds.
+var settings = slices.Concat(headKeys(), []string{
+	"CYFR_TRUSTED_PROXY_HOPS", "CYFR_TRUSTED_PROXY_CIDRS",
+	InstanceVar, directoryVar, rootsVar, privateVar, runtimeVar, buildsVar, backendsVar,
+	link.KeyVar, link.PublicVar, link.SecretVar,
+	"CYFR_LOCUS_APPARMOR", "CYFR_LOCUS_KVM", "CYFR_LOCUS_TUN",
+	"CYFR_HTTP_PORT", "CYFR_HTTPS_PORT", "CYFR_RESTORE_INCOMPLETE",
+})
+
+// Settings are the CYFR_* names a .env may assign.
+func Settings() []string { return slices.Clone(settings) }
+
+// checkSettings refuses a CYFR_* setting no part of the stack reads
+// (settings), and a keyring in .env, whatever it holds.
+func checkSettings(values map[string]string) error {
+	if _, set := values[KeyringVar]; set {
+		return fmt.Errorf("%s is set in .env, and a keyring is never kept there: CYFR's is in data/teller, which its teller alone reads. Nothing started. Take the line out of .env; a CYFR of a release that kept its keyring there is not carried over to this one", KeyringVar)
+	}
+	var unknown []string
+	for name := range values {
+		if strings.HasPrefix(name, "CYFR_") && !slices.Contains(settings, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return fmt.Errorf("nothing of CYFR reads %s, which .env sets. Nothing started. Take the line out, or correct the name (.env.example has every one)", strings.Join(unknown, ", "))
+}
+
+// privateAddress is the address the server has on this computer. Its private
+// name, which its tunnel key names, is the link's: a home answers to a name
+// on one of its listeners alone, and there the CYFR app calls it by that one.
+func privateAddress(_ link.Public, port int) string {
+	if port == 80 {
+		// As a browser writes it.
+		return "http://localhost"
+	}
+	return "http://localhost:" + strconv.Itoa(port)
+}
+
+// checkTrust refuses a trust in a proxy, as .env's values state it, that CYFR
+// cannot hold to: it believes the last proxy in front of it, the one that
+// calls it, about who is calling, and none before that one.
+func checkTrust(values map[string]string) error {
+	if strings.TrimSpace(values["CYFR_TRUSTED_PROXY_CIDRS"]) == "" && strings.TrimSpace(values["CYFR_TRUSTED_PROXY_HOPS"]) == "1" {
+		return nil
+	}
+	return errors.New("with proxy, CYFR believes the one proxy that calls it about who is calling, and no other, so it is the only trust to state: --proxy-hops 1 (CYFR_TRUSTED_PROXY_HOPS=1 in .env, and no CYFR_TRUSTED_PROXY_CIDRS)")
+}
+
+// bootEnv is what CYFR boots with beside .env's values file: those values.
+// The engine describes the home by them, and nothing of a service's
+// environment changes a description.
+func bootEnv(file map[string]string, _ config) map[string]string { return file }
+
+// overlaid is whether h has a compose file of its own (overlay): every head
+// does but the selection of a stack's services by their profiles alone.
+func overlaid(h Head) bool { return h.Browser != "" }
+
+// overlay is the compose file read last for h over the configuration c. It
+// publishes the ways in from this machine (published), and labels cyfrd and
+// the teller with what each is started with, so that a start makes the
+// container again whose file changed since.
+func (e *Engine) overlay(h Head, c config) ([]byte, error) {
+	home, err := e.home(h, c)
+	if err != nil {
+		return nil, err
+	}
+	var ports []map[string]any
+	for _, at := range home.published {
+		ports = append(ports, map[string]any{
+			"host_ip": at.Address, "published": strconv.Itoa(at.Port), "target": strconv.Itoa(h.Port), "protocol": "tcp",
+		})
+	}
+	return yaml.Marshal(map[string]any{"services": map[string]any{
+		cyfrService:   map[string]any{"ports": ports, "labels": map[string]string{digestLabel: sha256Hex(home.description), homeLabel: home.id}},
+		tellerService: map[string]any{"labels": map[string]string{digestLabel: sha256Hex(home.policy)}},
+	}})
+}
+
+// published are where the ways in are published on this machine's loopback:
+// the home at its port, and with proxy at the address the person's own proxy
+// forwards to as well.
+func published(h Head) ([]Listener, error) {
+	all := []Listener{{Address: "127.0.0.1", Port: h.Port}}
+	if h.Browser == BrowserProxy {
+		at, err := publishOf(h.Publish, h.Port)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, *at)
+	}
+	return all, nil
+}
+
+// checkPublished holds cyfrd's final published ports, whatever file put them
+// there, to the ones the head has (published), each once: whoever comes by
+// one comes from this machine, and is believed about who they forward for.
+// So a network a compose file adds to that would be let in as this machine
+// is. A cyfrd in the host's network is refused too: nothing is published
+// there, and Locus's runners have no address of its to call.
+func checkPublished(c config, b Boot) error {
+	cyfrd := c.Services[cyfrService]
+	if cyfrd.NetworkMode != "" {
+		return fmt.Errorf("access: the stack's %s service runs in another network than its own (network_mode: %s), where nothing holds it to where it is published. Nothing started. Remove network_mode from it", cyfrService, cyfrd.NetworkMode)
+	}
+	want, err := published(b.Head)
+	if err != nil {
+		return err
+	}
+	for _, p := range cyfrd.Ports {
+		at := slices.IndexFunc(want, func(l Listener) bool {
+			return p.Target == b.Head.Port && cmp.Or(p.Protocol, "tcp") == "tcp" && p.HostIP == l.Address && p.Published == strconv.Itoa(l.Port)
+		})
+		if at < 0 {
+			return fmt.Errorf("access: the stack's configuration publishes %s's port %s, and it is published on this machine's own loopback alone, where cyfr publishes it. Nothing started. Remove that publication from the compose file that adds it", cyfrService, p)
+		}
+		want = slices.Delete(want, at, at+1)
+	}
+	if len(want) > 0 {
+		return fmt.Errorf("access: the stack's configuration does not publish %s at %s:%d. Nothing started", cyfrService, want[0].Address, want[0].Port)
+	}
+	return nil
+}
+
+// servedBy is Serve's configuration while it is open: it forwards to the
+// socket cyfrd answers at for whoever ends TLS in front of it.
+func servedBy(config) string {
+	return `{"TCP":{"443":{"HTTPS":true}},"Web":{"${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"unix:` + edgeSocket + `"}}}}}`
+}
+
+// Description is a home's description, home.json, as this cyfr writes one
+// (contracts/vectors/host_control.json). cyfrd refuses a member it does not
+// know, one that is missing and one that contradicts another, by its name.
+type Description struct {
+	Version        int           `json:"version"`
+	HomeID         string        `json:"home_id"`
+	Folder         string        `json:"folder"`
+	Teller         string        `json:"teller"`
+	Directory      string        `json:"directory"`
+	DirectoryRoots []string      `json:"directory_roots,omitempty"`
+	Listeners      HomeListeners `json:"listeners"`
+	TrustedProxies []string      `json:"trusted_proxies"`
+	PrivateHosts   []string      `json:"private_hosts,omitempty"`
+	Prism          string        `json:"prism"`
+	Seed           string        `json:"seed"`
+	Locus          *HomeLocus    `json:"locus,omitempty"`
+}
+
+// HomeListeners are the ways in: Proxy the one published on this machine,
+// Home the socket of whoever ends TLS in front of the home, Tunnel the link
+// service's.
+type HomeListeners struct {
+	Proxy  AddressListener `json:"proxy"`
+	Home   *SocketListener `json:"home,omitempty"`
+	Tunnel *SocketListener `json:"tunnel,omitempty"`
+}
+
+// AddressListener is a listener at an address, with the names it answers to.
+type AddressListener struct {
+	Bind  string   `json:"bind"`
+	Hosts []string `json:"hosts"`
+}
+
+// SocketListener is a listener at a socket; Secret is what the link service
+// opens its channel with, the tunnel's alone.
+type SocketListener struct {
+	Socket string   `json:"socket"`
+	Hosts  []string `json:"hosts"`
+	Secret string   `json:"secret,omitempty"`
+}
+
+// HomeLocus is where the home's Locus is, and what the two hold alike.
+type HomeLocus struct {
+	Worker   string     `json:"worker"`
+	Service  string     `json:"service"`
+	HostAPI  string     `json:"host_api"`
+	HostBind string     `json:"host_bind"`
+	Secret   string     `json:"secret"`
+	Builds   *LocusRole `json:"builds,omitempty"`
+	Backends *LocusRole `json:"backends,omitempty"`
+}
+
+// LocusRole is a role of the home's Locus beside its runtime.
+type LocusRole struct {
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
+}
+
+// tellerPolicy is the teller's policy.json: what the operator allows beyond
+// its defaults.
+type tellerPolicy struct {
+	PrivateHosts     []string `json:"private_hosts"`
+	CertificateRoots []string `json:"certificate_roots"`
+}
+
+// home is what a start of one head writes: the home's description, the
+// teller's policy, and where the home is published.
+type home struct {
+	id                  string
+	description, policy []byte
+	published           []Listener
+}
+
+// home describes .env's home at h, over the configuration c, whose fixed
+// addresses the description binds.
+func (e *Engine) home(h Head, c config) (home, error) {
+	env, err := e.readEnv()
+	if err != nil {
+		return home{}, err
+	}
+	if env == nil {
+		return home{}, errors.New("access: there is no .env to describe CYFR from")
+	}
+	values := env.values()
+	at, err := addressesOf(c)
+	if err != nil {
+		return home{}, err
+	}
+	roots, err := e.certificateRoots(values[rootsVar])
+	if err != nil {
+		return home{}, err
+	}
+	d, err := describeHome(values, h, at, roots)
+	if err != nil {
+		return home{}, err
+	}
+	description, err := json.Marshal(d)
+	if err != nil {
+		return home{}, err
+	}
+	policy, err := json.Marshal(tellerPolicy{PrivateHosts: append([]string{}, d.PrivateHosts...), CertificateRoots: append([]string{}, roots...)})
+	if err != nil {
+		return home{}, err
+	}
+	ways, err := published(h)
+	return home{d.HomeID, description, policy, ways}, err
+}
+
+// addresses are what the stack's networks fix: cyfrd's address on its own,
+// the gateway by which this machine reaches it there, and its address on
+// Locus's, empty for a stack without one.
+type addresses struct{ own, gateway, island string }
+
+func addressesOf(c config) (addresses, error) {
+	refuse := func(what string) (addresses, error) {
+		return addresses{}, fmt.Errorf("access: the stack's configuration fixes no %s, by which CYFR is reached. Nothing started. Give it the shipped docker-compose.yml's", what)
+	}
+	cyfrd, ok := c.Services[cyfrService]
+	if !ok {
+		return addresses{}, fmt.Errorf("access: the stack's configuration has no %s service", cyfrService)
+	}
+	at := addresses{own: cyfrd.Networks["default"].IPv4Address}
+	if at.own == "" {
+		return refuse("address of " + cyfrService + " on its default network")
+	}
+	for _, pool := range c.Networks["default"].Ipam.Config {
+		at.gateway = cmp.Or(at.gateway, pool.Gateway)
+	}
+	if at.gateway == "" {
+		return refuse("gateway of its default network")
+	}
+	if _, runs := c.Services[locusService]; runs {
+		if at.island = cyfrd.Networks[locusService].IPv4Address; at.island == "" {
+			return refuse("address of " + cyfrService + " on the locus network")
+		}
+	}
+	return at, nil
+}
+
+// certificateRoots are the authorities CYFR_CERTIFICATE_ROOTS names a file
+// of, PEM, beside the public ones: whoever vouches for an account service or
+// a private host of the operator's own. None for an empty name.
+func (e *Engine) certificateRoots(name string) ([]string, error) {
+	if name = strings.TrimSpace(name); name == "" {
+		return nil, nil
+	}
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(e.dir, filepath.FromSlash(name))
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return nil, fmt.Errorf("access: %s names a file that does not read (%w)", rootsVar, err)
+	}
+	return []string{string(data)}, nil
+}
+
+// describeHome is the description of the home .env's values name, reached as
+// h says, at the addresses at.
+func describeHome(values map[string]string, h Head, at addresses, roots []string) (Description, error) {
+	set := func(name string) string { return strings.TrimSpace(values[name]) }
+	need := func(name, what string) (string, error) {
+		if set(name) == "" {
+			return "", fmt.Errorf("access: .env sets no %s, %s. Nothing started. `cyfr up` writes it into a new folder", name, what)
+		}
+		return set(name), nil
+	}
+	id, err := need(InstanceVar, "the id that names this CYFR for good")
+	if err != nil {
+		return Description{}, err
+	}
+	private, err := privateHosts(set(privateVar))
+	if err != nil {
+		return Description{}, err
+	}
+	d := Description{
+		Version: 1, HomeID: id, Folder: HomeFolder, Teller: tellerSocket,
+		Directory: cmp.Or(set(directoryVar), DefaultDirectory), DirectoryRoots: roots,
+		// Whoever comes by the published port comes from the gateway, and
+		// nobody else is on that network. It is a proxy's listener, since a
+		// loopback one is the container's own, which this machine cannot
+		// reach. The home takes http://localhost for this machine's own
+		// address by either (crates/sanctum/src/people.rs, local). What
+		// differs is that a program here says itself where it is, in
+		// X-Forwarded-For, which its tries are counted by, and that
+		// /api/health/metrics is a loopback listener's alone.
+		Listeners:      HomeListeners{Proxy: AddressListener{Bind: net.JoinHostPort(at.own, strconv.Itoa(h.Port)), Hosts: []string{"localhost", "127.0.0.1"}}},
+		TrustedProxies: []string{at.gateway},
+		PrivateHosts:   private, Prism: prismFolder, Seed: seedFolder,
+	}
+	name, _, _ := strings.Cut(h.Host, ":")
+	switch h.Browser {
+	case BrowserProxy:
+		if err := checkTrust(values); err != nil {
+			return Description{}, err
+		}
+		d.Listeners.Proxy.Hosts = append(d.Listeners.Proxy.Hosts, name)
+	case BrowserDomain, BrowserTailnet:
+		d.Listeners.Home = &SocketListener{Socket: edgeSocket, Hosts: []string{name}}
+	}
+	if h.Link() {
+		public, ref := linkOf(set(link.PublicVar))
+		if ref != nil {
+			return Description{}, ref
+		}
+		secret, err := need(link.SecretVar, "the key the link service opens its channel to CYFR with")
+		if err != nil {
+			return Description{}, err
+		}
+		if !lowerKey.MatchString(secret) {
+			return Description{}, fmt.Errorf("access: %s in .env is not 64 lowercase hexadecimal digits. Nothing started. Replace it with `openssl rand -hex 32`", link.SecretVar)
+		}
+		d.Listeners.Tunnel = &SocketListener{Socket: linkSocket, Hosts: []string{linkName(public)}, Secret: secret}
+	}
+	if at.island == "" {
+		return d, nil
+	}
+	root, err := need(runtimeVar, "the key CYFR and its Locus know each other by")
+	if err != nil {
+		return Description{}, err
+	}
+	calls := net.JoinHostPort(at.island, strconv.Itoa(hostAPIPort))
+	role := func(port int) string { return "http://" + net.JoinHostPort(locusService, strconv.Itoa(port)) }
+	d.Locus = &HomeLocus{
+		Worker: role(runtimePort), Service: cmp.Or(set(serviceIDVar), defaultLocus),
+		HostAPI: "http://" + calls, HostBind: calls, Secret: root,
+	}
+	if key := set(buildsVar); key != "" {
+		d.Locus.Builds = &LocusRole{URL: role(buildsPort), Secret: key}
+	}
+	if key := set(backendsVar); key != "" {
+		d.Locus.Backends = &LocusRole{URL: role(backendsPort), Secret: key}
+	}
+	return d, nil
+}
+
+// lowerKey is 32 bytes in lowercase hexadecimal.
+var lowerKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// linkName is the name the CYFR app calls the server by through its link,
+// which its tunnel key names.
+func linkName(public link.Public) string { return public.Name() + ".localhost" }
+
+// privateHosts are the names and addresses text lists, by commas, each once.
+// Locus's guard takes a range too, and CYFR and its teller none, so one is
+// refused rather than held to in one of the three.
+func privateHosts(text string) ([]string, error) {
+	var hosts []string
+	for host := range strings.SplitSeq(text, ",") {
+		host = strings.ToLower(strings.TrimSpace(host))
+		if strings.Contains(host, "/") {
+			return nil, fmt.Errorf("access: %s in .env lists a range of addresses, and CYFR allows a private host by its name or its one address. Nothing started. List each host", privateVar)
+		}
+		if host != "" && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts, nil
+}
+
+// placeScript makes the home's three folders under /place, each its
+// program's own, and puts the description and the policy it is handed on its
+// standard input, one a line in base64, each whole at its name or not at all.
+// A file that is there as it should be is left. It says fresh when the home
+// has no database yet.
+//
+// It runs as root, and home and teller are other users' to write in, who may
+// be at it meanwhile. So nothing is made, given away or written to by a name
+// in either: each file is made in a folder of root's own beside them, and
+// renamed to its place, which follows no link and opens nothing there.
+const placeScript = `set -eu
+umask 077
+cd /place
+chown 0:0 .
+chmod 0711 .
+folder() {
+  if [ -L "$1" ]; then echo "data/$1 is a link, and it is CYFR's own folder" >&2; exit 1; fi
+  [ -d "$1" ] || mkdir "$1"
+  chown "$2" "$1"
+  chmod "$3" "$1"
+}
+folder home 10001:10001 0700
+folder teller 10002:10001 0700
+folder run 0:10001 1770
+rm -rf .placing
+mkdir .placing
+trap 'rm -rf .placing' EXIT
+put() {
+  read -r data
+  next=".placing/${1##*/}"
+  printf %s "$data" | base64 -d >"$next"
+  if [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c %u:%g:%a "$1")" = "$2:400" ] && cmp -s "$next" "$1"; then return; fi
+  chown "$2" "$next"
+  chmod 0400 "$next"
+  sync "$next"
+  mv -f -T "$next" "$1"
+  sync "${1%/*}"
+}
+put home/home.json 10001:10001
+put teller/policy.json 10002:10001
+[ -e home/home.db ] || echo fresh
+`
+
+// placeHome is what a start of h writes for CYFR before it starts it: its
+// folders, its description and its teller's policy (placeScript), through a
+// container of the image the stack's Locus runs, since they are other
+// users' than the person's and cyfrd's own image holds nothing but its
+// programs. It answers why it failed, or "".
+func (e *Engine) placeHome(ctx context.Context, h Head, c config) string {
+	_, err := e.place(ctx, h, c)
+	if err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func (e *Engine) place(ctx context.Context, h Head, c config) (fresh bool, err error) {
+	home, err := e.home(h, c)
+	if err != nil {
+		return false, err
+	}
+	image := c.Services[locusService].Image
+	if image == "" {
+		return false, fmt.Errorf("access: the stack's configuration has no %s service with an image, through which cyfr writes CYFR's folders", locusService)
+	}
+	data := filepath.Join(e.dir, "data")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		return false, fmt.Errorf("access: %w", err)
+	}
+	stdin := base64.StdEncoding.EncodeToString(home.description) + "\n" + base64.StdEncoding.EncodeToString(home.policy) + "\n"
+	res, err := e.docker.Run(ctx, Call{Deadline: StartDeadline, Stdin: strings.NewReader(stdin), Args: ContainerRun(
+		"--rm", "-i", "--network", "none", "--log-driver", "none", "--user", "0:0", "--cap-drop", "ALL",
+		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "FSETID",
+		"--security-opt", "no-new-privileges", "--read-only",
+		"--mount", "type=bind,source="+data+",target=/place", "--entrypoint", "sh", image, "-c", placeScript)})
+	if err != nil {
+		return false, fmt.Errorf("access: CYFR's folders could not be written: %s", e.callFailed("docker run", err, res.Stderr))
+	}
+	return strings.TrimSpace(string(res.Stdout)) == "fresh", nil
+}
+
+// PlaceHome writes what a start of .env's head writes before it starts
+// CYFR, and answers whether the home has no database yet, so that whoever
+// sets it up can be asked for before anybody serves it. It requires the lock.
+func (e *Engine) PlaceHome(ctx context.Context) (fresh bool, err error) {
+	h, c, err := e.lockedStack(ctx)
+	if err == nil {
+		fresh, err = e.place(ctx, h, c)
+	}
+	return fresh, e.redactor().err(err)
+}
+
+// lockedStack is .env's head and the stack it starts, for whoever holds the
+// lock.
+func (e *Engine) lockedStack(ctx context.Context) (h Head, c config, err error) {
+	if err := e.requireLock(); err != nil {
+		return h, c, err
+	}
+	if h, err = e.envHead(); err != nil {
+		return h, c, err
+	}
+	content, err := e.materialize(ctx, h, nil)
+	if err != nil {
+		return h, c, err
+	}
+	c, err = parseConfig(content)
+	return h, c, err
+}
+
+// MakeSetupLink has the home make its setup link (`cyfrd admin setup-link`),
+// which it does only while nobody serves it, and answers what came of the
+// call: the link is on its standard output. The container is cyfrd's user in
+// cyfrd's image, on no network, with the home's folder and nothing else, and
+// Docker keeps no log of what it says: the link is told once. It requires the
+// lock.
+func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
+	_, c, err := e.lockedStack(ctx)
+	if err != nil {
+		return Result{}, e.redactor().err(err)
+	}
+	image := c.Services[cyfrService].Image
+	if image == "" {
+		return Result{}, fmt.Errorf("access: the stack's configuration has no %s service with an image", cyfrService)
+	}
+	return e.docker.Run(ctx, Call{Deadline: StartDeadline, Args: append(ContainerRun(
+		"--rm", "--network", "none", "--log-driver", "none", "--user", "10001:10001", "--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges", "--read-only",
+		"--mount", "type=bind,source="+filepath.Join(e.dir, "data", "home")+",target="+HomeFolder, image), Ask("setup-link")...)})
+}
+
+// Ask is the arguments of cyfrd, after its name, that ask it what through
+// `admin`, of the home of the container it runs in.
+func Ask(what string) []string { return []string{"admin", what, "--description", HomeDescription} }
+
+// exitRefused is the status cyfrd ends with when it is not to be started
+// again until somebody acts: a description, a database or a bar it refuses.
+const exitRefused = 78
+
+// waitHealthy waits until cyfrd says it is open (`cyfrd admin roster`),
+// within limit, answering why it did not, or "". One that ends is started
+// again by Docker, and may open the next time; one that refuses its home
+// (exitRefused) never does, so it is stopped and the wait ends.
+func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
+	end := e.now().Add(limit)
+	last := "it was not found"
+	for {
+		cs, err := e.observe(ctx)
+		if err != nil {
+			last = err.Error()
+		} else if name, ok := containerOf(cs, cyfrService); ok {
+			res, err := e.docker.Run(ctx, Call{Args: []string{"inspect", "--format", "{{json .State}}", name}, Deadline: probeDeadline})
+			var st struct {
+				Status   string
+				ExitCode int
+			}
+			switch {
+			case err != nil:
+				last = fmt.Sprintf("docker inspect failed (%v)", err)
+			case json.Unmarshal(res.Stdout, &st) != nil:
+				last = "docker inspect answered what is not its JSON"
+			case st.Status != "running" && st.ExitCode == exitRefused:
+				_, _ = e.docker.Run(ctx, Call{Args: []string{"stop", name}, Deadline: StopDeadline})
+				return cyfrService + " refused to open this CYFR, and was stopped"
+			case st.Status == "exited" || st.Status == "dead":
+				return fmt.Sprintf("%s exited with status %d before it was open", cyfrService, st.ExitCode)
+			case st.Status != "running":
+				last = fmt.Sprintf("it ended with status %d and is started again", st.ExitCode)
+			default:
+				state, err := e.state(ctx, name)
+				if state == "open" {
+					return ""
+				}
+				if last = "it is " + state; err != nil {
+					last = "it does not say that it is open"
+				}
+			}
+		}
+		if !e.now().Before(end) {
+			return fmt.Sprintf("%s was not open within %s (%s)", cyfrService, limit, last)
+		}
+		if err := e.sleep(ctx, ReadsApart); err != nil {
+			return err.Error()
+		}
+	}
+}
+
+// rosterLine begins what `cyfrd admin roster` prints.
+const rosterLine = "CYFR_ROSTER="
+
+// state is where the home in the container name says it is at: opening, open
+// or closing.
+func (e *Engine) state(ctx context.Context, name string) (string, error) {
+	res, err := e.docker.Run(ctx, Call{Args: append([]string{"exec", name, Cyfrd}, Ask("roster")...), Deadline: probeDeadline})
+	if err != nil {
+		return "", err
+	}
+	for line := range bytes.Lines(res.Stdout) {
+		if told, ok := bytes.CutPrefix(line, []byte(rosterLine)); ok {
+			var roster struct{ State string }
+			if err := json.Unmarshal(told, &roster); err != nil {
+				return "", err
+			}
+			return roster.State, nil
+		}
+	}
+	return "", errors.New("it printed no roster")
+}

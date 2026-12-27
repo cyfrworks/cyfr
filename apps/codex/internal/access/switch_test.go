@@ -105,7 +105,7 @@ func TestSwitchFenceRefusesAStalePreview(t *testing.T) {
 		if refusalCode(err) != "access_stale" || rc.State != "rejected" {
 			t.Errorf("%s changed after the preview: answered %+v, %v", edit.name, rc, err)
 		}
-		if words := rc.Payload["words"]; !strings.Contains(words, "only this computer, at http://h-xeypbemm44chehc5.localhost:") {
+		if words := rc.Payload["words"]; !strings.Contains(words, "only this computer, at "+testPrivateAt) {
 			t.Errorf("%s: access_stale names %q", edit.name, words)
 		}
 		if h.env() != before {
@@ -144,7 +144,7 @@ func TestRollbackStopsTheTargetBeforeRestoringTheOldHead(t *testing.T) {
 	if refusalCode(err) != "access_rolled_back" || rc.Outcome != "rolled_back" {
 		t.Fatalf("switch answered %+v, %v", rc, err)
 	}
-	if !strings.Contains(err.(*Refusal).Message(), "could not start as anyone on the internet") || !strings.Contains(err.(*Refusal).Message(), "health check failed") {
+	if !strings.Contains(err.(*Refusal).Message(), "could not start as anyone on the internet") || !strings.Contains(err.(*Refusal).Message(), unhealthyWords) {
 		t.Errorf("the sentence reads %q", err.(*Refusal).Message())
 	}
 	if h.head().Digest() != old.Digest() {
@@ -163,7 +163,7 @@ func TestRollbackStopsTheTargetBeforeRestoringTheOldHead(t *testing.T) {
 	}
 	between := calls[unhealthy:restored]
 	stop := slices.IndexFunc(between, func(c fakeCall) bool {
-		return c.Args[0] == "stop" && slices.Contains(c.Args, "cyfr") && slices.Contains(c.Args, "home-caddy-1")
+		return c.Args[0] == "stop" && slices.Contains(c.Args, cyfrName) && slices.Contains(c.Args, "home-caddy-1")
 	})
 	if stop < 0 {
 		t.Errorf("the target's proxy and cyfr were not stopped before .env was restored: %v", between)
@@ -199,7 +199,7 @@ func TestFailedStopIsUncertainThenResumeConverges(t *testing.T) {
 	if refusalCode(err) != "access_uncertain" || rc.State != "accepted" || rc.Phase != "uncertain" {
 		t.Fatalf("switch answered %+v, %v", rc, err)
 	}
-	if !slices.Contains(rc.Observed, "cyfr") || !strings.Contains(rc.Payload["observed"], "cyfr") {
+	if !slices.Contains(rc.Observed, cyfrName) || !strings.Contains(rc.Payload["observed"], "cyfr") {
 		t.Errorf("uncertain names %v / %q, not cyfr", rc.Observed, rc.Payload["observed"])
 	}
 	if h.env() != old {
@@ -401,57 +401,12 @@ func TestATunnelKeyIsRead(t *testing.T) {
 			t.Errorf("ResolveLink(%q) answered %v, want %s", c.text, err, c.code)
 		}
 	}
-	if got, err := ResolveLink(" "+testLink+" ", 4000); err != nil || got != testPrivate {
+	if got, err := ResolveLink(" "+testLink+" ", 4000); err != nil || got != "http://h-xeypbemm44chehc5.localhost:4000" {
 		t.Errorf("ResolveLink answered %q, %v", got, err)
 	}
 	for _, code := range []string{"access_link_missing", "access_link_invalid"} {
 		if class := Refuse(code, nil).Class; class != map[string]string{"access_link_missing": "setup_required", "access_link_invalid": "invalid_argument"}[code] {
 			t.Errorf("%s is class %s", code, class)
 		}
-	}
-}
-
-// A hosting machine's .env (CYFR_ENTERPRISE=on) holds none of one CYFR's
-// keys, the tunnel key among them: the engine reads its head, its words
-// and the project alone without one, and proxy with no domain previews to
-// the head with no browser address of the machine's own. An ordinary
-// machine refuses that preview as before, and a setting neither on nor
-// unset holds no head, naming the setting.
-func TestAHostingMachineReadsNoTunnelKey(t *testing.T) {
-	h := newHome(t)
-	hosting := strings.Replace(h.env(), linkLine, "", 1) + "CYFR_ENTERPRISE=on\nCYFR_TRUSTED_PROXY_HOPS=1\n"
-	// Each change below names its line whole: .env.example's commented
-	// example of the setting holds the same text.
-	writeFile(t, filepath.Join(h.dir, ".env"), []byte(hosting))
-	if head, err := h.e.Head(); err != nil || head.Browser != BrowserNone {
-		t.Fatalf("the head answered %+v, %v", head, err)
-	}
-	if w, err := h.e.Words(); err != nil || w.Private != "" || slices.ContainsFunc(w.Sentences(), func(s string) bool { return strings.HasPrefix(s, "Address on this computer") }) {
-		t.Errorf("the words answered %+v, %v: a hosting machine has no address on this computer of its own", w, err)
-	}
-	if _, _, private, err := ReadProjectAlone(h.dir); err != nil || private != "" {
-		t.Errorf("the project alone answered %q, %v", private, err)
-	}
-	p, err := h.e.Preview(bg, Target{Browser: BrowserProxy}, "")
-	if err != nil || p.New.Host != "localhost" || p.New.PublicURL != "" || p.New.Publish != DefaultPublish {
-		t.Errorf("the preview answered %+v, %v", p.New, err)
-	}
-
-	for _, c := range []struct{ name, env string }{
-		{"ordinary", strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\n", 1) + linkLine},
-		{"ordinary, the setting blank", strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\nCYFR_ENTERPRISE=\n", 1) + linkLine},
-	} {
-		writeFile(t, filepath.Join(h.dir, ".env"), []byte(c.env))
-		if _, err := h.e.Preview(bg, Target{Browser: BrowserProxy}, ""); refusalCode(err) != "access_domain_host_invalid" {
-			t.Errorf("%s: the preview answered %v", c.name, err)
-		}
-	}
-
-	writeFile(t, filepath.Join(h.dir, ".env"), []byte(strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\nCYFR_ENTERPRISE=yes\n", 1)))
-	if _, err := h.e.Head(); err == nil || !strings.Contains(err.Error(), "CYFR_ENTERPRISE") {
-		t.Errorf("an unknown setting's head answered %v", err)
-	}
-	if _, err := h.e.Preview(bg, Target{Browser: BrowserProxy}, ""); err == nil || !strings.Contains(err.Error(), "CYFR_ENTERPRISE") {
-		t.Errorf("an unknown setting's preview answered %v", err)
 	}
 }

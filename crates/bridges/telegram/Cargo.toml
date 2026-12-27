@@ -15,3 +15,7 @@ workspace = true
 
 [dependencies]
 prima.workspace = true
+
+[dev-dependencies]
+prima = { workspace = true, features = ["testkit"] }
+serde_json.workspace = true

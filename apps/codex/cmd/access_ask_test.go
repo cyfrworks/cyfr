@@ -62,9 +62,9 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 			if env["CYFR_BROWSER"] != c.target.Browser || env["CYFR_HOST"] != c.host {
 				t.Errorf(".env says %s at %s, want %s at %s", env["CYFR_BROWSER"], env["CYFR_HOST"], c.target.Browser, c.host)
 			}
-			l.Role, l.Secret = link.Setup, env[setupTokenVar]
+			l.Role, l.Secret = link.Setup, setupTokenOf(t)
 			if !strings.Contains(out, "\n"+l.String()+"\n") {
-				t.Errorf("the setup link printed is not the one .env's token makes after the change:\n%s", out)
+				t.Errorf("the setup link printed is not the one the setup token makes after the change:\n%s", out)
 			}
 			if holder := s.engine.held(); holder != "" {
 				t.Errorf("the lock is still held, by %s", holder)
@@ -120,8 +120,7 @@ func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
 		}, []string{"2", "yes", "yes"}, false, access.Refuse("tailnet_node_mismatch", mismatch()).Message() + "\n"},
 		{"an interrupt of their proxy's check, the change made", func(*fakeStack) {
 			// The database the first boot makes, so CYFR has booted.
-			_ = os.Mkdir("data", 0o700)
-			_ = os.WriteFile(filepath.Join("data", "cyfr.db"), nil, 0o600)
+			bootedHere(t)
 		}, []string{"4", "cyfr.example.com", "yes"}, true,
 			"\nInterrupted. CYFR is set to be reached at https://cyfr.example.com, and whether your proxy serves it was not checked.\n" + look},
 		{"an interrupt", func(*fakeStack) {}, nil, true, "\nInterrupted; how CYFR is reached was not changed.\n" + asBefore},
@@ -336,9 +335,7 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			newAccessProject(t)
-			if err := os.WriteFile(filepath.Join("data", "cyfr.db"), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			bootedHere(t)
 			c.serve(t)
 			answers := []string{"yes", "yes"}
 			if c.name != "it serves CYFR" {

@@ -135,7 +135,19 @@ pub mod channel {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ChannelPairArgs {
         pub bot: ::prima::EntryId,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub opened_with: Option<::prima::EntryId>,
         pub platform: Platform,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub signed_with: Option<::prima::EntryId>,
     }
     ::prima::object_only!(ChannelPairArgs);
     impl ::std::fmt::Debug for ChannelPairArgs {
@@ -146,6 +158,12 @@ pub mod channel {
     impl ::prima::op::Bounded for ChannelPairArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("bot", &self.bot, 40, 40)?;
+            if let Some(value) = &self.opened_with {
+                ::prima::op::check_written("opened_with", value, 40, 40)?;
+            }
+            if let Some(value) = &self.signed_with {
+                ::prima::op::check_written("signed_with", value, 40, 40)?;
+            }
             Ok(())
         }
     }
@@ -153,7 +171,17 @@ pub mod channel {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ChannelPairAnswer {
         #[serde(rename = "unpaired")]
-        Unpaired { channel: ::prima::StandingId, code: String, expires_at: u64 },
+        Unpaired {
+            channel: ::prima::StandingId,
+            code: String,
+            expires_at: u64,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            verify_token: Option<String>,
+        },
     }
     ::prima::object_only!(ChannelPairAnswer);
     impl ::std::fmt::Debug for ChannelPairAnswer {
@@ -181,7 +209,12 @@ pub mod channel {
                 arg: "bot",
                 kind: "vault_entry",
             }),
-            labels: &[("bot", "Bot"), ("platform", "Chat app")],
+            labels: &[
+                ("bot", "Bot"),
+                ("opened_with", "Connects with"),
+                ("platform", "Chat app"),
+                ("signed_with", "Signed with"),
+            ],
             title: "Pair a chat",
             sentence: Some(
                 "Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.",
@@ -344,6 +377,12 @@ pub mod channel {
     pub enum ChannelPlatform {
         #[serde(rename = "telegram")]
         Telegram,
+        #[serde(rename = "slack")]
+        Slack,
+        #[serde(rename = "discord")]
+        Discord,
+        #[serde(rename = "whatsapp")]
+        Whatsapp,
         #[serde(rename = "external")]
         External,
     }
@@ -463,6 +502,12 @@ pub mod channel {
     pub enum Platform {
         #[serde(rename = "telegram")]
         Telegram,
+        #[serde(rename = "slack")]
+        Slack,
+        #[serde(rename = "discord")]
+        Discord,
+        #[serde(rename = "whatsapp")]
+        Whatsapp,
     }
     ::prima::name_only!(Platform);
     /// What answers for `channel`. `cyfrd` binds each method to its name.

@@ -293,5 +293,5 @@ func (h Head) shared(public link.Public) string {
 	if h.PublicURL != "" {
 		return h.PublicURL
 	}
-	return public.Address(h.Port)
+	return privateAddress(public, h.Port)
 }

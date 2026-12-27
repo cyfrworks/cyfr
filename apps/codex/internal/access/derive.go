@@ -238,6 +238,9 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	}
 	if stated {
 		trust, err := statedTrust(t)
+		if err == nil {
+			err = checkTrust(trust)
+		}
 		if err != nil {
 			return Derivation{}, err
 		}

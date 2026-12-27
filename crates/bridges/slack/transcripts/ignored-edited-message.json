@@ -1,0 +1,74 @@
+{
+  "about": "A person edits a direct message: subtype \"message_changed\", hidden, with the new text inside message and no user of its own. The bridge hands nothing on, and still acknowledges the envelope so that it is not sent again.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/reference/events/message/message_changed",
+    "https://docs.slack.dev/reference/events/message/assistant_app_thread"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That an ordinary edited message has previous_message, event_ts and channel_type: they are in the example of a message_changed event on the page for assistant_app_thread, and not in the one on the page for message_changed."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000013",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "context_team_id": "T0MADEUP01",
+          "context_enterprise_id": null,
+          "api_app_id": "A0MADEUP01",
+          "event": {
+            "type": "message",
+            "subtype": "message_changed",
+            "hidden": true,
+            "channel": "D0MADEUP03",
+            "ts": "1798365805.000200",
+            "message": {
+              "type": "message",
+              "user": "U0MADEUP02",
+              "text": "What is on my calendar on Monday?",
+              "ts": "1798365700.000100",
+              "edited": {
+                "user": "U0MADEUP02",
+                "ts": "1798365805.000000"
+              }
+            },
+            "previous_message": {
+              "type": "message",
+              "user": "U0MADEUP02",
+              "text": "What is on my calendar tomorrow?",
+              "ts": "1798365700.000100"
+            },
+            "event_ts": "1798365805.000200",
+            "channel_type": "im"
+          },
+          "type": "event_callback",
+          "event_id": "Ev0MADEUP015",
+          "event_time": 1798365800,
+          "authorizations": [
+            {
+              "enterprise_id": null,
+              "team_id": "T0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "is_bot": true,
+              "is_enterprise_install": false
+            }
+          ],
+          "is_ext_shared_channel": false,
+          "event_context": "EC0MADEUP01"
+        },
+        "type": "events_api",
+        "accepts_response_payload": false
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000013"
+      }
+    }
+  ]
+}

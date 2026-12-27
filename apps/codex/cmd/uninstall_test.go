@@ -201,7 +201,7 @@ func (s *uninstallScenario) fill(dir string) {
 		".env.example":                      "CYFR_BROWSER=\n",
 		".env.locus.example":                "",
 		"keeper.seccomp.json":               "{}",
-		"configuration-guide.md":            "# guide\n",
+		aGuide:                              "# guide\n",
 		"LICENSE":                           "",
 		"LICENSES/Apache-2.0.txt":           "",
 		"FAIR_SOURCE.md":                    "",

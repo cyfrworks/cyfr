@@ -77,10 +77,16 @@ impl From<io::Error> for Broken {
 
 const PROTOCOL: Broken = Broken::Refused(Closing::Protocol);
 
+/// The `Sec-WebSocket-Accept` of whoever read `key`.
+pub(crate) fn accept_of(key: &str) -> String {
+    const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    let digest = Sha1::new().chain_update(key).chain_update(GUID).finalize();
+    b64::encode(&digest)
+}
+
 /// The `Sec-WebSocket-Accept` of a request that asks for a WebSocket, or
 /// none for one that does not.
 pub(crate) fn accepts(headers: &HeaderMap) -> Option<HeaderValue> {
-    const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     let names = |name: &HeaderName, wanted: &str| {
         let values = headers
             .get_all(name)
@@ -97,8 +103,7 @@ pub(crate) fn accepts(headers: &HeaderMap) -> Option<HeaderValue> {
     if !asked || !is_key {
         return None;
     }
-    let digest = Sha1::new().chain_update(key).chain_update(GUID).finalize();
-    HeaderValue::from_str(&b64::encode(&digest)).ok()
+    HeaderValue::from_str(&accept_of(key)).ok()
 }
 
 /// The client's half.
@@ -139,8 +144,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             if control && (!last || length > MAX_CONTROL_BYTES) {
                 return Err(PROTOCOL);
             }
-            // Before any room is made for it.
-            if length > MAX_SYNC_FRAME_BYTES - held {
+            // Before any room is made for it. A control frame between two
+            // pieces of a message is no part of it.
+            if !control && length > MAX_SYNC_FRAME_BYTES - held {
                 return Err(Broken::Refused(Closing::TooLarge));
             }
             let mut mask = [0; 4];
@@ -323,6 +329,20 @@ mod tests {
         // In pieces that are each within it.
         let pieces = [sent(0x01, &most[..most.len() - 1]), sent(0x80, b"xx")];
         assert_eq!(reads(&pieces.concat()).await, (vec![], too_large));
+    }
+
+    /// A control frame between two pieces counts by itself: one is read where
+    /// the message has all the room there is.
+    #[tokio::test]
+    async fn a_ping_takes_no_room_from_the_message_around_it() {
+        let most = vec![b'x'; MAX_SYNC_FRAME_BYTES];
+        let pieces = [sent(0x01, &most), sent(0x89, b"there?"), sent(0x80, b"")];
+        let (read, ended) = reads(&pieces.concat()).await;
+        assert_eq!(ended, Broken::Cut);
+        let [Incoming::Ping(pinged), Incoming::Text(text)] = &read[..] else {
+            panic!("a ping, and then the message")
+        };
+        assert_eq!((&pinged[..], text.len()), (&b"there?"[..], most.len()));
     }
 
     #[tokio::test]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+//go:build !cyfr_v2
+
 package cmd
 
 import (
@@ -67,6 +69,21 @@ type restoreWrite struct {
 	trio map[string]stackEntry
 }
 
+// placed is where the put-back writes: mounted are the cyfr service's mounts
+// as the restored compose file declares them, before they are resolved
+// (readRestoredConfig), and write what it writes through the stack
+// (planWrite).
+type placed struct {
+	mounted []composeMount
+	write   *restoreWrite
+}
+
+// placeSteps are the steps that settle where the put-back writes, once the
+// snapshot's compose file is in place.
+func (r *restorer) placeSteps() []func() error {
+	return []func() error{r.placeRestoredDatabase, r.checkLayout, r.refuseLiveMembers, r.planWrite}
+}
+
 // placeRestoredDatabase makes the place the put-back writes through the
 // stack ready, before the database's live slots are read: the snapshot's
 // image on this machine, pulled when it is not, as a start would pull it;
@@ -111,25 +128,6 @@ func (r *restorer) placeRestoredDatabase() error {
 	// An empty file is no database: SQLite reads it as one with no table,
 	// and a missing file bind's source is made as one (makeSources).
 	r.sqliteLive = there && entry.size > 0
-	return nil
-}
-
-// haveImage makes sure the image the restored cyfr service runs is on this
-// machine, pulling it, said first, when it is not: a restore onto a new
-// machine has no image of the snapshot's release until it is pulled.
-func (r *restorer) haveImage() error {
-	ctx, cancel := r.detached(composeRunTimeout)
-	_, err := r.dockerOutput(ctx, "image", "inspect", "--format", "{{.Id}}", r.config.image)
-	cancel()
-	if err == nil {
-		return nil
-	}
-	fmt.Fprintf(r.out, "The snapshot's image %s is not on this machine; pulling it...\n", shortDigest(r.config.image))
-	ctx, cancel = r.detached(pullTimeout)
-	defer cancel()
-	if err := r.docker(ctx, nil, nil, "pull", r.config.image); err != nil {
-		return fmt.Errorf("docker pull %s failed (%v), and cyfr restore writes the storage through that image", r.config.image, err)
-	}
 	return nil
 }
 
@@ -206,12 +204,8 @@ func targets(mounts []composeMount) []string {
 // left as it is, a stack that ran having made it.
 func (r *restorer) makeSources() error {
 	c := r.config
-	if k := c.kept; k != nil && k.mount.Type == "bind" {
-		made, err := makeAbsent(k.mount.Source, false)
-		r.made = append(r.made, made...)
-		if err != nil {
-			return fmt.Errorf("cyfr restore could not make %s, the folder the folders programs keep are mounted from, which is not there (%v)", k.mount.Source, err)
-		}
+	if err := r.makeKeptSource(); err != nil {
+		return err
 	}
 	storage, database := c.writableMounts()
 	writable := append(storage, database...)
@@ -247,34 +241,6 @@ func (r *restorer) makeSources() error {
 		}
 	}
 	return nil
-}
-
-// makeAbsent makes p, an empty file 0600 when file or else a directory
-// 0700, its directories first, when nothing is there, and answers what it
-// may have made, the topmost first; nothing is changed where something
-// is, or where this person may not look.
-func makeAbsent(p string, file bool) ([]string, error) {
-	var made []string
-	for q := p; ; q = filepath.Dir(q) {
-		if _, err := os.Lstat(q); !errors.Is(err, fs.ErrNotExist) || filepath.Dir(q) == q {
-			break
-		}
-		made = append([]string{q}, made...)
-	}
-	if len(made) == 0 {
-		return nil, nil
-	}
-	if !file {
-		return made, os.MkdirAll(p, 0700)
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
-		return made, err
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return made, err
-	}
-	return made, f.Close()
 }
 
 // planWrite reads, as the last step before the put-back, what it writes

@@ -215,7 +215,8 @@
             "unpaired": {
               "channel": "std_01a09fee-045b-770b-b745-a62792bb8798",
               "code": "aaaaaaaaaaaaaaaa",
-              "expires_at": 9007199254740991
+              "expires_at": 9007199254740991,
+              "verify_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           }
         }
@@ -232,7 +233,9 @@
         {
           "args": {
             "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
-            "platform": "telegram"
+            "opened_with": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "whatsapp",
+            "signed_with": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -249,7 +252,9 @@
         {
           "args": [
             "ent_01a09fee-045b-770b-b745-a62792bb8798",
-            "telegram"
+            "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "whatsapp",
+            "ent_01a09fee-045b-770b-b745-a62792bb8798"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -311,6 +316,68 @@
         },
         {
           "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "telegram"
+          },
+          "expect": "accepted",
+          "why": "opened_with left out"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "opened_with": null,
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "opened_with null"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "opened_with": "",
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "opened_with empty"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "opened_with": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "opened_with one character past its most"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "opened_with": "ent_01a09fee-045b-770b-b745-a62792bb8798a",
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "opened_with its example drawn out past its most"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "opened_with": "x",
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "opened_with of another kind"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "opened_with": 1,
+            "platform": "telegram"
+          },
+          "expect": "refused",
+          "why": "opened_with a number"
+        },
+        {
+          "args": {
             "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "refused",
@@ -349,6 +416,68 @@
           },
           "expect": "refused",
           "why": "platform an object of its word"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "telegram"
+          },
+          "expect": "accepted",
+          "why": "signed_with left out"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "telegram",
+            "signed_with": null
+          },
+          "expect": "refused",
+          "why": "signed_with null"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "telegram",
+            "signed_with": ""
+          },
+          "expect": "refused",
+          "why": "signed_with empty"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "telegram",
+            "signed_with": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "signed_with one character past its most"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "telegram",
+            "signed_with": "ent_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "signed_with its example drawn out past its most"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "telegram",
+            "signed_with": "x"
+          },
+          "expect": "refused",
+          "why": "signed_with of another kind"
+        },
+        {
+          "args": {
+            "bot": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "platform": "telegram",
+            "signed_with": 1
+          },
+          "expect": "refused",
+          "why": "signed_with a number"
         }
       ]
     },

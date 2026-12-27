@@ -1,0 +1,115 @@
+{
+  "about": "A person blocks the bot in their private chat: my_chat_member, whose new status is \"kicked\". It can arrive although it was not asked for: updates made before allowed_updates changed are still delivered for a short time. The bridge hands nothing on and passes over it with the next offset.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#chatmemberupdated",
+    "https://core.telegram.org/bots/api#chatmemberbanned"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000018
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000018,
+              "my_chat_member": {
+                "chat": {
+                  "id": 7000000001,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "type": "private"
+                },
+                "from": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "date": 1798365609,
+                "old_chat_member": {
+                  "user": {
+                    "id": 7100000002,
+                    "is_bot": true,
+                    "first_name": "Test Assistant",
+                    "username": "made_up_assistant_bot"
+                  },
+                  "status": "member"
+                },
+                "new_chat_member": {
+                  "user": {
+                    "id": 7100000002,
+                    "is_bot": true,
+                    "first_name": "Test Assistant",
+                    "username": "made_up_assistant_bot"
+                  },
+                  "status": "kicked",
+                  "until_date": 0
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000019
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": []
+        }
+      }
+    }
+  ]
+}

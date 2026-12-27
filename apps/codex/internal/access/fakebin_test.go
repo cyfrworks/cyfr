@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,7 +43,7 @@ func fakeDockerMain(statePath string) int {
 			call.Env = append(call.Env, kv)
 		}
 	}
-	if len(args) > 0 && args[0] == "attach" {
+	if readsStdin(args) {
 		data, _ := io.ReadAll(os.Stdin)
 		call.Stdin = string(data)
 	}
@@ -209,4 +210,21 @@ func exeOrSkip(t interface{ Skip(...any) }) string {
 		t.Skip("no executable path:", err)
 	}
 	return filepath.Clean(exe)
+}
+
+// readsStdin is whether docker reads its standard input for args: an attach,
+// compose for a file named -, and a run that is attached to one.
+func readsStdin(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "attach":
+		return true
+	case "compose":
+		return slices.Contains(args, "-")
+	case "run":
+		return slices.Contains(args, "-i") && !slices.Contains(args, "-d")
+	}
+	return false
 }

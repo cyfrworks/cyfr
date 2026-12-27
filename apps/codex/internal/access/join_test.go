@@ -351,12 +351,12 @@ func TestJoinWithHTTPSOffIsEnrolled(t *testing.T) {
 
 	// Turn on HTTPS on the DNS page, then run `cyfr access browser tailnet` again.
 	h.fake.st.Volumes[stateVolume].HTTPS = true
-	runs := len(slices.DeleteFunc(h.fake.calls(), func(c fakeCall) bool { return c.Args[0] != "run" }))
+	runs := len(slices.DeleteFunc(h.fake.calls(), func(c fakeCall) bool { return c.Args[0] != "run" || !slices.Contains(c.Args, "-d") }))
 	again := h.request(id(3), Target{Browser: BrowserTailnet}, "")
 	if sw, err := h.e.Switch(bg, again); err != nil || sw.Outcome != "ok" {
 		t.Fatalf("cyfr access browser tailnet again answered %+v, %v", sw, err)
 	}
-	if h.head().NodeID != "n0001CNTRL" || len(slices.DeleteFunc(h.fake.calls(), func(c fakeCall) bool { return c.Args[0] != "run" })) != runs {
+	if h.head().NodeID != "n0001CNTRL" || len(slices.DeleteFunc(h.fake.calls(), func(c fakeCall) bool { return c.Args[0] != "run" || !slices.Contains(c.Args, "-d") })) != runs {
 		t.Errorf("the machine was not used as it is: %+v", h.head())
 	}
 	if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveOpen(4001) {

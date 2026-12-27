@@ -1,0 +1,60 @@
+{
+  "about": "Discord closes with 4000, which may be retried: the bridge connects to resume_gateway_url and resumes.",
+  "from_docs": [
+    "https://docs.discord.com/developers/topics/opcodes-and-status-codes#gateway-gateway-close-event-codes",
+    "https://docs.discord.com/developers/events/gateway#resuming"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The reason text that comes with a close code; the words here are the documented description of the code.",
+    "The host of resume_gateway_url: the change log says it is a session-specific address and no longer always gateway.discord.gg, and no page names one. The one here is invented.",
+    "The d of RESUMED; the page names the event and gives it no fields.",
+    "That s and t are sent as null when op is not 0 is documented in the table of fields, while the page's own examples leave them out."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "close": {
+        "code": 4000,
+        "reason": "Unknown error"
+      }
+    },
+    {
+      "by": "bridge",
+      "connect": {
+        "url": "wss://gateway-made-up-1.discord.gg/?v=10&encoding=json"
+      }
+    },
+    {
+      "by": "platform",
+      "frame": {
+        "op": 10,
+        "d": {
+          "heartbeat_interval": 45000
+        },
+        "s": null,
+        "t": null
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "op": 6,
+        "d": {
+          "token": "{}",
+          "session_id": "made-up-session",
+          "seq": 21
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {},
+        "s": 22,
+        "t": "RESUMED"
+      }
+    }
+  ]
+}

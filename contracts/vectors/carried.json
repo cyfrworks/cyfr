@@ -59,7 +59,7 @@
       "desktop-process": [],
       "link": ["crates/emissary", "crates/prima"],
       "link_code": [],
-      "release_manifest": [],
+      "release_manifest": ["scripts/v2"],
       "restore_barrier": ["crates/cyfrd"]
     }},
     {"pins": "What a tool server speaks", "awaited_by": ["crates/opus"], "files": {

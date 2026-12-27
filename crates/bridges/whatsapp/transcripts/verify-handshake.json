@@ -1,0 +1,30 @@
+{
+  "about": "Meta checks the webhook address with a GET when it is set or changed: the bridge compares hub.verify_token with its own and answers 200 with hub.challenge and nothing else.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint",
+    "https://developers.facebook.com/docs/graph-api/webhooks/getting-started"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. The challenge is the documented one. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That the challenge must come back as plain text; the page says to answer with the value and names no content type."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "http": {
+        "method": "GET",
+        "url": "https://bridge.example/whatsapp?hub.mode=subscribe&hub.challenge=1158201444&hub.verify_token={}"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body_text": "1158201444"
+      }
+    }
+  ]
+}

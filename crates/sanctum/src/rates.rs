@@ -86,7 +86,8 @@ pub(crate) enum Kind {
     Invitation,
     /// Bringing a setup token.
     Setup,
-    /// Presenting a chat's token that is none.
+    /// Presenting a chat's token that is none: what it calls by, or what its
+    /// platform shows.
     Token,
     /// Sending a bot a pairing code that is none.
     Pairing,
@@ -95,7 +96,7 @@ pub(crate) enum Kind {
     Device,
     /// Posting the ticket a device unlocks a browser with.
     Ticket,
-    /// Posting a delivery to a webhook.
+    /// Posting a delivery to a webhook or to a chat.
     Delivery,
     /// Calling an operation of this effect.
     Call(Effect),

@@ -24,8 +24,11 @@ func TestAStartBesideAnotherCYFRSaysThisComputerHasOne(t *testing.T) {
 		return fmt.Sprintf(`{"Labels":{%q:%q,%q:%q},"IPAM":{"Config":[{"Subnet":%q}]}}`, labelProject, project, labelNetwork, name, subnet)
 	}
 	stack := func(project string) []string {
-		return []string{network(project, "default", "172.16.230.0/24"), network(project, "edge", "172.16.234.0/24"),
-			network(project, "locus", "172.16.231.0/24")}
+		var all []string
+		for _, n := range fixedNetworks {
+			all = append(all, network(project, n[0], n[1]))
+		}
+		return all
 	}
 	start := func(t *testing.T, networks []string, folders map[string]string) string {
 		h := newHome(t)
@@ -75,8 +78,8 @@ func TestAStartBesideAnotherCYFRSaysThisComputerHasOne(t *testing.T) {
 			append(stack("OWN"), stack("cyfr-old")...), map[string]string{"cyfr-old": "/home/ada/cyfr"}},
 		{"a CYFR stopped, Docker's name for it said", "cyfr up: the stack did not start: this computer already has a CYFR, stopped, which Docker names cyfr-old after its folder, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to that folder's full path",
 			stack("cyfr-old"), nil},
-		{"a photo service on one of its ranges", alone, []string{network("photos", "default", "172.16.231.0/24")}, photos},
-		{"a project holding part of them", alone, []string{network("photos", "default", "172.16.230.0/24"), network("photos", "locus", "172.16.231.0/24")}, photos},
+		{"a photo service on one of its ranges", alone, []string{network("photos", "default", fixedNetworks[1][1])}, photos},
+		{"a project holding part of them", alone, []string{network("photos", fixedNetworks[0][0], fixedNetworks[0][1])}, photos},
 		{"this stack's own networks", alone, stack("OWN"), nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {

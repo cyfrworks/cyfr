@@ -1,0 +1,48 @@
+{
+  "about": "A person edits a direct message: MESSAGE_UPDATE, with the same id and an edited_timestamp; the direct message intent brings these too. The bridge hands nothing on and sends nothing.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway-events#message-update",
+    "https://docs.discord.com/developers/events/gateway#list-of-intents"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:00.120000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000103",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": "2026-12-27T10:01:30.500000+00:00",
+          "content": "What is on my calendar on Monday?",
+          "components": [],
+          "channel_id": "1300000000000000004",
+          "author": {
+            "id": "1300000000000000003",
+            "username": "made.up.robin",
+            "discriminator": "0",
+            "global_name": "Robin Vale",
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0
+          },
+          "attachments": [],
+          "channel_type": 1
+        },
+        "s": 15,
+        "t": "MESSAGE_UPDATE"
+      }
+    }
+  ]
+}

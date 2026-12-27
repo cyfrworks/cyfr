@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//go:build !windows
+//go:build !windows && !cyfr_v2
 
 package cmd
 
