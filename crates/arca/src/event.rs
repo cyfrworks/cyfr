@@ -394,6 +394,25 @@ impl Store {
         }
     }
 
+    /// Whether any consumer of this home is owed a record it has not passed,
+    /// whatever keeps it from that one.
+    pub async fn is_behind(&self) -> Result<bool, StoreError> {
+        let read = |engine: &Engine| {
+            engine.look(|_| {
+                for owed in engine.plans.consumers() {
+                    let behind = engine.own("outbox", |db| {
+                        db.row(&owed.behind, [owed.spec.name], |row| row.get::<_, bool>(0))
+                    })?;
+                    if behind == Some(true) {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            })
+        };
+        self.ask(Lane::Normal, true, read).await
+    }
+
     /// Every record that a consumer of this home gave up on and that is still
     /// kept for a person, each consumer's in their order. `Head::PARKED` rises
     /// with each one, once it is there to be read: whoever watches that and

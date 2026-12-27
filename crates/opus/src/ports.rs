@@ -4,12 +4,13 @@
 //! What Opus answers for the crates below it, and what it asks of the one
 //! above.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use arca::{AthanorGrant, AthanorRead, BlobRef, ReadTx};
 use prima::task::BoxFuture;
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Generation, Refusal, RunId};
-use sanctum::{ToolFacts, ToolProxy};
+use sanctum::{Attached, ToolFacts, ToolProxy};
 
 pub use crate::builds::BuildClient;
 
@@ -30,6 +31,36 @@ impl Names for SystemNames {
             found.map_or_else(|_| Vec::new(), |found| found.map(|at| at.ip()).collect())
         })
     }
+}
+
+/// One request that carries no credential, as Opus decided that it goes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Unattached {
+    /// Its URL is an http or https one, whose host is the name the other end
+    /// is to be known by.
+    pub head: RequestHead,
+    /// The one address it goes to, of those its host is at.
+    pub address: SocketAddr,
+    pub limits: SendLimits,
+    pub body: Vec<u8>,
+}
+
+/// What is sent, and never what it says.
+impl std::fmt::Debug for Unattached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} and a body of {} bytes", self.head, self.body.len())
+    }
+}
+
+/// What sends a request out of the home that carries no credential: one that
+/// does goes by the teller. Opus speaks TLS to nobody, and `cyfrd`
+/// implements it.
+pub trait OutwardHttp: Send + Sync {
+    /// Sends `request` once, to its address and nowhere else, and answers
+    /// what came back as it came: a redirect is an answer like any other. A
+    /// refusal of class `uncertain` says that it may have left, and any other
+    /// that it did not.
+    fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>>;
 }
 
 /// Files a program session sees and cannot change.

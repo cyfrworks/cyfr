@@ -13,6 +13,9 @@
 //! one gives leave to is what goes. Only after it has committed does the
 //! teller send it. Until then nothing has left, and whatever goes wrong is
 //! said to be so.
+//!
+//! One to a server that was connected without a credential is decided the
+//! same, but for the credential, and goes by no teller (`OutwardHttp`).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -38,16 +41,11 @@ use crate::mcp::http::{Http, Post, Posts};
 use crate::ops::toolserver::{At, Attached};
 use crate::places::{Place, Use};
 use crate::programs::entering;
-use crate::{EgressPolicy, Opus};
+use crate::{Opus, Unattached};
 
 /// How long the lookup of a host may take.
 const FOUND_WITHIN: Duration = Duration::from_secs(10);
 
-const NO_EGRESS: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_egress_unknown"),
-    "Nothing says yet where this home may send to.",
-);
 const NOT_FOUND: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_found"),
@@ -58,20 +56,12 @@ pub(super) const NOT_REACHED: Refusal = Refusal::new(
     Reason::new("tool_server_address_refused"),
     "The server is at an address CYFR does not send to.",
 );
-/// Nothing sends a request for this home that carries no credential: the
-/// teller sends one with a credential of the vault, and Opus speaks to
-/// nobody over TLS itself.
-const UNATTACHED: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_without_credential"),
-    "CYFR reaches a server only with a credential of your vault for now.",
-);
 const NOT_IN_TIME: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("tool_server_not_asked_in_time"),
     "The server could not be asked in time.",
 );
-/// The teller has the request, and has not said what came of it.
+/// Whoever sends it has the request, and has not said what came of it.
 const UNHEARD: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_uncertain"),
@@ -135,16 +125,9 @@ impl Whose {
 }
 
 impl Opus {
-    /// What the operator says of where a request may go.
-    pub(super) fn egress(&self) -> Result<&EgressPolicy, Refusal> {
-        let endpoint = self.locus.endpoint().map_err(|_| NO_EGRESS)?;
-        Ok(&endpoint.egress)
-    }
-
     /// The address a request to `to` is pinned to: one its host is at that
     /// may be reached.
     async fn pins(&self, to: &Url) -> Result<SocketAddr, Refusal> {
-        let egress = self.egress()?;
         let at = match to.literal() {
             Some(address) => vec![address],
             None => {
@@ -155,7 +138,7 @@ impl Opus {
         if at.is_empty() {
             return Err(NOT_FOUND);
         }
-        let address = egress.pick(to.name(), at).ok_or(NOT_REACHED)?;
+        let address = self.egress.pick(to.name(), at).ok_or(NOT_REACHED)?;
         Ok(SocketAddr::new(address, to.port))
     }
 
@@ -201,23 +184,68 @@ impl Outward {
     /// request of the digest `line`, if all it stands on is so in `tx`.
     fn leave<'x>(&self, tx: &impl Tx<'x>, line: Digest) -> Result<Allowed, Refusal> {
         let owner = self.whose.stands(&self.opus, tx, &self.server)?;
-        let signed = self.server.as_signed()?.ok_or(UNATTACHED)?;
+        let signed = self.server.as_signed()?.ok_or(rows::CORRUPT)?;
         let cards = self.opus.sanctum.cards();
         cards.tool_server(tx, &owner, &signed, Method::Post, line)
     }
 
-    /// `post` as the teller is to send it, with the leave to and a place
-    /// there. It has not left.
-    async fn readies(self: Arc<Self>, post: Post) -> Result<(Place, Allowed, Attach), Refusal> {
+    /// `post` as it is to be sent, and a place for it. It has not left.
+    async fn readies(self: Arc<Self>, mut post: Post) -> Result<(Place, Going), Refusal> {
         let left = post.until.saturating_duration_since(Instant::now());
         let place = self.opus.place(self.whose.person(), Use::Ask, left).await?;
-        let attached = self.attached.as_ref().ok_or(UNATTACHED)?;
-        let (name, template) = placed(attached)?;
         let head = RequestHead {
             method: Method::Post,
             url: self.to.form(),
-            headers: post.headers,
+            headers: std::mem::take(&mut post.headers),
         };
+        let going = match self.attached.clone() {
+            Some(attached) => self.readies_attached(post, head, &attached).await?,
+            None => self.readies_bare(post, head).await?,
+        };
+        Ok((place, going))
+    }
+
+    /// The same for one that carries no credential.
+    async fn readies_bare(
+        self: Arc<Self>,
+        post: Post,
+        head: RequestHead,
+    ) -> Result<Going, Refusal> {
+        let store = self.opus.sanctum.store();
+        let of = self.clone();
+        let stands = store.read(move |tx| {
+            let owner = of.whose.stands(&of.opus, tx, &of.server);
+            owner.map(drop)
+        });
+        stands.await?;
+        let address = self.opus.pins(&self.to).await?;
+        let of = self.clone();
+        let goes = store.write(Lane::Normal, move |tx| {
+            let owner = if post.is_use {
+                of.whose.goes(&of.opus, tx, &of.server)
+            } else {
+                of.whose.stands(&of.opus, tx, &of.server)
+            };
+            owner.map(drop)
+        });
+        goes.await?;
+        Ok(Going::Bare(Unattached {
+            head,
+            address,
+            limits: post.limits(),
+            body: post.body,
+        }))
+    }
+
+    /// The same for one with the credential that `attached` names, and the
+    /// leave to attach it.
+    async fn readies_attached(
+        self: Arc<Self>,
+        post: Post,
+        head: RequestHead,
+        attached: &Attached,
+    ) -> Result<Going, Refusal> {
+        let (name, template) = placed(attached)?;
         let request = rows::json(&(&head, Digest::of(&post.body)))?;
         let line = Digest::of(request.as_bytes());
         let store = self.opus.sanctum.store();
@@ -236,21 +264,36 @@ impl Outward {
             of.leave(tx, line)
         });
         let allowed = allowed.await?;
-        let left = post.until.saturating_duration_since(Instant::now());
         let attach = Attach {
             line,
             head,
             address,
             placement: Placement::Header { name, template },
             field: None,
-            limits: SendLimits {
-                request_bytes: post.body.len() as u64,
-                response_bytes: post.most as u64,
-                timeout_ms: u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
-            },
+            limits: post.limits(),
             body: post.body,
         };
-        Ok((place, allowed, attach))
+        Ok(Going::Attached(Box::new((allowed, attach))))
+    }
+}
+
+/// A request that may go, by whom it does.
+enum Going {
+    /// By the teller, with a credential.
+    Attached(Box<(Allowed, Attach)>),
+    /// By nobody but the home itself, with none.
+    Bare(Unattached),
+}
+
+impl Post {
+    /// How much it may be, and take, from now on.
+    fn limits(&self) -> SendLimits {
+        let left = self.until.saturating_duration_since(Instant::now());
+        SendLimits {
+            request_bytes: self.body.len() as u64,
+            response_bytes: self.most as u64,
+            timeout_ms: u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
+        }
     }
 }
 
@@ -259,10 +302,15 @@ impl Posts for Arc<Outward> {
         Box::pin(async move {
             let until = post.until;
             let ready = timeout_at(until, self.clone().readies(post)).await;
-            let (place, allowed, attach) = ready.map_err(|_| NOT_IN_TIME)??;
+            let (place, going) = ready.map_err(|_| NOT_IN_TIME)??;
             // From here it may be on its way.
-            let sent = timeout_at(until, place.sends(allowed, attach)).await;
-            sent.map_err(|_| UNHEARD)?
+            let sends = async {
+                match going {
+                    Going::Attached(going) => place.sends(going.0, going.1).await,
+                    Going::Bare(request) => place.sends_bare(&*self.opus.outward, request).await,
+                }
+            };
+            timeout_at(until, sends).await.map_err(|_| UNHEARD)?
         })
     }
 }

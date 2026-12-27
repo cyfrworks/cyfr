@@ -63,9 +63,14 @@ fn written(description: &Description, told: &Value) -> Value {
         }
         whole["listeners"][name] = listener;
     }
+    if let Some(secret) = &description.link_secret {
+        let said = &told["listeners"]["tunnel"]["secret"];
+        assert!(secret.is(text_of(said)));
+        whole["listeners"]["tunnel"]["secret"] = said.clone();
+    }
     let mut lists = [
         ("directory_roots", description.directory_roots.clone()),
-        ("private_hosts", description.private_hosts.clone()),
+        ("private_hosts", description.egress.private_hosts.clone()),
         ("trusted_proxies", Vec::new()),
     ];
     let proxies = description.trusted_proxies.iter();
@@ -126,6 +131,21 @@ fn written(description: &Description, told: &Value) -> Value {
             "worker": locus.worker, "service": locus.service, "host_api": locus.host_api,
             "host_bind": description.host_bind.unwrap().to_string(), "secret": hex,
         });
+        let key = |role: &str| {
+            let secret = told["locus"][role]["secret"].clone();
+            let bytes: [u8; 32] = decode_hex(secret.as_str().unwrap()).unwrap();
+            (secret, Secret::new(bytes))
+        };
+        if let Some(builds) = &locus.builds {
+            let (secret, key) = key("builds");
+            assert!(builds.key.eq_ct(&key));
+            whole["locus"]["builds"] = json!({ "url": builds.url, "secret": secret });
+        }
+        if let Some(backends) = &locus.backends {
+            // Nothing tells its key either, and `BackendsKey` compares none.
+            let secret = &told["locus"]["backends"]["secret"];
+            whole["locus"]["backends"] = json!({ "url": backends.url, "secret": secret });
+        }
     }
     whole
 }
@@ -199,6 +219,9 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
         // It says what is wrong, and repeats no secret.
         for secret in [
             &told["locus"]["secret"],
+            &told["locus"]["builds"]["secret"],
+            &told["locus"]["backends"]["secret"],
+            &told["listeners"]["tunnel"]["secret"],
             &told["blobs"]["s3"]["secret_access_key"],
         ] {
             let said = secret
@@ -216,17 +239,56 @@ fn a_description_is_read_as_what_it_says_and_what_is_none_is_refused_by_name() {
 #[test]
 fn what_locus_and_the_home_answer_each_other_on_is_no_runs_to_reach() {
     let mut whole = least();
-    assert_eq!(described(&whole).ok().unwrap().egress().own, []);
+    assert_eq!(described(&whole).ok().unwrap().egress.own, []);
     whole["private_hosts"] = json!(["models.lan", "10.0.0.7"]);
     whole["locus"] = json!({
         "worker": "http://127.0.0.1:4100", "service": "wrk_home",
         "host_api": "http://127.0.0.2:4001", "host_bind": "127.0.0.2:4001",
         "secret": "07".repeat(32),
     });
-    let egress = described(&whole).ok().unwrap().egress();
-    assert_eq!(egress.private_hosts, ["models.lan", "10.0.0.7"]);
-    let own: Vec<_> = egress.own.iter().map(ToString::to_string).collect();
-    assert_eq!(own, ["127.0.0.2/32", "127.0.0.1/32"]);
+    let own = |whole: &Value| -> Vec<String> {
+        let egress = described(whole).ok().unwrap().egress;
+        assert_eq!(egress.private_hosts, ["models.lan", "10.0.0.7"]);
+        egress.own.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(own(&whole), ["127.0.0.1/32", "127.0.0.2/32"]);
+    // Each of its roles, wherever that is, and however it is written.
+    let role = |url: &str| json!({ "url": url, "secret": "08".repeat(32) });
+    whole["locus"]["builds"] = role("http://127.0.0.3");
+    whole["locus"]["backends"] = role("http://127.0.0.4:4400/");
+    let last = ["127.0.0.3/32", "127.0.0.4/32"];
+    assert_eq!(own(&whole)[2..], last);
+    whole["locus"]["backends"] = role("http://127.0.0.3:4400");
+    assert_eq!(own(&whole)[2..], last[..1]);
+    for bracketed in ["http://[fd00::3]", "http://[fd00::3]:4400/"] {
+        whole["locus"]["backends"] = role(bracketed);
+        assert_eq!(own(&whole)[3..], ["fd00::3/128"], "{bracketed}");
+    }
+}
+
+/// A tunnel's secret is spelled as the link service has it.
+#[test]
+fn a_tunnel_has_the_secret_that_the_link_service_proves_itself_with() {
+    let mut whole = least();
+    let vectors = prima::testkit::vectors("link");
+    let tunnel = |secret: &Value| {
+        json!({
+            "socket": "/run/cyfr-link/cyfrd.sock", "hosts": ["home.link.example"],
+            "secret": secret,
+        })
+    };
+    for case in vectors.cases("secrets") {
+        whole["listeners"]["tunnel"] = tunnel(&case["text"]);
+        let told = described(&whole).unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(written(&told, &whole), whole);
+    }
+    for case in vectors.cases("secret_refusals") {
+        whole["listeners"]["tunnel"] = tunnel(&case["text"]);
+        let named = "the description: listeners.tunnel.secret ";
+        let is_named = why(&whole, None).starts_with(named);
+        let what = text_of(&case["why"]);
+        assert!(is_named, "{what}");
+    }
 }
 
 /// The sources of `cyfrd`, each by its name.

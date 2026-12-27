@@ -13,6 +13,9 @@
 //! at nothing is ended for one that finds no place, and nothing else is
 //! (`Rested`). Whoever finds none has their own end before anybody else's.
 //!
+//! A request of a person's that carries no credential does not go by the
+//! teller, and takes a place all the same: it is one more that they have out.
+//!
 //! What finds no place waits for as long as whoever asks lets it, and is then
 //! refused as busy. It has not reached the teller by then, so nothing of it
 //! left the home.
@@ -34,7 +37,7 @@ use sanctum::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::Opus;
+use crate::{Opus, OutwardHttp, Unattached};
 
 /// How long a host call waits for a place: less than its runner waits for an
 /// answer, so that it is told that it is busy.
@@ -268,6 +271,19 @@ impl Place {
         let answered = custody.send(allowed, attach).await?;
         Ok(Attached {
             body: coming(answered.body, held),
+            ..answered
+        })
+    }
+
+    /// Sends one that carries none by `outward`.
+    pub(crate) async fn sends_bare(
+        self,
+        outward: &dyn OutwardHttp,
+        request: Unattached,
+    ) -> Result<Attached, Refusal> {
+        let answered = outward.send(request).await?;
+        Ok(Attached {
+            body: coming(answered.body, self.held),
             ..answered
         })
     }

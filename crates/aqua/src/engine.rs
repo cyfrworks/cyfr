@@ -6,11 +6,18 @@
 //!
 //! Everything it knows of the turn it reads from the turn's rows, so one
 //! that starts over goes on where the last one was, under the same keys.
+//!
+//! What cannot be done just now, on a disk that is full or while a call is
+//! still being answered, is tried again here for a while, and then the turn
+//! ends. It is no fault of the home's, which would end with too many of them
+//! for everybody.
 
 use std::future::Future;
 use std::pin::pin;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
+use std::time::Duration;
 
 use aqua_core::{
     BrainEnd, BrainRequest, CallId, CardSpec, Place, StopReason, TimerId, ToolCall, ToolOutcome,
@@ -31,6 +38,7 @@ use prima::{
     Stage, StandingId, ThreadRef,
 };
 use sanctum::{Answered, Caller, Clearance, RawCall, Said, Sanctum, asking};
+use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain::{self, Hearing, Telling};
@@ -57,6 +65,19 @@ const UNREADABLE: Refusal = Refusal::new(
     Reason::new("answer_unreadable"),
     "Something went wrong.",
 );
+
+/// How often in a row a turn is tried again that cannot go on just now, and
+/// how long it waits before that: twice as long each time.
+const TRIES: u32 = 10;
+const FIRST_RETRY: Duration = Duration::from_millis(100);
+const LAST_RETRY: Duration = Duration::from_secs(5);
+
+/// How long after so many `failures` in a row it is tried again, or none once
+/// it was often enough.
+fn retry(failures: u32) -> Option<Duration> {
+    let wait = FIRST_RETRY.saturating_mul(1 << failures.min(16));
+    (failures < TRIES).then(|| wait.min(LAST_RETRY))
+}
 
 /// What a call of a step came to.
 enum Came {
@@ -136,16 +157,58 @@ impl Engine {
         // Before anything is read, so that a right that ends is either
         // refused there or heard of here.
         let revoked = self.sanctum.watch_execution(turn.person, turn.standing);
-        let over = match self.steps(turn, &token.or(&revoked)).await {
-            Err(why) if may_pass(&why) => return Exit::Fault(why.reason),
-            Err(why) if why.class != Class::Unauthenticated => Some(StopReason::Abandoned),
-            Ok(()) if !revoked.is_cancelled() => None,
-            Ok(()) | Err(_) => Some(StopReason::StandingEnded),
+        let stops = token.or(&revoked);
+        let landed = || turn.landed.load(Ordering::Relaxed);
+        let (mut failures, mut at) = (0, landed());
+        let over = loop {
+            let why = match self.steps(turn, &stops).await {
+                Ok(()) if !revoked.is_cancelled() => return Exit::Done,
+                Ok(()) => break StopReason::StandingEnded,
+                Err(why) => why,
+            };
+            match why.class {
+                // Whoever has the home now ends what this one left.
+                Class::NotOwner => return Exit::Done,
+                Class::Unauthenticated => break StopReason::StandingEnded,
+                _ if !may_pass(&why) => break StopReason::Abandoned,
+                _ => {}
+            }
+            // One that has come further since has not failed at that yet.
+            if landed() != at {
+                (failures, at) = (0, landed());
+            }
+            let Some(wait) = retry(failures) else {
+                break StopReason::Abandoned;
+            };
+            failures += 1;
+            either(sleep(wait), stops.cancelled()).await;
+            if token.is_cancelled() {
+                return Exit::Done;
+            }
         };
-        if let Some(over) = over
-            && let Err(why) = self.gives_up(turn, over).await
-        {
-            return Exit::Fault(why.reason);
+        self.ends(turn, over, token).await
+    }
+
+    /// Ends `turn` for `why`, as soon as that can be written. One of which it
+    /// cannot for so long is left as one is that the home was closed on: the
+    /// next message in its thread ends it, or the next stop of it.
+    async fn ends(&self, turn: &Arc<Carrying>, why: StopReason, token: &Token) -> Exit {
+        let mut failures = 0;
+        while let Err(why) = self.gives_up(turn, why).await {
+            if why.class == Class::NotOwner {
+                return Exit::Done;
+            }
+            if !may_pass(&why) {
+                return Exit::Fault(why.reason);
+            }
+            let Some(wait) = retry(failures) else {
+                return Exit::Done;
+            };
+            failures += 1;
+            either(sleep(wait), token.cancelled()).await;
+            if token.is_cancelled() {
+                return Exit::Done;
+            }
         }
         Exit::Done
     }
@@ -262,7 +325,12 @@ impl Engine {
                         return Ok(None);
                     }
                 }
-                landed => return landed,
+                landed => {
+                    if matches!(landed, Ok(Some(_))) {
+                        turn.landed.fetch_add(1, Ordering::Relaxed);
+                    }
+                    return landed;
+                }
             }
         }
     }

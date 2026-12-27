@@ -254,13 +254,22 @@ pub(crate) fn home_with_programs(at: opus::BackendsEndpoint) -> Home {
         host_api: "http://127.0.0.1:1".to_owned(),
         root: root(),
         builds: None,
-        egress: opus::EgressPolicy::default(),
         backends: Some(at),
     };
     let opus = move |sanctum, compendium| {
         let locus = Arc::new(opus::LocusClient::new(Some(endpoint)));
         let packs = Arc::new(aqua::ports::Packs);
-        Opus::new(sanctum, compendium, locus, packs, Arc::new(NoQuota))
+        let outward = Arc::new(opus::testkit::Outside::default());
+        let egress = opus::EgressPolicy::default();
+        Opus::new(
+            sanctum,
+            compendium,
+            locus,
+            packs,
+            egress,
+            outward,
+            Arc::new(NoQuota),
+        )
     };
     let parts = Parts {
         tools: Arc::new(opus::ports::ToolTable),
@@ -1087,15 +1096,92 @@ async fn a_call_still_being_made_is_waited_for_by_whoever_starts_over() {
     let mut carried = work(Token::default());
     assert_eq!(until_it_waits(&mut carried).await, None);
     drop(carried);
-    // It is given another start each time it says it cannot go on.
-    let fault = Exit::Fault(Reason::new("call_in_progress"));
-    assert_eq!(work(Token::default()).await, fault);
+    // The next asks again and again, and is no fault of the home's.
+    let mut carried = work(Token::default());
+    assert_eq!(until_it_waits(&mut carried).await, None);
     goes_on.send(()).unwrap();
     home.settles().await;
-    assert_eq!(work(Token::default()).await, Exit::Done);
+    assert_eq!(carried.await, Exit::Done);
     assert_eq!(home.runs.started().len(), 1);
     let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
     assert_eq!(home.read(me(), thread).await, read);
+}
+
+/// A home on `clock` whose turn waits for a run that has come to an answer
+/// by now, on a disk that has no room any more.
+async fn answered_on_a_full_disk(clock: &arca::testkit::Clock) -> (Home, ThreadId, Work) {
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let runs = Scripted::default().then(Ok(RunState::Running));
+    let home = home_of(runs, parts, |parts| AllowGate::default().sanctum(parts));
+    let thread = home.say("k1", "Hi").await;
+    let work = home.begun().unwrap();
+    let mut carried = work(Token::default());
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    home.answers(0, &says("Hello.")).await;
+    clock.leave_free(0);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    drop(carried);
+    (home, thread, work)
+}
+
+/// What a turn of a home whose disk is full comes to is never the home's end:
+/// it is tried again while there may be room soon, and then the turn is over.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_cannot_be_written_ends_and_faults_nothing() {
+    let clock = arca::testkit::clock();
+    let (home, thread, work) = answered_on_a_full_disk(&clock).await;
+    let began = tokio::time::Instant::now();
+    assert_eq!(work(Token::default()).await, Exit::Done);
+    let tried = began.elapsed();
+    assert!(tried > std::time::Duration::from_secs(20), "{tried:?}");
+    assert!(tried < std::time::Duration::from_secs(60), "{tried:?}");
+    let read = lines([(1, "person: Hi"), (3, "Stopped")]);
+    assert_eq!(home.read(me(), thread).await, read);
+    // Once there is room, whatever is said next is answered.
+    clock.leave_free(1 << 40);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    home.say("k2", "Hello?").await;
+    assert!(home.begun().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_goes_on_where_there_is_room_again() {
+    let clock = arca::testkit::clock();
+    let (home, thread, work) = answered_on_a_full_disk(&clock).await;
+    let mut carried = work(Token::default());
+    let soon = std::time::Duration::from_secs(2);
+    let waits = tokio::time::timeout(soon, &mut carried).await;
+    assert!(waits.is_err());
+    clock.leave_free(1 << 40);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    assert_eq!(carried.await, Exit::Done);
+    let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
+    assert_eq!(home.read(me(), thread).await, read);
+}
+
+/// Told to leave off while it waits to try again, it does so at once. So does
+/// one whose home is another's by then, which nobody here may write to.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_waits_for_room_leaves_off_when_the_home_closes() {
+    let clock = arca::testkit::clock();
+    let (home, thread, work) = answered_on_a_full_disk(&clock).await;
+    let (canceller, token) = Token::new();
+    let mut carried = work(token);
+    let soon = std::time::Duration::from_secs(5);
+    assert!(tokio::time::timeout(soon, &mut carried).await.is_err());
+    let told = tokio::time::Instant::now();
+    canceller.cancel();
+    assert_eq!(carried.await, Exit::Done);
+    assert_eq!(told.elapsed(), std::time::Duration::ZERO);
+    let read = lines([(1, "person: Hi"), (2, "Working")]);
+    assert_eq!(home.read(me(), thread).await, read);
+    // Its lease runs out.
+    clock.pass_ms(15_000);
+    assert_eq!(work(Token::default()).await, Exit::Done);
+    assert_eq!(told.elapsed(), std::time::Duration::ZERO);
 }
 
 #[tokio::test]

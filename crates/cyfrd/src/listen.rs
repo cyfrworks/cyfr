@@ -11,7 +11,7 @@ use std::io::{self, ErrorKind, IoSlice};
 use std::net::IpAddr;
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixListener as StdListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
@@ -27,12 +27,12 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::sleep;
 
-use crate::description::{At, Description, Limits};
+use crate::description::{At, Description, Limits, name_of};
 use crate::opening::Stop;
-use crate::scope::Scope;
+use crate::scope::{Scope, work};
 
 /// How long to wait after a connection could not be accepted.
-const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
+pub(crate) const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
 
 /// The bytes of one connection, whichever kind of socket it is of.
 pub(crate) type Connection = Box<dyn AsyncConn>;
@@ -41,6 +41,8 @@ pub(crate) type Connection = Box<dyn AsyncConn>;
 /// has them with it, and gives them back by closing it.
 struct Held {
     connection: Connection,
+    /// Ready once whoever reads it is to take its other end for gone.
+    leaves: Option<BoxFuture<'static, ()>>,
     _places: (OwnedSemaphorePermit, OneOf),
 }
 
@@ -50,6 +52,13 @@ impl AsyncRead for Held {
         cx: &mut Context<'_>,
         into: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        if let Some(leaves) = &mut self.leaves
+            && leaves.as_mut().poll(cx).is_ready()
+        {
+            // It stays gone: what is ready is not asked again.
+            self.leaves = Some(Box::pin(std::future::ready(())));
+            return Poll::Ready(Ok(()));
+        }
         Pin::new(&mut self.connection).poll_read(cx, into)
     }
 }
@@ -112,24 +121,30 @@ enum On {
     Unix(UnixListener),
 }
 
-enum Way {
-    Loopback,
-    /// These alone may forward to the home.
-    Proxy(Vec<IpAddr>),
-    Tunnel,
-    /// The machine's own user, as which the daemon that starts homes runs,
-    /// and the home's, which this is.
-    Home(u32),
-    Runners,
+struct Way {
+    /// None where the runners of the home's Locus call it back.
+    ingress: Option<Ingress>,
+    may: May,
 }
 
-fn unbound(what: String) -> impl FnOnce(io::Error) -> Stop {
+/// Whoever may come by a listener, whatever they say.
+enum May {
+    Anybody,
+    /// These alone may forward to the home.
+    Proxies(Vec<IpAddr>),
+    /// The machine's own user, as which the daemon that starts homes runs,
+    /// and the home's, which this is.
+    Users(u32),
+}
+
+pub(crate) fn unbound(what: String) -> impl FnOnce(io::Error) -> Stop {
     move |why| Stop::Unavailable(format!("{what} cannot be listened at: {why}"))
 }
 
 /// Listens at `path`, in the place of a socket an earlier opening left. This
-/// one holds the home by now, so no other still answers there.
-fn socket(path: &Path) -> Result<UnixListener, Stop> {
+/// one holds the home by now, so no other still answers there. `mode` is who
+/// may connect.
+pub(crate) fn socket(path: &Path, mode: u32) -> Result<UnixListener, Stop> {
     let named = || path.display().to_string();
     match std::fs::symlink_metadata(path) {
         Ok(there) if there.file_type().is_socket() => {
@@ -143,9 +158,7 @@ fn socket(path: &Path) -> Result<UnixListener, Stop> {
         Err(why) => return Err(unbound(named())(why)),
     }
     let listener = UnixListener::bind(path).map_err(unbound(named()))?;
-    // Its user and its group, which is the way in of whoever is at the
-    // other end.
-    let shut = std::fs::Permissions::from_mode(0o660);
+    let shut = std::fs::Permissions::from_mode(mode);
     std::fs::set_permissions(path, shut).map_err(unbound(named()))?;
     Ok(listener)
 }
@@ -187,11 +200,22 @@ fn is_one_place(one: &Path, other: &Path) -> bool {
     one == other || (one.file_name() == other.file_name() && its.is_some() && its == others)
 }
 
-/// Fails if two of the sockets `description` names are one, whichever was
-/// made already: a home that makes its own takes the place of what is there,
-/// which would be the teller's, or the one it was handed.
+/// Fails if two of the sockets `description` names are one, or is where the
+/// home's own for its user is, whichever was made already: a home that makes
+/// its own takes the place of what is there, which would be the teller's, or
+/// the one it was handed.
 pub(crate) fn apart(description: &Description) -> Result<(), Stop> {
-    let mut places = vec![("teller".to_owned(), description.teller.clone())];
+    let mut places: Vec<(String, PathBuf)> = Vec::new();
+    let mut takes = |member: String, path: PathBuf| {
+        if let Some((other, _)) = places.iter().find(|(_, it)| is_one_place(it, &path)) {
+            let why = format!("the description: {member} is where {other} is");
+            return Err(Stop::Refused(why));
+        }
+        places.push((member, path));
+        Ok(())
+    };
+    takes("admin.sock".to_owned(), description.admin())?;
+    takes("teller".to_owned(), description.teller.clone())?;
     for listener in &description.listeners {
         let member = listener.member();
         let path = match &listener.at {
@@ -208,11 +232,7 @@ pub(crate) fn apart(description: &Description) -> Result<(), Stop> {
                 bound.to_owned()
             }
         };
-        if let Some((other, _)) = places.iter().find(|(_, it)| is_one_place(it, &path)) {
-            let why = format!("the description: {member} is where {other} is");
-            return Err(Stop::Refused(why));
-        }
-        places.push((member, path));
+        takes(member, path)?;
     }
     Ok(())
 }
@@ -232,7 +252,9 @@ impl On {
                 let bound = TcpListener::bind(at).await;
                 Self::Tcp(bound.map_err(unbound(at.to_string()))?)
             }
-            At::Socket(path) => Self::Unix(socket(path)?),
+            // Its user and its group, which is the way in of whoever is at
+            // the other end.
+            At::Socket(path) => Self::Unix(socket(path, 0o660)?),
             At::Given(number) => Self::Unix(adopted(*number)?),
         })
     }
@@ -259,17 +281,18 @@ impl Listeners {
     pub(crate) async fn bind(description: &Description) -> Result<Self, Stop> {
         let mut doors = Vec::new();
         for listener in &description.listeners {
-            let way = match listener.ingress {
-                Ingress::Loopback => Way::Loopback,
-                Ingress::Proxy => Way::Proxy(description.trusted_proxies.clone()),
-                Ingress::Tunnel => Way::Tunnel,
-                Ingress::HomeSocket => Way::Home(geteuid().as_raw()),
+            let may = match listener.ingress {
+                Ingress::Loopback | Ingress::Tunnel => May::Anybody,
+                Ingress::Proxy => May::Proxies(description.trusted_proxies.clone()),
+                Ingress::HomeSocket => May::Users(geteuid().as_raw()),
             };
-            let on = On::bind(&listener.at).await?;
+            let (on, ingress) = (On::bind(&listener.at).await?, Some(listener.ingress));
+            let way = Way { ingress, may };
             doors.push(Door { on, way });
         }
         if let Some(bind) = description.host_bind {
-            let (on, way) = (On::bind(&At::Address(bind)).await?, Way::Runners);
+            let (on, may) = (On::bind(&At::Address(bind)).await?, May::Anybody);
+            let way = Way { ingress: None, may };
             doors.push(Door { on, way });
         }
         let limits = description.limits;
@@ -278,8 +301,15 @@ impl Listeners {
 
     /// Lets people in, and the runners of the home's Locus: each listener is
     /// one task of `scope`, and each connection one of `connections`, that
-    /// `answers` answers.
-    pub(crate) fn serve(self, scope: &Scope, connections: &Scope, answers: &Answers) {
+    /// `answers` answers. A runner is taken for gone once
+    /// `leaves` is cancelled, which whoever answers it hears of in no other
+    /// way.
+    pub(crate) fn serve(
+        self,
+        (scope, connections): (&Scope, &Scope),
+        answers: &Answers,
+        leaves: &Token,
+    ) {
         for door in self.doors {
             let name = door.way.name();
             let accepts = Arc::new(Accepts {
@@ -291,55 +321,42 @@ impl Listeners {
                 }),
                 connections: connections.clone(),
                 answers: answers.clone(),
+                leaves: leaves.clone(),
             });
-            let work = move |token: Token| -> BoxFuture<'static, Exit> {
-                let accepts = accepts.clone();
-                Box::pin(async move {
-                    tokio::select! {
-                        () = token.cancelled() => Exit::Done,
-                        never = accepts.each() => match never {},
-                    }
-                })
+            let each = |accepts: Arc<Accepts>, token: Token| async move {
+                tokio::select! {
+                    () = token.cancelled() => Exit::Done,
+                    never = accepts.each() => match never {},
+                }
             };
-            scope.run(name, Box::new(work));
+            scope.run(name, work(accepts, each));
         }
     }
 }
 
 impl Way {
     fn name(&self) -> &'static str {
-        match self {
-            Self::Loopback => "loopback",
-            Self::Proxy(_) => "proxy",
-            Self::Tunnel => "tunnel",
-            Self::Home(_) => "home",
-            Self::Runners => "host",
-        }
+        self.ingress.map_or("host", name_of)
     }
 
-    /// Whether `peer` may come this way, whatever it says.
     fn lets_in(&self, peer: &Peer) -> bool {
-        match (self, peer) {
-            (Self::Proxy(trusted), Peer::Address(peer)) => {
+        match (&self.may, peer) {
+            (May::Anybody, _) => true,
+            (May::Proxies(trusted), Peer::Address(peer)) => {
                 let peer = peer.ip().to_canonical();
                 trusted.iter().any(|it| it.to_canonical() == peer)
             }
-            (Self::Home(own), Peer::Process { uid }) => *uid == 0 || uid == own,
-            (Self::Proxy(_), Peer::Process { .. }) | (Self::Home(_), Peer::Address(_)) => false,
-            (Self::Loopback | Self::Tunnel | Self::Runners, _) => true,
+            (May::Users(own), Peer::Process { uid }) => *uid == 0 || uid == own,
+            (May::Proxies(_), Peer::Process { .. }) | (May::Users(_), Peer::Address(_)) => false,
         }
     }
 
     /// `connection` as what this listener let in.
     fn seals(&self, peer: Peer, connection: Connection) -> LetIn {
-        let ingress = match self {
-            Self::Loopback => Ingress::Loopback,
-            Self::Proxy(_) => Ingress::Proxy,
-            Self::Tunnel => Ingress::Tunnel,
-            Self::Home(_) => Ingress::HomeSocket,
-            Self::Runners => return LetIn::Runner(connection),
-        };
-        LetIn::Asker(AcceptedIngress::seal(ingress, peer, connection))
+        match self.ingress {
+            None => LetIn::Runner(connection),
+            Some(ingress) => LetIn::Asker(AcceptedIngress::seal(ingress, peer, connection)),
+        }
     }
 }
 
@@ -403,6 +420,7 @@ struct Accepts {
     peers: Arc<Peers>,
     connections: Scope,
     answers: Answers,
+    leaves: Token,
 }
 
 impl Accepts {
@@ -434,10 +452,14 @@ impl Accepts {
             };
             let held = Box::new(Held {
                 connection,
+                leaves: way.ingress.is_none().then(|| {
+                    let leaves = self.leaves.clone();
+                    Box::pin(async move { leaves.cancelled().await }) as BoxFuture<'static, ()>
+                }),
                 _places: (room, one),
             });
             let answered = (self.answers)(way.seals(peer, held));
-            self.connections.effect("connection", answered);
+            self.connections.effect(way.name(), answered);
         }
     }
 }

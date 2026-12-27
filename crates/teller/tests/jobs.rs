@@ -13,6 +13,8 @@
 mod canary;
 #[path = "jobs/disclosing.rs"]
 mod disclosing;
+#[path = "jobs/ending.rs"]
+mod ending;
 #[path = "jobs/exchange.rs"]
 mod exchange;
 #[path = "jobs/rules.rs"]
@@ -443,6 +445,9 @@ where
                 if let Some(tell) = tell.take() {
                     let _ = tell.send(done);
                 }
+            } else {
+                // Whoever waits to hear of the first is told that it is gone.
+                tell = None;
             }
         }
     });
@@ -982,7 +987,8 @@ fn a_request_that_ends_too_soon_is_hung_up_on() {
         let job = with(rig.job().await, |job| job.limits.request_bytes = 5);
         let reply = rig.send_as_it_says(job, b"body").await;
         assert_eq!(reply.end, Heard::Cut);
-        let came = String::from_utf8(server.did.await.unwrap()).unwrap();
+        // It is reset, and an upstream may lose by that what it had not read.
+        let came = String::from_utf8(server.did.await.unwrap_or_default()).unwrap();
         assert!(
             came.is_empty() || came.contains("\r\ncontent-length: 5\r\n"),
             "{came}"

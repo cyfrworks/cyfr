@@ -24,8 +24,7 @@ use prima::{
 use sanctum::authority::{CallerKind, StandingKind, tables};
 use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person};
 use sanctum::{
-    Caller, Execution, ExecutionFences, RawCall, RawSubject, RunClaim, Sanctum, SignInAnswer,
-    TurnClaim,
+    Caller, Execution, ExecutionFences, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -159,13 +158,9 @@ impl Homes {
 
         let sanctum = LiveGate.sanctum(parts());
         let people = sanctum.people();
-        let asked = people.challenge(ORIGIN).await.unwrap();
-        let answer = SignInAnswer {
-            signed: alice().passkey_signs(&asked.request),
-            origin: ORIGIN.to_owned(),
-            ingress: Ingress::Loopback,
-        };
-        let session = people.sign_in(answer).await.unwrap();
+        let alice = alice();
+        let session = sanctum::testing::signs_in(&sanctum, &alice, ORIGIN);
+        let session = session.await.unwrap();
         let me = people.session(&session.token, ORIGIN, Ingress::Loopback);
         let me: Caller = me.await.unwrap().into();
         let [run, turn] = working(me.person().unwrap());

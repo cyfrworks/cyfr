@@ -214,6 +214,12 @@ arca::statements! { OpusTables;
         ORDER BY d.due_at, d.standing_id LIMIT 64";
     DUE_AFTER = query "SELECT min(d.due_at) AS due_at FROM opus_due d WHERE d.due_at > :now";
     FIRST_DUE = query "SELECT min(d.due_at) AS due_at FROM opus_due d";
+    // When the first is due of all that is done with nobody there.
+    FIRST_WAKE = query "SELECT min(w.due_at) AS due_at FROM (SELECT min(d.due_at) AS due_at FROM opus_due d
+        UNION ALL SELECT min(s.due_at) AS due_at FROM opus_file_sweeps s) w";
+    // The attempts and the sessions of programs that go on, whoever's they are.
+    AT_WORK = query "SELECT (SELECT count(*) FROM opus_live l WHERE l.ended IS NULL)
+        + (SELECT count(*) FROM opus_attached a WHERE a.ended IS NULL) AS n";
     // What is due later than a time.
     AHEAD = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d
         WHERE d.due_at > :now AND d.standing_id > :standing_id ORDER BY d.standing_id LIMIT 64";

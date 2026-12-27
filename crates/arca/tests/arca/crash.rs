@@ -23,7 +23,7 @@ use prima::task::BoxFuture;
 
 use super::*;
 
-struct Unlimited;
+pub(crate) struct Unlimited;
 
 impl Quota for Unlimited {
     fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
@@ -187,7 +187,10 @@ async fn the_process_that_is_ended() {
     say(format!("opened {}", next.store.generation().get()));
     next.lease.release().await.unwrap();
     drop(opening);
-    say("closed".to_owned());
+    // It is put back from a snapshot, and whoever does that says so.
+    say("declares 1".to_owned());
+    testkit::declare_restore_in(folder, DOMAINS, &clock).unwrap();
+    say("declared 1".to_owned());
 }
 
 /// How long that process has, which is many times what it needs.
@@ -249,13 +252,17 @@ async fn whole(folder: &Folder, how: &str) {
     let mut all = |word: &str| said.remove(word).unwrap_or_default();
     let [opened, keeps, kept, drops, dropped] =
         ["opened", "keeps", "kept", "drops", "dropped"].map(&mut all);
+    let [declares, declared] = ["declares", "declared"].map(|word| !all(word).is_empty());
 
     let clock = testkit::clock();
     let opening = testkit::opening_in(folder, None, DOMAINS, &clock);
     let opening = opening.unwrap_or_else(|why| panic!("{how}: {why:?}"));
     let generation = i64::try_from(opening.store.generation().get()).unwrap();
     assert!(opened.iter().all(|said| *said < generation), "{how}");
-    if !opened.is_empty() {
+    let is_restored = matches!(opening.standing, FileStanding::RestoreDeclared(_));
+    assert!(is_restored || !declared, "{how}");
+    assert!(declares || !is_restored, "{how}");
+    if !opened.is_empty() && !is_restored {
         assert_eq!(opening.standing, FileStanding::Continued, "{how}");
     }
     assert_eq!(opening.store.reserve(), ReserveState::Ok, "{how}");

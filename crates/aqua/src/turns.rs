@@ -6,6 +6,7 @@
 //! first end that is committed is its end.
 
 use std::collections::VecDeque;
+use std::sync::atomic::AtomicU64;
 
 use aqua_core::{
     BrainRequest, CallId, CardSpec, Decision, Delta, EndReason, Message, NewMessage, OwnThreadKind,
@@ -54,6 +55,8 @@ pub(crate) struct Carrying {
     pub(crate) standing: Option<StandingId>,
     /// Of this carrying of it. Whoever takes the turn over has the next.
     pub(crate) fence: Generation,
+    /// How many steps this carrying has landed.
+    pub(crate) landed: AtomicU64,
 }
 
 /// A turn that has begun, and what keeps it somebody's until it is carried
@@ -391,6 +394,7 @@ impl Turns<'_, '_, '_> {
             person: turn.person,
             standing: turn.standing,
             fence: turn.fence,
+            landed: AtomicU64::new(0),
         }
     }
 
