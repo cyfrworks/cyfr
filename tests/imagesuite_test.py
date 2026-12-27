@@ -952,13 +952,23 @@ class V2Compose(unittest.TestCase):
         self.assertIn("LOCUS_RUNTIME_HOST_API_URL=http://${CYFR_NET:-172.16.241}.2:4300", shipped)
         self.assertIn("CYFR_GUARD_HOST_API=${CYFR_NET:-172.16.241}.2:4300", shipped)
         for rel in (
-            os.path.join("locus-runtime-image", "compose.runtime.yml"),
-            os.path.join("locus-backends-image", "compose.roles.yml"),
+            os.path.join("locus-runtime-image", "compose.runtime.v2.yml"),
+            os.path.join("locus-backends-image", "compose.roles.v2.yml"),
         ):
             with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
                 text = handle.read()
             self.assertIn("LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}", text)
             self.assertIn("- CYFR_GUARD_HOST_API=", text)
+        with open(os.path.join(TESTS, "builder-image", "compose.builds.v2.yml"), encoding="utf-8") as handle:
+            builds_v2 = handle.read()
+        self.assertIn("CYFR_HOST_API_PORT=${CYFR_HOST_API_PORT:-4000}", builds_v2)
+        for rel, forbidden in (
+            (os.path.join("locus-runtime-image", "compose.runtime.yml"), "- CYFR_GUARD_HOST_API="),
+            (os.path.join("locus-backends-image", "compose.roles.yml"), "- CYFR_GUARD_HOST_API="),
+            (os.path.join("builder-image", "compose.builds.yml"), "- CYFR_HOST_API_PORT="),
+        ):
+            with open(os.path.join(TESTS, rel), encoding="utf-8") as handle:
+                self.assertNotIn(forbidden, handle.read())
 
     def test_ci_teardown_log_dump_scrubs_registered_secrets(self):
         import io

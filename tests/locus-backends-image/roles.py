@@ -157,6 +157,8 @@ class RolesStack(Stack):
     def compose(self, *args, check=True, env=None):
         files = [self.base_compose(), os.path.join(HERE, "compose.backends.yml"),
                  os.path.join(HERE, "compose.roles.yml")]
+        if imagesuite.is_v2():
+            files.append(os.path.join(HERE, "compose.roles.v2.yml"))
         return run("docker", "compose", "--project-name", self.project, "--project-directory", self.project_dir,
                    *[arg for file in files for arg in ("-f", file)], *args, env=env or self.env(), check=check)
 

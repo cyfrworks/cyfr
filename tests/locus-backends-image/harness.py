@@ -89,6 +89,7 @@ SERVICE = RELEASE["service"]
 GUARD = RELEASE["guard"]
 NETWORK = RELEASE["network"]
 PORT = ROLE["port"]
+RUNTIME_PORT = next(r["port"] for r in _TABLE["roles"] if r["name"] == "runtime")
 POOL_FIRST, POOL_LAST = ROLE["first_uid"], ROLE["last_uid"]
 ENDPOINT_ADDRESS = RELEASE["endpoint_address"]
 HOST_API_ADDRESS = RELEASE["host_api_address"]

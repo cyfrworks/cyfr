@@ -215,6 +215,8 @@ class Stack(imagesuite.Stack):
 
     def compose(self, *args, check=True):
         files = [self.base_compose(), os.path.join(HERE, "compose.builds.yml")]
+        if imagesuite.is_v2():
+            files.append(os.path.join(HERE, "compose.builds.v2.yml"))
         if not self.writable_cgroups:
             files.append(os.path.join(HERE, "compose.no-writable-cgroups.yml"))
         if self.names:

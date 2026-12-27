@@ -81,9 +81,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    ENDPOINT_ADDRESS, HERE, HOST_API_ADDRESS, MCP_VERSION, POOL_FIRST, POOL_LAST, PROBE, ROOT, ROUTES, STATUSES,
-    VERSION, Controller, Stack, eventually, expect, backend_environ, owner_of, post, probe, require_docker, run,
-    wire_json,
+    ENDPOINT_ADDRESS, HERE, HOST_API_ADDRESS, MCP_VERSION, POOL_FIRST, POOL_LAST, PORT, PROBE, ROOT, ROUTES,
+    RUNTIME_PORT, SERVICE, STATUSES, VERSION, Controller, Stack, eventually, expect, backend_environ, owner_of,
+    post, probe, require_docker, run, wire_json,
 )
 import imagesuite  # noqa: E402
 
@@ -653,14 +653,14 @@ class CyfrdStack(Stack):
             "trusted_proxies": [f"{imagesuite.v2_net()}.129"],
             "prism": "/usr/share/cyfr/prism",
             "seed": "/usr/share/cyfr/seed",
-            "locus": {
-                "worker": "http://locus:4200",
+            SERVICE: {
+                "worker": f"http://{SERVICE}:{RUNTIME_PORT}",
                 "service": "wrk_locus",
                 "host_api": f"http://{HOST_API_ADDRESS}:4300",
                 "host_bind": f"{HOST_API_ADDRESS}:4300",
                 "secret": self.runtime_secret.hex(),
                 "backends": {
-                    "url": "http://locus:4101",
+                    "url": f"http://{SERVICE}:{PORT}",
                     "secret": self.key.hex(),
                 },
             },

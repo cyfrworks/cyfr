@@ -8,16 +8,7 @@
 # forwards into each role's space, beside the backends' port the backends
 # overlay publishes.
 services:
-  locus:
-    environment:
-      - LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:?set LOCUS_RUNTIME_HOST_API_URL}
   locus-guard:
-    environment:
-      # The test control plane listens on the host bridge gateway (off the locus
-      # island subnet), which the private runtime role reaches directly and
-      # which parseHostAPI refuses as CYFR_GUARD_HOST_API; clear the shipped
-      # island host-API rule since no cyfrd runs on the island here.
-      - CYFR_GUARD_HOST_API=
     ports:
       - "127.0.0.1::4100"
       - "127.0.0.1::4200"

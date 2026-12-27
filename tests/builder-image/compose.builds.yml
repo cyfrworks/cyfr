@@ -46,9 +46,7 @@ services:
   cyfr-stand-in:
     image: ${BUILDER_IMAGE:?set BUILDER_IMAGE}
     pull_policy: never
-    entrypoint: ["node", "-e", "const h = require('http'); const p = Number(process.env.CYFR_HOST_API_PORT || 4000); for (const port of new Set([4000, p])) h.createServer((q, s) => s.end('stand-in')).listen(port, '::')"]
-    environment:
-      - CYFR_HOST_API_PORT=${CYFR_HOST_API_PORT:-4000}
+    entrypoint: ["node", "-e", "require('http').createServer((q, s) => s.end('stand-in')).listen(4000, '::')"]
     cap_drop:
       - ALL
     read_only: true
