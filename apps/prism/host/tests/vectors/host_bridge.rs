@@ -18,6 +18,7 @@ use prism_host::bridge::{
     MAX_MESSAGE_DEPTH, MAX_PATH_CHARS, MAX_PICKED, MAX_PICKED_BYTES, MAX_PICKED_TOGETHER, Payload,
     Picked, Refused, Reply, Saved, is_within_a_pick,
 };
+use prism_host::catalog::Catalog;
 use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _};
 use prism_host::links::MAX_ADDRESS_CHARS;
@@ -27,8 +28,8 @@ use prism_host::refusals::Fault;
 use prism_host::sync::State;
 use prism_host::system::GUARD_MS;
 use prism_host::testkit::{
-    CATALOG, CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence,
-    following, wait_for,
+    CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, following,
+    wait_for,
 };
 use prism_host::transport::Net;
 use semver::Version;
@@ -64,7 +65,7 @@ fn fault(reason: &Json) -> Fault {
 
 /// A bridge in its first session, whose home it agrees with.
 fn agreed() -> Bridge {
-    let mut bridge = Bridge::new(CATALOG);
+    let mut bridge = Bridge::new(Catalog::GENERATED);
     assert!(bridge.raise(1).is_empty());
     bridge.enable();
     bridge
@@ -289,13 +290,13 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
 
     let catalog = vectors.section("catalog");
     for (name, says) in catalog["operations"].as_object().unwrap() {
-        let declared = CATALOG.operation(name).expect(name);
+        let declared = Catalog::GENERATED.operation(name).expect(name);
         let door = if declared.http { "http" } else { "sync" };
         let says_it = json!({"kernel_only": declared.kernel_only, "door": door});
         assert_eq!(*says, says_it, "{name}");
     }
     for (name, says) in catalog["streams"].as_object().unwrap() {
-        let declared = CATALOG.stream(name).expect(name);
+        let declared = Catalog::GENERATED.stream(name).expect(name);
         let says_it = json!({"kernel_only": declared.kernel_only, "lane": lane(declared.lane)});
         assert_eq!(*says, says_it, "{name}");
     }
@@ -452,7 +453,7 @@ fn from_home(bridge: &mut Bridge, it: &'static Json) -> Option<Payload> {
 fn an_exchange_goes_as_it_is_written() {
     const HAPPENS: [&str; 6] = ["app", "session", "agrees", "shut", "home", "host"];
     for exchange in vectors().cases("exchanges") {
-        let mut bridge = Bridge::new(CATALOG);
+        let mut bridge = Bridge::new(Catalog::GENERATED);
         for (why, step) in steps(exchange) {
             let told = match kind_of(step, &HAPPENS) {
                 ("app", _) => {
@@ -540,7 +541,7 @@ impl Host {
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let keys = prism_host::testkit::signed_in(&holder, &watch);
         let homes = Homes::new(
-            CATALOG,
+            Catalog::GENERATED,
             Version::new(2, 1, 0),
             Arc::new(FakeDraw::default()),
             keys,

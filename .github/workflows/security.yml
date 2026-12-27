@@ -194,6 +194,10 @@ jobs:
       - name: Check workspace dependencies against RustSec
         run: cargo deny --locked check advisories
 
+      # Of a lockfile of its own, by its own deny.toml.
+      - name: Check the native client's dependencies against RustSec
+        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories
+
   security-scan-harness:
     name: Security Scan Wrapper Tests
     runs-on: ubuntu-latest

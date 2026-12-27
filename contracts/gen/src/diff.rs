@@ -19,6 +19,11 @@ use crate::load::{self, ADMISSION, AUTHORITY, CATALOG, yaml};
 /// The fields of an operation and of a stream that decide who may call.
 const FIELDS: [&str; 5] = ["owner", "planes", "caller", "scope", "kernel_only"];
 
+/// What a stream alone has that decides: its lane is what it goes before, and
+/// one of `system` waits for no credit of its reader's and outlives a restart
+/// of its home.
+const STREAM_FIELDS: [&str; 1] = ["lane"];
+
 /// Those an operation alone has: what it does, what it takes and what is
 /// kept of it. Each is with what a catalog that leaves it out means.
 fn operation_fields() -> [(&'static str, Value); 9] {
@@ -293,6 +298,9 @@ fn deciding(name: &str, entry: &Value) -> Vec<(String, Value)> {
     if name.starts_with("operation ") {
         fields.extend(operation_fields().map(|(field, default)| (field.to_owned(), default)));
     }
+    if name.starts_with("stream ") {
+        fields.extend(STREAM_FIELDS.map(|field| (field.to_owned(), Value::Null)));
+    }
     fields
 }
 
@@ -417,6 +425,36 @@ $defs:
         assert_eq!(since(THREAD, &by_a_turn("none")), [first]);
         let added = report(&Entries::new(), &of(&by_a_turn("scoped"), TABLE));
         assert!(added.contains(" turn_approval=scoped "), "{added}");
+    }
+
+    /// A stream's lane decides, whichever it was and whichever it is, and
+    /// how much of it is kept does not.
+    #[test]
+    fn the_lane_of_a_stream_is_authority() {
+        let stream = |lane: &str, items: u32| {
+            let said = format!(
+                "streams:\n  thread.events:\n    summary: What is said.\n    lane: {lane}\n    \
+                 replay_window: {{ items: {items} }}\n$defs:\n"
+            );
+            of(&THREAD.replace("$defs:\n", &said), TABLE)
+        };
+        for (from, to) in [
+            ("bulk", "system"),
+            ("system", "interactive"),
+            ("interactive", "bulk"),
+        ] {
+            let line = format!("authority  changed  stream thread.events  lane: {from} -> {to}");
+            assert_eq!(since(&stream(from, 1), &stream(to, 1)), [line]);
+        }
+        assert_eq!(
+            since(&stream("bulk", 1), &stream("bulk", 2)),
+            ["other      changed  stream thread.events  replay_window"]
+        );
+        let added = report(&of(THREAD, TABLE), &stream("system", 1));
+        assert!(
+            added.contains("stream thread.events  owner=aqua lane=system\n"),
+            "{added}"
+        );
     }
 
     #[test]

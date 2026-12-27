@@ -4,9 +4,9 @@
 name: V2 fast product
 
 # What every pull request has to pass, in under five minutes: the generated
-# files, the workspace's structure, and the crates and parts of Prism it
-# touches. v2-kernel-fortress.yml adds to it for a change that could mint
-# authority.
+# files, the workspace's structure, and the crates, the parts of Prism and the
+# native client it touches. v2-kernel-fortress.yml adds to it for a change
+# that could mint authority.
 #
 # No path is filtered here. `workspace-check lane` reads the change first and
 # the jobs after it run by what it answers, so a path nobody thought of is
@@ -45,7 +45,14 @@ jobs:
       lane: ${{ steps.change.outputs.lane }}
       packages: ${{ steps.change.outputs.packages }}
       suites: ${{ steps.change.outputs.suites }}
-      run_prism: ${{ contains(steps.change.outputs.suites, 'prism-') }}
+      run_prism: >-
+        ${{ contains(format(' {0} ', steps.change.outputs.suites), ' prism-kernel ')
+        || contains(format(' {0} ', steps.change.outputs.suites), ' prism-rings ')
+        || contains(format(' {0} ', steps.change.outputs.suites), ' prism-app ')
+        || contains(format(' {0} ', steps.change.outputs.suites), ' prism-sdk ') }}
+      run_prism_native: >-
+        ${{ github.event_name == 'push'
+        || contains(format(' {0} ', steps.change.outputs.suites), ' prism-native ') }}
     env: &linker
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/v2/measure/linker.sh
       CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
@@ -215,23 +222,63 @@ jobs:
       - *checkout
       - *rust
 
-      - name: Set out cargo-deny
+      - &cargo-deny-cache
+        name: Set out cargo-deny
         id: cargo-deny
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-deny
           key: ${{ runner.os }}-cargo-deny-0.22.3
 
-      - name: Set up cargo-deny
+      - &cargo-deny
+        name: Set up cargo-deny
         if: steps.cargo-deny.outputs.cache-hit != 'true'
         run: cargo install cargo-deny --version 0.22.3 --locked
 
       - name: Check dependency bans, licences and sources
         run: cargo deny --locked check bans licenses sources
 
+  # The native client's own workspace, both crates of it: a command that names
+  # none is of the host alone (apps/prism/Cargo.toml). The shell is compiled
+  # nowhere else, since scripts/v2/stages.tsv runs where no WebView library is
+  # installed.
+  prism-native:
+    name: Prism's native client
+    needs: classify
+    if: needs.classify.outputs.run_prism_native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *rust
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
+
+      # GTK and the rest of what the shell links are what it depends on.
+      - name: Set up the WebView library the shell is built with
+        run: |
+          scripts/ci/retry.sh sudo apt-get update
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+
+      - name: Lint the host and the shell
+        run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
+
+      - name: Compile their tests
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace --no-run
+
+      - name: Test them
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
+
+      - *cargo-deny-cache
+      - *cargo-deny
+
+      - name: Check its dependency bans, licences and sources
+        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
+
   verdict:
     name: Fast product verdict
-    needs: [classify, crates, prism, dependency-policy]
+    needs: [classify, crates, prism, prism-native, dependency-policy]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -243,11 +290,15 @@ jobs:
           DEPENDENCY_POLICY: ${{ needs.dependency-policy.result }}
           RUN_PRISM: ${{ needs.classify.outputs.run_prism }}
           PRISM: ${{ needs.prism.result }}
+          RUN_PRISM_NATIVE: ${{ needs.classify.outputs.run_prism_native }}
+          PRISM_NATIVE: ${{ needs.prism-native.result }}
         run: |
-          printf 'classify=%s crates=%s dependency-policy=%s run-prism=%s prism=%s\n' \
-            "$CLASSIFY" "$CRATES" "$DEPENDENCY_POLICY" "$RUN_PRISM" "$PRISM"
+          printf 'classify=%s crates=%s dependency-policy=%s run-prism=%s prism=%s run-prism-native=%s prism-native=%s\n' \
+            "$CLASSIFY" "$CRATES" "$DEPENDENCY_POLICY" "$RUN_PRISM" "$PRISM" "$RUN_PRISM_NATIVE" "$PRISM_NATIVE"
           [ "$CLASSIFY:$CRATES:$DEPENDENCY_POLICY" = success:success:success ] || exit 1
-          case "$RUN_PRISM:$PRISM" in
-            true:success|false:skipped) ;;
-            *) exit 1 ;;
-          esac
+          for job in "$RUN_PRISM:$PRISM" "$RUN_PRISM_NATIVE:$PRISM_NATIVE"; do
+            case "$job" in
+              true:success|false:skipped) ;;
+              *) exit 1 ;;
+            esac
+          done

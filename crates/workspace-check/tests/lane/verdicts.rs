@@ -5,7 +5,11 @@ use std::process::Command;
 
 use serde_yaml_ng::Value;
 
-fn verdict(workflow: &str, required: &[(&str, &str)], conditional: (&str, &str, &str, &str)) {
+/// A job that runs when it is selected: its id, the output of `classify` that
+/// says so, and what the verdict knows the two by.
+type Conditional<'a> = (&'a str, &'a str, &'a str, &'a str);
+
+fn verdict(workflow: &str, required: &[(&str, &str)], conditional: &[Conditional]) {
     let workflow: Value = serde_yaml_ng::from_str(workflow).unwrap();
     let jobs = workflow["jobs"].as_mapping().unwrap();
     let verdict = &jobs["verdict"];
@@ -17,51 +21,58 @@ fn verdict(workflow: &str, required: &[(&str, &str)], conditional: (&str, &str, 
             .all(|job| job == "verdict" || needs.contains(job))
     );
 
-    let (job, selection, selected, result) = conditional;
+    // Each job is one or the other, so none is waited for and not judged.
+    assert_eq!(needs.len(), required.len() + conditional.len());
     let step = &verdict["steps"][0];
-    assert_eq!(
-        jobs[job]["if"],
-        format!("needs.classify.outputs.{selection} == 'true'")
-    );
-    assert_eq!(
-        step["env"][selected],
-        format!("${{{{ needs.classify.outputs.{selection} }}}}")
-    );
-    assert_eq!(
-        step["env"][result],
-        format!("${{{{ needs.{job}.result }}}}")
-    );
+    for (job, selection, selected, result) in conditional {
+        assert_eq!(
+            jobs[*job]["if"],
+            format!("needs.classify.outputs.{selection} == 'true'")
+        );
+        assert_eq!(
+            step["env"][*selected],
+            format!("${{{{ needs.classify.outputs.{selection} }}}}")
+        );
+        assert_eq!(
+            step["env"][*result],
+            format!("${{{{ needs.{job}.result }}}}")
+        );
+    }
     for (id, env) in required {
         assert_eq!(step["env"][env], format!("${{{{ needs.{id}.result }}}}"));
     }
 
-    let run = |run_selected: &str, state: &str, wrong: Option<(&str, &str)>| {
+    // What passes, but for `wrong`: every job there has to be, and the others
+    // as `all` has them.
+    let run = |all: (&str, &str), wrong: &[(&str, &str)]| {
         let mut command = Command::new("bash");
         command
             .args(["-c", step["run"].as_str().unwrap()])
-            .env(selected, run_selected)
-            .env(result, state)
             .envs(required.iter().map(|(_, env)| (*env, "success")));
-        if let Some((env, state)) = wrong {
-            command.env(env, state);
+        for (.., selected, result) in conditional {
+            command.env(selected, all.0).env(result, all.1);
         }
+        command.envs(wrong.iter().copied());
         command.output().unwrap().status.success()
     };
-    for (selection, passing) in [("true", "success"), ("false", "skipped"), ("", "")] {
-        for result in ["success", "skipped", "failure", "cancelled", ""] {
-            assert_eq!(
-                run(selection, result, None),
-                !selection.is_empty() && result == passing,
-                "{job}: selected={selection:?}, result={result:?}"
-            );
+    let (ran, passed_over) = (("true", "success"), ("false", "skipped"));
+    for all in [ran, passed_over] {
+        assert!(run(all, &[]), "{all:?}");
+        for (job, _, selected, result) in conditional {
+            for (selection, passing) in [ran, passed_over, ("", "")] {
+                for state in ["success", "skipped", "failure", "cancelled", ""] {
+                    assert_eq!(
+                        run(all, &[(selected, selection), (result, state)]),
+                        !selection.is_empty() && state == passing,
+                        "{job}: selected={selection:?}, result={state:?}, the others {all:?}"
+                    );
+                }
+            }
         }
-    }
-    for (_, env) in required {
-        for state in ["skipped", "failure", "cancelled", ""] {
-            assert!(
-                !run("false", "skipped", Some((env, state))),
-                "{env}: {state:?}"
-            );
+        for (_, env) in required {
+            for state in ["skipped", "failure", "cancelled", ""] {
+                assert!(!run(all, &[(env, state)]), "{env}: {state:?}");
+            }
         }
     }
 }
@@ -75,7 +86,15 @@ fn the_fast_product_verdict_requires_every_selected_job() {
             ("crates", "CRATES"),
             ("dependency-policy", "DEPENDENCY_POLICY"),
         ],
-        ("prism", "run_prism", "RUN_PRISM", "PRISM"),
+        &[
+            ("prism", "run_prism", "RUN_PRISM", "PRISM"),
+            (
+                "prism-native",
+                "run_prism_native",
+                "RUN_PRISM_NATIVE",
+                "PRISM_NATIVE",
+            ),
+        ],
     );
 }
 
@@ -84,7 +103,7 @@ fn the_kernel_fortress_verdict_requires_every_selected_job() {
     verdict(
         include_str!("../../../../.github/workflows/v2-kernel-fortress.yml"),
         &[("classify", "CLASSIFY")],
-        ("suites", "run_suites", "RUN_SUITES", "SUITES"),
+        &[("suites", "run_suites", "RUN_SUITES", "SUITES")],
     );
 }
 
@@ -143,6 +162,7 @@ fn the_fortress_selects_only_suites_it_can_run() {
     };
     assert_eq!(selected(lane.trim(), prism_suites), "suites=\n");
     assert_eq!(selected("fast", "prism-sdk prism-kernel"), "suites=\n");
+    assert_eq!(selected("fast", "prism-native"), "suites=\n");
     assert_eq!(selected("fast", "keeper-extra"), "suites=\n");
     assert_eq!(selected("fast", "prism-app runner"), "suites=runner\n");
     assert_eq!(

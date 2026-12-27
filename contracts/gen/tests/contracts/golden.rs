@@ -24,14 +24,19 @@ fn family() -> Family {
 
 #[test]
 fn every_shape_is_written_as_it_was() {
-    let fragments = emit::all(&[family()]).unwrap();
-    let mut held = 0;
-    for (path, golden) in [
+    let family = [family()];
+    let fragments = emit::all(&family).unwrap();
+    let digest = format!("sha256:{}", "0a".repeat(32));
+    let native = emit::native::fragments(&family, &digest);
+    let each = [
         ("crates/aqua/src/gen/note.rs", "types.rs"),
         ("crates/cyfrd/src/gen/roster/note.rs", "roster.rs"),
         ("web/prism/app/src/gen/note.ts", "app.ts"),
         ("web/prism/kernel/src/gen/allow/note.ts", "allow.ts"),
-    ] {
+    ];
+    let whole = [("apps/prism/host/src/gen/catalog.rs", "native.rs")];
+    let written = each.iter().map(|it| (it, &fragments));
+    for (&(path, golden), fragments) in written.chain(whole.iter().map(|it| (it, &native))) {
         let written = &fragments[path];
         let at = Path::new(env!("CARGO_TARGET_TMPDIR")).join(golden);
         std::fs::write(&at, written).unwrap();
@@ -40,10 +45,10 @@ fn every_shape_is_written_as_it_was() {
             "{path} is not what {GOLDEN}/{golden} says it was. If it should be, copy {} there.",
             at.display()
         );
-        held += 1;
     }
     // The fifth is examples, which the next test holds to their schemas.
-    assert_eq!(fragments.len(), held + 1);
+    assert_eq!(fragments.len(), each.len() + 1);
+    assert_eq!(native.len(), whole.len());
 }
 
 /// The examples are made by one reading of a type and judged here by another.

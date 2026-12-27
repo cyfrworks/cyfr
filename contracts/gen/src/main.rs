@@ -45,10 +45,14 @@ fn main() -> ExitCode {
     }
 }
 
-/// All that is generated: each family's fragments, and the digest of them all.
+/// All that is generated: each family's fragments, and of them all the digest
+/// and the native host's table.
 fn fragments(root: &Path) -> Result<Fragments, String> {
-    let mut fragments = emit::all(&load::catalog(root)?)?;
-    fragments.extend(digest::fragments(&load::digest(root)?));
+    let families = load::catalog(root)?;
+    let digest = load::digest(root)?;
+    let mut fragments = emit::all(&families)?;
+    fragments.extend(digest::fragments(&digest));
+    fragments.extend(emit::native::fragments(&families, &digest));
     Ok(fragments)
 }
 

@@ -7,13 +7,12 @@ use serde_json::Value as Json;
 
 use super::*;
 use crate::assets::Media;
-use crate::testkit::CATALOG;
 
 const THREAD: &str = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 const MESSAGE: &str = "msg_01a09fee-045b-770b-b745-a62792bb8798";
 
 fn bridge() -> Bridge {
-    let mut bridge = Bridge::new(CATALOG);
+    let mut bridge = Bridge::new(Catalog::GENERATED);
     assert!(bridge.raise(1).is_empty());
     bridge.enable();
     bridge
@@ -359,7 +358,7 @@ fn numbers_rise_and_the_rest_name_one_that_is_open() {
 
 #[test]
 fn a_message_of_another_epoch_does_nothing() {
-    let mut bridge = Bridge::new(CATALOG);
+    let mut bridge = Bridge::new(Catalog::GENERATED);
     assert_eq!(
         fault(said(&mut bridge, &op(1, "message.send"))),
         Fault::EpochOver
