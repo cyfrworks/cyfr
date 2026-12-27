@@ -11,7 +11,7 @@ use rusqlite::params;
 
 use crate::db::{Db, Site};
 use crate::domain::{BlobColumn, DomainSpec, Migration, SearchIndex, Table};
-use crate::guard::{Mode, OWN, SCOPE, owner};
+use crate::guard::{Mode, OWN, SCOPE, SHADOWS, owner};
 use crate::sql;
 
 /// What Arca's own migrations are recorded as.
@@ -165,32 +165,39 @@ pub(crate) fn pending(
     Ok(left.collect())
 }
 
-/// What there is in a file by its kind, its name and the table it is on, and
-/// each column of a table: what migrations make, and not what Arca makes
-/// again by itself (`index`).
-fn made(db: &Db) -> rusqlite::Result<BTreeSet<[String; 3]>> {
+/// Every table, index and trigger there is, by its kind and its name, and what
+/// the text says that made it: its columns and every key and constraint. What
+/// Arca makes again by itself is not among them (`index`).
+fn made(db: &Db) -> rusqlite::Result<BTreeMap<String, Vec<String>>> {
     let indexes = indexes(db)?;
-    let own = |name: &str| name.starts_with(HELD) || indexes.iter().any(|it| name.starts_with(it));
-    let there = "SELECT type, name, tbl_name FROM main.sqlite_schema \
+    let own = |kind: &str, name: &str| {
+        let is_part = |rest: &str| {
+            let shadow = rest.strip_prefix('_');
+            rest.is_empty()
+                || TRIGGERS.contains(&rest)
+                || shadow.is_some_and(|it| SHADOWS.contains(&it))
+        };
+        let mut parts = indexes
+            .iter()
+            .filter_map(|index| name.strip_prefix(&**index));
+        kind == "index" && name.starts_with(HELD) || parts.any(is_part)
+    };
+    let there = "SELECT type, name, sql FROM main.sqlite_schema \
                  WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
     let there = db.rows(there, [], |row| {
-        Ok([row.get::<_, String>(0)?, row.get(1)?, row.get(2)?])
+        let [kind, name, made] = [row.get::<_, String>(0)?, row.get(1)?, row.get(2)?];
+        Ok((kind, name, made))
     })?;
-    let mut made: BTreeSet<_> = there.into_iter().filter(|it| !own(&it[1])).collect();
-    let tables: Vec<_> = made.iter().filter(|it| it[0] == "table").cloned().collect();
-    for [_, table, _] in tables {
-        for Column { name, kind, .. } in columns(db, &table)? {
-            made.insert([format!("column of {kind}"), name, table.clone()]);
-        }
-    }
-    Ok(made)
+    let there = there.into_iter().filter(|(kind, name, _)| !own(kind, name));
+    let there = there.map(|(kind, name, made)| (format!("{kind} {name}"), sql::spelled(&made)));
+    Ok(there.collect())
 }
 
-/// Fails unless `db`, which has not had `pending`, is a file of an earlier
-/// release: of each domain it had the first migrations there are, and it is
-/// as those make it. One that lacks another, or has what one made that it
-/// does not say it had, is a file of none.
-pub(crate) fn earlier(
+/// Fails unless `db`, which has not had `pending`, is as the migrations it
+/// says it had make it, whether they are all there are or those of an earlier
+/// release: the first ones of each domain, and nothing that is there or is
+/// not but by them.
+pub(crate) fn as_made(
     db: &Db,
     domains: &[DomainSpec],
     pending: &[(&'static str, i64, &'static Migration)],
@@ -216,21 +223,16 @@ pub(crate) fn earlier(
         ran.map_err(|why| Problem::new(migration.name, why))?;
     }
     let (is, was) = (made(db).map_err(unread)?, made(&alike).map_err(unread)?);
-    match is.symmetric_difference(&was).next() {
-        None => Ok(()),
-        Some(one) => {
-            let [kind, name, table] = one;
-            let how = if is.contains(one) {
-                "is there, and no migration it had makes it"
-            } else {
-                "is not there, and a migration it had makes it"
-            };
-            Err(Problem::new(
-                "migrations",
-                format!("{kind} {name} of {table} {how}"),
-            ))
-        }
+    for what in is.keys().chain(was.keys()) {
+        let how = match (is.get(what), was.get(what)) {
+            (Some(one), Some(other)) if one == other => continue,
+            (Some(_), Some(_)) => "is not as the migrations it had make it",
+            (Some(_), None) => "is there, and no migration it had makes it",
+            (None, _) => "is not there, and a migration it had makes it",
+        };
+        return Err(Problem::new("migrations", format!("{what} {how}")));
     }
+    Ok(())
 }
 
 /// Runs one migration and records it, in the transaction that is open.

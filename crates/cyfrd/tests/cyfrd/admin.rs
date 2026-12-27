@@ -340,6 +340,57 @@ fn a_home_is_checked_and_stays_as_it_is() {
     );
 }
 
+/// A home as this release makes it and one of a release before Emissary's
+/// tables, each with something of it damaged by hand.
+#[test]
+fn a_home_of_this_release_or_an_earlier_one_is_checked_as_it_was_made() {
+    let place = Place::new();
+    let _teller = teller(&place.at("run/teller.sock"));
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    let started = Started::open(&place, &description);
+    started.tells(Signal::TERM);
+    assert_eq!(started.ended().0, 0);
+    let (home, file) = (place.at("home"), place.at("home/home.db"));
+    let by_hand = |sql: &str| arca::testkit::by_hand(&home, sql);
+    let made = "SELECT sql FROM sqlite_schema WHERE name = 'compendium_sources'";
+    let made = arca::testkit::read_by_hand(&home, made)[0][0].1.clone();
+    let loose = made.strip_suffix(" STRICT").expect("it is STRICT");
+    let loose = format!("DROP TABLE compendium_sources; {loose}");
+    let dangles = "INSERT INTO compendium_sources (athanor_id, entry, revision, files_digest, \
+                   files_holder, files_bytes) VALUES ('ath', 'r:local.a', 1, 'sha256:00', 'one', 1)";
+    for earlier in [false, true] {
+        if earlier {
+            by_hand(
+                "DROP TABLE emissary_bridge_cursors; DROP TABLE emissary_bot_cursors; \
+                 DELETE FROM migrations WHERE domain = 'emissary_'",
+            );
+        }
+        let whole = asks("check", &description);
+        assert_eq!((whole.code, &*whole.said), (0, ""), "{earlier}");
+        let before = std::fs::read(&file).unwrap();
+        for (breaks, names) in [
+            (&*loose, "compendium_sources"),
+            (dangles, "compendium_sources"),
+            (
+                "ALTER TABLE compendium_sources DROP COLUMN forked_from",
+                "compendium_sources",
+            ),
+            ("DROP INDEX blobs_payer", "blobs_payer"),
+        ] {
+            by_hand(breaks);
+            let broken = asks("check", &description);
+            assert_eq!((broken.code, &*broken.out), (78, ""), "{earlier}: {breaks}");
+            assert!(broken.said.contains(names), "{}", broken.said);
+            std::fs::write(&file, &before).unwrap();
+        }
+    }
+    // The earlier one is brought to this release by its next opening.
+    let started = Started::open(&place, &description);
+    started.tells(Signal::TERM);
+    assert_eq!(started.ended().0, 0);
+    assert_eq!(asks("check", &description).code, 0);
+}
+
 /// As `cyfr-hostd` asks: told by a pipe that holds the description and
 /// nothing else, whose other descriptors nobody handed over, and with nothing
 /// in the environment.

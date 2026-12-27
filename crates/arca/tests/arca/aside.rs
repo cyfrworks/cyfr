@@ -255,9 +255,9 @@ async fn a_file_whose_migrations_are_not_what_made_it_is_not_whole() {
     );
     testkit::by_hand(&folder, "DROP INDEX note_books_title");
     let (_, why) = checked().expect("a column is there that no migration it had makes");
-    assert!(
-        why.starts_with("column of TEXT colour of note_books is there"),
-        "{why}"
+    assert_eq!(
+        why,
+        "table note_books is not as the migrations it had make it"
     );
     testkit::by_hand(&folder, "ALTER TABLE note_books DROP COLUMN colour");
     assert_eq!(checked(), None);
@@ -290,11 +290,110 @@ async fn a_file_of_an_earlier_release_is_whole() {
     }
 }
 
+/// Of this release and of an earlier one. Each opens or is refused by whoever
+/// would serve it, and is not told to be whole either way.
+#[tokio::test]
+async fn a_file_that_is_not_as_its_migrations_make_it_is_not_whole() {
+    // A note that has a blob, on a home before the last migration of notes.
+    let (now, earlier) = (closed().await, closed().await);
+    testkit::by_hand(
+        &earlier.0,
+        "DROP INDEX note_books_title; ALTER TABLE note_books DROP COLUMN colour; \
+         DELETE FROM migrations WHERE domain = 'note_' AND number = 2",
+    );
+    let marks = "scope_id TEXT NOT NULL, seq INTEGER NOT NULL, mark TEXT NOT NULL, \
+                 PRIMARY KEY (scope_id, seq, mark)";
+    let to_items = "FOREIGN KEY (scope_id, seq) REFERENCES note_items (scope_id, seq)";
+    let remade = |made: String| format!("DROP TABLE note_marks; CREATE TABLE note_marks ({made}");
+    let cascades = format!("{marks}, {to_items} ON DELETE CASCADE)");
+    let not_as = "is not as the migrations it had make it";
+    for (folder, clock) in [&now, &earlier] {
+        let checked = || match check_in(folder, DOMAINS, clock) {
+            Ok(()) => None,
+            Err(OpenError::Refused { statement, why }) => Some(format!("{statement}: {why}")),
+            Err(other) => panic!("{other:?}"),
+        };
+        assert_eq!(checked(), None);
+        let breaks = |sql: &str| {
+            let (whole, kept) = (folder.join("home.db"), folder.join("kept"));
+            std::fs::copy(&whole, &kept).unwrap();
+            testkit::by_hand(folder, sql);
+            let why = checked();
+            std::fs::rename(&kept, &whole).unwrap();
+            why.unwrap_or_else(|| panic!("with {sql} it is told to be whole"))
+        };
+        for (sql, why) in [
+            // As it was, but for one thing it holds its rows to.
+            (
+                remade(cascades.clone()),
+                format!("table note_marks {not_as}"),
+            ),
+            (
+                remade(format!("{marks}, {to_items}) STRICT")),
+                format!("table note_marks {not_as}"),
+            ),
+            (
+                remade(format!("{cascades} STRICT, WITHOUT ROWID")),
+                format!("table note_marks {not_as}"),
+            ),
+            (
+                remade(format!(
+                    "{}) STRICT",
+                    cascades.trim_end_matches(')').replace(
+                        "PRIMARY KEY (scope_id, seq, mark)",
+                        "PRIMARY KEY (scope_id, seq)"
+                    )
+                )),
+                format!("table note_marks {not_as}"),
+            ),
+            (
+                "ALTER TABLE note_offers DROP COLUMN sender".to_owned(),
+                format!("table note_offers {not_as}"),
+            ),
+            (
+                "DROP INDEX outbox_age".to_owned(),
+                "index outbox_age is not there, and a migration it had makes it".to_owned(),
+            ),
+            (
+                "DROP INDEX blobs_staged; \
+                 CREATE INDEX blobs_staged ON blobs (scope_id, digest)"
+                    .to_owned(),
+                format!("index blobs_staged {not_as}"),
+            ),
+            (
+                "CREATE TRIGGER keeps BEFORE DELETE ON note_marks \
+                 BEGIN SELECT RAISE(ABORT, 'no'); END"
+                    .to_owned(),
+                "trigger keeps is there, and no migration it had makes it".to_owned(),
+            ),
+        ] {
+            assert_eq!(breaks(&sql), format!("migrations: {why}"));
+        }
+        // What its rows refer to is looked at in each of its tables.
+        for sql in ["UPDATE blobs SET held_by = 'two'", "DELETE FROM blobs"] {
+            let why = "note_items: body_blob is of a blob that nobody holds for it";
+            assert_eq!(breaks(sql), why);
+        }
+        // However the text is written by which a table is made.
+        let spelled = "drop table note_marks; create table \"note_marks\" (  -- As it was.\n \
+             scope_id TEXT not null, [seq] INTEGER NOT NULL, mark TEXT NOT NULL, \
+             PRIMARY KEY (scope_id, seq, mark), FOREIGN KEY (scope_id, seq) \
+             REFERENCES note_items (scope_id, seq) ON DELETE CASCADE) strict";
+        testkit::by_hand(folder, spelled);
+        assert_eq!(checked(), None);
+    }
+    let (earlier, clock) = earlier;
+    let opening = opening_in(&earlier, None, DOMAINS, &clock).unwrap();
+    opening.lease.release().await.unwrap();
+    assert_eq!(check_in(&earlier, DOMAINS, &clock), Ok(()));
+}
+
 /// Whether the home of `folder` is whole.
 fn is_whole(folder: &Folder, clock: &Clock) -> Result<(), &'static str> {
     match check_in(folder, DOMAINS, clock) {
         Ok(()) => Ok(()),
         Err(OpenError::Failed(StoreError::Corrupt { statement })) => Err(statement),
+        Err(OpenError::Refused { statement, .. }) => Err(statement),
         Err(other) => panic!("{other:?}"),
     }
 }

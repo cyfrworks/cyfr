@@ -97,6 +97,23 @@ pub(crate) fn replaces(table: &str) -> Result<bool, String> {
     Ok(text.tokens.windows(clause.len()).any(said))
 }
 
+/// What the text by which a table, an index or a trigger is there says,
+/// however it is spaced, quoted and commented: its tokens, each spelled one
+/// way. One that does not read is as it is.
+pub(crate) fn spelled(made: &str) -> Vec<String> {
+    let Ok(text) = Text::of(made, true) else {
+        return vec![made.to_owned()];
+    };
+    let spelled = |token: &Token<'_>| match &token.kind {
+        Kind::Text(text) => format!("'{text}'"),
+        _ => {
+            let plain = token.name().unwrap_or(&made[token.start..token.end]);
+            plain.to_ascii_lowercase()
+        }
+    };
+    text.tokens.iter().map(spelled).collect()
+}
+
 /// The end of the comment that begins at `from`, if one does. One that is
 /// not closed goes to the end, as SQLite has it.
 fn comment_end(source: &str, from: usize) -> Option<usize> {

@@ -238,19 +238,22 @@ pub(crate) fn check(place: &Path, terms: &Terms<'_>) -> Result<(), Fault> {
         return Err(corrupt("foreign_key_check").into());
     }
     let pending = schema::pending(&db, terms.domains).map_err(stopped("migrations"))?;
-    // A file of an earlier release has other tables, until it is opened.
-    let is_current = pending.is_empty();
-    if is_current {
-        schema::check(&db, terms.domains)?;
-    } else {
-        schema::earlier(&db, terms.domains, &pending)?;
-    }
-    blobs(&db, place, terms, is_current)
+    schema::as_made(&db, terms.domains, &pending)?;
+    blobs(&db, place, terms)
 }
 
 /// Fails unless each blob that somebody holds is there, whole, and each one a
 /// row refers to is held for it.
-fn blobs(db: &Db, place: &Path, terms: &Terms<'_>, is_current: bool) -> Result<(), Fault> {
+fn blobs(db: &Db, place: &Path, terms: &Terms<'_>) -> Result<(), Fault> {
+    // A file of an earlier release has other tables, until it is opened.
+    let has = |table: &str, columns: &[&str]| {
+        let there = schema::columns(db, table).map_err(terms.stopped("sqlite_schema"))?;
+        let mut wanted = columns.iter();
+        Ok::<_, Fault>(wanted.all(|column| there.iter().any(|it| it.name == *column)))
+    };
+    if !has("blobs", &["digest"])? {
+        return Ok(());
+    }
     let live = "SELECT DISTINCT scope_id, digest, size FROM blobs WHERE state = 'live'";
     let live = db.rows(live, [], |row| {
         let scope = read_back(ScopeId::parse(&row.get::<_, String>(0)?))?;
@@ -266,12 +269,15 @@ fn blobs(db: &Db, place: &Path, terms: &Terms<'_>, is_current: bool) -> Result<(
             return Err(corrupt("blobs").into());
         }
     }
-    for domain in terms.domains.iter().filter(|_| is_current) {
+    for domain in terms.domains {
         for blob in domain.blobs {
             let table = domain.tables.iter().find(|it| it.name == blob.table);
             let Some(owner) = table.and_then(|table| owner(table.scope)) else {
                 continue;
             };
+            if !has(blob.table, &[owner, blob.digest, blob.holder])? {
+                continue;
+            }
             let [table, owner, digest, holder] =
                 [blob.table, owner, blob.digest, blob.holder].map(sql::name);
             let lost = format!(
@@ -282,7 +288,8 @@ fn blobs(db: &Db, place: &Path, terms: &Terms<'_>, is_current: bool) -> Result<(
             let lost = db.row(&lost, params![], |_| Ok(()));
             let lost = lost.map_err(|why| Problem::new(blob.table, why))?;
             if lost.is_some() {
-                return Err(corrupt(blob.table).into());
+                let why = format!("{} is of a blob that nobody holds for it", blob.digest);
+                return Err(Problem::new(blob.table, why).into());
             }
         }
     }
