@@ -50,7 +50,7 @@ func ReadRequest(v any) (Request, error) {
 	case !known:
 		return Request{}, invalid("purpose")
 	}
-	if r := fields(m, append([]string{"protocol", "purpose", "audience", "challenge", "expires_at", "return"}, own...), nil); r != nil {
+	if r := fields(m, append([]string{"protocol", "purpose", "audience", "challenge", "expires_at", "return"}, own...), purposeCarries[purpose]); r != nil {
 		return Request{}, r
 	}
 	r := Request{Map: m, Purpose: purpose}
@@ -73,6 +73,9 @@ func ReadRequest(v any) (Request, error) {
 			return Request{}, invalid("subject")
 		}
 		r.Subject = s.(string)
+	}
+	if err := readCarried(m); err != nil {
+		return Request{}, err
 	}
 	if rr, has := m["registry_request"]; has {
 		read, err := ReadToSign(rr)

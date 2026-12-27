@@ -27,9 +27,17 @@ type loginDirectory struct {
 	} `json:"pages"`
 }
 
-func TestDirectoryVectors(t *testing.T) {
+// readLoginDirectory is the vectors of a CYFR's sign-in page, held to the
+// attribute and the path the reader reads.
+func readLoginDirectory(t *testing.T) loginDirectory {
+	t.Helper()
 	var v loginDirectory
 	fixture(t, "login_directory.json", &v)
+	return v
+}
+
+func TestDirectoryVectors(t *testing.T) {
+	v := readLoginDirectory(t)
 	if v.Attribute != directoryAttribute || v.Path != "/login" {
 		t.Fatalf("the vector names %s on %s; the reader reads %s on /login", v.Attribute, v.Path, directoryAttribute)
 	}

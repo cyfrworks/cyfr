@@ -132,7 +132,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	sel := headSelection(t, s)
 	want0 := append([]string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack"}, firstStart(sel)...)
 	want0 = append(append(want0, "ENGINE start up", sel+"up -d"), bootLogRead(sel, linkStartedAt)...)
-	want0 = append(want0, sel+"exec -T cyfr bin/cyfr rpc "+linkExpr)
+	want0 = append(want0, sel+linkReadLine)
 	if log := s.log(); !slices.Equal(log, want0) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want0, "\n"))
 	}
@@ -211,7 +211,7 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 			}
-			if !slices.ContainsFunc(s.log(), func(line string) bool { return strings.Contains(line, " rpc ") }) {
+			if !slices.ContainsFunc(s.log(), func(line string) bool { return strings.HasSuffix(line, linkReadLine) }) {
 				t.Errorf("the endpoint was not asked:\n%s", strings.Join(s.log(), "\n"))
 			}
 			if holder := s.engine.held(); holder != "" {
@@ -317,7 +317,7 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
 	s.answer("logs.out", "booting\n")
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	reached := "by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine"
 
 	var out bytes.Buffer
@@ -364,7 +364,7 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 // switched and .env is left as it was.
 func TestAccessLinkOnRefusesAMissingControlKey(t *testing.T) {
 	s := linkScenario(t, "")
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	const refused = "The link for the CYFR app cannot be turned on: CYFR_LINK_SECRET in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again."
 	for _, env := range []string{scenarioEnv, scenarioEnv + "CYFR_LINK_SECRET=" + strings.ToUpper(linkSecret) + "\n"} {
 		s.edit(".env", env)
@@ -439,7 +439,7 @@ func TestAccessLinkShow(t *testing.T) {
 	if err == nil || err.Error() != "The link for the CYFR app is not ready yet (the link service has not given the server its link). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped." {
 		t.Errorf("show of a link not ready answered %v", err)
 	}
-	if n := strings.Count(strings.Join(s.log(), "\n"), " rpc "); n != 3 {
+	if n := strings.Count(strings.Join(s.log(), "\n"), linkReadLine); n != 3 {
 		t.Errorf("show asked the endpoint %d times over three shows, want once each", n)
 	}
 	s.edit(".env", scenarioEnv)
@@ -464,7 +464,7 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
 	s.answer("logs.out", "booting\n")
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	oldKey := envAssignments(".env")[link.KeyVar]
 	before := read(t, ".env")
 	var out bytes.Buffer
@@ -533,7 +533,7 @@ func TestAccessLinkRotateSaysWhatAnAddressChangeBreaks(t *testing.T) {
 	l := serverLink(t)
 	s.answer("rpc.out", linkText(l))
 	s.answer("logs.out", "booting\n")
-	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}}}
 	bootedHere(t)
 	breaks := addressBreaks()
 	if !strings.Contains(breaks, "Every browser and CYFR app signed in at the address that goes signs in again") {

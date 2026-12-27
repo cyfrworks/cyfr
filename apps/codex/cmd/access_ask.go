@@ -104,7 +104,7 @@ func sayWayNotAdded(ctx context.Context, e stackEngine, was access.Head, err err
 	fmt.Fprintln(out, forAPerson(err))
 	now, headErr := e.Head()
 	st, _ := e.Status(ctx)
-	runs := slices.ContainsFunc(st.Containers, func(c access.Container) bool { return c.Service == "cyfr" && c.Running() })
+	runs := slices.ContainsFunc(st.Containers, func(c access.Container) bool { return c.Service == endpointService && c.Running() })
 	if headErr == nil && runs && now.Digest() == was.Digest() {
 		fmt.Fprintln(out, "CYFR runs as before, and `cyfr access` asks again, any time.")
 		return
@@ -275,7 +275,7 @@ func proxyFault(ctx context.Context, home string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ws, answer, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(home, "https")+"/live/websocket?vsn=2.0.0",
+	ws, answer, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(home, "https")+livePath,
 		&websocket.DialOptions{HTTPClient: proxyClient, HTTPHeader: http.Header{"Origin": {home}}})
 	if err != nil {
 		return fmt.Sprintf("%s brings CYFR's sign-in page, and the live connection its pages need does not come through (%v). Your proxy must pass the WebSocket upgrade and the Host, as the site above does.", home, err)
