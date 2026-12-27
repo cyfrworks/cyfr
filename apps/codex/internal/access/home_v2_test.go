@@ -31,7 +31,11 @@ func shippedStack(t testing.TB) []byte {
 	if bytes.Equal(stack, always) {
 		t.Fatal("deploy/v2/docker-compose.yml has no locus profile to take away")
 	}
-	return always
+	const unnamed = "${CYFRD_IMAGE:?names the image, which docker build -f Dockerfile.cyfrd makes}"
+	if !bytes.Contains(always, []byte(unnamed)) {
+		t.Fatalf("deploy/v2/docker-compose.yml has no %s", unnamed)
+	}
+	return bytes.ReplaceAll(always, []byte(unnamed), []byte("ghcr.io/cyfrworks/cyfr:latest"))
 }
 
 // shippedEnv is its .env, with the keys a first run mints.

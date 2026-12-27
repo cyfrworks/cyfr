@@ -1330,7 +1330,8 @@ async fn whoever_is_at_the_machine_itself_goes_on_by_whichever_listener_they_cam
                 origin: origin.to_owned(),
                 ingress,
             };
-            let token = people.sign_in(answer).await.unwrap().token;
+            let setup = home.sanctum.mint_setup_token().await.unwrap();
+            let token = people.setup(answer, &setup).await.unwrap().token;
             let here: Caller = people
                 .session(&token, origin, ingress)
                 .await

@@ -476,7 +476,10 @@ mod tests {
     #[test]
     fn a_home_published_on_its_machine_is_at_its_machines_own_address() {
         let published = Site {
-            hosts: vec![(Ingress::Proxy, vec!["localhost".to_owned(), "127.0.0.1".to_owned()])],
+            hosts: vec![(
+                Ingress::Proxy,
+                vec!["localhost".to_owned(), "127.0.0.1".to_owned()],
+            )],
             ..site()
         };
         for host in ["localhost:4000", "127.0.0.1:4000"] {

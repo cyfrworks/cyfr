@@ -19,6 +19,7 @@
 #   access        what is reached, and by whom
 #   backup        everything of the home, its keys among it
 #   restore       over a home that has gone on, and over an empty folder
+#   up            once more, over links that cyfrd's own user planted
 #   update        to the second release, with its snapshot
 #   down          and nothing of it runs
 #
@@ -99,7 +100,8 @@ fi
 printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$new" | docker build --quiet --tag "$name-new" - >/dev/null
 made+=("$name-new")
 digest() { docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" | sed -n 's/^.*@//p' | head -n 1; }
-schema=$(docker run --rm --network none "$image" admin schema | sed -n 's/^CYFR_SCHEMA=//p')
+said=$(docker run --rm --network none "$image" admin schema)
+schema=$(sed -n 's/^CYFR_SCHEMA=//p' <<<"$said")
 # A port nobody has, and one of 200 networks nobody else is likely on.
 port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 net=172.16.$((RANDOM % 200 + 20))
@@ -140,6 +142,9 @@ PY
   python3 -I "$root/tests/ci-release-graph.py" --manifest "$releases/$version/release.json" --version "$version" --scaffold "$packed" >"$work/said" 2>&1 ||
     fail "release $version: $(cat "$work/said")"
 done
+# A home that runs says of which release its programs are, which this run has
+# under a name of its own.
+ln -s "$old" "$releases/$(sed -n 's/^CYFR_RELEASE=//p' <<<"$said")"
 echo "$old" >"$releases/latest"
 ok 'two releases are packed, and release.json has the shape of any'
 
@@ -182,6 +187,7 @@ does 'a first run' up
 answers || fail "nothing answers at http://localhost:$port"
 says "http://localhost:$port/setup#"
 link=$(grep -oE 'setup#[0-9a-f]{64}' "$work/said" | sort -u)
+! grep -rqF -- "${link#setup#}" "$home" 2>/dev/null || fail 'the setup token is in a file'
 [ "$(wc -l <<<"$link")" = 1 ] || fail 'a first run gives more than one setup link'
 ok 'cyfr up sets a CYFR up, tells its setup link, and it answers on this machine'
 
@@ -265,6 +271,26 @@ done
 cp -p "$work/env" "$home/.env"
 answers || fail 'the home does not answer after what was refused'
 ok 'a restore that is not declared bars the home, and a keyring in .env is refused'
+
+# Whoever is cyfrd's user has the home's folder to write in, and what the next
+# start writes there as root lands in no other file.
+sealed() { in_data 'cd /data/teller && stat -c "%a %u:%g %n" * && sha256sum keyring.json floor policy.json'; }
+before=$(sealed)
+docker run --rm --network none --user 10001:10001 --volume "$home/data/home:/home" "$tools" sh -c '
+  cd /home && rm -f home.json && ln -s ../teller/keyring.json home.json &&
+  ln -s ../teller/keyring.json home.json.next && ln -s ../teller/floor .placing'
+does 'a start over what cyfrd left' up
+answers || fail 'the home does not answer after its description was a link'
+[ "$(sealed)" = "$before" ] || fail "the start wrote to the teller's files: $(sealed)"
+[ "$(in_data 'stat -c "%F %a %u:%g" /data/home/home.json; ls -A /data')" = 'regular file 400 10001:10001
+home
+run
+teller' ] || fail 'the description is no file of its own, or the start left something'
+in_data 'rm /data/home/home.json.next /data/home/.placing'
+ok "a start writes through no link of the home's to its keys"
+
+# Two homes of one folder have one address: what runs is known by its id.
+[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.home"}}')" = "$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env")" ] || fail "cyfrd's container does not say whose it is"
 
 # --- the next release ------------------------------------------------------
 
