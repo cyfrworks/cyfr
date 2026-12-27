@@ -67,9 +67,11 @@ fn acts(
     call: &Admitted<CanvasAct>,
     opened: &Opened<'_, '_>,
 ) -> Result<CanvasActAnswer, Refusal> {
+    // Nobody presses anything for a person.
+    let hand = ByHand::of(call).ok_or(NOT_FOUND)?;
     match opened {
         Opened::Own(rows, thread, _) => {
-            let Some((drawn, acted)) = uses(tx, call, rows, ScopeSet::new())? else {
+            let Some((drawn, acted)) = uses(tx, (call, &hand), rows, ScopeSet::new())? else {
                 return changed(rows, call);
             };
             let at = commit_own(rows, *thread, drawn)?;
@@ -83,10 +85,8 @@ fn acts(
             })
         }
         Opened::Shared(rows, thread, _) => {
-            // Nobody presses anything for a person.
-            let hand = ByHand::of(call).ok_or(NOT_FOUND)?;
             let sources = ScopeSet::from_iter([ScopeId::Shared(*thread)]);
-            let Some((drawn, acted)) = uses(tx, call, rows, sources)? else {
+            let Some((drawn, acted)) = uses(tx, (call, &hand), rows, sources)? else {
                 return changed(rows, call);
             };
             let at = commit_shared(rows, Passage::Hand(hand), drawn)?;
@@ -123,7 +123,7 @@ struct Act {
 /// where the control is not the one its person saw. Nothing is written.
 fn uses(
     tx: &WriteTx<'_>,
-    call: &Admitted<CanvasAct>,
+    (call, hand): (&Admitted<CanvasAct>, &ByHand),
     rows: &impl ScopedRead,
     sources: ScopeSet,
 ) -> Result<Option<(Drawn, Act)>, Refusal> {
@@ -201,7 +201,7 @@ fn uses(
         is_again,
         goes,
     };
-    Ok(Some((Drawn::by_hand(*done), act)))
+    Ok(Some((Drawn::by_hand(*done, hand), act)))
 }
 
 /// Who wrote what a control shows, the last of it.

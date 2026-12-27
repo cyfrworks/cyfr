@@ -4,6 +4,8 @@
 //! What a person does with a control, and who hears of it.
 
 use arca::Lane;
+use canvas::ops::CanvasApply;
+use canvas::testkit::ByHand;
 use prima::{Revision, ThreadRef};
 use sanctum::Caller;
 use serde_json::{Value as Json, json};
@@ -39,6 +41,30 @@ async fn takes(home: &Home, revision: u64) -> Option<canvas::Told> {
         canvas.take_told(&rows, own, Revision(revision))
     });
     taken.await.unwrap()
+}
+
+/// Nobody presses anything for a person. What was done with a control is
+/// written by a hand alone (`Drawn::by_hand`), wherever that is, and the call
+/// of a turn has none: neither one that the Gate lets it make, nor this one,
+/// which it does not.
+#[tokio::test]
+async fn a_turn_has_no_hand_to_press_with() {
+    let home = Home::new().await;
+    let drawn = home.draws(&home.alice, home.own, json!([button("b")]));
+    drawn.await;
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    assert_eq!(
+        act(&home, &turn, home.own, "b", json!({ "pressed": {} }))
+            .await
+            .refused(),
+        "not_offered_here"
+    );
+    let gate = home.sanctum.gate();
+    for (caller, has_one) in [(&turn, false), (&home.alice, true)] {
+        let call =
+            gate.admit::<CanvasApply>(caller, raw(&batch(home.own, 1, json!([note("n", "x")]))));
+        assert_eq!(ByHand::of(&call.await.unwrap()).is_some(), has_one);
+    }
 }
 
 #[tokio::test]

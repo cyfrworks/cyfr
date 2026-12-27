@@ -50,9 +50,9 @@ impl Drawn {
         }
     }
 
-    /// What a person's hand did with a control, which is written by no batch
-    /// of theirs.
-    pub(crate) fn by_hand(done: Done) -> Self {
+    /// What a person's `hand` did with a control, which is written by no batch
+    /// of theirs. Nothing else is written so, wherever it is.
+    pub(crate) fn by_hand(done: Done, _hand: &ByHand) -> Self {
         Self {
             done,
             brought: Vec::new(),
