@@ -523,7 +523,13 @@ fn a_turns_person_is_asked_as_each_operation_says() {
         .collect();
     assert_eq!(
         done,
-        ["file.withdraw", "layout.put", "run.start", "run.stop"]
+        [
+            "file.withdraw",
+            "layout.put",
+            "note.add",
+            "run.start",
+            "run.stop"
+        ]
     );
 }
 

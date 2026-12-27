@@ -11,17 +11,24 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use arca::{EitherRead, ScopedRead, Store, StoreError, Value};
+use prima::json::Document;
 use prima::op::Stream as _;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, Seq, ThreadRef};
 use sanctum::{Event, Grant, Items, Source};
 use tokio::sync::watch;
 
+use crate::cards::Cards;
 use crate::engine::either;
-use crate::messages;
 use crate::ops::ThreadEvents;
-use crate::ops::thread::{Author, PostedMessage, ThreadEvent, TurnChange, TurnChangeState};
-use crate::tables::{CHANGES_AFTER, ChangeRow, EVENTS, MESSAGES_AFTER, MessageRow, integer};
+use crate::ops::thread::{
+    Acted, Attached, Author, PlacedCard, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
+};
+use crate::tables::{
+    ATTACHED_AFTER, AttachmentRow, CHANGES_AFTER, CardRow, ChangeRow, EVENTS, MESSAGES_AFTER,
+    MessageRow, integer,
+};
+use crate::threads::{self, Threads};
 
 /// How many are read at once.
 const PAGE: u64 = 100;
@@ -55,10 +62,10 @@ pub(crate) async fn open(
     let after = store.read(move |tx| {
         let (rows, thread) = (held.read(tx)?, held.subject().thread);
         if let ThreadRef::Own(thread) = thread {
-            messages::holds(&rows, thread)?;
+            Threads::get(&rows, thread)?;
         }
         let window = u64::from(ThreadEvents::DECL.replay_items);
-        let first = messages::head(&rows, thread)?.0.saturating_sub(window);
+        let first = threads::head(&rows, thread)?.0.saturating_sub(window);
         match after {
             None => Ok(Seq(first)),
             Some(after) if after.0 < first => Err(GAP),
@@ -119,31 +126,75 @@ fn page(
         ThreadRef::Own(_) => rows.many(CHANGES_AFTER, of)?,
         ThreadRef::Shared(_) => Vec::new(),
     };
-    let mut events: Vec<_> = said.into_iter().map(message).collect();
+    let placed = Cards::after(rows, thread, after, PAGE)?;
+    let through = said.last().map_or(after, |message| message.seq);
+    let within = [
+        ("thread", Value::Text(&id)),
+        ("after", integer(after.0)),
+        ("through", integer(through.0)),
+    ];
+    let mut attached: Vec<AttachmentRow> = rows.many(ATTACHED_AFTER, within)?;
+    let mut events = Vec::new();
+    for row in said {
+        let (with, rest) = attached.into_iter().partition(|it| it.message == row.id);
+        attached = rest;
+        events.push(message(row, with));
+    }
     for turn in changed {
         events.push(change(&turn)?);
     }
+    for card in placed {
+        events.push(card_event(card)?);
+    }
     events.sort_by_key(|event| event.seq);
-    // Past its length a page of either kind may lack what comes between.
+    // Past its length a page of any kind may lack what comes between.
     events.truncate(PAGE as usize);
     Ok(events)
 }
 
-fn message(row: MessageRow) -> Event<ThreadEvent> {
-    let author = if row.by_aqua {
-        Author::Aqua(row.person)
-    } else {
-        Author::Person(row.person)
-    };
+fn author(by: crate::tables::Author, person: prima::PersonId) -> Author {
+    match by {
+        crate::tables::Author::Person => Author::Person(person),
+        crate::tables::Author::Aqua => Author::Aqua(person),
+        crate::tables::Author::Home => Author::Home(person),
+    }
+}
+
+fn message(row: MessageRow, attached: Vec<AttachmentRow>) -> Event<ThreadEvent> {
+    let attachments = attached.into_iter().map(|file| Attached {
+        media_type: file.media_type,
+        name: file.name,
+        size: file.size,
+    });
+    let attachments: Vec<_> = attachments.collect();
     Event {
         seq: row.seq,
         data: ThreadEvent::Message(PostedMessage {
             at: row.at.0,
-            author,
+            attachments: (!attachments.is_empty()).then_some(attachments),
+            author: author(row.author, row.person),
             body: row.body,
             id: row.id,
         }),
     }
+}
+
+fn card_event(row: CardRow) -> Result<Event<ThreadEvent>, StoreError> {
+    let content = Document::parse(&row.content);
+    Ok(Event {
+        seq: row.seq,
+        data: ThreadEvent::Card(PlacedCard {
+            acted: row.acted.map(|(act, by)| Acted { act, by }),
+            acts: row.acts,
+            author: Author::Aqua(row.person),
+            card: row.card,
+            content: content.map_err(|_| StoreError::Corrupt {
+                statement: "content",
+            })?,
+            kind: row.kind,
+            revision: row.revision,
+        }),
+    })
 }
 
 fn change(row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {

@@ -77,7 +77,7 @@ fn kept(rows: &SharedTx<'_, '_>) -> Result<Vec<(Option<String>, ScopeSet)>, Refu
 }
 
 #[tokio::test]
-async fn what_a_turn_writes_is_cleared_as_it_commits_and_keeps_what_it_drew_on() {
+async fn what_a_turn_writes_is_cleared_as_it_commits_and_is_the_threads_from_then_on() {
     let store = home();
     let value = Value::from(7_u64);
     let digest = Frames::said(thread(), &key(), &value, Revision(0)).unwrap();
@@ -94,7 +94,8 @@ async fn what_a_turn_writes_is_cleared_as_it_commits_and_keeps_what_it_drew_on()
     assert_eq!(came, StateWrite::Widening(widening(3)));
     assert!(rows.is_empty());
 
-    // Cleared, it is written with everything it drew on beside it.
+    // Cleared for everyone seated there, it is the thread's from then on,
+    // and of nothing else: what it was drawn from stays with its writer.
     let written = in_thread(&store, move |tx| {
         let (value, said) = (Value::from(7_u64), said(digest));
         let write = (&key(), &value, Revision(0));
@@ -111,7 +112,13 @@ async fn what_a_turn_writes_is_cleared_as_it_commits_and_keeps_what_it_drew_on()
             revision: Revision(1)
         }
     );
-    assert_eq!(rows, [(Some("7".to_owned()), said(digest).read_scopes)]);
+    assert!(
+        !said(digest)
+            .read_scopes
+            .contains(&ScopeId::Shared(thread()))
+    );
+    let here = ScopeSet::from_iter([ScopeId::Shared(thread())]);
+    assert_eq!(rows, [(Some("7".to_owned()), here)]);
 }
 
 #[tokio::test]

@@ -10,6 +10,35 @@ pub(super) mod thread {
     pub(super) fn install(table: &mut Table, owners: &Owners) {
         let owner: Arc<dyn ::aqua::ops::ThreadHandlers> = owners.aqua.clone();
         table
+            .keyed::<
+                ::aqua::ops::ThreadCreate,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.create(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.create_repeat(call).await })
+                    }
+                },
+            );
+        table
+            .operation::<
+                ::aqua::ops::ThreadList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
+                }
+            });
+        table
             .operation::<
                 ::aqua::ops::ThreadStop,
             >({
@@ -17,6 +46,16 @@ pub(super) mod thread {
                 move |call| {
                     let owner = owner.clone();
                     Box::pin(async move { owner.stop(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::aqua::ops::ThreadUpdate,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.update(call).await })
                 }
             });
         {
@@ -32,7 +71,10 @@ pub(super) mod thread {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::aqua::ops::ThreadCreate>().await;
+        held.operation::<::aqua::ops::ThreadList>().await;
         held.operation::<::aqua::ops::ThreadStop>().await;
+        held.operation::<::aqua::ops::ThreadUpdate>().await;
         held.stream::<::aqua::ops::ThreadEvents>().await;
     }
 }
