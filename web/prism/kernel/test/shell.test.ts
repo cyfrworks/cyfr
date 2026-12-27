@@ -648,3 +648,25 @@ test("that a secret was signed for elsewhere takes no form from its person, and 
     kernel.end();
   }
 });
+
+test("a call whose card nobody waits for here is not made again when the card is signed", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const app = await openFrame(kernel);
+  app.postMessage({ t: "host", id: 2, act: "share_form" });
+  await until(() => kernel.form.open);
+  const [what, who] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
+  [what.value, who.value] = ["t:local.a:1.0.0", "sam"];
+  kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+  const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");
+  await until(() => calls().length === 1);
+  kernel.home.say({ t: "ret", id: calls()[0]?.id, refusal: signs });
+  await until(() => !kernel.form.open);
+  // The page that comes back from signing makes it. Made here too, it would be made twice.
+  assert.ok(kernel.store.held.get("cyfr.waiting")?.includes(CARD));
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { card: CARD, revision: 2, kind: "fresh_confirmation", state: "settled", title: "Share this", facts: [], verdicts: [], verdict: "sign" } });
+  await settle();
+  assert.equal(calls().length, 1);
+  assert.ok(kernel.store.held.get("cyfr.waiting")?.includes(CARD), "and it is kept for that page");
+  kernel.end();
+});
