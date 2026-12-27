@@ -12,7 +12,8 @@ use arca::{
 };
 use prima::task::BoxFuture;
 use prima::{
-    CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadId, ThreadRef, TurnId,
+    CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, ThreadCardId, ThreadId,
+    ThreadRef, TurnId,
 };
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
@@ -65,10 +66,47 @@ pub fn settled_early(rows: &impl ScopedRead, card: CardId) -> Result<bool, Refus
 }
 
 /// What each card of `thread` was written from, in the order they were
-/// placed.
+/// put there.
 pub fn card_sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet>, Refusal> {
     let placed = crate::cards::Cards::after(rows, thread, Seq(0), 1_000)?;
     Ok(placed.into_iter().map(|it| it.source_scopes).collect())
+}
+
+/// A card as it was put: its id, what it is called and its revision.
+pub type PutCard = (ThreadCardId, String, u64);
+
+/// Puts the cards of `args`, those of a call of `put_cards`, in `thread` as
+/// `by` would, written from `read`. Otherwise why nothing was put, in a word.
+pub fn put_cards(
+    rows: &impl arca::ScopedTx,
+    thread: ThreadRef,
+    by: (PersonId, TurnId),
+    args: &str,
+    read: &ScopeSet,
+) -> Result<Result<Vec<PutCard>, String>, Refusal> {
+    let call = aqua_core::ToolCall {
+        id: aqua_core::CallId("c1".to_owned()),
+        operation: aqua_core::PUT_CARDS.to_owned(),
+        args: args.to_owned(),
+        provider: None,
+    };
+    let edits = match aqua_core::parse(&call) {
+        Ok(aqua_core::Parsed::Put { cards, .. }) => cards,
+        Ok(_) => return Ok(Err("another tool".to_owned())),
+        Err(why) => return Ok(Err(why.reason.as_str().to_owned())),
+    };
+    Ok(
+        match crate::cards::Cards::put(rows, thread, by, &edits, read)? {
+            crate::cards::Put::Done(cards) => Ok(cards
+                .into_iter()
+                .map(|it| (it.card, it.key, it.revision))
+                .collect()),
+            crate::cards::Put::Stale { at, revision, .. } => {
+                Err(format!("{at}: stale at {revision}"))
+            }
+            crate::cards::Put::Refused { at, why } => Err(format!("{at}: {}", why.reason.as_str())),
+        },
+    )
 }
 
 /// The first message of today's Daily thread of the athanor `grant` is of.

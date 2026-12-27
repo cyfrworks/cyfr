@@ -26,8 +26,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, CardSpec, Place, StopReason, TimerId, ToolCall, ToolOutcome,
-    TurnEvent, heard,
+    BrainEnd, BrainRequest, CallId, Place, StopReason, TimerId, ToolCall, ToolOutcome, TurnEvent,
+    heard,
 };
 use arca::{AthanorRead, AthanorTx, Head, Lane, ScopedRead, Store, WriteTx};
 use compendium::{Binding, Compendium, Frames, StateWrite, Writer};
@@ -36,7 +36,7 @@ use opus::{
     Brain, BrainBegan, BrainBlock, BrainPost, BrainPosted, BrainReply, BrainSaid, BrainSession,
     BrainStart, Opus, RunEnd, RunState,
 };
-use prima::json::{self, Document, Members, Value};
+use prima::json::{self, Document, Value, object};
 use prima::model::Tool;
 use prima::task::{Exit, Token};
 use prima::{
@@ -48,7 +48,7 @@ use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain::{self, Hearing, Next};
-use crate::cards::Cards;
+use crate::cards::{Cards, Put};
 use crate::crew::{Crew, Crewed};
 use crate::hand::{Doing, Hand, Held};
 use crate::ops::crew::{Brain as Thinks, Program};
@@ -319,7 +319,7 @@ impl Engine {
                     };
                     self.lands(turn, &open, events, token).await?
                 }
-                Work::Say { .. } | Work::Place(_) | Work::Write { .. } => {
+                Work::Say { .. } | Work::Put(_) | Work::Write { .. } => {
                     self.writes(turn, &open, token).await?
                 }
             };
@@ -488,7 +488,7 @@ impl Engine {
                 OpName::parse(&call.operation).ok_or(NO_SUCH_TOOL),
                 arguments(call),
             ),
-            Work::Say { .. } | Work::Place(_) | Work::Write { .. } => return Ok(None),
+            Work::Say { .. } | Work::Put(_) | Work::Write { .. } => return Ok(None),
         };
         let came = match (name, raw) {
             (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why)),
@@ -823,22 +823,24 @@ impl Engine {
                     (call, *thread, digest),
                     |shared, clear| {
                         let message = Aloud::say(shared, clear, step, line.clone())?;
-                        Ok(done(call, "said", "message", &message.to_string()))
+                        let message = message.to_string();
+                        Ok(done(call, "said", [("message", message.as_str().into())]))
                     },
                 )
             }
-            Work::Place(spec) => match spec.place {
+            Work::Put(spec) => match spec.place {
                 Place::Own => {
                     let by = (step.person, step.turn);
                     let thread = ThreadRef::Own(turn.thread);
-                    let card = Cards::place(turns.rows, thread, by, spec, &step.read)?;
-                    Ok(placed(spec, card))
+                    let put = Cards::put(turns.rows, thread, by, &spec.cards, &step.read)?;
+                    Ok(put_down(&spec.call, put))
                 }
                 Place::Beside(thread) => {
-                    let digest = Aloud::placed(thread, spec);
+                    let digest = Aloud::put(thread, &spec.cards)?;
                     let asked = (&spec.call, thread, digest);
                     self.aloud(tx, turns, (turn, step), asked, |shared, clear| {
-                        Ok(placed(spec, Aloud::place(shared, clear, step, spec)?))
+                        let put = Aloud::puts(shared, clear, step, &spec.cards)?;
+                        Ok(put_down(&spec.call, put))
                     })
                 }
             },
@@ -1041,21 +1043,48 @@ const NOT_SEATED: Refusal = Refusal::new(
     "There is no such thread.",
 );
 
-/// What a write of the turn's own came to: one answer of one member.
-fn done(call: &CallId, answer: &str, member: &str, value: &str) -> TurnEvent {
-    let mut inner = Members::new();
-    inner.insert(member.to_owned(), Value::from(value));
-    let mut outer = Members::new();
-    outer.insert(answer.to_owned(), Value::Object(inner));
+/// What a write of the turn's own came to: one answer, and its members.
+fn done<const N: usize>(call: &CallId, answer: &str, members: [(&str, Value); N]) -> TurnEvent {
     TurnEvent::ToolResult {
         call: call.clone(),
-        result: ToolOutcome::of(Value::Object(outer)),
+        result: ToolOutcome::of(object([(answer, object(members))])),
         read: ScopeSet::new(),
     }
 }
 
-fn placed(spec: &CardSpec, card: u64) -> TurnEvent {
-    done(&spec.call, "placed", "card", &card.to_string())
+/// What a brain is told of the cards it put.
+fn put_down(call: &CallId, put: Put) -> TurnEvent {
+    let at = |at: usize| Value::from(at as u64);
+    match put {
+        Put::Done(cards) => {
+            let cards = cards.into_iter().map(|it| {
+                object([
+                    ("card", it.card.to_string().as_str().into()),
+                    ("key", it.key.as_str().into()),
+                    ("revision", it.revision.into()),
+                ])
+            });
+            done(call, "put", [("cards", Value::List(cards.collect()))])
+        }
+        Put::Stale {
+            at: entry,
+            card,
+            revision,
+        } => done(
+            call,
+            "stale",
+            [
+                ("at", at(entry)),
+                ("card", card.to_string().as_str().into()),
+                ("revision", revision.into()),
+            ],
+        ),
+        Put::Refused { at: entry, why } => done(
+            call,
+            "refused",
+            [("at", at(entry)), ("why", (&*why.message).into())],
+        ),
+    }
 }
 
 fn refused(call: &CallId, why: Refusal) -> TurnEvent {

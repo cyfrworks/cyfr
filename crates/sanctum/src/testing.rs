@@ -1018,6 +1018,22 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
     denied.await.expect("the person's row is written");
 }
 
+/// The home lets `person` in again, as an administrator's change does to
+/// their row. What was denied them meanwhile stays so.
+pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let let_in = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.person(person)? {
+            row.admitted = true;
+            row.rev += 1;
+            rows.set_person(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    let_in.await.expect("the person's row is written");
+}
+
 /// The athanor of `person` as a home's own rows have it.
 pub async fn athanor_kept(sanctum: &Sanctum, person: PersonId) -> AthanorId {
     let core = sanctum.core.clone();

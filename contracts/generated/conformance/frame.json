@@ -362,6 +362,251 @@
         }
       ]
     },
+    "frame.page": {
+      "answers": {
+        "changed": {
+          "least": {
+            "changed": {
+              "revision": 0
+            }
+          },
+          "most": {
+            "changed": {
+              "canvas": "t:local.canvas:1.0.0",
+              "revision": 9007199254740991
+            }
+          }
+        },
+        "written": {
+          "least": {
+            "written": {
+              "revision": 0
+            }
+          },
+          "most": {
+            "written": {
+              "revision": 9007199254740991
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "at": 9007199254740991,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            9007199254740991,
+            "t:local.canvas:1.0.0",
+            "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at left out"
+        },
+        {
+          "args": {
+            "at": null,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at null"
+        },
+        {
+          "args": {
+            "at": -1,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at one below its least"
+        },
+        {
+          "args": {
+            "at": 9007199254740992,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at one past its most"
+        },
+        {
+          "args": {
+            "at": 0.5,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at a fraction"
+        },
+        {
+          "args": {
+            "at": "0",
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "at a text"
+        },
+        {
+          "args": {
+            "at": 0,
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "canvas left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": null,
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "canvas null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "canvas empty"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "canvas one character past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "canvas its example drawn out past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "x",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "canvas of another kind"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": 1,
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "canvas a number"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0"
+          },
+          "expect": "refused",
+          "why": "thread left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": null
+          },
+          "expect": "refused",
+          "why": "thread null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": ""
+          },
+          "expect": "refused",
+          "why": "thread empty"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "thread one character past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "thread its example drawn out past its most"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": "x"
+          },
+          "expect": "refused",
+          "why": "thread of another kind"
+        },
+        {
+          "args": {
+            "at": 0,
+            "canvas": "t:local.canvas:1.0.0",
+            "thread": 1
+          },
+          "expect": "refused",
+          "why": "thread a number"
+        }
+      ]
+    },
     "frame.prefs": {
       "answers": {
         "changed": {
@@ -647,6 +892,7 @@
             "at": 9007199254740991,
             "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
             "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "send": true,
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798",
             "value": {
               "$repeat": [
@@ -673,6 +919,7 @@
             9007199254740991,
             "frm_01a09fee-045b-770b-b745-a62792bb8798",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            true,
             "thr_01a09fee-045b-770b-b745-a62792bb8798",
             {
               "$repeat": [
@@ -851,6 +1098,35 @@
           },
           "expect": "refused",
           "why": "key a number"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a"
+          },
+          "expect": "accepted",
+          "why": "send left out"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "send": null
+          },
+          "expect": "refused",
+          "why": "send null"
+        },
+        {
+          "args": {
+            "at": 0,
+            "frame": "frm_01a09fee-045b-770b-b745-a62792bb8798",
+            "key": "a",
+            "send": "true"
+          },
+          "expect": "refused",
+          "why": "send a text"
         },
         {
           "args": {

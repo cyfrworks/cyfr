@@ -280,6 +280,24 @@ pub enum StreamKind {
     Delta,
     /// Raw bytes, dropped under pressure.
     Bytes,
+    /// How things stand, read from their rows: all of it first, and what
+    /// moves after that (`Projected`). Nothing of it is kept to be sent
+    /// again.
+    Projection,
+}
+
+/// What whoever reads a projection is sent. Every item of a picture comes
+/// before the snapshot that says it is whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Projected<T> {
+    /// One thing as it stands now, in the place of what was said of it
+    /// before. `refresh` is of one that belongs to a picture.
+    Item { refresh: bool, data: T },
+    /// The picture is whole: how things stood at `at`, in milliseconds.
+    Snapshot { at: u64, revision: u64 },
+    /// Whatever was said is not how things stand: another picture follows.
+    Resync {},
 }
 
 /// An operation as its catalog file declares it.

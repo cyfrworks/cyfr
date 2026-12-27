@@ -232,6 +232,19 @@ impl SharedThreads {
         judge.how(&rows, seat.thread(), seat.person())
     }
 
+    /// What `person`, who sits in `thread`, knows it by: its title, or of two
+    /// people's the other one.
+    pub fn title<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Result<String, Refusal> {
+        let sits = self.core.judge.how(&self.core.rows(tx), thread, person)?;
+        let other = sits.with.map(|other| other.account);
+        Ok(sits.title.or(other).unwrap_or_default())
+    }
+
     /// `person`, as whom something they began in `thread` is ended once its
     /// time has come, whether or not they still sit there. None once the
     /// thread is being erased.

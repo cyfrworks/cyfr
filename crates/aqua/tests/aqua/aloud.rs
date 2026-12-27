@@ -325,22 +325,23 @@ async fn whoever_left_only_narrows_who_reads_and_she_is_not_asked_again() {
 }
 
 #[tokio::test]
-async fn a_card_and_a_page_s_state_beside_are_held_as_words_are() {
-    let card =
-        json!({ "kind": "poll", "content": { "q": "Tea?" }, "acts": ["yes"], "beside": true });
+async fn cards_and_a_page_s_state_beside_are_held_as_words_are() {
+    let card = json!({ "beside": true, "cards": [
+        { "card_kind": "note", "title": "Tea at four", "text": "Bring a cup." },
+    ] });
     let state = json!({ "key": "board", "value": { "n": 1 }, "at_revision": 0, "beside": true });
     let script = Scripted::default()
-        .then(ended(&calls("place_card", &card.to_string())))
+        .then(ended(&calls("put_cards", &card.to_string())))
         .then(ended(&calls("write_frame_state", &state.to_string())))
         .then(ended(&says("Done.")));
     let seated = seated(script).await;
-    let own = seated.asks("Put a poll there").await;
+    let own = seated.asks("Put a card there").await;
     assert_eq!(seated.read().await, Vec::<String>::new());
     seated.answers("allow_once").await;
     seated.home.carry().await;
     // The card is there, and the write of the page's state is asked about
     // by itself: it is other words.
-    assert_eq!(seated.read().await, ["card: poll"]);
+    assert_eq!(seated.read().await, ["card: note: Tea at four"]);
     // It is the thread's from then on, as what is said there is.
     let (thread, bob) = (seated.thread, seated.bob.person().unwrap());
     let placed = seated.home.sanctum.store().write(Lane::Normal, move |tx| {

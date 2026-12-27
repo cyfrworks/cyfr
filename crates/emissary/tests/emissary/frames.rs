@@ -8,7 +8,8 @@ use opus::testkit::Scripted;
 use opus::{RunEnd, RunState};
 use prima::json;
 use prima::{Class, Reason, Refusal};
-use sanctum::testing::{FakeCustody, carol};
+use sanctum::ops::{SharedThreadHandlers, SharedThreadRemove};
+use sanctum::testing::{self, FakeCustody, carol};
 use serde_json::{Value, json};
 
 use crate::support::{House, Kernel, THREAD, WEATHER, WITHIN};
@@ -530,7 +531,7 @@ async fn what_a_page_keeps_is_heard_by_every_frame_on_it_first_whole_and_then_as
 }
 
 #[tokio::test]
-async fn whatever_nobody_does_for_a_page_is_refused_and_never_left_unanswered() {
+async fn whatever_a_page_may_not_have_is_refused_and_never_left_unanswered() {
     let house = running(0);
     let cookie = house.alice().await;
     let mut kernel = Kernel::ready(&house, &cookie).await;
@@ -551,16 +552,16 @@ async fn whatever_nobody_does_for_a_page_is_refused_and_never_left_unanswered() 
             "undeclared",
         ),
         (&weather, sub(0, "system.cards"), "forbidden", "undeclared"),
-        // What it says, and the home has no stream of.
+        // What it says, and it draws no thread.
         (
             &canvas,
             sub(0, "cards.changes"),
-            "not_found",
-            "stream_not_offered",
+            "forbidden",
+            "frame_without_thread",
         ),
         (
             &canvas,
-            sub(0, "runs.changes"),
+            json!({ "t": "sub", "stream": "runs.changes", "subject": "someone's" }),
             "not_found",
             "stream_not_offered",
         ),
@@ -572,21 +573,28 @@ async fn whatever_nobody_does_for_a_page_is_refused_and_never_left_unanswered() 
         ),
         (
             &weather,
-            json!({ "t": "action", "name": "refresh", "args": {} }),
-            "not_found",
-            "not_offered_here",
+            json!({ "t": "card", "acts": [{ "card": card, "act": "dismiss" }] }),
+            "forbidden",
+            "act_undeclared",
         ),
         (
             &canvas,
             json!({ "t": "card", "acts": [{ "card": card, "act": "dismiss" }] }),
-            "not_found",
-            "not_offered_here",
+            "forbidden",
+            "frame_without_thread",
         ),
         (
             &canvas,
             json!({ "t": "open_link", "card": card, "revision": 1, "url": link }),
-            "not_found",
-            "not_offered_here",
+            "forbidden",
+            "frame_without_thread",
+        ),
+        // Nobody's Aqua hears a page that is of no thread of theirs.
+        (
+            &canvas,
+            json!({ "t": "put", "key": "a", "value": 1, "base": 0, "send": true }),
+            "invalid_argument",
+            "no_aqua_here",
         ),
     ] {
         id += 1;
@@ -653,6 +661,221 @@ async fn how_a_person_likes_a_canvas_is_kept_by_its_frame_and_told_the_next() {
     let weather = opens(&mut kernel).await;
     let said = asks(&mut kernel, &weather, prefs(1, hides, 0)).await;
     assert_eq!(said["refusal"]["reason"], "no_preferences");
+}
+
+/// Opens the canvas over `kernel` on `thread`, or on nothing.
+async fn draws(kernel: &mut Kernel, thread: Option<&str>) -> String {
+    let mut args = json!({ "entry": "t:local.canvas" });
+    if let Some(thread) = thread {
+        args["thread"] = json!(thread);
+    }
+    let opened = kernel.calls(93, "frame.open", args).await;
+    let frame = &opened["ok"]["opened"]["frame"];
+    frame
+        .as_str()
+        .unwrap_or_else(|| panic!("{opened}"))
+        .to_owned()
+}
+
+/// A shared thread `cookies` sit in, which the canvas of the first draws.
+async fn shares(house: &House, cookies: &[&str]) -> (prima::SharedThreadId, String) {
+    let thread = prima::SharedThreadId::mint(1, [7; 10]);
+    let mut seated = Vec::new();
+    for cookie in cookies {
+        seated.push(house.person(cookie).await);
+    }
+    testing::sits(&house.sanctum, thread, &seated).await;
+    let mut kernel = Kernel::ready(house, cookies[0]).await;
+    let page = json!({ "thread": thread, "canvas": "t:local.canvas", "at": 0 });
+    let set = kernel.calls(94, "frame.page", page).await;
+    assert_eq!(set["ok"], json!({ "written": { "revision": 1 } }), "{set}");
+    (thread, thread.to_string())
+}
+
+/// What a canvas reads and does is of the thread its own row names, asked as
+/// its person, and told as the SDK reads it.
+#[tokio::test]
+async fn a_canvas_reads_and_works_with_the_cards_of_the_thread_it_draws() {
+    let house = running(0);
+    let cookie = house.alice().await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    let frame = draws(&mut kernel, Some(THREAD)).await;
+    let card = json!({ "id": "tcd_1", "kind": "card", "revision": 4, "params": { "n": 1.50 } });
+    let item = |refresh: bool| json!({ "item": { "refresh": refresh, "data": card } });
+    house.cards.tells([
+        item(true),
+        json!({ "snapshot": { "at": 1_000, "revision": 9 } }),
+        item(false),
+        json!({ "resync": {} }),
+    ]);
+    kernel
+        .says(&message(&frame, &sub(1, "cards.changes")))
+        .await;
+    let read = ("cards.changes".to_owned(), json!({ "thread": THREAD }));
+    let told = |refresh: bool| {
+        let mut data = card.clone();
+        if refresh {
+            data["refresh"] = json!(true);
+        }
+        json!({ "type": "event", "stream": "cards.changes", "subject": null, "id": null, "data": data })
+    };
+    for expected in [
+        json!({ "type": "subscribed" }),
+        told(true),
+        json!({ "type": "snapshot", "revision": 9 }),
+        told(false),
+        json!({ "type": "resync" }),
+    ] {
+        assert_eq!(event(&mut kernel, 1).await, expected);
+    }
+    assert_eq!(house.cards.asked(), [read]);
+
+    // All of its acts go in one call, of the thread no message names.
+    let acts = json!({ "t": "card", "id": 2, "acts": [
+        { "card": "tcd_1", "act": "answer", "question": "0a", "picked": [1] },
+        { "card": "tcd_2", "act": "change", "set": { "text": "" }, "base": 4 },
+        { "card": "tcd_3", "act": "dismiss" },
+    ] });
+    house.cards.answers(json!({ "acted": { "cards": [] } }));
+    let said = asks(&mut kernel, &frame, acts.clone()).await;
+    assert_eq!(said["ok"], json!({ "accepted": {} }), "{said}");
+    let call = json!({ "thread": THREAD, "frame": frame, "acts": [
+        { "answer": { "card": "tcd_1", "question": "0a", "picked": [1] } },
+        { "change": { "card": "tcd_2", "set": { "text": "" }, "base": 4 } },
+        { "dismiss": { "card": "tcd_3" } },
+    ] });
+    assert_eq!(house.cards.asked(), [("card.act".to_owned(), call)]);
+    // One act its release does not declare, and none is asked for.
+    for set in [json!({ "params": 1 }), json!({ "text": "", "params": 1 })] {
+        let mixed = json!({ "t": "card", "id": 2, "acts": [
+            { "card": "tcd_3", "act": "dismiss" },
+            { "card": "tcd_2", "act": "change", "set": set, "base": 4 },
+        ] });
+        let refused = asks(&mut kernel, &frame, mixed).await;
+        assert_eq!(refused["refusal"]["reason"], "act_undeclared", "{refused}");
+    }
+    assert!(house.cards.asked().is_empty());
+    let stale = json!({ "refused": { "reason": "stale", "at": 1, "revision": 5 } });
+    house.cards.answers(stale.clone());
+    assert_eq!(asks(&mut kernel, &frame, acts).await["ok"], stale);
+    house.cards.asked();
+
+    let link = json!({ "t": "open_link", "id": 3, "card": "tcd_1", "revision": 4,
+        "url": "https://a.example/" });
+    house.cards.answers(json!({ "found": {} }));
+    assert_eq!(
+        asks(&mut kernel, &frame, link).await["ok"],
+        json!({ "found": {} })
+    );
+    let call =
+        json!({ "thread": THREAD, "card": "tcd_1", "revision": 4, "url": "https://a.example/" });
+    assert_eq!(house.cards.asked(), [("card.open_link".to_owned(), call)]);
+    // And it may say what it keeps to its person's Aqua.
+    let sent = json!({ "t": "put", "id": 4, "key": "a", "value": 1, "base": 0, "send": true });
+    let saved = asks(&mut kernel, &frame, sent).await;
+    assert_eq!(saved["ok"], json!({ "saved": { "revision": 1 } }));
+}
+
+const PERSONAL: [&str; 3] = ["runs.changes", "schedules.changes", "schedule_runs.changes"];
+
+#[tokio::test]
+async fn a_canvas_of_ones_own_reads_ones_runs_as_they_go() {
+    let house = running(0);
+    let cookie = house.alice().await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    let frame = draws(&mut kernel, Some(THREAD)).await;
+    for (id, stream) in (1..).zip(PERSONAL) {
+        kernel.says(&message(&frame, &sub(id, stream))).await;
+        assert_eq!(
+            event(&mut kernel, id).await,
+            json!({ "type": "subscribed" })
+        );
+        assert_eq!(event(&mut kernel, id).await["type"], "snapshot");
+    }
+    // Looked at again, it is what it was.
+    house.signals(opus::RUN_STARTED).await;
+    kernel.hears_nothing().await;
+}
+
+/// A shared thread's canvas is looked at by several people: whatever its
+/// release declares, none of what is one of theirs alone is read there, and
+/// it speaks to no Aqua.
+#[tokio::test]
+async fn a_shared_canvas_reads_nothing_of_ones_own_and_says_nothing_to_ones_aqua() {
+    let house = running(0);
+    let cookie = house.alice().await;
+    let (_, thread) = shares(&house, &[&cookie]).await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    let frame = draws(&mut kernel, Some(&thread)).await;
+    for (id, stream) in (1..).zip(PERSONAL) {
+        let said = asks(&mut kernel, &frame, sub(id, stream)).await;
+        let why = &said["refusal"];
+        assert_eq!(
+            (&said["t"], &why["class"]),
+            (&json!("result"), &json!("forbidden")),
+            "{stream}"
+        );
+        assert_eq!(why["reason"], "personal_stream", "{stream}");
+    }
+    let send = |send: bool| json!({ "t": "put", "id": 5, "key": "a", "value": 1, "base": 0, "send": send });
+    let refused = asks(&mut kernel, &frame, send(true)).await;
+    assert_eq!(refused["refusal"]["reason"], "no_aqua_here");
+    let kept = asks(&mut kernel, &frame, send(false)).await;
+    assert_eq!(kept["ok"], json!({ "saved": { "revision": 1 } }));
+    // Its cards are the thread's own, and it reads those.
+    kernel
+        .says(&message(&frame, &sub(6, "cards.changes")))
+        .await;
+    assert_eq!(event(&mut kernel, 6).await, json!({ "type": "subscribed" }));
+    let read = ("cards.changes".to_owned(), json!({ "thread": thread }));
+    assert_eq!(house.cards.asked(), [read]);
+}
+
+/// What one says beside the others in a shared thread is heard there by every
+/// other who has its canvas open, by nobody who does not, and not by whoever
+/// sits there no more.
+#[tokio::test]
+async fn what_is_told_in_a_shared_thread_stays_with_whoever_sits_there() {
+    let house = running(0);
+    let alices = house.alice().await;
+    let carols = house.joins(&alices, &carol()).await;
+    let (id, thread) = shares(&house, &[&alices, &carols]).await;
+    let mut alice = Kernel::ready(&house, &alices).await;
+    let mut carol = Kernel::ready(&house, &carols).await;
+    let hers = draws(&mut alice, Some(&thread)).await;
+    let theirs = draws(&mut carol, Some(&thread)).await;
+    // The same canvas, open on a thread of one's own and on nothing.
+    for thread in [Some(THREAD), None] {
+        draws(&mut alice, thread).await;
+        draws(&mut carol, thread).await;
+    }
+    let cursor = json!({ "cursor": [3, 4] });
+    alice.says(&tells(&hers, &cursor)).await;
+    let (to, msg) = told(&mut carol).await;
+    assert_eq!((&to, &msg["value"]), (&theirs, &cursor));
+    assert_eq!(msg["from"], json!(house.person(&alices).await));
+    alice.hears_nothing().await;
+    carol.hears_nothing().await;
+
+    // What it reads there is over with the seat, and it hears no more.
+    carol
+        .says(&message(&theirs, &sub(1, "cards.changes")))
+        .await;
+    assert_eq!(event(&mut carol, 1).await, json!({ "type": "subscribed" }));
+    let leaves = json!({ "thread": id, "person": house.person(&carols).await });
+    let (gate, caller) = (house.sanctum.gate(), house.caller(&carols).await);
+    let leaves = sanctum::RawCall::of(&leaves).unwrap();
+    let left = gate.admit::<SharedThreadRemove>(&caller, leaves).await;
+    SharedThreadHandlers::remove(&*house.sanctum, left.unwrap())
+        .await
+        .unwrap();
+    let over = is_over(&mut carol, &theirs, 1).await;
+    assert_eq!(over["refusal"]["class"], "not_found", "{over}");
+    alice.says(&tells(&hers, &cursor)).await;
+    carol.says(&tells(&theirs, &cursor)).await;
+    for kernel in [&mut alice, &mut carol] {
+        kernel.hears_nothing().await;
+    }
 }
 
 /// What the message `id` of `frame` came to, where the frame ended by itself:

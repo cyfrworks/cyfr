@@ -17,6 +17,7 @@ use prima::{
 };
 
 use crate::Core;
+use crate::SharedThreads;
 use crate::deck;
 use crate::entropy;
 use crate::gate::{Basis, Caller, NOWHERE, PersonCaller, Session};
@@ -557,6 +558,20 @@ impl Frames {
         Ok(FrameContext::of(entered(&self.core, tx, frame, None)?.0))
     }
 
+    /// Ends every frame that draws the shared thread of `seat`, in the commit
+    /// that gives the thread another page: whoever has one open opens it
+    /// again, and is shown the new one.
+    pub fn redrawn<'x>(&self, tx: &WriteTx<'x>, seat: &SeatCheck<'x>) -> Result<(), Refusal> {
+        let (rows, thread) = (self.core.rows_mut(tx), seat.thread());
+        for (seated, _) in self.core.judge.sitting(&self.core.rows(tx), thread)? {
+            let open = rows.frames_of(seated.person)?.into_iter();
+            let draws =
+                |it: &FrameRow| it.share.is_none() && it.binding == FrameBinding::Shared(thread);
+            end(&rows, open.filter(draws))?;
+        }
+        Ok(())
+    }
+
     /// What the page of `open` is told of its person, and of the shared
     /// thread it draws, as `tx` has them.
     pub fn told<'x>(&self, tx: &impl Tx<'x>, open: &FrameContext<'x>) -> Result<Shown, Refusal> {
@@ -564,9 +579,8 @@ impl Frames {
         let thread = match open.binding {
             FrameBinding::Tincture | FrameBinding::Thread(_) => None,
             FrameBinding::Shared(thread) => {
-                let sits = judge.how(&rows, thread, open.person)?;
-                let other = sits.with.map(|other| other.account);
-                Some(sits.title.or(other).unwrap_or_default())
+                let threads = SharedThreads::new(self.core.clone());
+                Some(threads.title(tx, thread, open.person)?)
             }
         };
         Ok(Shown {

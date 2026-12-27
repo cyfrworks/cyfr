@@ -6,7 +6,7 @@
 
 use arca::{Head, OutboxRecord, RecordKind, ScopedTx};
 use prima::digest::{Digest, encode_hex};
-use prima::{Actor, Class, EntryRef, Reason, Refusal, Revision, RunId};
+use prima::{Actor, Class, EntryRef, PersonId, Reason, Refusal, Revision, RunId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 /// Owed when another version of an entry becomes the one that runs. What was
@@ -16,6 +16,10 @@ pub const ENTRY_ACTIVATED: RecordKind = RecordKind::new("compendium.entry.activa
 pub const ENTRY_REMOVED: RecordKind = RecordKind::new("compendium.entry.removed");
 /// Owed when a build order has ended, however it did.
 pub const BUILD_ENDED: RecordKind = RecordKind::new("compendium.build.ended");
+/// Owed when a page says to its person's Aqua what it keeps. The first
+/// that is consumed is told all that was said until then, and the others find
+/// nothing.
+pub const FRAME_SENT: RecordKind = RecordKind::new("compendium.frame.sent");
 
 /// Rises when a version is stored.
 pub const ENTRY_PUBLISHED: Head = Head::new("compendium.entry.published");
@@ -53,6 +57,14 @@ pub struct BuildEnded {
     pub by: Actor,
     /// Whether that version is stored now.
     pub built: bool,
+}
+
+/// What a `FRAME_SENT` record says. What was said is `Frames::takes_sent`'s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameSent {
+    pub thread: ThreadId,
+    /// Whose thread it is.
+    pub person: PersonId,
 }
 
 /// Bytes nobody else has.

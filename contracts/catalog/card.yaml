@@ -5,8 +5,12 @@ family: card
 owner: aqua
 
 operations:
+  # All of them are done, or none is. In a thread of the person's own their
+  # Aqua is told once of what they answered, dismissed or wrote, and of what
+  # only a page keeps on a card it is told nothing. In a shared one no one's
+  # is.
   card.act:
-    summary: Do one of the things a card in a thread lets you do.
+    summary: Answer, dismiss or change cards of a thread.
     effect: write
     planes: [external]
     caller: person
@@ -19,31 +23,120 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [thread, card, act, seen]
+      required: [thread, acts]
       properties:
         thread: { $ref: "#/$defs/ThreadRef" }
-        # The place the card was put at.
-        card: { type: integer, minimum: 1, maximum: 9007199254740991 }
-        act: { type: string, minLength: 1, maxLength: 64 }
-        # The revision of the card it is done to.
-        seen: { $ref: "#/$defs/Revision" }
+        # The page that asks, where one does. It draws this thread, and is
+        # still open as the acts are done.
+        frame: { $ref: "#/$defs/FrameId" }
+        # Each on a card of its own, and all of them no more than one frame of
+        # /sync holds.
+        acts:
+          type: array
+          minItems: 1
+          maxItems: 250
+          items: { $ref: "#/$defs/Act" }
     answers:
       acted:
         type: object
         additionalProperties: false
-        required: [revision]
+        required: [cards]
         properties:
-          revision: { $ref: "#/$defs/Revision" }
-      # It is another than was seen, and nothing was done.
-      changed:
+          # Those acted on, as they are now, in the order of the acts.
+          cards:
+            type: array
+            maxItems: 250
+            items: { $ref: "#/$defs/Now" }
+      # Nothing was done: the act at this place was on a card, or a question
+      # of one, that is another by now.
+      refused:
         type: object
         additionalProperties: false
-        required: [revision]
+        required: [reason, at, revision]
         properties:
+          reason: { type: string, enum: [stale] }
+          at: { type: integer, minimum: 0, maximum: 249 }
           revision: { $ref: "#/$defs/Revision" }
     words:
-      title: Use this card
-      labels: { thread: Thread, card: Card, act: What to do, seen: As seen }
+      title: Use these cards
+      labels: { thread: Thread, frame: Page, acts: What to do }
+
+  # Without a thread, a turn reads its own. What it reads of a card it has
+  # drawn on, with all the card was written from.
+  card.list:
+    summary: The cards of a thread, in the order they were put there.
+    effect: read
+    planes: [external, turn]
+    turn_approval: none
+    caller: person
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # This one alone, however it stands.
+        card: { $ref: "#/$defs/ThreadCardId" }
+        # Those that are done, dropped or dismissed, in place of the open
+        # ones.
+        closed: { type: boolean }
+        # Those after this one.
+        after: { $ref: "#/$defs/ThreadCardId" }
+    answers:
+      cards:
+        type: object
+        additionalProperties: false
+        required: [cards]
+        properties:
+          cards:
+            type: array
+            maxItems: 15
+            items: { $ref: "#/$defs/Card" }
+          # There are more, after this one.
+          next: { $ref: "#/$defs/ThreadCardId" }
+    words:
+      title: Cards
+      labels: { thread: Thread, card: Card, closed: Closed ones, after: After }
+
+  card.open_link:
+    summary: Whether a card holds a link, before you are sent to it.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, card, revision, url]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        card: { $ref: "#/$defs/ThreadCardId" }
+        # The revision whose text the link was read in.
+        revision: { $ref: "#/$defs/Revision" }
+        url: { type: string, minLength: 1, maxLength: 4096 }
+    answers:
+      # The card's text, as it is now, holds this link.
+      found: { type: object, additionalProperties: false, properties: {} }
+      refused:
+        type: object
+        additionalProperties: false
+        required: [reason]
+        properties:
+          # The card is another by now, or its text has no such link.
+          reason: { type: string, enum: [stale, no_link] }
+    words:
+      title: Open this link
+      labels: { thread: Thread, card: Card, revision: As read, url: Address }
 
 $defs:
   ThreadRef:
@@ -52,4 +145,131 @@ $defs:
     maxLength: 40
     x-rust: prima::ThreadRef
     examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  FrameId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::FrameId
+    examples: [frm_01a09fee-045b-770b-b745-a62792bb8798]
+  ThreadCardId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadCardId
+    examples: [tcd_01a09fee-045b-770b-b745-a62792bb8798]
   Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Title: { type: string, minLength: 1, maxLength: 120 }
+  Text: { type: string, maxLength: 4096 }
+  Words: { type: string, maxLength: 4096 }
+  # Any JSON but null, as its text.
+  Params: { type: string, minLength: 1, maxLength: 4096 }
+  # Which question it is: another once its words, or what may be picked, are.
+  Question: { type: string, minLength: 16, maxLength: 16 }
+  Act:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [answer]
+        properties: { answer: { $ref: "#/$defs/Answer" } }
+      - type: object
+        additionalProperties: false
+        required: [change]
+        properties: { change: { $ref: "#/$defs/Change" } }
+      # It, and what is inside it.
+      - type: object
+        additionalProperties: false
+        required: [dismiss]
+        properties: { dismiss: { $ref: "#/$defs/Dismiss" } }
+  # Something picked, something said, or both.
+  Answer:
+    type: object
+    additionalProperties: false
+    required: [card, question]
+    properties:
+      card: { $ref: "#/$defs/ThreadCardId" }
+      question: { $ref: "#/$defs/Question" }
+      # The places of what was picked among the choices.
+      picked:
+        type: array
+        maxItems: 8
+        items: { type: integer, minimum: 0, maximum: 7 }
+      words: { $ref: "#/$defs/Words" }
+  Dismiss:
+    type: object
+    additionalProperties: false
+    required: [card]
+    properties:
+      card: { $ref: "#/$defs/ThreadCardId" }
+  Change:
+    type: object
+    additionalProperties: false
+    required: [card, set, base]
+    properties:
+      card: { $ref: "#/$defs/ThreadCardId" }
+      set: { $ref: "#/$defs/Set" }
+      # The revision it was read at.
+      base: { $ref: "#/$defs/Revision" }
+  # What is left out stays as it is. One at the least is not.
+  Set:
+    type: object
+    additionalProperties: false
+    properties:
+      title: { $ref: "#/$defs/Title" }
+      text: { $ref: "#/$defs/Text" }
+      params: { $ref: "#/$defs/Params" }
+  Now:
+    type: object
+    additionalProperties: false
+    required: [card, revision]
+    properties:
+      card: { $ref: "#/$defs/ThreadCardId" }
+      revision: { $ref: "#/$defs/Revision" }
+  Card:
+    type: object
+    additionalProperties: false
+    required: [card, key, revision, card_kind, title, text, mark, stands, waits, asks, after, made_at]
+    properties:
+      card: { $ref: "#/$defs/ThreadCardId" }
+      # What it is called by: `C3`, or `2026-12-04/C3` of an earlier day.
+      key: { type: string, minLength: 2, maxLength: 32 }
+      revision: { $ref: "#/$defs/Revision" }
+      card_kind: { type: string, minLength: 1, maxLength: 32 }
+      title: { $ref: "#/$defs/Title" }
+      text: { $ref: "#/$defs/Text" }
+      # As your Aqua left it.
+      mark: { type: string, enum: [open, done, dropped] }
+      # As it is. One you dismissed is dropped, and so is all inside it.
+      stands: { type: string, enum: [open, done, dropped] }
+      # It asks something, and nobody answered yet.
+      waits: { type: boolean }
+      asks: { type: string, enum: [none, one, many, words] }
+      choices:
+        type: array
+        maxItems: 8
+        items: { type: string, minLength: 1, maxLength: 100 }
+      # The card it is inside.
+      inside: { $ref: "#/$defs/ThreadCardId" }
+      # What it comes after.
+      after:
+        type: array
+        maxItems: 16
+        items: { $ref: "#/$defs/ThreadCardId" }
+      params: { $ref: "#/$defs/Params" }
+      answer: { $ref: "#/$defs/Answered" }
+      made_at: { $ref: "#/$defs/Time" }
+      closed_at: { $ref: "#/$defs/Time" }
+      # Its text, its answer's words or both end early here: whole, it is more
+      # than one answer holds.
+      cut: { type: boolean }
+  Answered:
+    type: object
+    additionalProperties: false
+    required: [picked, words, at]
+    properties:
+      picked:
+        type: array
+        maxItems: 8
+        items: { type: string, minLength: 1, maxLength: 100 }
+      words: { $ref: "#/$defs/Words" }
+      at: { $ref: "#/$defs/Time" }

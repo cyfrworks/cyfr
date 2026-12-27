@@ -158,6 +158,15 @@ CREATE TABLE compendium_frame_state (
     PRIMARY KEY (scope_id, binding, key)
 ) STRICT;
 
+-- The keys a page said to its person's Aqua, in the thread of theirs it
+-- draws, that the Aqua was not told of yet.
+CREATE TABLE compendium_frame_sent (
+    athanor_id TEXT NOT NULL,
+    thread_id  TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    PRIMARY KEY (athanor_id, thread_id, key)
+) STRICT;
+
 -- A shared thread's own copy of the canvas that draws it: one row, at the
 -- revision it stands at.
 CREATE TABLE compendium_pages (

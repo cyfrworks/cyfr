@@ -9,9 +9,10 @@ use std::collections::VecDeque;
 use std::sync::atomic::AtomicU64;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, CardSpec, Decision, Delta, EndReason, Message, NewMessage,
-    OwnThreadKind, Phase, Place, ScheduleNote, Settlement, StateKey, StepRecord, StopReason,
-    TURN_ENDED, ToolCall, ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
+    BrainEnd, BrainRequest, CallId, CardEdit, CardLink, CardOf, CardsSpec, Decision, Delta,
+    EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Place, ScheduleNote, Settlement,
+    StateKey, StepRecord, StopReason, TURN_ENDED, ToolCall, ToolOutcome, Transcript, TurnEnded,
+    TurnEvent, TurnState, step,
 };
 use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WriteTx};
 use compendium::Frames;
@@ -162,7 +163,7 @@ pub(crate) enum Work {
         thread: SharedThreadId,
         line: NewMessage,
     },
-    Place(CardSpec),
+    Put(CardsSpec),
     Write {
         call: CallId,
         place: Place,
@@ -185,7 +186,7 @@ fn work(decision: Decision) -> Option<Work> {
         Decision::CallBrain(request) => Work::Brain(request),
         Decision::CallTool(call) => Work::Tool(call),
         Decision::SayAloud { call, thread, line } => Work::Say { call, thread, line },
-        Decision::PlaceCard(spec) => Work::Place(spec),
+        Decision::PutCards(spec) => Work::Put(spec),
         Decision::WriteFrameState {
             call,
             target,
@@ -212,6 +213,13 @@ fn decided(state: &TurnState, row: &StepRow) -> Option<Decision> {
         None => state.asks(),
         Some(call) => state.decides(&CallId(call.clone())),
     }
+}
+
+/// The thread the turn `turn` answers in.
+pub(crate) fn thread(rows: &impl ScopedRead, turn: TurnId) -> Result<ThreadId, Refusal> {
+    let id = turn.to_string();
+    let row: Option<TurnRow> = rows.one(TURN, [("turn", Value::Text(&id))])?;
+    Ok(row.ok_or(NOT_DECIDED)?.thread)
 }
 
 /// The first step of `turn` that is not done, or none when it has ended or
@@ -270,6 +278,40 @@ pub(crate) fn ended(phase: &Phase) -> Option<&'static str> {
     })
 }
 
+/// All that `edit` writes on a card, a line for each part of it.
+fn shows(edit: &CardEdit) -> String {
+    let link = |link: &CardLink| match link {
+        CardLink::Card(card) => card.to_string(),
+        CardLink::New(name) => name.clone(),
+    };
+    let after = edit.after.as_ref();
+    let set = [
+        ("Title", edit.title.clone()),
+        ("Kind", edit.kind.clone()),
+        ("Text", edit.text.clone()),
+        ("Marked", edit.mark.map(|it| it.name().to_owned())),
+        (
+            "Inside",
+            match &edit.inside {
+                Inside::Keep => None,
+                Inside::Clear => Some("nothing".to_owned()),
+                Inside::Set(of) => Some(link(of)),
+            },
+        ),
+        (
+            "After",
+            after.map(|it| it.iter().map(link).collect::<Vec<_>>().join(", ")),
+        ),
+        (
+            "Kept on it",
+            edit.params.as_ref().map(|it| json::write(it.value())),
+        ),
+    ];
+    let set = set.into_iter();
+    let set = set.filter_map(|(name, to)| Some(format!("{name}: {}", to?)));
+    set.collect::<Vec<_>>().join("\n")
+}
+
 /// What a write that was held is asked about with: the digest of exactly
 /// what is written, and what its person is shown of it.
 fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
@@ -278,13 +320,19 @@ fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
             Aloud::said(*thread, line),
             Fact::pieces("Words", &line.body),
         ),
-        Decision::PlaceCard(spec) => {
+        Decision::PutCards(spec) => {
             let Place::Beside(thread) = spec.place else {
                 return Err(NOT_DECIDED);
             };
-            let mut facts = vec![Fact::written("Card", &spec.kind)];
-            facts.extend(Fact::pieces("Shows", &json::write(spec.content.value())));
-            (Aloud::placed(thread, spec), facts)
+            let mut facts = Vec::new();
+            for edit in &spec.cards {
+                facts.push(match &edit.of {
+                    CardOf::New { .. } => Fact::said("Card", "A new one"),
+                    CardOf::Known { card, .. } => Fact::written("Card", card),
+                });
+                facts.extend(Fact::pieces("Shows", &shows(edit)));
+            }
+            (Aloud::put(thread, &spec.cards)?, facts)
         }
         Decision::WriteFrameState {
             target,
@@ -1006,7 +1054,7 @@ impl Turns<'_, '_, '_> {
             Decision::CallBrain(_) => ("call_brain", None, "pending"),
             Decision::CallTool(call) => ("call_tool", Some(call.id.0.as_str()), "pending"),
             Decision::SayAloud { call, .. } => ("say_aloud", Some(call.0.as_str()), "pending"),
-            Decision::PlaceCard(spec) => ("place_card", Some(spec.call.0.as_str()), "pending"),
+            Decision::PutCards(spec) => ("put_cards", Some(spec.call.0.as_str()), "pending"),
             Decision::WriteFrameState { call, .. } => {
                 ("write_frame_state", Some(call.0.as_str()), "pending")
             }

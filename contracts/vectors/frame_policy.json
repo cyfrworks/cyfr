@@ -122,10 +122,6 @@
           "names": "r:local.openai:2.0.3"
         },
         {
-          "member": "action",
-          "names": "refresh"
-        },
-        {
           "member": "stream",
           "names": "attention.changes"
         },
@@ -247,10 +243,6 @@
         {
           "member": "invoke",
           "names": "r:local.openai:2.0.3"
-        },
-        {
-          "member": "action",
-          "names": "refresh"
         },
         {
           "member": "stream",
@@ -387,10 +379,6 @@
           "names": "r:local.openai:2.0.3"
         },
         {
-          "member": "action",
-          "names": "refresh"
-        },
-        {
           "member": "stream",
           "names": "runs.changes"
         },
@@ -521,10 +509,6 @@
           "names": "r:local.openai:2.0.3"
         },
         {
-          "member": "action",
-          "names": "refresh"
-        },
-        {
           "member": "stream",
           "names": "attention.changes"
         },
@@ -641,10 +625,6 @@
         {
           "member": "invoke",
           "names": "r:local.openai:2.0.3"
-        },
-        {
-          "member": "action",
-          "names": "refresh"
         },
         {
           "member": "stream",

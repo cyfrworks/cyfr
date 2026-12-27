@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: schedule_runs
+owner: opus
+
+streams:
+  # The newest times your schedules were due, and each as it comes.
+  schedule_runs.changes:
+    summary: When your schedules came due, as a canvas draws it.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/Drawn" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+
+$defs:
+  # One time of a schedule: whether it started something, and why it did not.
+  Drawn: { x-document: { maxBytes: 8192 } }

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: schedules
+owner: opus
+
+streams:
+  # Every one that is there, paused ones with them, and each as it changes or
+  # goes. What one hands to what it starts is no part of it.
+  schedules.changes:
+    summary: What starts at a time for you, as a canvas draws it.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/Drawn" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+
+$defs:
+  # A schedule, or that one is gone.
+  Drawn: { x-document: { maxBytes: 8192 } }

@@ -334,25 +334,6 @@ pub mod thread {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct Acted {
-        pub act: String,
-        pub by: ::prima::PersonId,
-    }
-    ::prima::object_only!(Acted);
-    impl ::std::fmt::Debug for Acted {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("Acted")
-        }
-    }
-    impl ::prima::op::Bounded for Acted {
-        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("act", &self.act, 1, 64)?;
-            ::prima::op::check_written("by", &self.by, 40, 40)?;
-            Ok(())
-        }
-    }
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Attached {
         pub media_type: String,
         pub name: String,
@@ -407,18 +388,11 @@ pub mod thread {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct PlacedCard {
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub acted: Option<Acted>,
-        pub acts: Vec<String>,
+        pub at: u64,
         pub author: Author,
-        pub card: u64,
-        pub content: ::prima::json::Document,
-        pub kind: String,
-        pub revision: u64,
+        pub card_kind: String,
+        pub id: ::prima::ThreadCardId,
+        pub title: String,
     }
     ::prima::object_only!(PlacedCard);
     impl ::std::fmt::Debug for PlacedCard {
@@ -428,28 +402,11 @@ pub mod thread {
     }
     impl ::prima::op::Bounded for PlacedCard {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.acted {
-                ::prima::op::Bounded::check(value)?;
-            }
-            ::prima::op::check_len("acts", self.acts.len(), 0, 8)?;
-            for item in &self.acts {
-                ::prima::op::check_text("acts", item, 1, 64)?;
-            }
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             ::prima::op::Bounded::check(&self.author)?;
-            ::prima::op::check_integer(
-                "card",
-                i128::from(self.card),
-                1,
-                9007199254740991,
-            )?;
-            ::prima::op::check_document("content", &self.content, 16384)?;
-            ::prima::op::check_text("kind", &self.kind, 1, 64)?;
-            ::prima::op::check_integer(
-                "revision",
-                i128::from(self.revision),
-                1,
-                9007199254740991,
-            )?;
+            ::prima::op::check_text("card_kind", &self.card_kind, 1, 32)?;
+            ::prima::op::check_written("id", &self.id, 40, 40)?;
+            ::prima::op::check_text("title", &self.title, 1, 120)?;
             Ok(())
         }
     }

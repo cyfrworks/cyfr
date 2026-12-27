@@ -13,7 +13,7 @@ use crate::Opus;
 use crate::programs;
 use crate::runs::written_down;
 use crate::tables::{CURSORS, DROP_DUE_OF, DROP_SLUGS_OF, GIVEN_UP, OpusTables};
-use crate::triggers;
+use crate::{schedules, triggers};
 
 /// Hears of each standing that is suspended, given back or revoked, and of
 /// each person's own place in the home, which all of theirs follow.
@@ -65,7 +65,12 @@ impl Consumer for Changes {
         }
         let home = tx.home::<OpusTables>();
         match standing {
-            Some(id) => triggers::silence(&home, id)?,
+            Some(id) => {
+                triggers::silence(&home, id)?;
+                if let Some(grant) = grant {
+                    schedules::moved(&tx.athanor(grant), id)?;
+                }
+            }
             None => {
                 let whose = athanor.to_string();
                 for list in [DROP_DUE_OF, DROP_SLUGS_OF] {

@@ -30,10 +30,11 @@ use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
 use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
+use crate::schedules::SCHEDULE_CHANGED;
 use crate::tables::{
     ADD_DUE, ADD_FIRES, ADD_SLUG, AHEAD, DROP_DELIVERIES, DROP_DUE, DROP_FEED, DROP_FIRES,
-    DROP_SCHEDULE, DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT, FIRES_BEFORE,
-    FIRES_GO_ON, OPEN_OF, OpusTables, TRIGGERS,
+    DROP_OCCURRENCES, DROP_SCHEDULE, DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT,
+    FIRES_BEFORE, FIRES_GO_ON, OPEN_OF, OpusTables, TRIGGERS,
 };
 use crate::{Opus, feeds, schedules, webhooks};
 
@@ -275,6 +276,9 @@ pub(crate) fn due_at(
         HomeRows::run(rows, ADD_DUE, next)?;
     }
     rows.signal(DUE_CHANGED);
+    if kind == Kind::Schedule {
+        schedules::moved(rows, id)?;
+    }
     Ok(())
 }
 
@@ -297,6 +301,7 @@ pub(crate) fn silence(home: &impl HomeRows, id: StandingId) -> Read<()> {
     for list in [DROP_DUE, DROP_SLUG] {
         home.run(list, [("standing_id", Value::Text(&id))])?;
     }
+    home.raise(SCHEDULE_CHANGED);
     Ok(())
 }
 
@@ -325,7 +330,10 @@ pub(crate) fn pause<'x>(
 ) -> Result<(), Refusal> {
     match opus.sanctum.standings().suspend(tx, owner, id) {
         Err(why) if why.class != Class::Conflict => Err(why),
-        Ok(()) | Err(_) => Ok(silence(&tx.home::<OpusTables>(), id)?),
+        Ok(()) | Err(_) => {
+            silence(&tx.home::<OpusTables>(), id)?;
+            Ok(schedules::moved(&tx.athanor(owner), id)?)
+        }
     }
 }
 
@@ -472,7 +480,7 @@ pub(crate) fn end<'x>(
 fn drops(rows: &AthanorTx<'_, '_>, id: StandingId) -> Read<()> {
     silence(rows, id)?;
     let id = id.to_string();
-    for table in [DROP_SCHEDULE, DROP_WEBHOOK, DROP_FEED] {
+    for table in [DROP_SCHEDULE, DROP_OCCURRENCES, DROP_WEBHOOK, DROP_FEED] {
         ScopedTx::run(rows, table, [("standing_id", Value::Text(&id))])?;
     }
     Ok(())
@@ -583,6 +591,23 @@ impl<'t, 'x> Acts<'t, 'x> {
         function: &str,
         input: &json::Value,
     ) -> Result<Option<Begun>, Refusal> {
+        match self.begins_in_time(origin, entry, function, input)? {
+            Ok(begun) => Ok(Some(begun)),
+            Err(why) if why.class == Class::NotFound => Ok(None),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The same for a time that is due. One that cannot be run however often
+    /// it is tried says why, and its time is over. What the home could not do
+    /// just now leaves it due.
+    pub(crate) fn begins_in_time(
+        &self,
+        origin: Origin,
+        entry: &EntryRef,
+        function: &str,
+        input: &json::Value,
+    ) -> Result<Result<Begun, Refusal>, Refusal> {
         let begun = self.opus.begin(
             &self.rows,
             NewRun {
@@ -596,28 +621,12 @@ impl<'t, 'x> Acts<'t, 'x> {
             },
         );
         match begun {
-            Ok(begun) => Ok(Some(begun)),
+            Err(why) if undecided(&why) => Err(why),
             Err(why) if why.class == Class::NotFound => {
                 pause(self.opus, self.tx, self.live.grant(), self.id)?;
-                Ok(None)
+                Ok(Err(why))
             }
-            Err(why) => Err(why),
-        }
-    }
-
-    /// The same for a time that is due. One that cannot be run however often
-    /// it is tried is none, and its time is over. What the home could not do
-    /// just now leaves it due.
-    pub(crate) fn begins_in_time(
-        &self,
-        origin: Origin,
-        entry: &EntryRef,
-        function: &str,
-        input: &json::Value,
-    ) -> Result<Option<Begun>, Refusal> {
-        match self.begins(origin, entry, function, input) {
-            Err(why) if !undecided(&why) => Ok(None),
-            begun => begun,
+            begun => Ok(begun),
         }
     }
 

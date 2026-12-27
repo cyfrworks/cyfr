@@ -115,10 +115,10 @@ pub fn app(family: &Family) -> String {
         let name = pascal(&stream.name);
         out += &format!("\n{}\n", comment(&stream.summary));
         out += &interface(&format!("{name}Subject"), &stream.subject, &mut used);
-        used.insert(stream.item.clone());
         feed_types += &format!(
             "  {:?}: {{ subject: {name}Subject; item: {} }};\n",
-            stream.name, stream.item
+            stream.name,
+            inline(&stream.sent(), &mut used)
         );
         feeds.insert(
             &stream.name,

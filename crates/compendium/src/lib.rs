@@ -65,7 +65,7 @@ pub use builds::{
 pub use entries::{Activation, Entries, EntryView, Forked, Runnable};
 pub use events::{
     BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED, EntryActivated,
-    EntryRemoved, FRAME_STATE, LAYOUT,
+    EntryRemoved, FRAME_SENT, FRAME_STATE, FrameSent, LAYOUT,
 };
 pub use frames::{
     Binding, FrameFile, Frames, Kept, OwnRead, PageCopy, PageSet, PageWriter, SeatedRead, SetsPage,
@@ -84,7 +84,7 @@ pub use version::{Embedded, Origin, Provenance, VersionId};
 /// Compendium's tables, the records its commits owe and its own consumers,
 /// for `Store::open`.
 pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::CompendiumTables>()
-    .emitting(&[ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED])
+    .emitting(&[ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED, FRAME_SENT])
     .consuming(&[
         <seed::Fill as arca::Consumer>::SPEC,
         <purge::Purge as arca::Consumer>::SPEC,

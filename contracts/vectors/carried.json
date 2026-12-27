@@ -27,15 +27,15 @@
     }},
     {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima", "web/prism/sdk"], "files": {
       "canvas_shape": ["crates/compendium", "crates/opus", "web/prism/sdk"],
-      "cards_stream": ["web/prism/sdk", "web/prism/test"],
+      "cards_stream": ["crates/aqua", "web/prism/sdk", "web/prism/test"],
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
       "json_form": ["crates/compendium", "crates/prima"],
       "layout": ["crates/compendium", "web/prism/app"],
       "model_chat": ["crates/aqua-core", "crates/prima"],
-      "prose_links": ["web/prism/sdk"],
+      "prose_links": ["crates/aqua-core", "web/prism/sdk"],
       "reagent_features": ["crates/compendium"],
-      "tincture_wire": ["web/prism/kernel", "web/prism/sdk", "web/prism/test"]
+      "tincture_wire": ["crates/opus", "web/prism/kernel", "web/prism/sdk", "web/prism/test"]
     }},
     {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
       "addresses": [],

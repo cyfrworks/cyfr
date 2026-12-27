@@ -305,12 +305,13 @@ fn distinct(items: &[String]) -> bool {
     items.iter().all(|item| met.insert(item))
 }
 
-/// The actions an entry asks its person about. A tincture's may also be
-/// operations of the home, by their names: what it may request of them.
+/// What an entry asks its person about: a reagent's are actions of its own,
+/// and a tincture's operations of the home, by their names.
 fn asks(kind: EntryKind, value: &Value) -> Result<Vec<String>, Refusal> {
     let asks = texts(value, prima::op::MAX_NAME_BYTES)?;
-    let named = |ask: &String| {
-        is_word(ask) || (kind == EntryKind::Tincture && OpName::parse(ask).is_some())
+    let named = |ask: &String| match kind {
+        EntryKind::Tincture => OpName::parse(ask).is_some(),
+        _ => is_word(ask),
     };
     (asks.len() <= MAX_ASKS && distinct(&asks) && asks.iter().all(named))
         .then_some(asks)
@@ -944,7 +945,7 @@ mod tests {
     }
 
     #[test]
-    fn what_an_entry_asks_is_a_name_and_a_tinctures_may_be_an_operations() {
+    fn what_a_reagent_asks_is_a_word_and_a_tinctures_an_operation() {
         let asks = |kind: &str, asks: &str| {
             let page = match kind {
                 "t" => r#","tincture":{"entry":"index.html"}"#,
@@ -957,7 +958,8 @@ mod tests {
             asks("r", r#"["delete_table"]"#).unwrap().asks,
             ["delete_table"]
         );
-        assert!(asks("t", r#"["refresh","schedule.create"]"#).is_ok());
+        assert!(asks("t", r#"["schedule.create"]"#).is_ok());
+        assert!(asks("t", r#"["refresh"]"#).is_err());
         assert!(asks("r", r#"["schedule.create"]"#).is_err());
         assert!(asks("r", r#"["a","a"]"#).is_err());
         assert!(asks("r", r#"["Delete it"]"#).is_err());

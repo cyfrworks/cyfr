@@ -242,22 +242,21 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
 });
 
-test("a thread is said in, its cards acted on, its text copied by the kernel, and what was not said is not lost", async () => {
-  const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "card.act": { acted: { revision: 2 } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
+test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
+  const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];
   const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED);
   const made = await shown(view);
   kernel.says(SHARED, { message: { id: "m1", body: "**hello** from bob", at: 1, author: { person: OTHER_PERSON } } }, 1);
   kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
-  kernel.says(SHARED, { card: { card: 3, revision: 1, kind: "task", acts: ["done"], author: { aqua: ME }, content: { title: "Move", text: "*now*", due: "Friday" } } }, 3);
+  kernel.says(SHARED, { card: { id: "tcd_1", card_kind: "task", title: "Move", at: 1, author: { aqua: ME } } }, 3);
   const items = () => (made.classed("said")[0] as Page).children as Page[];
-  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["theirs", "bob**hello** from bob"], ["theirs", "bob’s Aquahi"], ["card", "Your Aqua: taskMovenowdueFridaydone"]]);
+  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["theirs", "bob**hello** from bob"], ["theirs", "bob’s Aquahi"], ["card", "Your Aqua: taskMove"]]);
   const first = items()[0];
-  (items()[2] as Page).button("done").click();
   (items()[1] as Page).button("Copy").click();
   await settle();
-  assert.deepEqual([kernel.asked("card.act"), kernel.hosted], [[{ thread: SHARED, card: 3, act: "done", seen: 1 }], [["copy", "**hi**"]]]);
+  assert.deepEqual(kernel.hosted, [["copy", "**hi**"]]);
 
   const body = made.tagged("textarea")[0] as Page;
   body.value = "hello all";

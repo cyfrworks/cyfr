@@ -15,6 +15,7 @@ compile_error!("opus's `testkit` feature is for tests: a release build must not 
 #[cfg(test)]
 mod asked;
 mod builds;
+mod canvas;
 mod core;
 mod entry;
 mod feeds;

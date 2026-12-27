@@ -87,6 +87,9 @@ operations:
         value: { $ref: "#/$defs/Json" }
         # The key's revision, or 0 for one that was never there.
         at: { $ref: "#/$defs/Revision" }
+        # Says it to your Aqua as well, in the thread of yours the page
+        # draws. A page of anything else says nothing to one.
+        send: { type: boolean }
     answers:
       written:
         type: object
@@ -137,6 +140,54 @@ operations:
     words:
       title: Keep this
 
+  # The copy is the thread's own, and made anew from the canvas each time.
+  # What was open on the page before it is over.
+  frame.page:
+    summary: Draw a shared thread with one of your canvases.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: shared
+    kernel_only: false
+    requestable: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: canvas, kind: entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, canvas, at]
+      properties:
+        thread:
+          type: string
+          minLength: 40
+          maxLength: 40
+          x-rust: prima::SharedThreadId
+          examples: [sth_01a09fee-045b-770b-b745-a62792bb8798]
+        canvas: { $ref: "#/$defs/Canvas" }
+        # The revision of the page there was, or 0 for none.
+        at: { $ref: "#/$defs/Revision" }
+    answers:
+      written:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+      # Somebody set another since. Without a canvas, there is none.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+          canvas: { $ref: "#/$defs/Canvas" }
+    words:
+      title: Use this canvas
+      sentence: Everyone in this thread sees it drawn with your canvas from then on.
+      labels: { thread: Thread, canvas: Canvas, at: As seen }
+
 streams:
   # Every key as it stands, and each change after. One that was removed comes
   # without a value.
@@ -171,6 +222,12 @@ $defs:
     maxLength: 40
     x-rust: prima::ThreadRef
     examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  Canvas:
+    type: string
+    minLength: 5
+    maxLength: 200
+    x-rust: prima::EntryRef
+    examples: ["t:local.canvas:1.0.0"]
   # One thing of the person's, or of a thread they are in, by its id.
   Subject:
     type: object

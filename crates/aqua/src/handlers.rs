@@ -5,31 +5,39 @@
 
 use std::sync::Arc;
 
-use aqua_core::NewMessage;
+use aqua_core::{Asks, MAX_RESULT_BYTES, Mark, NewMessage, links};
 use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
+use prima::json::Document;
+use prima::op::Projected;
 use prima::task::BoxFuture;
-use prima::{Actor, Class, Reason, Refusal, ScopeId, Seq, ThreadRef};
-use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
+use prima::{Actor, Class, FrameId, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
+use sanctum::{Admitted, CallKey, Event, Execution, FrameBinding, Grant, Repeat, Session, Source};
 
-use crate::cards::{Cards, Used};
+use crate::cards::{Acted, Cards, NO_CARD, Reach};
 use crate::crew::Crew;
 use crate::engine::Engine;
 use crate::hand::Doing;
 use crate::messages::{self, Attaching, By, Messages};
 use crate::notes::{self, NoteBy, Notes};
+use crate::ops::card::{
+    Answered, Card, CardActRefusedReason, CardAsks, CardMark, CardOpenLinkRefusedReason,
+    CardStands, Now,
+};
 use crate::ops::note::{Note, NoteBy as Wrote};
 use crate::ops::thread::{Thread, ThreadEvent, ThreadKind as Kind};
 use crate::ops::{
-    CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
-    CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend,
-    MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove,
-    NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
-    ThreadListAnswer, ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardListArgs, CardOpenLink,
+    CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewList,
+    CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer,
+    MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers,
+    NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer,
+    ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
+    ThreadUpdate, ThreadUpdateAnswer,
 };
-use crate::tables::{MessageRow, ThreadKind, ThreadRow};
+use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
-use crate::turns::Begun;
-use crate::{Aqua, events};
+use crate::turns::{self, Begun};
+use crate::{Aqua, canvas, events};
 
 const NOT_ASIDE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -50,6 +58,17 @@ const NO_NOTE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("note_name_malformed"),
     "A note is named by its number.",
+);
+
+const NO_FRAME: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("frame_not_found"),
+    "There is no such frame.",
+);
+const NO_THREAD_NAMED: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("thread_unnamed"),
+    "Say which thread's cards to read.",
 );
 
 /// The most bytes of an attached file one answer has.
@@ -466,48 +485,293 @@ impl NoteHandlers for Aqua {
     }
 }
 
+/// The most one answer that lists several cards is, in bytes as it is
+/// written: a turn is told all of it, and which card comes next. What is not
+/// of a card is well within the rest of what a turn is told.
+const LISTED_BYTES: usize = MAX_RESULT_BYTES - 1024;
+/// The most cards one answer lists.
+const LISTED: usize = 15;
+
+/// A card as whoever lists it reads it.
+fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
+    let (question, labels) = (card.asks, card.labels());
+    Card {
+        after: card.follows,
+        answer: card.answer.map(|answer| Answered {
+            at: answer.at.0,
+            picked: labels,
+            words: answer.words,
+        }),
+        asks: match question {
+            Asks::None => CardAsks::None,
+            Asks::One => CardAsks::One,
+            Asks::Many => CardAsks::Many,
+            Asks::Words => CardAsks::Words,
+        },
+        card: card.id,
+        card_kind: card.kind,
+        choices: question.picks().then_some(card.choices),
+        cut: None,
+        closed_at: card.closed_at.map(|at| at.0),
+        inside: card.inside,
+        key: reach.key(stands),
+        made_at: card.made_at.0,
+        mark: match card.mark {
+            Mark::Open => CardMark::Open,
+            Mark::Done => CardMark::Done,
+            Mark::Dropped => CardMark::Dropped,
+        },
+        params: card.params,
+        revision: card.revision,
+        stands: match reach.stands(stands) {
+            Mark::Open => CardStands::Open,
+            Mark::Done => CardStands::Done,
+            Mark::Dropped => CardStands::Dropped,
+        },
+        text: card.text,
+        title: card.title,
+        waits: reach.waits(stands),
+    }
+}
+
+/// As much of the beginning of `text` as is written in `most` bytes, and how
+/// many bytes that is.
+fn begins(text: &str, most: usize) -> Result<(&str, usize), Refusal> {
+    let mut bytes = 0;
+    for (at, c) in text.char_indices() {
+        // Without the quotes around it.
+        let next = bytes + written(&c)?.len() - 2;
+        if next > most {
+            return Ok((&text[..at], bytes));
+        }
+        bytes = next;
+    }
+    Ok((text, bytes))
+}
+
+/// `card` as an answer of its own holds it: whole, or with its text and its
+/// answer's words cut to what is left beside all else it says. Neither takes
+/// more than half of that while the other needs it. All else a card says is
+/// never too much by itself.
+fn fitted(mut card: Card) -> Result<Card, Refusal> {
+    if written(&card)?.len() <= LISTED_BYTES {
+        return Ok(card);
+    }
+    let text = std::mem::take(&mut card.text);
+    let answer = card.answer.as_mut();
+    let words = answer.map(|it| std::mem::take(&mut it.words));
+    let words = words.unwrap_or_default();
+    card.cut = Some(true);
+    let room = LISTED_BYTES.saturating_sub(written(&card)?.len());
+    let (_, of_words) = begins(&words, room / 2)?;
+    let (text, of_text) = begins(&text, room - of_words)?;
+    text.clone_into(&mut card.text);
+    if let Some(answer) = &mut card.answer {
+        begins(&words, room - of_text)?
+            .0
+            .clone_into(&mut answer.words);
+    }
+    Ok(card)
+}
+
+/// The cards of `thread` that `args` ask for, with all they were written
+/// from.
+fn list_cards(
+    rows: &impl ScopedRead,
+    thread: ThreadRef,
+    args: &CardListArgs,
+) -> Result<(CardListAnswer, ScopeSet), Refusal> {
+    let reach = Reach::of(rows, thread)?;
+    let is_closed = args.closed.unwrap_or(false);
+    let is_asked = |card: &&StandsRow| match args.card {
+        Some(one) => card.id == one,
+        None => (reach.stands(card) != Mark::Open) == is_closed,
+    };
+    let past = match args.after {
+        Some(after) => {
+            let mut all = reach.iter();
+            all.find(|(_, card)| card.id == after).ok_or(NO_CARD)?.0 + 1
+        }
+        None => 0,
+    };
+    let mut asked = reach.iter().skip(past).map(|(_, card)| card);
+    let mut asked = asked.by_ref().filter(is_asked).peekable();
+    let (mut cards, mut read, mut bytes) = (Vec::new(), ScopeSet::new(), 0);
+    while let Some(stands) = asked.peek() {
+        let card = reach.whole(rows, stands.id)?.ok_or(NO_CARD)?;
+        let written_from = card.source_scopes.clone();
+        let card = listed(&reach, stands, card);
+        // The first is told whatever it holds, so that the next is reached.
+        let card = if cards.is_empty() {
+            fitted(card)?
+        } else {
+            card
+        };
+        // With the comma after it.
+        bytes += written(&card)?.len() + 1;
+        if !cards.is_empty() && (bytes > LISTED_BYTES || cards.len() == LISTED) {
+            break;
+        }
+        read.absorb(&written_from);
+        cards.push(card);
+        asked.next();
+    }
+    if args.card.is_some() && cards.is_empty() {
+        return Err(NO_CARD);
+    }
+    let next = cards
+        .last()
+        .filter(|_| asked.peek().is_some())
+        .map(|it| it.card);
+    Ok((CardListAnswer::Cards { cards, next }, read))
+}
+
+/// Whether the card of `args` holds its link, as `rows` have it now.
+fn holds_link(
+    rows: &impl ScopedRead,
+    args: &CardOpenLinkArgs,
+) -> Result<CardOpenLinkAnswer, Refusal> {
+    let card = Reach::of(rows, args.thread)?.whole(rows, args.card)?;
+    let card = card.ok_or(NO_CARD)?;
+    let reason = if card.revision != args.revision {
+        CardOpenLinkRefusedReason::Stale
+    } else if links(&card.text).any(|link| link == args.url) {
+        return Ok(CardOpenLinkAnswer::Found {});
+    } else {
+        CardOpenLinkRefusedReason::NoLink
+    };
+    Ok(CardOpenLinkAnswer::Refused { reason })
+}
+
+/// Fails unless `frame`, which asks for the acts of `call`, is one its person
+/// has open in the session it came in and draws the thread they are in, as
+/// `tx` has it: a page that is over does nothing, whoever still sits there.
+fn draws(
+    engine: &Engine,
+    tx: &WriteTx<'_>,
+    call: &Admitted<CardAct>,
+    frame: FrameId,
+) -> Result<(), Refusal> {
+    let open = engine.sanctum.frames().enter(tx, frame)?;
+    let thread = match open.binding() {
+        FrameBinding::Thread(thread) => Some(ThreadRef::Own(thread)),
+        FrameBinding::Shared(thread) => Some(ThreadRef::Shared(thread)),
+        FrameBinding::Tincture => None,
+    };
+    let is_its = open.person() == call.person()
+        && open.share().is_none()
+        && call.session().map(Session::id) == Some(open.session())
+        && thread == Some(call.args().thread);
+    if is_its { Ok(()) } else { Err(NO_FRAME) }
+}
+
 impl CardHandlers for Aqua {
     fn act(&self, call: Admitted<CardAct>) -> BoxFuture<'_, Result<CardActAnswer, Refusal>> {
         let engine = self.engine.clone();
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
             let args = call.args();
-            let done = (args.act.as_str(), args.seen);
-            let used = match args.thread {
+            if let Some(frame) = args.frame {
+                draws(&engine, tx, &call, frame)?;
+            }
+            let acted = match args.thread {
                 at @ ThreadRef::Shared(thread) => {
                     let rows = tx.shared(&call.seat(tx, thread)?);
-                    Cards::act(&rows, at, args.card, done, call.person())?
+                    Cards::act(&rows, at, &args.acts)?
                 }
                 at @ ThreadRef::Own(thread) => {
                     let rows = tx.athanor(&call.enter(tx)?);
-                    Threads::get(&rows, thread)?;
-                    let used = Cards::act(&rows, at, args.card, done, call.person())?;
-                    if let Used::Acted(revision) = used {
-                        // In their own thread it is said to their Aqua,
-                        // which answers it.
-                        let key = format!("home:card:{thread}:{}:{revision}", args.card);
-                        // Whoever answers it has read what the card was
-                        // written from.
-                        let read = Cards::get(&rows, at, args.card)?.source_scopes;
+                    let acted = Cards::act(&rows, at, &args.acts)?;
+                    if let Acted::Done(done) = &acted
+                        && let (Some(said), Some((card, revision))) =
+                            (&done.said, done.cards.first())
+                    {
+                        // In their own thread it is said to their Aqua, which
+                        // answers all of it at once. Whoever answers it has
+                        // read what the cards were written from.
+                        let key = format!("home:card:{card}:{revision}");
                         let by = By::Home {
                             person: call.person(),
                             standing: None,
                             surface: "card",
                             key: &key,
-                            read: &read,
+                            read: &done.read,
                         };
-                        let body = format!("Card {}: {}.", args.card, args.act);
-                        messages::note(&rows, at, &by, &body)?;
+                        messages::note(&rows, at, &by, said)?;
                         let next = engine.turns(tx, &rows).begin(thread)?;
                         engine.starts_after(tx, next.into_iter().collect());
                     }
-                    used
+                    acted
                 }
             };
-            Ok(match used {
-                Used::Acted(revision) => CardActAnswer::Acted { revision },
-                Used::Changed(revision) => CardActAnswer::Changed { revision },
+            Ok(match acted {
+                Acted::Done(done) => {
+                    let cards = done.cards.into_iter();
+                    let cards = cards.map(|(card, revision)| Now { card, revision });
+                    CardActAnswer::Acted {
+                        cards: cards.collect(),
+                    }
+                }
+                Acted::Stale { at, revision } => CardActAnswer::Refused {
+                    at: at as u64,
+                    reason: CardActRefusedReason::Stale,
+                    revision,
+                },
             })
         }))
+    }
+
+    fn list(&self, call: Admitted<CardList>) -> BoxFuture<'_, Result<CardListAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let args = call.args();
+            let (scope, (cards, read)) = match args.thread {
+                Some(at @ ThreadRef::Shared(thread)) => {
+                    let rows = tx.shared(&call.seat(tx, thread)?);
+                    (rows.scope(), list_cards(&rows, at, args)?)
+                }
+                own => {
+                    let rows = tx.athanor(&call.enter(tx)?);
+                    let thread = match (own, call.execution()) {
+                        (Some(thread), _) => thread,
+                        (None, Some(Execution::Turn { turn, .. })) => {
+                            ThreadRef::Own(turns::thread(&rows, turn)?)
+                        }
+                        (None, _) => return Err(NO_THREAD_NAMED),
+                    };
+                    (rows.scope(), list_cards(&rows, thread, args)?)
+                }
+            };
+            // Whoever reads a card has read its thread, and all the card was
+            // written from.
+            call.drew_on(scope);
+            for scope in read.iter() {
+                call.drew_on(*scope);
+            }
+            Ok(cards)
+        }))
+    }
+
+    fn open_link(
+        &self,
+        call: Admitted<CardOpenLink>,
+    ) -> BoxFuture<'_, Result<CardOpenLinkAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let args = call.args();
+            match args.thread {
+                ThreadRef::Shared(thread) => holds_link(&tx.shared(&call.seat(tx, thread)?), args),
+                ThreadRef::Own(_) => holds_link(&tx.athanor(&call.enter(tx)?), args),
+            }
+        }))
+    }
+}
+
+impl CardsHandlers for Aqua {
+    fn changes(
+        &self,
+        grant: Grant<CardsChanges>,
+        after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<Projected<Document>>>, Refusal>> {
+        let (store, sanctum) = (self.engine.store(), &self.engine.sanctum);
+        Box::pin(canvas::open((store, sanctum), grant, after))
     }
 }
 
@@ -532,7 +796,6 @@ mod tests {
     use super::*;
     use crate::ops::{MessageSendArgs, ThreadStopArgs};
     use crate::tables::{LAST_TURN, TurnRow};
-    use crate::turns;
 
     fn aqua() -> (Arc<Sanctum>, Arc<Aqua>) {
         aqua_of(Parts::default())

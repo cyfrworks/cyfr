@@ -4,9 +4,12 @@
 //! Schedules: what starts something at its time, every time, though what it
 //! started before still goes on.
 
-use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WallTime};
+use arca::{
+    AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value,
+    WallTime,
+};
 use prima::json;
-use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId};
+use prima::{Class, Reason, Refusal, Revision, RunId, StandingId, ThreadId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::cards::Fact;
@@ -14,23 +17,31 @@ use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::Opus;
 use crate::core::fire::{self, Due};
 use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, Starts, When};
 use crate::ops::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleList, ScheduleListAnswer, ScheduleSet,
     ScheduleSetAnswer, ScheduleSetArgs,
 };
-use crate::runs::{Begun, Origin};
+use crate::runs::{Begun, Origin, RunEnd};
 use crate::tables::{
-    ADD_SCHEDULE, FIRST_DUE, OpusTables, SCHEDULE, SCHEDULE_CALLED, SCHEDULE_STARTED, SCHEDULES,
-    SET_SCHEDULE,
+    ADD_OCCURRENCE, ADD_SCHEDULE, FIRST_DUE, OpusTables, PAST_OCCURRENCES, SCHEDULE,
+    SCHEDULE_CALLED, SCHEDULE_CAME_DUE, SCHEDULE_FAILED, SCHEDULE_MOVED, SCHEDULES, SET_SCHEDULE,
+    STANDINGS,
 };
 use crate::triggers::{self, Acts, First, Kind, Last, Named, keyed, text};
+use crate::{Opus, canvas};
 
 /// Owed when a schedule that starts a note is due, in its athanor's scope.
 /// One that starts a reagent has its run in the commit that fires it.
 pub const SCHEDULE_FIRED: RecordKind = RecordKind::new("opus.schedule.fired");
+
+/// Rises with whatever is shown of a schedule: that there is one or is not,
+/// when it is due, and what came of it.
+pub(crate) const SCHEDULE_CHANGED: Head = Head::new("opus.schedule.changed");
+
+/// How many of the times schedules of one person came due are kept.
+pub(crate) const OCCURRENCES_KEPT: u64 = 100;
 
 /// What a `SCHEDULE_FIRED` record says. What the note is, its owner reads by
 /// `Schedules::note`.
@@ -165,6 +176,139 @@ pub(crate) fn find(
     rows.one(SCHEDULE, [("standing_id", Value::Text(&id))])
 }
 
+/// A schedule and all that is shown of how it went.
+pub(crate) struct Standing {
+    pub(crate) schedule: Schedule,
+    pub(crate) status: &'static str,
+    pub(crate) last_at: Option<u64>,
+    /// How often it came due, and how often that failed.
+    pub(crate) runs: u64,
+    pub(crate) errors: u64,
+    pub(crate) revision: u64,
+}
+
+struct Counted(Schedule, [u64; 3]);
+
+impl Record for Counted {
+    fn read(row: &Row<'_>) -> Result<Self, arca::StoreError> {
+        let count = |name| triggers::number(row, name)?.ok_or(triggers::CORRUPT);
+        Ok(Self(
+            Schedule::read(row)?,
+            [
+                count("run_count")?,
+                count("error_count")?,
+                count("revision")?,
+            ],
+        ))
+    }
+}
+
+/// Every schedule of an athanor, as it stands.
+pub(crate) fn standings(rows: &impl ScopedRead) -> Result<Vec<Standing>, Refusal> {
+    let found: Vec<Counted> = rows.many(STANDINGS, ())?;
+    let now = rows.now().0;
+    let stands = found.into_iter().map(|Counted(schedule, counts)| {
+        let [runs, errors, revision] = counts;
+        Ok(Standing {
+            status: match state(rows, &schedule, now)? {
+                ScheduleState::Active => "active",
+                ScheduleState::Paused => "paused",
+                ScheduleState::Over => "over",
+            },
+            last_at: schedule.last.as_ref().map(|last| last.at),
+            schedule,
+            runs,
+            errors,
+            revision,
+        })
+    });
+    stands.collect()
+}
+
+/// Whether a schedule goes on at `now`, waits for its person, or has no time
+/// ahead.
+fn state(
+    rows: &impl ScopedRead,
+    schedule: &Schedule,
+    now: u64,
+) -> Result<ScheduleState, arca::StoreError> {
+    Ok(if schedule.next.is_some() {
+        ScheduleState::Active
+    } else if triggers::later(rows, schedule.id, &schedule.due, now)?.is_none() {
+        ScheduleState::Over
+    } else {
+        ScheduleState::Paused
+    })
+}
+
+/// The time as a schedule's `revision` counts it.
+fn moment(rows: &impl ScopedRead) -> Value<'static> {
+    triggers::stored(rows.now().0.saturating_mul(1_000))
+}
+
+/// Writes down that what is shown of the schedule `id` is another now, if
+/// that is a schedule.
+pub(crate) fn moved(rows: &AthanorTx<'_, '_>, id: StandingId) -> Result<(), arca::StoreError> {
+    let id = id.to_string();
+    let now = [("now", moment(rows)), ("standing_id", Value::Text(&id))];
+    ScopedTx::run(rows, SCHEDULE_MOVED, now)?;
+    rows.signal(SCHEDULE_CHANGED);
+    Ok(())
+}
+
+/// Counts `end` of `run` as a failure of the schedule that started it, if it
+/// is one and one did.
+pub(crate) fn ended(
+    rows: &AthanorTx<'_, '_>,
+    run: RunId,
+    end: &RunEnd,
+) -> Result<(), arca::StoreError> {
+    if canvas::is_failure(end) {
+        let run = run.to_string();
+        let failed = [("now", moment(rows)), ("run_id", Value::Text(&run))];
+        ScopedTx::run(rows, SCHEDULE_FAILED, failed)?;
+        rows.signal(SCHEDULE_CHANGED);
+    }
+    Ok(())
+}
+
+/// Writes down that `id` came due at `due_at` and what came of it: the run it
+/// started, or why it started nothing. One that starts a note has neither.
+fn came_due(
+    rows: &AthanorTx<'_, '_>,
+    id: StandingId,
+    due_at: u64,
+    came: Result<Option<RunId>, &Refusal>,
+) -> Result<(), arca::StoreError> {
+    let (id, run) = (
+        id.to_string(),
+        came.ok().flatten().map(|run| run.to_string()),
+    );
+    let refused = came.err().map(|why| why.class);
+    let at = triggers::stored(rows.now().0);
+    let now = [
+        ("last_at", at),
+        ("last_run", text(&run)),
+        ("failed", triggers::stored(refused.is_some().into())),
+        ("now", moment(rows)),
+        ("standing_id", Value::Text(&id)),
+    ];
+    ScopedTx::run(rows, SCHEDULE_CAME_DUE, now)?;
+    let refused = refused.map(|class| triggers::written(&class)).transpose()?;
+    let occurrence = [
+        ("standing_id", Value::Text(&id)),
+        ("due_at", triggers::stored(due_at)),
+        ("fired_at", at),
+        ("run_id", text(&run)),
+        ("refused", text(&refused)),
+    ];
+    ScopedTx::run(rows, ADD_OCCURRENCE, occurrence)?;
+    let kept = [("most", triggers::stored(OCCURRENCES_KEPT))];
+    ScopedTx::run(rows, PAST_OCCURRENCES, kept)?;
+    rows.signal(SCHEDULE_CHANGED);
+    Ok(())
+}
+
 /// Fires the schedule of `acts` for `due_at`, once. It fires each time it is
 /// due, whether or not the run it started last still goes on: nothing is
 /// passed over because two would run at once.
@@ -178,13 +322,15 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
         return Ok(None);
     }
     acts.moves_on(Kind::Schedule, &schedule.due)?;
-    let begun = match &schedule.starts {
-        Starts::Reagent(reagent) => acts.begins_in_time(
-            Origin::Schedule,
-            &reagent.entry,
-            &reagent.function,
-            reagent.input.value(),
-        )?,
+    let came = match &schedule.starts {
+        Starts::Reagent(reagent) => acts
+            .begins_in_time(
+                Origin::Schedule,
+                &reagent.entry,
+                &reagent.function,
+                reagent.input.value(),
+            )?
+            .map(Some),
         Starts::Thread(note) => {
             let fired = ScheduleFired {
                 schedule: id,
@@ -197,12 +343,13 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
                 source_revision: Revision(1),
                 payload: json!(fired),
             })?;
-            None
+            Ok(None)
         }
     };
     acts.fires(&schedule.when, &schedule.due, due_at)?;
-    acts.started(SCHEDULE_STARTED, begun.as_ref().map(|begun| begun.id))?;
-    Ok(begun)
+    let run = came.as_ref().map(|begun| begun.as_ref().map(|it| it.id));
+    came_due(rows, id, due_at, run)?;
+    Ok(came.ok().flatten())
 }
 
 /// What a schedule starts, and nothing of what that is given.
@@ -314,6 +461,9 @@ impl Schedules<'_> {
                         ("call_key", text(&key)),
                         ("last_at", Value::Null),
                         ("last_run", Value::Null),
+                        ("run_count", triggers::stored(0)),
+                        ("error_count", triggers::stored(0)),
+                        ("revision", moment(&rows)),
                     ];
                     ScopedTx::run(&rows, ADD_SCHEDULE, first)?;
                     id
@@ -377,14 +527,9 @@ impl Schedules<'_> {
             let (found, more) = triggers::page(found);
             let now = rows.now().0;
             let shown = |it: Schedule| {
-                let is_over = || triggers::later(&rows, it.id, &it.due, now);
                 Ok(schedule::Schedule {
                     schedule: it.id,
-                    state: match it.next {
-                        Some(_) => ScheduleState::Active,
-                        None if is_over()?.is_none() => ScheduleState::Over,
-                        None => ScheduleState::Paused,
-                    },
+                    state: state(&rows, &it, now)?,
                     title: it.title,
                     starts: started(&it.starts),
                     when: it.when,

@@ -6,6 +6,11 @@ error[E0277]: the trait bound `EntrySearch: SetsPage` is not satisfied
    |                                  |
    |                                  required by a bound introduced by this call
    |
+help: the trait `SetsPage` is implemented for `FramePage`
+  --> src/frames.rs
+   |
+   | impl SetsPage for FramePage {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `compendium::PageWriter::Person`
   --> src/frames.rs
    |
@@ -21,6 +26,11 @@ error[E0277]: the trait bound `EntrySearch: SetsPage` is not satisfied
 14 |     let _ = frames.copy_page(tx, PageWriter::Person(call), page, Revision(0));
    |                                  ^^^^^^^^^^^^^^^^^^^^^^^^ the trait `SetsPage` is not implemented for `EntrySearch`
    |
+help: the trait `SetsPage` is implemented for `FramePage`
+  --> src/frames.rs
+   |
+   | impl SetsPage for FramePage {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `PageWriter`
   --> src/frames.rs
    |

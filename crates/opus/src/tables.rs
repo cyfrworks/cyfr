@@ -26,6 +26,7 @@ arca::domain! {
         opus_rates: Athanor,
         opus_holds: Athanor,
         opus_schedules: Athanor,
+        opus_schedule_occurrences: Athanor,
         opus_fires: Athanor,
         opus_due: Home,
         opus_webhooks: Athanor,
@@ -117,6 +118,14 @@ arca::statements! { OpusTables;
         WHERE r.run_id < :before AND (:entry IS NULL OR r.entry = :entry OR r.entry LIKE :entry || ':%')
             AND (:open = 0 OR coalesce(r.ended, l.ended) IS NULL)
         ORDER BY r.run_id DESC LIMIT :most";
+    // What a page draws of the last ones. Of what each returned, only whether
+    // it is one case of two, and which.
+    RECENT_RUNS = query "SELECT r.run_id, r.parent_id, r.entry, r.function, r.origin, r.started_at, r.ended_at,
+            coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal,
+            CASE WHEN substr(r.output, 1, 6) = '{\"ok\":' THEN 'ok'
+                WHEN substr(r.output, 1, 7) = '{\"err\":' THEN 'err' END AS answered
+        FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
+        WHERE r.run_id < :before ORDER BY r.run_id DESC LIMIT :most";
     ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, parent_id,
         root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
         output, ended_at);
@@ -240,11 +249,40 @@ arca::statements! { OpusTables;
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
     SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
-    ADD_SCHEDULE = insert opus_schedules (standing_id, title, due, starts, entry, call_key, last_at, last_run);
+    // Every one there is: no person has more of them than they may
+    // (`triggers::has_room`).
+    STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run,
+            s.run_count, s.error_count, s.revision, d.due_at
+        FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
+        ORDER BY s.standing_id";
+    ADD_SCHEDULE = insert opus_schedules (standing_id, title, due, starts, entry, call_key, last_at, last_run,
+        run_count, error_count, revision);
+    SCHEDULE_MOVED = update opus_schedules set "revision = max(revision + 1, :now)"
+        where "standing_id = :standing_id";
+    // Of what a run of its own came to.
+    SCHEDULE_FAILED = update opus_schedules
+        set "error_count = error_count + 1, revision = max(revision + 1, :now)"
+        where "standing_id = (SELECT r.standing_id FROM own_opus_runs r
+            WHERE r.run_id = :run_id AND r.origin = 'schedule' AND r.parent_id IS NULL)";
     SET_SCHEDULE = update opus_schedules set "title = :title, due = :due, starts = :starts, entry = :entry"
         where "standing_id = :standing_id";
-    SCHEDULE_STARTED = update opus_schedules set "last_at = :last_at, last_run = :last_run"
+    SCHEDULE_CAME_DUE = update opus_schedules
+        set "last_at = :last_at, last_run = :last_run, run_count = run_count + 1,
+            error_count = error_count + :failed, revision = max(revision + 1, :now)"
         where "standing_id = :standing_id";
+    ADD_OCCURRENCE = insert opus_schedule_occurrences (standing_id, due_at, fired_at, run_id, refused);
+    // All but the last so many of them.
+    PAST_OCCURRENCES = delete opus_schedule_occurrences
+        where "(fired_at, standing_id, due_at) <= (SELECT o.fired_at, o.standing_id, o.due_at
+            FROM own_opus_schedule_occurrences o
+            ORDER BY o.fired_at DESC, o.standing_id DESC, o.due_at DESC LIMIT 1 OFFSET :most)";
+    DROP_OCCURRENCES = delete opus_schedule_occurrences where "standing_id = :standing_id";
+    OCCURRENCES = query "SELECT o.standing_id, o.due_at, o.fired_at, o.run_id, o.refused, r.ended_at,
+            coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
+        FROM own_opus_schedule_occurrences o
+        LEFT JOIN own_opus_runs r ON r.run_id = o.run_id
+        LEFT JOIN opus_live l ON l.run_id = o.run_id
+        ORDER BY o.fired_at DESC, o.standing_id DESC, o.due_at DESC LIMIT :most";
     DROP_SCHEDULE = delete opus_schedules where "standing_id = :standing_id";
 
     WEBHOOK = query "SELECT w.standing_id, w.slug, w.title, w.sent, w.starts, s.standing_id AS taken

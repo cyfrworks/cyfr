@@ -13,6 +13,7 @@ compile_error!("aqua's `testkit` feature is for tests: a release build must not 
 
 mod aloud;
 mod brain;
+mod canvas;
 mod cards;
 pub mod consumers;
 mod crew;
@@ -47,7 +48,6 @@ use hand::{Doing, Hand};
 use tables::{AquaTables, LIVE_AFTER, LiveRow};
 
 pub use aloud::{Aloud, OpenStep};
-pub use cards::{Cards, Used};
 pub use crew::{Crew, Crewed, RULES, SOUL, SeedFile, Seeding};
 pub use messages::{Attaching, Messages, POSTED};
 pub use notes::{NoteBy, Notes};

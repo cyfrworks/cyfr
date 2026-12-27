@@ -22,8 +22,8 @@ use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::entries;
 use crate::events::{FRAME_STATE, LAYOUT};
 use crate::frames::{
-    Binding, Frames, HomeRows, NOT_A_CANVAS, Serving, StateWrite, Writer, opened_on, page, sent,
-    serving,
+    Binding, Frames, HomeRows, NOT_A_CANVAS, PageWriter, Serving, StateWrite, Writer, opened_on,
+    page, sent, serving,
 };
 use crate::layout::Layout;
 use crate::ops::frame::{Drawn, DrawnKind, OfCanvas, OfCanvasPerson, Prefs, Subject};
@@ -32,10 +32,11 @@ use crate::ops::{
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryFork,
     EntryForkAnswer, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryPublish,
     EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove, EntryRemoveAnswer, EntrySearch,
-    EntrySearchAnswer, FrameHandlers, FrameOpen, FrameOpenAnswer, FramePrefs, FramePrefsAnswer,
-    FramePut, FramePutAnswer, FrameState, LayoutChanges, LayoutHandlers, LayoutPut,
-    LayoutPutAnswer, RegistryDefaults, RegistryDefaultsAnswer, RegistryHandlers, RegistrySet,
-    RegistrySetAnswer, SourceHandlers, SourceWrite, SourceWriteAnswer, build, entry, frame, layout,
+    EntrySearchAnswer, FrameHandlers, FrameOpen, FrameOpenAnswer, FramePage, FramePageAnswer,
+    FramePrefs, FramePrefsAnswer, FramePut, FramePutAnswer, FrameState, LayoutChanges,
+    LayoutHandlers, LayoutPut, LayoutPutAnswer, RegistryDefaults, RegistryDefaultsAnswer,
+    RegistryHandlers, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
+    SourceWriteAnswer, build, entry, frame, layout,
 };
 use crate::ports::ThreadKind;
 use crate::prefs::{self, Schema};
@@ -70,6 +71,11 @@ const NO_SUBJECT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("subject_malformed"),
     "What a tincture is opened on is named by its id.",
+);
+const NOT_SENT_HERE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("no_aqua_here"),
+    "Only a page of a thread of your own says something to your Aqua.",
 );
 const NO_PREFS: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -892,6 +898,12 @@ impl FrameHandlers for Compendium {
             let (binding, share) = bound(&core, tx, (args.frame, args.thread), call.person())?;
             let (key, value) = (StateKey::parse(&args.key)?, sent(args.value.as_deref())?);
             let (frames, at) = (Frames::new(core.clone()), Revision(args.at));
+            let sends = args.send.unwrap_or(false);
+            // One's Aqua is told in a thread of one's own, and nowhere else.
+            let is_own = matches!(binding, Binding::Thread(_)) && share.is_none();
+            if sends && !is_own {
+                return Err(NOT_SENT_HERE);
+            }
             let came = match &binding {
                 Binding::Shared(thread) => {
                     let rows = call.seat(tx, *thread)?;
@@ -908,7 +920,16 @@ impl FrameHandlers for Compendium {
                     });
                     let used = used.transpose()?;
                     let rows = tx.athanor(used.as_ref().map_or(&own, |used| used.grant()));
-                    frames.write_own(&rows, &binding, &nothing, &key, &value, at)?
+                    let before = frames.revision(&rows, &binding)?;
+                    let came = frames.write_own(&rows, &binding, &nothing, &key, &value, at)?;
+                    // The same press made again was said the first time.
+                    if let (true, Binding::Thread(thread), StateWrite::Written { revision }) =
+                        (sends, &binding, &came)
+                        && *revision > before
+                    {
+                        frames.sends(&rows, (*thread, call.person()), &key, *revision)?;
+                    }
+                    came
                 }
             };
             match came {
@@ -926,6 +947,57 @@ impl FrameHandlers for Compendium {
                 StateWrite::Widening(_) => Err(CORRUPT.into()),
             }
         }))
+    }
+
+    fn page(&self, call: Admitted<FramePage>) -> BoxFuture<'_, Result<FramePageAnswer, Refusal>> {
+        let (core, call) = (self.core.clone(), Arc::new(call));
+        Box::pin(async move {
+            let (frames, thread) = (Frames::new(core.clone()), call.args().thread);
+            let (of, held) = (call.clone(), core.clone());
+            let named = core.store().read(move |tx| {
+                let own = of.enter(tx)?;
+                let copy = Frames::new(held).canvas(&tx.athanor(&own), &of.args().canvas)?;
+                let page = page(&tx.shared(&of.seat(tx, thread)?))?;
+                Ok::<_, Refusal>((own.athanor(), copy, page.map(|(row, _)| row)))
+            });
+            let (own, copy, stands) = named.await?;
+            let at = stands.as_ref().map_or(0, |page| page.revision.0);
+            if at != call.args().at {
+                return Ok(match stands {
+                    // It is the page this call set, asked for again.
+                    Some(page) if at > call.args().at && copy.is(&page) => {
+                        FramePageAnswer::Written { revision: at }
+                    }
+                    stands => FramePageAnswer::Changed {
+                        canvas: stands.map(|page| page.manifest.entry),
+                        revision: at,
+                    },
+                });
+            }
+            let staged = frames.stage_page(copy, thread, own).await?;
+            let of = core.clone();
+            let set = core.store().write(Lane::Normal, move |tx| {
+                let seat = call.seat(tx, thread)?;
+                let (rows, by) = (tx.shared(&seat), PageWriter::Person(&call));
+                let at = Revision(call.args().at);
+                match frames.copy_page(&rows, by, staged, at)? {
+                    StateWrite::Written { revision } => {
+                        // Whoever has the page before it open is shown this one.
+                        of.sanctum.frames().redrawn(tx, &seat)?;
+                        Ok(FramePageAnswer::Written {
+                            revision: revision.0,
+                        })
+                    }
+                    StateWrite::Conflict { revision, .. } => Ok(FramePageAnswer::Changed {
+                        canvas: frames.page(&rows)?.map(|(entry, _)| entry),
+                        revision: revision.0,
+                    }),
+                    // A person who sets it chose to, and nobody is asked.
+                    StateWrite::Widening(_) => Err(CORRUPT.into()),
+                }
+            });
+            set.await
+        })
     }
 
     fn prefs(

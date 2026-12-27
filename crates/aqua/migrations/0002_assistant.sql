@@ -11,7 +11,7 @@ ALTER TABLE aqua_threads ADD COLUMN idem TEXT;
 CREATE UNIQUE INDEX aqua_threads_made ON aqua_threads (athanor_id, idem) WHERE idem IS NOT NULL;
 
 -- A message is a person's, their Aqua's, or the home's: what a schedule or a
--- webhook says when it fires, and what was done with a card.
+-- webhook says when it fires, what was done with cards, and what a page says.
 CREATE TABLE aqua_messages_next (
     scope_id TEXT NOT NULL,
     thread_id TEXT NOT NULL,
@@ -30,10 +30,10 @@ CREATE TABLE aqua_messages_next (
     turn_id TEXT,
     -- Everything it was written from, as JSON.
     source_scopes TEXT NOT NULL,
-    -- Where it came in: a screen, a chat, a schedule, a webhook, a card or
-    -- a turn.
+    -- Where it came in: a screen, a chat, a schedule, a webhook, a card, a
+    -- page or a turn.
     surface TEXT NOT NULL
-        CHECK (surface IN ('session', 'chat', 'schedule', 'webhook', 'card', 'turn')),
+        CHECK (surface IN ('session', 'chat', 'schedule', 'webhook', 'card', 'page', 'turn')),
     -- The shared thread a question to one's own Aqua was asked beside.
     beside TEXT,
     -- The key its person sent it under.
@@ -93,7 +93,7 @@ CREATE TABLE aqua_steps_next (
     turn_id TEXT NOT NULL,
     seq INTEGER NOT NULL,
     decision TEXT NOT NULL CHECK (decision IN (
-        'call_brain', 'call_tool', 'post_message', 'say_aloud', 'place_card',
+        'call_brain', 'call_tool', 'post_message', 'say_aloud', 'put_cards',
         'write_frame_state', 'request_scope_card', 'wait', 'end_turn'
     )),
     -- The brain's name for a call. What it is of is in the turn's state.
@@ -210,29 +210,50 @@ CREATE TABLE aqua_notes (
     CHECK ((author = 'aqua') = (turn_id IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 
--- Thread cards: what a person's Aqua placed in a thread, with what its
--- reader may do with it. `card` is the place it was put at, and `seq` the
--- place of its last change.
+-- Thread cards: what a person's Aqua put in a thread, and what became of
+-- each. `number` is the card's among its thread's, which it is called by, and
+-- `seq` the place in the thread it was put at.
 CREATE TABLE aqua_cards (
     scope_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
     thread_id TEXT NOT NULL,
-    card INTEGER NOT NULL,
+    number INTEGER NOT NULL,
     seq INTEGER NOT NULL,
+    -- Whose Aqua put it there, in which of its turns.
     person_id TEXT NOT NULL,
     turn_id TEXT NOT NULL,
     kind TEXT NOT NULL,
-    -- Its declared acts, as a JSON list of names.
-    acts TEXT NOT NULL,
-    content TEXT NOT NULL,
-    -- What was last done with it, and by whom.
-    acted TEXT,
-    acted_by TEXT,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    mark TEXT NOT NULL CHECK (mark IN ('open', 'done', 'dropped')),
+    asks TEXT NOT NULL CHECK (asks IN ('none', 'one', 'many', 'words')),
+    -- What may be picked, as a JSON list of texts.
+    choices TEXT NOT NULL,
+    -- The card of the same thread it is inside.
+    inside TEXT,
+    -- Those of the same thread it comes after, as a JSON list of ids.
+    follows TEXT NOT NULL,
+    -- What a page keeps on it, as JSON.
+    params TEXT,
+    -- The answer to what it asks now, which goes once it asks another thing:
+    -- the places of what was picked, as a JSON list, and what was said.
+    picked TEXT,
+    words TEXT,
+    answered_at INTEGER,
+    dismissed_at INTEGER,
+    -- When its mark left `open`.
+    closed_at INTEGER,
     revision INTEGER NOT NULL,
+    -- Everything it was written from, as JSON.
     source_scopes TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    PRIMARY KEY (scope_id, thread_id, card),
+    made_at INTEGER NOT NULL,
+    changed_at INTEGER NOT NULL,
+    PRIMARY KEY (scope_id, card_id),
+    UNIQUE (scope_id, thread_id, number),
     UNIQUE (scope_id, thread_id, seq),
-    CHECK ((acted IS NULL) = (acted_by IS NULL))
+    CHECK ((mark = 'open') = (closed_at IS NULL)),
+    CHECK ((answered_at IS NULL) = (picked IS NULL) AND (answered_at IS NULL) = (words IS NULL)),
+    CHECK (answered_at IS NULL OR asks <> 'none')
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE aqua_attachments (

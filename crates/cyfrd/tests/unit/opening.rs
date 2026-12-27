@@ -64,6 +64,7 @@ const HEARD: &[(&str, &[&str])] = &[
         ],
     ),
     ("opus.session.ended", &["sanctum.run"]),
+    ("compendium.frame.sent", &["aqua.wake"]),
     ("opus.schedule.fired", &["aqua.wake"]),
     ("opus.webhook.received", &["aqua.wake"]),
     (

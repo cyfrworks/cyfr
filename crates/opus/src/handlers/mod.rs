@@ -4,6 +4,7 @@
 //! What answers for the operations and the streams Opus owns, a family to a
 //! file.
 
+mod canvas;
 mod feed;
 mod file;
 mod program;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Aqua's five families, held to their catalog files at the Gate: every
+//! Aqua's six families, held to their catalog files at the Gate: every
 //! generated example is read or refused as it says, for a caller on every
 //! plane its operation is offered on; and every operation is let through or
 //! refused for every kind of caller as `contracts/authority.json` and its
@@ -11,8 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use aqua::ops::{
-    CardAct, CrewList, CrewSet, MessageAttachment, MessageSend, MessageSendArgs, NoteAdd, NoteList,
-    NoteRemove, ThreadCreate, ThreadEvents, ThreadList, ThreadStop, ThreadUpdate,
+    CardAct, CardList, CardOpenLink, CardsChanges, CrewList, CrewSet, MessageAttachment,
+    MessageSend, MessageSendArgs, NoteAdd, NoteList, NoteRemove, ThreadCreate, ThreadEvents,
+    ThreadList, ThreadStop, ThreadUpdate,
 };
 use arca::AthanorRead;
 use prima::op::{Bounded, CallerClass, Effect, ScopeClass, TurnApproval};
@@ -33,7 +34,7 @@ use serde::de::DeserializeOwned;
 use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Value, json};
 
-const FAMILIES: [&str; 5] = ["card", "crew", "message", "note", "thread"];
+const FAMILIES: [&str; 6] = ["card", "cards", "crew", "message", "note", "thread"];
 
 /// `value` with each `{"$repeat": [what, times]}` written out.
 fn spelled(value: &Value) -> Value {
@@ -237,7 +238,7 @@ impl Homes {
 }
 
 #[tokio::test]
-async fn every_example_of_the_five_families_is_met_as_it_says_by_every_caller() {
+async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     let mut homes = Homes::new().await;
     homes.operation::<ThreadList>().await;
     homes.operation::<ThreadCreate>().await;
@@ -251,6 +252,9 @@ async fn every_example_of_the_five_families_is_met_as_it_says_by_every_caller() 
     homes.operation::<NoteList>().await;
     homes.operation::<NoteRemove>().await;
     homes.operation::<CardAct>().await;
+    homes.operation::<CardList>().await;
+    homes.operation::<CardOpenLink>().await;
+    homes.stream::<CardsChanges>().await;
     homes.stream::<ThreadEvents>().await;
 
     // And there is no other.
@@ -335,10 +339,10 @@ async fn no_chat_makes_a_thread_or_lists_threads_or_the_crew() {
 /// aqua.md §3.2: how many there are, whose they are, what a chat may call,
 /// and what a turn does of them unasked.
 #[test]
-fn the_five_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call() {
+fn the_six_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call() {
     let catalog = aqua::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 12);
+    assert_eq!(operations.len(), 14);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -374,12 +378,24 @@ fn the_five_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_cal
     );
     assert_eq!(
         named(&|decl| decl.planes.contains(&Plane::Turn)),
-        these(&["crew.list", "note.add", "note.list", "thread.list"])
+        these(&[
+            "card.list",
+            "crew.list",
+            "note.add",
+            "note.list",
+            "thread.list"
+        ])
     );
     // What reaches a thread that may be shared goes by the caller's seat.
     assert_eq!(
         named(&|decl| decl.scope == ScopeClass::Thread),
-        these(&["card.act", "message.attachment", "message.send"])
+        these(&[
+            "card.act",
+            "card.list",
+            "card.open_link",
+            "message.attachment",
+            "message.send"
+        ])
     );
     assert_eq!(
         named(&|decl| decl.effect == Effect::Destructive),

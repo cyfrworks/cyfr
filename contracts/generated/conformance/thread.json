@@ -566,25 +566,13 @@
         },
         "most": {
           "card": {
-            "acted": {
-              "act": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "by": "usr_01a09fee-045b-770b-b745-a62792bb8798"
-            },
-            "acts": {
-              "$repeat": [
-                [
-                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                ],
-                8
-              ]
-            },
+            "at": 9007199254740991,
             "author": {
               "home": "usr_01a09fee-045b-770b-b745-a62792bb8798"
             },
-            "card": 9007199254740991,
-            "content": {},
-            "kind": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "revision": 9007199254740991
+            "card_kind": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+            "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
         }
       },

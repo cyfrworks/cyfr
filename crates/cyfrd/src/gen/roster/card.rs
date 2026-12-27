@@ -19,9 +19,31 @@ pub(super) mod card {
                     Box::pin(async move { owner.act(call).await })
                 }
             });
+        table
+            .operation::<
+                ::aqua::ops::CardList,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.list(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::aqua::ops::CardOpenLink,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.open_link(call).await })
+                }
+            });
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::aqua::ops::CardAct>().await;
+        held.operation::<::aqua::ops::CardList>().await;
+        held.operation::<::aqua::ops::CardOpenLink>().await;
     }
 }

@@ -123,18 +123,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
   }
 
   function drawCard(card: PlacedCard): HTMLElement {
-    const { title, text, ...rest } = card.content;
-    const heading = typeof title === "string" ? title : card.kind;
-    return el(
-      "li",
-      { class: "card", "aria-label": `Card: ${heading}` },
-      el("span", { class: "by" }, `${people.by(card.author)}: ${card.kind}`),
-      el("strong", {}, heading),
-      ...(typeof text === "string" ? drawn(text, ground.asks) : []),
-      Object.keys(rest).length > 0 && facts(rest),
-      card.acted && el("p", { class: "quiet" }, `${card.acted.act}, by ${people.name(card.acted.by)}`),
-      card.acts.length > 0 && el("div", { class: "acts" }, ...card.acts.map((act) => button(act, () => thread.act(card, act)))),
-    );
+    const attributes = { class: "card", "aria-label": `Card: ${card.title}`, title: when(card.at) };
+    return el("li", attributes, el("span", { class: "by" }, `${people.by(card.author)}: ${card.card_kind}`), el("strong", {}, card.title));
   }
 
   async function say(): Promise<void> {

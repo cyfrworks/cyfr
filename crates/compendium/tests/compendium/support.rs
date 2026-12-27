@@ -19,7 +19,8 @@ use compendium::ops::{
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
 use compendium::{
-    Acted, BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, Shipped,
+    Acted, BUILD_ENDED, BuildRunner, Compendium, ENTRY_ACTIVATED, ENTRY_REMOVED, FRAME_SENT,
+    Shipped,
 };
 use prima::{AthanorId, EntryRef, Operation, PersonId, Refusal};
 use sanctum::testing::{
@@ -198,17 +199,23 @@ impl Home {
     /// Every record another domain has been owed since it last looked: its
     /// kind and what it says.
     pub async fn heard(&self) -> Vec<(String, serde_json::Value)> {
-        let consumer = Arc::new(Hears(Mutex::default()));
-        loop {
-            match self.sanctum.store().deliver(&consumer).await.unwrap() {
-                Delivery::Passed(_) => {}
-                Delivery::Idle => break,
-                other => panic!("{other:?}"),
-            }
-        }
-        let mut heard = consumer.0.lock().unwrap();
-        std::mem::take(&mut heard)
+        heard(self.sanctum.store()).await
     }
+}
+
+/// Every record a domain above Compendium has been owed in `store` since it
+/// last looked: its kind and what it says.
+pub async fn heard(store: &arca::Store) -> Vec<(String, serde_json::Value)> {
+    let consumer = Arc::new(Hears(Mutex::default()));
+    loop {
+        match store.deliver(&consumer).await.unwrap() {
+            Delivery::Passed(_) => {}
+            Delivery::Idle => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut heard = consumer.0.lock().unwrap();
+    std::mem::take(&mut heard)
 }
 
 /// A domain above Compendium that hears all it says, as Sanctum, Opus and
@@ -242,11 +249,11 @@ impl Statements for Heard {
     const ALL: &'static [Statement] = &[];
 }
 
-const HEARD: DomainSpec = DomainSpec::of::<Heard>().consuming(&[Hears::SPEC]);
+pub const HEARD: DomainSpec = DomainSpec::of::<Heard>().consuming(&[Hears::SPEC]);
 
 struct Hears(Mutex<Vec<(String, serde_json::Value)>>);
 
-const KINDS: [RecordKind; 3] = [ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED];
+const KINDS: [RecordKind; 4] = [ENTRY_ACTIVATED, ENTRY_REMOVED, BUILD_ENDED, FRAME_SENT];
 
 impl Consumer for Hears {
     type Domain = Heard;

@@ -36,11 +36,6 @@ export interface ThreadEventsSubject {
   thread: ThreadRef;
 }
 
-export interface Acted {
-  act: Name;
-  by: PersonId;
-}
-
 export interface Attached {
   media_type: string;
   name: string;
@@ -55,16 +50,12 @@ export type Name = string;
 
 export type PersonId = string;
 
-export type Place = number;
-
 export interface PlacedCard {
-  acted?: Acted;
-  acts: Array<Name>;
+  at: Time;
   author: Author;
-  card: Place;
-  content: Record<string, unknown>;
-  kind: Name;
-  revision: number;
+  card_kind: string;
+  id: ThreadCardId;
+  title: Title;
 }
 
 export interface PostedMessage {
@@ -84,6 +75,8 @@ export interface Thread {
   member?: Name;
   title: string;
 }
+
+export type ThreadCardId = string;
 
 export type ThreadEvent = { message: PostedMessage } | { turn: TurnChange } | { card: PlacedCard };
 

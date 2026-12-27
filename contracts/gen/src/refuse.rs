@@ -51,9 +51,15 @@ const OWNERS: [(&str, &[&str]); 5] = [
             "toolserver",
             "file",
             "usage",
+            "runs",
+            "schedules",
+            "schedule_runs",
         ],
     ),
-    ("aqua", &["thread", "message", "crew", "note", "card"]),
+    (
+        "aqua",
+        &["thread", "message", "crew", "note", "card", "cards"],
+    ),
     ("aqua-memory", &["memory"]),
 ];
 
@@ -327,8 +333,7 @@ const OF_STREAMS: [Rule<Stream>; 10] = [
         |family, stream| names_athanor(family, &stream.subject),
     ),
     ("a stream holds a sealed secret", |family, stream| {
-        let item = Type::Ref(stream.item.clone());
-        holds_secret(family, &item) || stream_takes_secret(family, stream)
+        holds_secret(family, &stream.sent()) || stream_takes_secret(family, stream)
     }),
     ("only a journal keeps items to replay", |_, stream| {
         stream.kind != "journal" && stream.replay_items > 0

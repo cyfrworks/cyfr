@@ -316,7 +316,10 @@ fn undeclared(written: &Value, family: &Family, examples: &Value) -> Vec<String>
     for stream in &family.streams {
         let declared = &written["streams"][&stream.name]["item"];
         for size in ["least", "most"] {
-            let value = spelled(&examples["streams"][&stream.name]["items"][size]);
+            let mut value = spelled(&examples["streams"][&stream.name]["items"][size]);
+            if stream.is_projection() {
+                value = value["item"]["data"].take();
+            }
             let kind = Type::Ref(stream.item.clone());
             hold(&format!("{} {size}", stream.name), declared, &kind, &value);
         }

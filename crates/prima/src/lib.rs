@@ -48,7 +48,7 @@ pub use entry::EntryRef;
 pub use id::{
     Activation, AthanorId, CardId, EntryId, FrameId, Generation, HomeId, InvalidId, MessageId,
     OfferId, PersonId, RestoreId, Revision, RunId, ScopeId, ScopeSet, Seq, SessionId, ShareId,
-    SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
+    SharedThreadId, StandingId, ThreadCardId, ThreadId, ThreadRef, TurnId,
 };
 pub use ingress::{AcceptedIngress, AdmissionEntry, Ingress, OriginRule, Peer};
 pub use op::{Catalog, OpDecl, OpName, Operation, Plane, Stream, StreamDecl, StreamName};

@@ -32,6 +32,9 @@ export interface NoteWriteArgs {
 }
 export type NoteWriteAnswer = { asked: Asked } | { kept: Note } | { sent: Destination } | { unchanged: Record<string, never> } | { written: { note: Note; tags: Tags } };
 
+/** The notes as they stand. */
+export type NoteBoardSubject = Record<string, never>;
+
 /** What becomes of the notes. */
 export interface NoteChangesSubject {
   last?: boolean;
@@ -91,6 +94,7 @@ export interface Operations {
 }
 
 export interface Streams {
+  "note.board": { subject: NoteBoardSubject; item: { item: { refresh: boolean; data: Change } } | { snapshot: { at: number; revision: number } } | { resync: Record<string, never> } };
   "note.changes": { subject: NoteChangesSubject; item: Change };
   "note.typing": { subject: NoteTypingSubject; item: Typed };
   "note.words": { subject: NoteWordsSubject; item: Word };
@@ -130,6 +134,10 @@ export const operations = {
 } as const;
 
 export const streams = {
+  "note.board": {
+    "kind": "projection",
+    "lane": "interactive"
+  },
   "note.changes": {
     "kind": "journal",
     "lane": "bulk"

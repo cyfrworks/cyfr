@@ -66,6 +66,8 @@ struct Owners {
     judges: AtomicBool,
     /// The names of those calls, as they came.
     asked: Mutex<Vec<String>>,
+    /// The Aqua that answers for its own cards, where a test wants it to.
+    aqua: OnceLock<std::sync::Weak<Aqua>>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -79,6 +81,11 @@ impl Handlers for Owners {
         if call.name.as_str() != "run.start" {
             self.asked.lock().unwrap().push(call.name.to_string());
             let first = self.answering.lock().unwrap().pop_front();
+            let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
+            if let ("card.list", Some(aqua)) = (call.name.as_str(), aqua) {
+                let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move { lists(&sanctum, &aqua, call).await });
+            }
             if call.name.as_str() == "file.write" && self.judges.load(Ordering::Relaxed) {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 return Box::pin(async move {
@@ -136,6 +143,18 @@ impl Handlers for Owners {
     fn subscribe(&self, asked: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
         Box::pin(async move { Nothing.subscribe(asked).await })
     }
+}
+
+/// The cards a turn lists, as its Aqua answers.
+async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
+    use aqua::ops::{CardHandlers, CardList};
+    let aqua = aqua.clone();
+    let lists = |call| -> BoxFuture<'static, _> {
+        Box::pin(async move { CardHandlers::list(&*aqua, call).await })
+    };
+    let gate = sanctum.gate();
+    let listed = gate.answer::<CardList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
+    listed.await
 }
 
 /// A file a turn writes, as far as its person is asked about it: the home
@@ -266,6 +285,7 @@ pub(crate) struct Home {
     pub(crate) sanctum: Arc<Sanctum>,
     pub(crate) aqua: Arc<Aqua>,
     pub(crate) opus: Arc<Opus>,
+    pub(crate) compendium: Arc<Compendium>,
     pub(crate) runs: Scripted,
     owners: Arc<Owners>,
     pub(crate) steps: Arc<Steps>,
@@ -374,7 +394,12 @@ fn home_built(
     let opus = Arc::new(opus(sanctum.clone(), compendium.clone()));
     let owned = owners.of.set((sanctum.clone(), opus.clone()));
     assert!(owned.is_ok());
-    let aqua = Aqua::new(sanctum.clone(), compendium, opus.clone(), Arc::new(NoQuota));
+    let aqua = Aqua::new(
+        sanctum.clone(),
+        compendium.clone(),
+        opus.clone(),
+        Arc::new(NoQuota),
+    );
     let aqua = match seeder {
         Some(seeder) => aqua.seeded_by(seeder),
         None => aqua,
@@ -383,6 +408,7 @@ fn home_built(
         sanctum,
         aqua: Arc::new(aqua),
         opus,
+        compendium,
         runs,
         owners,
         steps,
@@ -489,6 +515,11 @@ impl Home {
         self.owners.judges.store(true, Ordering::Relaxed);
     }
 
+    /// Has what a turn lists of its cards be what is there.
+    pub(crate) fn answers_itself(&self) {
+        assert!(self.owners.aqua.set(Arc::downgrade(&self.aqua)).is_ok());
+    }
+
     /// The names of the calls that started no run, as they came.
     pub(crate) fn tools_asked(&self) -> Vec<String> {
         self.owners.asked.lock().unwrap().clone()
@@ -566,11 +597,17 @@ impl Home {
     }
 }
 
-pub(crate) struct Named(ThreadRef);
+pub(crate) struct Named(pub(crate) ThreadRef);
 
 impl From<ThreadId> for Named {
     fn from(thread: ThreadId) -> Self {
         Self(ThreadRef::Own(thread))
+    }
+}
+
+impl From<prima::SharedThreadId> for Named {
+    fn from(thread: prima::SharedThreadId) -> Self {
+        Self(ThreadRef::Shared(thread))
     }
 }
 
@@ -633,10 +670,7 @@ pub(crate) fn in_a_word(event: Event<ThreadEvent>) -> (u64, String) {
             Author::Home(_) => format!("home: {}", it.body),
         },
         ThreadEvent::Turn(TurnChange { state, .. }) => format!("{state:?}"),
-        ThreadEvent::Card(card) => match card.acted {
-            None => format!("card: {}", card.kind),
-            Some(acted) => format!("card: {} {}", card.kind, acted.act),
-        },
+        ThreadEvent::Card(card) => format!("card: {}: {}", card.card_kind, card.title),
     };
     (event.seq.0, said)
 }

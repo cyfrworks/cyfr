@@ -9,9 +9,10 @@ use std::time::Duration;
 use arca::Lane;
 use compendium::ops::frame::{Kept, Subject, SubjectKind};
 use compendium::ops::{
-    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePrefs, FramePrefsAnswer,
-    FramePrefsArgs, FramePut, FramePutAnswer, FramePutArgs, FrameState, FrameStateSubject,
-    LayoutChanges, LayoutChangesSubject, LayoutHandlers, LayoutPut, LayoutPutAnswer, LayoutPutArgs,
+    FrameHandlers, FrameOpen, FrameOpenAnswer, FrameOpenArgs, FramePage, FramePageAnswer,
+    FramePageArgs, FramePrefs, FramePrefsAnswer, FramePrefsArgs, FramePut, FramePutAnswer,
+    FramePutArgs, FrameState, FrameStateSubject, LayoutChanges, LayoutChangesSubject,
+    LayoutHandlers, LayoutPut, LayoutPutAnswer, LayoutPutArgs,
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::{EveryThread, FakeBuilds, fill, seed_folder};
@@ -29,7 +30,7 @@ use sanctum::{Caller, Event, ExecutionFences, RawCall, RawSubject, Sanctum, Sour
 use serde::Serialize;
 
 use crate::seed::signs_in;
-use crate::support::{Home, done, entry, me};
+use crate::support::{HEARD, Home, done, entry, heard, me};
 
 /// A thread nobody has.
 fn nobodys() -> ThreadId {
@@ -68,7 +69,7 @@ impl Live {
                 .with::<SetPage>(),
             ..Parts::default()
         };
-        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
+        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN, HEARD])));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
         let threads = EveryThread {
             but: Some(nobodys()),
@@ -174,48 +175,49 @@ impl Live {
         thread
     }
 
-    /// Gives `thread` Alice's canvas as its page.
+    /// Gives `thread` Alice's canvas as its first page.
     async fn sets_page(&self, thread: prima::SharedThreadId) {
-        let athanor = self.athanor(&self.alice).await;
-        let copy = self.sanctum.store().read({
-            let compendium = self.compendium.clone();
-            move |tx| {
-                let grant = arca::testkit::athanor(tx, athanor);
-                let rows = tx.athanor(&grant);
-                compendium.frames().canvas(&rows, &entry("t:local.canvas"))
-            }
-        });
-        let frames = self.compendium.frames();
-        let page = frames.stage_page(copy.await.unwrap(), thread, athanor);
-        let page = page.await.unwrap();
-        let sets = SetPageArgs {
-            thread,
-            canvas: entry("t:local.canvas"),
-            at: 0,
-        };
+        let set = self.pages(&self.alice, (thread, "t:local.canvas", 0)).await;
+        assert!(set.unwrap() == FramePageAnswer::Written { revision: 1 });
+    }
+
+    /// What `who` is answered when they give `thread` the page `canvas` in
+    /// place of the one it has at `at`.
+    async fn pages(
+        &self,
+        who: &Caller,
+        (thread, canvas, at): (prima::SharedThreadId, &str, u64),
+    ) -> Result<FramePageAnswer, Refusal> {
+        let canvas = entry(canvas);
+        let args = FramePageArgs { at, canvas, thread };
         let gate = self.sanctum.gate();
-        let call = gate
-            .admit::<SetPage>(&self.alice, raw(&sets))
-            .await
-            .unwrap();
-        let set = self.sanctum.store().write(Lane::Normal, move |tx| {
-            let seat = call.seat(tx, thread)?;
-            let by = PageWriter::Person(&call);
-            frames.copy_page(&tx.shared(&seat), by, page, Revision(0))
-        });
-        assert!(matches!(set.await, Ok(StateWrite::Written { .. })));
+        let call = gate.admit::<FramePage>(who, raw(&args)).await;
+        let call = call.map_err(|why| why.refusal().clone())?;
+        FrameHandlers::page(&*self.compendium, call).await
     }
 
     async fn put(
         &self,
         frame: FrameId,
         thread: Option<ThreadRef>,
+        kept: (&str, Option<&str>, u64),
+    ) -> Result<FramePutAnswer, Refusal> {
+        self.puts(frame, thread, kept, None).await
+    }
+
+    /// The same, said to Alice's Aqua as well where it `send`s.
+    async fn puts(
+        &self,
+        frame: FrameId,
+        thread: Option<ThreadRef>,
         (key, value, at): (&str, Option<&str>, u64),
+        send: Option<bool>,
     ) -> Result<FramePutAnswer, Refusal> {
         let args = FramePutArgs {
             at,
             frame,
             key: key.to_owned(),
+            send,
             thread,
             value: value.map(str::to_owned),
         };
@@ -496,6 +498,229 @@ async fn a_shared_thread_is_drawn_by_the_page_it_has_of_its_own() {
     let refused = home.put(late, there, ("a", Some("3"), 2)).await;
     assert_eq!(refused.map(drop).unwrap_err().class, Class::NotFound);
     is_nowhere().await;
+}
+
+/// Whoever sits there gives a shared thread another page, and everyone who
+/// had the one before open is shown the new one.
+#[tokio::test]
+async fn another_page_ends_what_was_open_on_the_one_before() {
+    let home = Live::new().await;
+    let thread = home.studio().await;
+    let there = Some(ThreadRef::Shared(thread));
+    let pages = async |canvas, at| home.pages(&home.alice, (thread, canvas, at)).await;
+    // Only a canvas draws a thread, and only one its person has.
+    let refused = pages("t:local.weather-lookup", 0).await.map(drop);
+    assert_eq!(refused.unwrap_err().reason.as_str(), "canvas_needed");
+    let refused = pages("t:local.nothing", 0).await.map(drop);
+    assert_eq!(refused.unwrap_err().class, Class::NotFound);
+    let none = FramePageAnswer::Changed {
+        canvas: None,
+        revision: 0,
+    };
+    assert!(pages("t:local.canvas", 3).await.unwrap() == none);
+
+    home.sets_page(thread).await;
+    let (first, _) = home.open("t:local.canvas", there).await.unwrap();
+    let (own, _) = home.open("t:local.canvas", None).await.unwrap();
+    // The answer was lost, and it is asked again: nothing is set anew.
+    let set = |revision| FramePageAnswer::Written { revision };
+    assert!(pages("t:local.canvas", 0).await.unwrap() == set(1));
+    assert!(home.put(first, there, ("a", Some("1"), 0)).await.unwrap() == written(1));
+
+    let athanor = home.athanor(&home.alice).await;
+    let kanban = Shipped::read(&seed_folder(), &entry("t:local.kanban:1.4.1")).unwrap();
+    fill(&home.compendium, athanor, &[kanban]).await.unwrap();
+    let changed = FramePageAnswer::Changed {
+        canvas: Some(entry("t:local.canvas:0.15.6")),
+        revision: 1,
+    };
+    assert!(pages("t:local.kanban", 0).await.unwrap() == changed);
+    assert!(pages("t:local.kanban", 1).await.unwrap() == set(2));
+    // What was open there is over, and what she has open of her own is not.
+    let refused = home.put(first, there, ("a", Some("2"), 1)).await;
+    assert_eq!(refused.map(drop).unwrap_err().class, Class::NotFound);
+    let file = home.compendium.frames().file(first, "index.html").await;
+    assert!(file.is_err());
+    assert!(home.put(own, None, ("a", Some("1"), 0)).await.unwrap() == written(1));
+    assert!(home.open("t:local.canvas", there).await.is_err());
+    // The page is another, and what the thread kept is not.
+    let (next, _) = home.open("t:local.kanban", there).await.unwrap();
+    assert!(home.put(next, there, ("a", Some("2"), 1)).await.unwrap() == written(2));
+
+    // Whoever does not sit there gives it nothing.
+    let elsewhere = prima::SharedThreadId::mint(1, [6; 10]);
+    let refused = home
+        .pages(&home.alice, (elsewhere, "t:local.canvas", 0))
+        .await;
+    assert_eq!(refused.map(drop).unwrap_err().class, Class::NotFound);
+}
+
+/// The same manifest over other bytes is another page: whoever asks for that
+/// is not told that it is there.
+#[tokio::test]
+async fn a_page_of_other_bytes_is_not_the_one_that_was_set() {
+    let home = Live::new().await;
+    let thread = home.studio().await;
+    home.sets_page(thread).await;
+    let made = Folder::new();
+    let named = "entries/local/t/canvas/0.15.6";
+    copies(&seed_folder().join(named), &made.0.join(named));
+    let page = made.0.join(named).join("dist/index.html");
+    let bytes = [std::fs::read(&page).unwrap(), b"<!-- -->".to_vec()].concat();
+    std::fs::write(&page, bytes).unwrap();
+    let other = Shipped::read(&made.0, &entry("t:local.canvas:0.15.6")).unwrap();
+    let first = Shipped::read(&seed_folder(), &entry("t:local.canvas:0.15.6")).unwrap();
+    assert_eq!(other.manifest(), first.manifest());
+    assert_ne!(other.artifact(), first.artifact());
+
+    home.removes("t:local.canvas").await;
+    let athanor = home.athanor(&home.alice).await;
+    fill(&home.compendium, athanor, &[other]).await.unwrap();
+    let asks = async |at| {
+        let asked = home.pages(&home.alice, (thread, "t:local.canvas", at));
+        asked.await.unwrap()
+    };
+    let changed = FramePageAnswer::Changed {
+        canvas: Some(entry("t:local.canvas:0.15.6")),
+        revision: 1,
+    };
+    assert!(asks(0).await == changed);
+    assert!(asks(1).await == FramePageAnswer::Written { revision: 2 });
+    // And that one is there now, however often it is asked for.
+    assert!(asks(1).await == FramePageAnswer::Written { revision: 2 });
+}
+
+/// A folder of a test's own, which goes with it.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        let name = format!("cyfr-page-{}", std::process::id());
+        Self(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copies(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for held in std::fs::read_dir(from).unwrap() {
+        let held = held.unwrap();
+        let to = to.join(held.file_name());
+        if held.file_type().unwrap().is_dir() {
+            copies(&held.path(), &to);
+        } else {
+            std::fs::copy(held.path(), to).unwrap();
+        }
+    }
+}
+
+/// A page says something to its person's Aqua in a thread of theirs, once
+/// however often it does before the Aqua is told.
+#[tokio::test]
+async fn a_page_of_ones_own_thread_says_what_it_keeps_to_ones_aqua() {
+    let home = Live::new().await;
+    let own = ThreadId::mint(1, [1; 10]);
+    let there = Some(ThreadRef::Own(own));
+    let (page, _) = home.open("t:local.canvas", there).await.unwrap();
+    let store = home.sanctum.store().clone();
+    heard(&store).await;
+    let sends = async |key, value, at| {
+        let kept = (key, value, at);
+        home.puts(page, there, kept, Some(true)).await.unwrap()
+    };
+    assert!(
+        home.put(page, there, ("quiet", Some("0"), 0))
+            .await
+            .unwrap()
+            == written(1)
+    );
+    assert!(sends("draft", Some("1"), 0).await == written(2));
+    assert!(sends("draft", Some("2"), 2).await == written(3));
+    assert!(sends("days", Some("[4]"), 0).await == written(4));
+    // Of one that is another by now nothing is kept, and nothing said.
+    assert!(matches!(
+        sends("quiet", Some("9"), 0).await,
+        FramePutAnswer::Changed { .. }
+    ));
+    let me = home.alice.person().unwrap();
+    let owed = (
+        "compendium.frame.sent".to_owned(),
+        serde_json::json!({ "thread": own, "person": me }),
+    );
+    // Each is owed, and the first that is heard takes all there is.
+    assert_eq!(heard(&store).await, [owed.clone(), owed.clone(), owed]);
+    let athanor = home.athanor(&home.alice).await;
+    let takes = async || {
+        let frames = home.compendium.frames();
+        let taken = store.write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            frames.takes_sent(&rows, own)
+        });
+        let taken = taken.await.unwrap().into_iter();
+        taken
+            .map(|it| {
+                (
+                    it.key.as_str().to_owned(),
+                    it.value.map(|it| prima::json::write(&it)),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let kept = |key: &str, value: Option<&str>| (key.to_owned(), value.map(str::to_owned));
+    let first = [kept("days", Some("[4]")), kept("draft", Some("2"))];
+    assert_eq!(takes().await, first);
+    assert!(takes().await.is_empty());
+    // A press whose answer was lost was said the first time.
+    assert!(sends("days", Some("[4]"), 0).await == written(4));
+    assert!(heard(&store).await.is_empty() && takes().await.is_empty());
+    assert!(sends("days", None, 4).await == written(5));
+    assert_eq!(heard(&store).await.len(), 1);
+    assert_eq!(takes().await, [kept("days", None)]);
+}
+
+/// A page that others look at, or that draws no thread, says nothing to
+/// anyone's Aqua, and keeps nothing it was to say.
+#[tokio::test]
+async fn no_other_page_says_anything_to_an_aqua() {
+    let home = Live::new().await;
+    let thread = home.studio().await;
+    home.sets_page(thread).await;
+    let store = home.sanctum.store().clone();
+    heard(&store).await;
+    for (named, there) in [
+        ("t:local.canvas", Some(ThreadRef::Shared(thread))),
+        ("t:local.canvas", None),
+        ("t:local.weather-lookup", None),
+    ] {
+        let (page, _) = home.open(named, there).await.unwrap();
+        let sent = home
+            .puts(page, there, ("a", Some("1"), 0), Some(true))
+            .await;
+        let refused = sent.map(drop).unwrap_err();
+        assert_eq!(refused.class, Class::InvalidArgument, "{named}");
+        assert_eq!(refused.reason.as_str(), "no_aqua_here", "{named}");
+        // It was not kept either: the first to be is.
+        let kept = home
+            .puts(page, there, ("b", Some("1"), 0), Some(false))
+            .await;
+        assert!(
+            matches!(kept, Ok(FramePutAnswer::Written { .. })),
+            "{named}"
+        );
+        let again = home.put(page, there, ("a", Some("1"), 0)).await;
+        assert!(
+            matches!(again, Ok(FramePutAnswer::Written { .. })),
+            "{named}"
+        );
+        home.puts(page, there, ("a", None, 2), None).await.unwrap();
+        home.puts(page, there, ("b", None, 1), None).await.unwrap();
+    }
+    assert!(heard(&store).await.is_empty());
 }
 
 /// What a page is told as it begins is what the home keeps of whom it is
@@ -809,6 +1034,7 @@ fn press(value: &str, at: u64) -> FramePutArgs {
         at,
         frame: FrameId::mint(1, [1; 10]),
         key: "card:1".to_owned(),
+        send: None,
         thread: Some(ThreadRef::Shared(people().thread)),
         value: Some(value.to_owned()),
     }
@@ -862,6 +1088,7 @@ async fn of_two_seated_who_write_at_once_the_second_reads_again() {
         assert_eq!(refused.reason.as_str(), "write_not_said", "{other:?}");
     }
     let own = FramePutArgs {
+        send: None,
         thread: None,
         ..press("2", 2)
     };
