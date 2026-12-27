@@ -12,18 +12,26 @@ use std::sync::Arc;
 
 use arca::{Head, Lane, WriteTx};
 use prima::chat::Platform;
+use prima::confirm::Unconfirmable;
+use prima::dest::{Method, Scheme, Target};
 use prima::digest::Digest;
+use prima::json;
 use prima::secret::{Secret, eq_ct};
 use prima::teller::CredentialKind;
-use prima::{AthanorId, Class, EntryId, Ingress, Reason, Refusal, StandingId, b64};
+use prima::{
+    AthanorId, Class, EntryId, Ingress, OpDecl, Operation as _, Reason, Refusal, Stage, StandingId,
+    b64,
+};
 
 use crate::Core;
 use crate::authority::StandingKind;
+use crate::cards::Arguments;
 use crate::custody::{NOT_SIGNED, Verified};
 use crate::entropy;
 use crate::gate::{Caller, NOBODY, StandingCaller};
 use crate::live::whose;
-use crate::ops::channel::ChannelUpdateArgs;
+use crate::ops::ChannelPair;
+use crate::ops::channel::{ChannelPairArgs, ChannelUpdateArgs};
 use crate::people::known_by;
 use crate::rates::{Client, Kind, Tried};
 use crate::rows::{
@@ -67,6 +75,11 @@ const NO_OPENER: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("opener_not_found"),
     "There is no such token to connect with in your vault.",
+);
+const OPENS_ELSEWHERE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("opener_destination_mismatch"),
+    "The token to connect with may not be sent to slack.com, where Slack is connected to.",
 );
 /// What a chat app does not need is refused as what it lacks is: its person
 /// would think that it is in use.
@@ -203,9 +216,54 @@ const fn has_opener(platform: Platform) -> bool {
     }
 }
 
+impl From<&ChannelPairArgs> for Through {
+    fn from(args: &ChannelPairArgs) -> Self {
+        use crate::ops::channel::Platform as Named;
+        Self {
+            platform: match args.platform {
+                Named::Telegram => Platform::Telegram,
+                Named::Slack => Platform::Slack,
+                Named::Discord => Platform::Discord,
+                Named::Whatsapp => Platform::WhatsApp,
+            },
+            bot: args.bot,
+            opener: args.opened_with,
+            signer: args.signed_with,
+        }
+    }
+}
+
+/// Where Slack is asked for the address of a socket: all an opener is for.
+const OPENS_AT: Target<'_> = Target {
+    scheme: Scheme::Https,
+    host: "slack.com",
+    port: 443,
+    method: Method::Post,
+    path: "/api/apps.connections.open",
+};
+
+/// Fails for a call of `channel.pair` that could pair nothing: nobody is
+/// asked to sign for it. Any other operation is none of this.
+pub(crate) fn may_be_paired(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<(), Refusal> {
+    if decl.name != ChannelPair::NAME {
+        return Ok(());
+    }
+    let written = json::write(&json::Value::Object(asked.0.clone()));
+    let args: ChannelPairArgs = serde_json::from_str(&written)
+        .map_err(|_| crate::cards::unshowable(&Unconfirmable::PreviewMismatch))?;
+    let theirs = Through::from(&args).is_theirs(rows, athanor);
+    theirs.map_err(|why| why.at(Stage::Fresh))
+}
+
 impl Through {
     /// Fails unless it names just what its platform takes, each a live
-    /// credential of `athanor`'s own vault and of the kind it is used as.
+    /// credential of `athanor`'s own vault, of the kind it is used as, and
+    /// one to connect with that may be sent where that is done.
     pub(crate) fn is_theirs(&self, rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<(), Refusal> {
         let taken = (has_opener(self.platform), posts(self.platform));
         if (self.opener.is_some(), self.signer.is_some()) != taken {
@@ -217,7 +275,10 @@ impl Through {
             (self.signer, CredentialKind::Signing, NO_SIGNING_SECRET),
         ] {
             if let Some(entry) = named {
-                credential(rows, athanor, entry, kind)?.ok_or(none)?;
+                let found = credential(rows, athanor, entry, kind)?.ok_or(none)?;
+                if named == self.opener && !found.destination.covers(&OPENS_AT) {
+                    return Err(OPENS_ELSEWHERE);
+                }
             }
         }
         Ok(())
@@ -626,6 +687,18 @@ impl Channels {
                 bot: bridged.bot,
                 to,
             })
+        });
+        found.await
+    }
+
+    /// Whether what was posted is looked at for more than a code: the channel
+    /// it was posted to is paired and acts, as the rows have it now. Refused
+    /// where it waits for its code still, and where it is carried no more.
+    pub async fn takes_more_than_a_code(&self, posted: &Posted) -> Result<(), Refusal> {
+        let (core, to) = (self.core.clone(), posted.to);
+        let found = self.core.store.read(move |tx| {
+            let carried = carried(&core.rows(tx), to, tx.now().0)?.ok_or(NOT_SIGNED)?;
+            (!carried.waits).then_some(()).ok_or(ONLY_A_CODE)
         });
         found.await
     }

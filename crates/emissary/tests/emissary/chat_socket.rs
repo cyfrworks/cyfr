@@ -114,7 +114,7 @@ impl Opens {
             let args = json!({
                 "entry": entry, "revision": 1, "name": entry, "kind": "chat",
                 "destination": {
-                    "hosts": ["slack.test"], "scheme": "https", "port": 443,
+                    "hosts": ["slack.test", "slack.com"], "scheme": "https", "port": 443,
                     "methods": ["GET", "POST"], "paths": [],
                 },
                 "disclosable": false,

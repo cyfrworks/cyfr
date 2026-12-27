@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use prima::teller::CredentialKind;
 use sanctum::ops::ChannelUpdate;
-use sanctum::{Channels, Client, MacScheme, Posted, PresentedMac};
+use sanctum::{Channels, Client, MacScheme, Posted, PresentedMac, VaultEntry};
 
 use super::shares::lendable;
 use super::*;
@@ -46,6 +46,21 @@ fn to_whatsapp(message: &str) -> Written {
     }
 }
 
+/// `host`, for `method` and below `path`.
+fn going_to(host: &str, method: &str, path: &str) -> Value {
+    json!({
+        "hosts": [host], "scheme": "https", "port": 443, "methods": [method], "paths": [path],
+    })
+}
+
+/// A token to connect with that may be sent to `destination`.
+fn opener(entry: &str, destination: Value) -> VaultEntry {
+    VaultEntry {
+        destination: serde_json::from_value(destination).unwrap(),
+        ..lendable(entry, entry, 1)
+    }
+}
+
 impl Home {
     /// Alice, with every credential any platform takes.
     async fn with_every_token(&self) -> Caller {
@@ -55,7 +70,11 @@ impl Home {
             (OPENER, CredentialKind::Chat),
             (SIGNER, CredentialKind::Signing),
         ] {
-            let sealed = lendable(entry, entry, 1);
+            let sealed = if entry == OPENER {
+                opener(entry, going_to("slack.com", "POST", "/api"))
+            } else {
+                lendable(entry, entry, 1)
+            };
             testing::store(&self.sanctum, person_of(&me), kind, sealed).await;
         }
         me
@@ -123,7 +142,7 @@ fn not_so() -> Result<(), (Class, String)> {
 }
 
 /// Each platform with every mix of the credentials there are: just one of
-/// them is right, and any other pairs nothing and uses up no signature.
+/// them is right. Any other pairs nothing, and nobody is asked to sign for it.
 #[tokio::test]
 async fn each_platform_is_paired_with_the_credentials_it_takes_and_no_other() {
     let home = home();
@@ -146,22 +165,15 @@ async fn each_platform_is_paired_with_the_credentials_it_takes_and_no_other() {
             if args == right {
                 continue;
             }
-            let card = asked(home.pair(&me, raw(args.clone())).await);
-            answer(home.signs(&me, &alice(), card).await);
-            for _ in 0..2 {
-                // Asked again, it is refused for the same: the signature is
-                // there still.
-                assert_eq!(
-                    why(home.pair(&me, with(card, args.clone())).await),
-                    at(
-                        Class::InvalidArgument,
-                        "channel_credentials_mismatch",
-                        Stage::Handler
-                    ),
-                    "{args}"
-                );
-            }
+            let mismatch = at(
+                Class::InvalidArgument,
+                "channel_credentials_mismatch",
+                Stage::Fresh,
+            );
+            let mixed = why(home.pair(&me, raw(args.clone())).await);
+            assert_eq!(mixed, mismatch, "{args}");
         }
+        assert!(home.waiting(&me).await.is_empty(), "{platform:?}");
         assert_eq!(home.carried().await, []);
         let paired = home.asks_to_pair(&me, platform).await;
         assert_eq!(home.carried().await, [(paired.channel, false)]);
@@ -172,7 +184,8 @@ async fn each_platform_is_paired_with_the_credentials_it_takes_and_no_other() {
     }
 }
 
-/// Beside the bot, whatever else is named is held to the same.
+/// Beside the bot, whatever else is named is held to the same, before anyone
+/// is asked to sign for it.
 #[tokio::test]
 async fn a_credential_beside_the_bot_is_live_its_persons_own_and_of_its_kind() {
     let home = home();
@@ -210,15 +223,57 @@ async fn a_credential_beside_the_bot_is_live_its_persons_own_and_of_its_kind() {
         for entry in wrong {
             let mut args = pairing(platform);
             args[name] = entry.into();
-            let card = asked(home.pair(&me, raw(args.clone())).await);
-            answer(home.signs(&me, &alice(), card).await);
             assert_eq!(
-                why(home.pair(&me, with(card, args)).await),
-                at(Class::NotFound, reason, Stage::Handler),
+                why(home.pair(&me, raw(args)).await),
+                at(Class::NotFound, reason, Stage::Fresh),
                 "{entry}"
             );
         }
     }
+    assert!(home.waiting(&me).await.is_empty());
+    assert_eq!(home.carried().await, []);
+}
+
+/// Slack is asked for the address of its socket at slack.com. A token that
+/// may not go there would pair a chat that never hears anything.
+#[tokio::test]
+async fn an_opener_that_may_not_go_to_slack_pairs_nothing() {
+    let home = home();
+    let me = home.with_every_token().await;
+    let elsewhere = |stage| at(Class::InvalidArgument, "opener_destination_mismatch", stage);
+    for (n, (host, method, path)) in [
+        ("api.example.com", "POST", "/api"),
+        // Below it, and what only ends alike.
+        ("*.slack.com", "POST", "/api"),
+        ("notslack.com", "POST", "/api"),
+        ("slack.com", "GET", "/api"),
+        ("slack.com", "POST", "/services"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let entry = EntryId::mint(1, [u8::try_from(n).unwrap(); 10]).to_string();
+        let kept = opener(&entry, going_to(host, method, path));
+        testing::store(&home.sanctum, person_of(&me), CredentialKind::Chat, kept).await;
+        let mut args = pairing(Platform::Slack);
+        args["opened_with"] = entry.into();
+        assert_eq!(
+            why(home.pair(&me, raw(args)).await),
+            elsewhere(Stage::Fresh),
+            "{method} {host}{path}"
+        );
+    }
+    assert!(home.waiting(&me).await.is_empty());
+
+    // Its person has it go to less between signing for it and the pairing.
+    let card = asked(home.pair(&me, raw(pairing(Platform::Slack))).await);
+    answer(home.signs(&me, &alice(), card).await);
+    let narrower = going_to("slack.com", "POST", "/api/chat.postMessage");
+    home.seals();
+    let args = json!({ "entry": OPENER, "destination": narrower });
+    answer(home.update(&me, args).await);
+    let signed = with(card, pairing(Platform::Slack));
+    assert_eq!(why(home.pair(&me, signed).await), elsewhere(Stage::Handler));
     assert_eq!(home.carried().await, []);
 }
 

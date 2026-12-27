@@ -818,6 +818,7 @@ pub(crate) fn fresh(
         }
     }
     // Nobody is asked, or asked again, for what cannot be done.
+    channels::may_be_paired(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;

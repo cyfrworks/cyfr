@@ -1552,10 +1552,18 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
 
 #[tokio::test]
 async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
-    let home = home();
+    let home = home_in_a_file();
     let me = home.alice().await;
 
-    // There is no pairing through a bot that is not in the vault.
+    // There is no pairing through a bot that is not in the vault, and nobody
+    // is asked to sign for one.
+    let no_bot = |stage| at(Class::NotFound, "bot_not_found", stage);
+    let unknown = why(home.pair(&me, raw(a_pairing())).await);
+    assert_eq!(unknown, no_bot(Stage::Fresh));
+    assert!(home.waiting(&me).await.is_empty());
+
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
     let card = asked(home.pair(&me, raw(a_pairing())).await);
     // What is signed for says, by the chat app's own name, who else reads
     // what is said there.
@@ -1571,12 +1579,17 @@ async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
         "{sentence}"
     );
     answer(home.signs(&me, &alice(), card).await);
-    let no_bot = why(home.pair(&me, with(card, a_pairing())).await);
-    assert_eq!(no_bot, at(Class::NotFound, "bot_not_found", Stage::Handler));
+    // The bot is looked for again as it is paired: it may be gone since.
+    let (folder, _) = home.file.as_ref().unwrap();
+    let has_it_be = |state: &str| {
+        let sql = format!("UPDATE sanctum_vault_entries SET state = '{state}'");
+        arca::testkit::by_hand(&folder.0, &sql);
+    };
+    has_it_be("suspended");
+    let gone = why(home.pair(&me, with(card, a_pairing())).await);
+    assert_eq!(gone, no_bot(Stage::Handler));
     assert_eq!(home.carried().await, []);
-
-    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
-        .await;
+    has_it_be("live");
     // The signature was not used by the call that was refused.
     let paired = home.pair(
         &me,

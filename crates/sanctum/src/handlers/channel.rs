@@ -17,7 +17,7 @@ use crate::ops::{
 };
 use crate::rows::{Carried, ChannelRow, StandingRow, StandingState};
 use crate::standings::{ATHANOR_ARCHIVED, PAUSED, PERSON_DENIED, RESTORE, UNPAIRED};
-use crate::{Admitted, Sanctum, channels, deck, ops};
+use crate::{Admitted, Sanctum, channels, deck};
 
 /// The most chats one page of a listing holds.
 const PAGE: usize = 100;
@@ -136,20 +136,7 @@ impl ChannelHandlers for Sanctum {
         call: Admitted<ChannelPair>,
     ) -> BoxFuture<'_, Result<ChannelPairAnswer, Refusal>> {
         Box::pin(async move {
-            let through = {
-                let args = call.args();
-                channels::Through {
-                    platform: match args.platform {
-                        ops::channel::Platform::Telegram => Platform::Telegram,
-                        ops::channel::Platform::Slack => Platform::Slack,
-                        ops::channel::Platform::Discord => Platform::Discord,
-                        ops::channel::Platform::Whatsapp => Platform::WhatsApp,
-                    },
-                    bot: args.bot,
-                    opener: args.opened_with,
-                    signer: args.signed_with,
-                }
-            };
+            let through = channels::Through::from(call.args());
             let code = channels::code()?;
             // What is kept of either is its hash. Each is said in the
             // answer, and nowhere else ever.
