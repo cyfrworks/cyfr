@@ -5,9 +5,10 @@
 //! and an Aqua that acts where a test says it was asked to.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use arca::testkit::Clock;
+use arca::testkit::{Clock, opening_in};
 use arca::{AthanorRead, ScopedRead as _};
 use canvas::Canvas;
 use canvas::ops::{
@@ -26,8 +27,8 @@ use sanctum::testing::{
     seat, signs_in, unseat,
 };
 use sanctum::{
-    Admitted, Caller, Event, Execution, ExecutionFences, Outcome, Place, RawCall, RawSubject,
-    Repeat, Sanctum, Source, TurnClaim,
+    Admitted, Caller, Event, Execution, ExecutionFences, Foundation, Outcome, Place, RawCall,
+    RawSubject, Repeat, Sanctum, Source, TurnClaim,
 };
 use serde_json::{Value as Json, json};
 
@@ -191,28 +192,41 @@ macro_rules! calls {
 
 impl Home {
     pub(crate) async fn new() -> Self {
-        Self::started_by(Arc::new(Inline::default())).await
+        Self::whose(Arc::new(Inline::default()), None).await
     }
 
     /// One whose work is started by `tasks`.
     pub(crate) async fn started_by(tasks: Arc<dyn Tasks>) -> Self {
+        Self::whose(tasks, None).await
+    }
+
+    /// One whose rows are in `folder`, for a test that looks at them by hand.
+    pub(crate) async fn in_folder(folder: &Path) -> Self {
+        Self::whose(Arc::new(Inline::default()), Some(folder)).await
+    }
+
+    async fn whose(tasks: Arc<dyn Tasks>, folder: Option<&Path>) -> Self {
         let clock = arca::testkit::clock();
         let turns = Arc::new(Turns::default());
         let accounts = [alice(), bob(), carol()];
         let all: Vec<&Account> = accounts.iter().collect();
-        let sanctum = Arc::new(
-            LiveGate.sanctum(
-                Parts {
-                    clock: clock.clone(),
-                    catalog: canvas::ops::declare(sanctum::ops::declare(Catalog::default())),
-                    fences: turns.clone(),
-                    directory: Arc::new(Directory::holding(&all)),
-                    tasks,
-                    ..Parts::default()
-                }
-                .with_domains(&[canvas::DOMAIN]),
-            ),
-        );
+        let parts = Parts {
+            clock: clock.clone(),
+            catalog: canvas::ops::declare(sanctum::ops::declare(Catalog::default())),
+            fences: turns.clone(),
+            directory: Arc::new(Directory::holding(&all)),
+            tasks,
+            ..Parts::default()
+        };
+        let parts = parts.with_domains(&[canvas::DOMAIN]);
+        let sanctum = Arc::new(match folder {
+            None => LiveGate.sanctum(parts),
+            Some(folder) => {
+                let opening = opening_in(folder, None, &parts.domains(), &clock);
+                let opening = opening.unwrap();
+                Foundation::new(opening.store, opening.cap).open(parts.ports())
+            }
+        });
         let (mut callers, mut athanors) = (Vec::new(), BTreeMap::new());
         for (nth, account) in accounts.iter().enumerate() {
             if nth > 0 {

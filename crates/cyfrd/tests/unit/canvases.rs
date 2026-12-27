@@ -21,6 +21,7 @@ use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 use super::*;
+use crate::opening::tests::Folder;
 
 const HOST: &str = "localhost:4000";
 const ORIGIN: &str = "http://localhost:4000";
@@ -104,14 +105,18 @@ async fn directory(accounts: &[&Account]) -> PinnedDirectory {
 
 impl World {
     async fn new() -> Self {
+        let clock = arca::testkit::clock();
+        let opening = arca::testkit::opening_with_domains(&clock, crate::opening::DOMAINS);
+        Self::of(opening).await
+    }
+
+    async fn of(opening: arca::Opening) -> Self {
         let backends = FakeBackends::serve().await;
         let script = Arc::new(Mutex::new(Script::default()));
         let plays = script.clone();
         let brain = FakeBrain::scripted(&backends, COMMAND, move |told| {
             plays.lock().unwrap().next(told)
         });
-        let clock = arca::testkit::clock();
-        let opening = arca::testkit::opening_with_domains(&clock, crate::opening::DOMAINS);
         let mut description = described(&least()).ok().unwrap();
         let custody = Custody::new(&description.teller);
         let mut prepared = Prepared::of(&mut description).ok().unwrap();
@@ -583,7 +588,12 @@ async fn a_file_is_brought_in_and_its_pieces_come_by_http_alone() {
 /// put on a canvas of others stays there.
 #[tokio::test]
 async fn an_athanor_that_is_erased_takes_its_canvases() {
-    let world = World::new().await;
+    let name = format!("cyfrd-erased-{}", std::process::id());
+    let folder = Folder(std::env::temp_dir().join(name));
+    let clock = arca::testkit::clock();
+    let domains = crate::opening::DOMAINS;
+    let opening = arca::testkit::opening_in(&folder.0, None, domains, &clock).unwrap();
+    let world = World::of(opening).await;
     let [alice, bob] = world.people().await;
     let made = alice
         .does("thread.create", json!({ "title": "Work" }))
@@ -596,14 +606,20 @@ async fn an_athanor_that_is_erased_takes_its_canvases() {
     for thread in [own, shared] {
         alice.draws(thread, 0, json!([note("n", "x")])).await;
     }
-    let (sanctum, thread) = (&world.home.sanctum, own.as_str().unwrap().parse().unwrap());
-    let athanor = sanctum::testing::athanor_kept(sanctum, alice.person).await;
+    alice.draws(own, 1, json!([button("go")])).await;
+    alice.presses(own, "go").await;
+    // Whoever reads the file finds as much of the thread as anybody does.
+    let of = own.as_str().unwrap().to_owned();
     let held = async || {
-        let whose = (athanor, alice.person);
-        ::canvas::testkit::held(sanctum.store(), whose, thread).await
+        let count =
+            |table: &str| format!("(SELECT count(*) FROM canvas_{table} WHERE thread_id = '{of}')");
+        let tables = ["scenes", "nodes", "log", "history", "acts", "answers"].map(count);
+        let sql = format!("SELECT {} AS n", tables.join(" + "));
+        let rows = arca::testkit::read_by_hand(&folder.0, &sql);
+        rows[0][0].1.parse::<usize>().unwrap()
     };
-    assert!(held().await > 0);
-    purging(sanctum, alice.person).await;
+    assert!(held().await > 6);
+    purging(&world.home.sanctum, alice.person).await;
     let goes = async {
         while held().await > 0 {
             sleep(Duration::from_millis(5)).await;

@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::testkit::{athanor, seated};
+use arca::testkit::athanor;
 use arca::{
-    AthanorRead, Delivery, HolderId, Lane, ScopedRead, ScopedTx as _, Store, StoreError, Value,
+    AthanorRead, Delivery, HolderId, Lane, ScopedRead as _, ScopedTx as _, Store, StoreError, Value,
 };
 use prima::canvas::NodeId;
 use prima::digest::Digest;
@@ -41,10 +41,7 @@ use crate::scene::doc::{Asset, By, Doc, Gone, Used};
 use crate::scene::draft::News;
 use crate::scene::undo::Piece;
 use crate::scene::{act, digests};
-use crate::tables::{
-    ADD_ASSET, ASSETS, ActRow, CanvasTables, GONE, HISTORY_KEPT, LOG_AFTER, NODES, SCENE,
-    TRIM_ANSWERS, TRIM_HISTORY, There, integer,
-};
+use crate::tables::{ADD_ASSET, ActRow, CanvasTables, TRIM_ANSWERS, TRIM_HISTORY, integer};
 use crate::{Canvas, FileAt, Files, OwnThread, OwnThreadKind, OwnThreads};
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -202,30 +199,6 @@ pub async fn forget_history(store: &Store, own: AthanorId, thread: ThreadId) {
         rows.run::<CanvasTables>(TRIM_HISTORY, all).map(drop)
     });
     forgets.await.expect("the history goes");
-}
-
-/// How many rows Canvas holds of `thread`, which is `person`'s own, whose
-/// athanor is `own`, or one they are given a seat in to count them.
-pub async fn held(store: &Store, (own, person): (AthanorId, PersonId), thread: ThreadRef) -> usize {
-    fn count(rows: &impl ScopedRead, thread: ThreadRef) -> Result<usize, StoreError> {
-        let thread = thread.to_string();
-        let of = [("thread", Value::Text(&thread))];
-        let log = [
-            of[0],
-            ("after", integer(0)),
-            ("limit", Value::Integer(i64::MAX)),
-        ];
-        let mut count = rows.many::<_, There>(LOG_AFTER, log)?.len();
-        for all in [SCENE, NODES, GONE, HISTORY_KEPT, ASSETS] {
-            count += rows.many::<_, There>(all, of)?.len();
-        }
-        Ok(count)
-    }
-    let held = store.read(move |tx| match thread {
-        ThreadRef::Own(_) => count(&tx.athanor(&athanor(tx, own)), thread),
-        ThreadRef::Shared(shared) => count(&tx.shared(&seated(tx, shared, person)), thread),
-    });
-    held.await.expect("the rows are counted")
 }
 
 /// Hands the consumer that erases the next record it is owed.

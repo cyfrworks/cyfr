@@ -106,7 +106,7 @@ fn every_record_is_heard_by_whoever_is_to_hear_it_and_by_nobody_else() {
 }
 
 /// A folder of a test's own, gone when this is.
-struct Folder(PathBuf);
+pub(crate) struct Folder(pub(crate) PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
