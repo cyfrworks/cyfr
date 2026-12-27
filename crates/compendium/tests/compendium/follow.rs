@@ -459,6 +459,52 @@ async fn an_athanor_that_was_given_up_on_shuts_that_opening_and_catches_up_at_th
     }
 }
 
+/// What an athanor lacks is read before anything is staged for it, and why that
+/// cannot be told is why it is given up on. Whoever was tried before it, and
+/// failed otherwise, has nothing to do with that.
+#[tokio::test(start_paused = true)]
+async fn an_athanor_whose_versions_do_not_tell_what_it_lacks_is_given_up_on_for_that() {
+    let first = ships(&["r:local.a:1.0.0"]);
+    let place = Place::made(&first).await;
+    let open = place.opens(&first);
+    let hers = open.athanor(&open.alice().await).await;
+    resident(&open.sanctum, someone()).await;
+    let theirs = athanor_of(someone());
+    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
+    open.closes().await;
+    let other = prima::digest::Digest::of(b"other bytes");
+    let sql = format!(
+        "UPDATE compendium_versions SET manifest_digest = '{other}' WHERE athanor_id = '{hers}'"
+    );
+    arca::testkit::by_hand(&place.0, &sql);
+
+    let next = ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"]);
+    let open = place.opens(&next);
+    // They are tried first, and fail for as long as nobody says how much they
+    // may store.
+    open.ceiling_of(theirs, Err(UNAVAILABLE));
+    let told = |why: &Unfollowed| match why {
+        Unfollowed::GaveUp { athanor, why, .. } => (*athanor, why.clone()),
+        why => panic!("{why}"),
+    };
+    let gave_up = open.follows().await.unwrap_err();
+    assert_eq!(told(&gave_up), (theirs, Some(UNAVAILABLE)));
+    open.closes().await;
+
+    let open = place.opens(&next);
+    let gave_up = open.follows().await.unwrap_err();
+    let (of_hers, why) = told(&gave_up);
+    let why = why.as_ref().map(|why| (why.class, why.reason.as_str()));
+    let immutable = Some((Class::Conflict, "version_immutable"));
+    assert_eq!((of_hers, why), (hers, immutable));
+    assert!(
+        gave_up.to_string().contains(": version_immutable: "),
+        "{gave_up}"
+    );
+    assert_eq!(open.runs(theirs, "r:local.b").await, version("1.0.0"));
+    open.closes().await;
+}
+
 /// Theirs is left whole, nobody waits for them, and they are brought it once
 /// they have room.
 #[tokio::test]

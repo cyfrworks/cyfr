@@ -22,7 +22,7 @@ use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::chat::{Base, ChatBridge};
 use prima::task::{Canceller, Exit, Tasks, Token};
 use prima::{Reason, Refusal};
-use sanctum::{Custody, Foundation, Ports, Sanctum, Unfollowed};
+use sanctum::{Custody, Followed, Foundation, Ports, Sanctum, Unfollowed};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 
@@ -284,6 +284,14 @@ async fn carries(emissary: Arc<Emissary>, token: Token) -> Exit {
     Exit::Done
 }
 
+/// What whoever started the home is told of a part of its release that waits
+/// for the next start anywhere, as it does while there is no room. None of one
+/// that everybody has.
+fn is_short((what, followed): (&str, Followed)) -> Option<String> {
+    let told = || format!("this release's {what} are {followed}: the next start tries again");
+    followed.is_short().then(told)
+}
+
 impl Home {
     /// Settles what the last opening left undone, each part after those it
     /// asks. Nobody is let in before it ends.
@@ -311,11 +319,9 @@ impl Home {
                 () = sleep(FOLLOWS_EVERY) => eprintln!("cyfrd: {}", owed.progress()),
             }
         };
-        for (what, followed) in [("entries", entries), ("Aqua", aqua)] {
-            if followed.is_short() {
-                eprintln!(
-                    "cyfrd: this release's {what} are {followed}: the next start tries again"
-                );
+        for short in [("entries", entries), ("Aqua", aqua)] {
+            if let Some(told) = is_short(short) {
+                eprintln!("cyfrd: {told}");
             }
         }
         Ok(())

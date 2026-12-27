@@ -803,6 +803,29 @@ async fn an_athanor_that_is_given_up_on_shuts_the_opening_and_one_that_is_full_d
     assert_eq!(packs(&home).await[WEB], b"v2");
 }
 
+/// What an athanor lacks of Aqua is read before anything is staged for it, and
+/// why that cannot be told is why it is given up on.
+#[tokio::test(start_paused = true)]
+async fn an_athanor_whose_crew_does_not_read_is_given_up_on_for_that() {
+    let place = Place::new();
+    let (home, _, lease) = place.opens(&Release::of("v1"), Arc::new(NoQuota));
+    testing::resident(&home.sanctum, me()).await;
+    assert_eq!(opens_anew(&home).await, Ok((0, 0)));
+    drop(home);
+    lease.release().await.unwrap();
+    let sql = "UPDATE aqua_crew_revisions SET size = -1 WHERE digest IS NOT NULL";
+    arca::testkit::by_hand(&place.0, sql);
+    let (home, ships, _lease) = place.opens(&Release::of("v2"), Arc::new(NoQuota));
+    let gave_up = opens_anew(&home).await.unwrap_err();
+    let Unfollowed::GaveUp { athanor, why, .. } = &gave_up else {
+        panic!("{gave_up}")
+    };
+    let why = why.as_ref().map(|why| (why.class, why.reason.as_str()));
+    let corrupt = Some((Class::Corrupt, "store_corrupt"));
+    assert_eq!((*athanor, why), (athanor_of(me()), corrupt));
+    assert_eq!(ships.1.load(Ordering::Relaxed), 0);
+}
+
 /// The six bytes that `Release::of` ships of files are all a person may store
 /// but one: what a release changes costs them what is new of it, and what it
 /// leaves as it was or drops costs them nothing.

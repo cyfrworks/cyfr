@@ -19,6 +19,7 @@ use tokio::time::sleep;
 use crate::Core;
 use crate::events::ATHANOR_FOLLOW;
 use crate::rows::AthanorRow;
+use crate::tables::Rows;
 
 /// How long after its first failure at a record a consumer is handed it
 /// again, and how much longer after each one more.
@@ -29,6 +30,8 @@ const TRY_AGAIN: Duration = Duration::from_millis(100);
 #[derive(Debug, Default)]
 pub struct Following {
     owed: BTreeMap<Seq, AthanorId>,
+    /// Those whose record the disk had no room for.
+    unowed: BTreeSet<AthanorId>,
     /// Who passes them now, and what came of it so far.
     by: Mutex<Option<(&'static str, Arc<Bringing>)>>,
 }
@@ -44,8 +47,8 @@ struct Came {
     full: BTreeSet<AthanorId>,
     /// Those the disk had no room for.
     unstored: BTreeSet<AthanorId>,
-    /// Why it failed last at one it goes on trying.
-    failed: Option<Refusal>,
+    /// Why it failed last at each record it has not passed.
+    failed: BTreeMap<Seq, Refusal>,
 }
 
 /// In how many athanors a release is followed, and in how many it waits for
@@ -66,7 +69,8 @@ pub enum Unfollowed {
     /// it before.
     Changed(EntryRef),
     /// `consumer` could not bring the release to `athanor`, however often it
-    /// tried, and failed last by `why`, where it was the reaction that did.
+    /// tried, and failed last at that by `why`, where it was the reaction that
+    /// did.
     GaveUp {
         consumer: &'static str,
         athanor: AthanorId,
@@ -175,31 +179,26 @@ impl Bringing {
         });
     }
 
-    /// It failed by `why`, and tries again.
-    pub fn fails(&self, why: &Refusal) {
-        self.came().failed = Some(why.clone());
+    /// It failed at `record` by `why`, and tries again.
+    pub fn fails(&self, record: Seq, why: &Refusal) {
+        self.came().failed.insert(record, why.clone());
     }
 }
 
 /// Owes every live athanor the record, a page of the home's people in one
 /// commit. It is done once in an opening: a record is told from another
 /// opening's by the generation. A home whose disk is full owes none that it
-/// has no room for: it opens for whoever frees some, and its next opening owes
-/// them.
+/// has no room for, and knows who they are: it opens for whoever frees some,
+/// and its next opening owes them.
 pub(crate) async fn owes(core: &Arc<Core>) -> Result<Following, Unfollowed> {
     let mut owed = Following::default();
     let mut after = String::new();
     loop {
         let (held, from) = (core.clone(), after.clone());
         let page = core.store.write(Lane::Normal, move |tx| {
-            let rows = held.rows_mut(tx);
-            let known = rows.people_after(&from)?;
+            let (live, last) = live_after(&held.rows(tx), &from)?;
             let mut owed = Vec::new();
-            for person in &known {
-                let athanor = rows.athanor_of(person.id)?.filter(AthanorRow::live);
-                let Some(AthanorRow { id, .. }) = athanor else {
-                    continue;
-                };
+            for id in live {
                 let record = OutboxRecord {
                     kind: ATHANOR_FOLLOW,
                     source_id: id.to_string(),
@@ -209,8 +208,7 @@ pub(crate) async fn owes(core: &Arc<Core>) -> Result<Following, Unfollowed> {
                 let outbox = tx.security(&held.cap);
                 owed.push((outbox.emit(Some(ScopeId::Athanor(id)), record)?, id));
             }
-            let last = known.into_iter().next_back();
-            Ok::<_, StoreError>((owed, last.map(|person| person.account)))
+            Ok::<_, StoreError>((owed, last))
         });
         match page.await {
             Ok((page, last)) => {
@@ -220,10 +218,48 @@ pub(crate) async fn owes(core: &Arc<Core>) -> Result<Following, Unfollowed> {
                     None => return Ok(owed),
                 }
             }
-            Err(StoreError::Depleted) => return Ok(owed),
+            Err(StoreError::Depleted) => {
+                owed.unowed = everybody_after(core, after).await?;
+                return Ok(owed);
+            }
             Err(why) => return Err(why.into()),
         }
     }
+}
+
+/// The live athanors of the people after `from`, a page of them, and whom the
+/// next page is after, where there may be one.
+fn live_after(
+    rows: &Rows<'_, '_>,
+    from: &str,
+) -> Result<(Vec<AthanorId>, Option<String>), StoreError> {
+    let known = rows.people_after(from)?;
+    let mut live = Vec::new();
+    for person in &known {
+        let athanor = rows.athanor_of(person.id)?.filter(AthanorRow::live);
+        live.extend(athanor.map(|athanor| athanor.id));
+    }
+    let last = known.into_iter().next_back();
+    Ok((live, last.map(|person| person.account)))
+}
+
+/// Every live athanor of the people after `from`.
+async fn everybody_after(
+    core: &Arc<Core>,
+    from: String,
+) -> Result<BTreeSet<AthanorId>, StoreError> {
+    let held = core.clone();
+    let everybody = core.store.read(move |tx| {
+        let (rows, mut after) = (held.rows(tx), Some(from));
+        let mut everybody = BTreeSet::new();
+        while let Some(from) = after {
+            let (live, last) = live_after(&rows, &from)?;
+            everybody.extend(live);
+            after = last;
+        }
+        Ok(everybody)
+    });
+    everybody.await
 }
 
 impl Following {
@@ -244,17 +280,21 @@ impl Following {
         let mut at = Seq(0);
         while let Some(last) = last.filter(|last| at < *last) {
             at = match next().await {
-                Ok(Delivery::Passed(seq)) => seq,
-                Ok(Delivery::Parked(seq)) => match self.owed.get(&seq) {
-                    Some(&athanor) => {
+                Ok(Delivery::Passed(seq)) => {
+                    came.came().failed.remove(&seq);
+                    seq
+                }
+                Ok(Delivery::Parked(seq)) => {
+                    let why = came.came().failed.remove(&seq);
+                    if let Some(&athanor) = self.owed.get(&seq) {
                         return Err(Unfollowed::GaveUp {
                             consumer,
                             athanor,
-                            why: came.came().failed.take(),
+                            why,
                         });
                     }
-                    None => seq,
-                },
+                    seq
+                }
                 Ok(Delivery::More(_)) => continue,
                 Ok(Delivery::Failed(_, times)) => {
                     sleep(TRY_AGAIN * times).await;
@@ -280,19 +320,22 @@ impl Following {
         self.by.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Of the athanors these are owed to. One that nobody may enter any more is
-    /// counted nowhere.
+    /// Of the athanors these are owed to, and of those the disk had no room to
+    /// owe one: such a one has it all the same where an earlier opening owed
+    /// it. One that nobody may enter any more is counted nowhere.
     fn followed(&self, came: &Bringing) -> Followed {
         let came = came.came();
-        let of = |known: &BTreeSet<AthanorId>| {
-            let owed = self.owed.values();
-            owed.filter(|athanor| known.contains(athanor)).count()
-        };
-        Followed {
-            brought: of(&came.brought),
-            full: of(&came.full),
-            unstored: of(&came.unstored),
+        let mut followed = Followed::default();
+        for athanor in self.owed.values().chain(&self.unowed) {
+            if came.brought.contains(athanor) {
+                followed.brought += 1;
+            } else if came.full.contains(athanor) {
+                followed.full += 1;
+            } else if came.unstored.contains(athanor) || self.unowed.contains(athanor) {
+                followed.unstored += 1;
+            }
         }
+        followed
     }
 
     /// How far whoever passes these is, for whoever waits for it to end.
@@ -301,7 +344,7 @@ impl Following {
         let (consumer, brought) = by.map_or(("nobody", 0), |(consumer, came)| {
             (consumer, self.followed(&came).brought)
         });
-        let all = self.owed.len();
+        let all = self.owed.len() + self.unowed.len();
         format!("{consumer} brought this release to {brought} of {all} athanors so far")
     }
 }

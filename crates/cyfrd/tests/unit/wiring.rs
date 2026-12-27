@@ -386,3 +386,28 @@ impl Home {
         self.scopes.domains.effect("call", work);
     }
 }
+
+/// Whoever started the home reads that a part of its release waits, however
+/// many have it, and what for. Of one that everybody has, nothing is said.
+#[test]
+fn a_release_that_waits_for_room_is_told_of() {
+    let followed = |brought, full, unstored| Followed {
+        brought,
+        full,
+        unstored,
+    };
+    // A disk that was full before anybody was owed it.
+    let told = is_short(("entries", followed(0, 0, 3))).unwrap();
+    assert_eq!(
+        told,
+        "this release's entries are in 0 of 3 athanors; 0 have no room left, and the disk has \
+         none for 3: the next start tries again"
+    );
+    let told = is_short(("Aqua", followed(4, 1, 0))).unwrap();
+    assert!(
+        told.starts_with("this release's Aqua are in 4 of 5 athanors; 1 have"),
+        "{told}"
+    );
+    assert_eq!(is_short(("Aqua", followed(4, 0, 0))), None);
+    assert_eq!(is_short(("Aqua", Followed::default())), None);
+}

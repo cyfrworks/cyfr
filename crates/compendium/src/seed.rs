@@ -479,6 +479,24 @@ impl Consumer for Fill {
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        let reaction = self.fills(tx, record);
+        if let Err(why) = &reaction
+            && record.is(ATHANOR_FOLLOW)
+        {
+            // One that asked for bytes has not failed: it comes again with them.
+            let asked = *why == NOT_STAGED && lock(&self.wanted).is_some();
+            if !asked {
+                self.came.fails(record.seq(), why);
+            }
+        }
+        reaction
+    }
+}
+
+impl Fill {
+    /// Gives the athanor `record` is of what it lacks, and asks for the bytes
+    /// of that where none are staged.
+    fn fills<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         let entered = self.core.sanctum.reactions().enter(tx, record)?;
         let Entered::Athanor(grant) = entered else {
             return Ok(Reaction::Done);
@@ -494,7 +512,7 @@ impl Consumer for Fill {
             Some(Err(why)) if follows && self.came.passes(tx, athanor, &why) => {
                 return Ok(Reaction::Done);
             }
-            Some(staged) => staged.inspect_err(|why| self.came.fails(why))?,
+            Some(staged) => staged?,
             None => {
                 let wanted = if follows {
                     seed.lacks(&tx.athanor(&grant), shipped)?
@@ -512,8 +530,7 @@ impl Consumer for Fill {
             }
         };
         if follows {
-            let followed = seed.follow(tx, &grant, shipped, filling);
-            followed.inspect_err(|why| self.came.fails(why))?;
+            seed.follow(tx, &grant, shipped, filling)?;
             self.came.brings(tx, athanor);
         } else {
             seed.fill(tx, &grant, filling)?;
