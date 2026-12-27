@@ -196,11 +196,11 @@ impl Shell {
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
-            // With a window of the other kind it is said when it works again.
-            // Without one the program would run and be seen by nobody.
-            Act::Unmade { .. } if self.app.webview_windows().is_empty() => {
-                eprintln!("CYFR can show no window on this system.");
-                self.quit(1);
+            Act::Quit { failed } => {
+                if failed {
+                    eprintln!("CYFR can show no window on this system.");
+                }
+                self.quit(i32::from(failed));
             }
             Act::ToMain {
                 generation,
@@ -254,8 +254,7 @@ impl Shell {
                 // The host decides when it is tried again, and it is never
                 // from here.
                 eprintln!("the {label} window could not be made: {why}");
-                held(&shell.made).remove(label);
-                shell.told.notify_all();
+                shell.tell_made(|made| made.remove(label));
                 shell.with(|homes, now| {
                     if label == MAIN {
                         homes.main_failed(generation, now)
@@ -264,29 +263,43 @@ impl Shell {
                     }
                 });
             }
-            shell.told.notify_all();
+            shell.tell_made(|_| ());
             windows::arrange(&app);
         });
     }
 
+    /// Has the window made under `generation` destroyed, and no other. By
+    /// the time this is carried out the platform may have taken it away by
+    /// itself, and another may have its label.
     fn unmake(&self, label: &'static str, generation: u64) {
-        held(&self.channels).remove(label);
         let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || {
             let window = app.get_webview_window(label);
-            if window.is_some_and(|window| window.destroy().is_ok()) {
+            let its = window.filter(|window| told_of(window) == Some(generation));
+            if its.is_some_and(|window| window.destroy().is_ok()) {
                 // It is there until the platform says otherwise.
                 return;
             }
-            // There is none, so nobody will: it could not be made.
+            // It is not there, so nobody will. A host that was told already
+            // is told nothing new.
             app.state::<Self>().gone(label, generation);
         });
     }
 
+    /// Changes which windows there are, or says that an instance was told
+    /// which it is, and wakes whoever waits for either. The lock is held as
+    /// they are woken: one that has just looked is waiting by then, and not
+    /// about to.
+    fn tell_made<T>(&self, change: impl FnOnce(&mut BTreeMap<&'static str, u64>) -> T) -> T {
+        let mut made = held(&self.made);
+        let changed = change(&mut made);
+        self.told.notify_all();
+        changed
+    }
+
     /// The platform took the window of `label` away, and its label is free.
     pub(crate) fn destroyed(&self, label: &str) {
-        let made = held(&self.made).remove_entry(label);
-        self.told.notify_all();
+        let made = self.tell_made(|made| made.remove_entry(label));
         windows::arrange(&self.app);
         if let Some((label, generation)) = made {
             self.gone(label, generation);

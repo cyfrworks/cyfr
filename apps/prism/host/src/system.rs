@@ -292,6 +292,20 @@ impl Surface {
         }
     }
 
+    /// Whether there is a surface, or one will be made in its time. None is
+    /// where nothing waits, and where it was given up.
+    pub(crate) fn is_there(&self) -> bool {
+        match self.document {
+            Document::Up { .. } | Document::Going { .. } | Document::Later { .. } => true,
+            Document::None | Document::Unmade => false,
+        }
+    }
+
+    /// Whether it was given up.
+    pub(crate) fn is_unmade(&self) -> bool {
+        matches!(self.document, Document::Unmade)
+    }
+
     /// Whether the host is asking something.
     pub fn is_open(&self) -> bool {
         self.shown.is_some()

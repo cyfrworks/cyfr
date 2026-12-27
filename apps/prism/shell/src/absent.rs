@@ -144,6 +144,7 @@ impl Rest for Absent {
             | Act::SignIn(_)
             | Act::Provider(_)
             | Act::Redeem(_)
+            | Act::Quit { .. }
             | Act::NotFinished
             | Act::Mismatch { .. }
             | Act::Revoked { .. }

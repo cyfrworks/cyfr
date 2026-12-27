@@ -350,17 +350,32 @@ fn the_shell_carries_out_what_the_host_decides() {
     let (library, windows, state) = (source("lib.rs"), source("windows.rs"), source("shell.rs"));
     // A program without a window goes on until it is quit.
     assert!(library.contains("RunEvent::ExitRequested") && library.contains("prevent_exit()"));
-    // Peer connections are gone before a document runs, in every frame.
+    // Peer connections and the system's dialogs are gone before a document
+    // runs, in every frame, and it can put none of them back.
     assert!(windows.contains(".initialization_script_for_all_frames(DOCUMENT_START)"));
-    for name in ["RTCPeerConnection", "webkitRTCPeerConnection"] {
-        assert!(DOCUMENT_START.contains(&format!("\"{name}\"")), "{name}");
+    for (name, value) in [
+        ("RTCPeerConnection", "undefined"),
+        ("webkitRTCPeerConnection", "undefined"),
+        ("alert", "() => undefined"),
+        ("confirm", "() => false"),
+        ("prompt", "() => null"),
+    ] {
+        assert!(
+            DOCUMENT_START.contains(&format!("[\"{name}\", {value}]")),
+            "{name}"
+        );
     }
+    assert!(DOCUMENT_START.contains("writable: false, configurable: false"));
     // Every WebView is private, and has a folder of its own where one counts.
     assert!(windows.contains(".incognito(true)"));
     let folders = windows
         .matches("#[cfg(any(target_os = \"linux\", windows))]")
         .count();
     assert_eq!(folders, 3);
+    // A window is destroyed by the generation it was told, not by its label,
+    // and whoever waits to be told is woken under the lock they look under.
+    assert!(state.contains("told_of(window) == Some(generation)"));
+    assert_eq!(state.matches("notify_all").count(), 1);
     // The release is the tree's, and never a crate's own 0.0.0.
     assert!(state.contains("env!(\"CYFR_RELEASE\")"));
     for file in names("src") {

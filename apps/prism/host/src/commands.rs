@@ -146,10 +146,19 @@ pub fn admitted(
     is_its.then_some(generation)
 }
 
-/// Run in every frame before anything of a document's: an engine that leaves
-/// peer connections out of the content policy has none to make here.
-pub const DOCUMENT_START: &str = r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
-  Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });
+/// Run in every frame before anything of a document's. An engine that leaves
+/// peer connections out of the content policy has none to make here. And no
+/// script has the system draw a dialog, which stands outside the document's
+/// own surface and could ask a person for what only the host may: each
+/// answers at once as one that was dismissed.
+pub const DOCUMENT_START: &str = r#"for (const [name, value] of [
+  ["RTCPeerConnection", undefined],
+  ["webkitRTCPeerConnection", undefined],
+  ["alert", () => undefined],
+  ["confirm", () => false],
+  ["prompt", () => null],
+]) {
+  Object.defineProperty(globalThis, name, { value, writable: false, configurable: false });
 }"#;
 
 #[cfg(test)]

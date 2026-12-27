@@ -61,13 +61,14 @@ impl Homes {
 
     /// Presents the page of the sign-in, where there is none and nobody is
     /// signed in.
-    fn ask_to_sign_in(&mut self, now: Now, acts: &mut Vec<Act>) {
+    pub(super) fn ask_to_sign_in(&mut self, now: Now, acts: &mut Vec<Act>) {
         if self.is_signed_in() || self.sign_in_page.is_some() {
             return;
         }
         let page = Page::SignIn(self.step.clone());
         let (number, shown) = self.surface.queue_page(None, page, now.steady);
         self.opened.insert(number, Opened::Own);
+        self.dismissed = false;
         self.sign_in_page = Some(number);
         self.surfaced(shown, now, acts);
     }

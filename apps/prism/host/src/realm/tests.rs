@@ -159,6 +159,7 @@ impl App {
                 Act::Provider(page) => format!("provider {}", page.host()),
                 Act::Redeem(it) => format!("redeem {}", it.home.host()),
                 Act::NotFinished => "not finished".to_owned(),
+                Act::Quit { failed } => format!("quit{}", if failed { " failed" } else { "" }),
                 Act::EndPrompt(_) => "end prompt".to_owned(),
                 Act::Compose { form, .. } => format!("compose {form:?}"),
                 Act::Do { act, .. } => format!("do {act:?}"),
@@ -1078,7 +1079,7 @@ fn a_page_of_the_hosts_own_is_told_to_its_caller() {
     let now = app.now();
     let acts = app.homes.finish(number, Ok(FormEnd::Done), now);
     app.done(acts);
-    assert!(!app.homes.surface.is_open());
+    assert_eq!(app.shown["page"]["page"], "homes");
 }
 
 /// A main window that is refused, or taken away before its document spoke, is
@@ -1110,7 +1111,10 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
             acts = app.homes.tick(now);
         };
         assert!(
-            matches!(last[..], [Act::Unmade { webview: MAIN }]),
+            matches!(
+                last[..],
+                [Act::Unmade { webview: MAIN }, Act::CreateSystem { .. }]
+            ),
             "{last:?}"
         );
         assert_eq!(made, 5);
@@ -1118,7 +1122,8 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
         assert!(app.did().is_empty());
         let now = app.now();
         let acts = app.homes.wake(now);
-        assert!(matches!(acts[..], [Act::CreateMain { .. }]), "{acts:?}");
+        let made = acts.iter().any(|act| matches!(act, Act::CreateMain { .. }));
+        assert!(made, "{acts:?}");
         // One that was to go is not made again for its own home.
         let gone = app.homes.generation;
         app.listens();
@@ -1186,7 +1191,8 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     );
     app.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
     assert_eq!(app.did(), ["remember true", "signed in"]);
-    assert!(!app.homes.surface.is_open());
+    // With no window there is yet, the homes are what is shown next.
+    assert_eq!(app.shown["page"]["page"], "homes");
     assert_eq!(app.homes.keys().key(), Some(holder.key()));
     let now = app.now();
     assert_eq!(app.homes.connect(&origin("alice"), now).unwrap().len(), 1);
@@ -1475,4 +1481,138 @@ fn the_surface_is_made_after_the_window_it_stands_over() {
     let instance = app.homes.surface.instance();
     app.pass(GUARD_MS);
     assert_eq!(app.homes.surface.instance(), instance);
+}
+
+/// The last window goes, by whichever way the person or the platform has.
+#[test]
+fn a_program_that_shows_nothing_ends() {
+    let signed_out = || {
+        let watch = Arc::new(FakeLockWatch::unlocked());
+        let holder = Arc::new(FakeHolder::empty(watch.clone()));
+        let mut app = App::new();
+        let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
+        let sign_in = SignIn::new(holder, "https://account.example", None, None);
+        app.homes = homes_of(keys, sign_in);
+        let now = app.now();
+        let acts = app.homes.begin(None, None, now);
+        app.done(acts);
+        app
+    };
+    let closes = |app: &mut App| app.responds(Command::SystemClosed, json!({"t": "closed"}));
+    let taken = |app: &mut App| {
+        let (instance, now) = (app.homes.surface.instance().unwrap(), app.now());
+        let acts = app.homes.system_gone(instance, now);
+        app.done(acts);
+    };
+    let ways: [&dyn Fn(&mut App); 2] = [&closes, &taken];
+    for close in ways {
+        // The page of a sign-in nobody began, and the switcher of no homes.
+        let mut app = signed_out();
+        close(&mut app);
+        assert_eq!(app.did(), ["quit"]);
+        assert!(!app.homes.surface.is_open());
+        let mut app = App::live();
+        let now = app.now();
+        for name in ["alice", "bob"] {
+            let acts = app.homes.remove(&origin(name), now);
+            app.done(acts);
+        }
+        app.did();
+        let going = app.homes.generation;
+        assert!(
+            app.homes.main_gone(going, now).is_empty(),
+            "the switcher is there"
+        );
+        close(&mut app);
+        assert_eq!(app.did(), ["quit"]);
+
+        // A sign-in that goes on in the browser is shown for as long, and
+        // ends with it.
+        let mut app = signed_out();
+        app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        assert_eq!(app.did(), ["keep", "open"]);
+        close(&mut app);
+        assert!(app.did().is_empty());
+        assert_eq!(app.shown["page"]["step"], "waiting");
+        app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
+        app.did();
+        close(&mut app);
+        assert_eq!(app.did(), ["quit"]);
+
+        // Over the application, closing a page closes that page.
+        let mut app = App::live();
+        let now = app.now();
+        let acts = app.homes.open_switcher(now);
+        app.done(acts);
+        close(&mut app);
+        assert!(app.did().is_empty() && !app.homes.surface.is_open());
+        // A page was closed then, and that says nothing of what goes later.
+        let acts = app.homes.sign_out(app.clock.now());
+        app.done(acts);
+        assert_eq!(app.shown["page"]["page"], "sign_in");
+        app.did();
+        let going = app.homes.generation;
+        assert!(app.homes.main_gone(going, now).is_empty());
+    }
+}
+
+/// What was finished is not dismissed: something comes after it.
+#[test]
+fn a_program_that_finished_something_shows_what_is_next() {
+    let mut app = App::new();
+    app.connects("alice", ACT, 1);
+    app.card("alice", &line(1));
+    app.verdict("deny");
+    app.answers("alice", SETTLE, &json!({"ok": {}}));
+    assert!(app.did().is_empty());
+    assert_eq!(app.shown["page"]["page"], "homes");
+}
+
+/// One whose windows cannot be made ends, whichever was given up last.
+#[test]
+fn a_program_that_can_show_nothing_ends() {
+    for main_first in [true, false] {
+        let mut app = App::new();
+        app.connects("bob", ACT, 1);
+        let now = app.now();
+        app.homes.show(&origin("alice"), now);
+        // A card has the surface asked for beside the window.
+        let card = Card::read(&prima::json::read(line(1).to_string().as_bytes()).unwrap());
+        let shown = app
+            .homes
+            .surface
+            .card(app.homes.homes[1].place(), card.unwrap(), now.steady);
+        assert!(matches!(shown[..], [system::Act::Create(_)]));
+        let mut last = Vec::new();
+        for main in [main_first, !main_first] {
+            loop {
+                let now = app.now();
+                last = if main {
+                    let generation = app.homes.generation;
+                    app.homes.main_failed(generation, now)
+                } else {
+                    let instance = app.homes.surface.instance().unwrap_or_default();
+                    app.homes.system_failed(instance, now)
+                };
+                if last.iter().any(|act| matches!(act, Act::Unmade { .. })) {
+                    break;
+                }
+                app.clock.pass(2_000);
+                let now = app.now();
+                let acts = app.homes.tick(now);
+                assert!(!acts.iter().any(|act| matches!(act, Act::Quit { .. })));
+                if let Some(Act::DestroySystem { instance }) = acts
+                    .iter()
+                    .find(|act| matches!(act, Act::DestroySystem { .. }))
+                {
+                    app.homes.system_gone(*instance, now);
+                }
+            }
+            let ends = last
+                .iter()
+                .any(|act| matches!(act, Act::Quit { failed: true }));
+            assert_eq!(ends, main != main_first, "{last:?}");
+        }
+        assert!(!last.is_empty());
+    }
 }

@@ -291,6 +291,16 @@ impl SignIn {
         self.account.as_ref().is_some_and(|it| it.signed_in)
     }
 
+    /// Whether something is still to come of an attempt that the person is
+    /// part of: a return from the browser, or their account to confirm.
+    pub fn is_under_way(&self) -> bool {
+        match &self.phase {
+            Phase::Waiting(_) | Phase::Confirming { .. } => true,
+            Phase::Reading { confirms, .. } => *confirms,
+            Phase::Idle => false,
+        }
+    }
+
     /// The device's own key.
     pub fn known(&self) -> Option<PublicKey> {
         self.known

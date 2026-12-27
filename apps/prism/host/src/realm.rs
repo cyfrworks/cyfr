@@ -106,6 +106,11 @@ pub enum Act {
     Provider(Address),
     /// Posts a provider's code to its home, under its session.
     Redeem(Redeem),
+    /// No window is left and none is to come: the person closed the last one,
+    /// or none can be made, which `failed` says. The program ends.
+    Quit {
+        failed: bool,
+    },
     /// The return of a grant that is not open here: its person is told, and
     /// may begin again.
     NotFinished,
@@ -287,6 +292,9 @@ pub struct Homes {
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
     step: SignInPage,
+    /// Whether the person closed the last page of the host's own that there
+    /// was, and did not send anything from it.
+    dismissed: bool,
     /// What this device is called, as the account pages show it.
     device: String,
     grants: Grants,
@@ -349,6 +357,7 @@ impl Homes {
             sign_in,
             sign_in_page: None,
             step: SignInPage::Start,
+            dismissed: false,
             device: device.to_owned(),
             grants: Grants::default(),
             main: Main::None,
@@ -1020,6 +1029,7 @@ impl Homes {
                             self.reply(asker, &Reply::Cancelled, acts);
                         }
                         Some(Opened::Own) => {
+                            self.dismissed = true;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
                         }
                         None => {}
@@ -1090,6 +1100,7 @@ impl Homes {
     pub fn present(&mut self, page: Page, now: Now) -> (u64, Vec<Act>) {
         let (number, shown) = self.surface.queue_page(None, page, now.steady);
         self.opened.insert(number, Opened::Own);
+        self.dismissed = false;
         let mut acts = Vec::new();
         self.surfaced(shown, now, &mut acts);
         self.tell(&mut acts);
@@ -1135,13 +1146,40 @@ impl Homes {
 
     /// The surface of `instance` could not be made.
     pub fn system_failed(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.failed(instance, now.steady))
+        let mut acts = self.on_surface(now, |surface| surface.failed(instance, now.steady));
+        self.stay_seen(now, &mut acts);
+        acts
     }
 
     /// The surface of `instance` is gone: it was to be, or the system closed
     /// it, or its process died.
     pub fn system_gone(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.gone(instance, now.steady))
+        let mut acts = self.on_surface(now, |surface| surface.gone(instance, now.steady));
+        self.stay_seen(now, &mut acts);
+        acts
+    }
+
+    /// The program is never there with nothing to be seen of it. Where the
+    /// last window went and none is to come, it ends if its person closed
+    /// that one, or if none can be made. Otherwise something was finished,
+    /// or a sign-in goes on in the browser, and what comes next is shown.
+    fn stay_seen(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let main_is_there = match &self.main {
+            Main::Shown(_) | Main::Going { .. } => true,
+            Main::Waiting { until, .. } => until.is_some(),
+            Main::None => false,
+        };
+        if main_is_there || self.surface.is_there() {
+            return;
+        }
+        let failed = self.surface.is_unmade();
+        if failed || self.dismissed && !self.sign_in.is_under_way() {
+            acts.push(Act::Quit { failed });
+        } else if self.is_signed_in() {
+            acts.extend(self.open_switcher(now));
+        } else {
+            self.ask_to_sign_in(now, acts);
+        }
     }
 
     /// The window gained or lost the focus, moved, was sized or covered.
@@ -1325,6 +1363,7 @@ impl Homes {
             other => self.main = other,
         }
         self.tell(&mut acts);
+        self.stay_seen(now, &mut acts);
         acts
     }
 
@@ -1345,6 +1384,7 @@ impl Homes {
             }
             other => self.main = other,
         }
+        self.stay_seen(now, &mut acts);
         acts
     }
 
