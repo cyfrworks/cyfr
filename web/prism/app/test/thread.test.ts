@@ -83,6 +83,39 @@ test("a card is acted on as it was seen, and one that changed since says so", as
   assert.equal(thread.state.trouble, "That card changed before you pressed. Look again.");
 });
 
+test("what is said to one's Aqua alone beside a shared thread is no part of it, and the next message is", async () => {
+  const kernel = new FakeKernel({ "message.send": ({ aside, thread }: { aside?: boolean; thread: string }) => ({ sent: { message: aside ? "msg_a" : "msg_b", seq: aside ? 1 : 9, thread: aside ? OWN : thread } }) });
+  const thread = new Thread(kernel.as, () => {}, SHARED, ME);
+  kernel.says(SHARED, message("m1", "theirs", { person: "usr_2" }), 1);
+  assert.equal(await thread.send("what do you make of this?", [], true), "msg_a");
+  // Neither its place nor its thread is this one's: what stood there stands, and it is said where it went.
+  assert.deepEqual([bodies(thread.state), thread.state.thread, thread.state.sending, [...kernel.reading.keys()]], [[[1, false, "theirs"]], SHARED, false, [SHARED]]);
+  assert.match(thread.state.elsewhere ?? "", /today's thread/);
+  await thread.send("to everyone");
+  assert.deepEqual([kernel.asked("message.send").at(-1), thread.state.elsewhere], [{ body: "to everyone", thread: SHARED }, undefined]);
+  kernel.says(SHARED, message("m2", "theirs too", { person: "usr_2" }), 10);
+  assert.deepEqual(bodies(thread.state), [[1, false, "theirs"], [9, true, "to everyone"], [10, false, "theirs too"]]);
+});
+
+test("a thread nobody looks at any more reads nothing and changes nothing, whatever was on its way", async () => {
+  for (const named of [undefined, OWN]) {
+    for (const outcome of [{ sent: { message: "m", seq: 1, thread: OWN } }, refusal("slow_down", "Wait.")]) {
+      let answer = (_: unknown) => {};
+      const kernel = new FakeKernel({ "message.send": new Promise((resolve) => (answer = resolve)), "thread.stop": refusal("x", "No.") });
+      let drawn = 0;
+      const thread = new Thread(kernel.as, () => drawn++, named);
+      const saying = thread.send("hi");
+      const stopping = thread.stop();
+      thread.end();
+      const before = drawn;
+      answer(outcome);
+      await Promise.all([saying, stopping]);
+      thread.adopt(OWN);
+      assert.deepEqual([kernel.reading.size, drawn, thread.state.items], [0, before, []]);
+    }
+  }
+});
+
 test("a refusal is said and nothing is shown as said, a turn is stopped, and what is attached is carried", async () => {
   const kernel = new FakeKernel({ "message.send": refusal("slow_down", "Wait a moment.") });
   const states: State[] = [];

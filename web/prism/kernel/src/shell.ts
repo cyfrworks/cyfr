@@ -6,8 +6,9 @@
 // tincture in sandboxed frames that reach the home only by asking it.
 
 import { Bridge, mount } from "./app.ts";
+import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { GUARD_MS, SystemLayer, readCard } from "./cards.ts";
+import { type Guard, SystemLayer, readCard } from "./cards.ts";
 import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
@@ -38,7 +39,8 @@ export interface Browser {
   page: string;
   /** The session is this page's: its address becomes the home's own, `/`. */
   arrived(): void;
-  now(): number;
+  /** What holds back every answer that gives something to somebody. */
+  guard: Guard;
 }
 
 /** The path each door is posted to. */
@@ -96,7 +98,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     browser.clock,
   );
   const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave);
-  const forms = new Forms(confirmations, () => layer.open);
+  const { guard } = browser;
+  const forms = new Forms(confirmations, () => layer.open, guard);
   const frames = new Frames(stage, {
     send: (frameId, msg) => sync.frame(frameId, msg),
     tell: (message) => shown?.tell(message),
@@ -109,7 +112,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       if (began === session) layer.raise();
       return saved;
     },
-  });
+  }, new Bar(guard, () => layer.open || forms.dialog.open));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
@@ -123,10 +126,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       shown?.tell({ t: "sys_state", open, waiting });
       if (open) return;
       // What a card stood over is uncovered: a click meant for the card is none of its.
-      forms.armedAt = browser.now() + GUARD_MS;
+      guard.arm();
       load();
     },
-    now: browser.now,
+    guard,
   });
 
   /** Sign-in stands alone, where there is an account to sign in with, beside `said` or what there is to do. */

@@ -42,10 +42,10 @@ const QUOTE = /^ {0,3}> ?/;
 const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4}|$)(.*)$/;
 const DIVIDER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const blank = (line: string) => line.trim() === "";
-/** `text` without the run of `letter` at its end. Written out: a pattern would try every run there is. */
-function untrailed(text: string, letter: string): string {
+/** `text` without the run of any of `letters` at its end. Written out: a pattern would try every run there is. */
+function untrailed(text: string, letters: string): string {
   let end = text.length;
-  while (text[end - 1] === letter) end--;
+  while (end > 0 && letters.includes(text[end - 1] as string)) end--;
   return text.slice(0, end);
 }
 const indent = (line: string) => line.length - line.trimStart().length;
@@ -162,8 +162,18 @@ function cells(line: string): string[] {
 
 // ── what is in a line ────────────────────────────────────────
 
-const BARE = /https?:\/\/[^\s<>"'`]{1,2048}/iy;
-const TO = /\(\s*<?([^\s<>]*?)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/y;
+/** An address as it stands in prose (tests of the SDK's links hold the same): it ends at a space or a backslash, and loses what closes a sentence. */
+const BARE = /https?:\/\/[^\s\u0085<>`\\]{1,2048}/iy;
+const CLOSES = ".,;:!?)]>\"'*_~";
+const OPENS = "([<\"'*_~";
+/** Whether a word begins at `at`, but for what opens it. An address within a word is letters of the word. */
+function begins(text: string, at: number): boolean {
+  let before = at - 1;
+  while (before >= 0 && OPENS.includes(text[before] as string)) before--;
+  return before < 0 || /[\s\u0085|]/.test(text[before] as string);
+}
+/** Where a link goes: no bracket stands in an address as it is, and no more than a few spaces around one. */
+const TO = /\(\s{0,3}<?([^\s<>[\]]*?)>?(?:\s{1,3}(?:"[^"\n]*"|'[^'\n]*'))?\s{0,3}\)/y;
 const NAMED = { "**": "strong", __: "strong", "*": "em", _: "em", "~~": "del" } as const;
 type Mark = keyof typeof NAMED;
 const isWord = (letter: string | undefined) => letter !== undefined && /[\p{L}\p{N}]/u.test(letter);
@@ -219,7 +229,10 @@ export function inline(text: string): Inline[] {
       const ends = text.indexOf(ticks, at + ticks.length);
       if (ends > 0 && text[ends + ticks.length] !== "`") {
         flush();
-        made.push({ t: "code", text: text.slice(at + ticks.length, ends).replaceAll("\n", " ").replace(/^ (.*[^ ].*) $/, "$1") });
+        const code = text.slice(at + ticks.length, ends).replaceAll("\n", " ");
+        // One space at each end is there to part it from its marks.
+        const isParted = code.startsWith(" ") && code.endsWith(" ") && untrailed(code, " ") !== "";
+        made.push({ t: "code", text: isParted ? code.slice(1, -1) : code });
         at = ends + ticks.length;
       } else {
         letters += ticks;
@@ -256,8 +269,9 @@ export function inline(text: string): Inline[] {
     if (letter === "h" || letter === "H" || letter === "<") {
       const from = letter === "<" ? at + 1 : at;
       BARE.lastIndex = from;
-      const found = isWord(text[from - 1]) ? null : BARE.exec(text);
-      const bare = found?.[0].replace(/[.,;:!?)\]*_~]+$/, "");
+      const [found = ""] = (begins(text, from) && BARE.exec(text)) || [];
+      // One as long as is read may go on: no part of an address is one.
+      const bare = found.length < URL_LENGTH ? untrailed(found, CLOSES) : "";
       const url = bare ? address(bare) : undefined;
       if (bare && url && (letter !== "<" || text[from + bare.length] === ">")) {
         flush();

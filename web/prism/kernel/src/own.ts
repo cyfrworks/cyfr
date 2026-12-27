@@ -20,7 +20,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   /** A button that gives something to somebody: a click that was on its way before the page was there gives nobody anything. */
   const button = (label: string, run: () => unknown) => {
     const made = el("button", { type: "button" }, label);
-    made.addEventListener("click", () => void (performance.now() < forms.armedAt || run()));
+    made.addEventListener("click", () => void (forms.guard.holds || run()));
     return made;
   };
   /** One thing, how it stands, and what its person can do about it. */
@@ -31,6 +31,8 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
         does.disabled = true;
         const outcome = await calls.call(op, args);
         does.disabled = false;
+        // What it says now moves the rows beneath it under the pointer.
+        forms.guard.arm();
         if (!("refusal" in outcome)) made.replaceChildren(el("p", {}, `${what}: done.`));
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;

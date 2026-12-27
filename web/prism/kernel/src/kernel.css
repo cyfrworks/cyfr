@@ -16,8 +16,9 @@ html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--ground); color: var(--ink); }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 6px 16px; border-bottom: 1px solid var(--line); }
 header p { margin: 0; flex: 1; color: var(--quiet); }
-aside { flex-basis: 100%; display: flex; align-items: center; gap: 12px; }
-aside p { color: var(--ink); overflow-wrap: anywhere; }
+/* Its buttons stand first, in one place whatever is asked: what a lower ring wrote moves neither. */
+aside { flex-basis: 100%; display: flex; align-items: flex-start; gap: 12px; }
+aside p { order: 1; min-width: 0; padding: 7px 0; color: var(--ink); overflow-wrap: anywhere; }
 aside a { padding: 7px 10px; border-radius: 8px; background: var(--accent); color: var(--on-accent); text-decoration: none; }
 aside q { display: block; max-height: 9rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }

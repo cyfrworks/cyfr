@@ -7,7 +7,7 @@
 // Submitting one is an ordinary call, which the home answers with a card
 // where its person has to sign.
 
-import { GUARD_MS } from "./cards.ts";
+import type { Guard } from "./cards.ts";
 import type { Asked, Confirmations, Heard } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
 import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
@@ -27,13 +27,12 @@ export class Forms {
   readonly asked: () => boolean;
   /** What became of the last thing the open form asked. */
   readonly status = el("p", { class: "status", role: "status" });
-  /** When what gives something to somebody may be pressed: not as its page comes, nor as a card over it goes. */
-  armedAt = 0;
+  readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
-  constructor(confirmations: Confirmations, asked: () => boolean) {
-    [this.#confirmations, this.asked] = [confirmations, asked];
+  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard) {
+    [this.#confirmations, this.asked, this.guard] = [confirmations, asked, guard];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -182,7 +181,6 @@ export class Forms {
     // Whoever asks is named by the kernel, over what they ask for: it is not CYFR that wants it.
     this.dialog.replaceChildren(...(app ? [el("p", { class: "from" }, `${app} asks you for this`)] : []), el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
     if (!this.dialog.open) this.dialog.showModal();
-    this.armedAt = performance.now() + GUARD_MS;
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.
     if (!submit) close.focus();
     return new Promise((resolve) => void (this.#open = { form, resolve }));
@@ -190,6 +188,8 @@ export class Forms {
 
   /** Ends the open form: whoever waits is told how, and what was typed is in no field any more, shown or not. */
   end(state: Filled["state"] = "closed", shut = true): void {
+    // Whatever it covered is bare, or it is another's place now.
+    this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
     for (const field of this.dialog.querySelectorAll("input")) field.value = "";

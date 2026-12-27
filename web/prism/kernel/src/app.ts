@@ -14,6 +14,7 @@ import type { Frames } from "./frames.ts";
 import type { Browser } from "./shell.ts";
 import { type Outcome, type Sync, refused } from "./sync.ts";
 import { type FrameBinding, type ToApp, type ToKernel, count, isObject, readToKernel } from "./wire/port.ts";
+import type { Rejection } from "./wire/rejection.ts";
 
 const unreadable = (): Outcome => ({ refusal: refused("corrupt", "unreadable_answer", "The answer could not be read.") });
 
@@ -76,11 +77,10 @@ export class Bridge {
         return this.#on.frames.close(message.frame_id);
       case "place_frame":
         return this.#on.frames.place(message.frame_id, message.rect, message.visible, message.posture, message.covered);
-      case "host":
-        // What is asked over a card or a form would hide it, and once it closed, a click meant for one would be the other's.
-        if (this.#on.forms.asked()) return this.#answer(message.id, { refusal: refused("conflict", "card_open", "Answer what your CYFR asks you first.") });
-        if (this.#on.forms.dialog.open) return this.#answer(message.id, { refusal: refused("conflict", "form_open", "Finish what is open first.") });
-        return this.#answer(message.id, this.#does(message));
+      case "host": {
+        const refusal = this.#busy();
+        return this.#answer(message.id, refusal ? { refusal } : this.#does(message));
+      }
     }
   }
 
@@ -130,6 +130,14 @@ export class Bridge {
     return { ok: { frame_id: frame, entry: opened.entry, title } };
   }
 
+  /** Why nothing is asked of its person now: something else is. What came over it would hide it, and what took its place would be answered as it. */
+  #busy(): Rejection | undefined {
+    const { forms, frames } = this.#on;
+    if (forms.asked()) return refused("conflict", "card_open", "Answer what your CYFR asks you first.");
+    if (forms.dialog.open) return refused("conflict", "form_open", "Finish what is open first.");
+    return frames.bar.asks ? refused("conflict", "question_open", "Answer what the bar at the top asks you first.") : undefined;
+  }
+
   /** What of the browser the application asked for: by its person's click, or in the kernel's own form, of which it learns the end and never what was typed. */
   async #does(message: ToKernel & { t: "host" }): Promise<Outcome> {
     const forms = this.#on.forms;
@@ -139,7 +147,10 @@ export class Bridge {
       case "open_link":
         return new Promise((resolve) => void (this.#drop = this.#on.frames.bar.link(message.arg, (yes) => resolve({ ok: { [yes ? "opened" : "cancelled"]: {} } }))));
       case "copy": {
-        if (!(await this.#asks(["Copy ", el("q", {}, message.arg), "?"], "Copy"))) return { ok: { cancelled: {} } };
+        // How much there is stands before it: what is past the box it is shown in is not copied unseen.
+        const lines = message.arg.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).length;
+        const long = lines > 1 ? `${lines} lines` : message.arg.length > 120 ? `${message.arg.length} characters` : "";
+        if (!(await this.#asks([long ? `Copy all of it, ${long}? Scroll to read it. ` : "Copy ", el("q", {}, message.arg)], "Copy"))) return { ok: { cancelled: {} } };
         return this.#on.host.copy(message.arg).then(() => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", "not_copied", "This browser did not let that be copied.") }));
       }
       default:
@@ -159,10 +170,13 @@ export class Bridge {
       const { content, revision, next, size } = isObject(outcome.ok) && isObject(outcome.ok.piece) ? outcome.ok.piece : {};
       const { text, base64 } = isObject(content) ? content : {};
       const bytes = typeof base64 === "string" ? fromBase64(base64) : text;
-      if ((typeof bytes !== "string" && !(bytes instanceof Uint8Array)) || !count(size) || !(next === undefined || (count(next) && next > Number(from) && next <= size))) return unreadable();
+      if ((typeof bytes !== "string" && !(bytes instanceof Uint8Array)) || !count(size) || !count(revision) || !(next === undefined || (count(next) && next > Number(from) && next <= size))) return unreadable();
       // This page holds all of it until it is saved.
       if (size > 64_000_000) return { refusal: refused("invalid_argument", "too_large", "That file is over 64 MB, more than this page saves.") };
-      if (from === 0 && !(await this.#asks([`Save `, el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save"))) return { ok: { cancelled: {} } };
+      // A card or a form may have come while it was read.
+      const refusal = from === 0 ? this.#busy() : undefined;
+      if (refusal) return { refusal };
+      if (from === 0 && !(await this.#asks(["Save ", el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save"))) return { ok: { cancelled: {} } };
       first ??= revision;
       if (revision !== first) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
       pieces.push(bytes as string);

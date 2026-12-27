@@ -7,6 +7,8 @@
 // as they stand, and sends what changed. It runs in plain Node and in a
 // browser's page alike.
 
+import { Bar } from "../kernel/src/bar.ts";
+import { Guard } from "../kernel/src/cards.ts";
 import { Frames } from "../kernel/src/frames.ts";
 
 export type Json = Record<string, any>;
@@ -44,7 +46,7 @@ export class TinctureHome {
       },
       tell: (message) => void this.told.push(message),
       credential: async () => false,
-    });
+    }, new Bar(new Guard(() => performance.now()), () => false));
   }
 
   /** Opens a tincture where its person sees it, and forgets the one before. */

@@ -26,6 +26,7 @@ test("what a message says is drawn as Markdown has it", () => {
     ["snake_case_name and 2*3*4 and a * b", "<p>snake_case_name and 2<em>3</em>4 and a * b</p>"],
     ["**never closed and `code *not* thin`", "<p>**never closed and <code>code *not* thin</code></p>"],
     ["``a ` b``", "<p><code>a ` b</code></p>"],
+    ["`` `a` `` and ` b` and `  `", "<p><code>`a`</code> and <code> b</code> and <code>  </code></p>"],
     ["\\*not thin\\* \\[x]", "<p>*not thin* [x]</p>"],
     ["# One\n### Three ##\n#hash", "<h3>One</h3><h5>Three</h5><p>#hash</p>"],
     ["- one\n- two\n  - inner\n- three", "<ul><li>one</li><li>two<ul><li>inner</li></ul></li><li>three</li></ul>"],
@@ -165,6 +166,45 @@ test("text of any making is read in no time to speak of, and nested no deeper th
     const deep = (value: unknown): number => (typeof value === "object" && value !== null ? 1 + Math.max(0, ...Object.values(value).map(deep)) : 0);
     assert.ok(deep(blocks) < 120, `${name} goes ${deep(blocks)} deep`);
   }
+});
+
+test("a crafted text of any size is read about as fast as a plain one", () => {
+  const cases: Record<string, string> = {
+    "addresses before a run of dots": `${"http://[".repeat(130)}${".".repeat(1000)}a `.repeat(50),
+    "words that begin with an address and a run of dots": `http://a${".".repeat(1500)}b `.repeat(70),
+    "a code span that begins with a space": `\` ${"a".repeat(100_000)}\``,
+    "a code span of spaces": `\`${" ".repeat(100_000)}\``,
+    "links whose target is spaces": `[a](${" ".repeat(2200)}`.repeat(50),
+    "links that never end, one in the other": "[](x".repeat(30_000),
+  };
+  read("warm [a](https://a.example) `up` https://a.example");
+  for (const [name, text] of Object.entries(cases)) {
+    const began = performance.now();
+    read(text);
+    const took = performance.now() - began;
+    assert.ok(took < 200, `${name} took ${Math.round(took)} ms`);
+  }
+});
+
+test("an address in prose is a link where the SDK finds one, and letters where it finds none", () => {
+  const cases: [text: string, urls: string[]][] = [
+    ["label=https://example.org then https://example.org", ["https://example.org"]],
+    ["see https://example.org/a and https://example.org", ["https://example.org/a", "https://example.org"]],
+    ["xhttps://example.org then https://example.org", ["https://example.org"]],
+    ['(https://a.example), é "https://a.example" https://a.example.', ["https://a.example", "https://a.example", "https://a.example"]],
+    ["🙂 https://a.example\u3000HTTPS://B.example/x", ["https://a.example", "HTTPS://B.example/x"]],
+    ["Book it (https://example.com/plan?week=12), not javascript:alert(1) or https://a@b.example.", ["https://example.com/plan?week=12"]],
+    ["https:// https://a.example\\b", ["https://a.example"]],
+    ["label=\\https://example.org and C:\\Users\\Ada", []],
+    ["(https://a.example/x\\y)", ["https://a.example/x"]],
+    ["Open https://c.example/visit/abc\\n\\nPell and Oren can both use it.", ["https://c.example/visit/abc"]],
+    ["https://a.example/it's", ["https://a.example/it's"]],
+    // What Markdown puts around one opens it as a bracket does.
+    ["**https://a.example**", ["https://a.example"]],
+    [`https://a.example/${"x".repeat(3000)}`, []],
+  ];
+  const links = (parts: ReturnType<typeof inline>): string[] => parts.flatMap((part) => (typeof part === "string" || !("in" in part) ? [] : part.t === "link" ? [part.in.join("")] : links(part.in)));
+  for (const [text, urls] of cases) assert.deepEqual(links(inline(text)), urls, text.slice(0, 80));
 });
 
 test("letters are kept whole: what is drawn of a text with no marks is the text", () => {

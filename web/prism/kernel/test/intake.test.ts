@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
+import { Guard } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, newEntry, readIntake, sealedPut } from "../src/intake.ts";
@@ -109,7 +110,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false);
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -166,7 +167,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false);
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -210,7 +211,7 @@ function forms_() {
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false);
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
   const dialog = forms.dialog as unknown as FakeElement;
   const submit = () => dialog.querySelectorAll("form")[0]?.dispatch("submit");
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;

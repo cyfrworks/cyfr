@@ -57,6 +57,24 @@ export interface Card {
 
 /** An approving answer takes no click this soon after its card is shown. */
 export const GUARD_MS = 400;
+/** What holds every such answer, in a card, a form and the bar alike: a click on its way to what stood there before is none of theirs. */
+export class Guard {
+  #until = 0;
+  readonly #now: () => number;
+
+  constructor(now: () => number) {
+    this.#now = now;
+  }
+
+  /** Something came, went, moved or was come back to: what gives anything to anybody waits anew. */
+  arm(): void {
+    this.#until = this.#now() + GUARD_MS;
+  }
+
+  get holds(): boolean {
+    return this.#now() < this.#until;
+  }
+}
 
 const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss: "Dismiss", allow_once: "Allow once", allow_always: "Always allow", approve: "Approve", sign: "Sign" };
 const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" || verdict === "dismiss";
@@ -95,7 +113,7 @@ export interface Answers {
   sign(card: Card): string | undefined;
   /** That a card is open and how many wait behind it. Never what one says. */
   state(open: boolean, waiting: number): void;
-  now(): number;
+  guard: Guard;
 }
 
 export class SystemLayer {
@@ -103,7 +121,6 @@ export class SystemLayer {
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
-  #armedAt = 0;
   #busy = false;
 
   constructor(answers: Answers) {
@@ -114,7 +131,7 @@ export class SystemLayer {
     this.dialog.addEventListener("close", () => {
       if (!this.#shown || this.dialog.open) return;
       this.dialog.showModal();
-      this.rearm();
+      this.#answers.guard.arm();
       (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus();
     });
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
@@ -134,17 +151,12 @@ export class SystemLayer {
     this.#draw();
   }
 
-  /** The card moved, was out of sight, was uncovered or was come back to: its approving answers wait anew. */
-  rearm(): void {
-    this.#armedAt = this.#answers.now() + GUARD_MS;
-  }
-
   /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */
   raise(): void {
     if (!this.dialog.open) return;
     this.dialog.close();
     this.dialog.showModal();
-    this.rearm();
+    this.#answers.guard.arm();
   }
 
   /** The session is over: nothing is asked any more. */
@@ -187,15 +199,15 @@ export class SystemLayer {
       el("div", { class: "answers" }, ...buttons),
     );
     if (!this.dialog.open) this.dialog.showModal();
-    this.#armedAt = this.#answers.now() + GUARD_MS;
+    this.#answers.guard.arm();
     (buttons.find((button, at) => safe(offered[at] as Verdict)) ?? this.dialog).focus();
   }
 
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {
-    if (this.#busy || (!safe(verdict) && this.#answers.now() < this.#armedAt)) return;
+    if (this.#busy || (!safe(verdict) && this.#answers.guard.holds)) return;
     if (verdict === "sign") {
       // Leaving to sign holds the card to nothing: left, kept by the browser or stopped as it loads, it is answered again, its guard begun anew.
-      this.rearm();
+      this.#answers.guard.arm();
       return void (status.textContent = this.#answers.sign(card) ?? "");
     }
     this.#busy = true;

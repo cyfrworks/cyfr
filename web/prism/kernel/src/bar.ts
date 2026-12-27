@@ -5,32 +5,40 @@
 // What a lower ring may only do by its person's click is done by a click
 // here, and here alone.
 
-import { GUARD_MS } from "./cards.ts";
+import type { Guard } from "./cards.ts";
 import { el } from "./dom.ts";
 
 export class Bar {
   readonly element = el("aside", { "aria-label": "Your CYFR asks", "aria-live": "polite", hidden: "" });
-  /** Ends the question that stands, answered or not. */
-  #end: ((yes?: boolean) => void) | undefined;
+  readonly #guard: Guard;
+  readonly #busy: () => boolean;
+
+  /** `busy` says whether a card or a form is open: nothing is asked beneath one. */
+  constructor(guard: Guard, busy: () => boolean) {
+    [this.#guard, this.#busy] = [guard, busy];
+  }
+
+  /** Whether a question stands. It stands until it is answered or taken back, and no other takes its place: what its person reads is what they answer. */
+  get asks(): boolean {
+    return !this.element.hidden;
+  }
 
   /**
-   * Asks `question`, which `act` says yes to. A question that stands is
-   * answered no first: one is asked at a time. `done` hears the answer
-   * within the click that gave it. Returns what takes the question back,
-   * with no answer.
+   * Asks `question`, which `act` says yes to, unless something else is
+   * asked: that is a no. `done` hears the answer within the click that gave
+   * it. Returns what takes the question back, with no answer.
    */
   ask(question: (Node | string)[], act: HTMLElement, done: (yes: boolean) => void): () => void {
-    this.#end?.(false);
+    if (this.asks || this.#busy()) return done(false), () => {};
+    let over = false;
     const end = (yes?: boolean) => {
-      if (this.#end !== end) return;
-      this.#end = undefined;
+      if (over) return;
+      over = true;
       this.element.hidden = true;
       if (yes !== undefined) done(yes);
     };
-    this.#end = end;
-    // A click meant for what stood here before is no answer to this.
-    const armedAt = performance.now() + GUARD_MS;
-    act.addEventListener("click", (event) => (performance.now() < armedAt ? event.preventDefault() : end(true)));
+    this.#guard.arm();
+    act.addEventListener("click", (event) => (this.#guard.holds ? event.preventDefault() : end(true)));
     const cancel = el("button", { type: "button" }, "Cancel");
     cancel.addEventListener("click", () => end(false));
     this.element.replaceChildren(el("p", {}, ...question), cancel, act);

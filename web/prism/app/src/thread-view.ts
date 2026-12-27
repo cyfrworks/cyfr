@@ -66,7 +66,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     shown = now;
     if (isNew) said.replaceChildren(...[...now.values()].map(({ element }) => element));
     if (isNew && follows) said.lastElementChild?.scrollIntoView({ block: "end" });
-    turn.textContent = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "";
+    turn.textContent = state.elsewhere ?? (thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "");
     trouble.textContent = state.trouble ?? "";
     send.disabled = state.sending;
     stop.hidden = !thread.working;
@@ -112,7 +112,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string): ThreadVi
     body.value = "";
     attach([]);
     const id = await thread.send(text, carried, aside.checked);
-    if (id !== undefined) return void (carried.length > 0 && sentHere.set(id, carried));
+    if (id !== undefined) {
+      // What is said next is said to everyone again, unless its person says otherwise.
+      aside.checked = false;
+      return void (carried.length > 0 && sentHere.set(id, carried));
+    }
     // What was not said is not lost: it is there to be said again.
     if (body.value === "") body.value = text;
     if (attached.length === 0) attach(carried);

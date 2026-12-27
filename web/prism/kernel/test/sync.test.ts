@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Confirmations } from "../src/confirm.ts";
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
-import { type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
+import { FakeStore, type Json, OTHER, SESSION, settle, wired } from "./fakes.ts";
 
 const confirm = {
   class: "confirmation_required",
@@ -437,10 +438,12 @@ test("a call that is more than a frame holds is made once at the home's own door
     const { refusal } = await answers(door);
     assert.deepEqual([refusal.class, refusal.reason], ["uncertain", "answer_lost"]);
   }
-  // A call that names its card is made over the socket alone, and a frame's message has no other door.
-  assert.equal(((await sync.call("message.send", args, "k1", confirm.card)) as Json).refusal.reason, "unsendable");
+  // One that was signed for names its card there too. A frame's message has no other door.
+  told.door = { ok: true, json: async () => ({ sent: {} }) };
+  assert.deepEqual(await sync.call("message.send", args, "k1", confirm.card), { ok: { sent: {} } });
+  assert.deepEqual(told.posted.at(-1)?.[2], { "idempotency-key": "k1", "cyfr-confirmation": confirm.card });
   assert.equal(sync.frame("frm_1", args), false);
-  assert.deepEqual([home.sent.length, told.posted.length], [1, 5]);
+  assert.deepEqual([home.sent.length, told.posted.length], [1, 6]);
 });
 
 test("a call the home answers once is sent once: its answer lost with the socket, it is uncertain", async () => {
@@ -474,4 +477,25 @@ test("a call the home answers once is sent once: its answer lost with the socket
   clock.advance(500);
   home.greet();
   assert.equal(home.sent.some(({ t }) => t === "call"), false);
+});
+
+test("a call too large for the socket that has to be signed for is this tab's to sign, and is made again whole", async () => {
+  const { sync, home, told } = wired();
+  sync.start();
+  home.greet();
+  const store = new FakeStore();
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
+  const args = { path: "data/a", content: { text: "x".repeat(300_000) } };
+  told.door = { ok: false, json: async () => confirm };
+  assert.deepEqual(await confirmations.call("file.write", args, "k1"), { refusal: confirm });
+  assert.equal(confirmations.holds(confirm.card), true);
+  told.door = { ok: true, json: async () => ({ written: {} }) };
+  const signed = confirmations.signed(confirm.card, 1, "signed");
+  await settle();
+  const settles = home.sent.at(-1) as Json;
+  assert.deepEqual([settles.op, settles.args.card], ["system.settle", confirm.card]);
+  home.say({ t: "ret", id: settles.id, ok: { settled: {} } });
+  assert.deepEqual((await signed).outcome, { ok: { written: {} } });
+  assert.deepEqual(told.posted.at(-1), ["/api/v2/call/file.write", JSON.stringify(args), { "idempotency-key": "k1", "cyfr-confirmation": confirm.card }]);
+  assert.equal(confirmations.holds(confirm.card), false);
 });

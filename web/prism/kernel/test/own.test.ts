@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { GUARD_MS } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { showOwn } from "../src/own.ts";
@@ -32,7 +32,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {});
-  const forms = new Forms(calls, () => false);
+  const forms = new Forms(calls, () => false, new Guard(() => performance.now()));
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */
@@ -95,6 +95,13 @@ test("each thing is done by the one operation it says, on that thing", async () 
   for (const [row, label, asked] of cases) assert.deepEqual(await (await shown()).press(row, label), [asked], label);
 });
 
+test("a row that changed holds back the next, which slid under the pointer", async () => {
+  const page = await shown();
+  assert.deepEqual(await page.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
+  assert.deepEqual(await page.press("Old laptop", "Let back in", true), []);
+  assert.deepEqual(await page.press("Old laptop", "Let back in"), [["pairing.readmit", { device: "k2" }]]);
+});
+
 test("what was done is said, what was refused says why, and what waits for a signature is left to its card", async () => {
   const done = await shown();
   await done.press("Old laptop", "Let back in");
@@ -124,7 +131,7 @@ test("a press that was on its way before the page was there, or as a card over i
   early.button("Invite someone").click();
   assert.equal(early.page.querySelectorAll("h2")[0]?.textContent, "Security");
   early.pass();
-  early.forms.armedAt = performance.now() + 1;
+  early.forms.guard.arm();
   assert.deepEqual(await early.press("<b>Phone", "Let in", true), []);
   assert.deepEqual(await early.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
 });

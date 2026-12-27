@@ -7,6 +7,8 @@ import { after, test } from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 
 import { mayRequest } from "../src/allow.ts";
+import { Bar } from "../src/bar.ts";
+import { Guard } from "../src/cards.ts";
 import { CREDENTIAL_ASKS, Frames, LINK_MS } from "../src/frames.ts";
 import { readFromFrame } from "../src/wire/port.ts";
 import { type FakeElement, type Json, fakeDocument, settle } from "./fakes.ts";
@@ -32,12 +34,14 @@ function managed(carried = true) {
   stage.clientHeight = 600;
   const sent: [string, Json][] = [];
   const told: Json[] = [];
+  /** Whether a card or a form is open. */
+  const over = { waits: false };
   const secrets: { name: string; entry: string; end(saved: boolean | undefined): void }[] = [];
   const frames = new Frames(stage as unknown as HTMLElement, {
     send: (frameId, msg) => (sent.push([frameId, msg as Json]), carried),
     tell: (message) => void told.push(message),
     credential: (name, entry) => new Promise((end) => void secrets.push({ name, entry, end })),
-  });
+  }, new Bar(new Guard(() => performance.now()), () => over.waits));
   ends.push(() => frames.closeAll());
   /** Puts the frame in its person's sight, or out of it. */
   const show = (visible = true) => frames.place(FRAME, { x: 0, y: 0, width: 100, height: 100 }, visible);
@@ -51,7 +55,7 @@ function managed(carried = true) {
     port.onmessage = (event) => void heard.push(event.data);
     return { frame, port, heard };
   };
-  return { frames, stage, sent, told, secrets, bar: frames.bar.element as unknown as FakeElement, show, load };
+  return { frames, stage, sent, told, secrets, over, bar: frames.bar.element as unknown as FakeElement, show, load };
 }
 
 test("a frame is sandboxed, opens only its own page, and gets one port once", () => {
@@ -456,19 +460,32 @@ test("a link is opened by its person's press, once the home found it in its card
   await settle();
   assert.deepEqual([bar.hidden, answers()], [true, [[2, "opened"]]]);
 
-  // Another link takes the place of one that waits, and Cancel and the frame's own end answer it.
+  // One that waits stands until it is answered: another is let go at once. Cancel and the frame's own end answer it.
   for (const id of [3, 4]) {
     await ask(id, `https://${id}.example`);
     frames.deliver(FRAME, { t: "result", id, ok: { found: {} } });
   }
+  assert.equal(bar.querySelectorAll("strong")[0]?.textContent, "3.example");
   bar.querySelectorAll("button")[0]?.click();
   await settle();
-  assert.deepEqual([bar.hidden, answers()], [true, [[3, "cancelled"], [4, "cancelled"]]]);
+  assert.deepEqual([bar.hidden, answers()], [true, [[4, "cancelled"], [3, "cancelled"]]]);
   await ask(5, "https://five.example");
   frames.deliver(FRAME, { t: "result", id: 5, ok: { found: {} } });
   assert.equal(bar.hidden, false);
   frames.close(FRAME);
   assert.equal(bar.hidden, true);
+});
+
+test("a link the home found while a card or a form is open is let go, and never asked about beneath it", async () => {
+  const { frames, bar, show, load, over } = managed();
+  const { port, heard } = load();
+  show();
+  port.postMessage({ t: "open_link", id: 1, card: "msg_1", revision: 7, url: "https://a.example" });
+  await settle();
+  over.waits = true;
+  frames.deliver(FRAME, { t: "result", id: 1, ok: { found: {} } });
+  await settle();
+  assert.deepEqual([bar.hidden, heard.at(-1)], [true, { t: "result", id: 1, ok: { cancelled: {} } }]);
 });
 
 test("a link nobody found in a card is never asked about under another call's number", async () => {

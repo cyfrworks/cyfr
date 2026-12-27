@@ -88,8 +88,8 @@ function written(frame: object, most = FRAME_BYTES): string | undefined {
     return undefined;
   }
 }
-/** Whether the home takes `frame`: a call that is kept to be made later is asked this before anything is spent on it. */
-export const sendable = (frame: object): boolean => written(frame) !== undefined;
+/** Whether the home takes the call `frame`, over the socket or at its door: one that is kept to be made later is asked this before anything is spent on it. */
+export const sendable = (frame: object): boolean => written(frame, CALL_BYTES) !== undefined;
 /** Why what was asked is not known to be done, or not to be. */
 export const lost = () => refused("uncertain", "answer_lost", "Your CYFR's answer was lost: this may or may not have been done.");
 const unsendable = () => refused("invalid_argument", "unsendable", "That is not something a request holds, or more than one holds.");
@@ -153,7 +153,7 @@ export class Sync {
   call(op: string, args: object, idem: string, confirmation?: string, once = false): Promise<Outcome> {
     const call: Call = { t: "call", id: this.#next++, op, args, idem, ...(confirmation ? { confirmation } : {}) };
     if (this.#stopped) return Promise.resolve({ refusal: refused("unauthenticated", "no_session", "You are signed out.") });
-    if (!written(call)) return this.#post(op, confirmation || !written(call, CALL_BYTES) ? undefined : JSON.stringify(args), idem);
+    if (!written(call)) return this.#post(call);
     return new Promise((done) => {
       const asked: Asked = { call, done, once, sent: false };
       this.#calls.set(call.id, asked);
@@ -161,9 +161,10 @@ export class Sync {
     });
   }
 
-  async #post(op: string, body: string | undefined, idem: string): Promise<Outcome> {
-    if (body === undefined) return { refusal: unsendable() };
-    const said = await this.#hooks.post(`/api/v2/call/${op}`, body, { "idempotency-key": idem });
+  async #post(call: Call): Promise<Outcome> {
+    if (!sendable(call)) return { refusal: unsendable() };
+    const { op, args, idem, confirmation } = call;
+    const said = await this.#hooks.post(`/api/v2/call/${op}`, JSON.stringify(args), { "idempotency-key": String(idem), ...(confirmation ? { "cyfr-confirmation": confirmation } : {}) });
     const answer = await said?.json().catch(() => undefined);
     return said?.ok && answer !== undefined ? { ok: answer } : { refusal: readRejection(answer) ?? lost() };
   }

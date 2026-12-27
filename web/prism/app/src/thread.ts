@@ -33,6 +33,8 @@ export interface State {
   sending: boolean;
   /** Why the last thing asked was not done. */
   trouble?: string;
+  /** Where the last thing said went, where it is not here. */
+  elsewhere?: string;
 }
 
 /** What was not done, in a sentence for a person. */
@@ -46,6 +48,8 @@ export class Thread {
   /** Who this page's person is, where it is known: in a shared thread others say things too. */
   me: string | undefined;
   #stop: (() => void) | undefined;
+  /** Nobody looks at it any more: what was on its way changes nothing and reads nothing. */
+  #ended = false;
   readonly #kernel: Pick<Kernel, "call" | "follow">;
   readonly #changed: (state: State) => void;
 
@@ -64,7 +68,7 @@ export class Thread {
 
   /** This is the thread that was meant where none was named. */
   adopt(thread: string): void {
-    if (this.state.thread) return;
+    if (this.state.thread || this.#ended) return;
     this.#set({ thread });
     this.#follow(thread);
   }
@@ -72,7 +76,7 @@ export class Thread {
   /** Says `body` here, and resolves to the message it became, or nothing where it was not said. */
   async send(body: string, attachments: Attachment[] = [], aside = false): Promise<string | undefined> {
     if (this.state.sending || (body.trim() === "" && attachments.length === 0)) return undefined;
-    this.#set({ sending: true, trouble: undefined });
+    this.#set({ sending: true, trouble: undefined, elsewhere: undefined });
     try {
       const { thread } = this.state;
       const { sent } = await this.#kernel.call("message.send", {
@@ -81,6 +85,12 @@ export class Thread {
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(aside ? { aside } : {}),
       });
+      if (this.#ended) return sent.message;
+      // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
+      if (thread !== undefined && sent.thread !== thread) {
+        this.#set({ sending: false, elsewhere: "Said to your Aqua alone, in today's thread. It answers there." });
+        return sent.message;
+      }
       const attached = attachments.map(({ name, media_type, base64 }) => ({ name, media_type, size: sizeOf(base64) }));
       this.#hear({ place: sent.seq, said: { id: sent.message, mine: true, body, ...(attached.length > 0 ? { attachments: attached } : {}) } });
       this.#set({ sending: false, thread: sent.thread });
@@ -110,6 +120,7 @@ export class Thread {
 
   /** Nobody looks at it any more. */
   end(): void {
+    this.#ended = true;
     this.#stop?.();
     this.#stop = undefined;
   }
@@ -154,8 +165,9 @@ export class Thread {
   }
 
   #set(change: { [Key in keyof State]?: State[Key] | undefined }): void {
+    if (this.#ended) return;
     const next = { ...this.state, ...change };
-    for (const name of ["thread", "turn", "trouble"] as const) if (next[name] === undefined) delete next[name];
+    for (const name of ["thread", "turn", "trouble", "elsewhere"] as const) if (next[name] === undefined) delete next[name];
     this.state = next as State;
     this.#changed(this.state);
   }

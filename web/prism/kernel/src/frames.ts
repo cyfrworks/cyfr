@@ -9,7 +9,7 @@
 // is not carried is refused to the frame that made it, and says why.
 
 import { mayRequest } from "./allow.ts";
-import { Bar } from "./bar.ts";
+import type { Bar } from "./bar.ts";
 import { el } from "./dom.ts";
 import { lost, refused } from "./sync.ts";
 import { type FromFrame, type Rect, type ToApp, type Told, count, isFrameId, isObject, none, readFromFrame, readToFrame } from "./wire/port.ts";
@@ -76,14 +76,14 @@ function covers(rects: Rect[], width: number, height: number): boolean {
 
 export class Frames {
   /** Where its person is asked before a link opens. */
-  readonly bar = new Bar();
+  readonly bar: Bar;
   readonly #open = new Map<string, Open>();
   readonly #stage: HTMLElement;
   readonly #carrier: Carrier;
 
   /** Frames are made in `stage`, where the application's own frame is. */
-  constructor(stage: HTMLElement, carrier: Carrier) {
-    [this.#stage, this.#carrier] = [stage, carrier];
+  constructor(stage: HTMLElement, carrier: Carrier, bar: Bar) {
+    [this.#stage, this.#carrier, this.bar] = [stage, carrier, bar];
   }
 
   /**

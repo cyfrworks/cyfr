@@ -15,8 +15,9 @@ import { gzipSync } from "node:zlib";
 
 import { Kernel, Refused } from "../app/src/kernel.ts";
 import { type State, Thread } from "../app/src/thread.ts";
+import { Bar } from "../kernel/src/bar.ts";
 import { Bridge } from "../kernel/src/app.ts";
-import { SystemLayer } from "../kernel/src/cards.ts";
+import { Guard, SystemLayer } from "../kernel/src/cards.ts";
 import { Confirmations, elsewhere } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
 import { Frames } from "../kernel/src/frames.ts";
@@ -61,13 +62,14 @@ function rings(store = new FakeStore()) {
     { after: (ms, run) => setTimeout(run, ms), cancel: (timer) => clearTimeout(timer as NodeJS.Timeout) },
   );
   const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));
-  const forms = new Forms(confirmations, () => layer.open);
+  const guard = new Guard(() => performance.now());
+  const forms = new Forms(confirmations, () => layer.open, guard);
   const { port1: kernelEnd, port2: appEnd } = new MessageChannel();
   const frames = new Frames(stage as unknown as HTMLElement, {
     send: (frameId, msg) => sync.frame(frameId, msg),
     tell: (message) => kernelEnd.postMessage(message),
     credential: async (name, app) => (layer.open || forms.dialog.open ? undefined : forms.credential(name, app)),
-  });
+  }, new Bar(guard, () => layer.open || forms.dialog.open));
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
@@ -77,7 +79,7 @@ function rings(store = new FakeStore()) {
       return undefined;
     },
     state: (open, waiting) => void sys.push([open, waiting]),
-    now: () => performance.now(),
+    guard,
   });
   const bridge = new Bridge({ sync, calls: confirmations, frames, forms, host: { copy: async () => {}, save() {} }, tell: (message) => kernelEnd.postMessage(message) });
   kernelEnd.onmessage = (event) => bridge.heard(event.data);

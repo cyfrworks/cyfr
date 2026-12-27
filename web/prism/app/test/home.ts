@@ -35,7 +35,7 @@ export class FakeKernel {
   async call(op: string, args: Json): Promise<unknown> {
     this.calls.push([op, args]);
     const answer = this.answers[op];
-    const said = typeof answer === "function" ? answer(args) : answer;
+    const said = await (typeof answer === "function" ? answer(args) : answer);
     if (said === undefined) throw refusal("not_offered_here", `There is no ${op} here.`, "not_found");
     if (said instanceof Error) throw said;
     return said;

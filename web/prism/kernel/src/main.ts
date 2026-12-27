@@ -7,6 +7,7 @@
 import families from "gathered:gen/allow";
 
 import { gather } from "./allow.ts";
+import { Guard } from "./cards.ts";
 import { pagesOf } from "./confirm.ts";
 import { el } from "./dom.ts";
 import style from "./kernel.css";
@@ -20,6 +21,10 @@ document.adoptedStyleSheets = [sheet];
 
 // Where this home's accounts live: the page says it before any script runs.
 const directory = document.documentElement.getAttribute("data-account-directory") ?? "";
+
+const guard = new Guard(() => performance.now());
+// A card or a question that moved, or that its person could not see, is not answered at once.
+for (const moved of ["resize", "visibilitychange", "pageshow"]) addEventListener(moved, () => guard.arm());
 
 void boot({
   dial(heard) {
@@ -49,14 +54,11 @@ void boot({
   arrived() {
     if (location.pathname !== "/") history.replaceState(null, "", "/");
   },
-  now: () => performance.now(),
+  guard,
   copy: (text) => navigator.clipboard.writeText(text),
   save(name, bytes) {
     const href = URL.createObjectURL(bytes);
     el("a", { href, download: name }).click();
     setTimeout(() => URL.revokeObjectURL(href), 60_000);
   },
-}).then((layer) => {
-  // A card that moved, or that its person could not see, is not answered at once.
-  for (const moved of ["resize", "visibilitychange", "pageshow"]) addEventListener(moved, () => layer.rearm());
 });
