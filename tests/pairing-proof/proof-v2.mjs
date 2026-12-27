@@ -87,7 +87,8 @@ async function main(browser, proxyPort) {
   const stranger = await confirmCard(chX, { ...newDevice(), kid: device.kid }, card, { home: X.origin });
   assert.equal(stranger.error?.class, "unauthenticated", "another key's signature is taken");
   // It is x.test's to sign for, and y.test shows the same device nothing of it.
-  assert.ok((await confirmCard(chY, onY, card, { home: Y.origin })).error);
+  const elsewhere = await confirmCard(chY, onY, card, { home: Y.origin });
+  assert.deepEqual([elsewhere.shown, elsewhere.error?.class], [null, "not_found"], "another home shows the card, or tells of it");
   const { shown, settled } = await confirmCard(chX, onX, card, { home: X.origin });
   assert.deepEqual([shown.kind, settled?.verdict], ["fresh_confirmation", "sign"]);
   secrets.push((await creates(card)).created.token);
@@ -126,8 +127,14 @@ async function main(browser, proxyPort) {
   assert.equal((await addDevice(page, keys, { directory: DIR, device })).section, "added");
   const listedAgain = await greets(onX, X).outcome;
   assert.equal(listedAgain.code, 4401, "a device that was removed is let in because the account lists it again");
-  const letsBack = await confirmHere(page, keys, X, atX, "pairing.readmit", { device: device.kid });
-  assert.deepEqual([letsBack.confirmed, letsBack.answer?.readmitted], [true, { device: device.kid }], letsBack.error);
+  /** Has its person sign for letting it back in at X, which nothing does unsigned. */
+  const readmits = async (session) => {
+    const { what, confirmed, answer, error } = await confirmHere(page, keys, X, session, "pairing.readmit", { device: device.kid });
+    assert.equal(confirmed, true, `it was not signed for: ${error}`);
+    assert.equal(what, `Let this device back in ${device.kid}`, "it is let back in and nobody signed");
+    assert.deepEqual(answer.readmitted, { device: device.kid });
+  };
+  await readmits(atX);
   const { channel: chBack } = await greets(onX, X).outcome;
   assert.ok(chBack, "a device its person let back in does not stand");
   assert.deepEqual([await standing(atX), await standing(atY)], [{ [device.kid]: "admitted" }, { [device.kid]: "removed" }]);
@@ -144,7 +151,7 @@ async function main(browser, proxyPort) {
   const anew = await sessionOf(page, X);
   assert.deepEqual([await standing(anew), await standing(atY)], [{ [device.kid]: "removed" }, { [device.kid]: "removed" }]);
   assert.equal((await greets(onX, X).outcome).code, 4401);
-  assert.equal((await confirmHere(page, keys, X, anew, "pairing.readmit", { device: device.kid })).confirmed, true);
+  await readmits(anew);
   const { channel: chLast } = await greets(onX, X).outcome;
   assert.ok(chLast, "a device its person let back in after a restore does not stand");
   chLast.close();

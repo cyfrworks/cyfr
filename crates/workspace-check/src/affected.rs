@@ -104,14 +104,18 @@ const SUITES: [(&str, bool, &[&str]); 12] = [
         false,
         &["crates/cyfrd/", "scripts/v2/slice-proof/"],
     ),
-    // The proofs of what a person consents to, and what they stand on. What of
-    // the product they are proofs of has suites of its own, as the slice has.
-    // tests/handle-proof is none of these: only the host's nightly can run it.
+    // The proofs of what a person consents to, what decides it, and what they
+    // stand on: the runs of two of them are of a shipped reagent, in Locus's
+    // own programs. tests/handle-proof is none of these: only the host's
+    // nightly can run it.
     (
         "consent",
         false,
         &[
             "crates/cyfr-fixture/",
+            "crates/sanctum/",
+            "scripts/locus-bins.sh",
+            "seed/entries/",
             "tests/approval-proof/",
             "tests/browser/",
             "tests/file-offer-proof/",
@@ -358,7 +362,18 @@ mod tests {
             ("tests/canvas-proof/proof.mjs", ""),
             ("web/account/dist/new.html", "consent"),
             ("seed/aqua-v2/aqua.md", "stack"),
-            ("seed/entries/local/t/canvas/0.15.6/index.html", "stack"),
+            (
+                "seed/entries/local/t/canvas/0.15.6/index.html",
+                "consent stack",
+            ),
+            (
+                "seed/entries/local/r/openai/2.0.3/reagent.wasm",
+                "consent stack",
+            ),
+            ("crates/sanctum/src/people.rs", "consent"),
+            ("crates/sanctum/src/shares.rs", "consent"),
+            ("crates/sanctum/migrations/0001_authority.sql", "consent"),
+            ("scripts/locus-bins.sh", "consent"),
             ("seed/aqua/aqua.md", ""),
             ("tests/release-boot-test.sh", ""),
             ("crates/teller/src/process.rs", "stack"),

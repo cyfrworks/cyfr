@@ -30,7 +30,7 @@ answer_ask() {
   case "$(asked "$1" op)" in
     setup_token) proof_setup_token "$WORK/$cell" ;;
     restore)
-      server_stop "$WORK/$cell"
+      proof_closes "$WORK/$cell"
       declared="$(cell_admin "$WORK/$cell" restore-declare)" || fail "the restore of $cell.test was not declared"
       server_start "$WORK/$cell"
       ANSWER="{\"declared\": \"$(sed -n 's/^CYFR_RESTORE_ID=//p' <<<"$declared")\"}"

@@ -77,11 +77,21 @@ proof_in_browser() {
 }
 
 # Runs this proof's proof-v2.mjs on this machine for cell `$1`, whose people it
-# signs in by their own keys; `$2...` are its arguments.
+# signs in by their own keys; `$2...` are its arguments. What it makes that no
+# log may have it writes a line each to the file PROOF_SECRETS names, before a
+# home is told any of it, and however it ends they are among LOG_SECRETS.
 proof_at_home() {
-  local cell="$1"
-  CELL_ACCOUNTS="$(cell_accounts_file "$cell")" node "$ROOT/tests/$PROOF-proof/proof-v2.mjs" "$@" ||
-    fail "a step of the $PROOF proof does not hold"
+  local cell="$1" secrets="$WORK/proof-secrets" status=0
+  local -a made=()
+  (umask 077 && : >"$secrets")
+  PROOF_SECRETS="$secrets" CELL_ACCOUNTS="$(cell_accounts_file "$cell")" \
+    node "$ROOT/tests/$PROOF-proof/proof-v2.mjs" "$@" || status=$?
+  mapfile -t made <"$secrets"
+  rm "$secrets"
+  LOG_SECRETS+=(${made[@]+"${made[@]}"})
+  [ "$status" = 0 ] || fail "a step of the $PROOF proof does not hold"
+  # A world that is called with keys, and none to look for, is nothing looked at.
+  [ -z "$WORLD" ] || [ "${#made[@]}" -gt 0 ] || fail "the $PROOF proof says no key that its logs are held to not having"
 }
 
 # Has `node $1 ARGUMENTS...` stand for the world outside, as a container of
@@ -89,13 +99,16 @@ proof_at_home() {
 # port 443, whichever other run has one. `$2` is the folder it reads, mounted at
 # /world, and the rest are its arguments. It serves once /world/ready is there.
 proof_world() {
-  local script="$1" folder="$2" closes=$((SECONDS + 30))
+  local script="$1" folder="$2" closes
   shift 2
+  # Fetched first, as every image is: it is large, and a start is not.
+  browser_image || fail "the Playwright image could not be pulled"
   WORLD="${PROOF_RUN_PREFIX:-}cyfr-$PROOF-world-$$"
   docker run --detach --name "$WORLD" --user "$(id -u):$(id -g)" --sysctl net.ipv4.ip_unprivileged_port_start=0 \
     --read-only --cap-drop ALL --security-opt no-new-privileges --volume "$folder:/world" \
     --volume "$script:/world.mjs:ro" "$PLAYWRIGHT_IMAGE" node /world.mjs "$@" >/dev/null ||
     fail "the world outside did not start"
+  closes=$((SECONDS + 30))
   until [ -e "$folder/ready" ]; do
     if [ "$(docker inspect --format '{{.State.Running}}' "$WORLD" 2>/dev/null)" != true ] || [ "$SECONDS" -ge "$closes" ]; then
       docker logs "$WORLD" >&2 || true
@@ -105,6 +118,12 @@ proof_world() {
   done
   WORLD_ADDRESS="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$WORLD")"
   [[ "$WORLD_ADDRESS" =~ ^[0-9.]+$ ]] || fail "the world outside has no address"
+}
+
+# Stops the home of cell `$1`, which closes by itself.
+proof_closes() {
+  server_stop "$1"
+  [ "$(cat "$1/exit")" = 0 ] || fail "the home of ${1##*/} closed with $(cat "$1/exit"), not 0"
 }
 
 # Stops every home of the run, holds each to having closed by itself, and its

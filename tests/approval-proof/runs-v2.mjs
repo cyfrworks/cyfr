@@ -7,8 +7,8 @@
 // looks again: a card and a run's end are heard on the socket they have open.
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, readFileSync } from "node:fs";
 
 import { Refused } from "../lib/home.mjs";
 
@@ -32,8 +32,16 @@ export async function refusedFor(does) {
   return assert.fail("nothing refused it");
 }
 
-/** A key nobody else has, which every text of the run is held to not having. */
-export const keyOf = (name) => `sk-proof-${name}-${createHash("sha256").update(`${name}${process.pid}${Date.now()}`).digest("hex").slice(0, 32)}`;
+/**
+ * A key of each of `names` that nobody else has, which every text of the run is
+ * held to not having: what its people are answered here (`Runner.keepsSecret`),
+ * and the logs by run-v2.sh, which PROOF_SECRETS tells of them.
+ */
+export function keysOf(...names) {
+  const keys = Object.fromEntries(names.map((name) => [name, `sk-proof-${name}-${randomBytes(16).toString("hex")}`]));
+  appendFileSync(process.env.PROOF_SECRETS, Object.values(keys).map((key) => `${key}\n`).join(""));
+  return keys;
+}
 
 /** What the world outside was asked since `asked` was last looked at, each by the name of the key it was called with. */
 export function world(file, keys) {

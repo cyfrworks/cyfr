@@ -22,7 +22,7 @@ step "the file-offer proof"
 proof_at_home "$CELL"
 
 step "the home closes and opens again, and what was given is there"
-server_stop "$CELL"
+proof_closes "$CELL"
 server_start "$CELL"
 proof_at_home "$CELL" again
 proof_ends

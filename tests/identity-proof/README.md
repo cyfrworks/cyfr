@@ -113,7 +113,7 @@ is the freshness, one poll and the time a reading takes.
 | `refused_passkey`, `second_code` | as above |
 | `remove_key` | the phone's passkey, removed on the laptop, ends the phone's session within its bound, which its open socket is told; the laptop's goes on |
 | `recover` | "Replace everything" ends every session within the same bound; the first code and the old passkey open nothing; a passkey the new code adds signs in as the same person, with the same athanor |
-| `directory_down` | with the account service down nobody signs in; whoever is here is refused, `directory_unread`, once the account is too old to believe and not before, and goes on in the same session once it is read again |
+| `directory_down` | with the account service down the home goes by the keys it read last: whoever is here goes on, and a sign-in that was signed before is let in; once the account is too old to believe, and not before, both are refused, `directory_unread`; the same session goes on once the account is read again |
 | `gone` | an account that is closed for good signs in nowhere from then on, and whoever is here by it is paused within the bound of `directory_down`: a home holds its people to what it read last, and an account that is gone says nothing newer |
 
 `run-v2-lib.sh` is what the consent proofs have in common there: this one, and

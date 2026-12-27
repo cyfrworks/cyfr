@@ -1299,7 +1299,7 @@ there. No table of either is read or written.
 | `claim` | `@proof` is made at cyfr.run's pages; it answers the name with the account, whose log has its genesis and its passkey |
 | `setup` | its person sets A up, which names one person, of that account |
 | `collision` | of two people who choose one name the first to send it has it, and the other's account goes by none |
-| `allow` | B, set up by somebody else, refuses `@proof`'s person until its administrator signs to allow the account the name is of |
+| `allow` | B, set up by somebody else, refuses `@proof`'s person until its administrator allows the account the name is of |
 | `sign_in` | the passkey, synced to another browser, signs them in at B with no address typed, as somebody there and no administrator; the account with no name signs in too |
 
 A home of V2 asks cyfr.run for accounts alone. It is given no token to publish

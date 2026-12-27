@@ -110,7 +110,8 @@ async function main(browser) {
   const unsigned = await confirmHere(await opens(), passkeys(), H, session, ...change);
   assert.deepEqual([unsigned.confirmed, await chats()], [false, []]);
   const done = await confirmHere(newcomer, newcomerKeys, H, session, ...change);
-  assert.equal(done.confirmed, true, done.error);
+  assert.equal(done.confirmed, true, `it was not signed for: ${done.error}`);
+  assert.ok(done.what, "it is made and nobody signed");
   secrets.push(done.answer.created.token);
   assert.deepEqual(await chats(), ["join-proof"]);
   step(`confirm: a change they ask for waits on their passkey, which the account's page asks for as "${done.what}", and is then made once`);

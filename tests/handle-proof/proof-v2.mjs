@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 
 import { Home } from "../lib/home.mjs";
-import { beginAccount, confirmHere, createAccount, finishAccount, passkeys, readLog, sessionCookie, setUp, signIn } from "../browser/account.mjs";
+import { beginAccount, createAccount, finishAccount, passkeys, readLog, sessionCookie, setUp, signIn } from "../browser/account.mjs";
 import { ask as asks, askHome, homeOf, launchBrowser, readHomes, redact, routedNamed, startProxy } from "../browser/lib.mjs";
 
 const [outDir, pages] = process.argv.slice(2);
@@ -86,11 +86,8 @@ async function main(browser) {
   const synced = passkeys(await keys.list());
   const refused = await signIn(elsewhere, synced, B);
   assert.deepEqual([refused.landed, refused.reason], [false, "not_admitted"]);
-  for (const account of [await holderOf("proof"), unnamed.code.identifier]) {
-    // Signed for with the administrator's own passkey, on the account's page.
-    const { confirmed, error } = await confirmHere(admin, adminKeys, B, atB, "door.allow", { account });
-    assert.equal(confirmed, true, error);
-  }
+  // It is an administrator's to say, and nothing they sign for.
+  for (const account of [await holderOf("proof"), unnamed.code.identifier]) await atB.call("door.allow", { account });
   step("allow: a home that does not know an account lets it in nowhere, until its administrator allows whoever the name is of");
 
   // sign_in

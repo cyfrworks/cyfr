@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 
-import { MODELS, Runner, facts, keyOf, refusedFor, world } from "../approval-proof/runs-v2.mjs";
+import { MODELS, Runner, facts, keysOf, refusedFor, world } from "../approval-proof/runs-v2.mjs";
 import { Cell } from "../release-boot/fixture.mjs";
 
 const [folder, asked] = process.argv.slice(2);
@@ -26,7 +26,7 @@ if (left < 120_000) {
 
 const cell = new Cell(folder);
 const admin = await cell.signsIn("admin");
-const KEYS = { shared: keyOf("shared"), other: keyOf("other"), beas: keyOf("beas") };
+const KEYS = keysOf("shared", "other", "beas");
 const called = world(asked, KEYS);
 const runners = [];
 const personOf = async (session) => (await session.call("athanor.get", {})).athanor.person;
@@ -39,6 +39,8 @@ async function forgets({ session }) {
   await session.call("system.forget", { answer });
 }
 const NONE = "No credential here fits this request.";
+/** What a run is told of a use past a cap. It is what it is told of any that it is refused, so that it was a cap is told by that nobody was asked and by the count. */
+const USED_UP = "The person answered no to this call";
 
 try {
   // people
@@ -46,7 +48,7 @@ try {
   runners.push(ana);
   const theirs = await cell.accountOf("bea");
   await assert.rejects(cell.signsIn("bea"), /not_admitted/);
-  await admin.confirmed("door.allow", { account: theirs.identifier });
+  await admin.call("door.allow", { account: theirs.identifier });
   const bea = await Runner.of(await cell.signsIn("bea"));
   runners.push(bea);
   const [adminId, anaId, beaId] = await Promise.all([admin, ana.session, bea.session].map(personOf));
@@ -94,12 +96,12 @@ try {
   await ana.runs();
   assert.deepEqual(called(), ["shared"]);
   // Neither is asked for a use there is none of.
-  assert.equal((await ana.runs()).models, undefined);
-  assert.deepEqual(called(), []);
+  const pastHers = await ana.runs();
+  assert.deepEqual([pastHers.why, pastHers.card, called(), await uses(share)], [USED_UP, undefined, [], [{ person: anaId, count: 2 }]]);
   await bea.runs("allow_always");
   assert.deepEqual(called(), ["shared"]);
-  assert.equal((await bea.runs()).models, undefined);
-  assert.deepEqual(called(), []);
+  const pastAll = await bea.runs();
+  assert.deepEqual([pastAll.why, pastAll.card, called()], [USED_UP, undefined, []]);
   const counted = (await uses(share)).toSorted((a, b) => b.count - a.count);
   assert.deepEqual(counted, [{ person: anaId, count: 2 }, { person: beaId, count: 1 }]);
   assert.equal((await shares(admin)).yours[0].used_today, 3);

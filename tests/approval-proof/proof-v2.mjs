@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 
 import { Cell } from "../release-boot/fixture.mjs";
-import { MODELS, REAGENT, HOST, Runner, facts, keyOf, refusedFor, world } from "./runs-v2.mjs";
+import { MODELS, REAGENT, HOST, Runner, facts, keysOf, refusedFor, world } from "./runs-v2.mjs";
 
 const [folder, asked] = process.argv.slice(2);
 const step = (what) => console.log(`ok  ${what}`);
@@ -20,7 +20,7 @@ const step = (what) => console.log(`ok  ${what}`);
 const cell = new Cell(folder);
 const session = await cell.signsIn("alice");
 const [bob, alice] = [await Runner.of(await cell.signsIn("bob")), await Runner.of(session)];
-const KEYS = { work: keyOf("work"), home: keyOf("home"), own: keyOf("own"), elsewhere: keyOf("elsewhere") };
+const KEYS = keysOf("work", "home", "own", "elsewhere");
 const called = world(asked, KEYS);
 const standing = async () => (await session.call("system.answers", {})).answers.answers.map(({ about, caller, line, verdict }) => ({ about, caller, line, verdict }));
 
@@ -47,7 +47,9 @@ try {
   step(`asked: a run that wants a credential waits at a card, which says who asks, for where, which one it would use and which others would fit ("${facts(card, "Not used, and would fit")}")`);
 
   // others: a card is its person's to answer
-  assert.equal(await refusedFor(() => bob.answers(card, "allow_once")), await refusedFor(() => bob.answers({ ...card, card: `${card.card.slice(0, -4)}0000` }, "allow_once")));
+  const never = card.card.replace(/.$/, (last) => (Number.parseInt(last, 16) ^ 1).toString(16));
+  assert.notEqual(never, card.card);
+  assert.equal(await refusedFor(() => bob.answers(card, "allow_once")), await refusedFor(() => bob.answers({ ...card, card: never }, "allow_once")));
   assert.equal(await refusedFor(() => alice.answers(card, "approve")), "verdict_not_allowed_here");
   assert.deepEqual(called(), []);
   step("others: nobody else here answers it, or is told that it is there, and its person answers it by what it offers alone");

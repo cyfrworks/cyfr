@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 
 import { Home } from "../lib/home.mjs";
-import { closeAccount, createAccount, devicesPage, passkeys, readLog, recoveryPage, refusedPasskey, sessionCookie, setUp, signIn, whileUnreachable } from "../browser/account.mjs";
+import { closeAccount, createAccount, devicesPage, passkeys, readLog, recoveryPage, refusedPasskey, sessionCookie, setUp, signIn, usePasskey, whileUnreachable } from "../browser/account.mjs";
 import { ask as asks, askHome, homeOf, launchBrowser, readHomes, redact, routedNamed, sleep, startProxy } from "../browser/lib.mjs";
 
 const [outDir, pages, ...times] = process.argv.slice(2);
@@ -70,6 +70,23 @@ async function nameOf(route) {
   if (status === 200) answer.registry = DIR.host;
   await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(answer) });
 }
+
+/**
+ * What a browser brings back to the home from the account's page, for a sign-in
+ * the home asked for, and has not been given yet.
+ */
+async function signsAhead(page, keys) {
+  const { read } = await client.post("/auth/sign-in", {});
+  const isReturn = (url) => url.origin === A.origin && url.pathname === "/login";
+  await page.route(isReturn, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<!doctype html><title>back</title>" }));
+  await page.goto(`${pages}/account/sign#${read.request}`);
+  const { returned, error } = await usePasskey(page, keys);
+  assert.equal(returned, true, error);
+  await page.waitForURL(isReturn);
+  return new URL(page.url()).hash.slice(1);
+}
+/** Gives the home what a browser brought, and answers why it lets nobody in by it, or nothing. */
+const brings = (signed) => client.post("/auth/sign-in", { signed }).then(() => undefined, (refused) => refused.rejection?.reason ?? refused.message);
 
 async function main(browser, proxy) {
   const [laptopKeys, phoneKeys, newKeys] = [passkeys(), passkeys(), passkeys()];
@@ -164,26 +181,32 @@ async function main(browser, proxy) {
   assert.equal((await listed(onFresh)).length, 1);
   step(`recover: replacing everything ends every session ${out} ms after, the codes and passkeys from before open nothing, and a new passkey is let in as the same person`);
 
-  // directory_down: the account was read as they signed in, and every poll
-  // since, so what it is believed for begins at the last of those.
+  // directory_down. The account's pages are down with the directory, so what a
+  // browser brings is signed before: whether it is let in is the home's to say.
+  const [early, late] = [await signsAhead(await opens(), newKeys), await signsAhead(await opens(), newKeys)];
   const freshSync = await onFresh.sync();
-  const down = Date.now();
-  const heldFor = await whileUnreachable(ask, async () => {
-    const unread = await signIn(await opens(), newKeys, A, { timeoutMs: 10_000 }).catch(() => ({ landed: false }));
-    assert.equal(unread.landed, false, "somebody signs in by an account nobody can read");
-    let paused;
-    for (const until = down + FRESHNESS_MS + POLL_MS + READ_MS; Date.now() < until && !paused; await sleep(100)) paused = await why(onFresh);
-    assert.equal(paused, "directory_unread", "a person whose account nobody can read goes on");
-    return Date.now() - down;
+  // The account is read as somebody signs in, and by no reading after `down`.
+  const read = Date.now();
+  assert.equal((await signIn(await opens(), newKeys, A)).landed, true);
+  const paused = await whileUnreachable(ask, async () => {
+    const down = Date.now();
+    assert.equal(await why(onFresh), undefined, "a person is paused though their account was just read");
+    assert.equal(await brings(early), undefined, "the keys that were just read are not believed");
+    let reason;
+    for (const until = down + FRESHNESS_MS + POLL_MS + READ_MS; Date.now() < until && !reason; await sleep(50)) reason = await why(onFresh);
+    const at = Date.now();
+    assert.equal(reason, "directory_unread", "a person whose account nobody can read goes on");
+    assert.ok(at - read >= FRESHNESS_MS, `they are paused ${at - read} ms after their account was read, while it is believed yet`);
+    assert.equal(await brings(late), "directory_unread", "somebody is let in by keys that are too old to believe");
+    return at - down;
   });
-  assert.ok(heldFor >= FRESHNESS_MS - POLL_MS - READ_MS, `they were paused ${heldFor} ms after, which is before the account was too old to believe`);
   const back = Date.now();
   while ((await why(onFresh)) !== undefined) {
     assert.ok(Date.now() - back < POLL_MS + READ_MS, "a person whose account is read again is paused still");
     await sleep(100);
   }
   assert.equal(await Promise.race([freshSync.over, sleep(0).then(() => "open")]), "open", "a pause ended their session");
-  step(`directory_down: with the directory down nobody signs in, whoever is here is paused ${heldFor} ms after, and goes on in the same session once it answers`);
+  step(`directory_down: with the directory down a home goes by the keys it read for ${FRESHNESS_MS} ms and no longer: whoever is here is paused ${paused} ms after, nobody is let in from then on, and they go on in the same session once it answers`);
 
   // gone
   await closeAccount(ask, identifier);
@@ -194,9 +217,9 @@ async function main(browser, proxy) {
   // Whoever is here is held to the keys that were read last, for as long as
   // those are believed.
   const at = Date.now();
-  let paused;
-  for (const until = at + FRESHNESS_MS + POLL_MS + READ_MS; Date.now() < until && !paused; await sleep(100)) paused = await why(onFresh);
-  assert.equal(paused, "directory_unread", "a person whose account was closed goes on");
+  let reason;
+  for (const until = at + FRESHNESS_MS + POLL_MS + READ_MS; Date.now() < until && !reason; await sleep(100)) reason = await why(onFresh);
+  assert.equal(reason, "directory_unread", "a person whose account was closed goes on");
   step(`gone: an account that is closed for good is let in no more, and whoever is here by it is paused ${Date.now() - at} ms after`);
 }
 
