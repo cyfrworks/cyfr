@@ -83,7 +83,5 @@ that was removed is let in again only once they sign for it
 | `renewal` | the device's certificate is renewed on its open channel, which goes on |
 | `remove_key` | the key removed at the devices page, both homes close its channel, `4403`, within one poll and the time a reading takes, and list the device as removed |
 | `readmit` | the key added again, the device is refused until its person signs for it, at X alone; Y goes on refusing it |
+| `readd` | the key removed and added again between two of X's readings, X closes the device's channel all the same, `4403`, within the bound of `remove_key`, and refuses the device until its person signs for it again; let back in, it goes on through X's next reading |
 | `restore` | X closed, its restore declared by `cyfrd admin restore-declare` and opened again: the device's certificate and the browser's session are refused, the account's log and Y are as they were, and the device is let in once its person has signed in and signs for it |
-
-A key that is removed and added again before a home next reads the account is not
-a case here: the home sees an account that lists it, as it did.
