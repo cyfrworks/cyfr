@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::RangeInclusive;
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,7 @@ use prima::secret::Secret;
 use prima::{HomeId, Ingress};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject as _;
+use sanctum::Freshness;
 
 use crate::opening::Stop;
 
@@ -122,6 +124,12 @@ pub(crate) struct Description {
     /// Who may vouch for that address beside the public authorities, each as
     /// PEM.
     pub(crate) directory_roots: Vec<String>,
+    /// How often that is asked for an account's log, and how long the keys it
+    /// last said are believed while it does not answer.
+    pub(crate) freshness: Freshness,
+    /// Who may vouch for a chat platform's socket beside the public
+    /// authorities, each as PEM. They vouch for nothing else.
+    pub(crate) chat_socket_roots: Vec<String>,
     /// One at least, and none twice.
     pub(crate) listeners: Vec<Listener>,
     /// What the link service opens its channel with. None for a home that has
@@ -305,6 +313,7 @@ fn descriptor_number(value: Value) -> Option<u32> {
 
 const HOSTS: &str = "is not a list of host names, each once";
 const HOST: &str = "is not a list of the one name the home has there";
+const ROOTS: &str = "is not a list of certificates";
 const PATH: &str = "is not a path from the root";
 const SOCKET: &str = "is not a path from the root, of 107 bytes at the most";
 const ADDRESS: &str = "is not an address and a port";
@@ -490,6 +499,7 @@ impl Description {
             private_hosts: private_hosts.unwrap_or_default(),
             own: own.into_iter().map(IpAddr::into).collect(),
         };
+        let freshness = freshness(&mut fields)?;
         let blobs = fields.may("blobs", "", Some)?.map(blobs).transpose()?;
         let limits = fields.may("limits", "", Some)?.map(limits).transpose()?;
         let status_fd = fields.may("status_fd", DESCRIPTOR, descriptor_number)?;
@@ -505,7 +515,11 @@ impl Description {
             teller,
             directory,
             directory_roots: fields
-                .may("directory_roots", "is not a list of certificates", roots)?
+                .may("directory_roots", ROOTS, roots)?
+                .unwrap_or_default(),
+            freshness,
+            chat_socket_roots: fields
+                .may("chat_socket_roots", ROOTS, roots)?
                 .unwrap_or_default(),
             listeners,
             link_secret,
@@ -720,6 +734,26 @@ fn limits(value: Value) -> Result<Limits, Stop> {
         connections,
         of_a_peer: of_a_peer.unwrap_or(usual.of_a_peer.min(connections)),
     })
+}
+
+/// What `fields` say of how an account's keys are held to its directory.
+fn freshness(fields: &mut Fields) -> Result<Freshness, Stop> {
+    let within = |bounds: RangeInclusive<u64>| {
+        move |value: Value| {
+            let ms = u64::try_from(value.as_integer()?).ok();
+            ms.filter(|ms| bounds.contains(ms))
+        }
+    };
+    let why = "is not a number of milliseconds from 2000 to 300000";
+    let poll = fields.may("account_poll_ms", why, within(Freshness::POLL_MS))?;
+    let why = "is not a number of milliseconds from 10000 to 86400000";
+    let lasts = fields.may("account_freshness_ms", why, within(Freshness::LASTS_MS))?;
+    let usual = Freshness::default();
+    let poll = poll.unwrap_or(usual.poll_ms());
+    let read = Freshness::of(poll, lasts.unwrap_or(usual.lasts_ms()));
+    let why = "is less than 3 times account_poll_ms, which is 300000 where nothing is said of \
+               it: for less than 900000, 15 minutes, account_poll_ms is to be lowered too";
+    read.ok_or_else(|| fields.wrong("account_freshness_ms", why))
 }
 
 /// Where one of a Locus's other roles is, which builds or runs programs, and

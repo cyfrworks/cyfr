@@ -903,7 +903,12 @@ impl House {
             hosts: vec![
                 (Ingress::Loopback, vec!["localhost".to_owned()]),
                 (Ingress::HomeSocket, vec!["home.example".to_owned()]),
-                (Ingress::Proxy, vec!["proxied.example".to_owned()]),
+                (
+                    Ingress::Proxy,
+                    ["proxied.example", "home.localhost", "127.0.0.1"]
+                        .map(str::to_owned)
+                        .into(),
+                ),
                 (
                     Ingress::Tunnel,
                     vec![LINKED.split(':').next().unwrap().to_owned()],

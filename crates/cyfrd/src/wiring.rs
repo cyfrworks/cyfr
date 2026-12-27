@@ -22,7 +22,7 @@ use opus::{EgressPolicy, LocusClient, LocusEndpoint, Opus};
 use prima::chat::{Base, ChatBridge};
 use prima::task::{Canceller, Exit, Tasks, Token};
 use prima::{Reason, Refusal};
-use sanctum::{Custody, Followed, Foundation, Ports, Sanctum, Unfollowed};
+use sanctum::{Custody, Followed, Foundation, Freshness, Ports, Sanctum, Unfollowed};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 
@@ -33,7 +33,7 @@ use crate::fences::OwnersFences;
 use crate::generated::roster::catalog;
 use crate::listen::{self, Answers, LetIn, Listeners};
 use crate::opening::Stop;
-use crate::outward::{Outward, trusts};
+use crate::outward::{Outward, Sockets};
 use crate::roster::{Roster, mailbox};
 use crate::scope::{Policy, Scope, work};
 
@@ -41,6 +41,7 @@ use crate::scope::{Policy, Scope, work};
 /// touched: a description that names what is not there opens nothing.
 pub(crate) struct Prepared {
     directory: PinnedDirectory,
+    freshness: Freshness,
     /// What the release ships, where one is given: entries, and of Aqua.
     seed: Option<(Vec<Shipped>, OfAqua)>,
     locus: Option<LocusEndpoint>,
@@ -84,10 +85,11 @@ impl Prepared {
         let whatsapp = at("whatsapp_api", &d.whatsapp_api, bridge_whatsapp::API)?;
         // Its sockets are dialed at Slack's own names alone.
         let slack = at("slack", &None, bridge_slack::API)?;
-        let outward = Arc::new(Outward::new(d.egress.clone(), trusts(&[])?));
+        let outward = Arc::new(Outward::new(d.egress.clone())?);
         let hosts = d.listeners.iter().map(|it| (it.ingress, it.hosts.clone()));
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
+            freshness: d.freshness,
             seed: seed.map_err(|why: Refusal| wrong("seed", &why))?,
             bridges: vec![
                 Box::new(Telegram::new(telegram)),
@@ -101,7 +103,7 @@ impl Prepared {
                 shell: shell.map_err(|why| wrong("prism", &why))?,
                 link_secret: d.link_secret.take(),
                 addresses: outward.clone(),
-                dials: outward.clone(),
+                dials: Arc::new(Sockets::new(d.egress.clone(), &d.chat_socket_roots)?),
             },
             outward,
             egress: d.egress.clone(),
@@ -185,6 +187,7 @@ pub(crate) fn home(base: Foundation, custody: Custody, prepared: Prepared, root:
         tools: Arc::new(ToolTable),
         handlers: Arc::new(sending),
         directory: Arc::new(prepared.directory),
+        freshness: prepared.freshness,
         custody,
         chats,
         tasks: tasks.clone(),

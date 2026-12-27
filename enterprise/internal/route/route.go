@@ -36,6 +36,10 @@ type Homes interface {
 // here, in the memory that every home's requests go through.
 const maxAnswerHead = 256 << 10
 
+// keepsToTLS is the Strict-Transport-Security a browser is told, for two
+// years, at a home's name and below it.
+const keepsToTLS = "max-age=63072000; includeSubDomains"
+
 // router forwards every request to a home, or refuses it.
 type router struct {
 	homes Homes
@@ -102,6 +106,8 @@ func newRouter(homes Homes, log *slog.Logger, lingers time.Duration) http.Handle
 // down of it.
 type passage struct {
 	visit homes.Visit
+	// host is the one it was asked at, as its Host has it.
+	host string
 	// answer is the header of what the client is answered.
 	answer http.Header
 	status int
@@ -115,7 +121,7 @@ func passageOf(ctx context.Context) *passage { return ctx.Value(passageKey{}).(*
 
 func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	began := time.Now()
-	through := &passage{answer: w.Header()}
+	through := &passage{host: request.Host, answer: w.Header()}
 	// A home that ends in the middle of an answer ends this one too, by a
 	// panic that net/http knows.
 	defer func() {
@@ -134,6 +140,9 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	visit, err := r.homes.Enter(request.Context(), hostname(request.Host))
 	through.visit = visit
 	if err != nil {
+		if !errors.Is(err, homes.ErrUnknown) {
+			keeps(w.Header(), request.Host)
+		}
 		through.status = refuse(w, err)
 		return
 	}
@@ -141,6 +150,27 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	done := make(chan struct{})
 	defer close(done)
 	r.forward.ServeHTTP(taken{w, visit, r.lingers, done}, request.WithContext(context.WithValue(request.Context(), passageKey{}, through)))
+}
+
+// keeps has an answer at a home's host tell the browser to come by TLS alone,
+// which every home's address is of, in the place of whatever the home said of
+// it: an answer says it once. This machine's own names are told nothing, since
+// it would hold for every port of theirs.
+func keeps(answer http.Header, host string) {
+	answer.Del("Strict-Transport-Security")
+	if !isLoopback(host) {
+		answer.Set("Strict-Transport-Security", keepsToTLS)
+	}
+}
+
+// isLoopback is whether a request's Host names this machine itself.
+func isLoopback(host string) bool {
+	if address, bracketed := strings.CutPrefix(host, "["); bracketed {
+		address, _, _ = strings.Cut(address, "]")
+		return address == "::1"
+	}
+	name := hostname(host)
+	return name == "localhost" || name == "127.0.0.1" || strings.HasSuffix(name, ".localhost")
 }
 
 // isOrigin is whether the request asks for a path, or with OPTIONS for all
@@ -322,6 +352,7 @@ func (r *resumed) CloseWrite() error { return closeWrite(r.Conn) }
 func answered(answer *http.Response) error {
 	through := passageOf(answer.Request.Context())
 	through.status = answer.StatusCode
+	keeps(answer.Header, through.host)
 	// What the home leaves out, net/http is not to make up.
 	for _, name := range []string{"Content-Type", "Date"} {
 		if _, said := answer.Header[name]; !said {
@@ -334,6 +365,8 @@ func answered(answer *http.Response) error {
 // unanswered answers for a home that was asked and did not answer. Whether
 // it did what it was asked nobody knows, so nobody is told to ask again.
 func unanswered(w http.ResponseWriter, request *http.Request, _ error) {
-	passageOf(request.Context()).status = http.StatusBadGateway
+	through := passageOf(request.Context())
+	through.status = http.StatusBadGateway
+	keeps(w.Header(), through.host)
 	http.Error(w, "This CYFR did not answer.", http.StatusBadGateway)
 }

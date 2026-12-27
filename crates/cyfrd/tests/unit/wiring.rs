@@ -311,6 +311,29 @@ fn a_home_has_a_bridge_to_every_chat_platform_and_each_where_it_is_told_to_be() 
     );
 }
 
+/// Each member that says whom a home trusts beside the public authorities
+/// reaches what goes by it, and one that says how closely accounts are held
+/// to their directory reaches Sanctum.
+#[tokio::test]
+async fn whom_a_home_trusts_and_how_long_reaches_what_goes_by_it() {
+    // It reads as PEM, and what is in it is no certificate.
+    let nobody = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    for member in ["directory_roots", "chat_socket_roots"] {
+        let mut whole = least();
+        whole[member] = serde_json::json!([nobody]);
+        let mut description = described(&whole).ok().unwrap();
+        let refused = Prepared::of(&mut description).map(drop);
+        let expected = format!("the description: {member} does not read");
+        assert_eq!(refused.err(), Some(Stop::Refused(expected)));
+    }
+    let mut whole = least();
+    whole["account_poll_ms"] = 20_000.into();
+    whole["account_freshness_ms"] = 60_000.into();
+    let mut description = described(&whole).ok().unwrap();
+    let prepared = Prepared::of(&mut description).ok().unwrap();
+    assert_eq!(prepared.freshness, Freshness::of(20_000, 60_000).unwrap());
+}
+
 #[tokio::test]
 async fn what_a_description_names_and_is_not_there_opens_nothing() {
     for (member, value) in [

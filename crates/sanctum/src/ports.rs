@@ -16,6 +16,7 @@ use prima::{Catalog, EntryRef, OpName, Refusal, ScopeSet, Seq, StreamName};
 
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
+use crate::people::Freshness;
 
 pub struct Ports {
     /// Every operation and stream of the home, from the generated roster.
@@ -25,6 +26,8 @@ pub struct Ports {
     pub tools: Arc<dyn ToolProxy>,
     pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
+    /// How often that is asked, and how long the home goes without it.
+    pub freshness: Freshness,
     pub custody: Custody,
     /// The chat platforms this home has a bridge to, and where each bridge
     /// sends the tokens of a chat.

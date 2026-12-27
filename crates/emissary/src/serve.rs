@@ -14,7 +14,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY,
     CONTENT_TYPE, HeaderName, HeaderValue, REFERRER_POLICY, SEC_WEBSOCKET_ACCEPT, SET_COOKIE,
-    UPGRADE, X_CONTENT_TYPE_OPTIONS,
+    STRICT_TRANSPORT_SECURITY, UPGRADE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::{HeaderMap, Request, Response, StatusCode};
 use opus::Received;
@@ -101,6 +101,10 @@ const TEXT: &str = "text/plain; charset=utf-8";
 /// Whatever is at a path that names what it hashes to is never anything
 /// else there.
 const FOR_GOOD: &str = "public, max-age=31536000, immutable";
+
+/// What keeps a browser that came by TLS to it, at this home and below its
+/// name, for two years.
+const KEEPS_TO_TLS: &str = "max-age=63072000; includeSubDomains";
 
 /// What the kernel document is held to (`emissary.md` §4.5).
 const KERNEL_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
@@ -259,8 +263,15 @@ pub(crate) async fn request<C: AsyncConn>(
     let path = request.uri().path().to_owned();
     let found = routes::find(ingress, request.method(), &path);
     let admitted = admitted_as(&found);
-    let answered = route::<C>((home, chat), (ingress, peer), found, request).await;
-    let answered = answered.unwrap_or_else(|why| refused(&why));
+    let reached = home.site.reached(ingress, request.uri(), request.headers());
+    // Said with whatever is answered, a refusal too. Of a name that is not
+    // the home's it says nothing.
+    let keeps_to_tls = reached.as_ref().is_some_and(Reached::keeps_to_tls);
+    let answered = route::<C>((home, chat), (ingress, peer), (found, reached), request).await;
+    let mut answered = answered.unwrap_or_else(|why| refused(&why));
+    if keeps_to_tls {
+        answered = with(answered, STRICT_TRANSPORT_SECURITY, KEEPS_TO_TLS);
+    }
     home.counts
         .count(admitted, answered.status(), began.elapsed());
     Ok(answered)
@@ -269,7 +280,7 @@ pub(crate) async fn request<C: AsyncConn>(
 async fn route<C: AsyncConn>(
     (home, chat): (&Arc<Home>, &Gateway),
     (ingress, peer): (Ingress, Peer),
-    found: Found<'_>,
+    (found, reached): (Found<'_>, Option<Reached>),
     request: Request<Incoming>,
 ) -> Result<Answer, GateRejection> {
     let headers = request.headers();
@@ -282,7 +293,7 @@ async fn route<C: AsyncConn>(
     if is_framed(headers) && !own_frames {
         return Err(IN_A_FRAME.into());
     }
-    let Some(reached) = home.site.reached(ingress, request.uri(), headers) else {
+    let Some(reached) = reached else {
         let mut elsewhere = refused(&ANOTHER_HOST.into());
         *elsewhere.status_mut() = StatusCode::MISDIRECTED_REQUEST;
         return Ok(elsewhere);

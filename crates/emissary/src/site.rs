@@ -174,6 +174,13 @@ impl Reached {
         format!("{}://{}", self.scheme.unwrap_or("http"), self.host)
     }
 
+    /// Whether a browser is told to come here by TLS alone from now on. It
+    /// is where it came so, and never of this machine itself: what it was
+    /// told there would hold for every port of it.
+    pub(crate) fn keeps_to_tls(&self) -> bool {
+        self.scheme == Some("https") && !is_loopback(&self.host)
+    }
+
     /// The origin a request says it was made from: the home's own, none
     /// where it says nothing, and refused where it is any other.
     pub(crate) fn origin(&self, headers: &HeaderMap) -> Result<Option<String>, Refusal> {
@@ -191,6 +198,16 @@ impl Reached {
             Err(ANOTHER_ORIGIN)
         }
     }
+}
+
+/// Whether `host`, as a request names it in lower case, is this machine's own.
+fn is_loopback(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next(),
+        None => host.split(':').next(),
+    };
+    let name = name.unwrap_or_default();
+    matches!(name, "localhost" | "127.0.0.1" | "::1") || name.ends_with(".localhost")
 }
 
 /// The session cookie at an address without TLS, and at one with it. The
@@ -306,6 +323,24 @@ pub(crate) fn forgets(origin: &str) -> HeaderValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_is_kept_to_tls_where_it_came_so_and_never_at_this_machine() {
+        let vectors = prima::testkit::own_vectors("transport_security");
+        vectors.assert_sections(&["loopback", "others"], &["value"]);
+        let at = |host: &str, scheme| Reached {
+            host: host.to_owned(),
+            scheme,
+        };
+        for (section, keeps) in [("loopback", false), ("others", true)] {
+            for host in vectors.texts(section) {
+                assert_eq!(at(host, Some("https")).keeps_to_tls(), keeps, "{host}");
+                for scheme in [Some("http"), None] {
+                    assert!(!at(host, scheme).keeps_to_tls(), "{host} by {scheme:?}");
+                }
+            }
+        }
+    }
 
     fn site() -> Site {
         let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();

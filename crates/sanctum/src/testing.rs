@@ -50,6 +50,7 @@ use crate::gate::{
     StandingCaller,
 };
 use crate::live::Live;
+use crate::people::Freshness;
 use crate::ports::{
     Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, FrameFacts, Handlers, Ports,
     Subscribe, ToolFacts, ToolProxy,
@@ -1175,6 +1176,12 @@ pub async fn follow_all(sanctum: &Sanctum) {
     followed.expect("the accounts are looked for");
 }
 
+/// Follows those logs as an open home does, until it is dropped.
+pub async fn follows(sanctum: &Sanctum) {
+    let (_open, token) = Token::new();
+    crate::people::follows(sanctum.core.clone(), token).await;
+}
+
 /// Looks once for the shared threads that were kept long enough, and says
 /// how many it began to erase.
 pub async fn sweep(sanctum: &Sanctum) -> usize {
@@ -1198,6 +1205,8 @@ pub struct Parts {
     pub entries: Arc<dyn EntryFacts>,
     pub tools: Arc<dyn ToolProxy>,
     pub directory: Arc<dyn DirectoryTransport>,
+    /// The usual, until a test says another.
+    pub freshness: Freshness,
     pub custody: Custody,
     /// Every platform has a bridge, which needs nothing of a token until a
     /// test says what.
@@ -1216,6 +1225,7 @@ impl Default for Parts {
             entries: Arc::new(Nothing),
             tools: Arc::new(Nothing),
             directory: Arc::new(Nothing),
+            freshness: Freshness::default(),
             custody: FakeCustody::default().custody(),
             chats: Platform::ALL.map(|platform| (platform, Vec::new())).into(),
             tasks: Arc::new(Inline::default()),
@@ -1247,6 +1257,7 @@ impl Parts {
             tools: self.tools,
             handlers: self.handlers,
             directory: self.directory,
+            freshness: self.freshness,
             custody: self.custody,
             chats: self.chats,
             tasks: self.tasks,
