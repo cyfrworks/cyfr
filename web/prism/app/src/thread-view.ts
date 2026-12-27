@@ -193,10 +193,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, say: 
       for (let more = true; more; ) {
         const after = seated.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
-        for (const one of page.people) {
-          people.learn(one);
-          seated.push(one.person);
-        }
+        seated.push(...page.people.map((one) => one.person));
         more = page.more && page.people.length > 0;
       }
       seats.replaceChildren(

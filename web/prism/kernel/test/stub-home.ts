@@ -212,8 +212,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const thread = id("thr");
   const day = Math.floor(Date.now() / 86_400_000);
   /** The person's own threads, today's first. */
-  /** The shared threads begun here, as `shared_thread.list` has them. */
-  const sharedThreads: Json[] = [];
   const threads: Json[] = [{ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() }];
   let cardSeq = 0;
   let turn: { id: string; card?: string } | undefined;
@@ -407,13 +405,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const { thread: _, ...change } = args;
         return { ok: { updated: { thread: Object.assign(held, change) } } };
       }
-      case "shared_thread.create": {
-        const made = { thread: id("sth"), kind: "group", title: args.title, archived: false, aqua_listens: true };
-        sharedThreads.push(made);
-        return { ok: { created: { thread: made.thread } } };
-      }
-      case "shared_thread.list":
-        return { ok: { threads: { threads: sharedThreads, more: false } } };
+      case "shared_thread.create":
+        return { ok: { created: { thread: id("sth") } } };
       case "shared_thread.update":
         return { ok: { updated: { thread: args.thread } } };
       case "card.act": {

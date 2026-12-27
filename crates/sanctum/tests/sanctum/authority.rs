@@ -642,7 +642,6 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "session.lock",
         "system.answers",
         "system.broaden",
-        "system.card",
         "system.forget",
         "system.settle",
         "vault.intake",

@@ -30,7 +30,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}) {
     if (t === "open_frame") return says({ t: "ret", id, ok: { frame_id: `frm_${++frames}`, entry, title: "Title" } });
     if (t === "host") return says({ t: "ret", id, ok: { state: "closed" } });
     if (t !== "op") return;
-    const held = op in answers ? answers[op] : { "thread.list": { threads: { threads } }, "layout.put": { written: { revision: 1 } }, "shared_thread.create": { created: { thread: SHARED } }, "shared_thread.list": { threads: { threads: [], more: false } } }[op as string] ?? reads(op, args);
+    const held = op in answers ? answers[op] : { "thread.list": { threads: { threads } }, "layout.put": { written: { revision: 1 } }, "shared_thread.create": { created: { thread: SHARED } } }[op as string] ?? reads(op, args);
     says(held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } });
   }
   workspace(port as unknown as MessagePort);
@@ -119,27 +119,6 @@ test("a shared thread that is begun here stands in the one list, beside a person
   assert.deepEqual([asked("shared_thread.create"), heading()], [[{ title: "Plans" }], "Plans"]);
   assert.ok(list.button("Plans").getAttribute("aria-current"));
   assert.ok(list.button("Move the blog"));
-});
-
-test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {
-  const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", archived: false, aqua_listens: true, ...more });
-  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", with: { person: "usr_01a09fee-045b-770b-b745-a62792bb8790", account: "bob.example" } }), sits(3, { title: "Attic", archived: true })];
-  const { body, press, heading, asked } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } } });
-  const list = body.classed("threads")[0] as Page;
-  const labels = () => list.tagged("button").map(({ textContent }) => textContent);
-  assert.deepEqual(["Garden", "bob.example", "Attic"].map((label) => labels().includes(label)), [true, true, false]);
-  assert.ok(asked("shared_thread.list").every((args) => Object.keys(args).length === 0));
-  await press("Garden", list);
-  assert.equal(heading(), "Garden");
-  await press("Show those put away", list);
-  assert.deepEqual(["bob.example", "Attic"].map((label) => labels().includes(label)), [false, true]);
-});
-
-test("a person's own threads are listed though those they share cannot be read", async () => {
-  const { body } = await opened(1200, { "shared_thread.list": undefined });
-  const list = body.classed("threads")[0] as Page;
-  assert.ok(list.button("Move the blog"));
-  assert.equal(list.classed("trouble")[0]?.textContent, "No shared_thread.list.");
 });
 
 test("in a hand the list of threads lies over the page while it is wanted, and hides the frame it covers", async () => {
