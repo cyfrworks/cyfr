@@ -229,6 +229,48 @@ async fn a_model_is_told_by_its_facts_its_parts_and_its_movements() {
     }
 }
 
+/// One file that a batch brings in twice is brought in once, and is there to
+/// be read and to be let go of as any is.
+#[tokio::test]
+async fn a_file_that_is_brought_twice_at_once_is_one() {
+    let home = Home::new().await;
+    for path in ["data/p.png", "data/copy.png"] {
+        home.writes(&home.alice, path, png(8, 8)).await;
+    }
+    let ops = json!([
+        bring("p", "data/p.png", 1),
+        bring("p", "data/p.png", 1),
+        bring("p", "data/copy.png", 1),
+        image("i", "p"),
+        bring("other", "data/p.png", 1),
+        image("j", "other"),
+    ]);
+    home.draws(&home.alice, home.own, ops).await;
+    let read = home.read(&home.alice, json!({ "thread": home.own })).await;
+    let assets = read.is("canvas")["assets"].clone();
+    assert_eq!(
+        (&assets[0]["asset"], &assets[1]["asset"]),
+        (&json!("p"), &json!("other"))
+    );
+    assert_eq!(assets.as_array().unwrap().len(), 2);
+    let blob = &assets[0]["blob"];
+    let whole = piece(&home, &home.alice, home.own, blob, None)
+        .await
+        .is("piece");
+    let bytes = prima::b64::decode(whole["base64"].as_str().unwrap()).unwrap();
+    assert_eq!(bytes, png(8, 8));
+    // Brought once more, it is there already.
+    let again = json!([bring("p", "data/p.png", 1), bring("p", "data/copy.png", 1)]);
+    home.draws(&home.alice, home.own, again).await;
+    let gone = json!([{ "remove": "i" }, { "remove": "j" }]);
+    home.draws(&home.alice, home.own, gone).await;
+    home.forgets(&home.alice, home.own).await;
+    home.draws(&home.alice, home.own, json!([note("n", "x")]))
+        .await;
+    let gone = piece(&home, &home.alice, home.own, blob, None).await;
+    assert_eq!(gone.refused(), "not_found");
+}
+
 #[tokio::test]
 async fn what_is_no_asset_and_what_changed_meanwhile_is_not_brought() {
     let home = Home::new().await;
